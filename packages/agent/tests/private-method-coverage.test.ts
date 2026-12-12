@@ -12,9 +12,11 @@ test('instrumentation exposes original function identities before counter insert
   const source = 'class Box { #hidden() { return [1].map(value => value + 1); } run() { return this.#hidden(); } }';
   const expected = functionInventory(source, 'src/observed.ts');
   let observed: typeof expected | undefined;
+
   const result = instrumentSource('/tmp/vida-observed.ts', source, (ast) => {
     observed = functionInventory(source, 'src/observed.ts', ast);
   });
+
   assert.deepEqual(observed, expected);
   assert.equal(Object.keys(result.fileCoverage.fnMap).length, expected.length);
 });
@@ -28,6 +30,7 @@ test('instrumentation preserves statement, function and branch counters at runti
   assert.equal(Object.keys(result.fileCoverage.f).length, Object.keys(result.fileCoverage.fnMap).length);
   assert.equal(Object.keys(result.fileCoverage.b).length, Object.keys(result.fileCoverage.branchMap).length);
   const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
+
   try {
     writeFileSync(file, result.code);
     const loaded = (await import(pathToFileURL(file).href)) as { choose(flag: boolean): number };
@@ -67,6 +70,7 @@ test('instrumentation preserves standard import attributes with the selected Bab
   const source = 'import data from "./data.json" with { type: "json" }; export function read() { return data.value; }';
   const result = instrumentSource(file, source);
   const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
+
   try {
     writeFileSync(path.join(root, 'data.json'), '{"value":42}');
     writeFileSync(file, result.code);
@@ -90,6 +94,7 @@ test('private method instrumentation retains exact inventory and unexecuted func
   const result = instrumentSource(file, source);
   assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
   const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
+
   try {
     writeFileSync(file, result.code + '; export const result = new Box().run();');
     const loaded = (await import(pathToFileURL(file).href)) as { result: number };
@@ -129,14 +134,17 @@ test('instrumentation preserves private brands, accessors, static, super, async 
     '  static has(value: unknown) { return #state in (value as object); }',
     '}',
   ].join('\n');
+
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-private-semantics-'));
   const file = path.join(root, 'private.ts');
   const rows = functionInventory(source, 'src/private-semantics.ts');
   const result = instrumentSource(file, source);
   assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
   const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
+
   try {
     writeFileSync(file, result.code + '; export const BoxType = Box;');
+
     const loaded = (await import(pathToFileURL(file).href)) as {
       BoxType: {
         new (): { run(): number; later(): Promise<number>; items(): number[] };
@@ -145,6 +153,7 @@ test('instrumentation preserves private brands, accessors, static, super, async 
         prototype: { run(): number };
       };
     };
+
     const Box = loaded.BoxType;
     const instance = new Box();
     assert.equal(instance.run(), 9);

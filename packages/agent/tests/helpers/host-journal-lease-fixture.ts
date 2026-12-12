@@ -18,6 +18,7 @@ export function hostJournalFixture(input: {
 }): MastraSessionLedgerState {
   if (input.context.scope_digest !== input.sourceScope.digest)
     throw new Error('Host journal fixture context must bind its source scope');
+
   const state: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: input.workspaceId,
@@ -29,7 +30,9 @@ export function hostJournalFixture(input: {
     items: input.items,
     completed: input.completed,
   };
+
   parseMastraSessionLedgerState(state);
+
   return state;
 }
 
@@ -41,6 +44,7 @@ export function hostStateLeaseFixture(input: {
   readonly generation: number;
 }): NonNullable<WorkState['lease']> {
   const { ticket, identity } = input;
+
   if (
     ticket.status !== 'active' ||
     ticket.repository_id !== identity.repository_id ||
@@ -52,6 +56,7 @@ export function hostStateLeaseFixture(input: {
     ticket.generation !== input.generation
   )
     throw new Error('HostState lease fixture must match its active coordination ticket and identity');
+
   return {
     ticket_id: ticket.ticket_id,
     thread_id: ticket.thread_id,
@@ -75,6 +80,7 @@ export function hostWorkStateFixture(input: {
   readonly artifacts: WorkState['artifacts'];
 }): WorkState {
   const { identity, binding, context, sourceScope, execution } = input;
+
   if (
     context.work_id !== identity.work_id ||
     context.scope_digest !== sourceScope.digest ||
@@ -86,6 +92,7 @@ export function hostWorkStateFixture(input: {
     execution.run_id !== input.runId
   )
     throw new Error('HostState fixture identity, source, binding and execution context must agree');
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: input.workspaceId,
@@ -97,6 +104,8 @@ export function hostWorkStateFixture(input: {
     lifecycle: input.lifecycle,
     artifacts: input.artifacts,
   };
+
   if (!validateWorkState(work)) throw new Error('HostState fixture must match WorkState/v1');
+
   return work;
 }

@@ -9,19 +9,24 @@ const generated = ['dist', 'coverage', '.pack-inspect'] as const;
 async function withCleanFixture(action: (root: string, script: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'vida-clean-owned-'));
   let observed = false;
+
   try {
     const manifest = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;
     };
+
     const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(manifest.scripts['clean:pinned'] ?? '')?.[1];
+
     if (!entry) throw new Error('Cleaner has no package-owned entry');
     await mkdir(path.join(root, 'tooling'));
     const script = path.join(root, entry);
     await writeFile(script, await readFile(path.join(packageRoot, entry)));
+
     for (const directory of generated) {
       await mkdir(path.join(root, directory));
       await writeFile(path.join(root, directory, 'sentinel'), directory);
     }
+
     await writeFile(path.join(root, 'source.ts'), 'export const retained = true;\n');
     await writeFile(path.join(root, 'unrelated.note'), 'retained');
     await action(root, script);
@@ -36,7 +41,9 @@ async function runClean(root: string, script: string, args: string[] = [], fault
   const preload = path.join(packageRoot, 'tests/helpers/clean-stat-fault-preload.ts');
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.BUN_OPTIONS;
+
   if (fault) env.VIDA_CLEAN_STAT_FAULT = path.join(root, 'dist');
+
   const child = Bun.spawn(
     [process.execPath, '--no-env-file', '--no-install', ...(fault ? ['--preload', preload] : []), script, ...args],
     {
@@ -46,11 +53,13 @@ async function runClean(root: string, script: string, args: string[] = [], fault
       stderr: 'pipe',
     },
   );
+
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
+
   return { exitCode, stdout, stderr };
 }
 
@@ -68,6 +77,7 @@ test.each([[[]], [['--dist-only']]] as [string[]][])(
   async (args) => {
     await withCleanFixture(async (root, script) => {
       expect((await runClean(root, script, args)).exitCode).toBe(0);
+
       for (const directory of generated) {
         if (args.length === 0 || directory === 'dist') {
           expect(await readFile(path.join(root, directory, 'sentinel')).catch((error: unknown) => error)).toMatchObject(
@@ -75,6 +85,7 @@ test.each([[[]], [['--dist-only']]] as [string[]][])(
           );
         } else expect(await readFile(path.join(root, directory, 'sentinel'), 'utf8')).toBe(directory);
       }
+
       expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
       expect(await readFile(path.join(root, 'unrelated.note'), 'utf8')).toBe('retained');
     });
@@ -86,6 +97,7 @@ test('clean rejects unsupported arguments before any generated deletion', async 
     const result = await runClean(root, script, ['--outside']);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('Usage: clean');
+
     for (const directory of generated)
       expect(await readFile(path.join(root, directory, 'sentinel'), 'utf8')).toBe(directory);
   });

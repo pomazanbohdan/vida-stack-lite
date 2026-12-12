@@ -48,34 +48,44 @@ type Parsed =
       teamProjectGrants: string[];
       projectMoves?: string[];
     };
+
 type Mode = Parsed['mode'];
+
 const configureModeSchema = z.enum(configureModes);
 
 function optionValues(args: readonly string[], mode: Mode): Map<string, string[]> {
   const values = new Map<string, string[]>();
   const allowed = cliOptionsForMode(cliCommandContracts.configure.options, mode);
+
   for (let index = 1; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
+
     const option = allowed.find(({ name }) => name === key);
+
     if (!option || !value || value.startsWith('--')) throw Error('Invalid configure option');
     const prior = values.get(option.name);
+
     if (!prior) values.set(option.name, [value]);
     else if ('repeatable' in option && option.repeatable) prior.push(value);
     else throw Error('Duplicate configure option');
   }
+
   return values;
 }
 
 function requiredOption(values: Map<string, string[]>, key: string): string {
   const value = values.get(key)?.[0];
+
   if (value === undefined) throw Error('Missing ' + key);
+
   return value;
 }
 
 function configurationInputFile(values: Map<string, string[]>): string | undefined {
   if (values.has('--product-model') && values.has('--input'))
     throw new SetupInputError('explicit_value_changed', '/input', 'Choose either --product-model or --input.');
+
   return values.get('--product-model')?.[0] ?? values.get('--input')?.[0];
 }
 
@@ -88,9 +98,11 @@ function profileArguments(
 ): ConfigureProfileRebindRequest {
   const baselinePath = values.get('--profile-baseline')?.[0];
   const allowed = mode === 'plan' ? [...profilePlanOptions, '--profile-baseline'] : profileApplyOptions;
+
   if ([...values.keys()].some((key) => !allowed.includes(key)))
     throw Error('Profile rebind excludes other configuration inputs');
   const projectRoot = requiredOption(values, '--project-root');
+
   if (mode === 'plan')
     return {
       mode,
@@ -101,6 +113,7 @@ function profileArguments(
       instructionRef: requiredOption(values, '--instruction-ref'),
       ...(baselinePath === undefined ? {} : { baselinePath }),
     };
+
   return {
     mode,
     projectRoot,
@@ -113,8 +126,11 @@ export function configureArguments(args: readonly string[]): Parsed {
   const mode = configureModeSchema.parse(args[0]);
   const values = optionValues(args, mode);
   const projectRoot = values.get('--project-root')?.[0];
+
   if (projectRoot !== undefined && !path.isAbsolute(projectRoot)) throw Error('Project root must be absolute');
+
   if (mode === 'inspect') return { mode, projectRoot: requiredOption(values, '--project-root') };
+
   if (
     [...values.keys()].some((name) =>
       [
@@ -128,8 +144,10 @@ export function configureArguments(args: readonly string[]): Parsed {
     )
   )
     return { mode, profileRebind: profileArguments(values, mode) };
+
   if (mode === 'plan' && values.has('--operation'))
     throw Error('Configuration plan requires a profile target for an operation ID');
+
   if (mode === 'apply')
     return {
       mode,
@@ -137,6 +155,7 @@ export function configureArguments(args: readonly string[]): Parsed {
       plan: requiredOption(values, '--plan'),
       ...(values.has('--executor-model') ? { executorModel: requiredOption(values, '--executor-model') } : {}),
     };
+
   return configurationRequestArguments(values, mode, projectRoot);
 }
 
@@ -147,8 +166,10 @@ function configurationRequestArguments(
 ): Parsed {
   const file = configurationInputFile(values),
     projects = values.get('--project') ?? [];
+
   const moves = values.get('--move-project');
   const executorModel = values.get('--executor-model')?.[0];
+
   if (executorModel !== undefined) {
     if (
       file !== undefined ||
@@ -159,15 +180,19 @@ function configurationRequestArguments(
     )
       throw new Error('Executor model change excludes product, repository, project, grant and relocation inputs');
     const root = requiredOption(values, '--project-root');
+
     return mode === 'plan'
       ? { mode, executorModel, projectRoot: root }
       : { mode, executorModel, projectRoot: root, operation: requiredOption(values, '--operation') };
   }
+
   const common = {
     teamProjectGrants: values.get('--allow-project') ?? [],
     ...(moves === undefined ? {} : { projectMoves: moves }),
   };
+
   const operation = mode === 'resume' ? requiredOption(values, '--operation') : undefined;
+
   if (values.has('--repository') || projects.length) {
     if (file !== undefined)
       throw new SetupInputError(
@@ -176,8 +201,10 @@ function configurationRequestArguments(
         'Do not mix legacy repository/project flags with a model input file.',
       );
     const request = { ...legacyConfigurationRequest(values, projects), ...common };
+
     return operation === undefined ? { mode: 'plan', ...request } : { mode: 'resume', ...request, operation };
   }
+
   return {
     mode,
     setup: setupArguments(file, projectRoot),
@@ -195,6 +222,7 @@ function setupArguments(
 
 function legacyConfigurationRequest(values: Map<string, string[]>, projects: string[]): ConsumerConfigurationRequest {
   if (!projects.length) throw Error('Missing --project');
+
   return {
     projectRoot: requiredOption(values, '--project-root'),
     repository: requiredOption(values, '--repository'),
@@ -207,12 +235,14 @@ const mappingPart = nonempty.refine((value) => !value.includes('='));
 const projectSchema = z.strictObject({ id: mappingPart, root: mappingPart });
 const movePart = nonempty.refine((value) => !/[=:]/.test(value));
 const moveSchema = z.strictObject({ id: movePart, oldRoot: movePart, newRoot: movePart });
+
 const planRequestSchema = z.strictObject({
   repository: nonempty,
   projects: z.array(projectSchema).min(1),
   team_project_grants: z.array(nonempty),
   project_moves: z.array(moveSchema).min(1).optional(),
 });
+
 const relocationSchema = z.strictObject({
   files: z.number().int().nonnegative(),
   directories: z.number().int().nonnegative(),
@@ -220,6 +250,7 @@ const relocationSchema = z.strictObject({
   source_empty_directories_retained: z.number().int().nonnegative(),
   projection: z.literal('plan_only'),
 });
+
 const planFields = {
   binding: z.string().regex(/^[a-f0-9]{64}$/),
   operation_id: nonempty,
@@ -229,6 +260,7 @@ const planFields = {
     relocation: z.union([z.literal('none'), relocationSchema]),
   }),
 };
+
 const publicPlanSchema = z.discriminatedUnion('schema', [
   z.strictObject({ ...planFields, schema: z.literal('ConsumerConfigurationPlan/v1'), request: planRequestSchema }),
   z.strictObject({
@@ -240,17 +272,22 @@ const publicPlanSchema = z.discriminatedUnion('schema', [
     }),
   }),
 ]);
+
 type PublicPlan = z.infer<typeof publicPlanSchema>;
 
 function validateRelocation(plan: PublicPlan): string[] | undefined {
   const moves = 'project_moves' in plan.request ? plan.request.project_moves : undefined,
     relocation = plan.changes.relocation;
+
   if (moves === undefined) {
     if (relocation !== 'none') throw Error('Invalid public configuration plan');
+
     return undefined;
   }
+
   if (relocation === 'none') throw Error('Invalid public configuration plan');
   const limit = 10000 * moves.length;
+
   if (
     relocation.directories < moves.length ||
     relocation.files + relocation.directories > limit ||
@@ -259,9 +296,11 @@ function validateRelocation(plan: PublicPlan): string[] | undefined {
   )
     throw Error('Invalid public configuration plan');
   const current = new Map(plan.request.projects.map((project) => [project.id, project.root]));
+
   for (const move of moves) current.set(move.id, move.oldRoot);
   const encoded = moves.map((move) => move.id + '=' + move.oldRoot + ':' + move.newRoot);
   parseConsumerProjectMoves(encoded, current, plan.request.projects);
+
   return encoded;
 }
 
@@ -275,18 +314,23 @@ function modelRequestFromPlan(
     reconcile: false,
     legacyProjectIdMap: plan.request.legacy_project_id_map,
   });
+
   if (checked.status !== 'ready') throw Error('Invalid public configuration plan');
+
   const expected = checked.input.model.projects.map((project) => ({
     id: project.project_id,
     root: project.project_root,
   }));
+
   const sort = (projects: readonly { id: string; root: string }[]) =>
     [...projects].sort((left, right) => left.id.localeCompare(right.id));
+
   if (
     checked.input.model.repository.repository_id !== plan.request.repository ||
     canonicalJsonDigest(sort(expected)) !== canonicalJsonDigest(sort(plan.request.projects))
   )
     throw Error('Invalid public configuration plan');
+
   return configurationRequestForSetup(checked.input);
 }
 
@@ -295,8 +339,10 @@ export function requestFromPlan(
   projectRoot: string,
 ): { request: VersionedConsumerConfigurationRequest; binding: string; operationId: string } {
   const plan = publicPlanSchema.parse(value);
+
   if (plan.operation_id !== 'config-' + plan.binding) throw Error('Invalid public configuration plan');
   const projectMoves = validateRelocation(plan);
+
   const request =
     plan.schema === 'ConsumerConfigurationPlan/v2'
       ? modelRequestFromPlan(plan, projectRoot)
@@ -305,6 +351,7 @@ export function requestFromPlan(
           repository: plan.request.repository,
           projectMappings: plan.request.projects.map((project) => project.id + '=' + project.root),
         };
+
   return {
     request: {
       ...request,
@@ -318,11 +365,13 @@ export function requestFromPlan(
 
 function readPlan(file: string): unknown {
   const absolute = path.resolve(file);
+
   const bytes = requireSafeRepositoryAccess(path.dirname(absolute)).readCapturedBytes(
     path.basename(absolute),
     'configuration plan',
     32 * 1024,
   );
+
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
@@ -332,19 +381,26 @@ async function requestForParsed(
 ) {
   if (!('setup' in parsed)) {
     const { mode: _mode, ...request } = parsed;
+
     if ('operation' in request) {
       const { operation: _operation, ...rest } = request;
+
       return { status: 'ready' as const, request: rest };
     }
+
     return { status: 'ready' as const, request };
   }
+
   const draft: SetupInputDraft = mergeSetupInput(
     parsed.setup.file === undefined ? {} : readSetupInput(parsed.setup.file),
     { projectRoot: parsed.setup.projectRoot },
   );
+
   const resolved = await resolveCliSetup({ ...draft, reconcile: draft.reconcile ?? false }, port);
+
   if (resolved.status !== 'ready') return resolved;
   const request = configurationRequestForSetup(resolved.input);
+
   return {
     status: 'ready' as const,
     request: {
@@ -357,24 +413,34 @@ async function requestForParsed(
 
 export async function configure(args: readonly string[], port?: SetupPromptPort): Promise<unknown> {
   const parsed = configureArguments(args);
+
   if ('profileRebind' in parsed)
     return (await import('./runtime-config-rebind.ts')).runConfigureProfileRebind(parsed.profileRebind);
+
   if (parsed.mode === 'inspect') return inspectConsumerConfigurationOperation(parsed.projectRoot);
+
   if (parsed.mode === 'apply') {
     const supplied = readPlan(parsed.plan);
     const { request, binding, operationId } = requestFromPlan(supplied, parsed.projectRoot);
     const fresh = planConsumerConfiguration(request, parsed.executorModel);
+
     if (canonicalJsonDigest(supplied) !== canonicalJsonDigest(fresh)) throw Error('Public configuration plan changed');
+
     return applyConsumerConfiguration(request, binding, operationId, parsed.executorModel);
   }
+
   if ('executorModel' in parsed) {
     const request = consumerConfigurationExecutorModelRequest(parsed.projectRoot);
+
     return parsed.mode === 'plan'
       ? planConsumerConfiguration(request, parsed.executorModel)
       : resumeConsumerConfiguration(request, z.string().parse(parsed.operation), parsed.executorModel);
   }
+
   const resolved = await requestForParsed(parsed, port);
+
   if (resolved.status !== 'ready') return resolved;
+
   return parsed.mode === 'plan'
     ? planConsumerConfiguration(resolved.request)
     : resumeConsumerConfiguration(resolved.request, z.string().parse(parsed.operation));
@@ -398,6 +464,7 @@ export async function main(
       const result = await run(args);
       io.log(JSON.stringify(result));
       const code = setupExitCode(result);
+
       if (code !== undefined) exit.exitCode = code;
     }
   } catch (error: unknown) {

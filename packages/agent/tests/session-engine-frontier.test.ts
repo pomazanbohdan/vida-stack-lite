@@ -32,6 +32,7 @@ type MutableScopeFixture = {
   digest: string;
   entries: Array<{ path: string; exists: boolean; bytes: number | null; sha256: string | null }>;
 };
+
 type MutableJournalFixture = {
   schema: 'MastraSessionLedger/v1';
   workspace_id: string;
@@ -54,6 +55,7 @@ type MutableJournalFixture = {
     }>;
   }>;
 };
+
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function fixture() {
@@ -72,6 +74,7 @@ function fixture() {
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture source map');
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}');
+
   const config = loadRuntimeConfig(root),
     project = config.projects[0]!.project_id,
     workId = 'frontier-work',
@@ -84,7 +87,9 @@ function fixture() {
       digest: '',
       entries: [{ path: 'src/example.ts', exists: true, bytes: 10, sha256: '2'.repeat(64) }],
     };
+
   scope.digest = canonicalJsonDigest({ schema: scope.schema, entries: scope.entries });
+
   const workItem = {
       schema: 'WorkItem/v1',
       id: workId,
@@ -106,7 +111,9 @@ function fixture() {
       runtime_code_paths: [],
     },
     intakeBytes = Buffer.from(JSON.stringify(intake));
+
   writeFileSync(path.join(root, 'accepted-intake.json'), intakeBytes);
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: workItem.canonical_kind,
@@ -115,6 +122,7 @@ function fixture() {
     risk_flags: workItem.risk_flags,
     labels: workItem.labels,
   };
+
   const work = {
     schema: 'WorkState/v1' as const,
     workspace_id: 'workspace-fixture',
@@ -158,7 +166,9 @@ function fixture() {
       },
     ],
   };
+
   const retainedWorkEvidence = work satisfies RetainedSessionEngineWorkEvidence;
+
   const input = {
     work_id: workId,
     attempt,
@@ -168,6 +178,7 @@ function fixture() {
     selection,
     observations: [],
   };
+
   const request = ({
     waveIndex,
     actionId,
@@ -203,6 +214,7 @@ function fixture() {
       prior_results: priorState.observations.map((observation) => observation.output_digest),
     }),
   });
+
   const prefixRequest = request({
       waveIndex: 0,
       actionId: 'a'.repeat(64),
@@ -229,6 +241,7 @@ function fixture() {
       role: 'developer-orchestrator',
       priorState: prefixOutput,
     });
+
   const journal: MutableJournalFixture = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: work.workspace_id,
@@ -245,6 +258,7 @@ function fixture() {
       },
     ],
   } satisfies MastraSessionLedgerState;
+
   const snapshot = {
     runId,
     status: 'suspended' as 'suspended' | 'unknown',
@@ -265,10 +279,13 @@ function fixture() {
     },
     suspendedPaths: { 'wave-3': [1] },
   };
+
   const storageRoot = path.join(root, config.control.work_root);
   mkdirSync(storageRoot, { recursive: true });
+
   const databasePath = path.join(storageRoot, 'mastra-workflows.v1.sqlite'),
     database = new Database(databasePath, { create: true, strict: true });
+
   try {
     database.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot BLOB)');
     database
@@ -277,9 +294,11 @@ function fixture() {
   } finally {
     database.close();
   }
+
   const oldStorageRoot = path.join(root, '.agent', 'work');
   mkdirSync(oldStorageRoot, { recursive: true });
   writeFileSync(path.join(oldStorageRoot, 'mastra-workflows.v1.sqlite'), 'decoy old-config database');
+
   const binding = {
     repositoryRoot: root,
     config,
@@ -288,6 +307,7 @@ function fixture() {
     workflowId,
     runId,
   };
+
   return {
     root,
     databasePath,
@@ -308,6 +328,7 @@ function withFixture(
 ): void {
   const value = fixture();
   let completed = false;
+
   try {
     callback(value);
     completed = true;
@@ -325,6 +346,7 @@ test('retains unknown frontier validation with its admitted source close failure
       // Persist the invalid frontier before installing any database observers.
       snapshot.status = 'unknown';
       const setup = new Database(databasePath, { strict: true });
+
       try {
         setup
           .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -332,7 +354,9 @@ test('retains unknown frontier validation with its admitted source close failure
       } finally {
         setup.close();
       }
+
       let bodyOnlyError: unknown;
+
       try {
         readRetainedUnissuedSessionEngineSnapshot(binding, {
           work,
@@ -341,6 +365,7 @@ test('retains unknown frontier validation with its admitted source close failure
       } catch (error) {
         bodyOnlyError = error;
       }
+
       expect(bodyOnlyError).toBeInstanceOf(Error);
       const validationMessage = bodyOnlyError instanceof Error ? bodyOnlyError.message : '';
       const closeError = new Error('injected admitted source close interruption');
@@ -352,24 +377,32 @@ test('retains unknown frontier validation with its admitted source close failure
       let admissionWasLiveBeforeValidation = false;
       const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
       const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
         force?: boolean,
       ) {
         if (this === source) {
           closeOrder.push('source');
+
           if (closeOrder.filter((entry) => entry === 'source').length === 1) throw closeError;
         }
+
         if (this === gate) closeOrder.push('gate');
+
         return Reflect.apply(originalClose, this, [force]);
       });
+
       const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
         const statement = sql.trim();
+
         if (statement === 'BEGIN DEFERRED') {
           gateHandles.push(this);
           gate = gateHandles.at(-1);
         }
+
         const result = Reflect.apply(originalExec, this, [sql]);
+
         if (path.resolve(this.filename) === databasePath && statement === 'PRAGMA busy_timeout=1000') {
           assertWorkspaceDatabaseAdmission(
             this,
@@ -381,13 +414,17 @@ test('retains unknown frontier validation with its admitted source close failure
           source = sourceHandles.at(-1);
           admissionWasLiveBeforeValidation = true;
         }
+
         return result;
       });
+
       let spiesRestored = false;
       let bodyError: unknown;
       const cleanupErrors: unknown[] = [];
+
       try {
         let readError: unknown;
+
         try {
           readRetainedUnissuedSessionEngineSnapshot(binding, {
             work,
@@ -396,10 +433,13 @@ test('retains unknown frontier validation with its admitted source close failure
         } catch (error) {
           readError = error;
         }
+
         const containsCause = (error: unknown, target: (nested: unknown) => boolean): boolean =>
           target(error) ||
           (error instanceof AggregateError && error.errors.some((nested) => containsCause(nested, target)));
+
         expect(admissionWasLiveBeforeValidation).toBe(true);
+
         if (!source || !gate) throw new Error('admitted source or paired gate was not captured');
         const admittedSource = source;
         const pairedGate = gate;
@@ -428,6 +468,7 @@ test('retains unknown frontier validation with its admitted source close failure
 
         snapshot.status = 'suspended';
         const retrySetup = new Database(databasePath, { strict: true });
+
         try {
           retrySetup
             .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -435,6 +476,7 @@ test('retains unknown frontier validation with its admitted source close failure
         } finally {
           retrySetup.close();
         }
+
         expect(
           readRetainedUnissuedSessionEngineSnapshot(binding, {
             work,
@@ -448,16 +490,21 @@ test('retains unknown frontier validation with its admitted source close failure
           closeSpy.mockRestore();
           execSpy.mockRestore();
         }
+
         try {
           retryPendingWorkspaceDatabaseCloses();
         } catch (error) {
           cleanupErrors.push(error);
         }
       }
+
       if (bodyError !== undefined && cleanupErrors.length > 0)
         throw new AggregateError([bodyError, ...cleanupErrors], 'frontier validation and close retry failed');
+
       if (bodyError !== undefined) throw bodyError;
+
       if (cleanupErrors.length > 0) throw new AggregateError(cleanupErrors, 'frontier close retry remained pending');
+
       if (process.hrtime.bigint() - started >= 5_000_000_000n)
         throw new Error('frontier validation and close retry exceeded the default five-second deadline');
       mayDispose = true;
@@ -476,9 +523,11 @@ test.each([
     ({ binding, work, journal, snapshot, runId, databasePath }) => {
       // Prime admission and establish the actual successful caller before arming the close observer.
       expect(readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal }).status).toBe('suspended');
+
       if (bodyFails) {
         snapshot.status = 'unknown';
         const setup = new Database(databasePath, { strict: true });
+
         try {
           setup
             .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -487,6 +536,7 @@ test.each([
           setup.close();
         }
       }
+
       const beforeBytes = readFileSync(databasePath);
       const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
       const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
@@ -495,10 +545,13 @@ test.each([
       const pairedGates: Database[] = [];
       const closeOrder: string[] = [];
       const gatePath = path.join(binding.repositoryRoot, '.vida/storage-admission.v1.sqlite');
+
       const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
         if (path.resolve(this.filename) === gatePath && sql === 'BEGIN DEFERRED') pairedGates.push(this);
+
         return Reflect.apply(originalExec, this, [sql]);
       });
+
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
         force?: boolean,
@@ -506,21 +559,27 @@ test.each([
         const source = path.resolve(this.filename) === databasePath;
         const gate = this === pairedGates[0];
         const result = originalClose.call(this, force);
+
         if (gate) {
           closedGates.push(this);
           closeOrder.push('gate');
         }
+
         if (source) {
           closedSources.push(this);
           closeOrder.push('source');
+
           if (fence === 'identity') {
             renameSync(databasePath, databasePath + '.original');
             writeFileSync(databasePath, beforeBytes, { flag: 'wx' });
           }
         }
+
         return result;
       });
+
       let failure: unknown;
+
       try {
         readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal });
       } catch (error) {
@@ -530,18 +589,23 @@ test.each([
         execSpy.mockRestore();
         retryPendingWorkspaceDatabaseCloses();
       }
+
       expect(closedSources).toHaveLength(1);
       expect(closedGates).toHaveLength(1);
       expect(closeOrder).toEqual(['source', 'gate']);
       const closedSource = closedSources[0];
       const closedGate = closedGates[0];
+
       if (!closedSource) throw new Error('post-close fence did not observe its exact source');
+
       if (!closedGate) throw new Error('post-close fence did not observe its paired gate close');
       expect(() => closedSource.query('SELECT 1').get()).toThrow();
       expect(() => closedGate.query('SELECT 1').get()).toThrow();
       const fenceError: unknown = bodyFails && failure instanceof AggregateError ? failure.errors[1] : failure;
+
       if (bodyFails) {
         expect(failure).toBeInstanceOf(AggregateError);
+
         if (!(failure instanceof AggregateError))
           throw new Error('frontier validation was lost at its post-close fence');
         expect(failure.errors).toHaveLength(2);
@@ -550,7 +614,9 @@ test.each([
           'Session engine: retained original run is not a suspended snapshot',
         );
       }
+
       expect(fenceError).toBeInstanceOf(Error);
+
       if (!(fenceError instanceof Error)) throw new Error('post-close fence did not reject');
       expect(fenceError.message).toMatch(/database was substituted/u);
     },
@@ -566,9 +632,11 @@ test('reads a retained unissued developer frontier and verifies the successful o
       expect(binding.config.control.work_root).toBe('.agent/current-work');
       expect(runtimeConfigDigest(binding.config)).not.toBe(work.binding.config_digest);
       const before = new Database(databasePath, { readonly: true, strict: true });
+
       const beforeRow = before
         .query<{ snapshot: string }, []>('SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
         .get();
+
       if (beforeRow === null) throw new Error('retained fixture snapshot is missing');
       const beforeBytes = beforeRow.snapshot;
       before.close(true);
@@ -585,9 +653,11 @@ test('reads a retained unissued developer frontier and verifies the successful o
       });
 
       const after = new Database(databasePath, { readonly: true, strict: true });
+
       const afterRow = after
         .query<{ snapshot: string }, []>('SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
         .get();
+
       if (afterRow === null) throw new Error('retained fixture snapshot disappeared');
       expect(afterRow.snapshot).toBe(beforeBytes);
       after.close(true);
@@ -627,15 +697,18 @@ test('rejects retained config, scope, run, selection, and successful-prefix drif
     (fixtureValue: ReturnType<typeof fixture>) => {
       const { snapshot } = fixtureValue;
       const observation = snapshot.context['wave-0'].output.observations[0];
+
       if (observation === undefined) throw new Error('fixture prefix observation is missing');
       observation.summary = 'changed prefix';
     },
   ];
+
   for (const mutate of mutations) {
     withFixture((fixtureValue) => {
       const { binding, work, journal, snapshot, runId, databasePath } = fixtureValue;
       mutate(fixtureValue);
       const database = new Database(databasePath, { strict: true });
+
       try {
         database
           .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -643,6 +716,7 @@ test('rejects retained config, scope, run, selection, and successful-prefix drif
       } finally {
         database.close();
       }
+
       expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow();
     });
   }
@@ -673,12 +747,15 @@ test('rejects issued and unknown frontier outcomes, and corrective work', () => 
       Object.assign(journal.items[0]!.request, { corrective_execution: { schema: 'CorrectiveExecution/v1' } });
     },
   ];
+
   for (const mutate of mutations) {
     withFixture((fixtureValue) => {
       const { binding, work, journal, snapshot, runId, databasePath } = fixtureValue;
       mutate(fixtureValue);
+
       if (snapshot.status !== 'suspended') {
         const database = new Database(databasePath, { strict: true });
+
         try {
           database
             .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -687,6 +764,7 @@ test('rejects issued and unknown frontier outcomes, and corrective work', () => 
           database.close();
         }
       }
+
       expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow();
     });
   }
@@ -724,11 +802,15 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
       },
       projector = createSessionActionProjector(config, selection, workflowId, 'high'),
       waveIndex = projector.executableWaveIndices(correctiveExecution.stage_ids)[0];
+
     if (waveIndex === undefined) throw new Error('configured correction has no executable wave');
+
     const actions = projector.actionsForWave(context, waveIndex, [], correctiveExecution),
       action = actions.find((entry) => entry.stage_id === 'develop_task');
+
     if (!action) throw new Error('configured corrective develop action is missing');
     expect(actions).toHaveLength(1);
+
     const request = buildSessionBridgeRequest({
         runId: engineRunId,
         workflowId,
@@ -775,11 +857,13 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
         corrective_execution: correctiveExecution,
       }),
       parsedCorrection = journal.corrective_execution;
+
     if (!parsedCorrection) throw new Error('codec-parsed corrective request omitted its authority');
     expect(Object.getPrototypeOf(parsedCorrection)).toBeNull();
     expect(Object.isFrozen(parsedCorrection)).toBe(true);
 
     const database = new Database(databasePath, { strict: true });
+
     try {
       database
         .query('UPDATE mastra_workflow_snapshot SET workflow_name=?,run_id=?,snapshot=jsonb(?) WHERE run_id=?')
@@ -787,6 +871,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
     } finally {
       database.close();
     }
+
     const currentBinding = {
       ...originalBinding,
       config,
@@ -797,6 +882,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
       lifecycleRisk: 'high' as const,
       correctiveExecution: parsedCorrection,
     };
+
     let inspected: ReturnType<typeof readSessionEngineSnapshot> | undefined;
     expect(() => {
       inspected = readSessionEngineSnapshot(currentBinding);
@@ -836,6 +922,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
       enumerable: true,
       get() {
         generationReads += 1;
+
         return 1;
       },
     });
@@ -848,6 +935,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
       const inherited = { ...parsedCorrection, authorization: { ...parsedCorrection.authorization } },
         owner = field === 'correction_generation' ? inherited : inherited.authorization,
         previous = Object.getOwnPropertyDescriptor(Object.prototype, field);
+
       const value: unknown = Reflect.get(owner, field);
       let inheritedReads = 0;
       Reflect.deleteProperty(owner, field);
@@ -855,16 +943,20 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
         configurable: true,
         get() {
           inheritedReads += 1;
+
           return value;
         },
       });
+
       try {
         let rejection: unknown;
+
         try {
           readSessionEngineSnapshot({ ...currentBinding, correctiveExecution: inherited });
         } catch (error) {
           rejection = error;
         }
+
         expect(inheritedReads).toBe(0);
         expect(rejection).toBeInstanceOf(Error);
         expect(rejection instanceof Error ? rejection.message : rejection).toMatch(new RegExp(field));
@@ -876,15 +968,19 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
 
     const changedSnapshot = structuredClone(snapshot),
       snapshotContext = changedSnapshot.context;
+
     if (!isPlainRecord(snapshotContext)) throw new Error('corrective snapshot context is invalid');
     const suspendedStep = snapshotContext[stepId];
+
     if (!isPlainRecord(suspendedStep) || !isPlainRecord(suspendedStep.suspendPayload))
       throw new Error('corrective suspended step is invalid');
     const requests = suspendedStep.suspendPayload.requests;
+
     if (!Array.isArray(requests) || !isPlainRecord(requests[0]) || !isPlainRecord(requests[0].corrective_execution))
       throw new Error('corrective suspended request is invalid');
     requests[0].corrective_execution.stage_ids = ['test_task'];
     const changedDatabase = new Database(databasePath, { strict: true });
+
     try {
       changedDatabase
         .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
@@ -892,6 +988,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
     } finally {
       changedDatabase.close();
     }
+
     expect(() => readSessionEngineSnapshot(currentBinding)).toThrow(/configured frontier requests/);
   });
 });
@@ -900,18 +997,22 @@ test('rejects a substituted database inode and duplicate retained run rows', () 
   withFixture(({ binding, work, journal, databasePath }) => {
     const alias = databasePath + '.alias';
     linkSync(databasePath, alias);
+
     try {
       expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow(/unsafe/);
     } finally {
       rmSync(alias, { force: true });
     }
+
     const database = new Database(databasePath, { strict: true });
+
     try {
       const original = database
         .query<{ workflow_name: string; run_id: string; snapshot: string }, []>(
           'SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot',
         )
         .get();
+
       if (original === null) throw new Error('retained fixture row is missing');
       database
         .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))')
@@ -919,6 +1020,7 @@ test('rejects a substituted database inode and duplicate retained run rows', () 
     } finally {
       database.close();
     }
+
     expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow(/ambiguous/);
   });
 });
@@ -929,8 +1031,10 @@ test('rejects adjacent large inode identities at the admitted snapshot close fen
     const originalIno = 9_007_199_254_740_992n;
     let matchingStats = 0;
     const originalStat = fs.lstatSync;
+
     const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
       const observed = originalStat(...args);
+
       if (
         observed !== undefined &&
         args[0] === databasePath &&
@@ -943,10 +1047,13 @@ test('rejects adjacent large inode identities at the admitted snapshot close fen
         const exact = Object.create(observed) as typeof observed;
         Reflect.set(exact, 'dev', expectedDev);
         Reflect.set(exact, 'ino', ino);
+
         return exact;
       }
+
       return observed;
     }) as typeof fs.lstatSync);
+
     try {
       expect(() =>
         readRetainedUnissuedSessionEngineSnapshot(binding, {
@@ -967,30 +1074,37 @@ test('A1 retained engine census ceiling denies as availability bound, not target
   withFixture(({ binding, work, journal, databasePath, runId }) => {
     expect(readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal }).status).toBe('suspended');
     const database = new Database(databasePath, { strict: true });
+
     try {
       const insert = database.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))');
+
       for (let index = 0; index < 256; index += 1) {
         insert.run('unrelated-workflow', `unrelated-run-${index}`, JSON.stringify({ padding: index }));
       }
     } finally {
       database.close();
     }
+
     let failure: unknown;
+
     try {
       readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal });
     } catch (error) {
       failure = error;
     }
+
     expect(failure).toBeInstanceOf(Error);
     const message = failure instanceof Error ? failure.message : '';
     expect(message).toContain('retained unissued engine census exceeds bound');
     expect(message).not.toContain('identity is missing or ambiguous');
     // The target row remains present: the ceiling is not evidence of absence.
     const check = new Database(databasePath, { strict: true });
+
     try {
       const row = check
         .query<{ count: number }, [string]>('SELECT count(*) AS count FROM mastra_workflow_snapshot WHERE run_id=?')
         .get(runId);
+
       expect(row?.count).toBe(1);
     } finally {
       check.close();
@@ -1000,6 +1114,7 @@ test('A1 retained engine census ceiling denies as availability bound, not target
   // before any identity result for the retained run.
   withFixture(({ binding, work, journal, databasePath, runId }) => {
     const database = new Database(databasePath, { strict: true });
+
     try {
       database
         .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
@@ -1007,14 +1122,17 @@ test('A1 retained engine census ceiling denies as availability bound, not target
     } finally {
       database.close();
     }
+
     expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow(
       'retained unissued engine census bytes exceed bound',
     );
     const check = new Database(databasePath, { strict: true });
+
     try {
       const row = check
         .query<{ count: number }, [string]>('SELECT count(*) AS count FROM mastra_workflow_snapshot WHERE run_id=?')
         .get(runId);
+
       expect(row?.count).toBe(1);
     } finally {
       check.close();

@@ -5,11 +5,13 @@ import { exactFullCoverage } from '../tooling/coverage-math.ts';
 import { validateIstanbulFileCoverage } from '../tooling/coverage-counters.ts';
 
 const file = '/tmp/coverage-counters-fixture.ts';
+
 const source = `export function choose(flag: boolean): string {
   if (flag) return 'yes';
   return 'no';
 }
 `;
+
 const expected = instrumentSource(file, source).fileCoverage;
 
 function freshCoverage() {
@@ -19,6 +21,7 @@ function freshCoverage() {
 function firstKey(map: Record<string, unknown>, label: string): string {
   const key = Object.keys(map)[0];
   assert.ok(key, `fixture must contain a ${label}`);
+
   return key;
 }
 
@@ -99,6 +102,7 @@ test('Istanbul validator rejects branch counter arrays with the wrong arm cardin
 test('Istanbul validator rejects malformed statement counters without coercion', () => {
   const statementId = firstKey(expected.statementMap, 'statement');
   const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
+
   for (const value of malformed) {
     const coverage = freshCoverage();
     (coverage.s as Record<string, unknown>)[statementId] = value;
@@ -109,6 +113,7 @@ test('Istanbul validator rejects malformed statement counters without coercion',
 test('Istanbul validator rejects malformed, sparse branch arm counters', () => {
   const branchId = firstKey(expected.branchMap, 'branch');
   const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
+
   for (const value of malformed) {
     const coverage = freshCoverage();
     (coverage.b as Record<string, unknown>)[branchId] = [value, 0];

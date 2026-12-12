@@ -27,7 +27,9 @@ export async function withReadonlyDispatchHostFixture(
           console.info('Readonly dispatch Host fixture root: ' + root);
         },
       });
+
       fixture = current;
+
       if (performance.now() >= deadline) throw new Error('Readonly dispatch fixture setup exhausted its deadline');
       await body(current, deadline);
       expect(performance.now()).toBeLessThan(deadline);
@@ -38,6 +40,7 @@ export async function withReadonlyDispatchHostFixture(
       } finally {
         if (ownedRoot) console.info('Retained issued UNKNOWN readonly dispatch fixture: ' + ownedRoot);
       }
+
       expect(performance.now()).toBeLessThan(deadline);
     },
     'Readonly dispatch Host fixture',
@@ -49,14 +52,18 @@ export function pauseReadonlyDispatchHostFixture(current: Awaited<ReturnType<typ
   const ledger = initialSourceHostLedger(current);
   const unissued = initialSourceJournal(current);
   expect(current.config.agents.profiles.researcher?.egress_policy).toBe('none');
+
   const issued = unissued.state.items.every((entry) => entry.issue_id === null)
     ? ledger.issueWave(current.identity.work_id, 1, unissued.version)
     : unissued;
+
   const pending = issued.state.items.filter((entry) => entry.issue_id !== null && entry.observation === null);
   expect(pending).toHaveLength(1);
   const item = pending[0];
+
   if (!item) throw new Error('Issued readonly dispatch item fixture is missing');
   const issueId = item.issue_id;
+
   if (!issueId) throw new Error('Issued readonly dispatch identity fixture is missing');
   expect(issued.resume_status).toBe('issued_outcome_uncertain');
   expect(item.observation).toBeNull();
@@ -88,6 +95,7 @@ export function pauseReadonlyDispatchHostFixture(current: Awaited<ReturnType<typ
   expect(paused.work.lease).toBeNull();
   expect(paused.work.execution.status).toBe('suspended');
   expect(journal).toEqual(issued);
+
   const plan = buildReadOnlyDispatchRepairPlan({
     repositoryRoot: current.root,
     config: current.config,
@@ -103,6 +111,8 @@ export function pauseReadonlyDispatchHostFixture(current: Awaited<ReturnType<typ
     timestamp: new Date().toISOString(),
     snapshot: store.readWorkSessionSnapshot(current.identity),
   });
+
   const db = initialSourceHostDatabase(current);
+
   return { store, ledger, item, issueId, paused, journal, plan, db };
 }

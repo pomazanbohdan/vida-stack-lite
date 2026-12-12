@@ -74,6 +74,7 @@ function withExistingDatabaseFixture(
 
     if (root) {
       const expired = process.hrtime.bigint() - started >= testBudgetNs;
+
       if (bodyPassed && cleanupErrors.length === 0 && !expired) {
         try {
           rmSync(root, { recursive: true, force: true });
@@ -81,6 +82,7 @@ function withExistingDatabaseFixture(
           cleanupErrors.push(error);
         }
       }
+
       if (bodyFailed || cleanupErrors.length > 0 || expired)
         console.error(`Retained failed or expired workspace database fixture: ${root}`);
     }
@@ -91,10 +93,12 @@ function withExistingDatabaseFixture(
       [bodyError, ...cleanupErrors],
       `workspace database fixture body and cleanup failed; retained root: ${root ?? '(root creation failed)'}`,
     );
+
   if (bodyFailed) {
     if (root) console.error(`Retained workspace database fixture after body failure: ${root}`);
     throw bodyError;
   }
+
   if (cleanupErrors.length > 0)
     throw new AggregateError(
       cleanupErrors,
@@ -116,6 +120,7 @@ const bootstrapBinding = {
 function flattenErrors(value: unknown, seen = new Set<unknown>()): unknown[] {
   if (!(value instanceof AggregateError) || seen.has(value)) return [value];
   seen.add(value);
+
   return value.errors.flatMap((error) => flattenErrors(error, seen));
 }
 
@@ -146,6 +151,7 @@ async function thrownByAsync(work: () => Promise<unknown>): Promise<{
 test('native sync close accumulator preserves each exact terminal outcome', () => {
   const bodyError = new Error('sync body failed');
   const closeError = new Error('sync close failed');
+
   const cases = [
     { name: 'success', bodyFails: false, closeFails: false },
     { name: 'body only', bodyFails: true, closeFails: false },
@@ -156,16 +162,19 @@ test('native sync close accumulator preserves each exact terminal outcome', () =
   for (const scenario of cases) {
     const database = new Database(':memory:');
     let closeAttempts = 0;
+
     const result = thrownBy(() =>
       withWorkspaceDatabaseClose(
         database,
         () => {
           if (scenario.bodyFails) throw bodyError;
+
           return 'native result';
         },
         (owned) => {
           expect(owned).toBe(database);
           closeAttempts += 1;
+
           if (scenario.closeFails) throw closeError;
           closeNativeWorkspaceDatabase(owned);
         },
@@ -174,6 +183,7 @@ test('native sync close accumulator preserves each exact terminal outcome', () =
     );
 
     expect(closeAttempts).toBe(1);
+
     if (!scenario.bodyFails && !scenario.closeFails) {
       expect(result).toEqual({ threw: false, value: 'native result' });
       expect(() => database.query('SELECT 1').get()).toThrow();
@@ -195,6 +205,7 @@ test('native sync close accumulator preserves each exact terminal outcome', () =
 test('native async close accumulator awaits work and preserves each exact terminal outcome', async () => {
   const bodyError = new Error('async body failed');
   const closeError = new Error('async close failed');
+
   const cases = [
     { name: 'success', bodyFails: false, closeFails: false },
     { name: 'body only', bodyFails: true, closeFails: false },
@@ -206,28 +217,34 @@ test('native async close accumulator awaits work and preserves each exact termin
     const database = new Database(':memory:');
     let closeAttempts = 0;
     let result: { readonly threw: boolean; readonly error?: unknown };
+
     try {
       const value = await withWorkspaceDatabaseCloseAsync(
         database,
         async () => {
           await Promise.resolve();
+
           if (scenario.bodyFails) throw bodyError;
+
           return 'native result';
         },
         (owned) => {
           expect(owned).toBe(database);
           closeAttempts += 1;
+
           if (scenario.closeFails) throw closeError;
           closeNativeWorkspaceDatabase(owned);
         },
         `async ${scenario.name}`,
       );
+
       result = { threw: false, error: value };
     } catch (error) {
       result = { threw: true, error };
     }
 
     expect(closeAttempts).toBe(1);
+
     if (!scenario.bodyFails && !scenario.closeFails) {
       expect(result).toEqual({ threw: false, error: 'native result' });
       expect(() => database.query('SELECT 1').get()).toThrow();
@@ -250,18 +267,23 @@ test('native async close waits for owned work before closing its handle', async 
   const database = new Database(':memory:');
   let signalStarted: (() => void) | undefined;
   let releaseWork: (() => void) | undefined;
+
   const started = new Promise<void>((resolve) => {
     signalStarted = resolve;
   });
+
   const blockedWork = new Promise<void>((resolve) => {
     releaseWork = resolve;
   });
+
   let closeAttempts = 0;
+
   const pending = withWorkspaceDatabaseCloseAsync(
     database,
     async () => {
       signalStarted?.();
       await blockedWork;
+
       return 'settled result';
     },
     (owned) => {
@@ -288,18 +310,23 @@ test('native async close waits for delayed owned cleanup before returning or ret
     const database = new Database(':memory:');
     let signalCloseStarted: (() => void) | undefined;
     let releaseClose: (() => void) | undefined;
+
     const closeStarted = new Promise<void>((resolve) => {
       signalCloseStarted = resolve;
     });
+
     const blockedClose = new Promise<void>((resolve) => {
       releaseClose = resolve;
     });
+
     let closeAttempts = 0;
     let settled = false;
+
     const pending = withWorkspaceDatabaseCloseAsync(
       database,
       async () => {
         if (bodyFails) throw bodyError;
+
         return 'native result';
       },
       async (owned) => {
@@ -327,6 +354,7 @@ test('native async close waits for delayed owned cleanup before returning or ret
     } else {
       expect(await pending).toBe('native result');
     }
+
     expect(settled).toBe(true);
     expect(closeAttempts).toBe(1);
     expect(() => database.query('SELECT 1').get()).toThrow();
@@ -340,11 +368,13 @@ test('native async close-only and body-plus-close failures preserve exact causes
     const database = new Database(':memory:');
     let closeAttempts = 0;
     let outcome: unknown;
+
     try {
       await withWorkspaceDatabaseCloseAsync(
         database,
         async () => {
           if (bodyFails) throw undefined;
+
           return 'native result';
         },
         async (owned) => {
@@ -360,12 +390,14 @@ test('native async close-only and body-plus-close failures preserve exact causes
     }
 
     expect(closeAttempts).toBe(1);
+
     if (bodyFails) {
       expect(outcome).toBeInstanceOf(AggregateError);
       expect((outcome as AggregateError).errors).toEqual([undefined, closeError]);
     } else {
       expect(outcome).toBe(closeError);
     }
+
     expect(database.query<{ value: number }, []>('SELECT 1 AS value').get()).toEqual({ value: 1 });
     closeNativeWorkspaceDatabase(database);
   }
@@ -377,6 +409,7 @@ test('opaque ledger/bridge protocol control attempts both closes and preserves n
   const ledgerError = new Error('owned ledger close failed');
   const bridgeError = new Error('owned bridge close failed');
   const closeOrder: string[] = [];
+
   const owner = {
     ledgerAttempts: 0,
     bridgeAttempts: 0,
@@ -395,12 +428,14 @@ test('opaque ledger/bridge protocol control attempts both closes and preserves n
   };
 
   let ledgerOutcome: { readonly ok: true; readonly value: undefined } | { readonly ok: false; readonly error: unknown };
+
   try {
     await owner.closeLedger();
     ledgerOutcome = { ok: true, value: undefined };
   } catch (error) {
     ledgerOutcome = { ok: false, error };
   }
+
   const outcome = await thrownByAsync(() =>
     finishWorkspaceDatabaseCloseAsync(
       owner,
@@ -433,6 +468,7 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
       (fixture, addCleanup) => {
         writeFileSync(fixture.file, Buffer.from(image.bytes_base64, 'base64'));
         const before = readFileSync(fixture.file);
+
         const expected =
           failurePoint === 'schema'
             ? {
@@ -445,10 +481,12 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
                 ...image,
                 binding: { ...image.binding, operation_id: image.binding.operation_id + '-foreign' },
               };
+
         const validationMessage =
           failurePoint === 'schema'
             ? 'VIDA upgrade storage: initial schema closure differs'
             : 'VIDA upgrade storage: bootstrap sentinel belongs to another operation';
+
         const sourceCloseError = new Error(`injected ${failurePoint} inspection close interruption`);
         const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
         const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
@@ -457,6 +495,7 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
         let sourceCloseAttempts = 0;
         let closeSpyRestored = false;
         const failOnAttempt = failurePoint === 'schema' ? 2 : 1;
+
         const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
           this: Database,
           force?: boolean,
@@ -464,12 +503,16 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
           if (path.resolve(this.filename) === fixture.file) {
             sourceHandles.push(this);
             sourceCloseAttempts += 1;
+
             if (sourceCloseAttempts >= failOnAttempt) throw sourceCloseError;
             originalClose.call(this, force);
+
             return;
           }
+
           originalClose.call(this, force);
         });
+
         const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function <
           ParamsType extends SQLQueryBindings[],
         >(this: Database, sql: string, ...bindings: ParamsType[]): Changes {
@@ -478,14 +521,17 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
             sql.trim().toUpperCase() === 'BEGIN DEFERRED'
           )
             gateHandles.push(this);
+
           return originalExec.call(this, sql, ...bindings);
         });
+
         const restoreSpies = (): void => {
           if (closeSpyRestored) return;
           execSpy.mockRestore();
           closeSpy.mockRestore();
           closeSpyRestored = true;
         };
+
         addCleanup(restoreSpies);
         addCleanup(() => {
           restoreSpies();
@@ -493,11 +539,13 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
         });
 
         let failure: unknown;
+
         try {
           inspectInitialWorkspaceDatabaseImage(fixture.root, relative, expected);
         } catch (error) {
           failure = error;
         }
+
         expect(failure).toBeInstanceOf(AggregateError);
         const flattened = flattenErrors(failure);
         expect(flattened.some((error) => error instanceof Error && error.message === validationMessage)).toBe(true);
@@ -505,8 +553,10 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
         expect(sourceCloseAttempts).toBe(failOnAttempt);
         expect(sourceHandles).toHaveLength(failOnAttempt);
         const failedSource = sourceHandles.at(-1);
+
         if (!failedSource) throw new Error('inspection did not expose its source connection');
         const gate = gateHandles.at(-1);
+
         if (!gate) throw new Error('inspection did not expose its paired admission gate');
         expect(failedSource.query<{ value: number | bigint }, []>('SELECT 1 AS value').get()?.value).toBe(
           failurePoint === 'schema' ? 1n : 1,
@@ -546,6 +596,7 @@ test.skipIf(process.platform !== 'linux')('capture transfers cleanup custody bef
     let closed = false;
 
     let openError: unknown;
+
     try {
       openUnadmittedWorkspaceDatabase(fixture.root, 'db/workspace.sqlite', false, false, (database) => {
         captured = database;
@@ -564,6 +615,7 @@ test.skipIf(process.platform !== 'linux')('capture transfers cleanup custody bef
 
     expect(openError).toBeInstanceOf(Error);
     expect(String(openError)).toMatch(/file or parent changed during open/u);
+
     if (!captured) throw new Error('capture callback did not observe the native database');
     const database = captured;
     expect(() => workspaceDatabaseFileIdentity(database)).toThrow(/no verified existing-file identity/u);
@@ -583,12 +635,16 @@ test('reusing one admission cannot replace its existing source connection owner'
     let sourceCloseAttempts = 0;
     let sourceClosed = false;
     let pairedCloseCompleted = false;
+
     const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
       if (this === source) sourceCloseAttempts += 1;
       const result = originalClose.call(this, force);
+
       if (this === source) sourceClosed = true;
+
       return result;
     });
+
     addCleanup(() => {
       if (!pairedCloseCompleted) {
         try {
@@ -627,39 +683,51 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
     if (process.platform === 'win32') {
       // Bun's open SQLite handle prevents a physical rename on Windows.
       const nativeStat = fs.lstatSync;
+
       const statSpy = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
         const observed = nativeStat(...args);
+
         if (gateReplaced && args[0] === gatePath && observed && typeof observed.ino === 'bigint')
           return Object.assign(observed, { ino: observed.ino + 1n });
+
         return observed;
       }) as typeof fs.lstatSync);
+
       addCleanup(() => statSpy.mockRestore());
     }
 
     const nativeFreeze = Reflect.get(Object, 'freeze') as <T>(value: T) => Readonly<T>;
     const nativeExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
     const nativeClose = Reflect.get(Database.prototype, 'close') as (this: Database, force?: boolean) => void;
+
     const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
       if (sql.trim().toUpperCase() === 'BEGIN DEFERRED') gateReceivers.push(this);
+
       return nativeExec.call(this, sql);
     });
+
     const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       force?: boolean,
     ): void {
       if (this === gateReceivers[0]) gateCloseAttempts += 1;
+
       return nativeClose.call(this, force);
     });
+
     const freezeSpy = spyOn(Object, 'freeze').mockImplementation(<T>(value: T): Readonly<T> => {
       const frozen = nativeFreeze(value);
       const actualAdmission: unknown = frozen;
+
       if (typeof actualAdmission === 'object' && actualAdmission !== null && 'schema' in actualAdmission) {
         const schema: unknown = Reflect.get(actualAdmission, 'schema');
         const savedClose: unknown = Reflect.get(actualAdmission, 'close');
+
         if (schema === 'VidaStorageReadAdmission/v1' && typeof savedClose === 'function') {
           closeCapturedAdmission = () => {
             Reflect.apply(savedClose, actualAdmission, []);
           };
+
           if (process.platform === 'win32') gateReplaced = true;
           else {
             renameSync(gatePath, displacedGatePath);
@@ -667,14 +735,17 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
           }
         }
       }
+
       return frozen;
     });
+
     addCleanup(() => freezeSpy.mockRestore());
     addCleanup(() => execSpy.mockRestore());
     addCleanup(() => closeSpy.mockRestore());
     addCleanup(() => closeCapturedAdmission?.());
 
     let openError: unknown;
+
     try {
       openDatabaseWithStorageAdmission(fixture.root, workspaceId, relative, () => {
         openerCalls += 1;
@@ -691,6 +762,7 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
     expect(gateReceivers).toHaveLength(1);
     expect(gateCloseAttempts).toBe(1);
     const gate = gateReceivers[0];
+
     if (!gate) throw new Error('gate transaction receiver was not captured');
     expect(() => gate.query('SELECT 1').get()).toThrow();
   });
@@ -707,19 +779,27 @@ test('capture failure retains the exact native handle until shared retry closes 
     let closeAttempts = 0;
     let closed = false;
     // This interrupts before native close; it tests cleanup custody, not native I/O close failure.
+
     const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
       if (this === captured) {
         closeAttempts += 1;
+
         if (closeAttempts === 1) throw firstCloseError;
+
         if (closeAttempts === 2) throw secondCloseError;
       }
+
       const result = originalClose.call(this, force);
+
       if (this === captured) closed = true;
+
       return result;
     });
+
     addCleanup(() => closeSpy.mockRestore());
 
     let openError: unknown;
+
     try {
       openUnadmittedWorkspaceDatabase(fixture.root, 'db/workspace.sqlite', false, true, (database) => {
         captured = database;
@@ -737,27 +817,33 @@ test('capture failure retains the exact native handle until shared retry closes 
 
     expect(openError).toBe(captureError);
     expect(closeAttempts).toBe(0);
+
     if (!captured) throw new Error('capture callback did not observe the native database');
     const database = captured;
     expect(database.query<{ value: bigint }, []>('SELECT 1 AS value').get()).toEqual({ value: 1n });
 
     let callerCloseError: unknown;
+
     try {
       closeNativeWorkspaceDatabase(database);
     } catch (error) {
       callerCloseError = error;
     }
+
     expect(callerCloseError).toBe(firstCloseError);
     expect(closeAttempts).toBe(1);
     expect(() => retainFailedWorkspaceDatabaseClose(database, () => {})).toThrow(/another cleanup owner/u);
 
     let retryError: unknown;
+
     try {
       retryPendingWorkspaceDatabaseCloses();
     } catch (error) {
       retryError = error;
     }
+
     expect(retryError).toBeInstanceOf(AggregateError);
+
     if (!(retryError instanceof AggregateError))
       throw new Error('expected aggregate shared retry failure', { cause: retryError });
     expect(retryError.errors).toEqual([secondCloseError]);
@@ -796,8 +882,10 @@ test('raw open preserves exact large stat identities from the native stat bounda
     const expectedDev = 9_007_199_254_740_992n;
     const expectedIno = 9_007_199_254_740_993n;
     const originalStat = fs.lstatSync;
+
     const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
       const observed = originalStat(...args);
+
       if (
         observed !== undefined &&
         args[0] === fixture.file &&
@@ -808,15 +896,20 @@ test('raw open preserves exact large stat identities from the native stat bounda
         const exact = Object.create(observed) as typeof observed;
         Reflect.set(exact, 'dev', expectedDev);
         Reflect.set(exact, 'ino', expectedIno);
+
         return exact;
       }
+
       return observed;
     }) as typeof fs.lstatSync);
+
     let database: Database | undefined;
+
     try {
       database = openUnadmittedWorkspaceDatabase(fixture.root, 'db/workspace.sqlite', false);
       addCleanup(() => {
         stats.mockRestore();
+
         if (database) closeNativeWorkspaceDatabase(database);
       });
       const identity = workspaceDatabaseFileIdentity(database);

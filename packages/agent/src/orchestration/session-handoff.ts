@@ -117,6 +117,7 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
 
 function seal(state: Omit<SessionWorkflowHandoff, 'digest'>): SessionWorkflowHandoff {
   assertCanonicalJsonValue(state, '$');
+
   return freezeJsonValue({ ...state, digest: canonicalJsonDigest(state) });
 }
 
@@ -157,6 +158,7 @@ export function validateSessionWorkflowHandoffFromConfig(
 ): void {
   assertLoadedRuntimeConfig(config);
   assertCurrent(config, state);
+
   if (state.status === 'awaiting_agent_outcomes') {
     requireCondition(
       canonicalJsonDigest(state.actions) === canonicalJsonDigest(waveActions(config, state)),
@@ -221,6 +223,7 @@ export function createSessionActionProjector(
   lifecycleRisk?: WorkflowLifecycleRisk,
 ) {
   const compiled = compileDevelopmentWorkflow(config, selection.team, workflowId, selection.risk_flags, lifecycleRisk);
+
   return {
     executableWaveIndices: (correctiveStageIds?: readonly string[]) =>
       executableWorkflowWaveIndices(compiled, correctiveStageIds),
@@ -235,15 +238,18 @@ export function createSessionActionProjector(
       assertLoadedRuntimeConfig(config);
       const wave = compiled.waves[waveIndex];
       requireCondition(wave !== undefined, 'session handoff wave is unavailable');
+
       const selectedWave = correctiveExecution
         ? wave.filter((stage) => correctiveExecution.stage_ids.includes(stage.id))
         : wave;
+
       return selectedWave
         .flatMap((stage) =>
           stage.assignments.map((assignment) => {
             const index = config.workflows[workflowId]!.stages.find(
               (configuredStage) => configuredStage.id === stage.id,
             )!.assignments.indexOf(assignment);
+
             requireCondition(index >= 0, 'session assignment is not in the configured stage');
             const profile = config.agents.profiles[assignment.profile];
             const instructions = config.agents.role_instructions[assignment.role];
@@ -253,6 +259,7 @@ export function createSessionActionProjector(
             const egressPolicy = config.agents.egress_policies[profile.egress_policy];
             requireCondition(toolPolicy, 'session handoff tool policy is unavailable');
             requireCondition(egressPolicy, 'session handoff egress policy is unavailable');
+
             return {
               action_id: canonicalJsonDigest({
                 ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
@@ -326,14 +333,17 @@ export function allowsSharedInvocationForConfiguredSlots(
   )
     return false;
   const stage = config.workflows.task_execution?.stages.find((candidate) => candidate.id === left.stage_id);
+
   if (!stage || stage.kind !== 'validate' || stage.mode !== 'parallel') return false;
   const assignments = [stage.assignments[left.assignment_index], stage.assignments[right.assignment_index]];
+
   if (
     !assignments.every(
       (assignment) => assignment && config.agents.profiles[assignment.profile]?.mutation_scope === 'none',
     )
   )
     return false;
+
   return (
     canonicalJsonDigest(assignments.map((assignment) => assignment!.role).sort()) ===
     canonicalJsonDigest(['correctness-validator', 'requirements-validator'])
@@ -384,6 +394,7 @@ export function prepareSessionWorkflowHandoff(
   context: SessionHandoffContext,
 ): SessionWorkflowHandoff {
   const config = loadRuntimeConfig(repositoryRoot);
+
   return prepareSessionWorkflowHandoffFromConfig(config, selection, context);
 }
 
@@ -397,6 +408,7 @@ export function prepareSessionWorkflowHandoffFromConfig(
   assertCanonicalJsonValue(context, '$');
   assertContext(context);
   const selected = selectWorkflow(config, selection);
+
   const base = {
     schema: 'SessionWorkflowHandoff/v1' as const,
     config_digest: runtimeConfigDigest(config),
@@ -408,8 +420,10 @@ export function prepareSessionWorkflowHandoffFromConfig(
     status: 'awaiting_agent_outcomes' as const,
     outcomes: [] as readonly SessionAgentOutcome[],
   };
+
   const actions = waveActions(config, base);
   requireCondition(actions.length > 0, 'session handoff has no executable first-wave assignment');
+
   return seal({ ...base, actions });
 }
 
@@ -437,6 +451,7 @@ export function advanceSessionWorkflowHandoffFromConfig(
   );
   assertCanonicalJsonValue(outcomes, '$');
   requireCondition(outcomes.length === expected.length, 'session handoff requires every wave outcome');
+
   for (const [index, outcome] of outcomes.entries()) validateSessionAgentOutcome(state, expected[index]!, outcome);
   const reportPairs = outcomes.map((outcome, index) => ({ action: expected[index]!, outcome }));
   requireCondition(
@@ -447,10 +462,12 @@ export function advanceSessionWorkflowHandoffFromConfig(
     'session handoff tool call reference was replayed from a prior wave',
   );
   const byReference = new Map<string, typeof reportPairs>();
+
   for (const pair of reportPairs) {
     const reference = pair.outcome.session_result.tool_call_ref;
     byReference.set(reference, [...(byReference.get(reference) ?? []), pair]);
   }
+
   for (const pairs of byReference.values())
     if (pairs.length > 1)
       requireCondition(
@@ -468,13 +485,16 @@ export function advanceSessionWorkflowHandoffFromConfig(
   const recorded = [...state.outcomes, ...outcomes];
   const failed = outcomes.some((outcome) => outcome.status === 'reported_failed');
   const nextIndex = state.wave_index + 1;
+
   const waves = compileDevelopmentWorkflow(
     config,
     state.selection.team,
     state.workflow_id,
     state.selection.risk_flags,
   ).waves;
+
   const { digest: _previousDigest, ...body } = state;
+
   if (failed || nextIndex === waves.length)
     return seal({
       ...body,
@@ -486,6 +506,7 @@ export function advanceSessionWorkflowHandoffFromConfig(
   const next = { ...body, wave_index: nextIndex, status: 'awaiting_agent_outcomes' as const, outcomes: recorded };
   const actions = waveActions(config, next);
   requireCondition(actions.length > 0, 'session handoff next wave has no executable assignment');
+
   return seal({ ...next, actions });
 }
 

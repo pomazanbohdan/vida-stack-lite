@@ -23,26 +23,32 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 async function parseReceipt(text: string) {
   const value: unknown = JSON.parse(text);
   const schema = await readFile(path.join(packageRoot, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
+
   return validateRuntimeInitializationReceipt(value, schema);
 }
 
 async function inventory(root: string, relative = ''): Promise<string[]> {
   const entries = await readdir(path.join(root, relative), { withFileTypes: true });
   const result: string[] = [];
+
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const name = relative ? `${relative}/${entry.name}` : entry.name;
     result.push(name);
+
     if (entry.isDirectory()) result.push(...(await inventory(root, name)));
     else result.push((await readFile(path.join(root, name))).toString('base64'));
   }
+
   return result;
 }
 
 async function fixture() {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-plan-')));
+
   for (const dir of ['one', 'two', 'three']) await mkdir(path.join(root, dir));
   const request = { projectRoot: root, repository: 'example', projectMappings: ['one=one', 'two=two'] };
   await initializeProjectFromBundle(request, packageRoot);
+
   return { root, request, desired: { ...request, projectMappings: [...request.projectMappings, 'three=three'] } };
 }
 
@@ -50,6 +56,7 @@ test('plans two to three projects without writing and preserves unrelated YAML',
   const started = performance.now();
   const { root, desired } = await fixture();
   let completed = false;
+
   try {
     await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
@@ -65,6 +72,7 @@ test('plans two to three projects without writing and preserves unrelated YAML',
     expect(captured.targetConfig).toContain('# private-comment-do-not-publish');
     const previous = parseRuntimeConfigYaml(original);
     const target = parseRuntimeConfigYaml(captured.targetConfig);
+
     if (previous.schema !== 'AgentRuntimeConfig/v1' || target.schema !== 'AgentRuntimeConfig/v1')
       throw new Error('Fixture requires v1 runtime configs');
     expect(target.projects.slice(0, 2)).toEqual([...previous.projects]);
@@ -76,6 +84,7 @@ test('plans two to three projects without writing and preserves unrelated YAML',
     const planPath = path.join(root, 'configuration-plan-test.json');
     const misleading = { ...publicPlan, changes: { ...publicPlan.changes, added_projects: [] } };
     await writeFile(planPath, JSON.stringify(misleading), { flag: 'wx' });
+
     try {
       const withPlan = await inventory(root);
       await Promise.resolve(
@@ -99,6 +108,7 @@ test('plans two to three projects without writing and preserves unrelated YAML',
     } finally {
       await rm(planPath);
     }
+
     expect(await inventory(root)).toEqual(before);
     const altered = parseDocument(await readFile(configPath, 'utf8'));
     altered.setIn(['runtime', 'bundle'], 'foreign-bundle');
@@ -106,6 +116,7 @@ test('plans two to three projects without writing and preserves unrelated YAML',
     altered.setIn(['runtime', 'instruction_root'], 'foreign-bundle/instructions');
     altered.setIn(['runtime', 'tooling_root'], 'foreign-bundle/tooling');
     const sourceIndex = previous.knowledge.sources.findIndex((source) => source.id === 'runtime-development-lifecycle');
+
     if (sourceIndex < 0 || previous.knowledge.sources[sourceIndex]?.kind !== 'local')
       throw new Error('Fixture needs the local lifecycle knowledge source');
     altered.setIn(
@@ -146,28 +157,33 @@ test('plans two to three projects without writing and preserves unrelated YAML',
     completed = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (completed) expect(performance.now() - started).toBeLessThanOrEqual(30000);
   }
 }, 30000);
 
 test('relocation planning reads one projected file inventory and validates target references', async () => {
   const { root, request } = await fixture();
+
   try {
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
     const document = parseDocument(await readFile(configPath, 'utf8'));
     const projectedMarker = 'three/nested/marker.md';
+
     const projectedSource = {
       id: 'project-note',
       kind: 'local' as const,
       title: 'Project note',
       location: 'three/nested/note.md',
     };
+
     const retainedSource = {
       id: 'retained-note',
       kind: 'local' as const,
       title: 'Retained note',
       location: 'one-neighbor.md',
     };
+
     await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     await mkdir(path.join(root, 'one/nested'));
     await writeFile(path.join(root, 'one/nested/marker.md'), 'marker');
@@ -181,8 +197,10 @@ test('relocation planning reads one projected file inventory and validates targe
     const before = await inventory(root);
     const observeContext = initCore.initializationObservationContext;
     let inventoryReads = 0;
+
     const spy = spyOn(initCore, 'initializationObservationContext').mockImplementation((input) => {
       const context = observeContext(input);
+
       return {
         ...context,
         validateReferences: (config, projection) =>
@@ -192,12 +210,14 @@ test('relocation planning reads one projected file inventory and validates targe
               ...move,
               get files() {
                 inventoryReads++;
+
                 return move.files;
               },
             })),
           ),
       };
     });
+
     try {
       const capture = captureConsumerConfiguration(desired);
       const target = parseRuntimeConfigYaml(capture.targetConfig);
@@ -213,11 +233,13 @@ test('relocation planning reads one projected file inventory and validates targe
     } finally {
       spy.mockRestore();
     }
+
     expect(await inventory(root)).toEqual(before);
 
     const sourceIndex = parseRuntimeConfigYaml(String(document)).knowledge.sources.findIndex(
       (source) => source.id === projectedSource.id,
     );
+
     expect(sourceIndex).toBeGreaterThanOrEqual(0);
     document.setIn(['knowledge', 'sources', sourceIndex, 'location'], 'one/nested/note.md');
     await writeFile(configPath, String(document));
@@ -244,9 +266,11 @@ test('relocation planning reads one projected file inventory and validates targe
 
 test('team access changes only for explicit valid grants and binds the request', async () => {
   const { root, desired } = await fixture();
+
   try {
     const original = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     const team = Object.keys(original.teams)[0];
+
     if (!team) throw new Error('Fixture needs a configured team');
     const plain = captureConsumerConfiguration(desired);
     const granted = captureConsumerConfiguration({ ...desired, teamProjectGrants: [`${team}=three`] });
@@ -255,6 +279,7 @@ test('team access changes only for explicit valid grants and binds the request',
     expect(granted.plan.changes.team_project_grants).toEqual([`${team}=three`]);
     expect(granted.plan.binding).not.toBe(plain.plan.binding);
     expect(target.teams[team]?.allowed_projects).toEqual([...(original.teams[team]?.allowed_projects ?? []), 'three']);
+
     for (const other of Object.keys(original.teams).filter((key) => key !== team))
       expect(target.teams[other]).toEqual(original.teams[other]);
     expect(() =>
@@ -263,6 +288,7 @@ test('team access changes only for explicit valid grants and binds the request',
     expect(() => planConsumerConfiguration({ ...desired, teamProjectGrants: ['missing-team=three'] })).toThrow();
     expect(() => planConsumerConfiguration({ ...desired, teamProjectGrants: [`${team}=missing-project`] })).toThrow();
     const existing = original.teams[team]?.allowed_projects[0];
+
     if (!existing) throw new Error('Fixture needs existing team access');
     expect(() => planConsumerConfiguration({ ...desired, teamProjectGrants: [`${team}=${existing}`] })).toThrow();
   } finally {
@@ -272,15 +298,18 @@ test('team access changes only for explicit valid grants and binds the request',
 
 test('pending receipt with different template hash is refused explicitly', async () => {
   const { root, desired } = await fixture();
+
   try {
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     const receipt = await parseReceipt(await readFile(receiptPath, 'utf8'));
+
     const altered = {
       ...receipt,
       templates: receipt.templates.map((entry, index) =>
         index === 0 ? { ...entry, template_sha256: '0'.repeat(64) } : entry,
       ),
     };
+
     await writeFile(receiptPath, JSON.stringify(altered));
     expect(() => planConsumerConfiguration(desired)).toThrow(/templates differ.*older bundle validation/i);
   } finally {
@@ -290,13 +319,17 @@ test('pending receipt with different template hash is refused explicitly', async
 
 test('an existing admission gate does not make the read-only plan ineligible', async () => {
   const { root, desired } = await fixture();
+
   try {
     expect(await Bun.file(path.join(root, '.vida/storage-admission.v1.sqlite')).exists()).toBe(true);
     const workspace = deriveWorkspaceId(desired.repository, root);
+
     const result = await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
       assertActive();
+
       return planConsumerConfiguration(desired);
     });
+
     expect(result.changes.added_projects).toEqual(['three']);
   } finally {
     console.info('Retained consumer fixture: ' + root);
@@ -305,14 +338,17 @@ test('an existing admission gate does not make the read-only plan ineligible', a
 
 test('pending receipt derivation preserves provenance and binds derived target without writing', async () => {
   const { root, desired } = await fixture();
+
   try {
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     const before = await readFile(receiptPath, 'utf8');
     const workspace = deriveWorkspaceId(desired.repository, root);
+
     const result = await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
       const capture = captureConsumerConfiguration(desired);
       const readText = spyOn(runtimeConfig, 'readRuntimePackageResourceText');
       const readBytes = spyOn(runtimeConfig, 'readRuntimePackageResourceBytes');
+
       try {
         const derived = await derivePendingConfigurationReceipt(desired, capture, assertActive);
         expect(
@@ -327,12 +363,14 @@ test('pending receipt derivation preserves provenance and binds derived target w
               purpose === 'initialization template' && target !== 'templates/agent-runtime.config.template.v1.yaml',
           ),
         ).toHaveLength(0);
+
         return derived;
       } finally {
         readBytes.mockRestore();
         readText.mockRestore();
       }
     });
+
     const previous = await parseReceipt(before);
     const target = await parseReceipt(result.targetReceipt);
     expect(result.beforeReceipt.toString()).toBe(before);
@@ -353,6 +391,7 @@ test('pending receipt derivation preserves provenance and binds derived target w
 
 test('pending receipt derivation refuses byte drift after capturing the plan', async () => {
   const { root, desired } = await fixture();
+
   try {
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
@@ -378,6 +417,7 @@ test('pending receipt derivation refuses byte drift after capturing the plan', a
 
 test('configuration pending blocks legacy init under the shared gate', async () => {
   const { root, request } = await fixture();
+
   try {
     const pending = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     const bytes = '{"schema":"ConsumerConfigurationOperation/v1"}';
@@ -397,6 +437,7 @@ test('configuration pending blocks legacy init under the shared gate', async () 
 
 test('legacy pending receipt resumes under admission with unchanged v1 bytes', async () => {
   const { root, request } = await fixture();
+
   try {
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
@@ -417,14 +458,17 @@ test('legacy reconciliation reads an existing receipt but requires admission to 
   const started = performance.now();
   const { root, request } = await fixture();
   let completed = false;
+
   try {
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
+
     const outputPaths = [
       'AGENTS.md',
       'AGENT.sidecar.md',
       'agent-runtime.config.v1.yaml',
       'docs/agent-instructions/documentation-policy.v1.json',
     ].map((file) => path.join(root, file));
+
     const outputs = await Promise.all(outputPaths.map((file) => readFile(file)));
     const receipt = await readFile(receiptPath);
     const workspace = deriveWorkspaceId(request.repository, root);
@@ -452,12 +496,14 @@ test('legacy reconciliation reads an existing receipt but requires admission to 
     completed = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (completed) expect(performance.now() - started).toBeLessThanOrEqual(30000);
   }
 }, 30000);
 
 test('refuses pending, stale receipt, invalid mappings and existing Host state', async () => {
   const { root, request, desired } = await fixture();
+
   try {
     expect(planConsumerConfiguration(desired).changes.added_projects).toEqual(['three']);
     expect(() => planConsumerConfiguration({ ...request, projectMappings: ['one=one'] })).toThrow();

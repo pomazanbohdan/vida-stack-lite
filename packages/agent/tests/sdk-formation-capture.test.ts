@@ -19,11 +19,13 @@ const ownedRoots: string[] = [];
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-formation-capture-'));
   ownedRoots.push(root);
+
   const write = (relative: string, contents = 'fixture\n'): void => {
     const file = path.join(root, relative);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, contents);
   };
+
   write('src/index.ts', "export { value } from './value.js';\n");
   write('src/value.ts', 'export const value = 1;\n');
   write('schemas/example.schema.json', '{}\n');
@@ -33,6 +35,7 @@ function fixtureRoot(): string {
   write('bunfig.toml', '[install]\n');
   write('tsconfig.json', '{}\n');
   write('tooling/build-package.ts', 'export const inert = true;\n');
+
   return root;
 }
 
@@ -68,15 +71,18 @@ describe('SDK formation capture projection', () => {
     'joins %s quality capture to SDK formation without another input read and rejects stale artifacts',
     async (mode, sdkTest) => {
       const root = fixtureRoot();
+
       const write = (relative: string, bytes: string | Buffer): void => {
         const target = path.join(root, relative);
         mkdirSync(path.dirname(target), { recursive: true });
         writeFileSync(target, bytes);
       };
+
       for (const file of coverageToolInputs) {
         if (['package.json', 'bun.lock', '.bun-version', 'bunfig.toml'].includes(file)) continue;
         write(file, 'export const inert = true;\n');
       }
+
       write(
         'package.json',
         JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' }, scripts: {} }),
@@ -94,12 +100,15 @@ describe('SDK formation capture projection', () => {
       write('tooling/build-package.ts', "import './sdk-leaf.ts';\n");
       write('tooling/sdk-leaf.ts', "import './build-package.ts';\n");
       const sdkInputs = await captureSdkFormationInputs(root);
+
       const outputs = expectedJavascriptFiles.map((member) => {
         const file = 'dist/src/' + member;
         const bytes = Buffer.from('export const inert = true;\n');
         write(file, bytes);
+
         return { path: file, bytes: bytes.length, sha256: sha256(bytes) };
       });
+
       const receipt = {
         schema: 'CandidatePackageBuild/v1',
         version: '1.2.3',
@@ -115,8 +124,10 @@ describe('SDK formation capture projection', () => {
         dependency_custody:
           'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
       };
+
       write('dist/sdk-formation.json', JSON.stringify(receipt));
       const selectedSource = mode === 'focused-bin' ? 'bin/cli-metadata.ts' : 'src/index.ts';
+
       const selection =
         mode === 'full'
           ? 'current'
@@ -126,7 +137,9 @@ describe('SDK formation capture projection', () => {
               sources: [selectedSource],
               tests: [sdkTest],
             };
+
       const inputs = await qualityInputs(root, [], selection);
+
       if (mode === 'focused-launcher') {
         expect(inputs.input_bytes['TESTING.md']?.toString()).toBe('# Captured launcher fixture contract\n');
         expect(inputs.tool_inputs.filter((entry) => entry.path === 'TESTING.md')).toHaveLength(1);
@@ -139,13 +152,18 @@ describe('SDK formation capture projection', () => {
         await expectRejected(() => qualityInputs(root, [], selection), /TESTING\.md/u);
         write('TESTING.md', '# Captured launcher fixture contract\n');
       }
+
       const projected = sdkFormationInputsFromQualityCapture(inputs);
       expect([...projected.selectedInputs.keys()]).toEqual([...sdkInputs.keys()]);
+
       for (const [file, bytes] of sdkInputs) expect(projected.selectedInputs.get(file)).toEqual(bytes);
+
       if (mode === 'full') expect(inputs.sources.map((entry) => entry.path)).toContain('bin/cli-metadata.ts');
+
       if (mode !== 'full' && mode !== 'focused-bin')
         expect(inputs.tool_inputs.map((entry) => entry.path)).toContain('bin/cli-metadata.ts');
       else expect(inputs.tool_inputs.map((entry) => entry.path)).not.toContain('bin/cli-metadata.ts');
+
       if (mode !== 'full') {
         expect(inputs.sources.map((entry) => entry.path)).toEqual([selectedSource]);
         expect(inputs.tool_inputs.find((entry) => entry.path === 'src/value.ts')?.sha256).toBe(
@@ -155,6 +173,7 @@ describe('SDK formation capture projection', () => {
           sha256(JSON.stringify([{ path: selectedSource, sha256: sha256(inputs.input_bytes[selectedSource]!) }])),
         );
       }
+
       const receiptBytes = inputs.input_bytes['dist/sdk-formation.json']!;
       inputs.input_bytes['dist/sdk-formation.json'] = Buffer.from(
         JSON.stringify({ ...receipt, inputs: receipt.inputs.filter((entry) => entry.path !== 'src/value.ts') }),
@@ -170,12 +189,14 @@ describe('SDK formation capture projection', () => {
       write('src/value.ts', 'changed live Source bytes\n');
       expect(() => assertCurrentCoverageSdkFreshness(root, inputs)).not.toThrow();
       const member = inputs.input_bytes['dist/src/index.js'];
+
       if (!member) throw new Error('SDK output fixture was not captured.');
       const first = member[0];
       member[0] = 0;
       expect(() => assertCurrentCoverageSdkFreshness(root, inputs)).toThrow(/differs from its formation receipt/u);
       member[0] = first!;
       const capturedSource = inputs.input_bytes['src/value.ts'];
+
       if (!capturedSource) throw new Error('SDK Source fixture was not captured.');
       capturedSource[0] = 0;
       expect(() => sdkFormationInputsFromQualityCapture(inputs)).toThrow(/capture bytes changed/u);
@@ -193,13 +214,16 @@ describe('SDK formation capture projection', () => {
     writeFileSync(path.join(root, 'tooling/leaf.ts'), "import './cycle.mjs';\n");
     writeFileSync(path.join(root, 'tooling/cycle.ts'), "import './leaf.js';\n");
     const captured = await captureSdkFormationInputs(root);
+
     const projected = projectSdkFormationInputBytes({
       inputBytes: new Map([...captured.keys()].map((file) => [file, readFileSync(path.join(root, file))])),
       sourcePaths: ['src/index.ts', 'src/value.ts'],
       schemaPaths: ['schemas/example.schema.json'],
       buildToolPaths: ['tooling/leaf.ts', 'tooling/cycle.ts'],
     });
+
     expect([...projected.keys()]).toEqual([...captured.keys()]);
+
     for (const [file, bytes] of captured) expect(projected.get(file)).toEqual(bytes);
   });
 
@@ -219,6 +243,7 @@ describe('SDK formation capture projection', () => {
       schemaPaths: ['schemas/example.schema.json'],
       buildToolPaths: [],
     };
+
     expect(() => projectSdkFormationInputBytes(base)).not.toThrow();
     const missing = new Map(base.inputBytes);
     missing.delete('bun.lock');

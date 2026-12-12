@@ -17,11 +17,13 @@ import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const candidateRoot = path.resolve(packageRoot, '../..');
+
 const original = validateRuntimeConfig(
   parseRuntimeConfigDocument(readFileSync(path.join(candidateRoot, 'agent-runtime.config.v1.yaml'), 'utf8')),
   undefined,
   LEGACY_RUNTIME_CONFIGURATION_PATH,
 );
+
 const sourceTail = '#research_decision.registry.instructions.';
 
 type ProjectConfigurationInputs = {
@@ -82,13 +84,16 @@ describe('project instruction source domains', () => {
     const prepared = prepareVidaProjectConfiguration(original);
     const inputs = prepared.documents;
     const first = inputs.project.research_decision.registry.instructions[0];
+
     if (first === undefined) throw new Error('Expected a configured instruction row.');
+
     const invalid = [
       withSource(inputs, 0, LEGACY_RUNTIME_CONFIGURATION_PATH + sourceTail + '0'),
       withSource(inputs, 0, PROJECT_CONFIGURATION_PATHS.project + sourceTail + '64'),
       withSource(inputs, 0, '.other/project.yaml' + sourceTail + '0'),
       withSource(inputs, 0, '.vida/project.yaml/../project.yaml' + sourceTail + '0'),
     ];
+
     invalid.forEach((candidate) =>
       expect(() => parseProjectConfiguration(candidate, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow(),
     );
@@ -106,11 +111,14 @@ describe('project instruction source domains', () => {
     const prepared = prepareVidaProjectConfiguration(original);
     const project = prepared.documents.project;
     const registry = project.research_decision.registry;
+
     const instructions = registry.instructions.map((instruction, index) =>
       index === 0 ? { ...instruction, source_sha256: '0'.repeat(64) } : instruction,
     );
+
     const registryBody = { ...registry, instructions };
     const withoutDigest = Object.fromEntries(Object.entries(registryBody).filter(([key]) => key !== 'digest'));
+
     const invalidProject: ProjectConfiguration['project'] = {
       ...project,
       research_decision: {
@@ -118,10 +126,12 @@ describe('project instruction source domains', () => {
         registry: { ...registryBody, digest: canonicalJsonDigest(withoutDigest) },
       },
     };
+
     const invalid = {
       ...prepared.inputs,
       project: stringify(invalidProject, { lineWidth: 0 }),
     };
+
     expect(() => parseProjectConfiguration(invalid, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow(
       /instruction source digest is stale/,
     );
@@ -131,6 +141,7 @@ describe('project instruction source domains', () => {
     const schemaBytes = readFileSync(path.join(packageRoot, 'schemas/agent-runtime-config.v1.schema.json'));
     const source = readFileSync(path.join(packageRoot, 'src/config/runtime-config.ts'), 'utf8');
     const pin = source.match(/const CONFIG_SCHEMA_SHA256 = '([0-9a-f]{64})';/u)?.[1];
+
     if (pin === undefined) throw new Error('Runtime schema digest pin is missing.');
     expect(createHash('sha256').update(schemaBytes).digest('hex')).toBe(pin);
   });
@@ -148,18 +159,22 @@ function withSource(inputs: ProjectConfiguration, index: number, source: string)
   const instructions = inputs.project.research_decision.registry.instructions.map((instruction, row) =>
     row === index ? { ...instruction, source_path: source } : instruction,
   );
+
   const registryBody = { ...inputs.project.research_decision.registry, instructions };
   const registryWithoutDigest = Object.fromEntries(Object.entries(registryBody).filter(([key]) => key !== 'digest'));
+
   const research_decision = {
     ...inputs.project.research_decision,
     registry: { ...registryBody, digest: canonicalJsonDigest(registryWithoutDigest) },
   };
+
   if (inputs.project.schema === 'VidaProjectConfig/v1')
     return asInputs({
       project: { ...inputs.project, research_decision },
       agents: inputs.agents,
       flows: inputs.flows,
     });
+
   return asInputs({
     project: { ...inputs.project, research_decision },
     agents: inputs.agents,

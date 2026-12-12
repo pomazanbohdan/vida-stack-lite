@@ -14,6 +14,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const repositoryRoot = path.resolve(packageRoot, '../..');
 const componentKinds = ['roles', 'profiles', 'tasks', 'teams', 'workflows'] as const;
 const levels = ['compact', 'standard', 'extended'] as const;
+
 interface DocumentMeta {
   file_id: string;
   revision: number;
@@ -111,11 +112,13 @@ interface CatalogInput {
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new Error(label + ' must be a plain object.');
+
   return value;
 }
 
 function recordArray(value: unknown, label: string): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error(label + ' must be an array.');
+
   return value.map((item: unknown, index: number) => requireRecord(item, label + ' entry ' + index));
 }
 
@@ -134,6 +137,7 @@ function emptyProofs(): Record<CatalogKind, Record<string, EntryProof>> {
 function baseProject(): ProjectBase {
   const raw = readFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'), 'utf8');
   const config = requireRecord(parseRuntimeConfigDocument(raw), 'runtime config');
+
   const {
     schema: _schema,
     version: _version,
@@ -144,8 +148,10 @@ function baseProject(): ProjectBase {
     workflow_bindings: _bindings,
     ...retained
   } = config;
+
   const workItems = requireRecord(retained.work_items, 'project work items');
   workItems.types = { ...requireRecord(workItems.types, 'project work item types'), task: true };
+
   return {
     ...retained,
     schema: 'VidaProjectConfig',
@@ -161,13 +167,16 @@ function component(
   entries: Record<string, Record<string, unknown>>,
 ): ComponentDocument {
   const id = origin + '-' + kind;
+
   const meta: ComponentMeta = {
     file_id: id,
     revision: 1,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
   };
+
   if (origin === 'package') meta.source = { package_id: 'vida-agent', package_version: '0.1.9', source_id: 'source-1' };
+
   return { schema: 'ExecutionCatalogComponent', kind, origin, meta, entries };
 }
 
@@ -269,11 +278,15 @@ function route(): RouteDefinition {
 
 function projectIds(project: unknown): string[] {
   const rows = requireRecord(project, 'project manifest').projects;
+
   if (!Array.isArray(rows)) throw new Error('project manifest projects must be an array.');
+
   return rows.map((item: unknown, index: number) => {
     const row = requireRecord(item, 'project manifest product ' + index);
     const id = row.project_id ?? row.id;
+
     if (typeof id !== 'string') throw new Error('project manifest product ' + index + ' lacks a string id.');
+
     return id;
   });
 }
@@ -299,6 +312,7 @@ function makeInput(): CatalogInput {
       workflows: component('custom', 'workflows', {}),
     },
   };
+
   const source = {
     source_id: 'source-1',
     package_id: 'vida-agent',
@@ -306,15 +320,19 @@ function makeInput(): CatalogInput {
     artifact_ref: 'vida-agent/0.1.9',
     artifact_sha256: 'a'.repeat(64),
   };
+
   const provenance: Provenance = { package: emptyProofs(), custom: emptyProofs() };
   const enabled: Record<string, boolean> = {};
+
   const pins: CatalogPins = {
     package: emptyKindPins(),
     custom: emptyKindPins(),
     enablement: emptyPin(),
     routing: emptyPin(),
   };
+
   const digests: Record<string, string> = {};
+
   const routing: RoutingDocument = {
     schema: 'ExecutionRouting',
     meta: {
@@ -326,6 +344,7 @@ function makeInput(): CatalogInput {
     routes: { standard: route() },
     global: { default_route: 'standard' },
   };
+
   const enablement: EnablementDocument = {
     schema: 'ExecutionCatalogEnablement',
     meta: {
@@ -336,6 +355,7 @@ function makeInput(): CatalogInput {
     },
     enabled,
   };
+
   for (const origin of ['package', 'custom'] as const) {
     for (const kind of componentKinds) {
       const document = components[origin][kind];
@@ -343,46 +363,56 @@ function makeInput(): CatalogInput {
       const fileId = document.meta.file_id;
       const entries = document.entries;
       const kindProof: Record<string, EntryProof> = {};
+
       for (const [id, body] of Object.entries(entries)) {
         const refKind = (
           { roles: 'role', profiles: 'profile', tasks: 'task', teams: 'team', workflows: 'workflow' } as const
         )[kind];
+
         enabled[`${origin}:${refKind}/${id}`] = true;
         kindProof[id] = { file_id: fileId, body_digest: canonicalJsonDigest(body) };
       }
+
       provenance[origin][kind] = kindProof;
       const pin = { path: filePath, file_id: fileId, sha256: canonicalJsonDigest(document) };
       pins[origin][kind] = pin;
       digests[filePath] = pin.sha256;
     }
   }
+
   pins.enablement = {
     path: '.vida/catalog/enabled.yaml',
     file_id: enablement.meta.file_id,
     sha256: canonicalJsonDigest(enablement),
   };
   pins.routing = { path: '.vida/routing.yaml', file_id: routing.meta.file_id, sha256: canonicalJsonDigest(routing) };
+
   const project: ProjectFixture = {
     ...baseProject(),
     catalog_source: source,
     catalog_components: pins,
     catalog_provenance: provenance,
   };
+
   digests['.vida/project.yaml'] = canonicalJsonDigest(project);
   digests['.vida/catalog/enabled.yaml'] = canonicalJsonDigest(enablement);
   digests['.vida/routing.yaml'] = canonicalJsonDigest(routing);
+
   return { project, routing, enabled: enablement, components, file_digests: digests };
 }
 
 function refreshDigests(input: CatalogInput): void {
   for (const origin of ['package', 'custom'] as const) {
     const provenance = input.project.catalog_provenance[origin];
+
     for (const kind of componentKinds) {
       const document = input.components[origin][kind];
       const filePath = `.vida/catalog/${origin}/${kind}.yaml`;
       const entries = document.entries;
+
       for (const [id, body] of Object.entries(entries))
         provenance[kind][id] = { file_id: document.meta.file_id, body_digest: canonicalJsonDigest(body) };
+
       for (const id of Object.keys(provenance[kind])) if (!Object.hasOwn(entries, id)) delete provenance[kind][id];
       const pin = input.project.catalog_components[origin][kind];
       pin.sha256 = canonicalJsonDigest(document);
@@ -390,14 +420,17 @@ function refreshDigests(input: CatalogInput): void {
       input.file_digests[filePath] = pin.sha256;
     }
   }
+
   for (const origin of ['package', 'custom'] as const)
     for (const kind of componentKinds)
       for (const id of Object.keys(input.components[origin][kind].entries)) {
         const singular = (
           { roles: 'role', profiles: 'profile', tasks: 'task', teams: 'team', workflows: 'workflow' } as const
         )[kind];
+
         input.enabled.enabled[`${origin}:${singular}/${id}`] = true;
       }
+
   input.project.catalog_components.enablement = {
     path: '.vida/catalog/enabled.yaml',
     file_id: input.enabled.meta.file_id,
@@ -415,6 +448,7 @@ function refreshDigests(input: CatalogInput): void {
 
 function parsed(input = makeInput()) {
   refreshDigests(input);
+
   return parseExecutionCatalog(input);
 }
 
@@ -442,6 +476,7 @@ test('catalog-t01-parse-all-three-levels', () => {
       level,
     );
   }
+
   const incomplete = makeInput();
   delete incomplete.routing.routes.standard!.teams_by_level.standard;
   refreshDigests(incomplete);
@@ -588,23 +623,32 @@ test('catalog-t01-resolve-all-five-route-tiers', () => {
     ['global_kind', 'global-kind'],
     ['global_default', 'global-default'],
   ] as const;
+
   const productId = projectIds(baseProject())[0]!;
+
   for (const [tier, routeId] of expected) {
     const input = makeInput();
+
     for (const [, id] of expected) assignRoute(input, id);
     input.routing.global = { default_route: 'global-default', by_kind: { task: 'global-kind' } };
     setProjectRoute(input, productId, { default_route: 'product-default', by_kind: { task: 'product-kind' } });
+
     if (tier === 'product_default') delete input.routing.products![productId]!.by_kind;
+
     if (tier === 'global_kind') delete input.routing.products![productId];
+
     if (tier === 'global_default') {
       delete input.routing.products![productId];
       delete input.routing.global.by_kind;
     }
+
     const catalog = parsed(input);
+
     const result = resolveExecutionRoute({
       ...routeInput(catalog, productId),
       ...(tier === 'explicit' ? { requested_route_id: routeId } : {}),
     });
+
     expect([result.tier, result.route_id]).toEqual([tier, routeId]);
   }
 });
@@ -653,12 +697,15 @@ test('catalog-t01-refuse-unknown-kind-or-product', () => {
 test('catalog-t01-refuse-multi-product-route-conflict', () => {
   const input = makeInput();
   const ids = projectIds(input.project);
+
   if (ids.length < 2) {
     const extra = structuredClone(input.project.projects[0]!);
+
     if ('project_id' in extra) extra.project_id = 'catalog-extra';
     else extra.id = 'catalog-extra';
     input.project.projects.push(extra);
   }
+
   const ids2 = projectIds(input.project);
   assignRoute(input, 'alternate');
   setProjectRoute(input, ids2[1]!, { default_route: 'alternate' });
@@ -671,12 +718,15 @@ test('catalog-t01-refuse-multi-product-route-conflict', () => {
 test('catalog-t01-enforce-scope-and-class-checks', () => {
   const outOfScope = makeInput();
   const ids = projectIds(outOfScope.project);
+
   if (ids.length < 2) {
     const extra = structuredClone(outOfScope.project.projects[0]!);
+
     if ('project_id' in extra) extra.project_id = 'catalog-extra';
     else extra.id = 'catalog-extra';
     outOfScope.project.projects.push(extra);
   }
+
   outOfScope.components.package.teams.entries['standard-team']!.scope = {
     product_ids: [projectIds(outOfScope.project)[1]],
   };
@@ -700,18 +750,21 @@ test('catalog-t01-keep-resolved-route-level-team-digest-stable-on-restart', () =
 
 test('catalog-t01-preserve-obligations-across-intent-labels-flags', () => {
   const catalog = parsed();
+
   const first = resolveExecutionRoute({
     ...routeInput(catalog),
     intent: 'implementation_new',
     labels: ['a'],
     risk_flags: [],
   });
+
   const second = resolveExecutionRoute({
     ...routeInput(catalog),
     intent: 'implementation_change',
     labels: ['b'],
     risk_flags: ['security'],
   });
+
   expect([first.route_id, first.workflow_ref, first.route_digest]).toEqual([
     second.route_id,
     second.workflow_ref,
@@ -747,9 +800,11 @@ test('catalog-t01-bind-five-schemas-in-sdk-standalone-and-package', () => {
     'project-configuration.schema.json',
     'test-plan.v1.schema.json',
   ];
+
   const sourcePackage = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as { files: string[] };
   const sdk = sdkCompatibilityManifest({ root: packageRoot }).value;
   const standalone = standaloneBuildInputInventory(packageRoot);
+
   for (const name of names) {
     expect(sourcePackage.files.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);
     expect(sourcePackage.files.filter((entry) => entry === `dist/schemas/${name}`)).toHaveLength(1);

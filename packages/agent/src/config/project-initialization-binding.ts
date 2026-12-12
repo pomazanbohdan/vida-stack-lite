@@ -33,6 +33,7 @@ function assertProjectReceiptConfiguration(access: SafeRepositoryAccess, receipt
   const inputs = configurationInputs(access);
   const prepared = parseProjectConfiguration(inputs, access.repository_root, PROJECT_CONFIGURATION_PATHS.project);
   const config = prepared.config;
+
   if (
     receipt.repository_id !== config.repository.repository_id ||
     receipt.workspace_id !== deriveWorkspaceId(config.repository.repository_id, access.repository_root) ||
@@ -44,6 +45,7 @@ function assertProjectReceiptConfiguration(access: SafeRepositoryAccess, receipt
   )
     throw new Error('Project initialization configuration identity is stale or foreign.');
   assertCurrentProjectConfigurationBinding(access, config, prepared.input_digest, receipt, inputs);
+
   if (canonicalJsonDigest(configurationInputs(access)) !== canonicalJsonDigest(inputs))
     throw new Error('Project initialization configuration changed during binding.');
 }
@@ -57,11 +59,13 @@ export async function bindProjectInitialization(
   const root = canonicalRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
   assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
+
   return access.withExclusiveLockAsync(PROJECT_INITIALIZATION_PATH, 'bind project initialization', async () => {
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
     const { receipt, bytes } = readProjectInitializationReceipt(access);
     assertProjectReceiptConfiguration(access, receipt);
     assertProjectInitializationUpgradeOwner(root, store, receipt);
+
     if (receipt.workspace_binding_status === 'bound') return receipt;
     const bound = validateProjectInitializationReceipt({ ...receipt, workspace_binding_status: 'bound' });
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
@@ -71,6 +75,7 @@ export async function bindProjectInitialization(
       JSON.stringify(bound, null, 2) + '\n',
       'bind project initialization',
     );
+
     return bound;
   });
 }

@@ -38,8 +38,10 @@ import {
 
 function checkConfigLockRecovery(root: string, slot: string, expected: ReturnType<typeof loadRuntimeConfig>): void {
   const lock = path.join(root, path.dirname(slot), '.' + path.basename(slot) + '.cas.lock');
+
   const payload = (pid: number) =>
     JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: pid, label: 'fixture' });
+
   const live = payload(process.pid);
   writeFileSync(lock, live, { flag: 'wx' });
   expect(() => loadRuntimeConfig(root)).toThrow();
@@ -55,9 +57,11 @@ test('consumer pending and stale configuration fence Host creation and release a
   const source = configuredTestContext().repositoryRoot;
   const bundle = path.resolve(import.meta.dirname, '..');
   const root = mkdtempSync(path.join(tmpdir(), 'consumer-config-admission-'));
+
   try {
     mkdirSync(path.join(root, '.agent'));
     mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
+
     for (const file of [
       'AGENTS.md',
       'AGENT.sidecar.md',
@@ -67,8 +71,10 @@ test('consumer pending and stale configuration fence Host creation and release a
       copyFileSync(path.join(source, file), path.join(root, file));
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
     const comment = Buffer.concat([readFileSync(configPath), Buffer.from('\n# '), Buffer.from([0xfe, 0x0a])]);
+
     const digest = (bytes: Buffer) =>
       'agent-runtime.config.v1.yaml:' + createHash('sha256').update(bytes).digest('hex');
+
     writeFileSync(configPath, comment);
     expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(digest(comment));
     const config = loadRuntimeConfig(root);
@@ -78,11 +84,14 @@ test('consumer pending and stale configuration fence Host creation and release a
     const beforeWarmLoad = directoryTimes();
     expect(loadRuntimeConfig(root)).toBe(config);
     expect(directoryTimes()).toEqual(beforeWarmLoad);
+
     if (process.platform === 'linux') {
       checkConfigLockRecovery(root, '.agent/runtime-initialization.pending.v1.json', config);
       checkConfigLockRecovery(root, 'agent-runtime.config.v1.yaml', config);
     }
+
     const workspace = deriveWorkspaceId(config.repository.repository_id, root);
+
     const receipt = {
       schema: 'RuntimeInitialization/v1',
       version: 1,
@@ -100,6 +109,7 @@ test('consumer pending and stale configuration fence Host creation and release a
       templates: fixtureInitializationTemplates(source, bundle),
       created_at: new Date().toISOString(),
     };
+
     const pending = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     writeFileSync(path.join(root, '.agent/runtime-initialization.v1.json'), JSON.stringify(receipt));
     writeFileSync(pending, JSON.stringify(receipt));
@@ -130,21 +140,27 @@ test('consumer pending and stale configuration fence Host creation and release a
     expect(capturedRuntimeConfigurationBinding(current).source_digest).toBe(digest(comment));
     const getAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
     let receiptReads = 0;
+
     const observeReceipt = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation(
       (targetRoot) => {
         const access = getAccess(targetRoot);
+
         if (targetRoot !== root) return access;
+
         return {
           ...access,
           readBytes(slot, label) {
             const bytes = access.readBytes(slot, label);
+
             if (slot === RUNTIME_INITIALIZATION_PATH && ++receiptReads === 1)
               writeFileSync(receiptPath, Buffer.concat([bytes, Buffer.from('\n')]));
+
             return bytes;
           },
         };
       },
     );
+
     try {
       const validateCaptured = configuredHostPreOpenValidator(root, current);
       expect(() => {
@@ -157,6 +173,7 @@ test('consumer pending and stale configuration fence Host creation and release a
       observeReceipt.mockRestore();
       writeFileSync(receiptPath, JSON.stringify(receipt));
     }
+
     const valid = configuredHostPreOpenValidator(root, current);
     const database = openHostStateDatabase(root, relative, workspace, valid);
     closeWorkspaceDatabaseWithAdmission(database);
@@ -174,19 +191,24 @@ test(
   'readonly observation captures the activated three-input source without authority or filesystem writes',
   async () => {
     const started = performance.now();
+
     const assertWithinBudget = () => {
       if (performance.now() - started > readonlyObservationCaseBudgetMs)
         throw new Error('Readonly observation case budget expired');
     };
+
     const root = await makeFreshRepository('consumer-config-observation-', { includeLocalInstructions: false });
     let passed = false;
+
     const files = (directory: string, prefix = ''): string[] =>
       readdirSync(directory, { withFileTypes: true })
         .flatMap((entry) => {
           const relative = prefix ? prefix + '/' + entry.name : entry.name;
+
           return entry.isDirectory() ? [relative, ...files(path.join(directory, entry.name), relative)] : [relative];
         })
         .sort();
+
     try {
       assertWithinBudget();
       await completeProjectUpgradeFixture(root, {
@@ -201,17 +223,21 @@ test(
       const beforeReload = lstatSync(projectDirectory, { bigint: true }).mtimeNs;
       expect(loadRuntimeConfig(root)).toBe(authorized);
       expect(lstatSync(projectDirectory, { bigint: true }).mtimeNs).toBe(beforeReload);
+
       if (process.platform === 'linux') {
         checkConfigLockRecovery(root, PROJECT_CONFIGURATION_PATHS.project, authorized);
+
         const quarantine = path.join(
           projectDirectory,
           '..' + path.basename(projectFile) + '.cas.lock.' + randomUUID() + '.reclaimed',
         );
+
         writeFileSync(quarantine, 'pending custody', { flag: 'wx' });
         expect(() => loadRuntimeConfig(root)).toThrow();
         expect(readFileSync(quarantine, 'utf8')).toBe('pending custody');
         rmSync(quarantine);
       }
+
       const before = files(root);
       const snapshot = readRuntimeConfigurationForObservation(root);
       expect(files(root)).toEqual(before);
@@ -224,9 +250,11 @@ test(
       expect(Object.isFrozen(snapshot.config.projects)).toBe(true);
       expect(Object.isFrozen(snapshot.config.projects[0])).toBe(true);
       expect(() => assertLoadedRuntimeConfig(snapshot.config, root)).toThrow();
+
       for (const relative of Object.values(PROJECT_CONFIGURATION_PATHS)) {
         const file = path.join(root, relative);
         const original = readFileSync(file);
+
         try {
           writeFileSync(file, Buffer.concat([original, Buffer.from('\n# drift\n')]));
           expect(() => readRuntimeConfigurationForObservation(root)).toThrow();
@@ -235,12 +263,14 @@ test(
           writeFileSync(file, original);
         }
       }
+
       expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(snapshot.source_digest);
       expect(files(root)).toEqual(before);
       assertWithinBudget();
       passed = true;
     } finally {
       console.error('Retained readonly configuration observation fixture: ' + root);
+
       if (passed) assertWithinBudget();
     }
   },

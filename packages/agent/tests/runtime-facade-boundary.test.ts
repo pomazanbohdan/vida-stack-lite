@@ -10,6 +10,7 @@ const requireFacade = createRequire(import.meta.url);
 function loadFreshRuntimeFacade(): typeof import('../src/lifecycle/runtime-facade.ts') {
   const file = requireFacade.resolve('../src/lifecycle/runtime-facade.ts');
   delete requireFacade.cache[file];
+
   return requireFacade(file) as typeof import('../src/lifecycle/runtime-facade.ts');
 }
 
@@ -36,12 +37,14 @@ function expectObjectReturned<T extends object>(operation: () => T): T {
   const result: T = expectReturned(operation);
   expect(result).not.toBeNull();
   expect(typeof result).toBe('object');
+
   return result;
 }
 
 describe('runtime facade public boundary', () => {
   test('exposes derived assurance context and a validated same-work status delta', () => {
     const runtime = loadFreshRuntimeFacade();
+
     const first = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext({
         work_id: 'migration-work',
@@ -51,6 +54,7 @@ describe('runtime facade public boundary', () => {
         next_action: 'Continue implementation.',
       }),
     );
+
     expect(first.schema).toBe('RuntimeAssuranceContext/v1');
     expect(Object.isFrozen(first)).toBe(true);
     expect(expectReturned(() => runtime.validateRuntimeAssuranceContext(first))).toBe(first);
@@ -63,6 +67,7 @@ describe('runtime facade public boundary', () => {
     const unchanged = expectObjectReturned(() => runtime.statusDelta(first, first));
     expect(unchanged.status).toBe('unchanged');
     expect(expectReturned(() => runtime.validateStatusDelta(unchanged))).toBe(unchanged);
+
     const second = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext({
         ...first,
@@ -71,6 +76,7 @@ describe('runtime facade public boundary', () => {
         next_action: 'Verify result.',
       }),
     );
+
     const delta = expectObjectReturned(() => runtime.statusDelta(first, second));
     expect(delta.schema).toBe('RuntimeStatusDelta/v1');
     expect(expectReturned(() => runtime.validateStatusDelta(delta))).toBe(delta);
@@ -81,9 +87,11 @@ describe('runtime facade public boundary', () => {
       /authority invalid/,
     );
     expect(() => runtime.statusDelta(first, { ...second, work_id: 'other-work' })).toThrow();
+
     const otherWork = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ work_id: 'other-work' })),
     );
+
     expect(() => runtime.statusDelta(first, otherWork)).toThrow(/work id mismatch/);
   });
 
@@ -101,12 +109,15 @@ describe('runtime facade public boundary', () => {
   test('rejects malformed assurance identities before they become status evidence', () => {
     const runtime = loadFreshRuntimeFacade();
     expect(() => runtime.buildRuntimeAssuranceContext()).toThrow('assurance context work id missing');
+
     for (const input of [null, [], 'not an object'])
       expect(() => callWithUntrustedArguments(runtime.buildRuntimeAssuranceContext, [input])).toThrow();
+
     for (const input of [null, 'not an object'])
       expect(() => callWithUntrustedArguments(runtime.buildRuntimeAssuranceContext, [input])).toThrow(
         'assurance context input required',
       );
+
     const invalidFields: readonly (readonly [string, readonly unknown[]])[] = [
       ['work_id', [undefined, '', '  ']],
       ['source_revision', [undefined, '', '  ']],
@@ -125,6 +136,7 @@ describe('runtime facade public boundary', () => {
         ['', 'A'.repeat(64), 'g'.repeat(64), `x${'a'.repeat(64)}`, `${'a'.repeat(64)}x`],
       ],
     ];
+
     for (const [field, values] of invalidFields)
       for (const value of values)
         expect(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ [field]: value }))).toThrow();
@@ -141,10 +153,12 @@ describe('runtime facade public boundary', () => {
       ).source_revision,
     ).toBe('source-a');
     const notText = { toString: () => 'a'.repeat(64) };
+
     const identityCases: readonly (readonly [string, unknown])[] = [
       ['work_id', 123],
       ['implementation_fingerprint', notText],
     ];
+
     for (const [field, value] of identityCases) {
       try {
         runtime.buildRuntimeAssuranceContext(assuranceInput({ [field]: value }));
@@ -157,6 +171,7 @@ describe('runtime facade public boundary', () => {
 
   test('binds packet fallback, explicit precedence, and documentation status into the context', () => {
     const runtime = loadFreshRuntimeFacade();
+
     const packet = {
       sealed_revision: 2,
       implementation_fingerprint: 'a'.repeat(64),
@@ -165,11 +180,15 @@ describe('runtime facade public boundary', () => {
       wave: 4,
       generation: 5,
     };
+
     const inherited = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ packet })));
+
     for (const [field, value] of Object.entries(packet)) expect(inherited[field]).toEqual(value);
+
     const explicit = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ packet, sealed_revision: 6, packet_id: 'packet-b' })),
     );
+
     expect(explicit.sealed_revision).toBe(6);
     expect(explicit.packet_id).toBe('packet-b');
     expect(explicit.context_id).not.toBe(inherited.context_id);
@@ -183,32 +202,40 @@ describe('runtime facade public boundary', () => {
     ).toBeNull();
     expect(inherited).not.toHaveProperty('documentation_clear_id');
     const omittedDocumentation = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
+
     const explicitNullDocumentation = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ documentation_clear_id: null })),
     );
+
     expect(explicitNullDocumentation).toHaveProperty('documentation_clear_id', null);
     expect(explicitNullDocumentation.context_id).not.toBe(omittedDocumentation.context_id);
+
     const documented = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ documentation_clear_id: 'clear-a' })),
     );
+
     expect(documented.documentation_clear_id).toBe('clear-a');
     expect(documented.documentation_inventory_digest).toBeNull();
     expect(documented.current_documentation_artifact).toBeNull();
+
     const artifactOnly = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ current_documentation_artifact: 'doc-a' })),
     );
+
     expect(artifactOnly.current_documentation_artifact).toBe('doc-a');
     expect(artifactOnly.documentation_clear_id).toBeNull();
     expect(
       expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()))
         .documentation_skill_validation_status,
     ).toBeNull();
+
     for (const status of [undefined, null, 'pass', 'warning', 'changes_required'])
       expect(
         expectObjectReturned(() =>
           runtime.buildRuntimeAssuranceContext(assuranceInput({ documentation_skill_validation_status: status })),
         ),
       ).toBeDefined();
+
     for (const status of ['unknown', 1, {}, []])
       expect(() =>
         runtime.buildRuntimeAssuranceContext(assuranceInput({ documentation_skill_validation_status: status })),
@@ -217,6 +244,7 @@ describe('runtime facade public boundary', () => {
 
   test('reports every bound assurance status change with the current watermark', () => {
     const runtime = loadFreshRuntimeFacade();
+
     const baseline = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(
         assuranceInput({
@@ -226,6 +254,7 @@ describe('runtime facade public boundary', () => {
         }),
       ),
     );
+
     const changes: readonly (readonly [string, unknown])[] = [
       ['revision', 2],
       ['source_revision', 'source-b'],
@@ -248,6 +277,7 @@ describe('runtime facade public boundary', () => {
       ['current_documentation_artifact', 'doc-b'],
       ['next_action', 'Verify result.'],
     ];
+
     for (const [field, value] of changes) {
       const current = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext({ ...baseline, [field]: value }));
       const delta = expectObjectReturned(() => runtime.statusDelta(baseline, current));
@@ -265,12 +295,15 @@ describe('runtime facade public boundary', () => {
     const runtime = loadFreshRuntimeFacade();
     const artifactA = { path: 'docs/result.md', sha256: 'a'.repeat(64), metadata: { owner: 'agent' } };
     const artifactB = { metadata: { owner: 'agent' }, sha256: 'a'.repeat(64), path: 'docs/result.md' };
+
     const first = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ current_documentation_artifact: artifactA })),
     );
+
     const sameArtifact = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ current_documentation_artifact: artifactB })),
     );
+
     expect(first.context_id).toBe('630464eb9c32be44b9e839cae1c005ae97ac68f8f24edef6f2290792731d0255');
     expect(first.context_id).toBe(sameArtifact.context_id);
     expect(expectObjectReturned(() => runtime.statusDelta(first, sameArtifact))).toMatchObject({
@@ -281,6 +314,7 @@ describe('runtime facade public boundary', () => {
     const nextActionChanged = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext({ ...sameArtifact, next_action: 'Review the result.' }),
     );
+
     expect(nextActionChanged.context_id).toBe(sameArtifact.context_id);
     expect(expectObjectReturned(() => runtime.statusDelta(sameArtifact, nextActionChanged))).toMatchObject({
       status: 'changed',
@@ -295,9 +329,11 @@ describe('runtime facade public boundary', () => {
   test('owns a nested artifact snapshot without freezing caller input', () => {
     const runtime = loadFreshRuntimeFacade();
     const artifact = { path: 'docs/result.md', metadata: { owner: 'agent' } };
+
     const context = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(assuranceInput({ current_documentation_artifact: artifact })),
     );
+
     const originalId = context.context_id;
     artifact.metadata.owner = 'caller';
     artifact.path = 'docs/changed.md';
@@ -312,12 +348,15 @@ describe('runtime facade public boundary', () => {
 
   test('rejects values outside canonical JSON while preserving the open artifact JSON domain', () => {
     const runtime = loadFreshRuntimeFacade();
+
     const valid = expectObjectReturned(() =>
       runtime.buildRuntimeAssuranceContext(
         assuranceInput({ current_documentation_artifact: { path: 'docs/result.md', labels: ['current'] } }),
       ),
     );
+
     expect(valid.current_documentation_artifact).toEqual({ path: 'docs/result.md', labels: ['current'] });
+
     for (const artifact of [{ value: Number.NaN }, { value: 9007199254740992 }])
       expect(() =>
         runtime.buildRuntimeAssuranceContext(assuranceInput({ current_documentation_artifact: artifact })),
@@ -328,8 +367,10 @@ describe('runtime facade public boundary', () => {
   test('keeps the historical context digest bytes for a valid scalar context', () => {
     const runtime = loadFreshRuntimeFacade();
     const context = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
+
     const historicalIdentity =
       '{"capability_epoch":null,"documentation_skill_validation_status":null,"generation":null,"implementation_fingerprint":null,"lease_expires_at":null,"lifecycle_state":"EXECUTE","packet_id":null,"packet_version":null,"platform_knowledge_context_id":null,"platform_knowledge_digest":null,"requested_reviewers":null,"review_mode":null,"revision":1,"sealed_revision":null,"source_revision":"source-a","wave":null,"work_id":"migration-work"}';
+
     expect(expectReturned(() => runtime.stable(JSON.parse(historicalIdentity)))).toBe(historicalIdentity);
     expect(context.context_id).toBe(createHash('sha256').update(historicalIdentity).digest('hex'));
   });
@@ -359,6 +400,7 @@ describe('runtime facade public boundary', () => {
     const first = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
     const second = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ revision: 2 })));
     const delta = expectObjectReturned(() => runtime.statusDelta(first, second));
+
     for (const changed of [
       { schema: 'Wrong/v1' },
       { status: 'approved' },
@@ -373,6 +415,7 @@ describe('runtime facade public boundary', () => {
       { next_action: ' ' },
     ])
       expect(() => runtime.validateStatusDelta({ ...delta, ...changed })).toThrow();
+
     for (const changed of [
       { schema: 'Wrong/v1' },
       { context_id: '0'.repeat(64) },
@@ -387,18 +430,22 @@ describe('runtime facade public boundary', () => {
     expect(() => {
       Reflect.apply(runtime.statusDelta, undefined, [first, { ...second, authority: 'trusted' }]);
     }).toThrow(/authority invalid/);
+
     for (const value of [null, [], { ...first, schema: 'Wrong/v1' }])
       expect(() => runtime.validateRuntimeAssuranceContext(value)).toThrow(/schema invalid/);
     expect(() => runtime.validateRuntimeAssuranceContext(Object.assign(() => {}, first))).toThrow(/schema invalid/);
+
     for (const value of [null, [], { ...delta, schema: 'Wrong/v1' }, { ...delta, status: 'approved' }])
       expect(() => runtime.validateStatusDelta(value)).toThrow(/delta invalid/);
     expect(() => runtime.validateStatusDelta(Object.assign(() => {}, delta))).toThrow(/delta invalid/);
+
     try {
       runtime.validateStatusDelta(null);
       throw new Error('expected a blocked status delta');
     } catch (error) {
       expect(errorCode(error)).toBe('GATE_BLOCKED');
     }
+
     for (const value of [null, 'not an object']) {
       try {
         runtime.validateRuntimeAssuranceContext(value);
@@ -407,9 +454,11 @@ describe('runtime facade public boundary', () => {
         expect(errorCode(error)).toBe('GATE_BLOCKED');
       }
     }
+
     const identityValues = Object.fromEntries(
       Object.entries(first).filter(([key]) => !['schema', 'context_id', 'next_action', 'authority'].includes(key)),
     );
+
     const invalidStatus = { ...identityValues, documentation_skill_validation_status: 'invalid' };
     const invalidSerialized = expectReturned(() => runtime.stable(invalidStatus));
     expect(typeof invalidSerialized).toBe('string');
@@ -428,11 +477,13 @@ describe('runtime facade public boundary', () => {
     const first = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
     const second = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ revision: 2 })));
     const delta = expectObjectReturned(() => runtime.statusDelta(first, second));
+
     for (const field of Object.keys(delta)) {
       const incomplete = { ...delta };
       delete incomplete[field];
       expect(() => runtime.validateStatusDelta(incomplete)).toThrow();
     }
+
     for (const invalid of [
       { ...delta, extra: true },
       { ...delta, context_id: null },
@@ -460,19 +511,24 @@ describe('runtime facade public boundary', () => {
     const first = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
     const second = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ revision: 2 })));
     const delta = expectObjectReturned(() => runtime.statusDelta(first, second));
+
     const blocked = (input: unknown, message?: string) => {
       let rejected = false;
       let failure: unknown;
+
       try {
         runtime.validateStatusDelta(input);
       } catch (error) {
         rejected = true;
         failure = error;
       }
+
       expect(rejected).toBe(true);
       expect(errorCode(failure)).toBe('GATE_BLOCKED');
+
       if (message) expect(errorMessage(failure)).toBe(message);
     };
+
     blocked({ ...delta, extra: true }, 'assurance status delta fields invalid');
     blocked({ ...delta, from_revision: undefined }, 'assurance status delta revisions invalid');
     blocked(
@@ -499,6 +555,7 @@ describe('runtime facade public boundary', () => {
 
   test('reports the invalid assurance field and status delta in blocked diagnostics', () => {
     const runtime = loadFreshRuntimeFacade();
+
     const fieldCases: readonly (readonly [string, unknown, string])[] = [
       ['work_id', undefined, 'work id missing'],
       ['revision', 0, 'revision invalid'],
@@ -520,6 +577,7 @@ describe('runtime facade public boundary', () => {
       ['documentation_inventory_digest', 'bad', 'documentation inventory digest invalid'],
       ['next_action', '', 'next action missing'],
     ];
+
     for (const [field, value, suffix] of fieldCases) {
       try {
         runtime.buildRuntimeAssuranceContext(assuranceInput({ [field]: value }));
@@ -529,6 +587,7 @@ describe('runtime facade public boundary', () => {
         expect(errorMessage(error)).toBe(`assurance context ${suffix}`);
       }
     }
+
     try {
       runtime.buildRuntimeAssuranceContext(assuranceInput({ documentation_skill_validation_status: 'unknown' }));
       throw new Error('expected invalid documentation status to be blocked');
@@ -540,6 +599,7 @@ describe('runtime facade public boundary', () => {
     const first = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput()));
     const second = expectObjectReturned(() => runtime.buildRuntimeAssuranceContext(assuranceInput({ revision: 2 })));
     const delta = expectObjectReturned(() => runtime.statusDelta(first, second));
+
     const deltaCases: readonly { readonly change: Record<string, unknown>; readonly suffix: string }[] = [
       { change: { work_id: '' }, suffix: 'delta work id missing' },
       { change: { from_revision: 0 }, suffix: 'delta from revision invalid' },
@@ -550,6 +610,7 @@ describe('runtime facade public boundary', () => {
       { change: { status: 'unchanged' }, suffix: 'unchanged delta has changes' },
       { change: { next_action: '' }, suffix: 'delta next action missing' },
     ];
+
     for (const { change, suffix } of deltaCases) {
       try {
         runtime.validateStatusDelta({ ...delta, ...change });

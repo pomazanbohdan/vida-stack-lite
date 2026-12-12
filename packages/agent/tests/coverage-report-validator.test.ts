@@ -17,6 +17,7 @@ const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 
 function testRecord(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} is invalid.`);
+
   return value as Record<string, unknown>;
 }
 
@@ -30,6 +31,7 @@ const syntheticHistoricalTests = [
   'tests/bun/persistent-session-handoff.test.mjs',
   'tests/bun-coverage.test.mjs',
 ];
+
 const syntheticFixtureSubjects = [
   'tooling/coverage-gate.mjs',
   'tooling/crap-gate.mjs',
@@ -43,23 +45,29 @@ function syntheticHistoricalJunit(): Buffer {
       const cases = Array.from({ length: 72 }, (_, index) => {
         const fileFailure = file === 'tests/bun-coverage.test.mjs' && index === 0;
         const fileSkip = file === 'tests/bun-coverage.test.mjs' && index === 1;
+
         const name = fileFailure
           ? 'mutation inventory assigns every maintained source, including production CLIs, to a partition'
           : fileSkip
             ? 'Bun native coverage finalizes a durable report after the exact four-file command'
             : `synthetic-${fileIndex}-${index}`;
+
         const outcome = fileFailure
           ? '<failure type="AssertionError" message="Expected values to be strictly equal:&#10;&#10;1 !== 0&#10;"/>'
           : fileSkip
             ? '<skipped></skipped>'
             : '';
+
         return `<testcase name="${name}" assertions="1" file="${file}">${outcome}</testcase>`;
       }).join('');
+
       const failures = file === 'tests/bun-coverage.test.mjs' ? 1 : 0;
       const skipped = failures;
+
       return `<testsuite name="${file}" file="${file}" tests="72" assertions="72" failures="${failures}" skipped="${skipped}" errors="0">${cases}</testsuite>`;
     })
     .join('');
+
   return Buffer.from(
     `<?xml version="1.0"?><testsuites name="bun test" tests="288" assertions="288" failures="1" skipped="1" errors="0">${suites}</testsuites>`,
   );
@@ -74,6 +82,7 @@ function syntheticPublishedFixture(inputBytes: Map<string, Buffer>) {
       blob_oid: createHash('sha1').update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex'),
       sha256: testSha256(bytes),
     }));
+
   return {
     schema: 'PublishedCoverageFixture/v1',
     commit: 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6',
@@ -92,10 +101,13 @@ function syntheticFixtureChildren(
   const emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
   const inventoryOutputSha = '96eb4bf4b21263b198d39225d59d46e6ce1b750dfdb797f73b50ac6d1c92b476';
   const executableSha = testSha256(runtimeBytes);
+
   const children = syntheticFixtureSubjects.map((file, index) => {
     const inventory = file === 'tooling/mutation-gate.mjs';
     const digest = fixtureInputs.find((entry) => entry.path === file)?.sha256;
+
     if (!digest) throw new Error(`Synthetic published fixture input is missing: ${file}`);
+
     return {
       id: index + 1,
       command: 'bun',
@@ -122,6 +134,7 @@ function syntheticFixtureChildren(
       stderr: { representation: 'returned-text-utf8', bytes: 0, sha256: emptySha, truncated: false, available: true },
     };
   });
+
   return {
     schema: 'PublishedFixtureChildren/v1',
     scope: 'direct-child-process-api',
@@ -146,27 +159,34 @@ async function historicalBootstrapFixture(
   options: { includeLegacyProvider?: boolean; includeCurrentProvider?: boolean } = {},
 ) {
   const fixture = await createSyntheticCoverageFixture();
+
   try {
     const report = testRecord(fixture.report, 'Synthetic report');
     const manifest = testRecord(fixture.manifest, 'Synthetic manifest');
     const child = testRecord(fixture.child, 'Synthetic process');
     const sources = report.sources as Array<{ path: string; sha256: string }>;
     const fixtureBytes = new Map<string, Buffer>();
+
     for (const source of sources)
       fixtureBytes.set(source.path, readFileSync(path.join(fixture.snapshotDirectory, ...source.path.split('/'))));
+
     const testInputBytes = new Map(
       syntheticHistoricalTests.map((file) => [file, Buffer.from(`synthetic selected test subject: ${file}\n`)]),
     );
+
     for (const [file, bytes] of testInputBytes) {
       const target = path.join(fixture.snapshotDirectory, ...file.split('/'));
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes);
     }
+
     for (const [file, bytes] of testInputBytes) fixtureBytes.set(file, bytes);
+
     for (const file of syntheticFixtureSubjects)
       fixtureBytes.set(file, Buffer.from(`synthetic published fixture subject: ${file}\n`));
     const publishedFixture = syntheticPublishedFixture(fixtureBytes);
     const fixtureRoot = path.join(fixture.snapshotDirectory, publishedFixture.directory);
+
     for (const [file, bytes] of fixtureBytes) {
       const target = path.join(fixtureRoot, ...file.split('/'));
       mkdirSync(path.dirname(target), { recursive: true });
@@ -176,27 +196,34 @@ async function historicalBootstrapFixture(
     const testInputs = [...testInputBytes]
       .map(([file, bytes]) => ({ path: file, sha256: testSha256(bytes) }))
       .sort((left, right) => left.path.localeCompare(right.path));
+
     const originalTools = report.tool_inputs as Array<{ path: string; sha256: string }>;
     const evidenceTs = 'tooling/bun-coverage-evidence.ts';
     const evidenceMjs = 'tooling/bun-coverage-evidence.mjs';
     const tools = originalTools.filter((entry) => entry.path !== evidenceTs);
     const legacyBytes = Buffer.from('synthetic frozen legacy coverage evidence module');
+
     if (options.includeCurrentProvider) {
       const currentProvider = originalTools.find((entry) => entry.path === evidenceTs);
+
       if (!currentProvider) throw new Error('Synthetic current evidence provider is missing.');
       tools.push(currentProvider);
     }
+
     const legacyDigest = testSha256(legacyBytes);
+
     if (options.includeLegacyProvider) tools.push({ path: evidenceMjs, sha256: legacyDigest });
     tools.sort((left, right) => left.path.localeCompare(right.path));
     const modules = capturedModuleInputs({ sources, test_inputs: testInputs, tool_inputs: tools });
     const runtimeBytes = readFileSync(process.execPath);
+
     const selection = {
       ...testRecord(report.test_selection, 'Test selection'),
       mode: 'published-baseline-bun-native',
       tests: syntheticHistoricalTests,
       published_fixture: publishedFixture,
     };
+
     const testFingerprint = testSha256(JSON.stringify({ selection, files: testInputs }));
     const toolFingerprint = testSha256(JSON.stringify(tools));
     const activeArgv = ['bun', 'test', '--reporter=junit'];
@@ -215,6 +242,7 @@ async function historicalBootstrapFixture(
       owner.module_inputs = modules;
       owner.active_argv = activeArgv;
     }
+
     child.test_selection = selection;
     child.test_fingerprint = testFingerprint;
     child.tool_fingerprint = toolFingerprint;
@@ -235,24 +263,31 @@ async function historicalBootstrapFixture(
       runtimeBytes,
     );
     // The historical receipt attests the original module filename, not a loose alias.
+
     if (Array.isArray(child.loaded_inputs)) {
       const loadedInputs = child.loaded_inputs.filter((entry) => {
         const file = testRecord(entry, 'Loaded input').path;
+
         return file !== evidenceTs && !String(file).startsWith('tests/');
       });
+
       for (const [file, bytes] of testInputBytes) loadedInputs.push({ path: file, sha256: testSha256(bytes) });
+
       if (options.includeLegacyProvider) loadedInputs.push({ path: evidenceMjs, sha256: legacyDigest });
       child.loaded_inputs = loadedInputs;
     }
+
     if (options.includeLegacyProvider) {
       const snapshotPath = path.join(fixture.snapshotDirectory, ...evidenceMjs.split('/'));
       mkdirSync(path.dirname(snapshotPath), { recursive: true });
       writeFileSync(snapshotPath, legacyBytes);
     }
+
     const junitBytes = syntheticHistoricalJunit();
     mkdirSync(path.dirname(junitAbsolute), { recursive: true });
     writeFileSync(junitAbsolute, junitBytes);
     const receipt = (report.processes as Array<{ file: string; pid: number }>)[0];
+
     if (!receipt) throw new Error('Synthetic process receipt is missing.');
     report.published_reference = {
       schema: 'PublishedBaselineReference/v1',
@@ -264,9 +299,11 @@ async function historicalBootstrapFixture(
       inventory: { process_file: receipt.file, pid: receipt.pid, child_id: 3 },
     };
     const shards = report.shards as Array<Record<string, unknown>>;
+
     if (!shards[0]) throw new Error('Synthetic shard receipt is missing.');
     shards[0].status = 1;
     const manifestRelative = report.manifest_path;
+
     if (typeof manifestRelative !== 'string') throw new Error('Synthetic manifest path is invalid.');
     const manifestFile = path.join(fixture.root, ...manifestRelative.split('/'));
     const manifestBytes = Buffer.from(JSON.stringify(manifest));
@@ -275,6 +312,7 @@ async function historicalBootstrapFixture(
     const runtimePath = path.join(fixture.root, 'retained-runtime-fixture');
     writeFileSync(runtimePath, runtimeBytes);
     const reportBytes = fixture.rewriteChildAndReceiptHash(() => {});
+
     return { fixture, runtimePath, reportBytes };
   } catch (error) {
     fixture.remove();
@@ -297,13 +335,16 @@ function historicalRuntimeFixture() {
   const oldToolInputs = [{ path: oldToolPath, sha256: createHash('sha256').update(oldToolBytes).digest('hex') }];
   const selection = { mode: 'published-baseline-bun-native', tests: [] };
   const sourceFingerprint = createHash('sha256').update('[]').digest('hex');
+
   const testFingerprint = createHash('sha256')
     .update(JSON.stringify({ selection, files: [] }))
     .digest('hex');
+
   const toolFingerprint = createHash('sha256').update(JSON.stringify(oldToolInputs)).digest('hex');
   const moduleInputs = [...oldToolInputs];
   const executionScope = { kind: 'synthetic historical input closure' };
   const activeArgv = ['bun', 'test'];
+
   const manifestBytes = Buffer.from(
     JSON.stringify({
       schema: 'VidaBunCoverageRun/v1',
@@ -325,6 +366,7 @@ function historicalRuntimeFixture() {
       source_maps: {},
     }),
   );
+
   const reference = {
     schema: 'PublishedBaselineReference/v1',
     kind: 'measurement_admitted',
@@ -338,6 +380,7 @@ function historicalRuntimeFixture() {
       child_id: 1,
     },
   };
+
   const reportBytes = Buffer.from(
     JSON.stringify({
       schema: 'VidaBunCoverageReport/v1',
@@ -363,6 +406,7 @@ function historicalRuntimeFixture() {
       coverage: {},
     }),
   );
+
   mkdirSync(path.dirname(path.join(root, ...manifestRelative.split('/'))), { recursive: true });
   writeFileSync(path.join(root, ...manifestRelative.split('/')), manifestBytes);
   const snapshotToolPath = path.join(root, ...snapshotRelative.split('/'), ...oldToolPath.split('/'));
@@ -371,35 +415,42 @@ function historicalRuntimeFixture() {
   writeFileSync(reportPath, reportBytes);
   writeFileSync(runtimePath, runtimeBytes);
   writeFileSync(path.join(root, '.bun-version'), '1.4.2\n');
+
   return { root, reportPath, runtimePath, runtimeBytes, runtimeSha256 };
 }
 
 test('snapshot byte guard covers both roots and rejects replacement despite readonly captured files', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'snapshot-byte-custody-'));
+
   const expected = {
     'src/fixture.ts': Buffer.from('current source'),
     'tooling/fixture.ts': Buffer.from('measurement tool'),
     'published-fixture/tests/unselected.test.mjs': Buffer.from('published unselected test'),
     'published-fixture/TESTING.md': Buffer.from('published resource'),
   };
+
   try {
     for (const [file, bytes] of Object.entries(expected)) {
       const target = path.join(root, file);
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, bytes, { mode: 0o400 });
     }
+
     const sidecar = path.join(root, 'published-fixture', '.TESTING.md.cas.lock');
     writeFileSync(sidecar, 'owned lock');
     expect(() => assertCoverageSnapshotBytes(root, expected)).not.toThrow();
+
     for (const [file, bytes] of Object.entries(expected)) {
       const target = path.join(root, file),
         replacement = target + '.replacement';
+
       writeFileSync(replacement, 'changed', { mode: 0o400 });
       renameSync(replacement, target);
       expect(() => assertCoverageSnapshotBytes(root, expected)).toThrow(/differs from its snapshot/);
       writeFileSync(replacement, bytes, { mode: 0o400 });
       renameSync(replacement, target);
     }
+
     rmSync(path.join(root, 'published-fixture', 'TESTING.md'));
     expect(() => assertCoverageSnapshotBytes(root, expected)).toThrow();
   } finally {
@@ -415,6 +466,7 @@ test('decoded manifest shape and its SHA do not establish runtime or coverage pr
   const manifestPath = path.join(root, manifestRelative);
   const reportPath = path.join(root, 'untrusted-report.json');
   const pin = readFileSync(path.join(packageRoot, '.bun-version'));
+
   const manifestBytes = Buffer.from(
     JSON.stringify({
       schema: 'VidaBunCoverageRun/v1',
@@ -426,6 +478,7 @@ test('decoded manifest shape and its SHA do not establish runtime or coverage pr
       runtime_executable_sha256: '0'.repeat(64),
     }),
   );
+
   const reportBytes = Buffer.from(
     JSON.stringify({
       schema: 'VidaBunCoverageReport/v1',
@@ -442,18 +495,22 @@ test('decoded manifest shape and its SHA do not establish runtime or coverage pr
       coverage: {},
     }),
   );
+
   try {
     mkdirSync(path.dirname(manifestPath), { recursive: true });
     writeFileSync(manifestPath, manifestBytes);
     writeFileSync(reportPath, reportBytes);
     writeFileSync(path.join(root, '.bun-version'), pin);
     let caught: unknown;
+
     try {
       await validateCoverageReport(reportPath, root);
     } catch (error) {
       caught = error;
     }
+
     expect(caught).toBeInstanceOf(Error);
+
     if (!(caught instanceof Error)) throw new Error('Expected provenance denial.');
     expect(caught.message).toBe('Coverage report was not collected by the package-pinned Bun runtime.');
     expect(readFileSync(reportPath)).toEqual(reportBytes);
@@ -467,6 +524,7 @@ test('decoded manifest shape and its SHA do not establish runtime or coverage pr
 test('public historical consumer retains shared manifest integrity denial', async () => {
   const fixture = await createSyntheticCoverageFixture();
   const artifactPath = path.join(fixture.root, 'retained-runtime-fixture');
+
   try {
     writeFileSync(artifactPath, Buffer.from('synthetic runtime bytes'));
     fixture.report.manifest_sha256 = '0'.repeat(64);
@@ -497,6 +555,7 @@ test('public historical consumer rejects explicit current-selection options', as
 
 test('public historical consumer binds the declared snapshot closure without archived producer tooling', async () => {
   const fixture = historicalRuntimeFixture();
+
   try {
     await expectRejection(
       validateHistoricalBaselineCoverageReport(fixture.reportPath, fixture.root, fixture.runtimePath),
@@ -509,6 +568,7 @@ test('public historical consumer binds the declared snapshot closure without arc
 
 test('synthetic historical selection accepts its single declared and observed legacy evidence provider', async () => {
   const fixture = await historicalBootstrapFixture({ includeLegacyProvider: true });
+
   try {
     const result = await validateHistoricalBaselineCoverageReport(
       fixture.fixture.reportPath,
@@ -516,6 +576,7 @@ test('synthetic historical selection accepts its single declared and observed le
       fixture.runtimePath,
       { reportBytes: fixture.reportBytes, requireFullCoverage: false },
     );
+
     expect(result.processes).toBe(1);
     expect(result.report.published_reference).toMatchObject({
       kind: 'measurement_admitted',
@@ -529,6 +590,7 @@ test('synthetic historical selection accepts its single declared and observed le
 
 test('synthetic historical selection rejects an omitted legacy evidence bootstrap role', async () => {
   const fixture = await historicalBootstrapFixture();
+
   try {
     await expectRejection(
       validateHistoricalBaselineCoverageReport(fixture.fixture.reportPath, fixture.fixture.root, fixture.runtimePath, {
@@ -544,6 +606,7 @@ test('synthetic historical selection rejects an omitted legacy evidence bootstra
 
 test('synthetic historical selection rejects duplicate current and legacy evidence providers', async () => {
   const fixture = await historicalBootstrapFixture({ includeLegacyProvider: true, includeCurrentProvider: true });
+
   try {
     await expectRejection(
       validateHistoricalBaselineCoverageReport(fixture.fixture.reportPath, fixture.fixture.root, fixture.runtimePath, {
@@ -559,15 +622,18 @@ test('synthetic historical selection rejects duplicate current and legacy eviden
 
 test('synthetic historical selection rejects an unbound foreign same-basename bootstrap path', async () => {
   const fixture = await historicalBootstrapFixture({ includeLegacyProvider: true });
+
   try {
     const reportBytes = fixture.fixture.rewriteChildAndReceiptHash((child) => {
       const childRecord = testRecord(child, 'Synthetic process');
+
       if (!Array.isArray(childRecord.loaded_inputs)) throw new Error('Synthetic loaded inputs are missing.');
       childRecord.loaded_inputs.push({
         path: 'foreign/bun-coverage-evidence.mjs',
         sha256: 'f'.repeat(64),
       });
     });
+
     await expectRejection(
       validateHistoricalBaselineCoverageReport(fixture.fixture.reportPath, fixture.fixture.root, fixture.runtimePath, {
         reportBytes,
@@ -582,6 +648,7 @@ test('synthetic historical selection rejects an unbound foreign same-basename bo
 
 test('public historical consumer rejects retained runtime hash drift', async () => {
   const fixture = historicalRuntimeFixture();
+
   try {
     writeFileSync(fixture.runtimePath, Buffer.concat([fixture.runtimeBytes, Buffer.from('changed')]));
     await expectRejection(
@@ -596,6 +663,7 @@ test('public historical consumer rejects retained runtime hash drift', async () 
 test('public historical consumer rejects a symlinked retained runtime', async () => {
   const fixture = historicalRuntimeFixture();
   const symlinkPath = path.join(fixture.root, 'runtime-link');
+
   try {
     symlinkSync(fixture.runtimePath, symlinkPath);
     await expectRejection(
@@ -609,6 +677,7 @@ test('public historical consumer rejects a symlinked retained runtime', async ()
 
 test('public historical consumer rejects historical package pin drift', async () => {
   const fixture = historicalRuntimeFixture();
+
   try {
     writeFileSync(path.join(fixture.root, '.bun-version'), '1.4.3\n');
     await expectRejection(

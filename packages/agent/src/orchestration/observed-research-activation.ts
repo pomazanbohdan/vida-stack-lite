@@ -35,9 +35,11 @@ export async function issueObservedResearchActivation(input: {
 }> {
   const { repositoryRoot, ledger, identity, actionId } = input;
   const item = input.journal.state.items.find((entry) => entry.request.action_id === actionId);
+
   const stage =
     item &&
     input.config.workflows[item.request.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id);
+
   const synthesis = stage?.kind === 'synthesize' && stage.produces.includes('ResearchSynthesis/v1');
   const research = stage?.kind === 'research' && stage.produces.includes('ResearchResult/v1');
   const host = ledger.hostState.readHostStateSnapshot(identity);
@@ -45,6 +47,7 @@ export async function issueObservedResearchActivation(input: {
     (research || synthesis) && item?.issue_id && !item.observation && host.work,
     'canonical research output action must be issued, unobserved and admitted',
   );
+
   const current = () =>
     currentObservedResearchBinding({
       repositoryRoot,
@@ -54,10 +57,12 @@ export async function issueObservedResearchActivation(input: {
       attempt: input.journal.state.attempt,
       actionId,
     });
+
   const binding = current();
   const risk = host.work.lifecycle.risk;
   const phase = synthesis ? 'plan' : 'trace';
   const artifactKind = synthesis ? 'synthesis' : 'research';
+
   const resolution = resolveInstructionActivation(
     {
       intent: 'research_intent',
@@ -75,6 +80,7 @@ export async function issueObservedResearchActivation(input: {
     },
     { root: repositoryRoot, write_cache: false },
   );
+
   requireActivation(
     resolution.gaps.every((gap) => !gap.blocking),
     'current instruction resolver has a blocking gap',
@@ -85,32 +91,39 @@ export async function issueObservedResearchActivation(input: {
     ),
     'selected instructions do not support the configured output',
   );
+
   if (item.research_activation) {
     const use = validateActivationUse(item.research_activation.use);
     const plan = validateObservedActivationUseWritePlan(item.research_activation.plan);
+
     const expectedPath = path.posix.join(
       input.config.research_decision.paths.activation_history,
       binding.work_id,
       'instruction-activation-history.jsonl',
     );
+
     requireActivation(
       plan.history_path === expectedPath &&
         canonicalJsonDigest(plan.binding) === canonicalJsonDigest(binding) &&
         plan.use_digest === use.digest,
       'existing research activation differs from current binding',
     );
+
     const history = requireSafeRepositoryAccess(repositoryRoot).readText(
       plan.history_path,
       'research activation replay',
     );
+
     const lines = history.split('\n');
     requireActivation(lines.at(-1) === '', 'existing research activation history is not framed');
     let offset = 0;
     let committed = false;
+
     for (const line of lines.slice(0, -1)) {
       const before = history.slice(0, offset);
       offset += line.length + 1;
       const entry = validateActivationUse(JSON.parse(line));
+
       if (entry.use_id !== use.use_id) continue;
       const sha = (text: string) => createHash('sha256').update(text).digest('hex');
       committed =
@@ -119,9 +132,12 @@ export async function issueObservedResearchActivation(input: {
         sha(history.slice(0, offset)) === plan.history_sha256;
       break;
     }
+
     requireActivation(committed, 'existing research activation write is not committed');
+
     return { journal: input.journal, use, bindings: resolution.bindings };
   }
+
   const body = {
     schema: 'InstructionActivationUse/v1' as const,
     use_id:
@@ -148,7 +164,9 @@ export async function issueObservedResearchActivation(input: {
     pointer: sessionHandoffDatabaseRelativePath(input.config),
     timestamp: new Date().toISOString(),
   };
+
   const use: ActivationUse = { ...body, digest: canonicalJsonDigest(body) };
+
   const plan = await prepareInstructionActivationUseWrite({
     root: repositoryRoot,
     use,
@@ -156,6 +174,7 @@ export async function issueObservedResearchActivation(input: {
     host_state: ledger.hostState,
     readCurrent: current,
   });
+
   const journal = ledger.reserveResearchActivation(
     binding.work_id,
     binding.attempt,
@@ -164,6 +183,7 @@ export async function issueObservedResearchActivation(input: {
     use,
     plan,
   );
+
   const persisted = journal.state.items.find((entry) => entry.request.action_id === actionId)?.research_activation;
   requireActivation(
     persisted && persisted.plan.digest === plan.digest && persisted.use.digest === use.digest,
@@ -177,5 +197,6 @@ export async function issueObservedResearchActivation(input: {
     host_state: ledger.hostState,
     readCurrent: current,
   });
+
   return { journal, use: persisted.use, bindings: resolution.bindings };
 }

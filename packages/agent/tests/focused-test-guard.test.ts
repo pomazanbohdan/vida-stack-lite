@@ -10,6 +10,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 function fixture(filenameSuffix = '.ts'): { readonly file: string; readonly clean: () => void } {
   const directory = mkdtempSync(path.join(tmpdir(), 'focused-test-guard-'));
+
   return {
     file: path.join(directory, `sample.test${filenameSuffix}`),
     clean: () => rmSync(directory, { recursive: true, force: true }),
@@ -18,6 +19,7 @@ function fixture(filenameSuffix = '.ts'): { readonly file: string; readonly clea
 
 async function rejectsSource(source: string, filenameSuffix = '.ts'): Promise<void> {
   const temporary = fixture(filenameSuffix);
+
   try {
     writeFileSync(temporary.file, source);
     await assert.rejects(rejectFocusedTests(packageRoot, [temporary.file]), /Focused test is forbidden/);
@@ -28,6 +30,7 @@ async function rejectsSource(source: string, filenameSuffix = '.ts'): Promise<vo
 
 async function acceptsSource(source: string, filenameSuffix = '.ts'): Promise<void> {
   const temporary = fixture(filenameSuffix);
+
   try {
     writeFileSync(temporary.file, source);
     await rejectFocusedTests(packageRoot, [temporary.file]);

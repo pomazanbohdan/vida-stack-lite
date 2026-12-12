@@ -33,11 +33,13 @@ function requireTest(condition: unknown, message: string): asserts condition {
 
 export function parseObservedTesterVerdict(observation: SessionBridgeObservation) {
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(observation.summary);
   } catch {
     throw new Error('observed testing: tester summary is not structured JSON');
   }
+
   const verdict = testVerdictSchema.parse(parsed);
   requireTest(
     canonicalJsonDigest(verdict.evidence_refs) === canonicalJsonDigest(observation.evidence_refs),
@@ -48,6 +50,7 @@ export function parseObservedTesterVerdict(observation: SessionBridgeObservation
     'tester status differs from structured verdict',
   );
   validateObservedEvidenceReferences(verdict.evidence_refs);
+
   return verdict;
 }
 
@@ -56,6 +59,7 @@ export function buildObservedTesterInstruction(
   implementationResult: ImplementationResult,
 ): TesterInstruction {
   validateImplementationResult(packet, implementationResult);
+
   return buildTesterInstruction(
     packet,
     'test-instruction-' +
@@ -108,14 +112,17 @@ export function issueObservedTestReceipt(input: {
     ),
     'test evidence classification is runtime-derived and caller fields are closed',
   );
+
   if (journal.state.corrective_execution) {
     requireTest(input.host?.work, 'corrective test receipt requires current Host binding');
     validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
   }
+
   validateImplementationResult(packet, implementationResult);
   const scope = journal.state.source_scope;
   requireTest(scope, 'full recorded Source scope is required');
   const paths = scope.entries.map(({ path }) => path);
+
   const source =
     input.sourceStore && input.host
       ? snapshotAdmittedTaskSources({
@@ -126,6 +133,7 @@ export function issueObservedTestReceipt(input: {
           attempt: journal.state.attempt,
         })
       : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
+
   requireTest(
     source.digest === implementationResult.implementation_fingerprint &&
       journal.state.source_scope?.digest === source.digest &&
@@ -134,13 +142,16 @@ export function issueObservedTestReceipt(input: {
     'source or work changed after implementation evidence',
   );
   const completed = journal.state.completed.flatMap((entry) => entry.items);
+
   const testItems = completed.filter((item) =>
     config.workflows[packet.workflow_id]?.stages.some(
       (stage) => stage.id === item.request.stage_id && stage.kind === 'test',
     ),
   );
+
   requireTest(testItems.length === 1, 'one completed configured tester is required');
   const item = testItems[0]!;
+
   const actions = sessionActionsForWave(
     config,
     { team: packet.team_id, ...packet.work_item },
@@ -150,6 +161,7 @@ export function issueObservedTestReceipt(input: {
     [],
     journal.state.corrective_execution ?? undefined,
   );
+
   const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
   requireTest(
     action?.stage_kind === 'test' &&
@@ -167,6 +179,7 @@ export function issueObservedTestReceipt(input: {
   );
   const verdict = parseObservedTesterVerdict(item.observation);
   const instruction = buildObservedTesterInstruction(packet, implementationResult);
+
   const receipt = authority.issueTestReceipt({
     receipt_id:
       'test-' +
@@ -183,5 +196,6 @@ export function issueObservedTestReceipt(input: {
     status: verdict.status,
     evidence_refs: [observedReceiptEvidenceReference(journal, item.request.action_id, item.observation.output_digest)],
   });
+
   return { instruction, receipt, evidence: observedTestEvidenceClassification };
 }

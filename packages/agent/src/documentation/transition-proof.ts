@@ -9,21 +9,27 @@ import eventSchema from '../../schemas/documentation-change-event.v1.schema.json
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
 
 type RecordValue = Record<string, unknown>;
+
 type ScopeProjection = RecordValue & { documentation_paths?: readonly string[] };
+
 type PolicyProjection = RecordValue & {
   schema: 'DocumentationPolicy/v1';
   source_path: string;
   map_paths: readonly string[];
 };
+
 const compareStrings = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown): string => sha(canonicalize(value)!);
+
 const Constructor = Ajv2020 as unknown as new (options: object) => {
   compile<T = RecordValue>(schema: object): ValidateFunction<T>;
 };
+
 const validScope = deferredValidator(scopeSchema, (ownedSchema) =>
   new Constructor({ strict: true, allErrors: true }).compile<ScopeProjection>(ownedSchema),
 );
+
 function deferredValidator<T>(
   schema: object,
   compile: (schema: object) => ValidateFunction<T>,
@@ -32,19 +38,24 @@ function deferredValidator<T>(
   // consumer proof bytes or validated state between calls.
   const ownedSchema = structuredClone(schema);
   let validator: ValidateFunction<T> | undefined;
+
   return (value: unknown): value is T => (validator ??= compile(ownedSchema))(value);
 }
+
 const validPolicy = deferredValidator(policySchema, (ownedSchema) =>
   new Constructor({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<PolicyProjection>(
     ownedSchema,
   ),
 );
+
 const validTransition = deferredValidator(transitionSchema, (ownedSchema) =>
   new Constructor({ strict: true, allErrors: true }).compile<RecordValue & { plan: RecordValue }>(ownedSchema),
 );
+
 const validEvent = deferredValidator(eventSchema, (ownedSchema) =>
   new Constructor({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(ownedSchema),
 );
+
 function requireProof(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error('forward documentation proof: ' + message);
 }
@@ -76,6 +87,7 @@ export function parseDocumentationPolicyTransitionEnvelope(bytes: Uint8Array): R
       }),
     'fence does not bind frozen preimages',
   );
+
   return operation;
 }
 
@@ -84,12 +96,14 @@ export function parseForwardClearCheckpoint(bytes: Uint8Array): RecordValue {
   requireProof(validCheckpoint(checkpoint), 'CLEAR checkpoint schema invalid');
   const { digest: expected, ...body } = checkpoint;
   requireProof(expected === digest(body) && checkpoint.status === 'pass', 'CLEAR checkpoint integrity/status differs');
+
   return checkpoint;
 }
 
 export function parseForwardDocumentationEvent(bytes: Uint8Array): RecordValue {
   const event: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
   requireProof(validEvent(event), 'documentation event schema invalid');
+
   return event;
 }
 
@@ -100,6 +114,7 @@ type FileChange = {
   old_size: number | null;
   new_size: number;
 };
+
 type LeafProof = {
   operationBytes: Uint8Array;
   baselineBytes: Uint8Array;
@@ -142,8 +157,10 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
   );
   const policyPath = String(plan.policy_path);
   const change = input.changes.find((entry) => entry.path === policyPath);
+
   const beforeBytes = String(plan.old_policy_bytes),
     afterBytes = String(plan.target_policy_bytes);
+
   requireProof(
     change &&
       sha(beforeBytes) === change.old_sha256 &&
@@ -162,12 +179,14 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       scope.source_revision === plan.source_revision,
     'durable accepted scope differs',
   );
+
   const addedMaps = plan.added_maps as {
     path: string;
     bytes: string;
     sha256: string;
     size: number;
   }[];
+
   const addedPaths = addedMaps.map((entry) => entry.path).sort(compareStrings);
   const oldDocuments = baseline.documents as RecordValue[];
   requireProof(
@@ -179,6 +198,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       ),
     'policy addition differs from accepted documentation target',
   );
+
   for (const entry of addedMaps) {
     const prior = input.priorFiles.find((file) => file.path === entry.path);
     requireProof(
@@ -190,6 +210,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       'added map preimage differs from committed manifests',
     );
   }
+
   const before: unknown = JSON.parse(beforeBytes);
   const after: unknown = JSON.parse(afterBytes);
   requireProof(
@@ -228,6 +249,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
   const events = operation.events as { path: string; bytes: string }[];
   const policyEvent = events.find((entry) => entry.path === policyPath);
   requireProof(policyEvent, 'actual policy event missing');
+
   for (const entry of events) {
     const event = parseForwardDocumentationEvent(Buffer.from(entry.bytes));
     requireProof(
@@ -244,6 +266,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       'leaf event differs from committed changed bytes',
     );
   }
+
   requireProof(
     after.changelog_path === plan.changelog_path &&
       Buffer.from(input.changelogBytes)
@@ -251,6 +274,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
         .startsWith(String(plan.changelog_preimage) + events.map((entry) => entry.bytes).join('')),
     'actual leaf event publication differs',
   );
+
   return policyPath;
 }
 
@@ -298,6 +322,7 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
       closeout.policy_digest === policyChange.new_sha256,
     'committed parent policy/CLEAR identity differs',
   );
+
   for (const [event, change] of [
     [policyEvent, policyChange],
     [documentEvent, documentChange],
@@ -314,6 +339,7 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
       'committed parent event differs from work/source/manifests',
     );
   }
+
   requireProof(
     policyEvent.actor === documentEvent.actor && policyEvent.pointer === documentEvent.pointer,
     'committed parent event attribution differs',
@@ -329,6 +355,7 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
   );
   // The historical baseline already saw the target policy. No additive-policy
   // comparison or pre-edit policy-body claim follows from its digest alone.
+
   return policyPath;
 }
 
@@ -336,5 +363,6 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
 export function parseForwardPolicyIdentity(bytes: Uint8Array, expectedPath: string): RecordValue {
   const policy: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
   requireProof(validPolicy(policy) && policy.source_path === expectedPath, 'canonical policy identity differs');
+
   return policy;
 }

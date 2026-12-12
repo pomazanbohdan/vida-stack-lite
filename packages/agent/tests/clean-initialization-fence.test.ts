@@ -38,6 +38,7 @@ test('clean marker fences authorized configuration and both database opener path
   const receiptBefore = readFileSync(receiptPath);
   writeFileSync(marker, 'opaque foreign marker');
   let calls = 0;
+
   try {
     expect(() => assertLoadedRuntimeConfig(config, root)).toThrow('Clean initialization is pending');
     await Promise.resolve(
@@ -70,6 +71,7 @@ test('clean marker fences authorized configuration and both database opener path
     expect(calls).toBe(0);
     const lease = acquireStorageReadAdmission(root, workspace, '.vida/existing.sqlite');
     const openSpy = spyOn(rawDatabase, 'openUnadmittedWorkspaceDatabase');
+
     try {
       expect(() => openExistingWorkspaceDatabaseWithAdmission(root, '.vida/existing.sqlite', lease, false)).toThrow(
         'Clean initialization is pending',
@@ -78,6 +80,7 @@ test('clean marker fences authorized configuration and both database opener path
     } finally {
       openSpy.mockRestore();
     }
+
     expect(existsSync(path.join(root, '.vida/create.sqlite'))).toBe(false);
     expect(readFileSync(marker, 'utf8')).toBe('opaque foreign marker');
     expect(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'))).toEqual(configBefore);

@@ -27,8 +27,10 @@ import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
 import agentPackage from '../package.json' with { type: 'json' };
 
 type InstallerModule = typeof import('../bin/install.ts');
+
 const requireInstaller = createRequire(import.meta.url);
 const installerModulePath = requireInstaller.resolve('../bin/install.ts');
+
 function installer(): InstallerModule {
   return requireInstaller(installerModulePath) as InstallerModule;
 }
@@ -38,8 +40,10 @@ const main: InstallerModule['main'] = (...args) => installer().main(...args);
 const readPortableLock: InstallerModule['readPortableLock'] = (...args) => installer().readPortableLock(...args);
 
 const temporaryRoots = new Set<string>();
+
 afterEach(() => {
   delete requireInstaller.cache[installerModulePath];
+
   for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
   temporaryRoots.clear();
 });
@@ -63,7 +67,9 @@ function fixture(): { root: string; pin: string } {
   );
   writeFileSync(path.join(root, 'bun.lock'), '{}\n');
   writeFileSync(path.join(root, 'bunfig.toml'), '');
+
   for (const file of ['bin/bun.ts', 'bin/init.ts', 'bin/install.ts']) writeFileSync(path.join(root, file), '');
+
   return { root, pin };
 }
 
@@ -72,6 +78,7 @@ function expectInstallerResult<T>(action: () => T): T {
   assert.doesNotThrow(() => {
     result = action();
   });
+
   return result;
 }
 
@@ -131,12 +138,14 @@ test('installer rejects invalid repository and relative Bun executable before di
     /canonical absolute project root/,
   );
   assert.throws(() => install(args, { root, runBun }), /Repository must be a lowercase slug/);
+
   for (const repository of ['fixture_suffix', 'a'.repeat(65)]) {
     assert.throws(
       () => install(['--project-root', root, '--repository', repository, '--project', 'app=.'], { root, runBun }),
       /Repository must be a lowercase slug/,
     );
   }
+
   assert.throws(() => install([], { root, runBun, bunExecutable: 'bun' }), /Bun executable must be an absolute path/);
 });
 
@@ -277,11 +286,14 @@ test('installer checks each ancestor once per path observation, including the fi
   const lock = path.join(root, 'bun.lock');
   const filesystemRoot = path.parse(root).root;
   const ancestors = [root];
+
   for (let current = root; current !== filesystemRoot;) {
     current = path.dirname(current);
     ancestors.push(current);
   }
+
   const stats = spyOn(nodeFs, 'lstatSync');
+
   try {
     assert.deepEqual(
       expectInstallerResult(() => readPortableLock(root)),
@@ -319,6 +331,7 @@ test('installer fingerprints each file boundary even when the concatenated paylo
         runBun: () => {
           writeFileSync(left, 'a\u0000');
           writeFileSync(right, 'bc');
+
           return 0;
         },
       }),
@@ -331,6 +344,7 @@ test('embedded installer binds the root, delegates initialization and rechecks i
   const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
   const embedded = spyOn(toolchain, 'standaloneRuntime').mockReturnValue({ root, executable: process.execPath });
   const run = spyOn(toolchain, 'runPinnedBun').mockReturnValue(0);
+
   try {
     assert.throws(() => install(['--check'], { root: path.dirname(root) }), /Embedded installer package root differs/);
     assert.deepEqual(
@@ -368,6 +382,7 @@ test('embedded installer binds the root, delegates initialization and rechecks i
     assert.throws(() => install(argv), { message: 'Project initialization failed.', exitCode: 17 });
     run.mockImplementationOnce(() => {
       writeFileSync(path.join(root, 'bun.lock'), 'changed during initialization\n');
+
       return 0;
     });
     assert.throws(() => install(argv), /Installer inputs changed/);
@@ -383,11 +398,15 @@ test('embedded prerequisites refuse a manifest change between snapshots', () => 
   let reads = 0;
   const originalRead = nodeFs.readFileSync;
   const embedded = spyOn(toolchain, 'standaloneRuntime').mockReturnValue({ root, executable: process.execPath });
+
   const files = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
     const result = originalRead(...args);
+
     if (args[0] === manifest && ++reads === 1) writeFileSync(manifest, String(result) + '\n');
+
     return result;
   }) as typeof originalRead);
+
   try {
     assert.throws(() => install(['--check']), {
       message: 'Installer inputs changed; stop and reconcile before retrying.',
@@ -411,12 +430,14 @@ if (process.argv[2] !== '--version' || cwd !== ${JSON.stringify(canonicalRoot)})
 console.log('10.9.2');
 `,
   );
+
   const manifest = {
     name: 'vida-agent',
     packageManager: `bun@${pin}`,
     engines: { bun: pin, node: '22.14.0', npm: '10.x' },
     dependencies: { 'installer-node-fixture': '1.0.0' },
   };
+
   writeFileSync(file, JSON.stringify(manifest));
   const dependency = path.join(root, 'node_modules', 'installer-node-fixture');
   mkdirSync(dependency, { recursive: true });
@@ -426,6 +447,7 @@ console.log('10.9.2');
   const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
   const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
   let initialized = 0;
+
   const options: NonNullable<Parameters<typeof install>[1]> = {
     root,
     node: process.execPath,
@@ -443,9 +465,11 @@ console.log('10.9.2');
         executable: process.execPath,
         timeoutMs: 1234,
       });
+
       return 0;
     },
   };
+
   try {
     assert.equal(expectInstallerResult(() => install(['--check'], options)).status, 'prerequisites_valid');
     assert.equal(expectInstallerResult(() => install([], options)).initialization, 'not_requested');
@@ -466,6 +490,7 @@ console.log('10.9.2');
           nodeVersion: manifest.engines.node,
           runBun: (_args, invocation) => {
             assert.deepEqual(invocation, { root, cwd: root, npmCli: npm, node: process.execPath, timeoutMs: 300_000 });
+
             return 0;
           },
         }),
@@ -485,6 +510,7 @@ console.log('10.9.2');
           ...options,
           get bunExecutable() {
             writeFileSync(file, changedManifest);
+
             return process.execPath;
           },
           runBun: () => ++driftedInitializationCalls,
@@ -499,6 +525,7 @@ console.log('10.9.2');
           ...options,
           runBun: () => {
             writeFileSync(file, changedManifest);
+
             return 17;
           },
         }),
@@ -518,34 +545,42 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
   const { root, pin } = fixture();
   const file = path.join(root, 'package.json');
   const npm = path.join(root, 'npm-cli.js');
+
   const manifest = {
     name: 'vida-agent',
     packageManager: `bun@${pin}`,
     engines: { bun: pin, node: process.versions.node, npm: '10.x' },
   };
+
   const writeManifest = () => writeFileSync(file, JSON.stringify(manifest));
   const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
+
   try {
     writeManifest();
     const node = process.execPath;
     assert.throws(() => install(['--check'], { root, node, nodeVersion: '0.0.0' }), /Node version must equal/);
+
     for (const version of ['v22.14.0', '22.14.0-dev', '01.14.0', '22.01.0', '22.14.00']) {
       manifest.engines.node = version;
       writeManifest();
       assert.throws(() => install(['--check'], { root, node, nodeVersion: version }), /Node version must equal/);
     }
+
     manifest.engines.node = process.versions.node;
+
     for (const version of ['^10', '10.x-extra', 'x10.x', '10.xx', '010.x']) {
       manifest.engines.npm = version;
       writeManifest();
       assert.throws(() => install(['--check'], { root, node }), /engines.npm must declare one major/);
     }
+
     for (const major of ['9', '123']) {
       manifest.engines.npm = major + '.x';
       writeManifest();
       writeFileSync(npm, `console.log('${major}.0.0');\n`);
       assert.doesNotThrow(() => install(['--check'], { root, node }));
     }
+
     manifest.engines.npm = '10.x';
     writeManifest();
     writeFileSync(npm, 'console.log("11.0.0");\n');
@@ -602,6 +637,7 @@ test('Node-compatible installer checks declared engines and accepts two-digit st
   const npm = path.join(root, 'npm-cli.js');
   writeFileSync(npm, "console.log('   10.9.12  ');\n");
   const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
+
   try {
     assert.deepEqual(
       expectInstallerResult(() => install(['--check'], options)),
@@ -656,15 +692,18 @@ test('Node-compatible installer reports the captured dependency failure with bou
   const silent = spawnSync(node, ['--eval', 'process.exit(23)'], { encoding: 'utf8' });
   assert.equal(silent.status, 23);
   const detail = 'd'.repeat(1100);
+
   const noisy = spawnSync(node, ['--eval', `console.error(${JSON.stringify(detail)}); process.exit(23)`], {
     encoding: 'utf8',
   });
+
   assert.equal(noisy.status, 23);
   const good = spawnSync(node, [npm, '--version'], { cwd: root, encoding: 'utf8' });
   assert.equal(good.status, 0);
   const options = { root, node, nodeVersion };
   const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
   const probe = spyOn(childProcess, 'spawnSync');
+
   try {
     const dependencyFailures = [
       [missing, missing.error.message],
@@ -673,16 +712,20 @@ test('Node-compatible installer reports the captured dependency failure with bou
       [{ ...good, error: new Error('resolver spawn refused') }, 'resolver spawn refused'],
       [{ ...good, signal: 'SIGTERM' }, 'dependency resolution failed'],
     ] as const;
+
     for (const [result, expected] of dependencyFailures) {
       probe.mockReturnValueOnce(good).mockReturnValueOnce(result);
       assert.throws(() => install([], options), {
         message: 'Cannot find module for a declared npm dependency: ' + expected,
       });
     }
+
     assert.equal(probe.mock.calls.length, dependencyFailures.length * 2);
+
     for (const [index, [executable, argv, launch]] of probe.mock.calls.entries()) {
       assert.equal(executable, node);
       assert.deepEqual(launch, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+
       if (index % 2 === 0) {
         assert.deepEqual(argv, [npm, '--version']);
       } else {
@@ -690,7 +733,9 @@ test('Node-compatible installer reports the captured dependency failure with bou
         assert.equal(argv?.at(-1), '[]');
       }
     }
+
     probe.mockClear();
+
     for (const result of [
       { ...good, error: new Error('npm spawn refused') },
       { ...good, signal: 'SIGTERM' as const },
@@ -711,6 +756,7 @@ test('Node-compatible installer reports the captured dependency failure with bou
 
 test('default Bun installer check qualifies the absolute pinned host without Node or npm metadata', () => {
   const { root, pin } = fixture();
+
   const result = expectInstallerResult(() =>
     install(['--check'], {
       root,
@@ -718,6 +764,7 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
       runBun: () => assert.fail('check must not resolve or initialize dependencies'),
     }),
   );
+
   assert.equal(process.versions.bun, pin);
   assert.deepEqual(result, {
     status: 'prerequisites_valid',
@@ -737,10 +784,13 @@ test('Bun installer prerequisites check reads the manifest exactly three times',
   const manifest = path.join(root, 'package.json');
   const originalRead = nodeFs.readFileSync;
   let reads = 0;
+
   const reader = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
     if (args[0] === manifest) reads++;
+
     return originalRead(...args);
   }) as typeof originalRead);
+
   try {
     assert.equal(expectInstallerResult(() => install(['--check'], { root })).status, 'prerequisites_valid');
     assert.equal(reads, 3);
@@ -753,6 +803,7 @@ test('the direct installer entrypoint returns help, prerequisites and a usage fa
   const pin = toolchain.readPin();
   const entry = fileURLToPath(new URL('../bin/install.ts', import.meta.url));
   const config = fileURLToPath(new URL('../bunfig.toml', import.meta.url));
+
   const launch = (flag: string, check: Parameters<typeof assertCliSubprocess>[1]) =>
     assertCliSubprocess(
       {
@@ -762,6 +813,7 @@ test('the direct installer entrypoint returns help, prerequisites and a usage fa
       },
       check,
     );
+
   launch('--help', (help) => {
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /"schema":"VidaAgentCommandResult\/v1"/);
@@ -784,15 +836,18 @@ test('the direct installer entrypoint returns help, prerequisites and a usage fa
 test('the installer CLI preserves dependency exit status and formats thrown values', async () => {
   const { root } = fixture();
   const stderr = spyOn(console, 'error').mockImplementation(() => {});
+
   try {
     const exit = { exitCode: 0, exit: () => assert.fail('failure records an exit code without exiting directly') };
     await assert.doesNotReject(() => main({ args: [], options: { root, runBun: () => 23 }, exit }));
     assert.equal(exit.exitCode, 23);
     assert.deepEqual(stderr.mock.calls, [['Bun dependency entrypoint check failed.']]);
     stderr.mockClear();
+
     const runBun = () => {
       throw 'dependency runner refused the request';
     };
+
     await assert.doesNotReject(() => main({ args: [], options: { root, runBun }, exit }));
     assert.equal(exit.exitCode, 1);
     assert.deepEqual(stderr.mock.calls, [['dependency runner refused the request']]);
@@ -813,11 +868,13 @@ test('the installer CLI preserves dependency exit status and formats thrown valu
     assert.equal(exit.exitCode, 1);
     assert.deepEqual(stderr.mock.calls, [['dependency runner failed']]);
     stderr.mockClear();
+
     const hiddenExitCode = new Proxy(Object.assign(new Error('runner omitted exit code'), { exitCode: 17 }), {
       has(target, key) {
         return key !== 'exitCode' && Reflect.has(target, key);
       },
     });
+
     await assert.doesNotReject(() =>
       main({
         args: [],
@@ -840,10 +897,13 @@ test('the installer CLI preserves dependency exit status and formats thrown valu
 test('the installer reads a runner exit-code getter once', async () => {
   const { root } = fixture();
   let reads = 0;
+
   const failure = Object.defineProperty(new Error('runner failed'), 'exitCode', {
     get: () => (++reads === 1 ? 17 : 19),
   });
+
   const stderr = spyOn(console, 'error').mockImplementation(() => {});
+
   try {
     const exit = { exitCode: 0, exit: () => assert.fail('failure records the status on the exit target') };
     await assert.doesNotReject(() =>
@@ -872,6 +932,7 @@ test('embedded public install --check stays in the running dispatcher', () => {
   const cwd = path.join(root, 'foreign-cwd');
   mkdirSync(cwd);
   writeFileSync(path.join(root, 'bin/install.ts'), 'throw new Error("unexpected forwarded installation check");\n');
+
   for (const command of ['install', 'vida-agent-install']) {
     assertCliSubprocess(
       {
@@ -895,6 +956,7 @@ test('embedded public install --check stays in the running dispatcher', () => {
           temporaryRoots.delete(root);
           console.error('Retained embedded installation check fixture: ' + root);
         }
+
         assert.equal(child.error, undefined);
         assert.equal(child.signal, null);
         assert.equal(child.status, 0, child.stderr);
@@ -947,13 +1009,17 @@ for (const initialize of [false, true])
     const { root, pin } = fixture();
     const events: string[] = [];
     const env = { PATH: '' };
+
     const spawn: NonNullable<NonNullable<Parameters<typeof install>[1]>['spawn']> = () =>
       assert.fail('injected runner owns dispatch');
+
     const projects = ['--project', 'app=.', '--project', 'docs=docs'];
     const args = initialize ? ['--repository', 'fixture', ...projects, '--project-root', root] : [];
+
     const runBun: NonNullable<Parameters<typeof install>[1]>['runBun'] = (argv, options) => {
       events.push(argv.includes('--eval') ? 'dependencies' : 'initialization');
       assert.deepEqual(options, { root, cwd: root, executable: process.execPath, timeoutMs: 1234, spawn, env });
+
       if (argv.includes('--eval')) {
         assert.deepEqual(argv.slice(0, 3), [
           '--no-env-file',
@@ -971,31 +1037,39 @@ for (const initialize of [false, true])
           ...projects,
         ]);
       }
+
       return 0;
     };
+
     const options = {
       root,
       get bunExecutable() {
         events.push('executable');
+
         return process.execPath;
       },
       get runBun() {
         events.push('runner');
+
         return runBun;
       },
       get bunTimeoutMs() {
         events.push('timeout');
+
         return 1234;
       },
       get env() {
         events.push('env');
+
         return env;
       },
       get spawn() {
         events.push('spawn');
+
         return spawn;
       },
     };
+
     const result = expectInstallerResult(() => install(args, options));
     assert.deepEqual(events, [
       'executable',
@@ -1019,6 +1093,7 @@ for (const initialize of [false, true])
 test('Bun check returns before reading runner options or dispatching a process', () => {
   const { root } = fixture();
   const fail = (): never => assert.fail('check must not read runner options');
+
   const options = {
     root,
     get runBun() {
@@ -1034,6 +1109,7 @@ test('Bun check returns before reading runner options or dispatching a process',
       return fail();
     },
   };
+
   const result = expectInstallerResult(() => install(['--check'], options));
   assert.equal(result.status, 'prerequisites_valid');
 });
@@ -1050,21 +1126,27 @@ test.each([
   const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
   const events: string[] = [];
   const bodyError = new Error('initializer body failed');
+
   const runBun: NonNullable<Parameters<typeof install>[1]>['runBun'] = (args) => {
     const dependency = args.includes('--eval');
     events.push(dependency ? 'dependencies' : 'initialization');
+
     if ((dependency && fault === 'dependency-drift') || (!dependency && fault.endsWith('drift')))
       writeFileSync(path.join(root, 'bun.lock'), 'foreign change\n');
+
     if (!dependency && fault.includes('throw')) throw bodyError;
+
     return (dependency && fault === 'dependency-failure') || (!dependency && fault === 'initialization-failure')
       ? 7
       : 0;
   };
+
   const expected = fault.includes('drift')
     ? /Installer inputs changed/
     : fault === 'dependency-failure'
       ? /Bun dependency entrypoint check failed/
       : /Project initialization failed/;
+
   if (fault === 'initialization-throw')
     assert.throws(
       () => install(argv, { root, runBun }),
@@ -1078,6 +1160,7 @@ test.each([
         assert.match(error.message, expected);
         assert.ok('exitCode' in error);
         assert.equal(error.exitCode, 7);
+
         return true;
       },
     );

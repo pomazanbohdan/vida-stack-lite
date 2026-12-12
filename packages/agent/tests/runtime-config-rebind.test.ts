@@ -168,8 +168,10 @@ test('profile rebind delta permits architect reasoning and the three profile mod
     false,
   );
   const team = baseline.teams['default-development'];
+
   if (!team) throw Error('Fixture team is missing');
   expect(team.roles['source-planner']).toBe('architect');
+
   const changedRole = {
     ...architect,
     teams: {
@@ -177,9 +179,11 @@ test('profile rebind delta permits architect reasoning and the three profile mod
       'default-development': { ...team, roles: { ...team.roles, 'source-planner': 'executor' } },
     },
   };
+
   expect(isExactProfileRebindDelta(baseline, changedRole)).toBe(false);
   const profile = requiredRuntimeAgentProfile(architect, 'architect');
   expect(profile.tools_policy).not.toBe('developer');
+
   const changedTools = {
     ...architect,
     agents: {
@@ -187,6 +191,7 @@ test('profile rebind delta permits architect reasoning and the three profile mod
       profiles: { ...architect.agents.profiles, architect: { ...profile, tools_policy: 'developer' as const } },
     },
   };
+
   expect(isExactProfileRebindDelta(baseline, changedTools)).toBe(false);
   expect(isExactProfileRebindDelta(baseline, withProjectTitle(architect, 0, 'changed'))).toBe(false);
   expect(isExactProfileRebindDelta(baseline, withProjectTitle(validator, 0, 'changed'))).toBe(false);
@@ -198,12 +203,15 @@ test('profile rebind preserves optional architect profile presence', () => {
   const baseline = parseRuntimeConfigYaml(json({ ...original, agents: { ...original.agents, profiles } }));
   const executor = parseRuntimeConfigYaml(json(withAgentProfileChange(baseline, 'executor', { reasoning: 'low' })));
   const architect = requiredRuntimeAgentProfile(original, 'architect');
+
   const withArchitect = parseRuntimeConfigYaml(
     json({ ...baseline, agents: { ...baseline.agents, profiles: { ...profiles, architect } } }),
   );
+
   const executorWithArchitect = parseRuntimeConfigYaml(
     json(withAgentProfileChange(withArchitect, 'executor', { reasoning: 'low' })),
   );
+
   expect(isExactProfileRebindDelta(baseline, baseline)).toBe(false);
   expect(isExactProfileRebindDelta(baseline, executor)).toBe(true);
   expect(isExactProfileRebindDelta(baseline, executorWithArchitect)).toBe(false);
@@ -220,6 +228,7 @@ test('closed Source transition inspection validates the retained operation', asy
   const before = databaseState(f);
   const config = loadRuntimeConfig(f.root);
   const database = new Database(sessionHandoffDatabasePath(f.root, config), { readonly: true, strict: true });
+
   try {
     const store = new HostStateStore(database, f.workspace);
     await expectRejection(
@@ -229,6 +238,7 @@ test('closed Source transition inspection validates the retained operation', asy
   } finally {
     database.close();
   }
+
   expect(readFileSync(path.join(f.root, operationPath), 'utf8')).toBe(invalidOperation);
   expect(databaseState(f)).toEqual(before);
 });
@@ -241,6 +251,7 @@ testProfile('closed Source transition verifies retained beforeimages without rep
   const fixture = await retainedSourceCorrectionFixture();
   const before = databaseState(fixture.f);
   const readSnapshot = spyOn(scopedSourceSnapshots, 'snapshotDeclaredSources');
+
   try {
     expect(await fixture.read()).toMatchObject({
       status: 'closed_config_transition_proven',
@@ -257,6 +268,7 @@ testProfile('closed Source transition verifies retained beforeimages without rep
   } finally {
     readSnapshot.mockRestore();
   }
+
   expect(databaseState(fixture.f)).toEqual(before);
 });
 
@@ -292,8 +304,10 @@ test(
       const f = fixture();
       const baseline = withAgentProfileChange(parseRuntimeConfigYaml(f.oldYaml), 'architect', { reasoning: 'max' });
       const target = withAgentProfileChange(baseline, 'architect', { reasoning: 'xhigh' });
+
       const baselineYaml = json(baseline),
         targetYaml = json(target);
+
       f.put('agent-runtime.config.v1.yaml', baselineYaml);
       f.put(
         '.agent/runtime-initialization.v1.json',
@@ -305,10 +319,12 @@ test(
       const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
       const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
       const originalReceipt = readFileSync(receiptPath);
+
       const plan = checkedCliObject(
         await configureProfile(profilePlanArgs(f.root, 'profile-target.yaml')),
         'profile plan',
       );
+
       expect(plan.status).toBe('planned');
       expect(databaseState(f)).toEqual(before);
       expect(readFileSync(configPath, 'utf8')).toBe(baselineYaml);
@@ -348,24 +364,29 @@ test(
       const { work, identity } = seedState(f, { native: true });
       const original = parseRuntimeConfigYaml(f.oldYaml);
       const developer = withAgentProfileChange(original, 'executor', { model: 'gpt-6.1-terra', reasoning: 'xhigh' });
+
       const correctness = withAgentProfileChange(developer, 'reviewer-correctness', {
         model: 'swe-2-flash-medium',
         reasoning: 'medium',
       });
+
       const target = withAgentProfileChange(correctness, 'reviewer-requirements', {
         model: 'swe-2-flash-medium',
         reasoning: 'medium',
       });
+
       const yaml = JSON.stringify(target, null, 2) + '\n';
       f.put('profile-target.yaml', yaml);
       const configFile = path.join(f.root, 'agent-runtime.config.v1.yaml');
       const receiptFile = path.join(f.root, '.agent/runtime-initialization.v1.json');
       const receipt = readFileSync(receiptFile);
       const before = databaseState(f);
+
       const plan = checkedCliObject(
         await configureProfile(profilePlanArgs(f.root, 'profile-target.yaml')),
         'profile plan',
       );
+
       const approval = requiredCliString(plan, 'plan_digest', 'approved profile plan');
       expect(plan.status).toBe('planned');
       expect(databaseState(f)).toEqual(before);
@@ -397,11 +418,13 @@ test(
 
       const laterId = 'later-profile-work';
       const digest = runtimeConfigDigest(target);
+
       const later: WorkState = {
         ...work,
         binding: { ...work.binding, config_digest: digest, lifecycle_work_id: laterId },
         lifecycle: { ...work.lifecycle, config_binding: { ...work.lifecycle.config_binding, config_digest: digest } },
       };
+
       withDatabase(f, (db) =>
         db
           .query('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)')
@@ -440,16 +463,20 @@ test(
       f.put('agent-runtime.config.v1.yaml', f.target);
       const args = profilePlanArgs(f.root, 'agent-runtime.config.v1.yaml');
       await expectRejection(configureProfile(args), /unchanged baseline YAML and receipt/);
+
       const plan = checkedCliObject(
         await configureProfile([...args, '--profile-baseline', 'accepted.yaml']),
         'profile adoption plan',
       );
+
       const approval = requiredCliString(plan, 'plan_digest', 'approved profile adoption');
       const before = databaseState(f);
+
       const result = checkedCliObject(
         await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
         'applied profile adoption',
       );
+
       expect(result.status).toBe('applied');
       const config = loadRuntimeConfig(f.root);
       expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
@@ -484,6 +511,7 @@ type CloseRegressionStage =
   | { readonly kind: 'not-run' }
   | { readonly kind: 'succeeded' }
   | { readonly kind: 'failed'; readonly error: unknown };
+
 type CloseRegressionOutcome =
   | { readonly kind: 'not-run' }
   | { readonly kind: 'returned'; readonly value: unknown }
@@ -506,23 +534,28 @@ async function runWithReadAndCloseErrors(
   let setup: CloseRegressionStage = { kind: 'not-run' };
   let operation: CloseRegressionOutcome = { kind: 'not-run' };
   let restoration: CloseRegressionStage = { kind: 'not-run' };
+
   try {
     try {
       const target = originalFsExports.statSync(targetPath, { bigint: true });
+
       const replacement = {
         ...originalFsExports,
         readSync: ((...args: Parameters<typeof fs.readSync>): number => {
           const fd = args[0];
           const descriptor = originalFsExports.fstatSync(fd, { bigint: true });
+
           if (descriptor.dev === target.dev && descriptor.ino === target.ino) {
             targetFd = fd;
             events.push('target-read');
             throw bodyError;
           }
+
           return Reflect.apply(originalFsExports.readSync, originalFsExports, args) as number;
         }) as typeof fs.readSync,
         closeSync: ((...args: Parameters<typeof fs.closeSync>): void => {
           const fd = args[0];
+
           if (fd === targetFd) {
             targetFd = undefined;
             Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
@@ -530,12 +563,15 @@ async function runWithReadAndCloseErrors(
             events.push('injected-close-error');
             throw closeError;
           }
+
           Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
         }) as typeof fs.closeSync,
       };
+
       await mock.module('node:fs', () => replacement);
       const runner = await sourceCorrectionRebindWithNative(fixture.native.runtime);
       setup = { kind: 'succeeded' };
+
       try {
         operation = {
           kind: 'returned',
@@ -555,6 +591,7 @@ async function runWithReadAndCloseErrors(
       restoration = { kind: 'failed', error };
     }
   }
+
   return { setup, operation, restoration, events, closeError };
 }
 
@@ -566,8 +603,10 @@ function expectCloseRegression(
   expect(result.restoration.kind).toBe('succeeded');
   expect(result.events).toEqual(['target-read', 'real-close-completed', 'injected-close-error']);
   expect(result.operation.kind).toBe('threw');
+
   if (result.operation.kind !== 'threw') return;
   expect(result.operation.error).toBeInstanceOf(AggregateError);
+
   if (!(result.operation.error instanceof AggregateError)) return;
   expect(Array.isArray(result.operation.error.errors)).toBe(true);
   expect(result.operation.error.errors).toHaveLength(2);
@@ -580,6 +619,7 @@ test.each(['PASS', 'FAIL'])(
   async (status: 'PASS' | 'FAIL') => {
     const { f, input, call, observation } = recoveryFixture(),
       before = databaseState(f);
+
     const prepared = await call('prepare');
     expect(prepared.status).toBe('reserved');
     expect(prepared.request.historicalOwner).not.toBe(input.callerSession);
@@ -607,8 +647,10 @@ test.each(['PASS', 'FAIL'])(
 
 test('internal recovery UNKNOWN survives reopen and cannot reissue or reconstruct custody', async () => {
   const { f, input, call, observation } = recoveryFixture();
+
   const prepared = await call('prepare'),
     resumed = { ...input, request: prepared.request };
+
   await Promise.resolve(
     expect(call('complete', { ...resumed, observation: observation(prepared.operation) })).rejects.toThrow(
       /reissue forbidden/,
@@ -637,8 +679,10 @@ test('internal recovery UNKNOWN survives reopen and cannot reissue or reconstruc
 
 test('internal recovery stale Source denies settlement while retaining UNKNOWN', async () => {
   const { f, input, call, observation } = recoveryFixture();
+
   const prepared = await call('prepare'),
     resumed = { ...input, request: prepared.request };
+
   await call('begin', resumed);
   const before = databaseState(f);
   f.put('.githooks/pre-commit', 'Concurrent scoped edit');
@@ -650,8 +694,10 @@ test('internal recovery stale Source denies settlement while retaining UNKNOWN',
 
 test('internal recovery controller drift outside original Work scope denies begin', async () => {
   const { f, input, call } = recoveryFixture();
+
   const prepared = await call('prepare'),
     resumed = { ...input, request: prepared.request };
+
   const before = databaseState(f);
   f.put(
     'packages/agent/src/runtime-kernel.ts',
@@ -666,8 +712,10 @@ test('internal recovery reviews current declared Source while preserving histori
   const { f, input, call, observation } = recoveryFixture();
   f.put('.githooks/pre-commit', 'Authorized Source correction before recovery prepare');
   const before = databaseState(f);
+
   const prepared = await call('prepare'),
     resumed = { ...input, request: prepared.request };
+
   expect(prepared.request.source.digest).not.toBe(prepared.request.context.original_source);
   await call('begin', resumed);
   expect((await call('complete', { ...resumed, observation: observation(prepared.operation) })).status).toBe('applied');
@@ -679,6 +727,7 @@ test('internal recovery reviews current declared Source while preserving histori
 test('internal recovery denies mixed execution flags and missing original context without effects', async () => {
   const { f, input, call } = recoveryFixture(),
     before = databaseState(f);
+
   await Promise.resolve(expect(call('prepare', input, ['--issue-wave', 'true'])).rejects.toThrow(/exact mode/));
   await Promise.resolve(expect(call('prepare', { ...input, baselinePath: 'missing.yaml' })).rejects.toThrow());
   await Promise.resolve(
@@ -691,6 +740,7 @@ test('source correction native mock falls back to the original runtime declarati
   const previousPath = process.env.PATH,
     previousRuntime = sourceCorrectionNativeRuntime.value,
     previousRuntimePath = sourceCorrectionNativeRuntime.previousPath;
+
   try {
     await sourceCorrectionRebindWithNative({ root: tmpdir(), executable: process.execPath });
     sourceCorrectionNativeRuntime.value = null;
@@ -699,6 +749,7 @@ test('source correction native mock falls back to the original runtime declarati
     expect(bunModule.standaloneRuntime({})).toBeNull();
   } finally {
     sourceCorrectionNativeRuntime.value = previousRuntime;
+
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
     sourceCorrectionNativeRuntime.previousPath = previousRuntimePath;
@@ -708,6 +759,7 @@ test('source correction native mock falls back to the original runtime declarati
 testProfile('retired artifact configuration commands refuse before recording effects', async () => {
   const f = fixture();
   const before = databaseState(f);
+
   for (const [kind, mode] of [
     ['project-upgrade', 'plan'],
     ['runtime-config', 'plan'],
@@ -719,12 +771,14 @@ testProfile('retired artifact configuration commands refuse before recording eff
       /unsupported artifact repair kind/,
     );
   }
+
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8')).toBe(json(f.receipt));
 });
 
 const retainedAssetTimeout = 60_000;
+
 test(
   'retained native asset streams above the generic read cap and denies changed bytes, size and links',
   () =>
@@ -739,11 +793,13 @@ test(
       expect((await read()).transition).toEqual(completion);
 
       linkSync(absoluteAsset, linkedAsset);
+
       try {
         await expectRejection(read(), /asset.*(unsafe|regular file|hardlink)|hard link/i);
       } finally {
         unlinkSync(linkedAsset);
       }
+
       f.put(assetPath, Buffer.from([1, 2, 3]));
       await expectRejection(read(), /source asset.*(unsafe|changed)/);
       truncateSync(absoluteAsset, assetBytes.length);
@@ -754,6 +810,7 @@ test(
       const localParent = path.dirname(path.join(f.root, custodyPath));
       const relocated = path.join(outside, 'retained');
       renameSync(localParent, relocated);
+
       try {
         symlinkSync(relocated, localParent, process.platform === 'win32' ? 'junction' : 'dir');
         await expectRejection(read(), /ENOTDIR|unsafe|link|symlink/i);
@@ -763,6 +820,7 @@ test(
         renameSync(relocated, localParent);
         rmSync(outside, { recursive: true });
       }
+
       expect((await read()).transition).toEqual(completion);
       expect(databaseState(f)).toEqual(before);
     }, retainedAssetTimeout),
@@ -812,12 +870,14 @@ testProfile('closed Source transition denies changed beforeimage bytes under a v
   const first = requiredElement(archived.beforeimages, 0, 'retained Source beforeimage');
   const firstBytes = Buffer.from(first.bytes_base64, 'base64');
   firstBytes[0] = (firstBytes[0] ?? 0) ^ 1;
+
   const drifted = Buffer.from(
     json({
       ...archived,
       beforeimages: [{ ...first, bytes_base64: firstBytes.toString('base64') }, ...archived.beforeimages.slice(1)],
     }),
   );
+
   f.put(custodyPath, drifted);
   request.source_beforeimages.bytes = drifted.length;
   request.source_beforeimages.sha256 = sha(drifted);
@@ -845,6 +905,7 @@ testProfile('closed Source transition survives later Host progress and denies ch
     request,
     writeSidecar,
   } = await retainedSourceCorrectionFixture();
+
   const before = databaseState(f);
   const operation = readFileSync(path.join(f.root, operationPath));
   const sidecar = readFileSync(path.join(f.root, sidecarPath));
@@ -854,6 +915,7 @@ testProfile('closed Source transition survives later Host progress and denies ch
   expect((await read()).transition).toEqual(completion);
 
   const retainedReport = structuredClone(report);
+
   for (const change of [
     () => {
       report.publish_operation_id = request.operation_id;
@@ -870,6 +932,7 @@ testProfile('closed Source transition survives later Host progress and denies ch
     await expectRejection(read(), /report does not bind the current package-native build and CI result/);
     Object.assign(report, structuredClone(retainedReport));
   }
+
   f.put(sidecarPath, sidecar);
 
   f.put(receiptPath, json({ ...f.receipt, config_digest: sha('foreign postimage') }));
@@ -890,17 +953,20 @@ testProfile('profile configure CLI plans without changing Host, YAML or receipt 
   const before = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
   seedState(f, { native: true });
   const persisted = databaseState(f);
+
   const cliOptions: SpawnSyncOptionsWithStringEncoding = {
     cwd: f.root,
     encoding: 'utf8',
     timeout: 30000,
     windowsHide: true,
   };
+
   const cli = spawnSync(
     process.execPath,
     [path.join(source, 'bin/configure.ts'), ...profilePlanArgs(f.root, 'proposed.yaml')],
     cliOptions,
   );
+
   expect(cli.status, cliChildDiagnostic('configure profile plan child', cli)).toBe(0);
   const plan = checkedCliObject(parseFixtureJson(cli.stdout), 'configure profile plan result');
   expect(plan.status).toBe('planned');
@@ -908,10 +974,12 @@ testProfile('profile configure CLI plans without changing Host, YAML or receipt 
   expect(databaseState(f)).toEqual(persisted);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(before);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'profile apply',
   );
+
   expect(applied.status).toBe('applied');
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
   const after = parseFixtureJson(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'));
@@ -930,11 +998,14 @@ for (const adoption of [false, true]) {
       const f = fixture();
       const activePath = 'agent-runtime.config.v1.yaml';
       const active = adoption ? f.target : f.oldYaml;
+
       if (adoption) {
         f.put(activePath, active);
         f.put('accepted.yaml', f.oldYaml);
       }
+
       const args = profilePlanArgs(f.root, adoption ? activePath : 'proposed.yaml');
+
       if (adoption) args.push('--profile-baseline', 'accepted.yaml');
       const edited = active + '\n# drift after active configuration load\n';
       const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
@@ -942,19 +1013,24 @@ for (const adoption of [false, true]) {
       const before = databaseState(f);
       const originalLoad = runtimeConfig.loadRuntimeConfig;
       let captured = false;
+
       const load = spyOn(runtimeConfig, 'loadRuntimeConfig').mockImplementation((root) => {
         const config = originalLoad(root);
+
         if (root === f.root && !captured) {
           captured = true;
           f.put(activePath, edited);
         }
+
         return config;
       });
+
       try {
         await expectRejection(configureProfile(args), /active profile YAML changed during planning/);
       } finally {
         load.mockRestore();
       }
+
       expect(captured).toBe(true);
       expect(readFileSync(path.join(f.root, activePath), 'utf8')).toBe(edited);
       expect(readFileSync(receiptPath)).toEqual(receipt);
@@ -1018,13 +1094,17 @@ testProfile('profile configure rebinds Source without a selector and preserves w
   const before = databaseState(f);
   const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'profile apply',
   );
+
   expect(applied.status).toBe('applied');
+
   const adoptedConfig = loadRuntimeConfig(f.root),
     executor = requiredRuntimeAgentProfile(adoptedConfig, 'executor');
+
   expect(executor.model).toBe('gpt-6-luna');
   expect(executor.reasoning).toBe('max');
   expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
@@ -1046,6 +1126,7 @@ testProfile('profile configure rejects linked Source directories and bounds enum
   await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), /symlink|reparse|boundary|link/);
   expect(databaseState(f)).toEqual(before);
   const g = fixture({ sourceMode: true });
+
   for (let i = 0; i < 513; i++) g.put(g.bundle + '/src/config/entry-' + i + '.ts', '// bounded fixture');
   const otherBefore = databaseState(g);
   await expectRejection(configureProfile(profilePlanArgs(g.root, 'proposed.yaml')), /inventory exceeds the path bound/);
@@ -1058,10 +1139,12 @@ testProfile(
     const f = fixture();
     const args = profilePlanArgs(f.root, 'proposed.yaml');
     const before = databaseState(f);
+
     const invalidReasoning = f.target.replace(
       /(    executor:\r?\n      model: [^\r\n]+\r?\n      reasoning:) medium/,
       '$1 123',
     );
+
     expect(invalidReasoning).not.toBe(f.target);
     f.put('proposed.yaml', invalidReasoning);
     await expectRejection(configureProfile(args), /validation failed/);
@@ -1087,6 +1170,7 @@ test('profile planning preserves the multi-project registry and uses one verifie
   const baseline = parseRuntimeConfigYaml(f.oldYaml);
   const target = parseRuntimeConfigYaml(f.target);
   const before = databaseState(f);
+
   for (const changed of [
     withProjectTitle(target, 1, 'foreign project change'),
     withoutPrewriterTemplateDelta(target),
@@ -1096,6 +1180,7 @@ test('profile planning preserves the multi-project registry and uses one verifie
     await expectProfilePlanRefusal(f.root, /only executor and reviewer model and reasoning/);
     expect(databaseState(f)).toEqual(before);
   }
+
   const withRemovedProject = withoutLastProject(target);
   f.put('proposed.yaml', json(withRemovedProject));
   await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')));
@@ -1107,22 +1192,28 @@ test('profile planning preserves the multi-project registry and uses one verifie
   const native = runtimeConfig.runtimePackageAccess();
   const verifiedRead = native.readVerifiedCaptureBytes;
   const captures: Buffer[] = [];
+
   const accessSpy = verifiedRead
     ? spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
         ...native,
         readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
           const bytes = verifiedRead.call(native, name, label, maxBytes);
+
           if (name === schemaPath && label === 'initialization schema') captures.push(Buffer.from(bytes));
+
           return bytes;
         },
       }))
     : undefined;
+
   let approval: string;
+
   try {
     approval = await approveProfilePlan(f.root);
   } finally {
     accessSpy?.mockRestore();
   }
+
   if (verifiedRead) {
     expect(captures).toHaveLength(1);
     const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
@@ -1134,15 +1225,19 @@ test('profile planning preserves the multi-project registry and uses one verifie
     const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
     const receipt = readFileSync(receiptPath);
     let freshReads = 0;
+
     const changedSchema = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
       ...native,
       readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
         const bytes = verifiedRead.call(native, name, label, maxBytes);
+
         if (name !== schemaPath || label !== 'initialization schema') return bytes;
         freshReads++;
+
         return Buffer.concat([bytes, Buffer.from('\n')]);
       },
     }));
+
     try {
       await expectRejection(
         configureProfile(profileEffectArgs(f.root, 'apply', approval)),
@@ -1151,15 +1246,19 @@ test('profile planning preserves the multi-project registry and uses one verifie
     } finally {
       changedSchema.mockRestore();
     }
+
     expect(freshReads).toBe(1);
     expect(readFileSync(receiptPath)).toEqual(receipt);
     expect(readFileSync(operationPath)).toEqual(operationBytes);
   }
+
   expect(databaseState(f)).toEqual(before);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'profile apply',
   );
+
   expect(applied.status).toBe('applied');
   const observed = loadRuntimeConfig(f.root);
   expect(observed.projects).toEqual(baseline.projects);
@@ -1181,6 +1280,7 @@ test('a normal profile rebind follows receipt-only adoption and rejects workflow
   f.put('accepted-baseline.yaml', json(baseline));
   f.put('agent-runtime.config.v1.yaml', targetYaml);
   f.put('.agent/runtime-initialization.v1.json', json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }));
+
   const planned = checkedCliObject(
     await configureProfile([
       ...profilePlanArgs(f.root, 'agent-runtime.config.v1.yaml', deliveryId),
@@ -1189,12 +1289,15 @@ test('a normal profile rebind follows receipt-only adoption and rejects workflow
     ]),
     'receipt adoption plan',
   );
+
   expect(planned.status).toBe('planned');
   const approval = requiredCliString(planned, 'plan_digest', 'receipt adoption approval');
+
   const adopted = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval, deliveryId)),
     'applied receipt adoption',
   );
+
   expect(adopted.status).toBe('applied');
   const deliveryBytes = readFileSync(deliveryPath);
   expect(parseFixtureJson(deliveryBytes.toString('utf8'))).toMatchObject({
@@ -1216,10 +1319,12 @@ test('a normal profile rebind follows receipt-only adoption and rejects workflow
   const next = withAgentProfileChange(target, 'executor', { reasoning: 'high' });
   f.put('proposed.yaml', json(next));
   const nextApproval = await approveProfilePlan(f.root);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval)),
     'applied normal profile',
   );
+
   expect(applied.status).toBe('applied');
   expect(parseFixtureJson(readFileSync(normalPath, 'utf8'))).toMatchObject({
     phase: 'applied',
@@ -1243,12 +1348,15 @@ test.each(['source bytes', 'selector appearance'])(
       const held = fence(f);
       expect(held?.status).toBe('held');
       const before = databaseState(f);
+
       if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
       else f.put('.agent/active-runtime-selector.v1.json', json({ schema: 'ActiveRuntimeSelector/v1' }));
+
       const expectedDenial =
         change === 'source bytes'
           ? /current runtime bundle differs from the approved profile plan/
           : /Source configuration rejects an active selector/;
+
       await expectRejection(configureProfile(profileEffectArgs(f.root, 'resume', approval)), expectedDenial);
       expect(fence(f)).toEqual(held);
       expect(databaseState(f)).toEqual(before);
@@ -1275,10 +1383,12 @@ test('ordinary profile recovery rejects rollback and resumes the exact fenced op
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(receiptPath)).toEqual(receipt);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+
   const resumed = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
     'resumed ordinary profile',
   );
+
   expect(resumed.status).toBe('applied');
   expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
   const appliedReceipt = readFileSync(receiptPath);
@@ -1331,14 +1441,17 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
         );
       else seedState(f, change === 'queued ownership' ? { ticketStatus: 'queued' } : { native: change === 'journal' });
       injected = databaseState(f);
+
       return Reflect.apply(original, this, [binding, token]);
     };
+
     try {
       await expectRejection(
         configureProfile(profileEffectArgs(f.root, 'apply', approval)),
         /ownership|global state differs|governance effect pending\/unknown/,
       );
       expect(fence(f)).toBeNull();
+
       if (injected === undefined) throw Error('Fixture state injection was not recorded');
       expect(databaseState(f)).toEqual(injected);
       expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
@@ -1356,21 +1469,25 @@ testProfile('profile configure preserves settled governance envelopes', async ()
   const f = fixture();
   withDatabase(f, (db) => {
     const store = new HostStateStore(db, f.workspace);
+
     const operation = store.reserveOperation(
       'settled',
       canonicalJsonDigest('operation'),
       canonicalJsonDigest('request'),
     );
+
     if (operation === null) throw Error('Settled governance fixture reservation was denied');
     store.transitionOperation(operation, 'commit_unknown');
     store.transitionOperation(operation, 'applied', canonicalJsonDigest('result'));
   });
   const before = databaseState(f);
   const approval = await approveProfilePlan(f.root);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'profile apply',
   );
+
   expect(applied.status).toBe('applied');
   expect(databaseState(f).agent_host_governance).toEqual(before.agent_host_governance);
 });
@@ -1391,16 +1508,20 @@ testProfile('profile configure preserves a foreign maintenance fence acquired af
         projectIds: f.receipt.project_ids,
         verify: () => null,
       });
+
       foreign = owner.acquireMaintenanceFence({ ...binding, operation_id: 'foreign-operation' }).fence;
     });
     before = databaseState(f);
+
     return Reflect.apply(original, this, [binding, token]);
   };
+
   try {
     await expectRejection(
       configureProfile(profileEffectArgs(f.root, 'apply', approval)),
       /maintenance\/global state differs/,
     );
+
     if (foreign === undefined || before === undefined) throw Error('Foreign maintenance fixture was not recorded');
     expect(fence(f)).toEqual(foreign);
     expect(databaseState(f)).toEqual(before);
@@ -1421,6 +1542,7 @@ test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released']
     await expectRejection(interruptProfileEffect(f.root, 'apply', approval, phase), /fixture interruption at/);
     const beforeConfigWrite = phase === 'fence_acquired' || phase === 'fenced';
     expect(readFileSync(configPath, 'utf8')).toBe(beforeConfigWrite ? f.oldYaml : f.target);
+
     if (beforeConfigWrite) expect(readFileSync(receiptPath)).toEqual(receipt);
     expect(fence(f)?.status).toBe(phase === 'released' ? 'released' : 'held');
     const resume = () => configureProfile(profileEffectArgs(f.root, 'resume', approval));
@@ -1452,21 +1574,28 @@ test('historical owner inspection preserves the default when context history is 
       originalReadBytes = nativeAccess.readBytes,
       originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes,
       verifiedSchemaReads: Buffer[] = [];
+
     let rawSchemaReads = 0;
+
     if (!originalVerifiedRead)
       throw new Error('Historical inspection requires the native verified package-byte reader');
+
     const accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
       ...nativeAccess,
       readBytes(target: string, label: string): Buffer {
         if (target === 'schemas/runtime-initialization.v1.schema.json') rawSchemaReads += 1;
+
         return originalReadBytes.call(nativeAccess, target, label);
       },
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         const bytes = originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
+
         if (target === 'schemas/runtime-initialization.v1.schema.json') verifiedSchemaReads.push(Buffer.from(bytes));
+
         return bytes;
       },
     }));
+
     try {
       expect(() =>
         inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, request.attempt, undefined),
@@ -1474,15 +1603,19 @@ test('historical owner inspection preserves the default when context history is 
     } finally {
       accessSpy.mockRestore();
     }
+
     expect(verifiedSchemaReads).toHaveLength(2);
     expect(rawSchemaReads).toBe(0);
+
     const retainedReceipt = checkedFixtureInitializationReceipt(
       f,
       readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'),
     );
+
     for (const [index, schemaBytes] of verifiedSchemaReads.entries()) {
       expect(sha(schemaBytes), `verified historical schema read ${index + 1}`).toBe(retainedReceipt.schema_sha256);
     }
+
     expect(() => inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, request.attempt, [])).toThrow(
       /original context collection must be a nonempty array/,
     );
@@ -1496,6 +1629,7 @@ test.each(['completed_readonly', 'unknown_readonly', 'settled_writer_failed_vali
     const { f, args, state } = historicalFixture(predicate),
       before = databaseState(f),
       engineBefore = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
     const inspected = await run(args('inspect'));
     expect(inspected.caller_identity_authenticated).toBe(false);
     expect(databaseState(f)).toEqual(before);
@@ -1504,8 +1638,10 @@ test.each(['completed_readonly', 'unknown_readonly', 'settled_writer_failed_vali
     expect(result.status).toBe('historical_owner_released');
     const after = databaseState(f);
     expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+
     const workBefore = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(before, 'work')), f),
       workAfter = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
     expect(workAfter.lease).toBeNull();
     expect(workAfter.binding).toEqual(workBefore.binding);
     expect(workAfter.execution.assignment_attempts).toEqual(workBefore.execution.assignment_attempts);
@@ -1523,12 +1659,14 @@ test.each(['completed_readonly', 'unknown_readonly', 'settled_writer_failed_vali
 test('public historical inspect runs from unrelated cwd while the ordinary receipt is stale', () => {
   const { f, args } = historicalFixture('completed_readonly'),
     before = databaseState(f);
+
   const actual = spawnSync(process.execPath, [path.join(source, 'bin/run.ts'), ...args('inspect')], {
     cwd: tmpdir(),
     encoding: 'utf8',
     windowsHide: true,
     timeout: 30000,
   });
+
   expect(actual.status, cliChildDiagnostic('historical inspect child', actual)).toBe(0);
   expect(actual.error, cliChildDiagnostic('historical inspect child', actual)).toBeUndefined();
   expect(checkedCliObject(parseFixtureJson(actual.stdout), 'historical CLI result').status).toBe(
@@ -1541,6 +1679,7 @@ test('public unissued owner release preserves its inert frontier and denies comp
   const { f, args, state, request } = historicalFixture('unissued_prepared'),
     before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const legacy = { ...request, schema: 'HistoricalOwnerReleaseRequest/v1', predicate: 'completed_readonly' };
   f.put('release.json', json(legacy));
   const oldArgs = args('inspect');
@@ -1557,8 +1696,10 @@ test('public unissued owner release preserves its inert frontier and denies comp
   f.put('release.json', json(inspected.request));
   const result = await run(args('apply'));
   expect(result.rights_granted).toBe(false);
+
   const after = databaseState(f),
     work = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
   expect(work.lease).toBeNull();
   expect(work.execution.status).toBe('suspended');
   expect(work.lifecycle.next_action).toContain('unissued frontier remains inert');
@@ -1607,6 +1748,7 @@ test('public historical context history uses retained context after mutable docu
 test('public unissued owner release rejects an issued frontier without disposing its lease', async () => {
   const { f, args, request } = historicalFixture('unknown_readonly'),
     before = databaseState(f);
+
   f.put('release.json', json({ ...request, schema: 'UnissuedOwnerReleaseRequest/v1', predicate: 'unissued_prepared' }));
   const signal = args('inspect');
   signal[0] = '--release-unissued-owner';
@@ -1621,6 +1763,7 @@ test('historical owner release rejects maintenance drift between predicate and w
     expectedWork = original.owner.version,
     expectedLedger = original.workspace.ledger_version,
     projectId = requiredElement(request.identity.project_ids, 0, 'historical owner project id');
+
   if (expectedWork === null || expectedLedger === null)
     throw Error('Historical owner fixture lacks current Work or Coordination versions');
   withDatabase(f, (db) => {
@@ -1629,8 +1772,10 @@ test('historical owner release rejects maintenance drift between predicate and w
     const readSnapshot = actual.readHostStateSnapshot.bind(actual);
     actual.readHostStateSnapshot = (identity: WorkIdentity) => {
       const snapshot = readSnapshot(identity);
+
       return ++reads === 2 ? { ...snapshot, maintenanceGeneration: snapshot.maintenanceGeneration + 1 } : snapshot;
     };
+
     try {
       expect(() =>
         suspendHistoricalOwnerWork({
@@ -1664,14 +1809,17 @@ test('profile planning accepts known terminal synthesis custody with the origina
   const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
     completedResearch = state.completed.flatMap((wave) => wave.items),
     pendingSynthesisIndex = completedResearch.length;
+
   expect(completedResearch).toHaveLength(2);
   seedHistoricalResearchLineage(f, request, state, {
     includeCompleted: true,
     pendingIndex: pendingSynthesisIndex,
     activationOnlyIndex: pendingSynthesisIndex,
   });
+
   const before = databaseState(f),
     capture = seedKnownTerminalSynthesisCustody(f, request, state);
+
   expect(capture.receipt.terminal_status).toBe('known_terminal_unaccepted');
   expect(capture.receipt.accepted_result).toBe(false);
   expect(requiredSessionLedgerPayload(databaseState(f))).toBe(requiredSessionLedgerPayload(before));
@@ -1684,12 +1832,14 @@ test('profile planning accepts known terminal synthesis custody with the origina
   expect(databaseState(f)).toEqual(captured);
   expect(readFileSync(receiptPath)).toEqual(receiptBefore);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+
   const journal = parseSessionJournalPayload(
     checkedString(
       requiredElement(captured.agent_host_mastra_session_ledger, 0, 'captured session ledger').payload,
       'ledger payload',
     ),
   );
+
   expect(requiredElement(journal.items, 0, 'captured journal item').observation).toBeNull();
   const work = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(captured, 'work')), f);
   expect(work.lifecycle.next_action).toContain('known terminal but unaccepted');
@@ -1712,6 +1862,7 @@ test('terminal synthesis custody survives unrelated ledger progress and subseque
         f.workspace,
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload));
+
     ledger.revision += 1;
     db.query('UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE rowid=?').run(
       ledger.revision,
@@ -1733,10 +1884,12 @@ test('terminal synthesis custody survives unrelated ledger progress and subseque
   f.put('proposed.yaml', json(next));
   const nextOperation = 'profile-config-terminal-next';
   const nextApproval = await approveProfilePlan(f.root, nextOperation);
+
   const second = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
     'second rebind',
   );
+
   expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
@@ -1749,11 +1902,13 @@ test('terminal synthesis custody survives unrelated ledger progress and subseque
 test('public capture CLI exact resume reuses the Host poststate fence without writes', async () => {
   const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
     pendingSynthesisIndex = state.completed.flatMap((wave) => wave.items).length;
+
   seedHistoricalResearchLineage(f, request, state, {
     includeCompleted: true,
     pendingIndex: pendingSynthesisIndex,
     activationOnlyIndex: pendingSynthesisIndex,
   });
+
   const original = inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, request.attempt),
     item = firstJournalItem(original.journal.state),
     predecessors = admittedResearchResultsForSynthesis({
@@ -1854,11 +2009,13 @@ test('public capture CLI exact resume reuses the Host poststate fence without wr
       userRequestPointer: request.userRequestPointer,
       requestIntent: request.requestIntent,
     };
+
   f.put(bodyRef, json(body));
   f.put(inputRef, json(input));
   f.put(reportRef, json(report));
   f.put(reportBodyRef, json(body));
   f.put(requestRef, json(base));
+
   const args = (mode: string): string[] => [
     '--capture-historical-terminal-synthesis',
     'true',
@@ -1873,6 +2030,7 @@ test('public capture CLI exact resume reuses the Host poststate fence without wr
     '--request',
     requestRef,
   ];
+
   const inspected = await run(args('inspect'));
   expect(inspected.status).toBe('historical_terminal_synthesis_capture_inspected');
   f.put(requestRef, json(inspected.request));
@@ -1880,8 +2038,10 @@ test('public capture CLI exact resume reuses the Host poststate fence without wr
   expect(applied.status).toBe('historical_terminal_synthesis_captured');
   expect(applied.rights_granted).toBe(false);
   expect(applied.accepted_result).toBe(false);
+
   const beforeResume = databaseState(f),
     engineBeforeResume = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   f.put(requestRef, json(base));
   const reinspected = await run(args('inspect'));
   expect(reinspected.status).toBe('historical_terminal_synthesis_capture_inspected');
@@ -1901,31 +2061,42 @@ test('public capture CLI exact resume reuses the Host poststate fence without wr
 
 test('terminal synthesis predicate accepts only its exact known target with official-docs egress', () => {
   const terminal = historicalFixture('terminal_synthesis_unaccepted');
+
   const completedResearch = terminal.state.completed.flatMap((wave) => wave.items),
     pendingSynthesisIndex = completedResearch.length;
+
   expect(completedResearch).toHaveLength(2);
   seedHistoricalResearchLineage(terminal.f, terminal.request, terminal.state, {
     includeCompleted: true,
     pendingIndex: pendingSynthesisIndex,
     activationOnlyIndex: pendingSynthesisIndex,
   });
+
   const original = inspectHistoricalOwnerContext(
     terminal.f.root,
     'baseline.yaml',
     terminal.request.identity,
     terminal.request.attempt,
   );
+
   const target = original.journal.state.items.find((item) => item.issue_id !== null && item.observation === null);
+
   if (!target || target.issue_id === null) throw Error('Terminal synthesis fixture action is missing');
+
   const workflow = requiredWorkflow(original.config, target.request.workflow_id),
     stage = workflow.stages.find((entry) => entry.id === target.request.stage_id);
+
   if (!stage) throw Error('Terminal synthesis fixture stage is missing');
+
   const assignment = requiredElement(stage.assignments, target.request.assignment_index, 'terminal fixture assignment'),
     profile = requiredProfile(original.config, assignment.profile);
+
   expect(stage.id).toBe('synthesize_task');
   const egressPolicy = original.config.agents.egress_policies[profile.egress_policy];
+
   if (!egressPolicy) throw Error('Terminal synthesis fixture egress policy is missing');
   expect(egressPolicy.allowed_hosts.length).toBeGreaterThan(0);
+
   const capture = {
     actionId: target.request.action_id,
     issueId: target.issue_id,
@@ -1961,6 +2132,7 @@ test('terminal synthesis predicate accepts only its exact known target with offi
       ],
     },
   } satisfies NonNullable<Parameters<typeof inspectHistoricalOwnerWork>[0]['capture']>;
+
   const terminalInput: Omit<Parameters<typeof inspectHistoricalOwnerWork>[0], 'store'> = {
     identity: terminal.request.identity,
     journal: {
@@ -1984,8 +2156,10 @@ test('terminal synthesis predicate accepts only its exact known target with offi
       work_id: terminal.request.identity.work_id,
     },
   };
+
   const terminalBefore = databaseState(terminal.f),
     terminalEngine = readFileSync(path.join(terminal.f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   withDatabase(terminal.f, (db) =>
     expect(() =>
       inspectHistoricalOwnerWork({ store: new HostStateStore(db, terminal.f.workspace), ...terminalInput }),
@@ -2000,6 +2174,7 @@ test('terminal synthesis predicate accepts only its exact known target with offi
       index === 0 ? { ...item, request: { ...item.request, stage_id: 'develop_change' } } : item,
     ),
   };
+
   const wrongStageInput = {
     ...terminalInput,
     journal: {
@@ -2008,6 +2183,7 @@ test('terminal synthesis predicate accepts only its exact known target with offi
       version: { ...terminalInput.journal.version, digest: canonicalJsonDigest(wrongStage) },
     },
   };
+
   withDatabase(terminal.f, (db) =>
     expect(() =>
       inspectHistoricalOwnerWork({ store: new HostStateStore(db, terminal.f.workspace), ...wrongStageInput }),
@@ -2025,18 +2201,24 @@ test('terminal synthesis predicate accepts only its exact known target with offi
     unknownTarget = firstJournalItem(unknownOriginal.journal.state),
     unknownWorkflow = requiredWorkflow(unknownOriginal.config, unknownTarget.request.workflow_id),
     unknownStage = unknownWorkflow.stages.find((entry) => entry.id === unknownTarget.request.stage_id);
+
   if (!unknownStage) throw Error('Unknown readonly fixture stage is missing');
+
   const unknownAssignment = requiredElement(
     unknownStage.assignments,
     unknownTarget.request.assignment_index,
     'unknown readonly fixture assignment',
   );
+
   const unknownProfile = requiredProfile(unknownOriginal.config, unknownAssignment.profile);
   const unknownEgressPolicy = unknownOriginal.config.agents.egress_policies[unknownProfile.egress_policy];
+
   if (!unknownEgressPolicy) throw Error('Unknown readonly fixture egress policy is missing');
   expect(unknownEgressPolicy.allowed_hosts.length).toBeGreaterThan(0);
+
   const unknownBefore = databaseState(unknown.f),
     unknownEngine = readFileSync(path.join(unknown.f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   withDatabase(unknown.f, (db) =>
     expect(() =>
       inspectHistoricalOwnerWork({
@@ -2074,6 +2256,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
     const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
       completedResearch = state.completed.flatMap((wave) => wave.items),
       pendingSynthesisIndex = completedResearch.length;
+
     expect(completedResearch).toHaveLength(2);
     seedHistoricalResearchLineage(f, request, state, {
       includeCompleted: true,
@@ -2086,18 +2269,22 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
         request.attempt,
         candidate.request.action_id,
       );
+
       if (!receipt) throw Error('Fixture terminal synthesis receipt is missing');
+
       if (change === 'missing receipt') {
         db.query(
           'DELETE FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         ).run(f.workspace, request.identity.work_id, request.attempt, candidate.request.action_id);
       } else {
         let altered: HistoricalTerminalSynthesisCaptureReceipt = receipt;
+
         if (change === 'tampered receipt')
           altered = { ...receipt, body_base64: Buffer.from('tampered').toString('base64') };
         else if (change === 'denial provenance') {
           const provenance = { ...receipt.provenance, denial_message: 'foreign denial' },
             changedRequest = { ...receipt.request, provenance };
+
           altered = {
             ...receipt,
             provenance,
@@ -2112,6 +2299,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
               ),
             },
             changedRequest = { ...receipt.request, provenance };
+
           altered = {
             ...receipt,
             provenance,
@@ -2122,6 +2310,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
           const body = Buffer.from([0xff]),
             bodyBase64 = body.toString('base64'),
             changedRequest = { ...receipt.request, body_base64: bodyBase64 };
+
           altered = {
             ...receipt,
             body_base64: bodyBase64,
@@ -2131,6 +2320,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
             request_digest: canonicalJsonDigest(changedRequest),
           };
         }
+
         db.query(
           'UPDATE agent_host_historical_terminal_synthesis_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         ).run(
@@ -2142,6 +2332,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
           candidate.request.action_id,
         );
       }
+
       return { before, journal };
     });
     f.put('agent-runtime.config.v1.yaml', f.oldYaml);
@@ -2157,12 +2348,14 @@ test('known terminal reader denies unjournaled configuration drift before resolv
   const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
     completedResearch = state.completed.flatMap((wave) => wave.items),
     pendingSynthesisIndex = completedResearch.length;
+
   seedHistoricalResearchLineage(f, request, state, {
     includeCompleted: true,
     pendingIndex: pendingSynthesisIndex,
     activationOnlyIndex: pendingSynthesisIndex,
   });
   seedKnownTerminalSynthesisCustody(f, request, state);
+
   const before = databaseState(f),
     config = withoutProducedSchema(
       loadRuntimeConfig(f.root),
@@ -2170,6 +2363,7 @@ test('known terminal reader denies unjournaled configuration drift before resolv
       'synthesize_task',
       'ResearchSynthesis/v1',
     );
+
   withDatabase(f, (db) =>
     expect(() => currentState(db, f.workspace, f.root, config)).toThrow(
       'vida runtime-config rebind: issued native outcome is pending/unknown: vida runtime-config rebind: bound original configuration is unavailable',
@@ -2181,8 +2375,10 @@ test('known terminal reader denies unjournaled configuration drift before resolv
 test('public settled research releases admitted lineage and preserves observations on exact retry', async () => {
   const { f, request, args, state } = historicalFixture('settled_research'),
     { work } = seedHistoricalResearchLineage(f, request, state);
+
   const before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const inspected = await run(args('inspect'));
   expect(inspected.rights_granted).toBe(false);
   expect(databaseState(f)).toEqual(before);
@@ -2190,8 +2386,10 @@ test('public settled research releases admitted lineage and preserves observatio
   const result = await run(args('apply'));
   expect(result.rights_granted).toBe(false);
   expect(result.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     released = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
   expect(released.lease).toBeNull();
   expect(released.artifacts).toEqual(work.artifacts);
   expect(released.lifecycle.phase).toBe(work.lifecycle.phase);
@@ -2204,6 +2402,7 @@ test('public historical normalization resumes the original record-first request 
   const { f, request, state } = historicalFixture('settled_research'),
     { materials } = seedHistoricalResearchLineage(f, request, state),
     { item, plan } = requiredResearchNormalizationItem(state.items);
+
   const recordBefore = readFileSync(path.join(f.root, plan.record_path), 'utf8'),
     changelogBefore = readFileSync(path.join(f.root, plan.changelog_path), 'utf8'),
     priorEvents = changelogBefore
@@ -2214,9 +2413,11 @@ test('public historical normalization resumes the original record-first request 
           checkedString(checkedResearchChangelogEvent(line).path_after, 'changelog event path') !== plan.record_path,
       ),
     partialChangelog = priorEvents.length ? priorEvents.join('\n') + '\n' : '';
+
   expect(changelogBefore.split('\n').filter(Boolean).length).toBeGreaterThan(priorEvents.length);
   f.put(plan.changelog_path, partialChangelog);
   f.put('.githooks/pre-commit', 'Current source changed after the original reservation.\n');
+
   const resumeRequest = {
       schema: 'HistoricalNormalizationResumeRequest/v1',
       identity: request.identity,
@@ -2224,7 +2425,9 @@ test('public historical normalization resumes the original record-first request 
       action_id: item.request.action_id,
     },
     requestPath = '.tmp/historical-normalization-resume.json';
+
   f.put(requestPath, json(resumeRequest));
+
   const resumeArgs = (mode: string) => [
     '--resume-historical-normalization',
     'true',
@@ -2239,11 +2442,14 @@ test('public historical normalization resumes the original record-first request 
     '--request',
     requestPath,
   ];
+
   const beforeInspect = databaseState(f),
     inspected = await run(resumeArgs('inspect'));
+
   const originalOperationReference = requiredResearchOperationReference(
     requiredElement(materials, 0, 'research fixture material').scopeBytes,
   );
+
   expect(inspected.status).toBe('historical_normalization_resume_inspected');
   expect(inspected.record_missing).toBe(false);
   expect(inspected.caller_identity_authenticated).toBe(false);
@@ -2262,8 +2468,10 @@ test('public historical normalization resumes the original record-first request 
   expect(inspected.runtime_acceptance).toBe(false);
   expect(databaseState(f)).toEqual(beforeInspect);
   f.put(requestPath, json(inspected.request));
+
   const frozenRequest = readFileSync(path.join(f.root, requestPath), 'utf8'),
     applied = await run(resumeArgs('apply'));
+
   expect(applied.status).toBe('historical_normalization_resumed');
   expect(applied.replay).toBe(false);
   expect(applied.caller_identity_authenticated).toBe(false);
@@ -2301,6 +2509,7 @@ test('public historical normalization resumes the original record-first request 
       binding: maintenanceBinding,
       token_digest: 'f'.repeat(64),
     };
+
   withDatabase(f, (db) =>
     db
       .query('INSERT INTO agent_host_maintenance VALUES(?,?,?,?)')
@@ -2314,6 +2523,7 @@ test('public historical normalization resumes the original record-first request 
 test('public historical normalization rejects foreign requests and stale Host CAS before file effects', async () => {
   const { f, request, state } = historicalFixture('settled_research');
   seedHistoricalResearchLineage(f, request, state);
+
   const { item, plan } = requiredResearchNormalizationItem(state.items),
     recordPath = path.join(f.root, plan.record_path),
     changelogPath = path.join(f.root, plan.changelog_path),
@@ -2325,7 +2535,9 @@ test('public historical normalization rejects foreign requests and stale Host CA
         (line) =>
           checkedString(checkedResearchChangelogEvent(line).path_after, 'changelog event path') !== plan.record_path,
       );
+
   f.put(plan.changelog_path, priorEvents.length ? priorEvents.join('\n') + '\n' : '');
+
   const requestPath = '.tmp/historical-normalization-stale.json',
     requestBody = {
       schema: 'HistoricalNormalizationResumeRequest/v1',
@@ -2333,7 +2545,9 @@ test('public historical normalization rejects foreign requests and stale Host CA
       attempt: 1,
       action_id: item.request.action_id,
     };
+
   f.put(requestPath, json(requestBody));
+
   const resumeArgs = (mode: string) => [
     '--resume-historical-normalization',
     'true',
@@ -2348,13 +2562,16 @@ test('public historical normalization rejects foreign requests and stale Host CA
     '--request',
     requestPath,
   ];
+
   const inspected = await run(resumeArgs('inspect'));
   f.put(requestPath, json(inspected.request));
+
   const beforeForeign = {
     database: databaseState(f),
     record: readFileSync(recordPath, 'utf8'),
     changelog: readFileSync(changelogPath, 'utf8'),
   };
+
   f.put(requestPath, json({ ...inspected.request, action_id: 'foreign-action' }));
   await Promise.resolve(expect(run(resumeArgs('apply'))).rejects.toThrow(/original|inspection|action/i));
   expect(readFileSync(recordPath, 'utf8')).toBe(beforeForeign.record);
@@ -2366,10 +2583,13 @@ test('public historical normalization rejects foreign requests and stale Host CA
   withDatabase(f, (db) => {
     const store = new HostStateStore(db, f.workspace),
       before = store.readHostStateSnapshot(request.identity);
+
     store.compareAndSwapHostState(advanceFixtureHostSnapshot(before));
   });
+
   const changedHost = databaseState(f),
     beforeStale = { record: readFileSync(recordPath, 'utf8'), changelog: readFileSync(changelogPath, 'utf8') };
+
   await Promise.resolve(expect(run(resumeArgs('apply'))).rejects.toThrow(/changed|CAS|state|maintenance/i));
   expect(readFileSync(recordPath, 'utf8')).toBe(beforeStale.record);
   expect(readFileSync(changelogPath, 'utf8')).toBe(beforeStale.changelog);
@@ -2382,12 +2602,15 @@ test('public readonly bookkeeping releases a completed observation without norma
     unnormalizedIndex = 1,
     { work } = seedHistoricalResearchLineage(f, request, state, { unnormalizedIndex }),
     unnormalized = requiredElement(state.items, unnormalizedIndex, 'unnormalized journal item');
+
   expect(requiredJournalObservation(unnormalized).status).toBe('reported_complete');
   expect(unnormalized.research_activation).toBeTruthy();
   expect(unnormalized.research_normalization).toBeUndefined();
   expect(work.artifacts.some((artifact) => artifact.artifact_id === 'research-' + unnormalizedIndex)).toBe(false);
+
   const before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const inspected = await run(args('inspect'));
   expect(inspected.rights_granted).toBe(false);
   expect(inspected.runtime_acceptance).toBe(false);
@@ -2396,8 +2619,10 @@ test('public readonly bookkeeping releases a completed observation without norma
   const result = await run(args('apply'));
   expect(result.rights_granted).toBe(false);
   expect(result.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     released = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
   expect(released.lease).toBeNull();
   expect(released.artifacts).toEqual(work.artifacts);
   expect(released.lifecycle.phase).toBe(work.lifecycle.phase);
@@ -2411,20 +2636,25 @@ test('public readonly bookkeeping keeps committed normalized lineage without add
     { work } = seedHistoricalResearchLineage(f, request, state),
     normalized = firstJournalItem(state),
     plan = normalized.research_normalization;
+
   if (!plan) throw Error('Readonly normalization fixture has no retained plan');
   expect(existsSync(path.join(f.root, plan.record_path))).toBe(true);
+
   const workWithoutNormalizedArtifact: WorkState = {
     ...work,
     artifacts: work.artifacts.filter((artifact) => artifact.path !== plan.record_path),
   };
+
   expect(workWithoutNormalizedArtifact.artifacts.some((artifact) => artifact.path === plan.record_path)).toBe(false);
   withDatabase(f, (db) =>
     db
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(json(workWithoutNormalizedArtifact), canonicalJsonDigest(workWithoutNormalizedArtifact)),
   );
+
   const before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const inspected = await run(args('inspect'));
   expect(inspected.rights_granted).toBe(false);
   expect(inspected.runtime_acceptance).toBe(false);
@@ -2433,8 +2663,10 @@ test('public readonly bookkeeping keeps committed normalized lineage without add
   const result = await run(args('apply'));
   expect(result.rights_granted).toBe(false);
   expect(result.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     released = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
   expect(released.lease).toBeNull();
   expect(released.artifacts).toEqual(workWithoutNormalizedArtifact.artifacts);
   expect(released.artifacts.some((artifact) => artifact.path === plan.record_path)).toBe(false);
@@ -2452,10 +2684,13 @@ test('public readonly bookkeeping preserves a pending no-egress code-researcher 
     config = loadRuntimeConfig(f.root),
     workflow = requiredWorkflow(config, pending.request.workflow_id),
     stage = workflow.stages.find((entry) => entry.id === pending.request.stage_id);
+
   if (!stage) throw Error('Pending fixture stage is missing from current config');
+
   const assignment = requiredElement(stage.assignments, pending.request.assignment_index, 'pending fixture assignment'),
     profile = requiredRuntimeAgentProfile(config, assignment.profile),
     egressPolicy = config.agents.egress_policies[profile.egress_policy];
+
   if (!egressPolicy) throw Error('Pending fixture egress policy is missing from current config');
   expect(pending.request.role).toBe('code-researcher');
   expect(egressPolicy.allowed_hosts).toHaveLength(0);
@@ -2463,8 +2698,10 @@ test('public readonly bookkeeping preserves a pending no-egress code-researcher 
   expect(pending.observation).toBeNull();
   expect(pending.research_activation).toBeTruthy();
   expect(pending.research_normalization).toBeUndefined();
+
   const before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const inspected = await run(args('inspect'));
   expect(inspected.rights_granted).toBe(false);
   expect(inspected.runtime_acceptance).toBe(false);
@@ -2473,8 +2710,10 @@ test('public readonly bookkeeping preserves a pending no-egress code-researcher 
   const result = await run(args('apply'));
   expect(result.rights_granted).toBe(false);
   expect(result.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     released = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f);
+
   expect(released.lease).toBeNull();
   expect(released.artifacts).toEqual(work.artifacts);
   expect(released.execution.assignment_attempts).toEqual(work.execution.assignment_attempts);
@@ -2489,11 +2728,13 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
     { work } = seedHistoricalResearchLineage(f, request, state, { pendingIndex }),
     pending = requiredElement(state.items, pendingIndex, 'pending journal item'),
     engineBefore = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const releaseInspection = await run(args('inspect'));
   f.put('release.json', json(releaseInspection.request));
   const release = await run(args('apply'));
   expect(release.rights_granted).toBe(false);
   expect(release.runtime_acceptance).toBe(false);
+
   const releasedState = databaseState(f),
     releasedWork = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(releasedState, 'work')), f),
     retainedJournal = parseSessionJournalPayload(
@@ -2502,6 +2743,7 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
         'ledger payload',
       ),
     );
+
   expect(releasedWork.lease).toBeNull();
   expect(releasedWork.artifacts).toEqual(work.artifacts);
   expect(releasedWork.artifacts.some((artifact) => artifact.artifact_id === 'research-' + pendingIndex)).toBe(false);
@@ -2516,12 +2758,15 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
   f.put('proposed.yaml', f.target);
   const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(releasedState);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'first rebind',
   );
+
   expect(applied.status).toBe('applied');
   expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+
   const after = databaseState(f),
     afterJournal = parseSessionJournalPayload(
       checkedString(
@@ -2529,6 +2774,7 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
         'ledger payload',
       ),
     );
+
   expect(after.agent_host_state).toEqual(releasedState.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(releasedState.agent_host_mastra_session_ledger);
   const afterPending = requiredElement(afterJournal.items, pendingIndex, 'after pending journal item');
@@ -2555,26 +2801,31 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   const nextOperation = 'profile-config-fixture-next';
   const priorPath = `.agent/work/${profileOperation}/runtime-config-rebind-operation.v1.json`;
   const priorBytes = readFileSync(path.join(f.root, priorPath));
+
   const unclosed = checkedRecord(
     parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(priorBytes)),
     'prior rebind operation',
   );
+
   unclosed.phase = 'planned';
   unclosed.maintenance_released = false;
   f.put(priorPath, json(unclosed));
   await expectProfilePlanRefusal(f.root, /original configuration is unavailable/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
+
   const tampered = checkedRecord(
       parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(priorBytes)),
       'prior rebind operation',
     ),
     tamperedPlan = requiredCliObject(tampered, 'plan', 'prior rebind plan');
+
   const wrongConfig = withAgentProfileChange(
     parseRuntimeConfigYaml(requiredCliString(tamperedPlan, 'baseline_yaml', 'prior baseline YAML')),
     'executor',
     { reasoning: 'max' },
   );
+
   tamperedPlan.baseline_yaml = json(wrongConfig);
   tampered.plan = tamperedPlan;
   tampered.plan_digest = canonicalJsonDigest(tamperedPlan);
@@ -2583,10 +2834,12 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
   const nextApproval = await approveProfilePlan(f.root, nextOperation);
+
   const second = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
     'second rebind',
   );
+
   expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
@@ -2620,6 +2873,7 @@ test('readonly bookkeeping config rebind rejects a changed retained release oper
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
       release = ledger.operations.find((operation) => operation.work_id === request.identity.work_id);
+
     if (!release) throw Error('Fixture release operation is missing');
     release.decision_pointer = 'fixture:foreign-release';
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
@@ -2650,8 +2904,10 @@ test('readonly bookkeeping config rebind rejects retained release source revisio
       release = ledger.operations.find(
         (operation) => operation.kind === 'release' && operation.work_id === request.identity.work_id,
       );
+
     if (!release) throw Error('Fixture release operation is missing');
     const ticket = ledger.tickets.find((entry) => entry.ticket_id === release.ticket_id);
+
     if (!ticket) throw Error('Fixture released ticket is missing');
     // Keep the ledger internally consistent so planning reaches the original Source binding check.
     const foreignSourceRevision = 'fixture:foreign-source-revision';
@@ -2687,7 +2943,9 @@ test('readonly bookkeeping config rebind rejects a coherent distinct released ti
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
       activation = requiredElement(state.items, 1, 'second research item').research_activation;
+
     if (!activation) throw Error('Fixture activation is missing');
+
     const activationBinding = activation.plan.binding,
       ticket = ledger.tickets.find((entry) => entry.ticket_id === activationBinding.lease_ticket_id),
       release = ledger.operations.find(
@@ -2695,11 +2953,15 @@ test('readonly bookkeeping config rebind rejects a coherent distinct released ti
       ),
       distinctTicketId = randomUUID(),
       distinctClaimId = randomUUID();
+
     if (!ticket) throw Error('Fixture released ticket is missing');
     const claim = ledger.claims.find((entry) => entry.ticket_id === ticket.ticket_id);
+
     if (!claim || !release) throw Error('Fixture release custody is incomplete');
+
     const distinctTicket = { ...structuredClone(ticket), ticket_id: distinctTicketId, claim_ids: [distinctClaimId] },
       distinctClaim = { ...structuredClone(claim), claim_id: distinctClaimId, ticket_id: distinctTicketId };
+
     distinctTicket.sequence = ledger.next_sequence;
     ledger.next_sequence += 1;
     expect(ticket.status).toBe('released');
@@ -2709,8 +2971,10 @@ test('readonly bookkeeping config rebind rejects a coherent distinct released ti
     ledger.claims.push(distinctClaim);
     release.ticket_id = distinctTicketId;
     expect(validateCoordinationLedgerV1(ledger).ok).toBe(true);
+
     const payload = json(ledger),
       digest = canonicalJsonDigest(ledger);
+
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(payload, digest, row.rowid);
     expect(
       querySqliteRow<{ digest: string }>(
@@ -2721,8 +2985,10 @@ test('readonly bookkeeping config rebind rejects a coherent distinct released ti
       ).digest,
     ).toBe(digest);
   });
+
   const config = loadRuntimeConfig(f.root),
     before = databaseState(f);
+
   withDatabase(f, (db) => expect(() => currentState(db, f.workspace, f.root, config)).toThrow(/pending\/unknown/));
   expect(databaseState(f)).toEqual(before);
 }, 30000);
@@ -2730,6 +2996,7 @@ test('readonly bookkeeping config rebind rejects a coherent distinct released ti
 test('readonly bookkeeping config rebind selects the current release with coherent older release history', async () => {
   const { f, request, args, state } = historicalFixture('readonly_bookkeeping'),
     priorJournal = structuredClone(state);
+
   const priorJournalDigest = withDatabase(
     f,
     (db) =>
@@ -2742,6 +3009,7 @@ test('readonly bookkeeping config rebind selects the current release with cohere
         request.attempt,
       ).digest,
   );
+
   expect(priorJournalDigest).toBe(canonicalJsonDigest(priorJournal));
   seedHistoricalResearchLineage(f, request, state, { pendingIndex: 1 });
   withDatabase(f, (db) => {
@@ -2752,12 +3020,17 @@ test('readonly bookkeeping config rebind selects the current release with cohere
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(ledgerRow.payload)),
       activation = requiredElement(state.items, 1, 'second research item').research_activation;
+
     if (!activation) throw Error('Fixture activation is missing');
+
     const activationBinding = activation.plan.binding,
       ticket = ledger.tickets.find((entry) => entry.ticket_id === activationBinding.lease_ticket_id);
+
     if (!ticket) throw Error('Fixture active ticket is missing');
     const claim = ledger.claims.find((entry) => entry.ticket_id === ticket.ticket_id);
+
     if (!claim) throw Error('Fixture active claim is missing');
+
     const oldTicketId = randomUUID(),
       oldClaimId = randomUUID(),
       oldPointer = 'fixture:older-release',
@@ -2804,6 +3077,7 @@ test('readonly bookkeeping config rebind selects the current release with cohere
         decision_pointer: oldPointer,
         created_at: oldCreatedAt,
       };
+
     expect(ledgerRow.revision).toBe(1);
     expect(ledger.revision).toBe(1);
     expect(ticket.sequence).toBe(1);
@@ -2815,8 +3089,10 @@ test('readonly bookkeeping config rebind selects the current release with cohere
     ledger.next_sequence = 3;
     ledger.revision = 2;
     ledger.operations.push(oldRelease);
+
     const payload = json(ledger),
       digest = canonicalJsonDigest(ledger);
+
     db.query('UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE rowid=?').run(
       ledger.revision,
       payload,
@@ -2824,6 +3100,7 @@ test('readonly bookkeeping config rebind selects the current release with cohere
       ledgerRow.rowid,
     );
     const snapshot = new HostStateStore(db, f.workspace).readHostStateSnapshot(request.identity);
+
     if (!snapshot.ledgerVersion || !snapshot.ledger) throw Error('Reordered fixture ledger snapshot is incomplete');
     expect(snapshot.ledgerVersion.revision).toBe(2);
     expect(snapshot.ledger).toEqual(ledger);
@@ -2858,8 +3135,10 @@ test('readonly bookkeeping config rebind selects the current release with cohere
         (entry) =>
           entry.kind === 'release' && entry.work_id === request.identity.work_id && entry.to_ledger_revision === 3,
       );
+
     expect(ledgerRow.revision).toBe(3);
     expect(ledger.revision).toBe(3);
+
     if (!current) throw Error('Fixture current release operation is missing');
     expect(current.from_ledger_revision).toBe(2);
     expect(current.to_ledger_revision).toBe(3);
@@ -2868,8 +3147,10 @@ test('readonly bookkeeping config rebind selects the current release with cohere
         .research_activation,
     ).toBeTruthy();
   });
+
   const config = loadRuntimeConfig(f.root),
     before = databaseState(f);
+
   const digest = withDatabase(f, (db) => currentState(db, f.workspace, f.root, config));
   expect(digest).toMatch(/^[a-f0-9]{64}$/);
   expect(databaseState(f)).toEqual(before);
@@ -2901,7 +3182,9 @@ test('readonly bookkeeping config rebind rejects two current release candidates'
       ),
       secondPointer = 'fixture:second-current-release',
       release = current;
+
     if (!release) throw Error('Fixture release operation is missing');
+
     const second = {
       ...structuredClone(release),
       operation_id:
@@ -2915,6 +3198,7 @@ test('readonly bookkeeping config rebind rejects two current release candidates'
         }).slice(0, 40),
       decision_pointer: secondPointer,
     };
+
     ledger.operations.push(second);
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
       json(ledger),
@@ -2922,8 +3206,10 @@ test('readonly bookkeeping config rebind rejects two current release candidates'
       ledgerRow.rowid,
     );
   });
+
   const config = loadRuntimeConfig(f.root),
     before = databaseState(f);
+
   withDatabase(f, (db) => expect(() => currentState(db, f.workspace, f.root, config)).toThrow(/pending\/unknown/));
   expect(databaseState(f)).toEqual(before);
 }, 30000);
@@ -2931,6 +3217,7 @@ test('readonly bookkeeping config rebind rejects two current release candidates'
 test('generic readonly UNKNOWN rejects an unactivated pending item when Journal history has activation', async () => {
   const { f, request, args, state } = historicalFixture('readonly_bookkeeping'),
     pendingIndex = 1;
+
   seedHistoricalResearchLineage(f, request, state, { pendingIndex });
   const releaseInspection = await run(args('inspect'));
   f.put('release.json', json(releaseInspection.request));
@@ -2947,6 +3234,7 @@ test('generic readonly UNKNOWN rejects an unactivated pending item when Journal 
         request.attempt,
       ),
       journal = structuredClone(parseSessionJournalPayload(row.payload));
+
     expect(requiredElement(journal.items, 0, 'first journal item').research_activation).toBeTruthy();
     expect(requiredElement(journal.items, pendingIndex, 'pending journal item').research_activation).toBeTruthy();
     Reflect.deleteProperty(requiredElement(journal.items, pendingIndex, 'pending journal item'), 'research_activation');
@@ -2961,8 +3249,10 @@ test('generic readonly UNKNOWN rejects an unactivated pending item when Journal 
       row.rowid,
     );
   });
+
   const config = loadRuntimeConfig(f.root),
     before = databaseState(f);
+
   withDatabase(f, (db) => expect(() => currentState(db, f.workspace, f.root, config)).toThrow(/pending\/unknown/));
   expect(databaseState(f)).toEqual(before);
 }, 30000);
@@ -2970,17 +3260,23 @@ test('generic readonly UNKNOWN rejects an unactivated pending item when Journal 
 test('readonly bookkeeping proof drift after config plan denies apply without changing Host state', async () => {
   const { f, request, args, state } = historicalFixture('readonly_bookkeeping'),
     pendingIndex = 1;
+
   seedHistoricalResearchLineage(f, request, state, { pendingIndex });
+
   const pending = requiredElement(state.items, pendingIndex, 'pending journal item'),
     inspection = await run(args('inspect'));
+
   f.put('release.json', json(inspection.request));
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   const approval = await approveProfilePlan(f.root);
   const activation = pending.research_activation;
+
   if (!activation) throw Error('Fixture pending item has no activation');
+
   const activationPath = activation.plan.history_path,
     activationBytes = readFileSync(path.join(f.root, activationPath), 'utf8');
+
   const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
   const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
   const operationBefore = readFileSync(operationPath);
@@ -3001,15 +3297,21 @@ test('readonly bookkeeping proof drift after config plan denies apply without ch
 test('public readonly bookkeeping denies pending official-docs egress without changing state', async () => {
   const { f, args, request, state } = historicalFixture('readonly_bookkeeping'),
     pendingIndex = 0;
+
   seedHistoricalResearchLineage(f, request, state, { pendingIndex });
+
   const pending = requiredElement(state.items, pendingIndex, 'pending journal item'),
     config = loadRuntimeConfig(f.root),
     workflow = requiredRuntimeWorkflow(config, pending.request.workflow_id);
+
   const stage = workflow.stages.find((entry) => entry.id === pending.request.stage_id);
+
   if (!stage) throw Error('Fixture stage is missing');
   const assignment = requiredElement(stage.assignments, pending.request.assignment_index, 'fixture assignment');
+
   const profile = requiredRuntimeAgentProfile(config, assignment.profile),
     egress = config.agents.egress_policies[profile.egress_policy];
+
   if (!egress) throw Error('Fixture egress policy is missing');
   expect(pending.request.role).toBe('documentation-researcher');
   expect(egress.allowed_hosts.length).toBeGreaterThan(0);
@@ -3024,9 +3326,12 @@ test.each(['altered', 'missing'])(
     const { f, args, request, state } = historicalFixture('readonly_bookkeeping');
     seedHistoricalResearchLineage(f, request, state);
     const activation = firstJournalItem(state).research_activation;
+
     if (!activation) throw Error('Fixture journal item has no committed activation');
+
     const historyPath = activation.plan.history_path,
       fullPath = path.join(f.root, historyPath);
+
     if (change === 'altered') f.put(historyPath, readFileSync(fullPath, 'utf8') + '{}\n');
     else rmSync(fullPath, { force: true });
     const before = databaseState(f);
@@ -3042,9 +3347,12 @@ test.each(['tampered', 'missing'])(
     const { f, args, request, state } = historicalFixture('readonly_bookkeeping');
     seedHistoricalResearchLineage(f, request, state);
     const normalization = firstJournalItem(state).research_normalization;
+
     if (!normalization) throw Error('Fixture journal item has no normalization record');
+
     const recordPath = normalization.record_path,
       fullPath = path.join(f.root, recordPath);
+
     if (change === 'tampered') f.put(recordPath, '{}\n');
     else rmSync(fullPath, { force: true });
     const before = databaseState(f);
@@ -3058,16 +3366,20 @@ test('public readonly bookkeeping denies an existing mismatched artifact at a no
   const { f, args, request, state } = historicalFixture('readonly_bookkeeping'),
     { work } = seedHistoricalResearchLineage(f, request, state),
     plan = firstJournalItem(state).research_normalization;
+
   if (!plan) throw Error('Fixture journal item has no normalization record');
   let foundNormalizedArtifact = false;
+
   const mismatchedWork: WorkState = {
     ...work,
     artifacts: work.artifacts.map((entry) => {
       if (entry.path !== plan.record_path) return entry;
       foundNormalizedArtifact = true;
+
       return { ...entry, sha256: '0'.repeat(64) };
     }),
   };
+
   if (!foundNormalizedArtifact) throw Error('Fixture normalized artifact is missing');
   withDatabase(f, (db) =>
     db
@@ -3083,6 +3395,7 @@ test('public readonly bookkeeping releases an exact expired owner once without r
   const { f, args, request, state } = historicalFixture('readonly_bookkeeping'),
     { work } = seedHistoricalResearchLineage(f, request, state),
     expiry = '2026-10-01T00:00:00.000Z';
+
   const original = withDatabase(f, (db) => {
     const row = querySqliteRow<HostStateRowIdPayload>(
         db,
@@ -3092,6 +3405,7 @@ test('public readonly bookkeeping releases an exact expired owner once without r
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
       ticket = ledger.tickets.find((entry) => entry.ticket_id === requiredWorkLease(work).ticket_id),
       claim = ledger.claims.find((entry) => entry.ticket_id === requiredWorkLease(work).ticket_id);
+
     if (!ticket || !claim) throw Error('Fixture coordination ticket or claim is missing');
     expect(ticket.status).toBe('active');
     expect(claim.status).toBe('active');
@@ -3101,11 +3415,15 @@ test('public readonly bookkeeping releases an exact expired owner once without r
       json(ledger),
       canonicalJsonDigest(ledger),
     );
+
     return { ticket: structuredClone(ticket), claim: structuredClone(claim) };
   });
+
   expect(original.ticket.expires_at).toBe(original.claim.lease_expires_at);
+
   const before = databaseState(f),
     engine = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const inspected = await run(args('inspect'));
   expect(inspected.rights_granted).toBe(false);
   expect(inspected.runtime_acceptance).toBe(false);
@@ -3115,11 +3433,13 @@ test('public readonly bookkeeping releases an exact expired owner once without r
   expect(result.status).toBe('historical_owner_released');
   expect(result.rights_granted).toBe(false);
   expect(result.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     releasedWork = checkedFixtureWork(parseFixtureJson(requiredHostStatePayload(after, 'work')), f),
     releasedLedger = checkedFixtureLedger(parseFixtureJson(requiredHostStatePayload(after, 'ledger'))),
     releasedTicket = releasedLedger.tickets.find((entry) => entry.ticket_id === original.ticket.ticket_id),
     releasedClaim = releasedLedger.claims.find((entry) => entry.ticket_id === original.claim.ticket_id);
+
   if (!releasedTicket || !releasedClaim) throw Error('Released fixture coordination ticket or claim is missing');
   expect(releasedWork.lease).toBeNull();
   expect(releasedWork.lifecycle.phase).toBe(work.lifecycle.phase);
@@ -3139,9 +3459,11 @@ test('public readonly bookkeeping releases an exact expired owner once without r
   expect(
     releasedLedger.operations.filter((operation) => operation.ticket_id === original.ticket.ticket_id),
   ).toHaveLength(1);
+
   const releasedOperation = releasedLedger.operations.find(
     (operation) => operation.ticket_id === original.ticket.ticket_id,
   );
+
   if (!releasedOperation) throw Error('Released fixture coordination operation is missing');
   expect(releasedOperation.resources).toEqual(original.ticket.exclusive_resources);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -3154,6 +3476,7 @@ test('public readonly bookkeeping releases an exact expired owner once without r
 test('public readonly bookkeeping denies an earlier overlapping queued ticket without changing state', async () => {
   const { f, args, request, state } = historicalFixture('readonly_bookkeeping'),
     { work } = seedHistoricalResearchLineage(f, request, state);
+
   const queued = withDatabase(f, (db) => {
     const row = querySqliteRow<HostStateRowIdPayload>(
         db,
@@ -3162,7 +3485,9 @@ test('public readonly bookkeeping denies an earlier overlapping queued ticket wi
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
       ownerTicket = ledger.tickets.find((entry) => entry.ticket_id === requiredWorkLease(work).ticket_id);
+
     if (!ownerTicket) throw Error('Fixture owner ticket is missing');
+
     const earlier: MutableFixture<CoordinationLedger>['tickets'][number] = {
       ...structuredClone(ownerTicket),
       ticket_id: 'earlier-fifo-ticket',
@@ -3175,6 +3500,7 @@ test('public readonly bookkeeping denies an earlier overlapping queued ticket wi
       blocked_resources: [...ownerTicket.exclusive_resources],
       expires_at: null,
     };
+
     ownerTicket.sequence++;
     ledger.tickets.unshift(earlier);
     ledger.next_sequence = Math.max(ledger.next_sequence, ownerTicket.sequence + 1);
@@ -3182,8 +3508,10 @@ test('public readonly bookkeeping denies an earlier overlapping queued ticket wi
       json(ledger),
       canonicalJsonDigest(ledger),
     );
+
     return { owner: structuredClone(ownerTicket), ticket: structuredClone(earlier) };
   });
+
   expect(queued.ticket.status).toBe('queued');
   expect(queued.ticket.sequence).toBeLessThan(queued.owner.sequence);
   expect(queued.ticket.blocked_resources.some((resource) => queued.owner.exclusive_resources.includes(resource))).toBe(
@@ -3197,11 +3525,14 @@ test('public readonly bookkeeping denies an earlier overlapping queued ticket wi
 test('public readonly bookkeeping rejects a foreign owner and stale inspection CAS', async () => {
   const { f, args, request, state } = historicalFixture('readonly_bookkeeping');
   seedHistoricalResearchLineage(f, request, state);
+
   const before = databaseState(f),
     foreignOwner = args('inspect');
+
   foreignOwner[7] = 'foreign-owner';
   await Promise.resolve(expect(run(foreignOwner)).rejects.toThrow(/original owner differs/));
   expect(databaseState(f)).toEqual(before);
+
   const inspected = await run(args('inspect')),
     inspectedRequest = requiredCliObject(inspected, 'request', 'inspection request'),
     inspection = requiredCliObject(inspectedRequest, 'inspection', 'release inspection'),
@@ -3209,6 +3540,7 @@ test('public readonly bookkeeping rejects a foreign owner and stale inspection C
       inspection.expectedMaintenanceGeneration,
       'expected maintenance generation',
     );
+
   f.put(
     'release.json',
     json({
@@ -3228,6 +3560,7 @@ test.each(['completed_readonly', 'unknown_readonly', 'unissued_prepared'])(
   async (predicate) => {
     const { f, request, args } = historicalFixture(predicate),
       before = databaseState(f);
+
     f.put(
       'release.json',
       json({ ...request, schema: 'SettledResearchOwnerReleaseRequest/v1', predicate: 'settled_research' }),
@@ -3253,6 +3586,7 @@ test('public historical inspect rebuilds populated local source and repository s
   expect(
     configuredContext.entries.every((entry) => typeof entry.content === 'string' && entry.content.trim().length > 0),
   ).toBe(true);
+
   const before = databaseState(f),
     enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
     engineBefore = readFileSync(enginePath),
@@ -3271,14 +3605,17 @@ test('public historical inspect rebuilds populated local source and repository s
         existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
       ]),
     );
+
   const result = await run(args('inspect'));
   expect(result.status).toBe('historical_owner_release_inspected');
   expect(result.caller_identity_authenticated).toBe(false);
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
+
   for (const [relative, bytes] of fileSnapshots) {
     const currentPath = path.join(f.root, relative);
     expect(existsSync(currentPath)).toBe(bytes !== null);
+
     if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
   }
 });
@@ -3292,6 +3629,7 @@ test('public recovery-review prepare reserves only review for populated historic
   expect(
     configuredContext.entries.every((entry) => typeof entry.content === 'string' && entry.content.trim().length > 0),
   ).toBe(true);
+
   const before = databaseState(f),
     enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
     engineBefore = readFileSync(enginePath),
@@ -3310,16 +3648,19 @@ test('public recovery-review prepare reserves only review for populated historic
         existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
       ]),
     );
+
   const prepared = await call('prepare');
   expect(prepared.status).toBe('reserved');
   expect(prepared.operation.status).toBe('reserved');
   expect(prepared.native_dispatch_performed).toBe(false);
   expect(prepared.rights_granted).toBe(false);
   expect(prepared.runtime_acceptance).toBe(false);
+
   const after = databaseState(f),
     reviewRows = after.agent_host_governance.filter(
       (row) => row.store_id === 'vida-recovery-reviews' && row.kind === 'operation',
     );
+
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
   expect(after.agent_host_governance.filter((row) => row.store_id !== 'vida-recovery-reviews')).toEqual(
@@ -3334,9 +3675,11 @@ test('public recovery-review prepare reserves only review for populated historic
     operation_key: prepared.operation.operation_key,
   });
   expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
+
   for (const [relative, bytes] of fileSnapshots) {
     const currentPath = path.join(f.root, relative);
     expect(existsSync(currentPath)).toBe(bytes !== null);
+
     if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
   }
 });
@@ -3344,19 +3687,25 @@ test('public recovery-review prepare reserves only review for populated historic
 test('public recovery review keeps original configured context in caller history and rechecks current Source', async () => {
   const { f, input, call, observation, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
     originalContexts = fixtureOriginalContexts(state, configuredContexts);
+
   expect(originalContexts).toHaveLength(1);
+
   const originalBody = structuredClone(firstOriginalContext(originalContexts).context),
     originalLocalEntry = originalBody.entries.find((entry) => entry.kind === 'local');
+
   if (!originalLocalEntry || typeof originalLocalEntry.content !== 'string')
     throw Error('Original local context fixture has no retained text');
+
   const originalText = originalLocalEntry.content,
     localPath = path.join(f.root, fixtureContextPath),
     skillPath = path.join(f.root, '.codex/skills/historical-review/SKILL.md');
+
   f.put(fixtureContextPath, readFileSync(localPath, 'utf8') + '\nCurrent Source edit before review preparation.\n');
   f.put(
     '.codex/skills/historical-review/SKILL.md',
     readFileSync(skillPath, 'utf8') + '\nCurrent skill edit before review preparation.\n',
   );
+
   const currentSource = snapshotDeclaredSources(
       requireSafeRepositoryAccess(f.root),
       requiredSourceScope(state).entries.map((entry) => entry.path),
@@ -3365,6 +3714,7 @@ test('public recovery review keeps original configured context in caller history
     enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
     engineBefore = readFileSync(enginePath),
     prepared = await call('prepare', { ...input, originalContexts });
+
   expect(prepared.status).toBe('reserved');
   expect(prepared.native_dispatch_performed).toBe(false);
   expect(prepared.rights_granted).toBe(false);
@@ -3374,17 +3724,21 @@ test('public recovery review keeps original configured context in caller history
   expect(JSON.stringify(prepared.request)).not.toContain(originalText);
   const resumed = { ...input, originalContexts, request: prepared.request };
   expect((await call('begin', resumed)).status).toBe('commit_unknown');
+
   const observed = observation(prepared.operation),
     completed = await call('complete', { ...resumed, observation: observed });
+
   expect(completed.status).toBe('applied');
   expect(completed.native_dispatch_performed).toBe(false);
   expect(completed.rights_granted).toBe(false);
   expect(completed.runtime_acceptance).toBe(false);
   expect((await call('complete', { ...resumed, observation: observed })).operation).toEqual(completed.operation);
+
   const after = databaseState(f),
     operations = after.agent_host_governance.filter(
       (row) => row.store_id === 'vida-recovery-reviews' && row.kind === 'operation',
     );
+
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
   expect(after.agent_host_governance.filter((row) => row.store_id !== 'vida-recovery-reviews')).toEqual(
@@ -3404,17 +3758,21 @@ test('public recovery review accepts a canonical markerless original excerpt and
     entry = firstOriginalContext(originalContexts).context.entries.find(
       (candidate) => candidate.id === 'fixture-context',
     );
+
   if (entry === undefined) throw Error('Fixture context entry is missing');
   expect(entry.truncated).toBe(true);
   expect(entry.content).toHaveLength(8192);
   expect(entry.content).not.toContain('[middle omitted; read source for complete content]');
   f.put(fixtureContextPath, 'Current project context after the original request.\n');
+
   const before = databaseState(f),
     enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
     engineBefore = readFileSync(enginePath),
     substituted = structuredClone(originalContexts);
+
   const substitutedFirst = firstOriginalContext(substituted),
     substitutedEntry = substitutedFirst.context.entries.find((candidate) => candidate.id === 'fixture-context');
+
   if (substitutedEntry === undefined) throw Error('Substitution context entry is missing');
   substitutedEntry.content = 'Substituted excerpt';
   substitutedFirst.context = resignFixtureContext(substitutedFirst.context);
@@ -3432,6 +3790,7 @@ test('public recovery review accepts a canonical markerless original excerpt and
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
   expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
+
   const changedRequest = {
     ...structuredClone(prepared.request),
     expectedWork: {
@@ -3439,6 +3798,7 @@ test('public recovery review accepts a canonical markerless original excerpt and
       revision: prepared.request.expectedWork.revision + 1,
     },
   };
+
   await Promise.resolve(
     expect(call('inspect', { ...input, originalContexts, request: changedRequest })).rejects.toThrow(
       /retained recovery request changed/,
@@ -3452,9 +3812,12 @@ test('public recovery review retains UNKNOWN when original-context custody is lo
   const { f, input, call, observation, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
     originalContexts = fixtureOriginalContexts(state, configuredContexts),
     localPath = path.join(f.root, fixtureContextPath);
+
   f.put(fixtureContextPath, readFileSync(localPath, 'utf8') + '\nCurrent Source edit before prepare.\n');
+
   const prepared = await call('prepare', { ...input, originalContexts }),
     resumed = { ...input, originalContexts, request: prepared.request };
+
   expect((await call('begin', resumed)).status).toBe('commit_unknown');
   const afterBegin = databaseState(f);
   await Promise.resolve(expect(call('inspect', { ...input, request: prepared.request })).rejects.toThrow());
@@ -3480,10 +3843,13 @@ test('public recovery review rejects current Source drift before begin after bod
   const { f, input, call, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
     originalContexts = fixtureOriginalContexts(state, configuredContexts),
     localPath = path.join(f.root, fixtureContextPath);
+
   f.put(fixtureContextPath, readFileSync(localPath, 'utf8') + '\nCurrent Source edit before prepare.\n');
+
   const prepared = await call('prepare', { ...input, originalContexts }),
     resumed = { ...input, originalContexts, request: prepared.request },
     afterPrepare = databaseState(f);
+
   f.put(fixtureContextPath, readFileSync(localPath, 'utf8') + '\nConcurrent Source edit after prepare.\n');
   await Promise.resolve(
     expect(call('begin', resumed)).rejects.toThrow(/retained recovery request changed|source scope changed/),
@@ -3496,11 +3862,15 @@ test.each(originalContextTamperCases)(
   async (_name: string, mutate: (contexts: FixtureOriginalContext[]) => void, expectedReason: string | null) => {
     const { f, input, call, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
       originalContexts = fixtureOriginalContexts(state, configuredContexts);
+
     mutate(originalContexts);
+
     const before = databaseState(f),
       enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
       engineBefore = readFileSync(enginePath);
+
     const denied = expect(call('prepare', { ...input, originalContexts })).rejects;
+
     if (expectedReason) await Promise.resolve(denied.toThrow(expectedReason));
     else await Promise.resolve(denied.toThrow());
     expect(databaseState(f)).toEqual(before);
@@ -3517,16 +3887,21 @@ test('public recovery review rejects aggregate original-context bytes before res
     originalContexts = fixtureOriginalContexts(state, configuredContexts),
     first = firstOriginalContext(originalContexts),
     context = first.context;
+
   expect(context.entries).toHaveLength(5);
+
   for (const entry of context.entries) {
     expect(['local', 'skill']).toContain(entry.kind);
     entry.bytes = 65536;
     entry.truncated = true;
   }
+
   first.context = resignFixtureContext(context);
+
   const before = databaseState(f),
     enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
     engineBefore = readFileSync(enginePath);
+
   await Promise.resolve(
     expect(call('prepare', { ...input, originalContexts })).rejects.toThrow(
       'original configured context exceeds aggregate limit',
@@ -3541,6 +3916,7 @@ test('public recovery review rejects original-context export over the caller-his
     originalContexts = fixtureOriginalContexts(state, configuredContexts),
     oversized = { ...input, originalContexts, padding: 'x'.repeat(262145) },
     before = databaseState(f);
+
   await Promise.resolve(expect(call('prepare', oversized)).rejects.toThrow(/caller-history export exceeds bound/));
   expect(databaseState(f)).toEqual(before);
 });
@@ -3548,6 +3924,7 @@ test('public recovery review rejects original-context export over the caller-his
 test('original context body cannot authorize current topology drift or rewrite the retained request', async () => {
   const { f, input, call, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
     originalContexts = fixtureOriginalContexts(state, configuredContexts);
+
   f.put(
     'agent-runtime.config.v1.yaml',
     f.target.replace(
@@ -3566,6 +3943,7 @@ test('original context body cannot authorize current topology drift or rewrite t
 
 test('configured context reader rejects a missing declared local source after historical request construction', () => {
   const { f, state, configuredContexts } = historicalFixture('completed_readonly', { configuredContext: true });
+
   const request = firstJournalItem(state).request,
     context = { work_id: state.work_id, attempt: state.attempt, scope_digest: request.scope_digest },
     current = loadRuntimeConfig(f.root),
@@ -3591,7 +3969,9 @@ test('configured context reader rejects a missing declared local source after hi
         existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
       ]),
     );
+
   const configuredContext = configuredContexts[0];
+
   if (configuredContext === undefined) throw Error('Configured context fixture is missing');
   expect(configuredContext.entries.find((entry) => entry.id === 'fixture-context')?.sha256).toBe(
     sha(originalContextBytes),
@@ -3599,19 +3979,23 @@ test('configured context reader rejects a missing declared local source after hi
   expect(runtimeConfigDigest(current)).not.toBe(request.config_digest);
   rmSync(contextPath);
   let contextReadFailure;
+
   try {
     configuredContextForStage(f.root, current, request.workflow_id, request.stage_id, context);
   } catch (error) {
     contextReadFailure = error;
   }
+
   expectMissingFixtureContextRead(contextReadFailure, `configured context ${fixtureContextPath}`);
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
   expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')).equals(receiptBefore)).toBe(true);
   expect(existsSync(contextPath)).toBe(false);
+
   for (const [relative, bytes] of fileSnapshots) {
     const currentPath = path.join(f.root, relative);
     expect(existsSync(currentPath)).toBe(bytes !== null);
+
     if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
   }
 });
@@ -3632,8 +4016,10 @@ test.each([
       route === 'owner inspect'
         ? historicalFixture('completed_readonly', { configuredContext: true })
         : recoveryFixture({ configuredContext: true });
+
     const { f, state } = historical,
       configuredContexts = historical.configuredContexts;
+
     if (!configuredContexts) throw Error('Configured context fixture data is missing');
     expect(configuredContexts).toHaveLength(1);
     const configuredContext = firstConfiguredContext(configuredContexts);
@@ -3643,9 +4029,11 @@ test.each([
     ).toBe(true);
     const relative = kind === 'local source' ? fixtureContextPath : '.codex/skills/historical-review/SKILL.md';
     const absolute = path.join(f.root, relative);
+
     if (drift === 'changed')
       f.put(relative, readFileSync(absolute, 'utf8') + '\nChanged after original request construction.\n');
     else rmSync(absolute);
+
     const before = databaseState(f),
       enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
       engineBefore = readFileSync(enginePath),
@@ -3664,27 +4052,35 @@ test.each([
           existsSync(path.join(f.root, sourcePath)) ? readFileSync(path.join(f.root, sourcePath)) : null,
         ]),
       );
+
     const invoke = () => invokeConfiguredContextFixture(historical);
+
     if (drift === 'missing' && kind === 'local source') {
       let missingReferenceFailure;
+
       try {
         await invoke();
       } catch (error) {
         missingReferenceFailure = error;
       }
+
       expectMissingFixtureContextRead(missingReferenceFailure, `required reference ${fixtureContextPath}`);
     } else {
       const expected =
         drift === 'changed'
           ? /historical original configured requests differ/
           : /configured context \.codex\/skills\/historical-review\/SKILL\.md/;
+
       await Promise.resolve(expect(invoke()).rejects.toThrow(expected));
     }
+
     expect(databaseState(f)).toEqual(before);
     expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
+
     for (const [sourcePath, bytes] of fileSnapshots) {
       const currentPath = path.join(f.root, sourcePath);
       expect(existsSync(currentPath)).toBe(bytes !== null);
+
       if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
     }
   },
@@ -3703,8 +4099,11 @@ test.each([
       route === 'owner inspect'
         ? historicalFixture('completed_readonly', { configuredContext: true })
         : recoveryFixture({ configuredContext: true });
+
     const { f, state } = subject;
+
     if ('input' in subject) f.put('.tmp/recovery-input.json', json(subject.input));
+
     const changedConfig =
       drift === 'context-source selection'
         ? f.target.replace(
@@ -3715,15 +4114,18 @@ test.each([
             /(^    executor:\r?\n      model: gpt-6-luna\r?\n      reasoning: max\r?\n      execution_mode: )standard/m,
             '$1fast',
           );
+
     expect(changedConfig).not.toBe(f.target);
     f.put('agent-runtime.config.v1.yaml', changedConfig);
     const current = loadRuntimeConfig(f.root);
+
     if (drift === 'context-source selection')
       expect(
         requiredRuntimeWorkflow(current, 'task_execution').stages.find((stage) => stage.id === 'synthesize_task')
           ?.context_source_ids,
       ).toEqual(['project-context']);
     else expect(requiredRuntimeAgentProfile(current, 'executor').execution_mode).toBe('fast');
+
     const intakePath = `.agent/work/${state.work_id}/intake.json`,
       enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
       engineBefore = readFileSync(enginePath),
@@ -3750,6 +4152,7 @@ test.each([
           existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
         ]),
       );
+
     expect(reviewReservations(before)).toHaveLength(0);
     const invoke = () => invokeConfiguredContextFixture(subject);
     await Promise.resolve(
@@ -3761,9 +4164,11 @@ test.each([
     expect(after).toEqual(before);
     expect(reviewReservations(after)).toHaveLength(0);
     expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
+
     for (const [relative, bytes] of fileSnapshots) {
       const currentPath = path.join(f.root, relative);
       expect(existsSync(currentPath)).toBe(bytes !== null);
+
       if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
     }
   },
@@ -3785,19 +4190,25 @@ test.each([
   async (change) => {
     const { f, args, state } = historicalFixture('settled_writer_failed_validators');
     const values = args('inspect');
+
     if (change === 'wrong owner') values[values.indexOf('--native-session-handle') + 1] = 'foreign';
+
     if (change === 'wrong baseline') f.put('baseline.yaml', f.target);
+
     if (change === 'changed rights')
       f.put('agent-runtime.config.v1.yaml', f.target.replace('tools_policy: validator', 'tools_policy: developer'));
+
     if (change === 'missing engine')
       withDatabase(f, () => {
         const engine = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), { strict: true });
+
         try {
           engine.exec('DELETE FROM mastra_workflow_snapshot');
         } finally {
           engine.close();
         }
       });
+
     if (change === 'extra action')
       withDatabase(f, (db) => {
         const row = readSessionLedgerSqlRow(db, 'SELECT * FROM agent_host_mastra_session_ledger'),
@@ -3806,27 +4217,34 @@ test.each([
             ...state,
             items: [...state.items, structuredClone(firstJournalItem(state))],
           };
+
         expect(persisted).toEqual(state);
         db.query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=?').run(
           json(changed),
           canonicalJsonDigest(changed),
         );
       });
+
     if (change === 'missing preimage')
       renameSync(path.join(f.root, 'original-scope.json'), path.join(f.root, 'retained.json'));
+
     if (change === 'envelope preimage')
       f.put(
         'original-scope.json',
         json({ stdout: readFileSync(path.join(f.root, 'original-scope.json'), 'utf8'), exit_code: 0 }),
       );
+
     if (change === 'foreign preimage')
       f.put(
         'original-scope.json',
         json(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), ['AGENT.sidecar.md'])),
       );
+
     if (change === 'source drift') f.put('.githooks/pre-commit', 'Concurrent source drift');
+
     const before = databaseState(f),
       receipt = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
+
     await Promise.resolve(expect(run(values)).rejects.toThrow());
     expect(databaseState(f)).toEqual(before);
     expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')).equals(receipt)).toBe(true);
@@ -3840,6 +4258,7 @@ test.each(['journal', 'preimage', 'maintenance'])(
     const { f, args, state } = historicalFixture('settled_writer_failed_validators');
     const inspected = await run(args('inspect'));
     f.put('release.json', json(inspected.request));
+
     if (change === 'preimage')
       f.put('original-scope.json', readFileSync(path.join(f.root, 'original-scope.json'), 'utf8') + '\n');
     else if (change === 'journal')
@@ -3848,8 +4267,11 @@ test.each(['journal', 'preimage', 'maintenance'])(
           persisted = parseFixtureJson(checkedString(row.payload, 'persisted session ledger payload')),
           first = firstJournalItem(state),
           observation = first.observation;
+
         expect(persisted).toEqual(state);
+
         if (!observation) throw Error('Fixture journal action has no observation to mutate');
+
         const changed: FixtureJournal = {
           ...state,
           items: state.items.map((item) =>
@@ -3864,6 +4286,7 @@ test.each(['journal', 'preimage', 'maintenance'])(
               : item,
           ),
         };
+
         db.query('UPDATE agent_host_mastra_session_ledger SET revision=revision+1,payload=?,digest=?').run(
           json(changed),
           canonicalJsonDigest(changed),
@@ -3872,15 +4295,18 @@ test.each(['journal', 'preimage', 'maintenance'])(
     else {
       // Host fixture state cannot acquire maintenance while the historical owner is active.
       const changed = structuredClone(requiredCliObject(inspected, 'request', 'historical owner request'));
+
       const inspection = requiredCliObject(changed, 'inspection', 'historical owner inspection'),
         generation = checkedSqliteInteger(
           inspection.expectedMaintenanceGeneration,
           'historical expected maintenance generation',
         );
+
       inspection.expectedMaintenanceGeneration = generation + 1;
       changed.inspection = inspection;
       f.put('release.json', json(changed));
     }
+
     const before = databaseState(f);
     await Promise.resolve(expect(run(args('apply'))).rejects.toThrow(/changed/));
     expect(databaseState(f)).toEqual(before);
@@ -3904,6 +4330,7 @@ test('historical inert preparation remains blocked and mixed execution flags can
       predicate: 'completed_readonly',
     }),
   );
+
   const args = [
     '--release-historical-owner',
     'true',
@@ -3918,8 +4345,10 @@ test('historical inert preparation remains blocked and mixed execution flags can
     '--request',
     'release.json',
   ];
+
   const before = databaseState(f);
   await Promise.resolve(expect(run(args)).rejects.toThrow(/inert release is unsupported/));
+
   for (const flag of [
     '--issue-wave',
     '--report',
@@ -3934,14 +4363,18 @@ test('historical inert preparation remains blocked and mixed execution flags can
 test('three original readonly unknowns remain unchanged across config rebind with a different quiescent current run', async () => {
   const f = fixture();
   seedReadonlyUnknown(f);
+
   const before = databaseState(f),
     nativeBefore = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
+
   const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
+
   const applied = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'profile rebind',
   );
+
   expect(applied.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
@@ -3966,6 +4399,7 @@ test('readonly unknown denies a genuine owner project integration binding mismat
           integrations_digest: canonicalJsonDigest({ fixture: 'foreign project integrations' }),
         },
       };
+
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
       json(changedWork),
       canonicalJsonDigest(changedWork),
@@ -4008,13 +4442,17 @@ test('readonly unknown denies original configured source writer despite lease-nu
 test('readonly risk-filter ambiguity denies any possible writer profile and accepts only unanimous readonly candidates', () => {
   const f = fixture();
   const loaded = loadRuntimeConfig(f.root);
+
   const readonly = Object.entries(loaded.agents.profiles).find(
     ([, profile]) => profile.mutation_scope === 'none' && profile.tools_policy === 'read_only',
   )?.[0];
+
   const writer = Object.entries(loaded.agents.profiles).find(
     ([, profile]) => profile.mutation_scope === 'repository_source',
   )?.[0];
+
   if (readonly === undefined || writer === undefined) throw Error('Fixture needs both readonly and writer profiles');
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: 'task',
@@ -4023,24 +4461,32 @@ test('readonly risk-filter ambiguity denies any possible writer profile and acce
     risk_flags: [],
     labels: [],
   };
+
   const workflowId = 'implementation_change';
   const plan = compileDevelopmentWorkflow(loaded, selection.team, workflowId, selection.risk_flags);
   const targetStage = loaded.workflows[workflowId]?.stages.find((stage) => stage.assignments.length >= 2);
+
   if (targetStage === undefined) throw Error('Fixture workflow needs a stage with two assignments');
   const waveIndex = plan.waves.findIndex((wave) => wave.some((stage) => stage.id === targetStage.id));
+
   if (waveIndex < 0) throw Error('Fixture stage is absent from its compiled workflow');
+
   const context: SessionHandoffContext = {
     work_id: 'readonly-risk-fixture',
     attempt: 1,
     scope_digest: 'a'.repeat(64),
   };
+
   const actions = sessionActionsForWave(loaded, selection, context, workflowId, waveIndex, []).filter(
     (action) => action.stage_id === targetStage.id,
   );
+
   const firstAction = actions.find((action) => action.assignment_index === 0);
   const secondAction = actions.find((action) => action.assignment_index === 1);
+
   if (firstAction === undefined || secondAction === undefined)
     throw Error('Fixture stage assignments are absent from its action projection');
+
   const requestFor = (action: SessionAgentAction): SessionBridgeRequest =>
     buildSessionBridgeRequest({
       runId: sessionBridgeRunId(f.workspace, context, workflowId),
@@ -4052,19 +4498,25 @@ test('readonly risk-filter ambiguity denies any possible writer profile and acce
       configuredContext: null,
       priorResults: [],
     });
+
   const firstRequest = requestFor(firstAction);
+
   const firstAssignments: RuntimeWorkflowAssignments = [
     { role: firstRequest.role, profile: readonly, risk_flags: ['read-risk'] },
     { role: firstRequest.role, profile: writer, risk_flags: ['write-risk'] },
   ];
+
   const firstConfig = withWorkflowStageAssignments(loaded, workflowId, targetStage.id, firstAssignments);
   expect(cooperativeReadonlyAssignments(firstConfig, firstRequest)).toBe(false);
   const firstSecondAssignment = firstAssignments[1];
+
   if (firstSecondAssignment === undefined) throw Error('Fixture lost its second assignment');
+
   const firstReadOnlyAssignments: RuntimeWorkflowAssignments = [
     requiredElement(firstAssignments, 0, 'first assignment'),
     { ...firstSecondAssignment, profile: readonly },
   ];
+
   expect(
     cooperativeReadonlyAssignments(
       withWorkflowStageAssignments(loaded, workflowId, targetStage.id, firstReadOnlyAssignments),
@@ -4073,18 +4525,23 @@ test('readonly risk-filter ambiguity denies any possible writer profile and acce
   ).toBe(true);
 
   const secondRequest = requestFor(secondAction);
+
   const secondAssignments: RuntimeWorkflowAssignments = [
     { role: 'preceding', profile: readonly },
     { role: secondRequest.role, profile: writer },
   ];
+
   const secondConfig = withWorkflowStageAssignments(loaded, workflowId, targetStage.id, secondAssignments);
   expect(cooperativeReadonlyAssignments(secondConfig, secondRequest)).toBe(false);
   const secondAssignment = secondAssignments[1];
+
   if (secondAssignment === undefined) throw Error('Fixture lost its second assignment');
+
   const secondReadOnlyAssignments: RuntimeWorkflowAssignments = [
     requiredElement(secondAssignments, 0, 'preceding assignment'),
     { ...secondAssignment, profile: readonly },
   ];
+
   expect(
     cooperativeReadonlyAssignments(
       withWorkflowStageAssignments(loaded, workflowId, targetStage.id, secondReadOnlyAssignments),

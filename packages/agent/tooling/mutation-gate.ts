@@ -61,11 +61,14 @@ const strykerPartitionDeadlineMs = mutationLimits.partitionMs;
 const maximumStrykerDeadlineMs = 4 * 60 * 60 * 1000;
 
 type QualityInputs = Awaited<ReturnType<typeof qualityInputs>>;
+
 type ReceiptValidationContext = {
   identity: Awaited<ReturnType<typeof collectExecutionIdentity>>;
   hookFiles: string[];
 };
+
 export type { MutationPartition } from './mutation-partitions.ts';
+
 type MutationSelection =
   | { scope: 'full'; inventory: boolean; partitions: MutationPartition[]; mapOnly?: true }
   | { scope: 'partition-pilot'; inventory: false; partitions: [MutationPartition]; perTestCapture?: 'diagnostic-v2' };
@@ -73,14 +76,17 @@ type MutationSelection =
 export function selectMutationPartitions(args: readonly string[], partitions: MutationPartition[]): MutationSelection {
   if (args.length === 1 && args[0] === '--map-inventory')
     return { scope: 'full', inventory: false, mapOnly: true, partitions };
+
   if (args.length === 0 || (args.length === 1 && args[0] === '--inventory'))
     return { scope: 'full', inventory: args.length === 1, partitions };
   const capture = args.length === 2 && args[0] === '--pilot-per-test-capture';
+
   if (args.length !== 2 || (args[0] !== '--pilot-partition' && !capture))
     throw new Error(
       'Expected no arguments, --inventory, --map-inventory, --pilot-partition <exact-name>, or --pilot-per-test-capture <exact-name>.',
     );
   const partition = requireRunnableMutationPartition(args[1], partitions);
+
   return {
     scope: 'partition-pilot',
     inventory: false,
@@ -95,12 +101,16 @@ export function mutationJUnitCaseCensusMatches(
 ): boolean {
   const canonical = (cases: readonly MutationJUnitCase[]) =>
     cases.map((row) => JSON.stringify([row.test_file, row.name, row.outcome])).sort();
+
   return JSON.stringify(canonical(baseline)) === JSON.stringify(canonical(mutant));
 }
 
 type MutationRecord = Pick<schema.MutantResult, 'id' | 'status'>;
+
 type MutationFileReport = Pick<schema.FileResult, 'source' | 'mutants'>;
+
 type MutationReport = { files: Record<string, MutationFileReport> };
+
 export type MutationRunnerResult = {
   exitCode: number | null;
   observed_exit_code: number | null;
@@ -114,12 +124,16 @@ export type MutationRunnerResult = {
   stdout_capture: Record<string, unknown>;
   stderr_capture: Record<string, unknown>;
 };
+
 type ReceiptOutcome =
   | { status: 'passed'; cases: MutationJUnitCase[]; native_receipt?: Omit<NativeMutationReceiptReference, 'launcher'> }
   | { status: 'killed'; native_receipt?: Omit<NativeMutationReceiptReference, 'launcher'> }
   | { status: 'unknown'; reason: string };
+
 type PartitionIssue = { partition: string; error: string };
+
 type SourceIssue = { partition: string; source: string };
+
 type UnknownMutant = { partition: string; mutant_id: string | null; reason: string };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -128,6 +142,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function mutationRecord(value: unknown): value is MutationRecord {
   if (!record(value) || typeof value.id !== 'string') return false;
+
   switch (value.status) {
     case 'Killed':
     case 'Survived':
@@ -154,17 +169,21 @@ function mutationFileReport(value: unknown): value is MutationFileReport {
 
 function mutationReport(value: unknown): value is MutationReport {
   if (!record(value) || !record(value.files)) return false;
+
   for (const file of Object.values(value.files)) if (!mutationFileReport(file)) return false;
+
   return true;
 }
 
 function junitName(partition: string, mutantId: string | null): string {
   const key = mutantId === null ? 'dry-run' : sha256(mutantId);
+
   return `${partition}-${key}.xml`;
 }
 
 function receiptName(partition: string, mutantId: string | null): string {
   const key = mutantId === null ? 'dry-run' : sha256(mutantId);
+
   return `${partition}-${key}.receipt.json`;
 }
 
@@ -178,6 +197,7 @@ async function verifyCapturedOutput(
     readBoundedEvidence(reportDirectory, stdoutFile, junitByteLimit, true),
     readBoundedEvidence(reportDirectory, stderrFile, junitByteLimit, true),
   ]);
+
   if (
     sha256(stdout) !== receipt.stdout_capture.sha256 ||
     stdout.length !== receipt.stdout_capture.bytes ||
@@ -193,6 +213,7 @@ async function writeStrykerProcessReceipt(
   receipt: Record<string, unknown>,
 ): Promise<void> {
   const handle = await open(path.join(reportDirectory, `stryker-${partition}.process.json`), 'wx', 0o600);
+
   try {
     await handle.writeFile(JSON.stringify(receipt));
     await handle.sync();
@@ -209,8 +230,10 @@ async function reconcileStrykerOutput(
 ): Promise<{ outputComplete: boolean; stdoutCapture: CapturedOutput | null; stderrCapture: CapturedOutput | null }> {
   const stdoutCapture = captures?.complete === true ? captures.stdout : null;
   const stderrCapture = captures?.complete === true ? captures.stderr : null;
+
   let outputComplete =
     stdoutCapture !== null && stderrCapture !== null && !stdoutCapture.truncated && !stderrCapture.truncated;
+
   if (outputComplete && stdoutCapture && stderrCapture) {
     try {
       await verifyCapturedOutput(reportDirectory, path.basename(stdoutFile), path.basename(stderrFile), {
@@ -221,6 +244,7 @@ async function reconcileStrykerOutput(
       outputComplete = false;
     }
   }
+
   return { outputComplete, stdoutCapture, stderrCapture };
 }
 
@@ -234,6 +258,7 @@ function strykerRunnerResult(
 ): MutationRunnerResult {
   const signalCode = processResult.signal === null ? null : String(processResult.signal);
   const observedExitCode = processResult.exitCode;
+
   return {
     exitCode:
       output.outputComplete && !processResult.timedOut && signalCode === null && processResult.spawnError === null
@@ -256,6 +281,7 @@ function strykerRunUnknown(result: MutationRunnerResult): boolean {
   const ownedProcessGroupTerminated =
     result.process_custody?.scope === 'owned-process-group' &&
     result.process_custody.processGroupTerminationObserved === true;
+
   return (
     result.exitCode === null ||
     result.signalCode !== null ||
@@ -273,12 +299,16 @@ export async function runStrykerPartitions(
   runPartition: (partition: MutationPartition, recordRun: (run: PartitionRun) => void) => Promise<boolean>,
 ): Promise<PartitionRun[]> {
   const runs: PartitionRun[] = [];
+
   for (const partition of partitions) {
     const previousRunCount = runs.length;
+
     if (!(await runPartition(partition, (run) => runs.push(run)))) break;
     const latestRun = runs[runs.length - 1];
+
     if (runs.length > previousRunCount && latestRun && strykerRunUnknown(latestRun.result)) break;
   }
+
   return runs;
 }
 
@@ -299,6 +329,7 @@ async function runCapturedStryker(
     throw new Error('Trusted Stryker partition deadline is outside the supported finite bound.');
   const startedAt = Date.now();
   const deadlineAt = startedAt + deadlineMs;
+
   const processResult = await executeMutationCommand(command, cwd, deadlineMs, {
     env: environment,
     stdoutFile,
@@ -308,6 +339,7 @@ async function runCapturedStryker(
     forceWaitMs: 5_000,
     ownedProcessGroup: true,
   });
+
   const output = await reconcileStrykerOutput(processResult.output_capture, reportDirectory, stdoutFile, stderrFile);
   const result = strykerRunnerResult(processResult, deadlineMs, partition, stdoutFile, stderrFile, output);
   await writeStrykerProcessReceipt(reportDirectory, partition, {
@@ -323,6 +355,7 @@ async function runCapturedStryker(
     completed_at: new Date().toISOString(),
     ...result,
   });
+
   return result;
 }
 
@@ -353,18 +386,22 @@ export async function confirmRunnerReceipt(
     const stdoutFile = junitFile.replace(/\.xml$/u, '.stdout.log');
     const stderrFile = junitFile.replace(/\.xml$/u, '.stderr.log');
     const bodyEventsFile = junitFile.replace(/\.xml$/u, '.body.jsonl');
+
     let captureReceipt:
       | { mode: 'diagnostic-v2'; file: 'per-test-coverage.json'; bytes: number; sha256: string }
       | undefined;
+
     if (perTestCapture === 'diagnostic-v2') {
       const adapterDirectory = path.join(reportDirectory, `${junitFile.replace(/\.xml$/u, '')}.adapters`);
       const directoryBefore = await lstat(adapterDirectory);
+
       if (!directoryBefore.isDirectory() || directoryBefore.isSymbolicLink())
         throw new Error('Per-test coverage adapter directory is missing or linked.');
       const captureBytes = await readBoundedEvidence(adapterDirectory, 'per-test-coverage.json');
       const capture: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(captureBytes));
       readMutationPerTestCapture(capture);
       const directoryAfter = await lstat(adapterDirectory);
+
       if (
         !directoryAfter.isDirectory() ||
         directoryAfter.isSymbolicLink() ||
@@ -379,6 +416,7 @@ export async function confirmRunnerReceipt(
         sha256: sha256(captureBytes),
       };
     }
+
     if (
       !mutationReceiptMatches(receipt, {
         runId,
@@ -399,6 +437,7 @@ export async function confirmRunnerReceipt(
       })
     )
       throw new Error('Runner receipt does not bind the active mutant to the current parent snapshot.');
+
     if (
       !record(receipt) ||
       receipt.partition_source_fingerprint !== partitionSourceFingerprint ||
@@ -407,16 +446,19 @@ export async function confirmRunnerReceipt(
       throw new Error('Runner receipt does not bind the current owned partition sources.');
     await assertMutationTestContext(testContext, inputs.input_bytes);
     const junitBytes = await readBoundedEvidence(reportDirectory, receipt.junit_file);
+
     if (sha256(junitBytes) !== receipt.junit_sha256 || receipt.junit_bytes !== junitBytes.length)
       throw new Error('JUnit output does not match the runner receipt.');
     await verifyCapturedOutput(reportDirectory, stdoutFile, stderrFile, receipt);
     const bodyBytes = await readBoundedEvidence(reportDirectory, bodyEventsFile, junitByteLimit, true);
+
     if (sha256(bodyBytes) !== receipt.body_events_sha256 || bodyBytes.length !== receipt.body_events_bytes)
       throw new Error('Mutation body events differ from the runner receipt.');
     const bodyEvents = parseMutationBodyEvents(bodyBytes, tests);
     const activationHitCount = nativeMutationActivationHitCount(bodyEvents, mutantId, requireNativeActivation);
     const hookGaps = context.hookFiles;
     const cases: MutationJUnitCase[] = [];
+
     const outcome = junitOutcome(
       new TextDecoder('utf-8', { fatal: true }).decode(junitBytes),
       tests,
@@ -425,14 +467,18 @@ export async function confirmRunnerReceipt(
       (row) => cases.push(row),
       mutantId !== null,
     );
+
     const result = confirmedRunnerOutcome(
       receipt.exit_code,
       outcome.outcome,
       requireNativeActivation && mutantId !== null ? (activationHitCount ?? 0) : undefined,
     );
+
     let nativeReceipt: Omit<NativeMutationReceiptReference, 'launcher'> | undefined;
+
     if (requireNativeActivation && result !== 'unknown') {
       const source = mutationPartitionSourceBinding(partition, partitionSources, inputs.sources);
+
       if (!source) throw new Error('Native receipt partition Source binding is incomplete.');
       nativeReceipt = {
         artifact: { file: receiptFile, bytes: receiptBytes.length, sha256: sha256(receiptBytes) },
@@ -450,11 +496,14 @@ export async function confirmRunnerReceipt(
         activation_hit_count: mutantId === null ? 0 : (activationHitCount ?? 0),
       };
     }
+
     if (result === 'passed') {
       if (expectedCases && !mutationJUnitCaseCensusMatches(expectedCases, cases))
         throw new Error('Survived mutant JUnit case outcomes differ from the validated baseline census.');
+
       return { status: result, cases, ...(nativeReceipt ? { native_receipt: nativeReceipt } : {}) };
     }
+
     if (result === 'killed') return { status: result, ...(nativeReceipt ? { native_receipt: nativeReceipt } : {}) };
     throw new Error(
       `Unconfirmed runner outcome: exit=${receipt.exit_code}, JUnit=${outcome.outcome}, native failing-body hits=${requireNativeActivation && mutantId !== null ? (activationHitCount ?? 0) : 'not-required'}.`,
@@ -467,6 +516,7 @@ export async function confirmRunnerReceipt(
 async function runMutationGate(): Promise<void> {
   const pin = readPin(root);
   checkManifest(root, pin);
+
   if (process.versions.bun !== pin) throw new Error('Mutation gate requires the pinned Bun executable.');
   const testRepositoryRoot = repositoryRootForPackage(root);
   const strykerCli = await installedStrykerCli(root);
@@ -481,9 +531,11 @@ async function runMutationGate(): Promise<void> {
   const unknownPartitionSources = [...partitionSourceSet].filter((source) => !expectedSources.includes(source));
   const zeroMutantSources = new Set(['src/index.ts', 'src/config/index.ts']);
   const sourceAssignments = new Map<string, string[]>();
+
   for (const partition of partitions)
     for (const source of partitionSources(partition))
       sourceAssignments.set(source, [...(sourceAssignments.get(source) ?? []), partition.name]);
+
   const invalidOverlaps = [...sourceAssignments].filter(
     ([source, owners]) =>
       owners.length > 1 &&
@@ -494,15 +546,19 @@ async function runMutationGate(): Promise<void> {
         owners.includes('windows')
       ),
   );
+
   const invalidZeroMutantSources = [];
+
   for (const source of zeroMutantSources) {
     const ast = parse(await readFile(path.join(root, source), 'utf8'), {
       sourceType: 'module',
       plugins: ['typescript'],
     });
+
     if (!ast.program.body.every((node) => node.type === 'ExportNamedDeclaration' && node.source && !node.declaration))
       invalidZeroMutantSources.push(source);
   }
+
   function inventoryPartition(partition: MutationPartition) {
     return {
       name: partition.name,
@@ -513,6 +569,7 @@ async function runMutationGate(): Promise<void> {
       status: partition.environment === 'pending' ? 'pending' : 'assigned',
     };
   }
+
   if (selection.inventory) {
     console.log(
       JSON.stringify({
@@ -543,7 +600,9 @@ async function runMutationGate(): Promise<void> {
         : 0,
     );
   }
+
   if (testRepositoryRoot === null) throw new Error('Mutation gate requires the repository package layout.');
+
   if (
     unassignedSources.length ||
     unknownPartitionSources.length ||
@@ -555,24 +614,29 @@ async function runMutationGate(): Promise<void> {
       `Mutation partition inventory is invalid: ${JSON.stringify({ unassignedSources, unknownPartitionSources, invalidOverlaps, missingPackageSources, invalidZeroMutantSources })}`,
     );
   const pendingPartitions = selectedPartitions.filter((partition) => partition.environment === 'pending');
+
   if (pendingPartitions.length && !('mapOnly' in selection && selection.mapOnly))
     throw new Error(
       `Mutation qualification is pending focused behavior tests: ${JSON.stringify(pendingPartitions.map(({ name, sources, intendedTests }) => ({ name, sources, intendedTests })))}`,
     );
   const runId = randomUUID();
   const evidenceRoot = path.join(root, '.tmp');
+
   try {
     await mkdir(evidenceRoot, { mode: 0o700 });
   } catch (error) {
     if (!record(error) || error.code !== 'EEXIST') throw error;
   }
+
   const evidenceRootInfo = await lstat(evidenceRoot);
+
   if (!evidenceRootInfo.isDirectory() || evidenceRootInfo.isSymbolicLink())
     throw new Error('Mutation evidence directory must be a regular directory.');
   const reportDirectory = await mkdtemp(path.join(evidenceRoot, `mutation-evidence-${runId}-`));
   const mutationTools = mutationToolInputs;
   const inputs = await qualityInputs(root, mutationTools);
   const perTestCapture = selection.scope === 'partition-pilot' ? selection.perTestCapture : undefined;
+
   const sourceBindings = new Map(
     selectedPartitions.map(
       (partition) =>
@@ -582,7 +646,9 @@ async function runMutationGate(): Promise<void> {
         ] as const,
     ),
   );
+
   const fingerprint = qualityFingerprint(inputs, perTestCapture);
+
   const mapBinding = {
     run_id: runId,
     input_fingerprint: fingerprint,
@@ -590,10 +656,13 @@ async function runMutationGate(): Promise<void> {
     test_fingerprint: inputs.test_fingerprint,
     tool_fingerprint: inputs.tool_fingerprint,
   };
+
   const expectedSourceSet = new Set(expectedSources);
   const mapSources = inputs.sources.filter((source) => expectedSourceSet.has(source.path));
+
   if (mapSources.length !== expectedSourceSet.size)
     throw new Error('Global mutation map Source capture is incomplete.');
+
   const initialMap = globalMutationMap(
     mapBinding,
     mapSources,
@@ -601,6 +670,7 @@ async function runMutationGate(): Promise<void> {
     selectedPartitions.map(({ name }) => name),
     zeroMutantSources,
   );
+
   if ('mapOnly' in selection && selection.mapOnly) {
     const artifact = writeMutationMapArtifact(reportDirectory, 'global-mutant-map.json', initialMap);
     process.stdout.write(
@@ -615,9 +685,12 @@ async function runMutationGate(): Promise<void> {
         globally_qualified: false,
       }) + '\n',
     );
+
     return;
   }
+
   writeMutationMapArtifact(reportDirectory, 'global-mutant-map.initial.json', initialMap);
+
   async function assertCurrentInputs(boundary: string): Promise<void> {
     if (qualityFingerprint(await qualityInputs(root, mutationTools), perTestCapture) !== fingerprint)
       throw new Error(`Mutation inputs changed at ${boundary}; qualification is UNKNOWN.`);
@@ -625,22 +698,28 @@ async function runMutationGate(): Promise<void> {
 
   {
     const provenanceErrors: PartitionIssue[] = [];
+
     const runs = await runStrykerPartitions(
       selectedPartitions.filter((partition) => partition.environment !== 'static'),
       async (partition, recordRun) => {
         const reportName = partition.report;
         const testFiles = partition.tests;
+
         if (!reportName || !testFiles) throw new Error(`Mutation partition is incomplete: ${partition.name}`);
         const sourceBinding = sourceBindings.get(partition.name);
+
         if (!sourceBinding) {
           provenanceErrors.push({
             partition: partition.name,
             error: 'Mutation partition source binding is incomplete.',
           });
+
           return false;
         }
+
         try {
           await assertCurrentInputs(`${partition.name}:before`);
+
           const descriptor = {
             schema: 'MutationInputDescriptor/v3',
             partition: partition.name,
@@ -657,7 +736,9 @@ async function runMutationGate(): Promise<void> {
             tool_fingerprint: inputs.tool_fingerprint,
             ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
           };
+
           const descriptorHandle = await open(path.join(reportDirectory, `${partition.name}.inputs.json`), 'wx', 0o600);
+
           try {
             await descriptorHandle.writeFile(JSON.stringify(descriptor));
             await descriptorHandle.sync();
@@ -666,8 +747,10 @@ async function runMutationGate(): Promise<void> {
           }
         } catch (error) {
           provenanceErrors.push({ partition: partition.name, error: String(error) });
+
           return false;
         }
+
         const environment: NodeJS.ProcessEnv = {
           ...process.env,
           AGENT_RUNTIME_TEST_REPOSITORY_ROOT: testRepositoryRoot,
@@ -684,10 +767,13 @@ async function runMutationGate(): Promise<void> {
           AGENT_RUNTIME_TOOL_FINGERPRINT: inputs.tool_fingerprint,
           AGENT_RUNTIME_MUTATION_TESTS: testFiles.join(','),
         };
+
         delete environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
         delete environment.AGENT_MUTATION_PER_TEST_CAPTURE;
+
         if (perTestCapture !== undefined) environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE = perTestCapture;
         delete environment.__STRYKER_ACTIVE_MUTANT__;
+
         if (partition.environment === 'main' || partition.environment === 'bun') {
           if (partition.environment === 'main') delete environment.AGENT_RUNTIME_MUTATION_PART;
           else environment.AGENT_RUNTIME_MUTATION_PART = partition.environment;
@@ -698,6 +784,7 @@ async function runMutationGate(): Promise<void> {
           environment.AGENT_RUNTIME_MUTATION_PART = partition.environment;
           delete environment.AGENT_RUNTIME_MUTATION_SOURCE;
         }
+
         const result = await runCapturedStryker(
           [process.execPath, strykerCli, 'run', 'stryker.config.ts'],
           root,
@@ -711,13 +798,17 @@ async function runMutationGate(): Promise<void> {
           sourceBinding.sources,
           sourceBinding.fingerprint,
         );
+
         recordRun({ ...partition, report: reportName, result });
+
         try {
           await assertCurrentInputs(`${partition.name}:after`);
         } catch (error) {
           provenanceErrors.push({ partition: partition.name, error: String(error) });
+
           return false;
         }
+
         return true;
       },
     );
@@ -725,11 +816,14 @@ async function runMutationGate(): Promise<void> {
     const reports: Array<
       MutationPartition & { result: MutationRunnerResult; report: string; reportData: MutationReport }
     > = [];
+
     const reportErrors: PartitionIssue[] = [];
+
     for (const run of runs) {
       try {
         const reportBytes = await readBoundedEvidence(reportDirectory, run.report, reportByteLimit);
         const reportData: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reportBytes));
+
         if (!mutationReport(reportData)) throw new Error('Stryker report shape is invalid.');
         reports.push({ ...run, reportData });
       } catch (error) {
@@ -738,6 +832,7 @@ async function runMutationGate(): Promise<void> {
     }
 
     const validationStarted = performance.now();
+
     const validationTiming = {
       elapsed_ms: 0,
       identity_ms: 0,
@@ -745,11 +840,14 @@ async function runMutationGate(): Promise<void> {
       identity_observations: 0,
       lifecycle_analyses: 0,
     };
+
     const contexts = new Map<string, ReceiptValidationContext>();
+
     const readParentIdentity = async (tests: string[]) => {
       const start = performance.now();
       validationTiming.identity_observations++;
       const sandboxRoot = path.join(reportDirectory, 'stryker-tmp');
+
       try {
         return await collectExecutionIdentity({
           executable: process.execPath,
@@ -769,6 +867,7 @@ async function runMutationGate(): Promise<void> {
         validationTiming.identity_ms += performance.now() - start;
       }
     };
+
     for (const report of reports) {
       try {
         const identity = await readParentIdentity(report.tests ?? []);
@@ -781,15 +880,19 @@ async function runMutationGate(): Promise<void> {
         provenanceErrors.push({ partition: report.name, error: `Receipt validation context: ${String(error)}` });
       }
     }
+
     const baselineChecks = new Map<string, ReceiptOutcome>();
     const baselineErrors: Array<{ partition: string } & ReceiptOutcome> = [];
+
     for (const { name, tests, result, sources, requiredReportedSource } of reports) {
       const context = contexts.get(name);
+
       const sourceBinding = mutationPartitionSourceBinding(
         name,
         sources ?? (requiredReportedSource ? [requiredReportedSource] : []),
         inputs.sources,
       );
+
       const outcome: ReceiptOutcome =
         result.exitCode === 0 && !result.timed_out && !result.signalCode && result.output_complete
           ? sourceBinding && context
@@ -809,15 +912,19 @@ async function runMutationGate(): Promise<void> {
               )
             : { status: 'unknown', reason: 'Partition source or byte-bound validation context is incomplete.' }
           : { status: 'unknown', reason: 'Stryker partition did not exit cleanly inside its trusted deadline.' };
+
       baselineChecks.set(name, outcome);
+
       if (outcome.status !== 'passed') baselineErrors.push({ partition: name, ...outcome });
     }
 
     const normalizeFile = (file: string): string => file.replaceAll('\\', '/');
+
     const normalizedSourcePath = (file: string): string =>
       path.relative(root, path.isAbsolute(file) ? file : path.resolve(root, file)).replaceAll('\\', '/');
     // Every partition must kill its own mutants. Merging the same mutation from
     // Linux and Windows could otherwise hide a survivor in one platform lane.
+
     const mutants: Array<
       MutationRecord & {
         partition: string;
@@ -827,34 +934,44 @@ async function runMutationGate(): Promise<void> {
         confirmation_reason: string;
       }
     > = [];
+
     const partitionStatuses: Record<string, Record<string, number>> = {};
     const emptyPartitions: string[] = [];
     const missingPartitionSources: SourceIssue[] = [];
     const extraPartitionSources: SourceIssue[] = [];
     const sourceMismatches: SourceIssue[] = [];
     const unknownMutants: UnknownMutant[] = [];
+
     for (const { name, reportData, result, requireMutants = true, requiredReportedSource, sources, tests } of reports) {
       const statuses: Record<string, number> = {};
       const expectedPartitionSources = sources ?? (requiredReportedSource ? [requiredReportedSource] : []);
+
       const reportedPartitionSources = new Map<string, MutationFileReport>(
         Object.entries(reportData.files ?? {}).map(([file, value]) => [normalizedSourcePath(file), value]),
       );
+
       for (const source of expectedPartitionSources)
         if (!zeroMutantSources.has(source) && !reportedPartitionSources.get(source)?.mutants?.length)
           missingPartitionSources.push({ partition: name, source });
+
       for (const source of reportedPartitionSources.keys())
         if (!expectedPartitionSources.includes(source)) extraPartitionSources.push({ partition: name, source });
+
       for (const [source, value] of reportedPartitionSources) {
         const expected = inputs.sources.find((entry) => entry.path === source);
+
         if (!expected || typeof value.source !== 'string' || sha256(value.source) !== expected.sha256)
           sourceMismatches.push({ partition: name, source });
       }
+
       for (const [fileName, value] of Object.entries(reportData.files ?? {})) {
         const file = normalizeFile(fileName);
+
         for (const mutant of value.mutants ?? []) {
           statuses[mutant.status] = (statuses[mutant.status] ?? 0) + 1;
           let confirmation = 'unknown';
           let confirmationReason = 'Stryker status has no matching confirmed runner receipt.';
+
           if (mutant.status === 'NoCoverage') {
             confirmation = 'NoCoverage';
             confirmationReason = 'Stryker did not execute tests for this mutant.';
@@ -862,6 +979,7 @@ async function runMutationGate(): Promise<void> {
             const sourceBinding = sourceBindings.get(name);
             const context = contexts.get(name);
             const baseline = baselineChecks.get(name);
+
             const observed =
               result.exitCode === 0 &&
               !result.timed_out &&
@@ -884,6 +1002,7 @@ async function runMutationGate(): Promise<void> {
                     )
                   : { status: 'unknown', reason: 'Partition source binding is incomplete.' }
                 : (baseline ?? { status: 'unknown', reason: 'Partition baseline is missing.' });
+
             if (baseline?.status !== 'passed') {
               confirmationReason = 'Partition baseline did not pass; mutant failure is not attributable.';
             } else if (mutant.status === 'Survived' && observed.status === 'passed') {
@@ -900,6 +1019,7 @@ async function runMutationGate(): Promise<void> {
                   : `Stryker ${mutant.status} disagrees with the runner's ${observed.status} evidence.`;
             }
           }
+
           if (confirmation === 'unknown')
             unknownMutants.push({ partition: name, mutant_id: mutant.id ?? null, reason: confirmationReason });
           mutants.push({
@@ -912,17 +1032,22 @@ async function runMutationGate(): Promise<void> {
           });
         }
       }
+
       if (requireMutants && Object.values(statuses).reduce((count, value) => count + value, 0) === 0)
         emptyPartitions.push(name);
       partitionStatuses[name] = statuses;
     }
+
     const statuses = mutants.reduce<Record<string, number>>((values, mutant) => {
       values[mutant.status] = (values[mutant.status] ?? 0) + 1;
+
       return values;
     }, {});
+
     for (const [name, context] of contexts) {
       try {
         const current = await readParentIdentity(context.identity.test_files);
+
         if (executionIdentityDigest(current) !== executionIdentityDigest(context.identity))
           throw new Error('Pinned Bun identity changed across parent receipt validation.');
       } catch (error) {
@@ -931,6 +1056,7 @@ async function runMutationGate(): Promise<void> {
         const unknown = { status: 'unknown', reason } as const;
         baselineChecks.set(name, unknown);
         baselineErrors.push({ partition: name, ...unknown });
+
         for (const mutant of mutants)
           if (mutant.partition === name && ['Killed', 'Survived'].includes(mutant.confirmed_status)) {
             mutant.confirmed_status = 'unknown';
@@ -939,7 +1065,9 @@ async function runMutationGate(): Promise<void> {
           }
       }
     }
+
     validationTiming.elapsed_ms = performance.now() - validationStarted;
+
     const mapObservations = new Map<
       string,
       {
@@ -948,15 +1076,19 @@ async function runMutationGate(): Promise<void> {
         map?: { file: string; sha256: string; bytes: number; mutants: number };
       }
     >();
+
     for (const run of runs) {
       const binding = sourceBindings.get(run.name);
+
       if (!binding) continue;
       const report = reports.find((entry) => entry.name === run.name);
+
       const reported = report
         ? Object.entries(report.reportData.files).flatMap(([file, data]) =>
             data.mutants.map((mutant) => ({ file: normalizedSourcePath(file), mutant })),
           )
         : undefined;
+
       try {
         const observed = await confirmPartitionMutationMap(
           root,
@@ -964,6 +1096,7 @@ async function runMutationGate(): Promise<void> {
           (file, allowEmpty = false) => readBoundedEvidence(reportDirectory, file, reportByteLimit, allowEmpty),
           reported,
         );
+
         const local = mutants.filter((mutant) => mutant.partition === run.name);
         mapObservations.set(run.name, {
           ...observed,
@@ -981,25 +1114,33 @@ async function runMutationGate(): Promise<void> {
         mapObservations.set(run.name, { status: 'unknown-map-evidence' });
       }
     }
+
     const nonKilled = mutants.filter((mutant) => mutant.confirmed_status !== 'Killed');
+
     const reportedSources = [...new Set(reports.flatMap(({ reportData }) => Object.keys(reportData.files ?? {})))]
       .map(normalizedSourcePath)
       .sort((left, right) => left.localeCompare(right));
+
     const assessedSources =
       selection.scope === 'full' ? expectedSources : [...new Set(selectedPartitions.flatMap(partitionSources))];
+
     const missingSources = assessedSources.filter(
       (file) => !zeroMutantSources.has(file) && !reportedSources.includes(file),
     );
+
     const extraSources = reportedSources.filter((file) => !assessedSources.includes(file));
+
     const runnerExitCodes = runs.map(({ name, result }) => ({
       partition: name,
       exit_code: result.observed_exit_code,
       deadline_ms: result.deadline_ms,
       timed_out: result.timed_out,
     }));
+
     const runnerUnknown = runs.some(({ result }) => strykerRunUnknown(result));
     const killed = mutants.filter((mutant) => mutant.confirmed_status === 'Killed').length;
     const effectiveScore = mutants.length === 0 ? 0 : killed / mutants.length;
+
     const pass =
       !runnerUnknown &&
       provenanceErrors.length === 0 &&
@@ -1017,6 +1158,7 @@ async function runMutationGate(): Promise<void> {
       nonKilled.length === 0 &&
       missingSources.length === 0 &&
       extraSources.length === 0;
+
     const finalMap = {
       ...globalMutationMap(
         mapBinding,
@@ -1028,9 +1170,11 @@ async function runMutationGate(): Promise<void> {
       ),
       globally_qualified: selection.scope === 'full' && pass,
     };
+
     if (finalMap.globally_qualified)
       assertGlobalMutationMap(finalMap, mapBinding, mapSources, partitions.map(inventoryPartition));
     const mutantMap = writeMutationMapArtifact(reportDirectory, 'global-mutant-map.json', finalMap);
+
     const summary = {
       schema: selection.scope === 'full' ? 'CandidateMutationReport/v4' : 'CandidateMutationPilotReport/v2',
       qualification_scope: selection.scope,
@@ -1052,6 +1196,7 @@ async function runMutationGate(): Promise<void> {
       tool_inputs: inputs.tool_inputs,
       partition_source_bindings: selectedPartitions.map((partition) => {
         const binding = sourceBindings.get(partition.name);
+
         return binding
           ? {
               partition: partition.name,
@@ -1122,13 +1267,16 @@ async function runMutationGate(): Promise<void> {
       partition_statuses: partitionStatuses,
       non_killed: nonKilled,
     };
+
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+
     try {
       const artifact = writeMutationMapArtifact(reportDirectory, 'terminal-summary.json', summary);
       recordContourReport(root, summary, path.join(reportDirectory, artifact.file));
     } catch (error) {
       process.stderr.write('Contour projection output gap: ' + String(error) + '\n');
     }
+
     if (!pass) process.exitCode = 1;
   }
 }

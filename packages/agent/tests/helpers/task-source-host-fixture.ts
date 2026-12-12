@@ -24,20 +24,27 @@ import type {
   MastraSessionLedgerSnapshot,
   MastraSessionLedgerState,
 } from '../../src/orchestration/persistent-session-handoff.ts';
+
 type TaskSourceMutationVerifier = NonNullable<ConstructorParameters<typeof HostStateStore>[8]>;
+
 type TaskSourceMutationCheck = TaskSourceMutationVerifier['verify'];
+
 type TaskSourcePolicyRequest = Parameters<TaskSourceMutationCheck>[0]['request'];
+
 type CurrentVerifier = Parameters<HostStateStore['prepareTaskSourceBindingOperation']>[0]['verifyCurrent'];
+
 const defaultIdentity: WorkIdentity = {
   repository_id: 'vida-agent',
   project_ids: ['agent'],
   integrations_digest: '1'.repeat(64),
   work_id: 'task-source-expiry',
 };
+
 const resource = 'file:src/task.ts';
 const runId = 'run-task-source-expiry';
 
 type ScopedSourceSnapshot = NonNullable<MastraSessionLedgerState['source_scope']>;
+
 type WorkLedgerSeed = {
   readonly work: WorkState;
   readonly sourceScope: ScopedSourceSnapshot;
@@ -53,14 +60,17 @@ export function workAndLedger(
   suppliedSourceScope?: ScopedSourceSnapshot,
 ): WorkLedgerSeed {
   const resources = [resource, ...retainedResources].sort();
+
   const scopeBody: Omit<ScopedSourceSnapshot, 'digest'> = {
     schema: 'ScopedSourceSnapshot/v1',
     entries: [{ path: 'src/task.ts', exists: true, bytes: 3, sha256: '2'.repeat(64) }],
   };
+
   const sourceScope: ScopedSourceSnapshot = suppliedSourceScope ?? {
     ...scopeBody,
     digest: canonicalJsonDigest(scopeBody),
   };
+
   const activeClaim: CoordinationClaim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-task-source-expiry',
@@ -74,6 +84,7 @@ export function workAndLedger(
     created_at: new Date().toISOString(),
     renewed_at: new Date().toISOString(),
   };
+
   const activeTicket: CoordinationTicket = {
     schema: 'CoordinationTicket/v1',
     ticket_id: 'ticket-task-source-expiry',
@@ -94,6 +105,7 @@ export function workAndLedger(
     blocked_resources: [],
     created_at: new Date().toISOString(),
   };
+
   const binding: WorkState['binding'] = {
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
@@ -115,6 +127,7 @@ export function workAndLedger(
     schema_digest: '8'.repeat(64),
     runtime_code_digest: '9'.repeat(64),
   };
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: workspaceId,
@@ -174,6 +187,7 @@ export function workAndLedger(
     },
     artifacts: [],
   };
+
   return {
     work,
     sourceScope,
@@ -218,6 +232,7 @@ function allocateTaskSourceFixture({ configuredHost }: FixtureOptions) {
   const identity = configuredHost?.identity ?? defaultIdentity;
   const workspaceId = deriveWorkspaceId(identity.repository_id, repositoryRoot);
   const database = openHostStateDatabase(root, 'host.sqlite', workspaceId);
+
   return { root, repositoryRoot, identity, workspaceId, database, maintenanceGeneration: 0 };
 }
 
@@ -228,6 +243,7 @@ export function createTaskSourceHostFixture(options: FixtureOptions = {}) {
 export async function createProjectedTaskSourceHostFixture(options: FixtureOptions = {}) {
   const storage = allocateTaskSourceFixture(options);
   let closed = false;
+
   try {
     const maintainer = new HostStateStore(
       storage.database,
@@ -248,6 +264,7 @@ export async function createProjectedTaskSourceHostFixture(options: FixtureOptio
       },
       storage.repositoryRoot,
     );
+
     const fence = maintainer.acquireMaintenanceFence({
       schema: 'MaintenanceFenceBinding/v1',
       project_ids: storage.identity.project_ids,
@@ -258,10 +275,12 @@ export async function createProjectedTaskSourceHostFixture(options: FixtureOptio
       closure_digest: '5'.repeat(64),
       bundle_digest: '6'.repeat(64),
     });
+
     maintainer.repairTaskSourceBindingWorkProjection(fence);
     const released = await maintainer.releaseMaintenanceFence(fence);
     closeWorkspaceDatabaseWithAdmission(storage.database);
     closed = true;
+
     return initializeTaskSourceFixture(
       {
         ...storage,
@@ -272,6 +291,7 @@ export async function createProjectedTaskSourceHostFixture(options: FixtureOptio
     );
   } catch (error) {
     console.error('Retained projected TaskSource fixture setup: ' + storage.root);
+
     if (!closed)
       completeOwnedCleanup(
         [
@@ -305,9 +325,11 @@ function initializeTaskSourceFixture(
   try {
     const config = configuredHost ? loadRuntimeConfig(repositoryRoot) : undefined;
     const configDigest = config ? runtimeConfigDigest(config) : '6'.repeat(64);
+
     const projectContext = config
       ? loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids)
       : undefined;
+
     const store = new HostStateStore(
       database,
       workspaceId,
@@ -319,7 +341,9 @@ function initializeTaskSourceFixture(
       undefined,
       policyVerifier ? { verify: policyVerifier } : undefined,
     );
+
     const seed = workAndLedger(expiresAt, identity, configDigest, workspaceId, retainedResources, sourceScope);
+
     const initial = store.compareAndSwapHostState({
       expectedWork: null,
       expectedLedger: null,
@@ -327,7 +351,9 @@ function initializeTaskSourceFixture(
       nextWork: seed.work,
       nextLedger: seed.ledger,
     });
+
     requireHostState(initial);
+
     const journal: MastraSessionLedgerState = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: workspaceId,
@@ -339,12 +365,14 @@ function initializeTaskSourceFixture(
       items: [],
       completed: [],
     };
+
     database.exec(
       'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
     );
     database
       .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
       .run(workspaceId, identity.work_id, 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
+
     let request: TaskSourceBindingRequest = {
       schema: 'TaskSourceBindingRequest/v1',
       operation: 'propose-create',
@@ -368,14 +396,18 @@ function initializeTaskSourceFixture(
       project_context_digest: projectContext?.project_context_digest ?? 'b'.repeat(64),
     };
     // Trusted unit seam only: this callback is not evidence of external authorization.
+
     const trustedVerifyCurrent: CurrentVerifier = ({ journal: current }) => {
       const currentSourceScope = current.source_scope;
+
       if (!currentSourceScope) throw new Error('task source fixture requires its current Source scope');
+
       return {
         source_authorization_sha256: 'c'.repeat(64),
         source_scope_digest: currentSourceScope.digest,
       };
     };
+
     return {
       identity,
       trustedVerifyCurrent,
@@ -394,11 +426,15 @@ function initializeTaskSourceFixture(
         const before = store.readHostStateSnapshot(identity);
         requireHostState(before);
         const prior = before.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id);
+
         if (!prior || prior.status !== 'active') throw new Error('Owner rotation needs a current active ticket');
+
         const claim = before.ledger.claims.find(
           (entry) => entry.ticket_id === prior.ticket_id && entry.status === 'active',
         );
+
         if (!claim) throw new Error('Owner rotation needs its current active claim');
+
         const now = new Date().toISOString(),
           ticketId = `fixture-owner-ticket-${before.ledger.next_sequence}`,
           claimId = `fixture-owner-claim-${before.ledger.next_sequence}`,
@@ -457,6 +493,7 @@ function initializeTaskSourceFixture(
               },
             ],
           };
+
         const rotated = store.compareAndSwapHostState({
           expectedWork: before.workVersion,
           expectedLedger: before.ledgerVersion,
@@ -465,6 +502,7 @@ function initializeTaskSourceFixture(
           nextWork,
           nextLedger,
         });
+
         requireHostState(rotated);
         request = {
           ...request,
@@ -475,6 +513,7 @@ function initializeTaskSourceFixture(
             maintenance_generation: rotated.maintenanceGeneration,
           },
         };
+
         return rotated;
       },
       seedPeerReservation({
@@ -498,7 +537,9 @@ function initializeTaskSourceFixture(
           now = new Date().toISOString(),
           expires = new Date(Date.now() + 30 * 60 * 1000).toISOString(),
           current = store.readHostStateSnapshot(identity);
+
         requireHostState(current);
+
         const peerWork: WorkState = {
           ...seed.work,
           binding: {
@@ -520,6 +561,7 @@ function initializeTaskSourceFixture(
           execution: { ...seed.work.execution, run_id: 'run-' + workId },
           lease: { ticket_id: peerTicketId, thread_id: peerThread, generation: 1 },
         };
+
         const peerTicket: CoordinationTicket = {
           schema: 'CoordinationTicket/v1',
           ticket_id: peerTicketId,
@@ -540,6 +582,7 @@ function initializeTaskSourceFixture(
           blocked_resources: [],
           created_at: now,
         };
+
         const peerClaim: CoordinationClaim = {
           schema: 'WorkstreamClaim/v1',
           claim_id: peerClaimId,
@@ -553,6 +596,7 @@ function initializeTaskSourceFixture(
           created_at: now,
           renewed_at: now,
         };
+
         const peerHost = store.compareAndSwapHostState({
           expectedWork: null,
           expectedLedger: current.ledgerVersion,
@@ -566,6 +610,7 @@ function initializeTaskSourceFixture(
             claims: [...current.ledger.claims, peerClaim],
           },
         });
+
         const peerJournalState: MastraSessionLedgerState = {
           schema: 'MastraSessionLedger/v1',
           workspace_id: workspaceId,
@@ -577,6 +622,7 @@ function initializeTaskSourceFixture(
           items: [],
           completed: [],
         };
+
         database
           .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
           .run(
@@ -598,6 +644,7 @@ function initializeTaskSourceFixture(
             maintenance_generation: targetAfterPeerAdmission.maintenanceGeneration,
           },
         };
+
         return {
           identity: peerIdentity,
           thread_id: peerThread,
@@ -616,6 +663,7 @@ function initializeTaskSourceFixture(
           console.error(`Retained failed TaskSource fixture close: ${root}`);
           throw error;
         }
+
         if (typeof removeRoot === 'function' ? removeRoot() : removeRoot)
           rmSync(root, { recursive: true, force: true });
         else console.error(`Retained ${retentionReason} TaskSource fixture: ${root}`);
@@ -669,6 +717,7 @@ export function trustedTaskSourcePolicyDecision(
     decision: 'approved',
     disposition: 'current',
   };
+
   return {
     operation_id: request.operation_id,
     request_id: request.request_id,

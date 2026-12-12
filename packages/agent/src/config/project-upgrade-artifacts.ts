@@ -21,16 +21,19 @@ const instructionRoot = 'docs/agent-instructions';
 const label = 'VIDA project upgrade artifacts';
 const metadataPath = '.vida/layout.v1.json';
 const projectPolicyPath = INITIALIZED_PROJECT_PATHS.projectPolicy;
+
 export interface ProjectUpgradeArtifactContext {
   readonly operation_id: string;
   readonly created_at: string;
   readonly bundle_digest: string;
   readonly workspace_id: string;
 }
+
 export interface ProjectUpgradeDependency {
   readonly path: string;
   readonly bytes: string | null;
 }
+
 export interface PreparedProjectUpgradeArtifact {
   readonly path: string;
   readonly after: string;
@@ -47,12 +50,15 @@ function instructionFiles(
   files: string[] = [],
 ): string[] {
   requireArtifact(depth <= 32, 'instruction inventory exceeds the depth bound');
+
   if (!access.fileExists(directory, label)) return files;
   access.assertDirectory(directory, label);
+
   for (const name of access.listFiles(directory, label).slice().sort()) {
     const file = directory + '/' + name;
     const info = lstatSync(path.join(access.repository_root, file));
     requireArtifact(!info.isSymbolicLink(), 'instruction inventory contains a link');
+
     if (info.isDirectory()) instructionFiles(access, file, depth + 1, files);
     else {
       requireArtifact(info.isFile() && info.nlink === 1, 'instruction inventory contains an unsupported file');
@@ -64,6 +70,7 @@ function instructionFiles(
       requireArtifact(files.length <= 250, 'instruction inventory exceeds the file bound');
     }
   }
+
   return files;
 }
 
@@ -90,10 +97,12 @@ function validateDependencyInventory(
   dependencies: readonly ProjectUpgradeDependency[],
 ): void {
   const paths = dependencies.map((entry) => entry.path);
+
   const expected = dependencyPaths(
     config,
     paths.filter((file) => file.startsWith(instructionRoot + '/')),
   );
+
   requireArtifact(
     canonicalJsonDigest(paths) === canonicalJsonDigest(expected),
     'dependency inventory is not exact and sorted',
@@ -113,6 +122,7 @@ export function captureProjectUpgradeDependencies(
 function source(dependencies: readonly ProjectUpgradeDependency[], file: string): string {
   const entry = dependencies.find((entry) => entry.path === file);
   requireArtifact(entry?.bytes !== undefined && entry.bytes !== null, 'required project source is missing: ' + file);
+
   return entry.bytes;
 }
 
@@ -122,6 +132,7 @@ function instruction(bytes: string, sourcePath: string, schema: string): string 
     !/^(?:\uFEFF)?---(?:\r?\n|$)/u.test(bytes),
     'versioned Markdown requires a supported migration reader',
   );
+
   return (
     '---\n' +
     stringify({ schema, id: 'project-' + canonicalJsonDigest(sourcePath), revision: 1, source_path: sourcePath }) +
@@ -137,6 +148,7 @@ function policyPath(file: string): string {
 function policyExclusions(policy: DocumentationPolicy): string[] {
   const roots = new Set(policy.excluded_roots.map(migratedProjectLayoutPath));
   requireArtifact(!roots.has('.vida'), 'documentation policy excludes managed VIDA configuration');
+
   for (const directory of [
     INITIALIZED_PROJECT_PATHS.work,
     INITIALIZED_PROJECT_PATHS.coordination,
@@ -144,6 +156,7 @@ function policyExclusions(policy: DocumentationPolicy): string[] {
     INITIALIZED_PROJECT_PATHS.temporary,
   ])
     roots.add(directory);
+
   return [...roots].sort();
 }
 
@@ -151,6 +164,7 @@ function preparedPolicy(config: AgentRuntimeConfig, dependencies: readonly Proje
   const originalPath = config.paths.defaults.documentation_policy_path;
   const value: unknown = JSON.parse(source(dependencies, originalPath));
   const policy = validateDocumentationPolicy(value, originalPath);
+
   const after = validateDocumentationPolicy(
     {
       ...policy,
@@ -173,6 +187,7 @@ function preparedPolicy(config: AgentRuntimeConfig, dependencies: readonly Proje
     },
     INITIALIZED_PROJECT_PATHS.documentationPolicy,
   );
+
   return JSON.stringify(after, null, 2) + '\n';
 }
 
@@ -193,6 +208,7 @@ function localInstructions(
           entry.path +
           '; preserve the owner-authored bytes and migrate it with an explicitly supported schema reader',
       );
+
       return {
         path: migratedProjectLayoutPath(entry.path),
         after: instruction(entry.bytes, entry.path, 'VidaProjectInstruction/v1'),
@@ -208,6 +224,7 @@ export function prepareProjectUpgradeArtifacts(
 ) {
   validateDependencyInventory(config, dependencies);
   const prepared = prepareVidaProjectConfiguration(config);
+
   const files: PreparedProjectUpgradeArtifact[] = [
     ...(Object.keys(PROJECT_CONFIGURATION_PATHS) as (keyof typeof PROJECT_CONFIGURATION_PATHS)[]).map((key) => ({
       path: PROJECT_CONFIGURATION_PATHS[key],
@@ -239,6 +256,7 @@ export function prepareProjectUpgradeArtifacts(
         'Use the installed VIDA bundle instructions; `vida-agent instructions --path development-lifecycle` locates the lifecycle owner.\n',
     },
   ];
+
   requireArtifact(new Set(files.map((file) => file.path)).size === files.length, 'prepared artifact paths collide');
   const originalInitialization = dependencies.find((entry) => entry.path === RUNTIME_INITIALIZATION_PATH);
   requireArtifact(originalInitialization !== undefined, 'original initialization dependency missing');
@@ -264,6 +282,7 @@ export function prepareProjectUpgradeArtifacts(
         2,
       ) + '\n',
   });
+
   const receipt = validateProjectInitializationReceipt({
     schema: 'RuntimeInitialization/v2',
     version: 2,
@@ -288,6 +307,8 @@ export function prepareProjectUpgradeArtifacts(
     })),
     created_at: context.created_at,
   });
+
   files.push({ path: PROJECT_INITIALIZATION_PATH, after: JSON.stringify(receipt, null, 2) + '\n' });
+
   return freezeJsonValue({ input_digest: prepared.input_digest, files });
 }

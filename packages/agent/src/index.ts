@@ -28,6 +28,7 @@ export {
   type WorkflowDefinition,
   type WorkflowStage,
 } from './config/runtime-config.js';
+
 export {
   loadProjectContext,
   loadProjectSetContext,
@@ -49,9 +50,13 @@ export {
   type ProjectSetContextOptions,
   type ResolvedPathProfile,
 } from './config/project-context.js';
+
 export { bindRuntimeInitialization, RuntimeInitializationBindingError } from './runtime-initialization.js';
+
 export { bindProjectInitialization } from './config/project-initialization-binding.js';
+
 export { canonicalRepositoryRoot, deriveWorkspaceId, WorkspaceIdentityError } from './workspace-identity.js';
+
 export {
   compileConfiguredEdictumWorkflow,
   createConfiguredEdictumWorkflow,
@@ -63,12 +68,14 @@ export {
   type WorkflowHostAuthenticationProof,
   type WorkflowHostCapability,
 } from './governance/edictum-boundary.js';
+
 export {
   consumeRuntimeEnvelope,
   validateRuntimeEnvelope,
   localToolEnvelope,
   type RuntimeEnvelopeRevisionBinding,
 } from './contracts/envelopes.js';
+
 export {
   assertCanonicalJsonValue,
   canonicalJson,
@@ -80,6 +87,7 @@ export {
   validateGovernedWriteRequest,
   type TrustedProjectIdentity,
 } from './contracts/public-ingress.js';
+
 export {
   LifecycleStateError,
   transitionLifecycleState,
@@ -93,6 +101,7 @@ export {
   type LifecycleState,
   type LifecycleWorkState,
 } from './lifecycle/lifecycle-state.js';
+
 export {
   buildRuntimeAssuranceContext,
   compactRuntimeAssuranceContext,
@@ -103,6 +112,7 @@ export {
   type RuntimeAssuranceContextInput,
   type RuntimeStatusDelta,
 } from './lifecycle/runtime-facade.js';
+
 export {
   buildDevelopmentTaskPacket,
   buildDeliveryReceipt,
@@ -140,6 +150,7 @@ export {
   type ConfiguredMastraResult,
   type MastraSmokeResult,
 } from './orchestration/mastra-boundary.js';
+
 export {
   prepareSessionWorkflowHandoff,
   prepareSessionWorkflowHandoffFromConfig,
@@ -152,6 +163,7 @@ export {
   type SessionHandoffContext,
   type SessionWorkflowHandoff,
 } from './orchestration/session-handoff.js';
+
 export {
   PersistentSessionHandoffStore,
   openConfiguredSessionHandoffStore,
@@ -159,6 +171,7 @@ export {
   type PersistentSessionHandoffState,
   type PersistentSessionSnapshot,
 } from './orchestration/persistent-session-handoff.js';
+
 export {
   createRuntimeKernelHostWithProof as createRuntimeKernelHost,
   createRuntimeKernel,
@@ -166,6 +179,7 @@ export {
   type RuntimeKernelHost,
   type RuntimeKernelHostAuthenticationProof,
 } from './runtime-kernel.js';
+
 export {
   produceDocumentationClearCheckpoint,
   validateDocumentationClearCheckpoint,
@@ -175,6 +189,7 @@ export {
   type DocumentationClearCheckpoint,
   type DocumentationClearInput,
 } from './documentation/clear.js';
+
 export {
   finalAssurancePreparationSchema,
   finalAssurancePacketSchema,

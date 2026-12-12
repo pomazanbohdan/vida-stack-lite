@@ -18,6 +18,7 @@ const forbiddenCandidatePaths = [
 export function assertCandidatePreflight(root: string): void {
   if (!path.isAbsolute(root)) throw new Error('Candidate preflight requires an absolute Source package root.');
   const present = forbiddenCandidatePaths.filter((relative) => existsSync(path.join(root, relative)));
+
   if (present.length) throw new Error(`candidate preflight found obsolete files:\n${present.join('\n')}`);
 }
 

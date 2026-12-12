@@ -11,13 +11,16 @@ import { validateCoverageReport } from '../tooling/bun-coverage-report-validator
 import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 function write(root: string, file: string, bytes: string | Uint8Array): void {
   const absolute = path.join(root, file);
   mkdirSync(path.dirname(absolute), { recursive: true });
   writeFileSync(absolute, bytes);
 }
+
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected fixture record');
+
   return value as Record<string, unknown>;
 }
 
@@ -28,6 +31,7 @@ test('real producer and consumer preserve pristine initialization maps while mer
   const root = path.join(fixtureRoot, 'packages', 'agent');
   const consumerConfiguration = await captureCoverageConsumerBinding(packageRoot, process.env);
   let passed = false;
+
   try {
     for (const file of repositoryTestContextFiles)
       write(fixtureRoot, file, readFileSync(path.resolve(packageRoot, '../..', file)));
@@ -138,6 +142,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
 `,
     );
     const issuedAt = Date.now();
+
     const producerEnvironment: NodeJS.ProcessEnv = {
       ...process.env,
       BUN_OPTIONS: '',
@@ -156,7 +161,9 @@ mock.module('./bun-coverage-evidence.ts', () => ({
         issued_at_ms: issuedAt,
       }),
     };
+
     delete producerEnvironment.AGENT_RUNTIME_TEST_REPOSITORY_ROOT;
+
     const child = spawnSync(
       process.execPath,
       ['--preload', preloadPath, path.join(root, 'tooling/run-bun-coverage.ts')],
@@ -168,6 +175,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
         env: producerEnvironment,
       },
     );
+
     write(root, 'child.stdout.log', child.stdout ?? '');
     write(root, 'child.stderr.log', child.stderr ?? '');
     expect(child.error).toBeUndefined();
@@ -179,11 +187,15 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     const capture: unknown = JSON.parse(readFileSync(capturePath, 'utf8'));
     expect(capture).toEqual({ calls: 1 });
     const launches: unknown = JSON.parse(readFileSync(observationPath, 'utf8'));
+
     if (!Array.isArray(launches)) throw new Error('Coverage child observations are missing.');
     expect(launches.map((value) => record(value).phase)).toEqual(['typecheck', 'test', 'crap']);
+
     const timeoutFor = (index: number): number => {
       const row: unknown = launches[index];
+
       if (typeof row !== 'object' || row === null) throw new Error('Observed child timeout is missing.');
+
       if (
         'phase' in row &&
         row.phase === 'test' &&
@@ -191,11 +203,14 @@ mock.module('./bun-coverage-evidence.ts', () => ({
         Array.isArray(row.owned_timer_delays_ms)
       ) {
         const ownedTimeout: unknown = row.owned_timer_delays_ms[0];
+
         if (typeof ownedTimeout === 'number') return ownedTimeout;
       }
+
       if ('timeout_ms' in row && typeof row.timeout_ms === 'number') return row.timeout_ms;
       throw new Error('Observed child timeout is missing.');
     };
+
     const typecheckTimeout = timeoutFor(0);
     const testTimeout = timeoutFor(1);
     const crapTimeout = timeoutFor(2);
@@ -207,11 +222,14 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     expect(crapTimeout).toBeLessThan(300000);
     const producer = record(launches[1]);
     expect(producer.owned_timer_delays_ms).toHaveLength(2);
+
     if (!Array.isArray(producer.owned_timer_delays_ms))
       throw new Error('Owned producer timer observations are missing.');
     const observedTimers: unknown[] = producer.owned_timer_delays_ms;
+
     const expiry = observedTimers[0],
       terminalBound = observedTimers[1];
+
     if (typeof expiry !== 'number' || typeof terminalBound !== 'number')
       throw new Error('Owned producer timer delays are not numeric.');
     expect(terminalBound).toBeGreaterThan(expiry);
@@ -225,13 +243,16 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     expect(producer.test_timeout).toBe('5000');
     expect(producer.consumer_repository_root).toBe(consumerConfiguration.repository_root);
     let priorFinish = -Infinity;
+
     for (const value of launches) {
       const row = record(value);
       expect(row.started_ms).toBeGreaterThanOrEqual(priorFinish);
       expect(row.finished_ms).toBeGreaterThan(row.started_ms as number);
+
       if (typeof row.finished_ms !== 'number') throw new Error('Observed child finish time is missing.');
       priorFinish = row.finished_ms;
     }
+
     const reportPath = path.join(root, 'coverage/bun-unified/coverage-final.json');
     const report = record(JSON.parse(readFileSync(reportPath, 'utf8')));
     const manifest = record(JSON.parse(readFileSync(path.join(root, String(report.manifest_path)), 'utf8')));
@@ -240,13 +261,16 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     expect(report.source_maps).toEqual(manifest.source_maps);
     const rows = manifest.instrumented_sources;
     expect(Array.isArray(rows)).toBe(true);
+
     if (!Array.isArray(rows)) throw new Error('Producer instrumented source rows are missing.');
     expect(rows.map((entry) => record(entry).path)).toEqual(
       (manifest.sources as Array<{ path: string }>).map(({ path: sourcePath }) => sourcePath),
     );
     const snapshotRoot = path.join(root, String(manifest.snapshot_directory));
+
     for (const entry of manifest.sources as Array<{ path: string; sha256: string }>) {
       const row = rows.map((value) => record(value)).find((value) => value.path === entry.path);
+
       if (!row || typeof row.artifact_path !== 'string' || typeof row.artifact_sha256 !== 'string')
         throw new Error('Producer instrumented source artifact binding is missing.');
       expect(row.source_sha256).toBe(entry.sha256);
@@ -254,12 +278,15 @@ mock.module('./bun-coverage-evidence.ts', () => ({
       const artifactBytes = readFileSync(path.join(snapshotRoot, row.artifact_path));
       expect(sha256(artifactBytes)).toBe(row.artifact_sha256);
       const sourceBytes = readFileSync(path.join(root, entry.path));
+
       const canonicalCode = Buffer.from(
         instrumentSource(path.join(root, entry.path), new TextDecoder('utf-8', { fatal: true }).decode(sourceBytes))
           .code,
       );
+
       expect(artifactBytes.equals(canonicalCode)).toBe(true);
     }
+
     const source = path.join(root, 'src/sum.ts');
     const initialization = record(record(report.source_maps)[source]);
     const executed = record(record(report.coverage)[source]);
@@ -268,12 +295,14 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     const priorConsumerRoot = process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT;
     process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = consumerConfiguration.repository_root;
     let result: Awaited<ReturnType<typeof validateCoverageReport>>;
+
     try {
       result = await validateCoverageReport(reportPath, root, { requireFullCoverage: false });
       // Altered receipt controls are synthetic negatives, not additional producer evidence.
       const manifestPath = path.join(root, String(report.manifest_path));
       const manifestBytes = readFileSync(manifestPath);
       const receipts = report.processes;
+
       if (!Array.isArray(receipts) || receipts.length !== 1) throw new Error('Expected one native receipt.');
       const receipt = record(receipts[0]);
       const receiptPath = path.join(path.dirname(manifestPath), 'processes', String(receipt.file));
@@ -282,21 +311,25 @@ mock.module('./bun-coverage-evidence.ts', () => ({
       expect(receipt.pid).toBe(producer.pid);
       expect(originalChild.pid).toBe(producer.pid);
       chmodSync(manifestPath, 0o600);
+
       for (const missing of [true, false]) {
         const alteredManifest = structuredClone(manifest);
         const scope = record(alteredManifest.execution_scope);
+
         if (missing) delete scope.consumer_configuration;
         else record(scope.consumer_configuration).source_digest = '0'.repeat(64);
         const alteredManifestBytes = Buffer.from(JSON.stringify(alteredManifest));
         writeFileSync(manifestPath, alteredManifestBytes);
         const alteredChildBytes = Buffer.from(JSON.stringify({ ...originalChild, execution_scope: scope }));
         writeFileSync(receiptPath, alteredChildBytes);
+
         const alteredReport = {
           ...report,
           execution_scope: scope,
           manifest_sha256: sha256(alteredManifestBytes),
           processes: [{ ...receipt, sha256: sha256(alteredChildBytes) }],
         };
+
         await expectRejection(
           validateCoverageReport(reportPath, root, {
             requireFullCoverage: false,
@@ -305,6 +338,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
           missing ? /binding is malformed/ : /changed since collection: source_digest/,
         );
       }
+
       writeFileSync(manifestPath, manifestBytes);
       chmodSync(manifestPath, 0o400);
       writeFileSync(receiptPath, receiptBytes);
@@ -312,8 +346,10 @@ mock.module('./bun-coverage-evidence.ts', () => ({
       if (priorConsumerRoot === undefined) delete process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT;
       else process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = priorConsumerRoot;
     }
+
     expect(result.processes).toBe(1);
     const canonical = result.canonical_source_maps[source];
+
     if (!canonical) throw new Error('Canonical Source map missing');
     expect(Object.values(canonical.f)).toEqual([0]);
     expect(canonical).not.toBe(result.report.source_maps[source]);

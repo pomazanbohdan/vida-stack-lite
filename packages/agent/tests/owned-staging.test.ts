@@ -40,19 +40,26 @@ function fixturePath(name: string): string {
 function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
   const warnings: WarningRecord[] = [];
   const original = Object.getOwnPropertyDescriptor(process, 'emitWarning');
+
   if (original === undefined) throw new Error('Process warning descriptor is missing');
+
   const replacement = (...args: unknown[]): void => {
     const warning = args[0];
     const options = args[1];
     const third = args[2];
+
     const message =
       warning instanceof Error ? warning.message : typeof warning === 'string' ? warning : String(warning);
+
     const optionCode =
       typeof options === 'object' && options !== null && 'code' in options ? Reflect.get(options, 'code') : undefined;
+
     const code = typeof optionCode === 'string' ? optionCode : typeof third === 'string' ? third : undefined;
     warnings.push({ message, ...(code === undefined ? {} : { code }) });
   };
+
   if (!Reflect.set(process, 'emitWarning', replacement)) throw new Error('Could not capture process warnings');
+
   try {
     return action(warnings);
   } finally {
@@ -68,10 +75,14 @@ function withWorkspaceCleanup<T>(
     rootDir: fixtureRoot,
     prefix: `owned-staging-status-${randomUUID()}-`,
   });
+
   const originalCleanup = Object.getOwnPropertyDescriptor(workspace, 'cleanup');
+
   if (originalCleanup === undefined) throw new Error('Workspace cleanup descriptor is missing');
+
   try {
     workspace.cleanup = replacement;
+
     return action(workspace);
   } finally {
     Object.defineProperty(workspace, 'cleanup', originalCleanup);
@@ -112,8 +123,10 @@ test('removeOwnedDirectory preserves a foreign directory when the owned path bec
   try {
     const warnings = captureWarnings((captured) => {
       expect(removeOwnedDirectory(original, identity)).toBe('identity-mismatch');
+
       return captured;
     });
+
     expect(warnings).toEqual([
       {
         message: `Owned staging identity-mismatch for ${original}: Staging path no longer names the captured directory`,
@@ -139,10 +152,13 @@ test('removeOwnedDirectory reports absent path and missing identity without dele
   const existing = fixturePath('existing-without-identity');
   mkdirSync(existing);
   writeFileSync(join(existing, 'keep.txt'), 'keep');
+
   const warnings = captureWarnings((captured) => {
     expect(removeOwnedDirectory(existing, undefined)).toBe('identity-mismatch');
+
     return captured;
   });
+
   expect(warnings).toEqual([
     {
       message: `Owned staging identity-mismatch for ${existing}: No captured directory identity`,
@@ -155,6 +171,7 @@ test('removeOwnedDirectory reports absent path and missing identity without dele
 test('cleanupOwnedWorkspace confines cleanup to its captured workspace', () => {
   const workspace = ownedTempWorkspace(`owned-staging-v40-${randomUUID()}-`);
   const directory = workspace.dir;
+
   try {
     const identity = ownedDirectoryIdentity(directory);
     const parent = dirname(directory);
@@ -172,6 +189,7 @@ test('cleanupOwnedWorkspace confines cleanup to its captured workspace', () => {
 test('cleanupOwnedWorkspace preserves status values and warning codes', () => {
   let mismatchDirectory = '';
   let indeterminateDirectory = '';
+
   const warnings = captureWarnings((captured) => {
     withWorkspaceCleanupResult('removed', (workspace) => {
       expect(cleanupOwnedWorkspace(workspace)).toBe('removed');
@@ -187,6 +205,7 @@ test('cleanupOwnedWorkspace preserves status values and warning codes', () => {
       indeterminateDirectory = workspace.dir;
       expect(cleanupOwnedWorkspace(workspace)).toBe('indeterminate');
     });
+
     return captured;
   });
 
@@ -204,6 +223,7 @@ test('cleanupOwnedWorkspace preserves status values and warning codes', () => {
 
 test('cleanupOwnedWorkspace converts thrown cleanup errors to a warning and cleanup-failed', () => {
   let failedDirectory = '';
+
   const warnings = captureWarnings((captured) => {
     withWorkspaceCleanup(
       () => {
@@ -214,6 +234,7 @@ test('cleanupOwnedWorkspace converts thrown cleanup errors to a warning and clea
         expect(cleanupOwnedWorkspace(workspace)).toBe('cleanup-failed');
       },
     );
+
     return captured;
   });
 

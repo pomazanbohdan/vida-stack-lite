@@ -12,6 +12,7 @@ import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.j
 import { snapshotAdmittedTaskSources } from './scoped-source-snapshot.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
+
 const proofSchema = z
   .object({
     schema: z.literal('LocalSessionNoEffectEvidence/v1'),
@@ -37,6 +38,7 @@ const proofSchema = z
     finding: z.literal('confirmed_not_invoked_and_quiescent'),
   })
   .strict();
+
 const decisionSchema = z
   .object({
     schema: z.literal('WorkflowAttemptRecoveryDecision/v1'),
@@ -62,25 +64,32 @@ const decisionSchema = z
 
 function readProof(root: string, relativePath: string) {
   const bytes = requireSafeRepositoryAccess(root).readBytes(relativePath, 'local session reconciliation evidence');
+
   if (bytes.length > 32768) throw new Error('local reconciliation evidence exceeds limit');
   const proof = proofSchema.parse(JSON.parse(bytes.toString('utf8')));
+
   const ref: ContractReference = {
     schema: proof.schema,
     path: relativePath,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   };
+
   if (proof.decision_path === relativePath) throw new Error('local reconciliation decision must have its own path');
+
   const decisionBytes = requireSafeRepositoryAccess(root).readBytes(
     proof.decision_path,
     'local session reconciliation decision',
   );
+
   if (decisionBytes.length > 32768) throw new Error('local reconciliation decision exceeds limit');
   const decision = decisionSchema.parse(JSON.parse(decisionBytes.toString('utf8')));
+
   const decisionRef: ContractReference = {
     schema: decision.schema,
     path: proof.decision_path,
     sha256: createHash('sha256').update(decisionBytes).digest('hex'),
   };
+
   if (
     canonicalJsonDigest(decision.provider_evidence) !== canonicalJsonDigest(ref) ||
     decision.action_id !== proof.action_id ||
@@ -92,12 +101,14 @@ function readProof(root: string, relativePath: string) {
     decision.retry_lease.generation !== proof.lease_generation + 1
   )
     throw new Error('operational recovery decision differs from the inspected no-effect evidence');
+
   return { proof, ref, decision, decisionRef };
 }
 
 /** Only a current, attributable no-dispatch inspection can authorize a retry fence. */
 export function createLocalSessionReconciliationVerifier(root: string): WorkflowAttemptReconciliationVerifier {
   const principal = 'trusted-local-session-no-effect';
+
   return {
     principal,
     verify: (request, state) => {
@@ -111,6 +122,7 @@ export function createLocalSessionReconciliationVerifier(root: string): Workflow
       )
         return null;
       const work = state.work;
+
       if (
         !work ||
         !work.lease ||
@@ -119,17 +131,21 @@ export function createLocalSessionReconciliationVerifier(root: string): Workflow
       )
         return null;
       let bound;
+
       try {
         bound = readProof(root, request.providerEvidence.path);
       } catch {
         return null;
       }
+
       const { proof, ref, decision, decisionRef } = bound;
       const attempt = work.execution.assignment_attempts.find((item) => item.attempt_id === request.attemptId);
       const ticket = state.ledger.tickets.find((item) => item.ticket_id === work.lease?.ticket_id);
+
       const claim = state.ledger.claims.find(
         (item) => item.ticket_id === work.lease?.ticket_id && item.status === 'active',
       );
+
       if (
         !attempt ||
         !ticket ||
@@ -163,6 +179,7 @@ export function createLocalSessionReconciliationVerifier(root: string): Workflow
           })
       )
         return null;
+
       return {
         schema: 'WorkflowAttemptReconciliationAuthorization/v1',
         principal,
@@ -194,6 +211,7 @@ export async function reconcileUnissuedLocalSessionAction(input: {
   let host = input.store.readHostStateSnapshot(input.identity);
   const work = host.work;
   const attempt = work?.execution.assignment_attempts.find((entry) => entry.attempt_id === proof.host_attempt_id);
+
   if (
     !item ||
     item.issue_id !== null ||
@@ -224,6 +242,7 @@ export async function reconcileUnissuedLocalSessionAction(input: {
   )
     throw new Error('local no-effect evidence does not bind the unissued host attempt');
   const scoped = input.journal.state.source_scope;
+
   if (
     !scoped ||
     snapshotAdmittedTaskSources({
@@ -235,6 +254,7 @@ export async function reconcileUnissuedLocalSessionAction(input: {
     }).digest !== scoped.digest
   )
     throw new Error('source scope changed before local no-effect reconciliation');
+
   if (attempt.status !== 'started' && attempt.status !== 'uncertain' && attempt.status !== 'no_effect')
     throw new Error('host attempt is not eligible for no-effect reconciliation');
 
@@ -243,10 +263,13 @@ export async function reconcileUnissuedLocalSessionAction(input: {
     thread_id: proof.successor_session_handle,
     generation: attempt.lease.generation + 1,
   };
+
   const isOriginalLease = canonicalJsonDigest(work.lease) === canonicalJsonDigest(attempt.lease);
   const isRetryLease = canonicalJsonDigest(work.lease) === canonicalJsonDigest(retryLease);
+
   if (attempt.status === 'no_effect') {
     const reconciliation = attempt.reconciliation;
+
     if (
       !reconciliation ||
       attempt.result !== null ||
@@ -263,14 +286,19 @@ export async function reconcileUnissuedLocalSessionAction(input: {
     )
       throw new Error('no-effect attempt was reconciled using different evidence');
     const storedDecision = work.contracts.decisions.find((entry) => entry.path === decisionRef.path);
+
     if (!storedDecision || canonicalJsonDigest(storedDecision) !== canonicalJsonDigest(decisionRef))
       throw new Error('no-effect attempt decision differs from persisted evidence');
+
     if (!isOriginalLease && !isRetryLease) throw new Error('cooperative lease changed before retry fence renewal');
+
     if (isRetryLease) {
       const ticket = host.ledger!.tickets.find((entry) => entry.ticket_id === retryLease.ticket_id);
+
       const claim = host.ledger!.claims.find(
         (entry) => entry.ticket_id === retryLease.ticket_id && entry.status === 'active',
       );
+
       if (
         !ticket ||
         !claim ||
@@ -281,9 +309,11 @@ export async function reconcileUnissuedLocalSessionAction(input: {
         claim.generation !== retryLease.generation
       )
         throw new Error('cooperative lease differs from completed retry fence');
+
       return host;
     }
   } else if (!isOriginalLease) throw new Error('cooperative lease changed before local no-effect reconciliation');
+
   if (!work.contracts.decisions.some((entry) => entry.path === decisionRef.path)) {
     const nextWork = {
       ...work,
@@ -291,6 +321,7 @@ export async function reconcileUnissuedLocalSessionAction(input: {
       contracts: { ...work.contracts, decisions: [...work.contracts.decisions, decisionRef] },
       lifecycle: { ...work.lifecycle, revision: work.revision + 1 },
     };
+
     host = input.store.compareAndSwapHostState({
       expectedWork: host.workVersion,
       expectedLedger: host.ledgerVersion,
@@ -319,9 +350,11 @@ export async function reconcileUnissuedLocalSessionAction(input: {
 
   if (canonicalJsonDigest(host.work!.lease) === canonicalJsonDigest(retryLease)) return host;
   const ticket = host.ledger!.tickets.find((entry) => entry.ticket_id === retryLease.ticket_id);
+
   const claim = host.ledger!.claims.find(
     (entry) => entry.ticket_id === retryLease.ticket_id && entry.status === 'active',
   );
+
   if (
     !ticket ||
     !claim ||
@@ -331,6 +364,7 @@ export async function reconcileUnissuedLocalSessionAction(input: {
     claim.generation !== attempt.lease.generation
   )
     throw new Error('cooperative lease changed before retry fence renewal');
+
   return input.store.compareAndSwapHostState({
     expectedWork: host.workVersion,
     expectedLedger: host.ledgerVersion,

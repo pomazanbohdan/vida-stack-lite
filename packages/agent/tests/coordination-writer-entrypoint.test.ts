@@ -58,6 +58,7 @@ interface PersistedRow {
 }
 
 type AssignmentEvidence = Pick<WorkState['execution']['assignment_attempts'][number], 'status' | 'lease'>;
+
 interface WorkRowEvidence {
   readonly lifecycle: {
     readonly phase: string;
@@ -69,6 +70,7 @@ interface WorkRowEvidence {
   readonly execution: { readonly assignment_attempts: readonly AssignmentEvidence[] };
   readonly lease: WorkState['lease'];
 }
+
 type WriterPreparationKind = Extract<
   ReturnType<typeof lifecyclePreparationObservationSchema.parse>['kind'],
   'source_plan' | 'implementation_policy'
@@ -116,17 +118,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function requireRecord(value: unknown, description: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`${description} must be an object`);
+
   return value;
 }
 
 function serializeJson(value: unknown): string {
   const serialized = JSON.stringify(value);
+
   if (serialized === undefined) throw new Error('fixture value is not JSON serializable');
+
   return serialized;
 }
 
 function requireStateVersion(value: unknown): StateVersion {
   const record = requireRecord(value, 'state version');
+
   if (
     typeof record.revision !== 'number' ||
     !Number.isSafeInteger(record.revision) ||
@@ -135,21 +141,27 @@ function requireStateVersion(value: unknown): StateVersion {
     !/^[a-f0-9]{64}$/u.test(record.digest)
   )
     throw new Error('state version is invalid');
+
   return { revision: record.revision, digest: record.digest };
 }
 
 function parseRunPayload(value: unknown): RunPayload {
   const record = requireRecord(value, 'run result');
+
   if (record.schema !== 'VidaAgentRunResult/v1' || typeof record.status !== 'string')
     throw new Error('run result identity is invalid');
   const code = record.code;
+
   if (code !== undefined && typeof code !== 'string') throw new Error('run result code is invalid');
   const stateVersion = record.state_version === undefined ? undefined : requireStateVersion(record.state_version);
   const actions = record.issued_actions;
+
   if (actions !== undefined && !Array.isArray(actions)) throw new Error('issued actions are invalid');
+
   const issuedActions = actions?.map((candidate: unknown): RunAction => {
     const action = requireRecord(candidate, 'issued action');
     const request = requireRecord(action.request, 'issued action request');
+
     if (
       typeof action.issue_id !== 'string' ||
       typeof request.action_id !== 'string' ||
@@ -158,12 +170,14 @@ function parseRunPayload(value: unknown): RunPayload {
       (action.host_attempt_id !== undefined && typeof action.host_attempt_id !== 'string')
     )
       throw new Error('issued action fields are invalid');
+
     return {
       issue_id: action.issue_id,
       request: { action_id: request.action_id, stage_id: request.stage_id, role: request.role },
       ...(action.host_attempt_id === undefined ? {} : { host_attempt_id: action.host_attempt_id }),
     };
   });
+
   return {
     schema: 'VidaAgentRunResult/v1',
     status: record.status,
@@ -175,7 +189,9 @@ function parseRunPayload(value: unknown): RunPayload {
 
 function parseCoordinationLedger(value: unknown): CoordinationLedger {
   const result = validateCoordinationLedgerV1(value);
+
   if (!result.ok) throw new Error('persisted coordination ledger is invalid');
+
   return result.ledger;
 }
 
@@ -183,15 +199,18 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
   const work = requireRecord(value, 'persisted work');
   const lifecycle = requireRecord(work.lifecycle, 'work lifecycle');
   const execution = requireRecord(work.execution, 'work execution');
+
   if (
     typeof lifecycle.phase !== 'string' ||
     !Array.isArray(lifecycle.references) ||
     !Array.isArray(execution.assignment_attempts)
   )
     throw new Error('persisted work lifecycle or execution is invalid');
+
   const references = lifecycle.references.map(
     (candidate: unknown): WorkRowEvidence['lifecycle']['references'][number] => {
       const reference = requireRecord(candidate, 'lifecycle reference');
+
       if (
         !isLifecycleArtifactKind(reference.kind) ||
         (reference.disposition !== 'current' &&
@@ -201,6 +220,7 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
         typeof reference.path !== 'string'
       )
         throw new Error('persisted lifecycle reference is invalid');
+
       return {
         kind: reference.kind,
         disposition: reference.disposition,
@@ -209,9 +229,11 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
       };
     },
   );
+
   const assignmentAttempts = execution.assignment_attempts.map((candidate: unknown): AssignmentEvidence => {
     const attempt = requireRecord(candidate, 'assignment attempt');
     const attemptLease = requireRecord(attempt.lease, 'assignment lease');
+
     if (
       (attempt.status !== 'started' &&
         attempt.status !== 'completed' &&
@@ -222,6 +244,7 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
       typeof attemptLease.generation !== 'number'
     )
       throw new Error('persisted assignment attempt is invalid');
+
     return {
       status: attempt.status,
       lease: {
@@ -231,8 +254,10 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
       },
     };
   });
+
   const lease = work.lease;
   const parsedLease = parseWorkLease(lease);
+
   return {
     lifecycle: { phase: lifecycle.phase, references },
     execution: { assignment_attempts: assignmentAttempts },
@@ -246,49 +271,64 @@ function parseWorkLease(value: unknown): WorkState['lease'] {
   const ticketId = lease.ticket_id;
   const threadId = lease.thread_id;
   const generation = lease.generation;
+
   if (typeof ticketId !== 'string' || typeof threadId !== 'string' || typeof generation !== 'number')
     throw new Error('persisted work lease is invalid');
+
   return { ticket_id: ticketId, thread_id: threadId, generation };
 }
 
 function parsePersistedRows(value: unknown): PersistedRow[] {
   if (!Array.isArray(value)) throw new Error('persisted rows are invalid');
+
   return value.map((candidate: unknown) => {
     const row = requireRecord(candidate, 'persisted row');
+
     if (typeof row.kind !== 'string' || typeof row.payload !== 'string')
       throw new Error('persisted row fields are invalid');
     const value: unknown = JSON.parse(row.payload);
+
     return { kind: row.kind, value };
   });
 }
 
 function requiredRow(rows: readonly PersistedRow[], kind: string): unknown {
   const row = rows.find((candidate) => candidate.kind === kind);
+
   if (!row) throw new Error(`persisted ${kind} row is missing`);
+
   return row.value;
 }
 
 function requiredIssuedAction(payload: RunPayload, index: number): RunAction {
   const action = payload.issued_actions?.[index];
+
   if (!action) throw new Error(`issued action ${index} is missing`);
+
   return action;
 }
 
 function requiredEntry<T>(entries: readonly T[], index: number, description: string): T {
   const entry = entries[index];
+
   if (entry === undefined) throw new Error(`${description} ${index} is missing`);
+
   return entry;
 }
 
 function requiredActionForRole(actions: readonly RunAction[], role: string): RunAction {
   const action = actions.find((candidate) => candidate.request.role === role);
+
   if (!action) throw new Error(`issued action for ${role} is missing`);
+
   return action;
 }
 
 function activeClaim(ledger: CoordinationLedger) {
   const claim = ledger.claims.find((candidate) => candidate.status === 'active');
+
   if (!claim) throw new Error('active coordination claim is missing');
+
   return claim;
 }
 
@@ -304,9 +344,11 @@ test('public writer issue acquires file ownership after execution-only intake an
   const root = mkdtempSync(path.join(tmpdir(), 'vida-writer-admission-'));
   let nativeInvocationStarted = false;
   let fixtureCompleted = false;
+
   try {
     const bundle = path.join(root, 'tools', 'agents');
     mkdirSync(bundle, { recursive: true });
+
     for (const entry of [
       'src',
       'dist',
@@ -320,35 +362,43 @@ test('public writer issue acquires file ownership after execution-only intake an
       '.bun-version',
     ])
       cpSync(path.join(packageRoot, entry), path.join(bundle, entry), { recursive: true, dereference: false });
+
     for (const entry of runtimeExecutableInventory(packageRoot).filter((file) => file.startsWith('schemas/'))) {
       const destination = path.join(bundle, entry);
       mkdirSync(path.dirname(destination), { recursive: true });
       cpSync(path.join(packageRoot, entry), destination, { dereference: false });
     }
+
     symlinkSync(
       path.join(packageRoot, 'node_modules'),
       path.join(bundle, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
+
     const invoke = (entry: string, args: readonly string[], capturePrivateFailureCause = false): ProcessResult => {
       nativeInvocationStarted = true;
+
       if (capturePrivateFailureCause && process.env.VIDA_WRITER_ENTRY_PRIVATE_CAUSE === '1' && entry === 'run.ts') {
         const moduleUrl = pathToFileURL(path.join(bundle, 'bin', entry)).href;
+
         const program =
           `const {main,run}=await import(${JSON.stringify(moduleUrl)});\n` +
           `await main({isMain:true,args:${JSON.stringify(args)},io:console,exit:process,execute:async(argv)=>{try{return await run(argv)}catch(error){const detail=error instanceof Error?(error.stack??error.message):String(error);process.stderr.write('TEST_ONLY_PRIVATE_RUN_CAUSE\\n'+detail+'\\n');throw error;}}});`;
+
         return spawnSync(process.execPath, ['--no-env-file', '--no-install', '--eval', program], {
           cwd: bundle,
           encoding: 'utf8',
           windowsHide: true,
         });
       }
+
       return spawnSync(process.execPath, [path.join(bundle, 'bin', entry), ...args], {
         cwd: bundle,
         encoding: 'utf8',
         windowsHide: true,
       });
     };
+
     const initialized = invoke('init.ts', [
       '--project-root',
       root,
@@ -357,6 +407,7 @@ test('public writer issue acquires file ownership after execution-only intake an
       '--project',
       'writer-project',
     ]);
+
     if (initialized.status === null || initialized.signal !== null || initialized.error !== undefined)
       throw new Error(
         `initialization process did not reach an observed terminal status: ${processDiagnostics(initialized)}`,
@@ -414,6 +465,7 @@ test('public writer issue acquires file ownership after execution-only intake an
       implementation_paths: ['src/task.ts'],
       native_session_handle: 'writer-thread',
     });
+
     const workItem = workflowWorkItemSchema.parse({
       schema: 'WorkItem/v1',
       id: 'writer-work',
@@ -427,6 +479,7 @@ test('public writer issue acquires file ownership after execution-only intake an
       labels: [],
       risk_flags: ['high'],
     });
+
     put('intake.json', {
       schema: 'VidaLocalSessionIntake/v1',
       native_session_handle: 'writer-thread',
@@ -439,6 +492,7 @@ test('public writer issue acquires file ownership after execution-only intake an
       risk: 'high',
       change_kind: 'fix',
     });
+
     const args = [
       '--project-root',
       root,
@@ -463,13 +517,16 @@ test('public writer issue acquires file ownership after execution-only intake an
       '--workflow',
       'task_execution',
     ];
+
     const parse = (result: ProcessResult): ParsedProcessResult => {
       if (result.status === null || result.signal !== null || result.error !== undefined)
         throw new Error(`run process did not reach an observed terminal status: ${processDiagnostics(result)}`);
       const output = result.status === 0 ? result.stdout : result.stderr;
       const serialized = output.trim().split(/\r?\n/u).at(-1);
+
       if (serialized === undefined) throw new Error('run result output is empty');
       const value: unknown = JSON.parse(serialized);
+
       return {
         status: result.status,
         signal: result.signal,
@@ -479,25 +536,31 @@ test('public writer issue acquires file ownership after execution-only intake an
         payload: parseRunPayload(value),
       };
     };
+
     const prepared = parse(invoke('run.ts', [...args, '--intake', path.join(workDir, 'intake.json')], true));
     expect(prepared.status, processDiagnostics(prepared)).toBe(0);
     const dbPath = path.join(root, '.agent', 'work', 'session-handoff.v1.sqlite');
+
     const rows = () => {
       const db = new Database(dbPath, { readonly: true });
+
       try {
         return parsePersistedRows(db.query('SELECT kind,payload FROM agent_host_state').all());
       } finally {
         db.close();
       }
     };
+
     const priorLedger = parseCoordinationLedger(requiredRow(rows(), 'ledger'));
     expect(activeClaim(priorLedger).resources).toEqual(['execution:writer-work']);
     const call = (extra: readonly string[]) => parse(invoke('run.ts', [...args, ...extra]));
+
     const synthesisIssue = call([
       '--issue-wave',
       'true',
       ...expectedVersion(requireStateVersion(prepared.payload.state_version)),
     ]);
+
     expect(synthesisIssue.status, processDiagnostics(synthesisIssue)).toBe(0);
     const synthesis = requiredIssuedAction(synthesisIssue.payload, 0);
     expect(synthesis.request.stage_id).toBe('synthesize_task');
@@ -517,11 +580,13 @@ test('public writer issue acquires file ownership after execution-only intake an
         evidence_refs: [],
       }),
     );
+
     const synthesisReport = call([
       ...expectedVersion(requireStateVersion(synthesisIssue.payload.state_version)),
       '--report',
       synthesisReportPath,
     ]);
+
     expect(synthesisReport.status, processDiagnostics(synthesisReport)).toBe(0);
 
     const prewriterIssue = call([
@@ -529,12 +594,16 @@ test('public writer issue acquires file ownership after execution-only intake an
       'true',
       ...expectedVersion(requireStateVersion(synthesisReport.payload.state_version)),
     ]);
+
     expect(prewriterIssue.status, processDiagnostics(prewriterIssue)).toBe(0);
     const prewriterActions = prewriterIssue.payload.issued_actions;
+
     if (!prewriterActions) throw new Error('prewriter actions are missing');
     expect(prewriterActions.map((item) => item.request.role).sort()).toEqual(['security-prewriter', 'source-planner']);
+
     const preparationRecord = (item: RunAction, kind: WriterPreparationKind) => {
         const evidence = kind === 'source_plan' ? 'source-plan.md' : 'security-review.md';
+
         return lifecyclePreparationObservationSchema.parse({
           schema: 'LifecyclePreparationObservation/v1',
           record_id: 'writer-' + kind + '-' + item.request.action_id,
@@ -592,6 +661,7 @@ test('public writer issue acquires file ownership after execution-only intake an
         const record = preparationRecord(item, kind),
           summary = serializeJson(record),
           reportPath = path.join(workDir, kind + '-report.json');
+
         writeFileSync(
           reportPath,
           serializeJson({
@@ -606,6 +676,7 @@ test('public writer issue acquires file ownership after execution-only intake an
             evidence_refs: record.evidence_refs,
           }),
         );
+
         return call([...expectedVersion(version), '--report', reportPath]);
       },
       planAction = requiredActionForRole(prewriterActions, 'source-planner'),
@@ -615,6 +686,7 @@ test('public writer issue acquires file ownership after execution-only intake an
         'source_plan',
         requireStateVersion(prewriterIssue.payload.state_version),
       );
+
     expect(planReport.status, processDiagnostics(planReport)).toBe(0);
     const planRows = rows();
     const plannedWork = parseWorkRowEvidence(requiredRow(planRows, 'work'));
@@ -626,6 +698,7 @@ test('public writer issue acquires file ownership after execution-only intake an
       plannedWork.lifecycle.references.filter((reference) => reference.kind === 'implementation_policy'),
     ).toHaveLength(0);
     expect(activeClaim(planLedger).resources).toEqual(['execution:writer-work']);
+
     if (!planReference) throw new Error('current source plan reference is missing');
     expect(planReference).toMatchObject({
       kind: 'source_plan',
@@ -637,11 +710,13 @@ test('public writer issue acquires file ownership after execution-only intake an
       status: 'pass',
       observer_id: 'fixture:source-planner',
     });
+
     const policyReport = reportPreparation(
       securityAction,
       'implementation_policy',
       requireStateVersion(planReport.payload.state_version),
     );
+
     expect(policyReport.status, processDiagnostics(policyReport)).toBe(0);
     const prewriteRows = rows();
     const prewriteWork = parseWorkRowEvidence(requiredRow(prewriteRows, 'work'));
@@ -654,21 +729,25 @@ test('public writer issue acquires file ownership after execution-only intake an
     const beforeStaleRows = rows();
     const beforeStaleWork = requiredRow(beforeStaleRows, 'work');
     const beforeStaleLedger = requiredRow(beforeStaleRows, 'ledger');
+
     const stale = call([
       '--issue-wave',
       'true',
       ...expectedVersion(requireStateVersion(prepared.payload.state_version)),
     ]);
+
     expect(stale.status).toBe(1);
     expect(stale.payload.code).toBe('GAP-VIDA-RUN-CONTEXT-001');
     const afterStaleRows = rows();
     expect(requiredRow(afterStaleRows, 'work')).toEqual(beforeStaleWork);
     expect(requiredRow(afterStaleRows, 'ledger')).toEqual(beforeStaleLedger);
+
     const issued = call([
       '--issue-wave',
       'true',
       ...expectedVersion(requireStateVersion(policyReport.payload.state_version)),
     ]);
+
     expect(issued.status, processDiagnostics(issued)).toBe(0);
     expect(issued.payload.status).toBe('wave_issued');
     const developmentAction = requiredIssuedAction(issued.payload, 0);
@@ -681,6 +760,7 @@ test('public writer issue acquires file ownership after execution-only intake an
     expect(requiredEntry(ledger.tickets, 0, 'coordination ticket').status).toBe('released');
     const startedAttempt = requiredEntry(work.execution.assignment_attempts, 0, 'assignment attempt');
     expect(startedAttempt.status).toBe('started');
+
     if (!work.lease) throw new Error('persisted work lease is missing');
     expect(startedAttempt.lease.ticket_id).toBe(work.lease.ticket_id);
     expect(readFileSync(path.join(root, 'src', 'task.ts'), 'utf8')).toBe('export const task = true;\n');

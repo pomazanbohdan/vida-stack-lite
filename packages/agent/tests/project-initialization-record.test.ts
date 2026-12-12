@@ -48,6 +48,7 @@ function accessReturning(bytes: Buffer): SafeRepositoryAccess {
     readBytes(target: string, label: string): Buffer {
       expect(target).toBe(PROJECT_INITIALIZATION_PATH);
       expect(label).toBe('project initialization receipt');
+
       return bytes;
     },
   } as unknown as SafeRepositoryAccess;
@@ -70,6 +71,7 @@ test('validates a complete sorted receipt and freezes an owned snapshot', () => 
 
 test('rejects schema drift, malformed digests, unsorted or duplicate identities, and duplicate artifact paths', () => {
   const invalidValues: unknown[] = [];
+
   for (const [key, value] of [
     ['schema', 'RuntimeInitialization/v1'],
     ['version', 1],
@@ -81,12 +83,14 @@ test('rejects schema drift, malformed digests, unsorted or duplicate identities,
   ] as const) {
     invalidValues.push({ ...validReceipt(), [key]: value });
   }
+
   invalidValues.push({ ...validReceipt(), project_ids: ['beta', 'alpha'] });
   invalidValues.push({ ...validReceipt(), project_ids: ['alpha', 'alpha'] });
   const duplicateArtifacts = validReceipt();
   const artifacts = duplicateArtifacts.prepared_artifacts as Array<{ path: string; sha256: string }>;
   artifacts[1] = { ...artifacts[1]!, path: artifacts[0]!.path };
   invalidValues.push(duplicateArtifacts);
+
   const unsafeArtifactPaths = [
     '../outside.json',
     '/absolute.json',
@@ -95,6 +99,7 @@ test('rejects schema drift, malformed digests, unsorted or duplicate identities,
     'a/../b.json',
     'a\\b.json',
   ];
+
   for (const artifactPath of unsafeArtifactPaths) {
     const value = validReceipt();
     (value.prepared_artifacts as Array<{ path: string; sha256: string }>)[0]!.path = artifactPath;

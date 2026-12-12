@@ -123,6 +123,7 @@ const runtimeCodeRebindKeys: ReadonlySet<string> = declaredRuntimeCodeOptions();
 function declaredRuntimeCodeOptions(): ReadonlySet<string> {
   const byBasis = reconcileCliContracts['runtime-code']?.optionsByBasisMode;
   requireRebind(byBasis, 'runtime-code command contract is missing');
+
   return new Set(Object.values(byBasis).flatMap((byMode) => Object.values(byMode).flat()));
 }
 
@@ -214,6 +215,7 @@ function requireRebind(ok: unknown, message: string): asserts ok {
 
 function rebindRecord(value: unknown, message: string): Record<string, unknown> {
   requireRebind(isPlainRecord(value), message);
+
   return value;
 }
 
@@ -223,6 +225,7 @@ function stringArray(value: unknown): value is string[] {
 
 function requiredStringArray(value: unknown, message: string): string[] {
   requireRebind(stringArray(value), message);
+
   return value;
 }
 
@@ -237,6 +240,7 @@ function sqlitePayloadRow(value: unknown, label: string): { payload: string; dig
   if (value === null || value === undefined) return null;
   const row = rebindRecord(value, `${label} row is invalid`);
   requireRebind(typeof row.payload === 'string' && typeof row.digest === 'string', `${label} row fields are invalid`);
+
   return { payload: row.payload, digest: row.digest };
 }
 
@@ -247,6 +251,7 @@ function parsedRecord(payload: string, label: string): Record<string, unknown> {
 function requiredStringField(value: Record<string, unknown>, key: string, label: string) {
   const field = value[key];
   requireRebind(typeof field === 'string', `${label} is invalid`);
+
   return field;
 }
 
@@ -256,6 +261,7 @@ function sqliteRowExists(value: unknown): boolean {
 
 function parseRebindWorkItem(value: unknown): RebindIntake['work_item'] {
   const item = rebindRecord(value, 'protected local intake work item missing');
+
   return {
     ...item,
     canonical_kind: requiredStringField(item, 'canonical_kind', 'protected local intake kind'),
@@ -268,6 +274,7 @@ function parseRebindWorkItem(value: unknown): RebindIntake['work_item'] {
 
 function parseRebindIntake(value: unknown): RebindIntake {
   const record = rebindRecord(value, 'protected local intake shape invalid');
+
   const schema = requiredStringField(record, 'schema', 'protected local intake schema'),
     nativeSessionHandle = requiredStringField(record, 'native_session_handle', 'protected local intake owner'),
     sourceAuthorizationPath = requiredStringField(
@@ -280,6 +287,7 @@ function parseRebindIntake(value: unknown): RebindIntake {
       record.runtime_code_paths === undefined
         ? undefined
         : requiredStringArray(record.runtime_code_paths, 'protected local intake runtime paths');
+
   return {
     ...record,
     schema,
@@ -314,6 +322,7 @@ function parseRuntimeCodeRebindPlan(value: unknown): RuntimeCodeRebindPlan {
     'frozen plan fields are invalid',
   );
   const request = parseRuntimeCodeRebindRequest(record.request);
+
   const plan = {
     schema: 'VidaRuntimeCodeRebindPlan/v1',
     repair_id: record.repair_id,
@@ -324,6 +333,7 @@ function parseRuntimeCodeRebindPlan(value: unknown): RuntimeCodeRebindPlan {
     request,
     digest: record.digest,
   } satisfies RuntimeCodeRebindPlan;
+
   return plan;
 }
 
@@ -350,6 +360,7 @@ function parseDeliveredContinuationPlan(value: unknown): DeliveredContinuationPl
       typeof record.digest === 'string',
     'delivered continuation plan fields are invalid',
   );
+
   const plan = {
     schema: 'VidaDeliveredWorkContinuationPlan/v1',
     repair_id: record.repair_id,
@@ -360,6 +371,7 @@ function parseDeliveredContinuationPlan(value: unknown): DeliveredContinuationPl
     request: validateDeliveredWorkContinuationRequest(record.request),
     digest: record.digest,
   } satisfies DeliveredContinuationPlan;
+
   return plan;
 }
 
@@ -381,12 +393,14 @@ function runtimeCodeOption(values: RuntimeCodeRebindArgs, key: string): string {
 function requiredRuntimeCodeOption(values: RuntimeCodeRebindArgs, key: RuntimeCodeRebindKey): string {
   const value = values[key];
   requireRebind(typeof value === 'string' && value.length > 0, `required option ${key} is missing`);
+
   return value;
 }
 
 function parse(args: readonly string[]): ParsedRuntimeCodeRebindArgs {
   requireRebind(args.length % 2 === 0, 'arguments must be paired');
   const values = Object.create(null) as RuntimeCodeRebindArgs;
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
@@ -400,9 +414,11 @@ function parse(args: readonly string[]): ParsedRuntimeCodeRebindArgs {
     );
     values[key] = value;
   }
+
   const mode = runtimeCodeOption(values, '--mode'),
     root = runtimeCodeOption(values, '--project-root'),
     repairId = runtimeCodeOption(values, '--repair-id');
+
   requireRebind(
     values['--kind'] === 'runtime-code' &&
       (['inspect', 'plan', 'apply', 'resume'].includes(mode) ||
@@ -417,6 +433,7 @@ function parse(args: readonly string[]): ParsedRuntimeCodeRebindArgs {
     expected !== undefined && JSON.stringify(Object.keys(values).sort()) === JSON.stringify([...expected].sort()),
     'missing or unexpected arguments',
   );
+
   return { ...values, '--mode': mode, '--project-root': root, '--repair-id': repairId };
 }
 
@@ -436,6 +453,7 @@ function trustedDatabase(
     stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1,
     'database must be a single-link regular file',
   );
+
   return openCliWorkspaceDatabase(root, file, workspaceId, readonly);
 }
 
@@ -446,6 +464,7 @@ function validatedJson(
 ): { bytes: ReturnType<SafeRepositoryAccess['readBytes']>; value: unknown } {
   const bytes = access.readBytes(relative, label);
   requireRebind(bytes.length <= 8 * 1024 * 1024, `${label} exceeds bound`);
+
   return { bytes, value: JSON.parse(bytes.toString('utf8')) };
 }
 
@@ -467,6 +486,7 @@ function validCommittedEndpoint(entry: ScopedSourceEntry) {
 function committedEndpoint(entries: ReadonlyMap<string, ScopedSourceEntry>, relative: string): ScopedSourceEntry {
   const entry = entries.get(relative);
   requireRebind(entry, 'committed Source path is absent from the selected scope');
+
   return entry;
 }
 
@@ -479,6 +499,7 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     'committed Source proof input is invalid',
   );
   const selected = new Map<string, ScopedSourceEntry>();
+
   for (const change of changes) {
     const entry = change?.after;
     requireRebind(
@@ -501,6 +522,7 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     );
     selected.set(change.path, entry);
   }
+
   requireRebind(selected.size <= 512, 'committed Source scope exceeds its bound');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   Object.assign(env, { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
@@ -514,12 +536,15 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
       timeout: 30000,
       maxBuffer: 65 * 1024 * 1024,
     });
+
     requireRebind(
       !result.error && result.signal === null && result.status === 0,
       'local committed Source reader failed',
     );
+
     return result.stdout;
   };
+
   const observedRoot = path.resolve(git(['rev-parse', '--show-toplevel']).toString('utf8').trim());
   requireRebind(
     process.platform === 'win32'
@@ -528,9 +553,12 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     'committed Source repository root differs',
   );
   requireRebind(git(['cat-file', '-t', commit]).toString('ascii').trim() === 'commit', 'Source object is not a commit');
+
   if (selected.size === 0) return { commit, checked_paths: 0, remote_publication_verified: false };
+
   const paths = [...selected.keys()].sort(),
     modes = new Map();
+
   for (const record of git(['ls-tree', '-rz', '--full-tree', commit, '--', ...paths])
     .toString('utf8')
     .split('\0')
@@ -538,6 +566,7 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     const separator = record.indexOf('\t'),
       relative = record.slice(separator + 1),
       metadata = record.slice(0, separator).split(' ');
+
     requireRebind(
       separator > 0 &&
         selected.has(relative) &&
@@ -548,21 +577,28 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     );
     modes.set(relative, metadata[0]);
   }
+
   requireRebind(
     paths.every((relative) => modes.has(relative) === committedEndpoint(selected, relative).exists),
     'committed Source existence differs',
   );
   const present = paths.filter((relative) => committedEndpoint(selected, relative).exists);
+
   if (present.length > 0) {
     const stream = git(['cat-file', '--batch'], present.map((relative) => commit + ':' + relative + '\n').join(''));
+
     let offset = 0,
       totalBytes = 0;
+
     for (const relative of present) {
       const end = stream.indexOf(10, offset),
         entry = committedEndpoint(selected, relative);
+
       requireRebind(end >= offset, 'committed Source blob header is absent');
+
       const header = stream.subarray(offset, end).toString('ascii').split(' '),
         size = Number(header[2]);
+
       requireRebind(
         header.length === 3 && header[1] === 'blob' && size === entry.bytes && Number.isSafeInteger(size) && size >= 0,
         'committed Source blob size or type differs',
@@ -578,8 +614,10 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
       );
       offset += size + 1;
     }
+
     requireRebind(offset === stream.length, 'committed Source stream has extra data');
   }
+
   return { commit, checked_paths: paths.length, remote_publication_verified: false };
 }
 
@@ -589,6 +627,7 @@ function forwardManifestEntries(manifest: { value: unknown }, paths: readonly st
     'forward manifest file inventory invalid',
   );
   const files: unknown[] = manifest.value.files;
+
   return paths.map((relative) => {
     const matches = files.filter((entry) => isPlainRecord(entry) && entry.path === relative);
     const entry = matches[0];
@@ -601,6 +640,7 @@ function forwardManifestEntries(manifest: { value: unknown }, paths: readonly st
         hash.test(entry.sha256),
       'runtime path missing from exact forward manifest',
     );
+
     return { path: relative, exists: true, bytes: entry.size, sha256: entry.sha256 };
   });
 }
@@ -621,6 +661,7 @@ function forwardLineage(
     'forward operation chain invalid',
   );
   const access = requireSafeRepositoryAccess(root);
+
   const operations = operationIds.map((operationId) => {
     const prefix = `.agent/cutover/${operationId}`;
     const intent = validatedJson(access, `${prefix}/forward-intent.v1.json`, 'forward intent').value;
@@ -634,19 +675,24 @@ function forwardLineage(
         intent.new_payload_manifest_sha256 === sha(successor.bytes),
       'forward operation lineage differs',
     );
+
     return { parent, successor };
   });
+
   requireRebind(
     operations.every((operation, index) => {
       if (index === 0) return true;
       const previous = operations[index - 1];
       requireRebind(previous, 'forward operation predecessor is missing');
+
       return sha(previous.successor.bytes) === sha(operation.parent.bytes);
     }),
     'forward operations do not form one exact manifest chain',
   );
+
   const first = operations[0],
     last = operations.at(-1);
+
   requireRebind(first, 'forward operation manifest chain is empty');
   requireRebind(last, 'forward operation manifest chain is empty');
   const parent = first.parent;
@@ -659,24 +705,29 @@ function forwardLineage(
     selector.payload_manifest_sha256 === newManifestDigest,
     'installed forward lineage or selector differs',
   );
+
   const from = canonicalJsonDigest({
     schema: 'ScopedSourceSnapshot/v1',
     entries: forwardManifestEntries(parent, paths),
   });
+
   const to = canonicalJsonDigest({
     schema: 'ScopedSourceSnapshot/v1',
     entries: forwardManifestEntries(successor, paths),
   });
+
   requireRebind(
     from === oldDigest && to === newDigest && from !== to,
     'runtime-code digests differ from forward manifests',
   );
+
   return { parentManifestDigest: oldManifestDigest, successorManifestDigest: newManifestDigest };
 }
 
 function checkedJournalRow(database: SqliteDatabase, workspaceId: string, workId: string, attempt: number) {
   const row = readWorkspaceMastraSqlRow(database, workspaceId, workId, attempt);
   requireRebind(row, 'agent_host_mastra_session_ledger row missing');
+
   return { value: parseMastraSessionLedgerState(row.value), version: { revision: row.revision, digest: row.digest } };
 }
 
@@ -686,6 +737,7 @@ function requireCapturedWorkSession(captured: import('../src/host-state.ts').Hos
   requireRebind(captured.host.workVersion, 'agent_host_state Work version missing');
   requireRebind(captured.host.ledgerVersion, 'agent_host_state Ledger version missing');
   requireRebind(captured.journal, 'agent_host_mastra_session_ledger row missing');
+
   return {
     work: { value: captured.host.work, version: captured.host.workVersion },
     ledger: { value: captured.host.ledger, version: captured.host.ledgerVersion },
@@ -701,9 +753,11 @@ function runtimeCodeAssignment(
   const stage = config.workflows[item?.request.workflow_id ?? '']?.stages.find(
     (entry) => entry.id === item?.request.stage_id,
   );
+
   const assignment = stage?.assignments[item?.request.assignment_index ?? -1];
   const profile = config.agents.profiles[assignment?.profile ?? ''];
   const toolPolicy = config.agents.tool_policies[profile?.tools_policy ?? ''];
+
   return { assignment, profile, toolPolicy };
 }
 
@@ -714,6 +768,7 @@ function runtimeCodeCorrectiveEvidence(
 ) {
   const workflow = config.workflows[work.binding.workflow_id];
   requireRebind(workflow, 'current corrective workflow is unavailable');
+
   return selectCorrectiveEvidence(state, workflow);
 }
 
@@ -843,12 +898,14 @@ function planRuntimeCodeRebind({
     'project set not sorted and unique',
   );
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds);
+
   const identity = {
     repository_id: project.repository_id,
     project_ids: project.project_ids,
     integrations_digest: project.integrations_digest,
     work_id: workId,
   };
+
   const captured = createCliHostStateStore(
     database,
     workspaceId,
@@ -858,13 +915,17 @@ function planRuntimeCodeRebind({
     undefined,
     root,
   ).readWorkSessionSnapshot(identity, attempt);
+
   const { work, ledger, journal, maintenanceGeneration } = requireCapturedWorkSession(captured);
   const owner = work.value;
   const state = journal.value;
+
   const item = [...state.items, ...state.completed.flatMap((wave) => wave.items)].find(
     (entry) => entry.request?.action_id === actionId,
   );
+
   const { assignment, profile, toolPolicy } = runtimeCodeAssignment(config, item);
+
   const dispatchRow =
     focusedFailureCorrection || correctionId
       ? null
@@ -876,11 +937,14 @@ function planRuntimeCodeRebind({
             .get(workspaceId, workId, attempt, actionId),
           'read-only dispatch activation',
         );
+
   const dispatch = dispatchRow === null ? null : parsedRecord(dispatchRow.payload, 'read-only dispatch activation');
+
   const dispatchGeneration =
     dispatch && typeof dispatch.generation === 'number' && Number.isSafeInteger(dispatch.generation)
       ? dispatch.generation
       : undefined;
+
   const repairRow =
     dispatch !== null && dispatchGeneration !== undefined
       ? sqlitePayloadRow(
@@ -892,8 +956,10 @@ function planRuntimeCodeRebind({
           'read-only dispatch repair',
         )
       : null;
+
   const repair = repairRow ? parsedRecord(repairRow.payload, 'read-only dispatch repair') : null;
   const repairBody = repair ? Object.fromEntries(Object.entries(repair).filter(([key]) => key !== 'digest')) : {};
+
   const correctionRow =
     correctionId !== undefined
       ? sqlitePayloadRow(
@@ -905,14 +971,19 @@ function planRuntimeCodeRebind({
           'synthesis correction',
         )
       : null;
+
   const correction = correctionRow === null ? null : parsedRecord(correctionRow.payload, 'synthesis correction');
+
   const correctionBody = correction
     ? Object.fromEntries(Object.entries(correction).filter(([key]) => key !== 'digest'))
     : {};
+
   const correctionOriginalItem = correction
     ? rebindRecord(correction.original_item, 'synthesis correction original item missing')
     : null;
+
   const paused = owner.execution.status === 'suspended' && owner.lease === null;
+
   const prior =
     paused &&
     [...ledger.value.tickets]
@@ -926,14 +997,17 @@ function planRuntimeCodeRebind({
           ticket.thread_id === nativeHandle &&
           ticket.status === 'released',
       );
+
   const releasedClaim =
     prior && ledger.value.claims.find((claim) => claim.ticket_id === prior.ticket_id && claim.status === 'released');
+
   const release =
     prior &&
     ledger.value.operations.find(
       (operation) =>
         operation.ticket_id === prior.ticket_id && operation.kind === 'release' && operation.thread_id === nativeHandle,
     );
+
   const pausedOwner =
     paused &&
     prior &&
@@ -946,6 +1020,7 @@ function planRuntimeCodeRebind({
         (resource.startsWith('file:') || resource === 'execution:' + workId),
     ) &&
     !owner.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain');
+
   requireRebind(
     focusedFailureCorrection
       ? owner.schema === 'WorkState/v1' &&
@@ -1061,9 +1136,11 @@ function planRuntimeCodeRebind({
     ).digest === state.source_scope.digest,
     'declared task source changed',
   );
+
   const intake = owner.artifacts.find(
     (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
   );
+
   requireRebind(intake, 'exact intake reference missing');
   const intakeBytes = access.readBytes(intake.path, 'runtime-code rebind intake');
   requireRebind(sha(intakeBytes) === intake.sha256, 'intake bytes differ');
@@ -1081,6 +1158,7 @@ function planRuntimeCodeRebind({
   const oldDigest = owner.binding.runtime_code_digest;
   const newDigest = current.digest;
   const lineage = forwardLineage(root, forwardOperationId, paths, oldDigest, newDigest);
+
   const correctionDigest =
     correctionId === undefined
       ? undefined
@@ -1089,6 +1167,7 @@ function planRuntimeCodeRebind({
           'digest',
           'synthesis correction digest',
         );
+
   const request = parseRuntimeCodeRebindRequest({
     identity,
     attempt,
@@ -1110,6 +1189,7 @@ function planRuntimeCodeRebind({
         ? { synthesisCorrection: { correctionId, correctionDigest, ownerCorrectionPointer } }
         : { ownerNoCallPointer }),
   });
+
   const body = {
     schema: 'VidaRuntimeCodeRebindPlan/v1',
     repair_id: repairId,
@@ -1119,6 +1199,7 @@ function planRuntimeCodeRebind({
     lease_transition: paused ? 'resume_paused' : 'already_active',
     request,
   } satisfies Omit<RuntimeCodeRebindPlan, 'digest'>;
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -1134,6 +1215,7 @@ function readPlan(root: string, repairId: string): RuntimeCodeRebindPlan {
       digest === canonicalJsonDigest(body),
     'frozen plan digest invalid',
   );
+
   return plan;
 }
 
@@ -1142,6 +1224,7 @@ function writePlan(root: string, repairId: string, plan: RuntimeCodeRebindPlan) 
   access.ensureDirectory(`.agent/work/${repairId}`, 'runtime-code rebind evidence');
   const file = path.join(root, planPath(repairId));
   const fd = openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+
   try {
     writeFileSync(fd, Buffer.from(`${JSON.stringify(plan, null, 2)}\n`));
     fsyncSync(fd);
@@ -1154,8 +1237,10 @@ function readDeliveredContinuationPlan(root: string, repairId: string): Delivere
   const file = path.join(root, deliveredContinuationPlanPath(repairId));
   const stat = lstatSync(file);
   requireRebind(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, 'delivered continuation plan path unsafe');
+
   const plan = parseDeliveredContinuationPlan(JSON.parse(readFileSync(file, 'utf8'))),
     { digest, ...body } = plan;
+
   requireRebind(
     plan.schema === 'VidaDeliveredWorkContinuationPlan/v1' &&
       plan.repair_id === repairId &&
@@ -1163,6 +1248,7 @@ function readDeliveredContinuationPlan(root: string, repairId: string): Delivere
     'delivered continuation plan digest invalid',
   );
   validateDeliveredWorkContinuationRequest(plan.request);
+
   return plan;
 }
 
@@ -1171,6 +1257,7 @@ function writeDeliveredContinuationPlan(root: string, repairId: string, plan: De
   access.ensureDirectory(`.agent/work/${repairId}`, 'delivered continuation evidence');
   const file = path.join(root, deliveredContinuationPlanPath(repairId));
   const fd = openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+
   try {
     writeFileSync(fd, Buffer.from(`${JSON.stringify(plan, null, 2)}\n`));
     fsyncSync(fd);
@@ -1185,6 +1272,7 @@ function exactSourceCorrectionChanges(request: Record<string, unknown>): readonl
     changes = compareRuntimeEndpointSnapshots(before, after),
     accepted = request.source_changes,
     allowedPaths = request.authorized_changed_paths;
+
   requireRebind(
     changes.length > 0 &&
       Array.isArray(accepted) &&
@@ -1194,6 +1282,7 @@ function exactSourceCorrectionChanges(request: Record<string, unknown>): readonl
       changes.every((change) => allowedPaths.includes(change.path)),
     'closed Source correction changes differ from their exact endpoint images',
   );
+
   return changes;
 }
 
@@ -1206,11 +1295,15 @@ function sourceTransitionAuthorizedChanges(
   const access = requireSafeRepositoryAccess(root),
     sidecarPath = `${config.control.work_root}/${transitionId}/runtime-config-source-correction-repair.v1.json`,
     artifactValue = validatedJson(access, sidecarPath, 'closed Source correction artifact').value;
+
   const artifact = rebindRecord(artifactValue, 'closed Source correction artifact shape invalid');
+
   const digest = artifact.digest,
     body = Object.fromEntries(Object.entries(artifact).filter(([key]) => key !== 'digest'));
+
   const request = rebindRecord(artifact.request, 'closed Source correction request missing'),
     completion = rebindRecord(artifact.completion, 'closed Source correction completion missing');
+
   const changes = exactSourceCorrectionChanges(request);
   requireRebind(
     artifact.schema === 'RuntimeConfigSourceCorrectionRepair/v1' &&
@@ -1225,6 +1318,7 @@ function sourceTransitionAuthorizedChanges(
       changes.length > 0,
     'retained Source correction artifact differs from its closed transition proof',
   );
+
   return changes;
 }
 
@@ -1276,12 +1370,15 @@ function requirePublishedSourceInventory(
   );
   requireRebind(typeof commit === 'string', 'published Source commit is invalid');
   requireRebind(Array.isArray(entries), 'published Source entries are invalid');
+
   return { ...source, entries };
 }
 
 function publishedSourceMap(source: Record<string, unknown> & { entries: unknown[] }): Map<string, string> {
   const published = new Map<string, string>();
+
   for (const candidate of source.entries) addPublishedSourceEntry(candidate, published);
+
   return published;
 }
 
@@ -1321,6 +1418,7 @@ function verifyPublishedTaskSource(
     ...runtimeSourceTargets.map((entry) => ({ path: entry.path, after: entry })),
     ...authorizedSourceChanges,
   ]);
+
   return { currentSourceScope, authorizedSourceChanges };
 }
 
@@ -1359,6 +1457,7 @@ export function verifyConfiguredNativeEndpoint({
 }) {
   const edge = readAppliedRuntimeConfigRebind(root, config, sourceTransitionId),
     plan = edge.value.plan;
+
   requireRebind(
     plan.old_config_digest === work.binding.config_digest &&
       identity.project_ids.every((id) => plan.project_ids.includes(id)),
@@ -1366,6 +1465,7 @@ export function verifyConfiguredNativeEndpoint({
   );
   const self = currentNativeSelfAttestation();
   requireRebind(self, 'configured frontier planning requires the installed native runtime');
+
   const parent = validatedJson(access, parentManifestRef, 'original native manifest'),
     successor = validatedJson(access, successorManifestRef, 'current native manifest'),
     update = validatedJson(access, systemUpdateRef, 'native system update'),
@@ -1386,6 +1486,7 @@ export function verifyConfiguredNativeEndpoint({
     updateValue = rebindRecord(update.value, 'native update shape invalid'),
     publicationValue = rebindRecord(publication.value, 'published Source correction shape invalid'),
     installation = rebindRecord(updateValue.installation_observation, 'native installation observation missing');
+
   requireRebind(
     beforeCode.digest === work.binding.runtime_code_digest &&
       targetCode.digest === currentCode.digest &&
@@ -1417,8 +1518,10 @@ export function verifyConfiguredNativeEndpoint({
       updateValue.developer_unblocked === false,
     'native endpoints, current package or actual installation differ',
   );
+
   const registeredUpdate = releaseState(releaseJournalFile(root, updateValue.operation_id)),
     pendingUpdate = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
+
   requireRebind(
     registeredUpdate.operation_id === updateValue.operation_id &&
       pendingUpdate.operation_id === registeredUpdate.operation_id &&
@@ -1431,6 +1534,7 @@ export function verifyConfiguredNativeEndpoint({
   const published = publishedSourceMap(source);
   const runtimeSourceTargets = runtimeEndpointSourceTargets(config.runtime.bundle, beforeCode, targetCode, currentCode);
   requirePublishedRuntimeTargets(runtimeSourceTargets, published);
+
   const { currentSourceScope, authorizedSourceChanges } = verifyPublishedTaskSource(
     access,
     root,
@@ -1440,7 +1544,9 @@ export function verifyConfiguredNativeEndpoint({
     runtimeSourceTargets,
     requiredStringField(publicationValue, 'commit', 'published Source commit is invalid'),
   );
+
   const targetConfigDigest = runtimeConfigDigest(config);
+
   const transition = {
     schema: 'ConfiguredRuntimeEndpointTransition/v1',
     workspace_id: workspaceId,
@@ -1471,6 +1577,7 @@ export function verifyConfiguredNativeEndpoint({
     original_intake_sha256: intakeRef.sha256,
     runtime_accepted: false,
   };
+
   const sourceTransition = validateClosedConfigRebindProof({
     status: 'closed_config_rebind_proven',
     operation_id: sourceTransitionId,
@@ -1481,6 +1588,7 @@ export function verifyConfiguredNativeEndpoint({
     runtime_accepted: false,
     writes_host_state: false,
   });
+
   return {
     edge,
     plan,
@@ -1543,6 +1651,7 @@ function planConfiguredFrontierContinuation({
       !/\p{Cc}/u.test(ownerNoCallPointer),
     'configured frontier attribution is invalid',
   );
+
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
     identity = {
       repository_id: project.repository_id,
@@ -1556,6 +1665,7 @@ function planConfiguredFrontierContinuation({
     { work: capturedWork, journal: journalRow } = requireCapturedWorkSession(captured),
     work = capturedWork.value,
     journal = journalRow.value;
+
   requireRebind(
     work &&
       state.workVersion &&
@@ -1578,13 +1688,17 @@ function planConfiguredFrontierContinuation({
       work.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)),
     'original unissued Work or Journal no longer matches',
   );
+
   const access = requireSafeRepositoryAccess(root),
     intakeRef = work.artifacts.find(
       (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
     );
+
   requireRebind(intakeRef, 'original protected intake is missing');
+
   const intakeFile = validatedJson(access, intakeRef.path, 'original protected intake'),
     intake = parseRebindIntake(intakeFile.value);
+
   requireRebind(
     sha(intakeFile.bytes) === intakeRef.sha256 &&
       intake.schema === 'VidaLocalSessionIntake/v1' &&
@@ -1592,6 +1706,7 @@ function planConfiguredFrontierContinuation({
       canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest,
     'original intake bytes, task or native owner differ',
   );
+
   const sourceApproval = work.lifecycle.references.find(
     (ref) =>
       ref.kind === 'execution_approval' &&
@@ -1600,9 +1715,12 @@ function planConfiguredFrontierContinuation({
       ref.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
       ref.path === intake.source_authorization_path,
   );
+
   requireRebind(sourceApproval, 'original accepted human Source instruction is unavailable');
+
   const sourceAuthority = readLocalSourceWriteAuthorization(root, sourceApproval.path),
     authority = sourceAuthority.authorization;
+
   requireRebind(
     sourceAuthority.sha256 === sourceApproval.sha256 &&
       authority.work_id === workId &&
@@ -1618,6 +1736,7 @@ function planConfiguredFrontierContinuation({
         canonicalJsonDigest([...work.binding.implementation_paths].sort()),
     'original accepted human instruction, scope or owner binding differs',
   );
+
   const {
     edge,
     plan,
@@ -1646,12 +1765,14 @@ function planConfiguredFrontierContinuation({
     systemUpdateRef,
     sourceCorrectionRef,
   });
+
   const selection = parseWorkItemSelection(intake.work_item, work.binding.team_id);
   requireRebind(
     project.project_ids.includes(selection.project) &&
       selectWorkflow(config, selection).workflow_id === work.binding.workflow_id,
     'current config no longer selects the original workflow',
   );
+
   const oldConfig = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     engine = readRetainedUnissuedSessionEngineSnapshot(
       {
@@ -1667,6 +1788,7 @@ function planConfiguredFrontierContinuation({
     ),
     targetConfigDigest = runtimeConfigDigest(config),
     action = projectConfiguredFrontierContinuationAction({ engine, journal, targetConfigDigest, currentSourceScope });
+
   const request = validateDeliveredWorkContinuationRequest({
     schema: 'DeliveredWorkContinuationRequest/v1',
     identity,
@@ -1691,6 +1813,7 @@ function planConfiguredFrontierContinuation({
     action,
     originalRequestPointer: ownerNoCallPointer,
   });
+
   const body = {
     schema: 'VidaDeliveredWorkContinuationPlan/v1',
     repair_id: repairId,
@@ -1700,6 +1823,7 @@ function planConfiguredFrontierContinuation({
     runtime_code_paths: runtimePaths,
     request,
   } satisfies Omit<DeliveredContinuationPlan, 'digest'>;
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -1745,6 +1869,7 @@ async function planDeliveredWorkContinuation({
       !/\p{Cc}/u.test(ownerNoCallPointer),
     'delivered continuation attribution or identity is invalid',
   );
+
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
     identity = {
       repository_id: project.repository_id,
@@ -1758,6 +1883,7 @@ async function planDeliveredWorkContinuation({
     { work: capturedWork, journal: journalRow } = requireCapturedWorkSession(captured),
     work = capturedWork.value,
     journal = journalRow.value;
+
   requireRebind(
     work &&
       state.workVersion &&
@@ -1794,17 +1920,22 @@ async function planDeliveredWorkContinuation({
       capture.runtime_acceptance === false,
     'exact retained terminal body, owner or original request pointer is unavailable',
   );
+
   const sourceTransition = validateClosedConfigTransitionProof(
     await readClosedSourceConfigTransition(root, config, sourceTransitionId, store),
   );
+
   const sourceChanges = sourceTransitionAuthorizedChanges(root, config, sourceTransitionId, sourceTransition),
     sourceAccess = requireSafeRepositoryAccess(root),
     intakeRef = work.artifacts.find(
       (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
     );
+
   requireRebind(intakeRef, 'original local session intake is missing');
+
   const intakeBytes = sourceAccess.readBytes(intakeRef.path, 'original local session intake'),
     intake = parseRebindIntake(JSON.parse(intakeBytes.toString('utf8')));
+
   requireRebind(
     sha(intakeBytes) === intakeRef.sha256 &&
       intake.schema === 'VidaLocalSessionIntake/v1' &&
@@ -1818,14 +1949,17 @@ async function planDeliveredWorkContinuation({
     runtimePaths.length > 0 && canonicalJsonDigest(intake.runtime_code_paths) === canonicalJsonDigest(runtimePaths),
     'original intake runtime inventory differs from the current canonical bundle',
   );
+
   const targetRuntimeCode = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, runtimePaths),
     targetConfigDigest = runtimeConfigDigest(config);
+
   requireRebind(
     targetConfigDigest === sourceTransition.transition.target_config_digest &&
       targetRuntimeCode.digest === sourceTransition.transition.source_snapshot_digest &&
       targetRuntimeCode.digest !== work.binding.runtime_code_digest,
     'current installed configuration or runtime bytes differ from the accepted Source transition',
   );
+
   const lineage = forwardLineage(
       root,
       forwardOperationId,
@@ -1835,6 +1969,7 @@ async function planDeliveredWorkContinuation({
     ),
     allowedScopePaths = [...work.lifecycle.scope.allowed_paths].sort(),
     currentSourceScope = snapshotDeclaredSources(sourceAccess, allowedScopePaths);
+
   requireRebind(
     allowedScopePaths.length > 0 &&
       canonicalJsonDigest(currentSourceScope.entries.map((entry) => entry.path)) ===
@@ -1853,11 +1988,13 @@ async function planDeliveredWorkContinuation({
       selectWorkflow(config, selection).workflow_id === work.binding.workflow_id,
     'current config no longer selects the original Work workflow and project',
   );
+
   const workflow = config.workflows[work.binding.workflow_id],
     reviewStage = workflow?.stages.find((stage) => stage.id === 'validate_parallel'),
     reviewAssignment = reviewStage?.assignments[0],
     reviewProfile = reviewAssignment && config.agents.profiles[reviewAssignment.profile],
     reviewTools = reviewProfile && config.agents.tool_policies[reviewProfile.tools_policy];
+
   requireRebind(
     reviewStage?.kind === 'validate' &&
       reviewStage.mode === 'parallel' &&
@@ -1867,13 +2004,18 @@ async function planDeliveredWorkContinuation({
       reviewTools?.source_write === false,
     'current configured first review is not the read-only Core correctness validator',
   );
+
   const compiled = compileDevelopmentWorkflow(config, selection.team, work.binding.workflow_id, selection.risk_flags),
     reviewWaveIndex = compiled.waves.findIndex((wave) => wave.some((stage) => stage.id === reviewStage.id));
+
   requireRebind(reviewWaveIndex >= 0, 'current review stage is not in the configured workflow');
+
   const context = { work_id: workId, attempt, scope_digest: currentSourceScope.digest },
     reviewActions = sessionActionsForWave(config, selection, context, work.binding.workflow_id, reviewWaveIndex, []),
     reviewAction = reviewActions.find((action) => action.stage_id === reviewStage.id && action.assignment_index === 0);
+
   requireRebind(reviewAction, 'current review assignment did not produce a workflow action');
+
   const configuredContext = configuredContextForStage(root, config, work.binding.workflow_id, reviewStage.id, context),
     sessionRequest = buildSessionBridgeRequest({
       runId: journal.run_id,
@@ -1899,6 +2041,7 @@ async function planDeliveredWorkContinuation({
       originalRequestPointer: ownerNoCallPointer,
       request: sessionRequest,
     });
+
   const request = validateDeliveredWorkContinuationRequest({
     schema: 'DeliveredWorkContinuationRequest/v1',
     identity,
@@ -1929,6 +2072,7 @@ async function planDeliveredWorkContinuation({
     action,
     originalRequestPointer: ownerNoCallPointer,
   });
+
   const body = {
     schema: 'VidaDeliveredWorkContinuationPlan/v1',
     repair_id: repairId,
@@ -1938,6 +2082,7 @@ async function planDeliveredWorkContinuation({
     runtime_code_paths: runtimePaths,
     request,
   } satisfies Omit<DeliveredContinuationPlan, 'digest'>;
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -1970,6 +2115,7 @@ export async function applyDeliveredWorkContinuationPlan({
       }) === plan.digest,
     'frozen delivered continuation plan is invalid',
   );
+
   const verifier: import('../src/orchestration/delivered-work-continuation.ts').DeliveredWorkContinuationVerifier = {
     principal: 'vida-agent-delivered-work-continuation',
     verify: async (request, snapshot) => {
@@ -1984,6 +2130,7 @@ export async function applyDeliveredWorkContinuationPlan({
           snapshot.maintenanceGeneration === request.expectedMaintenanceGeneration,
         'delivered continuation plan, owner CAS or current Source proof changed',
       );
+
       return {
         schema: 'VidaDeliveredWorkContinuationAuthorization/v1',
         request_digest: canonicalJsonDigest(request),
@@ -1993,6 +2140,7 @@ export async function applyDeliveredWorkContinuationPlan({
       };
     },
   };
+
   const store = createCliHostStateStore(
     database,
     workspaceId,
@@ -2005,6 +2153,7 @@ export async function applyDeliveredWorkContinuationPlan({
     undefined,
     verifier,
   );
+
   return store.continueDeliveredWork(plan.request);
 }
 
@@ -2019,6 +2168,7 @@ function sameRepairIntent(
       expectedMaintenanceGeneration: _expectedMaintenanceGeneration,
       ...request
     } = plan.request;
+
     return {
       repair_id: plan.repair_id,
       actor: plan.actor,
@@ -2027,6 +2177,7 @@ function sameRepairIntent(
       request,
     };
   };
+
   return canonicalJsonDigest(stable(left)) === canonicalJsonDigest(stable(right));
 }
 
@@ -2051,6 +2202,7 @@ function currentPlan(
   plan: RuntimeCodeRebindPlan,
 ): RuntimeCodeRebindPlan {
   const request = plan.request;
+
   return planRuntimeCodeRebind({
     database,
     root,
@@ -2130,6 +2282,7 @@ function isInitialSourceFrontierJournal(
     'items',
     'completed',
   ];
+
   if (
     !isPlainRecord(value) ||
     !Reflect.ownKeys(value).every((key) => typeof key === 'string' && allowedKeys.includes(key)) ||
@@ -2152,17 +2305,22 @@ function isInitialSourceFrontierJournal(
 
   if (value.step_id === null) return value.items.length === 0;
   const currentStep = /^wave-(0|[1-9][0-9]*)$/.exec(value.step_id);
+
   if (!currentStep) return false;
   const currentItems: unknown[] = value.items;
+
   for (const rawItem of currentItems) {
     if (!isPlainRecord(rawItem)) return false;
+
     try {
       const request = parseSessionBridgeRequest(rawItem.request);
+
       if (request.run_id !== value.run_id || request.wave_index !== Number(currentStep[1])) return false;
     } catch {
       return false;
     }
   }
+
   return true;
 }
 
@@ -2170,6 +2328,7 @@ function readInitialSourceFrontierPlan(root: string, repairId: string): InitialS
   const access = requireSafeRepositoryAccess(root),
     relative = initialSourceFrontierPlanPath(repairId),
     bytes = access.readBytes(relative, 'initial-source frontier code-rebind plan');
+
   requireRebind(bytes.length <= 1024 * 1024, 'initial-source frontier plan exceeds its byte bound');
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
   requireRebind(
@@ -2180,6 +2339,7 @@ function readInitialSourceFrontierPlan(root: string, repairId: string): InitialS
       hash.test(parsed.digest),
     'initial-source frontier plan identity or digest differs',
   );
+
   const request = validateInitialSourceFrontierCodeRebindRequest(parsed.request),
     endpointProof = validateInitialSourceFrontierCodeRebindVerifiedCurrent(parsed.endpoint_proof, request),
     body = {
@@ -2188,25 +2348,31 @@ function readInitialSourceFrontierPlan(root: string, repairId: string): InitialS
       request,
       endpoint_proof: endpointProof,
     } satisfies Omit<InitialSourceFrontierPlan, 'digest'>;
+
   requireRebind(
     request.schema === 'InitialSourceFrontierCodeRebindRequest/v1' && parsed.digest === canonicalJsonDigest(body),
     'initial-source frontier plan digest differs',
   );
+
   return { ...body, digest: parsed.digest };
 }
 
 function writeInitialSourceFrontierPlan(root: string, repairId: string, plan: InitialSourceFrontierPlan) {
   const access = requireSafeRepositoryAccess(root),
     relative = initialSourceFrontierPlanPath(repairId);
+
   access.ensureDirectory(`.agent/work/${repairId}`, 'initial-source frontier plan root');
+
   if (access.fileExists(relative, 'initial-source frontier plan presence')) {
     const prior = readInitialSourceFrontierPlan(root, repairId);
     requireRebind(
       canonicalJsonDigest(prior) === canonicalJsonDigest(plan),
       'existing initial-source frontier plan differs from the current proof',
     );
+
     return;
   }
+
   access.writeExclusive(relative, `${JSON.stringify(plan, null, 2)}\n`, 'initial-source frontier plan');
 }
 
@@ -2220,16 +2386,20 @@ function frontierManifestPaths(manifest: unknown, bundle: string): string[] {
     'native runtime manifest inventory is invalid',
   );
   const inputs: unknown[] = manifest.inputs;
+
   const paths = inputs
     .map((entry) => {
       requireRebind(
         isPlainRecord(entry) && typeof entry.path === 'string' && entry.path.length > 0 && entry.path.length <= 512,
         'native runtime manifest path is invalid',
       );
+
       return `${bundle}/${entry.path}`;
     })
     .sort();
+
   requireRebind(new Set(paths).size === paths.length, 'native runtime manifest inventory contains duplicate paths');
+
   return paths;
 }
 
@@ -2251,6 +2421,7 @@ function readInitialSourceFrontierNativeEndpoint({
     receipt = state.initialReceipt,
     work = host.work,
     configDigest = runtimeConfigDigest(config);
+
   requireRebind(
     host.workVersion &&
       host.ledgerVersion &&
@@ -2297,6 +2468,7 @@ function readInitialSourceFrontierNativeEndpoint({
 
   const lease = work.lease;
   requireRebind(lease, 'initial-source frontier owner lease is missing');
+
   const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
     claim = host.ledger.claims.find(
       (entry) =>
@@ -2305,6 +2477,7 @@ function readInitialSourceFrontierNativeEndpoint({
         entry.thread_id === request.nativeSessionHandle &&
         entry.status === 'active',
     );
+
   requireRebind(
     ticket?.status === 'active' &&
       ticket.generation === request.leaseGeneration &&
@@ -2322,6 +2495,7 @@ function readInitialSourceFrontierNativeEndpoint({
 
   const sourcePaths = [...work.lifecycle.scope.allowed_paths].sort(),
     currentSourceScope = snapshotDeclaredSources(access, sourcePaths);
+
   requireRebind(
     canonicalJsonDigest(sourcePaths) ===
       canonicalJsonDigest(receipt.request.currentSourceScope.entries.map((entry) => entry.path)) &&
@@ -2333,10 +2507,13 @@ function readInitialSourceFrontierNativeEndpoint({
   const intakeRefs = work.artifacts.filter(
     (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
   );
+
   const intakeRef = intakeRefs[0];
   requireRebind(intakeRefs.length === 1 && intakeRef, 'initial-source frontier intake is missing or ambiguous');
+
   const intakeFile = validatedJson(access, intakeRef.path, 'initial-source frontier intake'),
     intake: unknown = intakeFile.value;
+
   requireRebind(isPlainRecord(intake), 'initial-source frontier intake is not a record');
   const workItem = intake.work_item;
   requireRebind(
@@ -2354,6 +2531,7 @@ function readInitialSourceFrontierNativeEndpoint({
       selectWorkflow(config, selection).workflow_id === work.binding.workflow_id,
     'initial-source frontier current workflow selection differs',
   );
+
   const engine = readInitialSourceContinuationSessionEngineSnapshot(
     {
       repositoryRoot: root,
@@ -2368,6 +2546,7 @@ function readInitialSourceFrontierNativeEndpoint({
     { ...state.journal, resume_status: mastraLedgerStatus(journal) },
     state.host,
   );
+
   const currentStep = /^wave-(0|[1-9][0-9]*)$/.exec(journal.step_id ?? ''),
     waveIndex = currentStep ? Number(currentStep[1]) : -1,
     context = { work_id: request.identity.work_id, attempt: request.attempt, scope_digest: request.sourceScopeDigest },
@@ -2381,6 +2560,7 @@ function readInitialSourceFrontierNativeEndpoint({
       undefined,
       work.lifecycle.risk,
     );
+
   requireRebind(
     waveIndex >= 0 &&
       engine.status === 'suspended' &&
@@ -2390,6 +2570,7 @@ function readInitialSourceFrontierNativeEndpoint({
       ),
     'initial-source frontier is not the current configured readonly wave',
   );
+
   const currentRequests = currentActions.map((action) =>
     buildSessionBridgeRequest({
       runId: journal.run_id,
@@ -2402,6 +2583,7 @@ function readInitialSourceFrontierNativeEndpoint({
       priorResults: engine.observations,
     }),
   );
+
   const currentRequest = currentRequests[0];
   requireRebind(
     currentRequests.length === 1 && currentRequest,
@@ -2424,30 +2606,36 @@ function readInitialSourceFrontierNativeEndpoint({
       canonicalJsonDigest(runtimePaths) === canonicalJsonDigest(request.runtimeCodePaths),
     'current package runtime inventory differs from the request',
   );
+
   const parent = validatedJson(access, request.parentManifestRef, 'parent native manifest'),
     successor = validatedJson(access, request.successorManifestRef, 'successor native manifest'),
     update = validatedJson(access, request.systemUpdateRef, 'native system update'),
     parentManifest: unknown = parent.value,
     successorManifest: unknown = successor.value,
     updateValue: unknown = update.value;
+
   requireRebind(
     isPlainRecord(parentManifest) && isPlainRecord(successorManifest) && isPlainRecord(updateValue),
     'native endpoint evidence is not a record',
   );
+
   const parentInputs = new Set(frontierManifestPaths(parentManifest, config.runtime.bundle)),
     successorInputs = new Set(frontierManifestPaths(successorManifest, config.runtime.bundle)),
     parentRuntimePaths = runtimePaths.filter((relative) => parentInputs.has(relative));
+
   requireRebind(
     parentRuntimePaths.length > 0 && runtimePaths.every((relative) => successorInputs.has(relative)),
     'native endpoint is missing its declared runtime inventory',
   );
   const self = currentNativeSelfAttestation();
   requireRebind(self, 'initial-source frontier requires current native self-attestation');
+
   const beforeCode = snapshotRuntimeManifestSources(parentManifest, config.runtime.bundle, parentRuntimePaths),
     targetCode = snapshotRuntimeManifestSources(successorManifest, config.runtime.bundle, runtimePaths),
     currentCode = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, runtimePaths),
     installation = updateValue.installation_observation,
     asset = successorManifest.asset;
+
   requireRebind(
     isPlainRecord(installation) &&
       isPlainRecord(asset) &&
@@ -2481,8 +2669,10 @@ function readInitialSourceFrontierNativeEndpoint({
       updateValue.developer_unblocked === false,
     'parent/target code, current native installation or system update differ',
   );
+
   const registeredUpdate: unknown = releaseState(releaseJournalFile(root, updateValue.operation_id)),
     pendingUpdate: unknown = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
+
   requireRebind(
     isPlainRecord(registeredUpdate) &&
       isPlainRecord(pendingUpdate) &&
@@ -2496,6 +2686,7 @@ function readInitialSourceFrontierNativeEndpoint({
       ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registeredUpdate.status),
     'native system update is not the current release-owner operation',
   );
+
   const proof = {
     runtimeCodePaths: runtimePaths,
     oldRuntimeCodeDigest: beforeCode.digest,
@@ -2508,6 +2699,7 @@ function readInitialSourceFrontierNativeEndpoint({
     systemUpdateOperationId: updateValue.operation_id,
     nativeSelfAttestationDigest: canonicalJsonDigest(self),
   };
+
   return proof;
 }
 
@@ -2541,6 +2733,7 @@ function verifyInitialSourceFrontierNativeEndpoint({
       }),
     'initial-source frontier native endpoint proof differs from the request',
   );
+
   return proof;
 }
 
@@ -2582,6 +2775,7 @@ function planInitialSourceFrontierCodeRebind({
       projectIds.length <= 64 &&
       projectIds.every((id, index) => {
         const previous = projectIds[index - 1];
+
         return identifier.test(id) && (index === 0 || (previous !== undefined && previous < id));
       }) &&
       [parentManifestRef, successorManifestRef, systemUpdateRef].every(
@@ -2596,6 +2790,7 @@ function planInitialSourceFrontierCodeRebind({
       ),
     'initial-source frontier plan inputs are invalid',
   );
+
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
     identity = {
       repository_id: project.repository_id,
@@ -2608,6 +2803,7 @@ function planInitialSourceFrontierCodeRebind({
     host = captured.host,
     journalRow = captured.journal,
     initialReceipt = store.readInitialSourceContinuationReceipt(identity, attempt);
+
   requireRebind(journalRow && journalRow.attempt === attempt, 'initial-source frontier Host journal is missing');
   const journalValue = journalRow.state;
   requireRebind(
@@ -2616,17 +2812,20 @@ function planInitialSourceFrontierCodeRebind({
   );
   const journalState = journalValue;
   requireRebind(initialReceipt, 'initial-source continuation receipt is missing');
+
   const state = {
       host,
       journal: { version: journalRow.version, state: journalState, resume_status: mastraLedgerStatus(journalState) },
       initialReceipt,
     },
     runtimePaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
+
   const lease = host.work?.lease,
     expectedWork = host.workVersion,
     expectedLedger = host.ledgerVersion,
     sourceScopeDigest = journalState.source_scope?.digest,
     oldRuntimeCodeDigest = host.work?.binding.runtime_code_digest;
+
   requireRebind(
     lease &&
       expectedWork &&
@@ -2635,6 +2834,7 @@ function planInitialSourceFrontierCodeRebind({
       typeof oldRuntimeCodeDigest === 'string',
     'initial-source frontier request owner, scope or CAS state is incomplete',
   );
+
   const endpointInput = {
     schema: 'InitialSourceFrontierCodeRebindRequest/v1',
     identity,
@@ -2661,6 +2861,7 @@ function planInitialSourceFrontierCodeRebind({
     systemUpdateOperationId: 'pending',
     nativeSelfAttestationDigest: '0'.repeat(64),
   } satisfies InitialSourceFrontierCodeRebindRequest;
+
   const preliminaryProof = readInitialSourceFrontierNativeEndpoint({
     root,
     config,
@@ -2668,6 +2869,7 @@ function planInitialSourceFrontierCodeRebind({
     request: endpointInput,
     state,
   });
+
   const request = {
     ...endpointInput,
     newRuntimeCodeDigest: preliminaryProof.newRuntimeCodeDigest,
@@ -2676,6 +2878,7 @@ function planInitialSourceFrontierCodeRebind({
     systemUpdateOperationId: preliminaryProof.systemUpdateOperationId,
     nativeSelfAttestationDigest: preliminaryProof.nativeSelfAttestationDigest,
   } satisfies InitialSourceFrontierCodeRebindRequest;
+
   const endpointProof = verifyInitialSourceFrontierNativeEndpoint({
     root,
     config,
@@ -2683,16 +2886,19 @@ function planInitialSourceFrontierCodeRebind({
     request,
     state,
   });
+
   requireRebind(
     initialSourceFrontierExactKeys(request, initialSourceFrontierRequestKeys),
     'initial-source frontier request keys differ',
   );
+
   const body = {
     schema: 'InitialSourceFrontierCodeRebindPlan/v1',
     repair_id: repairId,
     request,
     endpoint_proof: endpointProof,
   } satisfies Omit<InitialSourceFrontierPlan, 'digest'>;
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -2703,6 +2909,7 @@ function initialSourceFrontierResult(
 ): Record<string, unknown> {
   const request = plan.request,
     version = receipt?.record?.work_version ?? request.expectedWork;
+
   return {
     status,
     repair_id: plan.repair_id,
@@ -2739,11 +2946,13 @@ async function runInitialSourceFrontierCodeRebind({
 }) {
   const mode = values['--mode'],
     repairId = values['--repair-id'];
+
   requireRebind(
     typeof mode === 'string' && typeof repairId === 'string',
     'initial-source frontier CLI arguments are incomplete',
   );
   const database = trustedDatabase(root, config, workspaceId, ['inspect', 'plan'].includes(mode));
+
   try {
     if (mode === 'inspect' || mode === 'plan') {
       const projectIds = values['--projects'],
@@ -2753,6 +2962,7 @@ async function runInitialSourceFrontierCodeRebind({
         parentManifestRef = values['--parent-manifest'],
         successorManifestRef = values['--successor-manifest'],
         systemUpdateRef = values['--system-update'];
+
       requireRebind(
         typeof projectIds === 'string' &&
           typeof workId === 'string' &&
@@ -2763,6 +2973,7 @@ async function runInitialSourceFrontierCodeRebind({
           typeof systemUpdateRef === 'string',
         'initial-source frontier planning arguments are incomplete',
       );
+
       const plan = planInitialSourceFrontierCodeRebind({
         database,
         root,
@@ -2777,7 +2988,9 @@ async function runInitialSourceFrontierCodeRebind({
         successorManifestRef,
         systemUpdateRef,
       });
+
       if (mode === 'plan') writeInitialSourceFrontierPlan(root, repairId, plan);
+
       return initialSourceFrontierResult(mode === 'plan' ? 'planned' : 'rebindable_initial_source_frontier', plan);
     }
 
@@ -2795,6 +3008,7 @@ async function runInitialSourceFrontierCodeRebind({
         plan.request.attempt,
         plan.request.initialContinuationId,
       );
+
     if (existing) {
       requireRebind(
         existing.status === 'rebound' &&
@@ -2803,6 +3017,7 @@ async function runInitialSourceFrontierCodeRebind({
           existing.current_runtime_code_digest === plan.request.newRuntimeCodeDigest,
         'existing initial-source frontier receipt differs from the frozen plan',
       );
+
       return initialSourceFrontierResult('already_rebound', plan, existing);
     }
 
@@ -2820,12 +3035,14 @@ async function runInitialSourceFrontierCodeRebind({
       successorManifestRef: plan.request.successorManifestRef,
       systemUpdateRef: plan.request.systemUpdateRef,
     });
+
     requireRebind(
       currentPlan.digest === plan.digest &&
         canonicalJsonDigest(currentPlan.request) === canonicalJsonDigest(plan.request) &&
         canonicalJsonDigest(currentPlan.endpoint_proof) === canonicalJsonDigest(plan.endpoint_proof),
       'initial-source frontier plan differs from fresh Host or native evidence',
     );
+
     const receipt = store.commitReadOnlyFrontierRuntimeCode(
       plan.request,
       (
@@ -2840,17 +3057,20 @@ async function runInitialSourceFrontierCodeRebind({
           state,
         }),
     );
+
     const persisted = store.readInitialSourceFrontierCodeRebindReceipt(
       identity,
       plan.request.attempt,
       plan.request.initialContinuationId,
     );
+
     requireRebind(
       persisted &&
         persisted.record_digest === receipt.record_digest &&
         canonicalJsonDigest(persisted) === canonicalJsonDigest(receipt),
       'initial-source frontier Host receipt did not persist exactly',
     );
+
     return initialSourceFrontierResult('rebound', plan, persisted);
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
@@ -2889,6 +3109,7 @@ function rebuildRuntimeContinuationPlan(
       sourceCorrectionRef: sourceProof.transition.source_correction_ref,
     });
   }
+
   return planDeliveredWorkContinuation(sourceArgs);
 }
 
@@ -2900,18 +3121,25 @@ function writeRuntimeCodePlanWhenRequested(mode: string, root: string, plan: Run
 
 export async function runRuntimeCodeRebind(args: readonly string[]) {
   const values = parse(args);
+
   if (values['--basis'] === 'execution-continuation') {
     const { runQualifiedRuntimeCodeContinuation } = await import('./qualified-runtime-code-continuation.ts');
+
     return runQualifiedRuntimeCodeContinuation(values);
   }
+
   const root = requiredRuntimeCodeOption(values, '--project-root');
+
   const mode = requiredRuntimeCodeOption(values, '--mode'),
     basis = values['--basis'] ?? '';
+
   const config = loadRuntimeConfig(root);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
+
   if (values['--basis'] === 'initial-source-frontier')
     return runInitialSourceFrontierCodeRebind({ values, root, config, workspaceId });
   const database = trustedDatabase(root, config, workspaceId, ['inspect', 'plan'].includes(mode));
+
   try {
     if (['inspect', 'plan'].includes(mode)) {
       if (['delivered-config-continuation', 'configured-frontier-continuation'].includes(basis)) {
@@ -2937,11 +3165,14 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           systemUpdateRef: requiredRuntimeCodeOption(values, '--system-update'),
           sourceCorrectionRef: requiredRuntimeCodeOption(values, '--source-correction'),
         };
+
         const plan =
           basis === 'configured-frontier-continuation'
             ? planConfiguredFrontierContinuation(plannerInput)
             : await planDeliveredWorkContinuation(plannerInput);
+
         if (mode === 'plan') writeDeliveredContinuationPlan(root, plan.repair_id, plan);
+
         return {
           status: values['--mode'] === 'plan' ? 'planned' : 'continuation_ready',
           repair_id: plan.repair_id,
@@ -2954,6 +3185,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           accepted_result: false,
         };
       }
+
       const plan = planRuntimeCodeRebind({
         database,
         root,
@@ -2961,7 +3193,9 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         workspaceId,
         ...runtimeCodePlanOptions(values, basis),
       });
+
       writeRuntimeCodePlanWhenRequested(mode, root, plan);
+
       return {
         status: values['--mode'] === 'plan' ? 'planned' : 'rebindable_current_v1',
         repair_id: plan.repair_id,
@@ -2971,9 +3205,11 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         retained_issue_id: plan.request.issueId,
       };
     }
+
     if (['apply', 'resume'].includes(mode)) {
       const access = requireSafeRepositoryAccess(root),
         deliveredPlanRelative = deliveredContinuationPlanPath(values['--repair-id']);
+
       if (access.fileExists(deliveredPlanRelative, 'delivered continuation plan presence')) {
         const plan = readDeliveredContinuationPlan(root, requiredRuntimeCodeOption(values, '--repair-id')),
           sourceProof = plan.request.sourceTransition,
@@ -3009,6 +3245,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
             plan,
             rebuildPlan: () => rebuildRuntimeContinuationPlan(sourceProof, sourceArgs),
           });
+
         return {
           status: result.status,
           repair_id: plan.repair_id,
@@ -3025,12 +3262,15 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         };
       }
     }
+
     const plan = readPlan(root, requiredRuntimeCodeOption(values, '--repair-id'));
+
     const receiptTable = sqliteRowExists(
       database
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_runtime_code_rebind'")
         .get(),
     );
+
     const existing = receiptTable
       ? sqlitePayloadRow(
           database
@@ -3041,21 +3281,25 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           'runtime-code rebind receipt',
         )
       : null;
+
     if (existing) {
       const receipt = parsedRecord(existing.payload, 'runtime-code rebind receipt');
       const priorWorkVersion = parseRuntimeRebindStateVersion(receipt.prior_work_version);
+
       const project = loadProjectSetContext(
         root,
         config,
         config.repository.repository_id,
         plan.request.identity.project_ids,
       );
+
       const identity = {
         repository_id: project.repository_id,
         project_ids: project.project_ids,
         integrations_digest: project.integrations_digest,
         work_id: plan.request.identity.work_id,
       };
+
       const snapshot = createCliHostStateStore(
         database,
         workspaceId,
@@ -3065,6 +3309,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         undefined,
         root,
       ).readHostStateSnapshot(identity);
+
       const journal = checkedJournalRow(database, workspaceId, identity.work_id, plan.request.attempt);
       const item = journal.value.items.find((entry) => entry.request.action_id === plan.request.actionId);
       requireRebind(
@@ -3072,11 +3317,13 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           canonicalJsonDigest(runtimePackageCodePaths(config.runtime.bundle)),
         'frozen rebind inventory differs from the executing package',
       );
+
       const current = snapshotRuntimePackageSources(
         runtimePackageAccess(),
         config.runtime.bundle,
         plan.runtime_code_paths,
       );
+
       forwardLineage(
         root,
         plan.request.forwardOperationId,
@@ -3084,11 +3331,13 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         plan.request.oldRuntimeCodeDigest,
         plan.request.newRuntimeCodeDigest,
       );
+
       const effectiveRequest = {
         ...plan.request,
         expectedWork: priorWorkVersion,
         expectedLedger: snapshot.ledgerVersion,
       };
+
       requireRebind(
         canonicalJsonDigest(receipt) === existing.digest &&
           receipt.request_digest === canonicalJsonDigest(effectiveRequest) &&
@@ -3107,6 +3356,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           current.digest === plan.request.newRuntimeCodeDigest,
         'runtime-code rebind replay needs current-state inspection',
       );
+
       return {
         status: 'already_rebound',
         repair_id: plan.repair_id,
@@ -3116,8 +3366,10 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         journal_version: journal.version,
       };
     }
+
     let effective = currentPlan(database, root, config, workspaceId, plan);
     requireRebind(sameRepairIntent(effective, plan), 'frozen rebind intent differs');
+
     if (plan.lease_transition === 'resume_paused') {
       if (effective.lease_transition === 'resume_paused') {
         requireRebind(
@@ -3125,9 +3377,11 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           'paused owner CAS or installed runtime changed before lease resume',
         );
         const ledger = openConfiguredMastraSessionLedger(root);
+
         try {
           const resumedJournal = ledger.resume(plan.request.identity.work_id, plan.request.attempt);
           requireRebind(resumedJournal?.state.source_scope, 'resumed owner Source snapshot is missing');
+
           const resumed = resumePausedLocalWork({
             store: ledger.hostState,
             ledger,
@@ -3140,12 +3394,15 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
             configDigest: runtimeConfigDigest(config),
             sourceDigest: resumedJournal.state.source_scope.digest,
           });
+
           requireRebind(resumed.status === 'resumed', 'resumed owner needs journal inspection before rebind');
         } finally {
           ledger.close();
         }
+
         effective = currentPlan(database, root, config, workspaceId, plan);
       }
+
       requireRebind(
         effective.lease_transition === 'already_active' &&
           effective.request.expectedWork.revision === plan.request.expectedWork.revision + 1 &&
@@ -3158,6 +3415,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
     } else {
       requireRebind(effective.digest === plan.digest, 'frozen rebind plan differs from current state');
     }
+
     const verifier: RuntimeCodeRebindVerifier = {
       principal: 'vida-agent-forward-runtime-code-rebind',
       verify: (request) => {
@@ -3178,10 +3436,12 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           forwardOperationId: request.forwardOperationId,
           ...runtimeCodePlanCorrectionOptions(request),
         });
+
         requireRebind(
           current.digest === effective.digest && canonicalJsonDigest(current.request) === canonicalJsonDigest(request),
           'frozen rebind plan differs from current state',
         );
+
         if (request.focusedFailureCorrection) {
           return {
             schema: 'VidaRuntimeCodeRebindAuthorization/v1',
@@ -3193,6 +3453,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
             owner_correction_pointer: request.focusedFailureCorrection.ownerCorrectionPointer,
           };
         }
+
         if (request.synthesisCorrection) {
           return {
             schema: 'VidaRuntimeCodeRebindAuthorization/v1',
@@ -3205,7 +3466,9 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
             synthesis_correction_digest: request.synthesisCorrection.correctionDigest,
           };
         }
+
         requireRebind(typeof request.ownerNoCallPointer === 'string', 'runtime rebind owner no-call proof is missing');
+
         return {
           schema: 'VidaRuntimeCodeRebindAuthorization/v1',
           request_digest: canonicalJsonDigest(request),
@@ -3217,6 +3480,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         };
       },
     };
+
     const store = createCliHostStateStore(
       database,
       workspaceId,
@@ -3227,11 +3491,13 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
       root,
       verifier,
     );
+
     const saved = await store.rebindRuntimeCode(effective.request);
     requireRebind(
       saved.work?.binding.runtime_code_digest === plan.request.newRuntimeCodeDigest,
       'runtime-code rebind did not persist',
     );
+
     return {
       status: 'rebound',
       repair_id: plan.repair_id,

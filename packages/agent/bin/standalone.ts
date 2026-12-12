@@ -21,6 +21,7 @@ import {
 
 // The build injects the payload, inventory and captured CLI aliases.
 const nativeIdentityOption = '--vida-internal-native-identity-v1';
+
 const startupFailureReasons: Record<ResourceStartupPhase, string> = {
   'prepare-cache': 'cache setup or ownership check failed',
   unpack: 'archive read or staging failed',
@@ -45,6 +46,7 @@ interface NativeIdentityInput {
 function writeNativeIdentity(input: NativeIdentityInput): void {
   if (!Array.isArray(input.index)) throw new Error('Standalone resource index is invalid');
   const resourceIndexDigest = resourceDigest(JSON.stringify(input.index));
+
   if (
     !/^[a-f0-9]{64}$/u.test(input.payloadId) ||
     !/^[a-f0-9]{64}$/u.test(input.resourceIndexDigest) ||
@@ -70,10 +72,13 @@ export async function runStandalone(input: StandaloneInput): Promise<void> {
 
 async function runStandaloneMain(input: StandaloneInput): Promise<void> {
   if (process.versions.bun !== input.pin) throw Error('Standalone runtime pin differs');
+
   if (process.argv[2] === nativeIdentityOption) {
     handleNativeIdentity(input);
+
     return;
   }
+
   return runStandaloneExecution(input);
 }
 
@@ -111,6 +116,7 @@ function startupProgress(debug: boolean) {
       started = performance.now();
       resources = count;
       visible = debug || phase !== 'verify-cache';
+
       if (visible) report('start');
     },
     complete,
@@ -123,27 +129,36 @@ function startupProgress(debug: boolean) {
 async function runStandaloneExecution({ payload, index, payloadId, version, bin }: StandaloneInput): Promise<void> {
   const argv = process.argv.slice(2);
   const manifest = { name: 'vida-agent', version, bin };
+
   try {
     const metadata = cliMetadataResult(argv, manifest);
+
     if (metadata) {
       process.stdout.write(JSON.stringify(metadata) + '\n');
+
       return;
     }
   } catch (error: unknown) {
     process.stderr.write(JSON.stringify(cliErrorResult(error)) + '\n');
     process.exitCode = 1;
+
     return;
   }
+
   const [suppliedCommand = '', ...args] = argv;
   const command = resolveCliCommand(suppliedCommand, manifest);
+
   if (command === 'init' && !parseInitArguments(args)) {
     process.stderr.write(initUsage + '\n');
     process.exitCode = 1;
+
     return;
   }
+
   const discovery = command === 'instructions' || isInstallCheckCommand(command, args);
   const progress = startupProgress(process.env.VIDA_AGENT_STARTUP_DEBUG === '1');
   let root: string;
+
   try {
     const selected = discovery ? discoveryResourceIdentity(index) : { index, payloadId };
     const privateRoot = path.join(homedir(), '.vida-agent');
@@ -156,14 +171,17 @@ async function runStandaloneExecution({ payload, index, payloadId, version, bin 
       onPhase: (phase) => progress.enter(phase, selected.index.length),
       loadFiles: async () => {
         const archive = new Bun.Archive(await Bun.file(payload).bytes());
+
         return discovery ? archive.files([...standaloneDiscoveryFiles, 'instructions/**']) : archive.files();
       },
     });
   } catch {
     progress.fail();
     process.exitCode = 1;
+
     return;
   }
+
   progress.complete();
   clearStandaloneEnvironment();
   process.env.BUN_BE_BUN = '1';

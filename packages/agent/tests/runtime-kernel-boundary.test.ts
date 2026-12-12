@@ -42,7 +42,9 @@ import {
 import type { WorkExecutionContext } from '../src/orchestration/workflow-session-reservation-contract.ts';
 import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import { createWorkflowReconciliationAuthorization } from './helpers/workflow-reconciliation-authorization-fixture.ts';
+
 type TrustedAuthentication = TrustedHostCompositionInput['authentication'];
+
 import {
   assertRuntimeConfigUnchanged,
   compareRuntimeKernelRepositoryRoots,
@@ -71,6 +73,7 @@ test('workflow capability APIs reject non-object capabilities before reading req
     completeWorkflowAssignmentForSession,
     retireInterruptedSourceOwnerForSession,
   ];
+
   for (const capability of [null, undefined, false, 0, 'forged', Symbol('forged'), () => undefined])
     for (const target of targets)
       await assert.rejects(async () => invokeUntrusted(target, [capability, null, null]), /opaque host capability/);
@@ -82,36 +85,47 @@ function invokeUntrusted(
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
   const result: unknown = Reflect.apply(target, receiver, args);
+
   return result;
 }
+
 const fixtureProjectName = 'kernel';
 const localDispatchCaseMs = 10000;
+
 const malformedProjectIdLists = [
   ['duplicate', 'duplicate'],
   ['z', 'a'],
   ['a', 0],
 ];
+
 afterEach(retainPendingAutomaticWorkAdmissionCase);
+
 const repositoryRoot = await createRuntimeRepositoryRoot();
 const config = loadRuntimeConfig(repositoryRoot);
+
 const project = loadProjectContext(
   repositoryRoot,
   config,
   config.repository.repository_id,
   firstProjectId(config.projects.map((entry) => entry.project_id)),
 );
+
 const hostProject = loadProjectSetContext(
   repositoryRoot,
   config,
   config.repository.repository_id,
   config.projects.map((entry) => entry.project_id).sort(),
 );
+
 const retainedReservations = new Set<string>();
+
 afterAll(async () => {
   if (retainedReservations.size > 0) {
     console.error('Retained runtime-kernel fixture after an unobserved governed-write outcome: ' + repositoryRoot);
+
     return;
   }
+
   await rm(repositoryRoot, { recursive: true, force: true });
 });
 
@@ -125,14 +139,18 @@ function projectId(): string {
 
 function firstProjectId(projectIds: readonly string[]): string {
   const id = projectIds[0];
+
   if (id === undefined) throw new Error('runtime test project id is required');
+
   return id;
 }
 
 function parseCoordinationLedgerJson(text: string): CoordinationLedger {
   const result = validateCoordinationLedgerV1(JSON.parse(text));
+
   if (!result.ok)
     throw new Error(result.issues[0]?.message ?? 'fixture payload is not a current CoordinationLedger/v1 record');
+
   return result.ledger;
 }
 
@@ -141,8 +159,10 @@ async function prepareAdmittedSessionFixture(
   caseFixture?: ReturnType<typeof createAutomaticWorkAdmissionFixture>,
 ) {
   const fixture = caseFixture ?? createAutomaticWorkAdmissionFixture(false, true);
+
   try {
     const input = fixture.prepare(workId, 'user:' + workId);
+
     if (!input.nativeSessionHandle) throw new Error('lease fixture has no native session handle');
     input.intakePath = `.agent/work/${workId}/raw-intake.json`;
     await writeFile(
@@ -161,7 +181,9 @@ async function prepareAdmittedSessionFixture(
     );
     const admitted = fixture.admit(input);
     const work = admitted.host.work;
+
     if (!work) throw new Error('lease fixture has no admitted Work');
+
     return {
       fixture,
       identity: {
@@ -179,6 +201,7 @@ async function prepareAdmittedSessionFixture(
         [
           () => {
             fixture.close({ retainRoot: true });
+
             return undefined;
           },
         ],
@@ -205,6 +228,7 @@ async function createRuntimeRepositoryRoot(): Promise<string> {
     writeFile(path.join(root, 'agent-runtime-new/PLAN.md'), '# isolated candidate plan\n', 'utf8'),
     writeFile(path.join(root, 'agent-runtime-new/TESTING.md'), '# isolated candidate testing\n', 'utf8'),
   ]);
+
   return root;
 }
 
@@ -223,11 +247,13 @@ function identity(): TrustedProjectIdentity {
 function invalidIdentity(field: keyof TrustedProjectIdentity, value: string): TrustedProjectIdentity {
   const candidate = identity();
   Object.defineProperty(candidate, field, { configurable: true, enumerable: true, value, writable: true });
+
   return candidate;
 }
 
 function evidence(overrides: Partial<ProjectAuthorizationRequest> = {}) {
   const payload = { path: 'agent-runtime-new/runtime-kernel-boundary-' + randomUUID() + '.txt', value: 'updated' };
+
   const authorization: ProjectAuthorizationRequest = {
     principal: 'principal-1',
     role: 'developer-orchestrator',
@@ -239,12 +265,15 @@ function evidence(overrides: Partial<ProjectAuthorizationRequest> = {}) {
     registryHash: project.registry_hash ?? project.config_digest,
     ...overrides,
   };
+
   const operationHash = computeWriteOperationHash({
     operation: 'repository.write',
     payload,
     ...authorization,
   });
+
   const approvedAt = new Date(Date.now() + 10_000).toISOString();
+
   const approval: ApprovalEvidence = {
     decision: 'approved',
     decision_id: 'runtime-kernel-approval',
@@ -255,6 +284,7 @@ function evidence(overrides: Partial<ProjectAuthorizationRequest> = {}) {
     approved_at: approvedAt,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
+
   const verifiedApproval: VerifiedApprovalEvidence = {
     ...approval,
     verified: true,
@@ -262,6 +292,7 @@ function evidence(overrides: Partial<ProjectAuthorizationRequest> = {}) {
     verification_id: 'runtime-kernel-verification',
     verified_at: approvedAt,
   };
+
   return {
     approval,
     verifiedApproval,
@@ -305,10 +336,12 @@ function host(overrides: Partial<RuntimeKernelHostBindings> = {}): RuntimeKernel
 function trustedHostCapability(input: TrustedHostCompositionInput, permitReservation = false) {
   // Test callbacks exercise composition wiring; they do not qualify physical authority or database behavior.
   const reservations = new Map<string, OperationReservation>();
+
   const governanceCapability = issueHostGovernanceCapability({
     workspaceId: 'f'.repeat(64),
     reserveOperation: (storeId, key, requestDigest) => {
       if (!permitReservation || reservations.has(key)) return null;
+
       const reservation: OperationReservation = {
         schema: 'OperationReservation/v1',
         operation_key: key,
@@ -319,12 +352,15 @@ function trustedHostCapability(input: TrustedHostCompositionInput, permitReserva
         created_at: new Date().toISOString(),
         request_digest: requestDigest,
       };
+
       reservations.set(key, reservation);
+
       return reservation;
     },
     inspectOperation: (_storeId, key) => reservations.get(key) ?? null,
     transitionOperation: (reservation, status, resultDigest) => {
       const current = reservations.get(reservation.operation_key);
+
       if (
         current === undefined ||
         current.fencing_token !== reservation.fencing_token ||
@@ -340,6 +376,7 @@ function trustedHostCapability(input: TrustedHostCompositionInput, permitReserva
     },
     consumeApproval: async () => undefined,
   });
+
   return createTestTrustedHostLauncherCapability({
     ...input,
     services: { governanceCapability, ...input.services },
@@ -356,6 +393,7 @@ async function observeLocalSessionComposition(input: Parameters<typeof createTru
     result = await createTrustedLocalSessionComposition(input);
   });
   assert.ok(result);
+
   return result;
 }
 
@@ -367,18 +405,22 @@ function localSessionServices(
     governanceCapability,
     resolveIdentity: () => {
       observe();
+
       return null;
     },
     verifyApproval: () => {
       observe();
+
       return null;
     },
     runtimeRevision: () => {
       observe();
+
       return { sourceRevision: 'source-1', currentRevision: 1 };
     },
     casWriter: () => {
       observe();
+
       return { applied: true };
     },
   };
@@ -395,6 +437,7 @@ function admittedFixtureWorkContext(
   const lease = work.lease;
   const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
   assert.ok(ticket?.expires_at);
+
   return {
     schema: 'WorkExecutionContext/v1',
     binding: work.binding,
@@ -427,6 +470,7 @@ async function prepareAdmittedWorkflowAssignment(
   ) => Promise<Awaited<ReturnType<typeof createTrustedLocalSessionComposition>>> = observeLocalSessionComposition,
 ) {
   const { fixture, identity, nativeSessionHandle } = admitted;
+
   const composition = await compose({
     repositoryRoot: fixture.root,
     repositoryId: identity.repository_id,
@@ -435,6 +479,7 @@ async function prepareAdmittedWorkflowAssignment(
     admittedWork: { workId: identity.work_id, store: fixture.store },
     services,
   });
+
   const capability = composition.workflowExecutionCapability;
   assert.ok(capability);
   let prepared: Awaited<ReturnType<typeof prepareWorkflowExecution>> | undefined;
@@ -452,6 +497,7 @@ async function prepareAdmittedWorkflowAssignment(
   const stage = workflow.stages.find((entry) => entry.id === workflow.entry_stage);
   const assignment = stage?.assignments[0];
   assert.ok(stage && assignment);
+
   return {
     capability,
     stage,
@@ -480,11 +526,13 @@ describe('runtime kernel boundary', () => {
           'local-failure-' + randomUUID(),
           createFixture(false, true),
         );
+
         const { fixture, identity, workItem } = admitted;
         const failure = new Error('injected local ' + failurePhase + ' failure');
         let providerCalls = 0;
         let validationCalls = 0;
         let claimedBeforeFailure = false;
+
         const { capability, request } = await prepareAdmittedWorkflowAssignment(admitted, {
           ...localSessionServices(fixture.store.governanceCapability),
           runtimeRevision: () => ({
@@ -494,10 +542,12 @@ describe('runtime kernel boundary', () => {
           resolveWorkflowWorkItem: () => workItem,
           resolveWorkExecutionContext: (contextRequest) => {
             const state = fixture.store.readHostStateSnapshot(identity);
+
             if (failurePhase === 'reservation' && state.work?.execution.assignment_attempts.length) {
               claimedBeforeFailure = true;
               throw failure;
             }
+
             return admittedFixtureWorkContext(fixture.store, identity, contextRequest);
           },
           dispatchWorkflowAssignment: () => {
@@ -510,11 +560,13 @@ describe('runtime kernel boundary', () => {
             validationCalls++;
           },
         });
+
         await assert.rejects(dispatchWorkflowAssignment(capability, request), (error: unknown) => error === failure);
         expect(claimedBeforeFailure).toBe(true);
         expect(providerCalls).toBe(failurePhase === 'provider' ? 1 : 0);
         expect(validationCalls).toBe(0);
         const attempts = fixture.store.readHostStateSnapshot(identity).work?.execution.assignment_attempts;
+
         if (failurePhase === 'reservation') {
           expect(attempts).toEqual([]);
         } else {
@@ -534,6 +586,7 @@ describe('runtime kernel boundary', () => {
     () =>
       withAutomaticWorkAdmissionCase(async ({ createFixture, onCleanup }) => {
         let phaseStarted = performance.now();
+
         const phase = (name: string): void => {
           const now = performance.now();
           console.log(
@@ -541,17 +594,21 @@ describe('runtime kernel boundary', () => {
           );
           phaseStarted = now;
         };
+
         const admitted = await prepareAdmittedSessionFixture(
           'local-dispatch-' + randomUUID(),
           createFixture(false, true),
         );
+
         const { fixture, identity, nativeSessionHandle, workItem } = admitted;
         phase('admit');
         const originalClaim = fixture.store.claimWorkflowAssignment.bind(fixture.store);
         const snapshotReads = spyOn(fixture.store, 'readHostStateSnapshot');
+
         const claimObserver = spyOn(fixture.store, 'claimWorkflowAssignment').mockImplementation((...args) => {
           const beforeReads = snapshotReads.mock.calls.length;
           const started = performance.now();
+
           try {
             return originalClaim(...args);
           } finally {
@@ -565,11 +622,13 @@ describe('runtime kernel boundary', () => {
             );
           }
         });
+
         onCleanup(() => {
           claimObserver.mockRestore();
           snapshotReads.mockRestore();
         });
         const observed: string[] = [];
+
         const { capability, request, stage, assignment } = await prepareAdmittedWorkflowAssignment(admitted, {
           ...localSessionServices(fixture.store.governanceCapability),
           runtimeRevision: () => ({
@@ -584,6 +643,7 @@ describe('runtime kernel boundary', () => {
             assert.ok(persistedWork);
             expect(invocation.workContext.binding).toEqual(persistedWork.binding);
             expect(invocation.workContext.permit.lease.thread_id).toBe(nativeSessionHandle);
+
             return { observed: invocation.assignment.role };
           },
           validateWorkflowAssignmentResult: (invocation, result) => {
@@ -591,6 +651,7 @@ describe('runtime kernel boundary', () => {
             expect(result).toEqual({ observed: invocation.assignment.role });
           },
         });
+
         phase('compose-prepare');
         let result: unknown;
         await assert.doesNotReject(async () => {
@@ -626,20 +687,24 @@ describe('runtime kernel boundary', () => {
         await mkdir(evidenceDirectory, { recursive: true });
         const decisionBytes = Buffer.from(JSON.stringify({ schema: 'DecisionRecord/v1', outcome: 'retry_no_effect' }));
         const providerBytes = Buffer.from(JSON.stringify({ schema: 'ProviderObservation/v1', outcome: 'quiescent' }));
+
         const decision = {
           schema: 'DecisionRecord/v1',
           path: `.agent/work/${identity.work_id}/reconciliation/decision.json`,
           sha256: createHash('sha256').update(decisionBytes).digest('hex'),
         } as const;
+
         const providerEvidence = {
           schema: 'ProviderObservation/v1',
           path: `.agent/work/${identity.work_id}/reconciliation/provider-observation.json`,
           sha256: createHash('sha256').update(providerBytes).digest('hex'),
         } as const;
+
         await Promise.all([
           writeFile(path.join(fixture.root, decision.path), decisionBytes),
           writeFile(path.join(fixture.root, providerEvidence.path), providerBytes),
         ]);
+
         if (outcome === 'no_effect') {
           const beforeDecision = fixture.store.readHostStateSnapshot(identity);
           assert.ok(
@@ -660,6 +725,7 @@ describe('runtime kernel boundary', () => {
         }
 
         const principal = 'runtime:kernel-boundary-test-verifier';
+
         const reconciliationStore = new HostStateStore(
           fixture.database,
           fixture.store.workspaceId,
@@ -672,9 +738,12 @@ describe('runtime kernel boundary', () => {
           undefined,
           fixture.root,
         );
+
         let providerCalls = 0;
+
         if (outcome === 'completed') {
           const persistedResult = { recovered: true };
+
           const services: TrustedHostServices = {
             ...localSessionServices(reconciliationStore.governanceCapability),
             runtimeRevision: () => ({
@@ -690,20 +759,24 @@ describe('runtime kernel boundary', () => {
               throw new Error('a reconciled completed attempt must replay its persisted result');
             },
           };
+
           const nativeComposition = (input: Parameters<typeof createTrustedLocalSessionComposition>[0]) =>
             observeLocalSessionComposition({
               ...input,
               admittedWork: { workId: identity.work_id, store: reconciliationStore },
             });
+
           const { capability, request } = await prepareAdmittedWorkflowAssignment(
             admitted,
             services,
             nativeComposition,
           );
+
           const startedReservation = await reserveWorkflowAssignmentForSession(capability, request);
           expect(startedReservation.receipt.attempt.status).toBe('started');
           const afterStart = reconciliationStore.readHostStateSnapshot(identity);
           assert.ok(afterStart.ledgerVersion);
+
           const reconciledReceipt = await reconciliationStore.reconcileWorkflowAttempt({
             identity,
             expectedWork: startedReservation.receipt.workVersion,
@@ -715,10 +788,13 @@ describe('runtime kernel boundary', () => {
             decision: null,
             retryLease: null,
           });
+
           const afterReconciliation = reconciliationStore.readHostStateSnapshot(identity);
+
           const persistedAttempt = afterReconciliation.work?.execution.assignment_attempts.find(
             (entry) => entry.attempt_id === startedReservation.receipt.attempt.attempt_id,
           );
+
           assert.ok(persistedAttempt && afterReconciliation.ledger);
           expect(persistedAttempt).toEqual(reconciledReceipt.attempt);
           expect(persistedAttempt).toMatchObject({
@@ -742,24 +818,30 @@ describe('runtime kernel boundary', () => {
           expect(result).toEqual(persistedResult);
           expect(providerCalls).toBe(0);
           expect(reconciliationStore.readHostStateSnapshot(identity)).toEqual(replayBefore);
+
           return;
         }
+
         let reconciledReceipt: WorkflowAttemptReceipt | undefined;
         let replayReconciledReceipt = false;
+
         const workflowAttempts: NonNullable<TrustedHostServices['workflowAttempts']> = {
           governanceCapability: fixture.store.governanceCapability,
           reconciliationPrincipal: principal,
           claimWorkflowAssignment: (invocation, requestDigest) => {
             if (replayReconciledReceipt) {
               if (!reconciledReceipt) throw new Error('persisted no-effect receipt was not prepared');
+
               return reconciledReceipt;
             }
+
             return fixture.store.claimWorkflowAssignment(invocation, requestDigest);
           },
           completeWorkflowAttempt: (receipt, result) => fixture.store.completeWorkflowAttempt(receipt, result),
           markWorkflowAttemptUncertain: (receipt) => fixture.store.markWorkflowAttemptUncertain(receipt),
           abortUnstartedWorkflowAttempt: (authorization) => fixture.store.abortUnstartedWorkflowAttempt(authorization),
         };
+
         const services: TrustedHostServices = {
           ...localSessionServices(fixture.store.governanceCapability),
           workflowAttempts,
@@ -778,6 +860,7 @@ describe('runtime kernel boundary', () => {
             throw new Error('a reconciled no-effect attempt must not dispatch');
           },
         };
+
         const launcher = createTestTrustedHostLauncherCapability({
           authentication: {
             schema: 'TrustedHostAuthentication/v1',
@@ -791,6 +874,7 @@ describe('runtime kernel boundary', () => {
           },
           services,
         });
+
         const { capability, request } = await prepareAdmittedWorkflowAssignment(admitted, services, () =>
           createTrustedHostComposition(launcher),
         );
@@ -800,11 +884,13 @@ describe('runtime kernel boundary', () => {
         expect(providerCalls).toBe(0);
         const afterStart = fixture.store.readHostStateSnapshot(identity);
         assert.ok(afterStart.ledger && afterStart.ledgerVersion);
+
         const retryLease = {
           ...startedReservation.receipt.attempt.lease,
           thread_id: nativeSessionHandle + '-retry',
           generation: startedReservation.receipt.attempt.lease.generation + 1,
         };
+
         reconciledReceipt = await reconciliationStore.reconcileWorkflowAttempt({
           identity,
           expectedWork: startedReservation.receipt.workVersion,
@@ -818,9 +904,11 @@ describe('runtime kernel boundary', () => {
         });
         replayReconciledReceipt = true;
         const afterReconciliation = reconciliationStore.readHostStateSnapshot(identity);
+
         const persistedAttempt = afterReconciliation.work?.execution.assignment_attempts.find(
           (entry) => entry.attempt_id === startedReservation.receipt.attempt.attempt_id,
         );
+
         assert.ok(persistedAttempt && afterReconciliation.ledger);
         expect(persistedAttempt).toEqual(reconciledReceipt.attempt);
         expect(persistedAttempt).toMatchObject({
@@ -852,6 +940,7 @@ describe('runtime kernel boundary', () => {
     withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
       const fixture = createFixture(false, true);
       let serviceCalls = 0;
+
       const composition = await observeLocalSessionComposition({
         repositoryRoot: fixture.root,
         repositoryId: fixture.config.repository.repository_id,
@@ -887,7 +976,9 @@ describe('runtime kernel boundary', () => {
         'local-session-boundary-' + randomUUID(),
         createFixture(false, true),
       );
+
       const callbackCalls = { workItem: 0, context: 0, dispatch: 0, validate: 0 };
+
       const services: TrustedHostServices = {
         ...localSessionServices(fixture.store.governanceCapability),
         resolveWorkflowWorkItem: () => {
@@ -907,7 +998,9 @@ describe('runtime kernel boundary', () => {
           throw new Error('foreign work must be rejected before validation');
         },
       };
+
       const configDigest = runtimeConfigDigest(fixture.config);
+
       const input = {
         repositoryRoot: fixture.root,
         repositoryId: identity.repository_id,
@@ -916,6 +1009,7 @@ describe('runtime kernel boundary', () => {
         admittedWork: { workId: identity.work_id, store: fixture.store },
         services,
       };
+
       const composition = await observeLocalSessionComposition(input);
       expect(composition.authentication).toMatchObject({
         repositoryId: identity.repository_id,
@@ -949,14 +1043,17 @@ describe('runtime kernel boundary', () => {
         'ordinary-migration-ingress-' + randomUUID(),
         createFixture(false, true),
       );
+
       const { fixture, identity, nativeSessionHandle } = admitted;
       const project = identity.project_ids[0];
       assert.ok(project);
       const calls = { workItem: 0, context: 0, dispatch: 0, validate: 0 };
+
       const services: TrustedHostServices = {
         ...localSessionServices(fixture.store.governanceCapability),
         resolveWorkflowWorkItem: (workItemId) => {
           calls.workItem += 1;
+
           return {
             schema: 'WorkItem/v1',
             id: workItemId,
@@ -984,6 +1081,7 @@ describe('runtime kernel boundary', () => {
           throw new Error('reconciler-only item must not validate an assignment result');
         },
       };
+
       const composition = await observeLocalSessionComposition({
         repositoryRoot: fixture.root,
         repositoryId: identity.repository_id,
@@ -992,6 +1090,7 @@ describe('runtime kernel boundary', () => {
         admittedWork: { workId: identity.work_id, store: fixture.store },
         services,
       });
+
       const capability = composition.workflowExecutionCapability;
       assert.ok(capability);
       await Promise.resolve(
@@ -1014,6 +1113,7 @@ describe('runtime kernel boundary', () => {
       const configPath = path.join(fixture.root, 'agent-runtime.config.v1.yaml');
       const originalConfig = await readFile(configPath, 'utf8');
       onCleanup(() => writeFileSync(configPath, originalConfig, 'utf8'));
+
       const composition = await observeLocalSessionComposition({
         repositoryRoot: fixture.root,
         repositoryId: fixture.config.repository.repository_id,
@@ -1021,7 +1121,9 @@ describe('runtime kernel boundary', () => {
         nativeSessionHandle: 'local-policy-session',
         services: localSessionServices(fixture.store.governanceCapability),
       });
+
       const workflowHostCapability = composition.workflowHostCapability;
+
       if (workflowHostCapability === null) throw new Error('local composition has no workflow host capability');
       let policy: ReturnType<typeof createRuntimeKernelSourcePreflightPolicySession> | undefined;
       assert.doesNotThrow(() => {
@@ -1051,6 +1153,7 @@ describe('runtime kernel boundary', () => {
         /config_revision: (\d+)/,
         (_match, revision: string) => `config_revision: ${Number(revision) + 1}`,
       );
+
       if (changedConfig === originalConfig) throw new Error('fixture config revision was not changed');
       await writeFile(configPath, changedConfig, 'utf8');
       expect(() => issuedPolicy.assertCurrent()).toThrow('runtime configuration changed after composition');
@@ -1062,11 +1165,14 @@ describe('runtime kernel boundary', () => {
         'local-session-owner-' + randomUUID(),
         createFixture(false, true),
       );
+
       const foreignOwner = createFixture(false, true);
       let callbackCalls = 0;
+
       const services = localSessionServices(fixture.store.governanceCapability, () => {
         callbackCalls++;
       });
+
       const input = {
         repositoryRoot: fixture.root,
         repositoryId: identity.repository_id,
@@ -1074,6 +1180,7 @@ describe('runtime kernel boundary', () => {
         nativeSessionHandle,
         admittedWork: { workId: identity.work_id, store: fixture.store },
       };
+
       const callerAttempts: NonNullable<TrustedHostServices['workflowAttempts']> = {
         governanceCapability: fixture.store.governanceCapability,
         claimWorkflowAssignment: async () => {
@@ -1093,6 +1200,7 @@ describe('runtime kernel boundary', () => {
           throw new Error('caller attempts must not be used');
         },
       };
+
       await Promise.resolve(
         expect(
           createTrustedLocalSessionComposition({
@@ -1123,20 +1231,25 @@ describe('runtime kernel boundary', () => {
       let writeCalls = 0;
       let activeFixture = fixture;
       let throwUndefinedFromWriter = false;
+
       const kernel = await createRuntimeKernel(
         repositoryRoot,
         host({
           resolveIdentity: () => {
             identityCalls += 1;
+
             return identity();
           },
           verifyApproval: () => {
             approvalCalls += 1;
+
             return activeFixture.verifiedApproval;
           },
           casWriter: (request) => {
             writeCalls += 1;
+
             if (throwUndefinedFromWriter) throw undefined;
+
             return { applied: true, path: request.payload.path };
           },
           clock,
@@ -1154,6 +1267,7 @@ describe('runtime kernel boundary', () => {
         'runtime-reservations',
         createHash('sha256').update(fixture.approval.operation_hash).digest('hex') + '.json',
       );
+
       const terminalPath = reservationPath + '.final';
       retainedReservations.add(reservationPath);
       await Promise.resolve(
@@ -1178,22 +1292,26 @@ describe('runtime kernel boundary', () => {
       expect(uncertainFixture.approval.operation_hash).not.toBe(fixture.approval.operation_hash);
       activeFixture = uncertainFixture;
       throwUndefinedFromWriter = true;
+
       const uncertainReservationPath = path.join(
         repositoryRoot,
         config.control.work_root,
         'runtime-reservations',
         createHash('sha256').update(uncertainFixture.approval.operation_hash).digest('hex') + '.json',
       );
+
       const uncertainTerminalPath = uncertainReservationPath + '.terminal';
       retainedReservations.add(uncertainReservationPath);
       let rejected = false;
       let observedFailure: unknown;
+
       try {
         await kernel.runGovernedWrite(uncertainFixture.input);
       } catch (error) {
         rejected = true;
         observedFailure = error;
       }
+
       expect(rejected).toBe(true);
       expect(observedFailure).toBeUndefined();
       expect(identityCalls).toBe(2);
@@ -1215,6 +1333,7 @@ describe('runtime kernel boundary', () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
       const operations = events.map((event) => event.operation);
+
       const requiredOperations: RuntimeTimingEvent['operation'][] = [
         'createRuntimeKernel',
         'runGovernedWrite',
@@ -1222,9 +1341,11 @@ describe('runtime kernel boundary', () => {
         'readProjectContext',
         'evaluateGovernance',
       ];
+
       for (const operation of requiredOperations) {
         expect(operations).toContain(operation);
       }
+
       expect(events.find((event) => event.operation === 'runGovernedWrite')).toMatchObject({
         started_at_ns: '1000000',
       });
@@ -1232,6 +1353,7 @@ describe('runtime kernel boundary', () => {
   );
   test('trusted host composition binds authenticated context before exposing capabilities', async () => {
     let serviceCalls = 0;
+
     const input: TrustedHostCompositionInput = {
       authentication: {
         schema: 'TrustedHostAuthentication/v1',
@@ -1246,22 +1368,27 @@ describe('runtime kernel boundary', () => {
       services: {
         resolveIdentity: () => {
           serviceCalls += 1;
+
           return identity();
         },
         verifyApproval: () => {
           serviceCalls += 1;
+
           return null;
         },
         runtimeRevision: () => {
           serviceCalls += 1;
+
           return { sourceRevision: 'source-1', currentRevision: 1 };
         },
         casWriter: () => {
           serviceCalls += 1;
+
           return { applied: true };
         },
       },
     };
+
     await Promise.resolve(
       expect(Promise.resolve(invokeUntrusted(createTrustedHostComposition, [input]))).rejects.toThrow(
         /launcher capability is required/,
@@ -1272,12 +1399,15 @@ describe('runtime kernel boundary', () => {
       /trusted host governance capability is required for composition/,
     );
     expect(serviceCalls).toBe(0);
+
     if (!nativeNoFollowAvailable) {
       const composition = await composeTrustedHost(input);
       expect(composition.schema).toBe('TrustedHostComposition/v1');
       expect(serviceCalls).toBe(0);
+
       return;
     }
+
     const composition = await composeTrustedHost(input);
     expect(composition.schema).toBe('TrustedHostComposition/v1');
     expect(composition.authentication).toMatchObject({
@@ -1316,6 +1446,7 @@ describe('runtime kernel boundary', () => {
     let identityCalls = 0;
     let approvalCalls = 0;
     let writeCalls = 0;
+
     const input: TrustedHostCompositionInput = {
       authentication: {
         schema: 'TrustedHostAuthentication/v1',
@@ -1330,24 +1461,30 @@ describe('runtime kernel boundary', () => {
       services: {
         resolveIdentity: () => {
           identityCalls += 1;
+
           return identity();
         },
         verifyApproval: () => {
           approvalCalls += 1;
+
           return fixture.verifiedApproval;
         },
         runtimeRevision: () => ({ sourceRevision: 'source-1', currentRevision: 1 }),
         casWriter: (request) => {
           writeCalls += 1;
+
           return { applied: true, path: request.payload.path };
         },
       },
     };
+
     if (!nativeNoFollowAvailable) {
       const composition = await composeTrustedHost(input);
       expect(composition.schema).toBe('TrustedHostComposition/v1');
+
       return;
     }
+
     const composition = await composeTrustedHost(input, true);
     await Promise.resolve(
       expect(composition.runtimeKernel.runGovernedWrite(fixture.input)).resolves.toEqual({
@@ -1358,16 +1495,19 @@ describe('runtime kernel boundary', () => {
     expect(identityCalls).toBe(1);
     expect(approvalCalls).toBe(1);
     expect(writeCalls).toBe(1);
+
     const denied = await composeTrustedHost({
       ...input,
       services: {
         ...input.services,
         resolveIdentity: () => {
           identityCalls += 1;
+
           return null;
         },
       },
     });
+
     await assert.rejects(
       () => denied.runtimeKernel.runGovernedWrite(fixture.input),
       (error: unknown) => {
@@ -1375,6 +1515,7 @@ describe('runtime kernel boundary', () => {
         expect(error.message).toBe('governed write identity or project authorization was rejected');
         assert.ok(error.cause instanceof Error);
         expect(error.cause.message).toBe('trusted authenticated identity context is unavailable');
+
         return true;
       },
     );
@@ -1387,6 +1528,7 @@ describe('runtime kernel boundary', () => {
     async () => {
       const root = await createRuntimeRepositoryRoot();
       let passed = false;
+
       try {
         const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
         const original = await readFile(configPath, 'utf8');
@@ -1400,10 +1542,12 @@ describe('runtime kernel boundary', () => {
         const events: RuntimeTimingEvent[] = [];
         let ticks = 0n;
         let serviceCalls = 0;
+
         const unexpectedService = (): never => {
           serviceCalls += 1;
           throw new Error('failed or readonly kernel must not call write services');
         };
+
         const capability = trustedHostCapability({
           authentication: {
             schema: 'TrustedHostAuthentication/v1',
@@ -1428,6 +1572,7 @@ describe('runtime kernel boundary', () => {
             },
           },
         });
+
         await assert.rejects(() => createTrustedHostComposition(capability), /configured Cedar policy is invalid/);
         expect(events).toMatchObject([{ operation: 'createRuntimeKernel', outcome: 'error', elapsed_ms: 1 }]);
         expect(serviceCalls).toBe(0);
@@ -1480,24 +1625,30 @@ describe('runtime kernel boundary', () => {
       configRevision: config.config_revision,
       permittedOperations: ['runtime.read'],
     };
+
     const originalResolver = () => null;
+
     const mutableServices = {
       resolveIdentity: originalResolver,
       verifyApproval: () => null,
       runtimeRevision: () => ({ sourceRevision: 'source-1', currentRevision: 1 }),
       casWriter: () => ({ applied: true }),
     };
+
     const capability = trustedHostCapability({ authentication: mutableAuthentication, services: mutableServices });
     mutableAuthentication.principal = 'mutated-principal';
     mutableAuthentication.permittedOperations.push('runtime.write');
     mutableServices.resolveIdentity = () => {
       throw new Error('mutated service must not be captured');
     };
+
     if (!nativeNoFollowAvailable) {
       const composition = await createTrustedHostComposition(capability);
       expect(composition.authentication.principal).toBe('principal-1');
+
       return;
     }
+
     const composition = await createTrustedHostComposition(capability);
     expect(composition.authentication.principal).toBe('principal-1');
     expect(composition.authentication.permittedOperations).toEqual(['runtime.read']);
@@ -1506,14 +1657,17 @@ describe('runtime kernel boundary', () => {
   test('derives workflow store namespaces from authenticated context', async () => {
     if (!nativeNoFollowAvailable) return;
     const root = await createRuntimeRepositoryRoot();
+
     try {
       const isolatedConfig = loadRuntimeConfig(root);
+
       const isolatedProjectSet = loadProjectSetContext(
         root,
         isolatedConfig,
         isolatedConfig.repository.repository_id,
         isolatedConfig.projects.map((entry) => entry.project_id).sort(),
       );
+
       const baseInput: TrustedHostCompositionInput = {
         authentication: {
           schema: 'TrustedHostAuthentication/v1',
@@ -1532,12 +1686,15 @@ describe('runtime kernel boundary', () => {
           casWriter: () => ({ applied: true }),
         },
       };
+
       const first = await createTrustedHostComposition(
         trustedHostCapability(Object.assign({}, baseInput, { workflowStoreId: 'caller-store-a' })),
       );
+
       const second = await createTrustedHostComposition(
         trustedHostCapability(Object.assign({}, baseInput, { workflowStoreId: 'caller-store-b' })),
       );
+
       expect(first.workflowHostCapability?.storeId).toMatch(/^trusted-[a-f0-9]{32}$/);
       expect(second.workflowHostCapability?.storeId).toBe(first.workflowHostCapability?.storeId);
       expect(first.workflowHostCapability?.storeId).not.toBe('caller-store-a');
@@ -1550,21 +1707,26 @@ describe('runtime kernel boundary', () => {
     'trusted host rejects stale configuration before invoking authenticated services',
     async () => {
       let serviceCalls = 0;
+
       const services = {
         resolveIdentity: () => {
           serviceCalls += 1;
+
           return identity();
         },
         verifyApproval: () => {
           serviceCalls += 1;
+
           return null;
         },
         runtimeRevision: () => {
           serviceCalls += 1;
+
           return { sourceRevision: 'source-1', currentRevision: 1 };
         },
         casWriter: () => {
           serviceCalls += 1;
+
           return { applied: true };
         },
       };
@@ -1591,24 +1753,30 @@ describe('runtime kernel boundary', () => {
   );
   test.skipIf(!nativeNoFollowAvailable)('trusted host rejects wrong repository and project contexts', async () => {
     let serviceCalls = 0;
+
     const services = {
       resolveIdentity: () => {
         serviceCalls += 1;
+
         return identity();
       },
       verifyApproval: () => {
         serviceCalls += 1;
+
         return null;
       },
       runtimeRevision: () => {
         serviceCalls += 1;
+
         return { sourceRevision: 'source-1', currentRevision: 1 };
       },
       casWriter: () => {
         serviceCalls += 1;
+
         return { applied: true };
       },
     };
+
     const invalidContexts: TrustedAuthentication[] = [
       {
         schema: 'TrustedHostAuthentication/v1',
@@ -1641,11 +1809,13 @@ describe('runtime kernel boundary', () => {
         permittedOperations: ['runtime.read'],
       },
     ];
+
     for (const authentication of invalidContexts) {
       await Promise.resolve(
         expect(composeTrustedHost({ authentication, services })).rejects.toThrow(/configured|config|repository|root/i),
       );
     }
+
     expect(serviceCalls).toBe(0);
   });
   test.skipIf(!nativeNoFollowAvailable)(
@@ -1659,19 +1829,23 @@ describe('runtime kernel boundary', () => {
         let identityCalls = 0;
         let approvalCalls = 0;
         let writeCalls = 0;
+
         const kernel = await createRuntimeKernel(
           repositoryRoot,
           host({
             resolveIdentity: () => {
               identityCalls += 1;
+
               return identity();
             },
             verifyApproval: () => {
               approvalCalls += 1;
+
               return fixture.verifiedApproval;
             },
             casWriter: () => {
               writeCalls += 1;
+
               return { applied: true };
             },
           }),
@@ -1689,6 +1863,7 @@ describe('runtime kernel boundary', () => {
     'rejects null and malformed trusted identities before approval verification',
     async () => {
       const fixture = evidence();
+
       const invalidIdentities: Array<TrustedProjectIdentity | null> = [
         null,
         invalidIdentity('schema', 'TrustedProjectIdentity/v2'),
@@ -1701,20 +1876,24 @@ describe('runtime kernel boundary', () => {
       for (const invalidIdentity of invalidIdentities) {
         let approvalCalls = 0;
         let writeCalls = 0;
+
         const kernel = await createRuntimeKernel(
           repositoryRoot,
           host({
             resolveIdentity: () => invalidIdentity,
             verifyApproval: () => {
               approvalCalls += 1;
+
               return fixture.verifiedApproval;
             },
             casWriter: () => {
               writeCalls += 1;
+
               return { applied: true };
             },
           }),
         );
+
         await Promise.resolve(expect(kernel.runGovernedWrite(fixture.input)).rejects.toThrow());
         expect(approvalCalls).toBe(0);
         expect(writeCalls).toBe(0);
@@ -1733,6 +1912,7 @@ describe('runtime kernel boundary', () => {
       runtimeRevision: () => ({ sourceRevision: 'source-1', currentRevision: 1 }),
       casWriter: () => null,
     };
+
     for (const [field, message, invalid] of [
       ['repositoryRoot', 'runtime kernel host repository root is required'],
       ['repositoryId', 'runtime kernel host repository id is required'],
@@ -1741,11 +1921,14 @@ describe('runtime kernel boundary', () => {
     ] as const) {
       const value = invalid === undefined ? '' : invalid;
       expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...base, [field]: value }])).toThrow(message);
+
       if (typeof value === 'string')
         expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...base, [field]: '   ' }])).toThrow(message);
     }
+
     expect(() => invokeUntrusted(createRuntimeKernelHost, [null])).toThrow('runtime kernel host bindings are required');
     expect(() => invokeUntrusted(createRuntimeKernelHost, [0])).toThrow('runtime kernel host bindings are required');
+
     for (const projectIds of malformedProjectIdLists)
       expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...base, projectIds }])).toThrow(
         'runtime kernel host project ids must be sorted',
@@ -1753,6 +1936,7 @@ describe('runtime kernel boundary', () => {
   });
   test('rejects malformed host callbacks before creating a trusted host', () => {
     const base = hostBindings();
+
     for (const [field, message] of [
       ['resolveIdentity', 'runtime kernel host identity resolver is required'],
       ['verifyApproval', 'runtime kernel host approval verifier is required'],
@@ -1770,12 +1954,15 @@ describe('runtime kernel boundary', () => {
 
   test('compares canonical host roots using the active platform semantics', () => {
     const caseVariant = repositoryRoot.toUpperCase();
+
     if (process.platform === 'win32') {
       expect(compareRuntimeKernelRepositoryRoots(caseVariant, repositoryRoot)).toBe(true);
     }
 
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
     if (descriptor === undefined) throw new Error('process platform descriptor is required by this test');
+
     try {
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
       expect(compareRuntimeKernelRepositoryRoots(caseVariant, repositoryRoot)).toBe(true);
@@ -1825,16 +2012,20 @@ describe('runtime kernel boundary', () => {
         'local-file-claim-' + randomUUID(),
         createFixture(false, true),
       );
+
       const before = fixture.store.readHostStateSnapshot(identity);
       assert.ok(before.work?.lease && before.ledger);
+
       const workRow = fixture.database.query<{ payload: string; digest: string }, []>(
         "SELECT payload,digest FROM agent_host_state WHERE kind='work'",
       );
+
       const workBefore = workRow.get();
       assert.ok(workBefore);
       const ticketId = before.work.lease.ticket_id;
       expect(before.work.binding.implementation_paths).toEqual(['AGENT.sidecar.md']);
       const request = { repositoryRoot: fixture.root, identity, store: fixture.store, nativeSessionHandle };
+
       for (const resources of [
         ['file:AGENT.sidecar.md'],
         ['execution:' + identity.work_id],
@@ -1854,11 +2045,13 @@ describe('runtime kernel boundary', () => {
           ),
           claims: before.ledger.claims.map((entry) => (entry.ticket_id === ticketId ? { ...entry, resources } : entry)),
         };
+
         const encoded = canonicalJson(ledger);
         expect(parseCoordinationLedgerJson(encoded)).toEqual(ledger);
         fixture.database
           .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
           .run(encoded, canonicalJsonDigest(ledger));
+
         if (resources.includes('file:AGENT.sidecar.md')) {
           let admitted: ReturnType<typeof requireLiveLocalSessionAdmission> | undefined;
           assert.doesNotThrow(() => {
@@ -1869,12 +2062,15 @@ describe('runtime kernel boundary', () => {
         } else {
           expect(() => requireLiveLocalSessionAdmission(request)).toThrow('work lease is blocked or incomplete');
         }
+
         expect(workRow.get()).toEqual(workBefore);
+
         const ledgerRow = fixture.database
           .query<{ payload: string; digest: string }, []>(
             "SELECT payload,digest FROM agent_host_state WHERE kind='ledger'",
           )
           .get();
+
         expect(ledgerRow).toEqual({ payload: encoded, digest: canonicalJsonDigest(ledger) });
       }
     }));
@@ -1884,6 +2080,7 @@ describe('runtime kernel boundary', () => {
         'local-expiry-fault-' + randomUUID(),
         createFixture(false, true),
       );
+
       const request = { repositoryRoot: fixture.root, identity, store: fixture.store, nativeSessionHandle };
       const before = fixture.store.readHostStateSnapshot(identity);
       assert.ok(before.work?.lease && before.ledger);
@@ -1892,6 +2089,7 @@ describe('runtime kernel boundary', () => {
       assert.ok(ticket?.expires_at);
       assert.doesNotThrow(() => requireLiveLocalSessionAdmission(request));
       // This invalid dependency result never enters HostState's persisted ledger.
+
       const read = spyOn(fixture.store, 'readHostStateSnapshot').mockReturnValue({
         ...before,
         ledger: {
@@ -1901,6 +2099,7 @@ describe('runtime kernel boundary', () => {
           ),
         },
       });
+
       try {
         expect(() => requireLiveLocalSessionAdmission(request)).toThrow(
           'local workflow admission or exact-path lease is stale',
@@ -1908,21 +2107,26 @@ describe('runtime kernel boundary', () => {
       } finally {
         read.mockRestore();
       }
+
       expect(fixture.store.readHostStateSnapshot(identity)).toEqual(before);
       assert.doesNotThrow(() => requireLiveLocalSessionAdmission(request));
     }));
 
   test('denies an expired lease before reading malformed current configuration', async () => {
     const { fixture, identity, nativeSessionHandle } = await prepareAdmittedSessionFixture('preflight-expired-lease');
+
     try {
       const ledgerRow = fixture.database
         .query<{ payload: string }, []>("SELECT payload FROM agent_host_state WHERE kind='ledger'")
         .get();
+
       if (!ledgerRow) throw new Error('lease fixture has no persisted coordination ledger');
       const ledger = parseCoordinationLedgerJson(ledgerRow.payload);
       const ticket = ledger.tickets.find((entry) => entry.work_id === identity.work_id);
+
       if (!ticket) throw new Error('lease fixture has no coordination ticket');
       const expiredAt = '2020-01-01T00:00:00.000Z';
+
       const expiredLedger: CoordinationLedger = {
         ...ledger,
         tickets: ledger.tickets.map((entry) =>
@@ -1932,6 +2136,7 @@ describe('runtime kernel boundary', () => {
           entry.ticket_id === ticket.ticket_id ? { ...entry, lease_expires_at: expiredAt } : entry,
         ),
       };
+
       fixture.database
         .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
         .run(canonicalJson(expiredLedger), canonicalJsonDigest(expiredLedger));
@@ -1952,6 +2157,7 @@ describe('runtime kernel boundary', () => {
   test('still compares a live lease with current configuration', async () => {
     const { fixture, identity, nativeSessionHandle } =
       await prepareAdmittedSessionFixture('preflight-live-config-drift');
+
     try {
       const configPath = path.join(fixture.root, 'agent-runtime.config.v1.yaml');
       const configText = await readFile(configPath, 'utf8');
@@ -1979,14 +2185,17 @@ describe('runtime kernel boundary', () => {
     'rechecks the composed configuration before governance evaluation',
     async () => {
       const root = await createRuntimeRepositoryRoot();
+
       try {
         const isolatedConfig = loadRuntimeConfig(root);
+
         const isolatedProject = loadProjectContext(
           root,
           isolatedConfig,
           isolatedConfig.repository.repository_id,
           firstProjectId(isolatedConfig.projects.map((entry) => entry.project_id)),
         );
+
         const isolatedHost = createRuntimeKernelHost({
           repositoryRoot: root,
           repositoryId: isolatedConfig.repository.repository_id,
@@ -1997,6 +2206,7 @@ describe('runtime kernel boundary', () => {
           runtimeRevision: () => ({ sourceRevision: 'source-1', currentRevision: 1 }),
           casWriter: () => ({ applied: true }),
         });
+
         const kernel = await createRuntimeKernel(root, isolatedHost);
         const authorityText = await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8');
         await writeFile(
@@ -2024,6 +2234,7 @@ describe('runtime kernel boundary', () => {
   });
   test('rejects malformed composition proofs before exposing a host', () => {
     const candidates: unknown[] = [null, {}, Object.freeze({ schema: 'RuntimeKernelHostProof/v1' })];
+
     for (const candidate of candidates) {
       expect(() => invokeUntrusted(createRuntimeKernelHostWithProof, [candidate])).toThrow(/authentication proof/);
     }
@@ -2050,6 +2261,7 @@ describe('runtime kernel boundary', () => {
         throw new Error('CAS callback must not run');
       },
     };
+
     const valid: TrustedAuthentication = {
       schema: 'TrustedHostAuthentication/v1',
       repositoryRoot,
@@ -2060,6 +2272,7 @@ describe('runtime kernel boundary', () => {
       configRevision: config.config_revision,
       permittedOperations: ['runtime.read'],
     };
+
     const invalidAuthentications: unknown[] = [
       { ...valid, schema: 'TrustedHostAuthentication/v2' },
       { ...valid, repositoryRoot: '' },
@@ -2073,6 +2286,7 @@ describe('runtime kernel boundary', () => {
       { ...valid, permittedOperations: ['runtime.read', 'runtime.read'] },
       { ...valid, permittedOperations: ['runtime.admin'] },
     ];
+
     for (const authentication of invalidAuthentications) {
       expect((): unknown => invokeUntrusted(trustedHostCapability, [{ authentication, services: callbacks }])).toThrow(
         /schema|repository|tenant|project|integration|principal|config revision|permitted operations/i,
@@ -2081,24 +2295,30 @@ describe('runtime kernel boundary', () => {
   });
   test('rejects stale trusted-host configuration before loading project services', async () => {
     let serviceCalls = 0;
+
     const services = {
       resolveIdentity: () => {
         serviceCalls += 1;
+
         return identity();
       },
       verifyApproval: () => {
         serviceCalls += 1;
+
         return null;
       },
       runtimeRevision: () => {
         serviceCalls += 1;
+
         return { sourceRevision: 'source-1', currentRevision: 1 };
       },
       casWriter: () => {
         serviceCalls += 1;
+
         return { applied: true };
       },
     };
+
     const authentication: TrustedAuthentication = {
       schema: 'TrustedHostAuthentication/v1',
       repositoryRoot,
@@ -2109,6 +2329,7 @@ describe('runtime kernel boundary', () => {
       configRevision: config.config_revision + 1,
       permittedOperations: ['runtime.read'],
     };
+
     await Promise.resolve(
       expect(createTrustedHostComposition(trustedHostCapability({ authentication, services }))).rejects.toThrow(
         /configuration revision is stale or forged/i,
@@ -2119,6 +2340,7 @@ describe('runtime kernel boundary', () => {
   test('test-only composition proof issuer refuses production mode', () => {
     const previousNodeEnvironment = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
+
     try {
       expect(() => createRuntimeKernelHostProofForCompositionRoot(hostBindings())).toThrow(
         /test-only trusted host issuer is unavailable outside a test process/,
@@ -2140,11 +2362,13 @@ describe('runtime kernel boundary', () => {
       VITEST: process.env.VITEST,
       BUN_TEST: process.env.BUN_TEST,
     };
+
     try {
       for (const [key, value] of Object.entries({ NODE_ENV: nodeEnv, VITEST: vitest, BUN_TEST: bunTest })) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
+
       if (accepted) expect(() => createRuntimeKernelHostProofForCompositionRoot(hostBindings())).not.toThrow();
       else
         expect(() => createRuntimeKernelHostProofForCompositionRoot(hostBindings())).toThrow(
@@ -2159,19 +2383,23 @@ describe('runtime kernel boundary', () => {
   });
   test('rejects forged workflow capabilities before inspecting requests', async () => {
     let inspected = false;
+
     const request = new Proxy(
       {},
       {
         ownKeys() {
           inspected = true;
+
           return [];
         },
         get() {
           inspected = true;
+
           return undefined;
         },
       },
     );
+
     await Promise.resolve(
       expect(Promise.resolve(invokeUntrusted(prepareWorkflowExecution, [{}, request]))).rejects.toThrow(
         /opaque host capability/,

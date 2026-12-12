@@ -18,7 +18,9 @@ import '../bin/init-core.ts';
 import { createInitializationBundle } from './helpers/init-bundle.ts';
 
 type ExecutionBudget = ReturnType<typeof executionBudget>;
+
 type ControllerBinding = ReturnType<typeof developmentControllerBinding>;
+
 type TerminalCommand = ReturnType<typeof boundedSpawnSync> & { readonly stdout: string; readonly stderr: string };
 
 interface PreparedController {
@@ -58,7 +60,9 @@ function isPreparedController(value: unknown): value is PreparedController {
   const candidate = value;
   const packageBinding = candidate.package_binding;
   const qualification = candidate.qualification;
+
   if (!isRecord(packageBinding) || !isRecord(qualification)) return false;
+
   return (
     typeof candidate.engine === 'string' &&
     typeof candidate.package_root === 'string' &&
@@ -94,6 +98,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
 
   let retained = false;
   let invocation = 0;
+
   const execute = (
     executable: string,
     packageRoot: string,
@@ -104,6 +109,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
   ): TerminalCommand => {
     invocation++;
     const pinnedSpawn: Parameters<typeof boundedSpawnSync>[0] = spawnSync;
+
     const result = boundedSpawnSync(
       pinnedSpawn,
       executable,
@@ -123,12 +129,15 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
       },
       label,
     );
+
     if (commandOutcomeUnknown(result)) retained = true;
+
     try {
       requireTerminalCommand(result, label);
     } catch (error) {
       retained = true;
       const failures: unknown[] = [error];
+
       for (const [stream, bytes] of [
         ['stdout', result.stdout],
         ['stderr', result.stderr],
@@ -143,19 +152,25 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
           failures.push(failure);
         }
       }
-      if (failures.length > 1) throw new AggregateError(failures, 'Contained command and diagnostic retention failed.');
+
+      if (failures.length > 1)
+        throw new AggregateError(failures, 'Contained command and diagnostic retention failed.', { cause: error });
       throw error;
     }
+
     assert.ok(
       typeof result.stdout === 'string' && typeof result.stderr === 'string',
       'Contained command must return UTF-8 diagnostic streams.',
     );
+
     return { ...result, stdout: result.stdout, stderr: result.stderr };
   };
 
   let prepared: PreparedController;
+
   try {
     const result = execute(process.execPath, bundle, [driver], Infinity, budget, 'contained package prepare+verify');
+
     if (result.stderr) process.stderr.write(result.stderr);
     assert.equal(result.status, 0, result.stderr);
     const parsed: unknown = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1) ?? '');
@@ -176,7 +191,9 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
       throw error;
     }
   };
+
   const cleanupTimeout = budget.cleanupTimeout();
+
   if (cleanupTimeout <= 0) {
     retained = true;
     console.error('Contained package cleanup reserve exhausted; retained: ' + root);
@@ -184,6 +201,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
   }
 
   let closed = false;
+
   return {
     binding: prepared.package_binding.digest,
     cleanupHookOptions: { timeout: cleanupTimeout },
@@ -196,6 +214,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
     },
     run(args: readonly string[], childBudget: ExecutionBudget): ContainedRun {
       assert.equal(retained, false, 'Contained package cannot be reused after drift or unknown child outcome.');
+
       const result = execute(
         prepared.engine,
         prepared.package_root,
@@ -204,9 +223,12 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
         childBudget,
         'contained public run',
       );
+
       const text = result.status === 0 ? result.stdout : result.stderr;
       const parsed: unknown = JSON.parse(text.trim().split(/\r?\n/).at(-1) ?? '');
+
       if (!isRecord(parsed)) throw new Error('Contained public run returned a non-object JSON payload.');
+
       return { ...result, payload: parsed };
     },
     caseBudget(): ExecutionBudget {
@@ -214,10 +236,13 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
     },
     async close(): Promise<void> {
       if (closed) return;
+
       if (retained) {
         console.warn('Contained package and consumer state retained: ' + root);
+
         return;
       }
+
       try {
         assert.ok(budget.cleanupTimeout() >= cleanupTimeout, 'Contained package cleanup reserve was spent.');
         assertUnchanged();
@@ -229,8 +254,10 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
       }
       // Bun hook timeouts are uncatchable. Keep custody visible before deletion
       // starts, and never retry an interrupted or deferred cleanup.
+
       retained = true;
       console.warn('Contained package cleanup pending; outcome unknown until completion: ' + root);
+
       try {
         await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         closed = true;
@@ -241,6 +268,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
           console.error('Contained package cleanup failed; outcome unknown: ' + root);
           throw error;
         }
+
         console.warn('Terminal contained package cleanup deferred: ' + root);
       }
     },

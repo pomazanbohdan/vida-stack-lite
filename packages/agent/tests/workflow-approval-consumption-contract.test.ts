@@ -62,6 +62,7 @@ for (const status of ['commit_unknown', 'applied', 'aborted']) {
     const input = { ...reservedRecord(), status, terminal_at: '2026-10-15T00:00:01Z' };
     assert.deepEqual(parseWorkflowApprovalConsumptionRecord(input), input);
     rejectRecord({ ...reservedRecord(), status });
+
     for (const terminal_at of [undefined, null, '2026-02-30T00:00:00Z', '2026-10-15', 42])
       rejectRecord({ ...input, terminal_at });
   });
@@ -85,6 +86,7 @@ for (const key of ['stage_id', 'approval_id', 'tenant', 'project'] as const) {
       const input = { ...reservedRecord(), binding: { ...reservedRecord().binding, [key]: value } };
       assert.deepEqual(parseWorkflowApprovalConsumptionRecord(input), input);
     }
+
     for (const value of ['', 'a'.repeat(129), 'space id', 'path/id', 'ідентифікатор', '.id', 1])
       rejectRecord({ ...reservedRecord(), binding: { ...reservedRecord().binding, [key]: value } });
   });
@@ -95,19 +97,24 @@ test('store, fencing and digest rules remain distinct from approval identity rul
     const input = { ...reservedRecord(), store_id };
     assert.deepEqual(parseWorkflowApprovalConsumptionRecord(input), input);
   }
+
   for (const store_id of ['.', '..', 'a'.repeat(129), 'store:id', 'store/id'])
     rejectRecord({ ...reservedRecord(), store_id });
+
   const upper = {
     ...reservedRecord(),
     store_generation: reservedRecord().store_generation.toUpperCase(),
     fencing_token: reservedRecord().fencing_token.toUpperCase(),
     attempt_id: 'b'.repeat(64),
   };
+
   assert.deepEqual(parseWorkflowApprovalConsumptionRecord(upper), upper);
+
   for (const value of ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64), 42]) {
     rejectRecord({ ...reservedRecord(), attempt_id: value });
     rejectRecord({ ...reservedRecord(), binding: { ...reservedRecord().binding, operation_hash: value } });
   }
+
   rejectRecord({ ...reservedRecord(), fencing_token: 'not-a-fencing-token' });
   rejectRecord({ ...reservedRecord(), store_generation: 'not-a-generation' });
   rejectRecord({ ...reservedRecord(), reserved_at: '2026-02-30T00:00:00Z' });
@@ -119,6 +126,7 @@ test('approval accepts null-prototype data and rejects nonplain records and bind
   Object.setPrototypeOf(input, null);
   Object.setPrototypeOf(input.binding, null);
   assert.deepEqual(parseWorkflowApprovalConsumptionRecord(input), reservedRecord());
+
   for (const value of [null, undefined, [], 1, 'record']) rejectRecord(value);
   rejectRecord(Object.setPrototypeOf(reservedRecord(), { classMarker: true }));
   const nonplainBinding = reservedRecord().binding;
@@ -132,11 +140,13 @@ test('approval requires its record and binding fields to be own enumerable keys'
     Object.defineProperty(input, key, { enumerable: false });
     rejectRecord(input);
   }
+
   for (const key of Object.keys(reservedRecord().binding)) {
     const input = reservedRecord();
     Object.defineProperty(input.binding, key, { enumerable: false });
     rejectRecord(input);
   }
+
   const terminal = { ...reservedRecord(), status: 'applied', terminal_at: '2026-10-15T00:00:01Z' };
   Object.defineProperty(terminal, 'terminal_at', { enumerable: false });
   rejectRecord(terminal);
@@ -156,12 +166,14 @@ for (const [label, failure] of [
     });
     let didThrow = false;
     let thrown: unknown;
+
     try {
       parseWorkflowApprovalConsumptionRecord(input);
     } catch (error: unknown) {
       didThrow = true;
       thrown = error;
     }
+
     assert.ok(didThrow);
     assert.equal(thrown, failure);
   });

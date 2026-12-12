@@ -19,6 +19,7 @@ export function createWorkflowReconciliationAuthorization(
   );
   const attempt = work.execution.assignment_attempts.find((entry) => entry.attempt_id === request.attemptId);
   assert.ok(attempt, 'Reconciliation fixture has no matching Host attempt.');
+
   return {
     schema: 'WorkflowAttemptReconciliationAuthorization/v1',
     principal,

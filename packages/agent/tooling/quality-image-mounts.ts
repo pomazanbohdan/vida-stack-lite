@@ -6,19 +6,24 @@ function canonicalDirectory(candidate: string, label: string): string {
   if (!path.isAbsolute(candidate) || path.resolve(candidate) !== candidate)
     throw new Error(`Quality image ${label} must be a canonical absolute path.`);
   let resolved: string;
+
   try {
     resolved = realpathSync(candidate);
     const stat = lstatSync(candidate);
+
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('not a real directory');
   } catch {
     throw new Error(`Quality image ${label} must be an existing real directory.`);
   }
+
   if (resolved !== candidate) throw new Error(`Quality image ${label} must not use a path alias.`);
+
   return resolved;
 }
 
 function contains(parent: string, candidate: string): boolean {
   const relative = path.relative(parent, candidate);
+
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
 }
 
@@ -29,6 +34,7 @@ function overlaps(left: string, right: string): boolean {
 function aliases(left: string, right: string): boolean {
   const leftStat = statSync(left);
   const rightStat = statSync(right);
+
   return leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino;
 }
 
@@ -85,12 +91,15 @@ function writableMounts(
   const coverage = canonicalDirectory(path.join(packageRoot, 'coverage'), 'coverage mount');
   const temporary = canonicalDirectory(path.join(packageRoot, '.tmp'), 'temporary mount');
   const mountpoint = canonicalDirectory(nodeModules, 'dependency mountpoint');
+
   if (readdirSync(mountpoint).length !== 0) throw new Error('Quality image dependency mountpoint must be empty.');
   assertNoMountOverlap([coverage, temporary, mountpoint]);
+
   if ([coverage, temporary].some((root) => !contains(packageRoot, root)))
     throw new Error('Quality image writable package mounts must stay inside the image package.');
   assertNoAliases([coverage, temporary], [repository]);
   assertWritableDisjoint([coverage, temporary], [sourceRepository, dependencyRoot, stage]);
+
   return { coverage, temporary, mountpoint };
 }
 
@@ -103,6 +112,7 @@ export function qualityImageMountArguments(image: QualityExecutionImage, stageDi
   const dependencyRoot = canonicalDirectory(image.dependency_root, 'dependency root');
   const stage = canonicalDirectory(stageDirectory, 'stage directory');
   assertInputRootsDisjoint(repository, packageRoot, sourceRepository, dependencyRoot, stage);
+
   const { coverage, temporary, mountpoint } = writableMounts(
     repository,
     packageRoot,
@@ -146,5 +156,6 @@ export function trustedQualityRoots(image: QualityExecutionImage, stageDirectory
   assertNoMountOverlap([coverage, temporary]);
   assertWritableDisjoint([coverage, temporary], [sourceRepository, dependencyRoot, stage]);
   assertNoAliases([coverage, temporary], [repository]);
+
   return { stage, coverage, temporary };
 }

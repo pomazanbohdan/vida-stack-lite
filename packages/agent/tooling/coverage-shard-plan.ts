@@ -60,6 +60,7 @@ function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {
   if (!boundedArray(tests, maxSelectedTests)) throw new Error('Coverage shard test selection exceeds its bound.');
   const rows = [...tests];
   const paths = new Set<string>();
+
   for (const row of rows) {
     if (
       typeof row !== 'object' ||
@@ -73,6 +74,7 @@ function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {
       throw new Error('Coverage shard test input is malformed or duplicated.');
     paths.add(row.path);
   }
+
   return rows.sort((left, right) => comparePath(left.path, right.path));
 }
 
@@ -85,10 +87,12 @@ function validateReviews(
     throw new Error('Coverage shard resource review scope is malformed.');
   const selected = new Map(tests.map((row) => [row.path, row]));
   const result = new Map<string, ReviewedTestResource>();
+
   for (const review of reviews) {
     if (typeof review !== 'object' || review === null || Object.keys(review).sort(comparePath).join(',') !== reviewKeys)
       throw new Error('Coverage shard resource review is malformed.');
     const input = selected.get(review.test_file);
+
     if (
       !input ||
       !safeRelativePath(review.test_file) ||
@@ -105,6 +109,7 @@ function validateReviews(
     )
       throw new Error('Coverage shard resource review is stale, foreign, or malformed.');
     const resources = new Set<string>();
+
     for (const resource of review.shared_resources) {
       if (
         typeof resource !== 'string' ||
@@ -116,8 +121,10 @@ function validateReviews(
         throw new Error('Coverage shard resource review contains an invalid resource.');
       resources.add(resource);
     }
+
     result.set(review.test_file, review);
   }
+
   return result;
 }
 
@@ -127,7 +134,9 @@ function assignment(
   ordinal: number,
 ): CoverageShardAssignment {
   const selection = canonicalJson(inputs.map((input) => ({ path: input.path, sha256: input.sha256 })));
+
   if (selection === undefined) throw new Error('Coverage shard selection cannot be serialized.');
+
   return {
     shard_id: `shard-${String(ordinal).padStart(4, '0')}`,
     tests: inputs.map((input) => input.path),
@@ -145,39 +154,50 @@ function appendKnownWaves(
   let bucketResources: [Set<string>, Set<string>] = [new Set(), new Set()];
   let resourceOwners = new Map<string, 0 | 1>();
   let ordinal = 0;
+
   const flush = () => {
     const assignments = buckets.flatMap((bucket, index) =>
       bucket.length ? [assignment(bucket, bucketResources[index]!, ++ordinal)] : [],
     );
+
     if (assignments.length) waves.push({ exclusive: false, assignments });
     buckets = [[], []];
     bucketResources = [new Set(), new Set()];
     resourceOwners = new Map();
   };
+
   for (const input of inputs) {
     const review = reviews.get(input.path);
+
     if (!review) continue;
+
     if (review.exclusive_run) {
       flush();
       ordinal += 1;
       waves.push({ exclusive: true, assignments: [assignment([input], new Set(review.shared_resources), ordinal)] });
       continue;
     }
+
     let owners = new Set(
       review.shared_resources.map((resource) => resourceOwners.get(resource)).filter((owner) => owner !== undefined),
     );
+
     if (owners.size > 1) {
       flush();
       owners = new Set();
     }
+
     const bucket = owners.size === 1 ? [...owners][0]! : buckets[0].length <= buckets[1].length ? 0 : 1;
     buckets[bucket].push(input);
+
     for (const resource of review.shared_resources) {
       bucketResources[bucket].add(resource);
       resourceOwners.set(resource, bucket);
     }
   }
+
   flush();
+
   return waves;
 }
 
@@ -192,10 +212,12 @@ export function planCoverageShards(
   const reviews = validateReviews(eligibility, tests, reviewScopeSha256);
   const waves = appendKnownWaves(tests, reviews);
   let ordinal = waves.reduce((count, wave) => count + wave.assignments.length, 0);
+
   for (const input of tests) {
     if (reviews.has(input.path)) continue;
     ordinal += 1;
     waves.push({ exclusive: true, assignments: [assignment([input], new Set(), ordinal)] });
   }
+
   return { schema: 'VidaCoverageShardPlan/v1', concurrency: 2, waves };
 }

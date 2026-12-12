@@ -24,17 +24,21 @@ import {
 } from './helpers/public-prewriter-fixture.ts';
 
 type PublicFailure = { readonly status: string; readonly message: string };
+
 type ChildResult = {
   readonly payload: unknown;
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
 };
+
 type HostStateRow = { readonly kind: string; readonly payload: string };
+
 type LedgerProjection = {
   readonly claims: readonly { readonly status: string; readonly resources: readonly string[] }[];
   readonly tickets: readonly { readonly status: string }[];
 };
+
 type WorkProjection = {
   readonly execution: {
     readonly assignment_attempts: readonly {
@@ -51,29 +55,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`${label} must be an object`);
+
   return value;
 }
 
 function requireUnknownArray(value: unknown, label: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+
   return value;
 }
 
 function requireString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`${label} must be a string`);
+
   return value;
 }
 
 function requireStringArray(value: unknown, label: string): string[] {
   const values = requireUnknownArray(value, label);
+
   return values.map((entry, index) => {
     if (typeof entry !== 'string') throw new Error(`${label} item ${index} must be a string`);
+
     return entry;
   });
 }
 
 function parsePublicFailure(value: unknown): PublicFailure {
   const failure = requireRecord(value, 'public failure');
+
   return {
     status: requireString(failure.status, 'public failure status'),
     message: requireString(failure.message, 'public failure message'),
@@ -82,34 +92,43 @@ function parsePublicFailure(value: unknown): PublicFailure {
 
 function readLedger(value: unknown): LedgerProjection {
   const ledger = requireRecord(value, 'ledger');
+
   const claims = requireUnknownArray(ledger.claims, 'ledger claims').map((entry, index) => {
     const claim = requireRecord(entry, `ledger claim ${index}`);
+
     return {
       status: requireString(claim.status, `ledger claim ${index} status`),
       resources: requireStringArray(claim.resources, `ledger claim ${index} resources`),
     };
   });
+
   const tickets = requireUnknownArray(ledger.tickets, 'ledger tickets').map((entry, index) => {
     const ticket = requireRecord(entry, `ledger ticket ${index}`);
+
     return { status: requireString(ticket.status, `ledger ticket ${index} status`) };
   });
+
   return { claims, tickets };
 }
 
 function readWork(value: unknown): WorkProjection {
   const work = requireRecord(value, 'work');
   const execution = requireRecord(work.execution, 'work execution');
+
   const assignmentAttempts = requireUnknownArray(execution.assignment_attempts, 'assignment attempts').map(
     (entry, index) => {
       const attempt = requireRecord(entry, `assignment attempt ${index}`);
       const lease = requireRecord(attempt.lease, `assignment attempt ${index} lease`);
+
       return {
         status: requireString(attempt.status, `assignment attempt ${index} status`),
         lease: { ticket_id: requireString(lease.ticket_id, `assignment attempt ${index} ticket id`) },
       };
     },
   );
+
   const lease = requireRecord(work.lease, 'work lease');
+
   return {
     execution: { assignment_attempts: assignmentAttempts },
     lease: { ticket_id: requireString(lease.ticket_id, 'work lease ticket id') },
@@ -118,7 +137,9 @@ function readWork(value: unknown): WorkProjection {
 
 function rowValue(rows: readonly { readonly kind: string; readonly value: unknown }[], kind: string): unknown {
   const row = rows.find((candidate) => candidate.kind === kind);
+
   if (row === undefined) throw new Error(`Host state row ${kind} is missing`);
+
   return row.value;
 }
 
@@ -129,13 +150,16 @@ function parseInvocation(result: SpawnSyncReturns<string>): ChildResult {
   const stderr = result.stderr;
   const output = result.status === 0 ? stdout : stderr;
   const lastLine = output.trim().split(/\r?\n/).at(-1);
+
   if (lastLine === undefined) throw new Error('child process returned invalid JSON result');
   let payload: unknown;
+
   try {
     payload = JSON.parse(lastLine);
   } catch {
     throw new Error('child process returned invalid JSON result');
   }
+
   return { status: result.status, stdout, stderr, payload };
 }
 
@@ -155,6 +179,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 test('audit invocation rejects unknown process outcomes before reading output', () => {
   const secret = 'private-timeout-output';
+
   for (const result of [
     invocationResult({ status: null, signal: 'SIGTERM', stderr: secret }),
     invocationResult({ status: 1, signal: 'SIGTERM', stderr: secret }),
@@ -198,20 +223,26 @@ test('audit diagnostics distinguish expiry, CAS and artifact validation without 
       },
       exit: {},
     });
+
     return parsePublicFailure(output[0]);
   };
+
   const expired = await publicFailure(new Error('ownership lease expired token=private-expiry-secret'));
   const stale = await publicFailure(new Error('CAS version changed Authorization: Bearer private-cas-secret'));
+
   const malformed = await publicFailure(
     new Error('synthesis summary has unsupported fields secret://private-artifact-secret'),
   );
+
   expect(new Set([expired.message, stale.message, malformed.message]).size).toBe(3);
+
   for (const result of [expired, stale, malformed]) {
     expect(result.status).toBe('blocked');
     expect(result.message).toContain('Phase:');
     expect(result.message).toContain('Next action:');
     expect(JSON.stringify(result)).not.toContain('private-');
   }
+
   const unknown = await publicFailure(new Error('password=never-publish-this https://example.test/private-path'));
   expect(unknown.message).not.toContain('never-publish-this');
   expect(unknown.message).not.toContain('private-path');
@@ -247,6 +278,7 @@ test('audit research constraints retain confirmed citations and reject missing s
       },
     ],
   } satisfies Pick<ResearchResult, 'result_id' | 'source_refs' | 'findings'>;
+
   expect(citedResearchConstraints(result)).toEqual([
     'Research research-fixture/scope-guard [current-code]: Retain the exact same-file writer guard.',
   ]);
@@ -257,9 +289,11 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
   const root = mkdtempSync(path.join(tmpdir(), 'vida-writer-admission-'));
   let fixtureComplete = false;
   let closeSessionDatabase: (() => void) | undefined;
+
   try {
     const bundle = path.join(root, 'tools', 'agents');
     mkdirSync(bundle, { recursive: true });
+
     for (const entry of [
       'src',
       'dist',
@@ -279,12 +313,14 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       path.join(bundle, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
+
     const invoke = (entry: string, args: string[]) =>
       spawnSync('bun', [path.join(bundle, 'bin', entry), ...args], {
         cwd: bundle,
         encoding: 'utf8',
         windowsHide: true,
       });
+
     const initialized = invoke('init.ts', [
       '--project-root',
       root,
@@ -293,6 +329,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       '--project',
       'writer-project',
     ]);
+
     expect(initialized.status, initialized.stderr).toBe(0);
     mkdirSync(path.join(root, 'src'), { recursive: true });
     writeFileSync(path.join(root, 'src', 'task.ts'), 'export const task = true;\n');
@@ -370,6 +407,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       risk: 'low',
       change_kind: 'fix',
     });
+
     const args = [
       '--project-root',
       root,
@@ -394,23 +432,28 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       '--workflow',
       'task_execution',
     ];
+
     const prepared = parseInvocation(invoke('run.ts', [...args, '--intake', path.join(workDir, 'intake.json')]));
     expect(prepared.status, prepared.stderr).toBe(0);
     const dbPath = path.join(root, '.agent', 'work', 'session-handoff.v1.sqlite');
+
     const rows = (): Array<{ readonly kind: string; readonly value: unknown }> => {
       const db = new Database(dbPath, { readonly: true });
+
       try {
         return db
           .query<HostStateRow, []>('SELECT kind,payload FROM agent_host_state')
           .all()
           .map((row) => {
             const value: unknown = JSON.parse(row.payload);
+
             return { kind: row.kind, value };
           });
       } finally {
         db.close();
       }
     };
+
     const initialLedger = rowValue(rows(), 'ledger');
     const activeClaim = readLedger(initialLedger).claims.find((claim) => claim.status === 'active');
     expect(activeClaim).toBeDefined();
@@ -419,6 +462,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
     const workspaceId = requireString(workPayload.workspace_id, 'work workspace id');
     const sessionDatabase = new Database(dbPath);
     closeSessionDatabase = () => sessionDatabase.close();
+
     const sessionHost = new HostStateStore(
       sessionDatabase,
       workspaceId,
@@ -428,6 +472,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       undefined,
       root,
     );
+
     const sessionLedger = new MastraSessionLedger(
       sessionDatabase,
       workspaceId,
@@ -435,21 +480,27 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       root,
       sessionHost,
     );
+
     const workBinding = requireRecord(workPayload.binding, 'persisted work binding');
+
     const identity = {
       repository_id: requireString(workBinding.repository_id, 'work repository id'),
       project_ids: requireStringArray(workBinding.project_ids, 'work project ids'),
       integrations_digest: requireString(workBinding.integrations_digest, 'work integrations digest'),
       work_id: requireString(workBinding.lifecycle_work_id, 'work identity id'),
     };
+
     const fixtureWork = sessionHost.readHostStateSnapshot(identity).work;
+
     if (!fixtureWork || fixtureWork.workspace_id !== workspaceId)
       throw new Error('current Host snapshot did not contain the expected work');
+
     const publicFixture = {
       args,
       publicRun: (publicArgs: string[]) => {
         const result = parseInvocation(invoke('run.ts', publicArgs));
         expect(result.status, result.stderr).toBe(0);
+
         return result.payload;
       },
       sync: () => sessionLedger.resume('writer-work', 1),
@@ -458,18 +509,22 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
       attempt: 1,
       work: fixtureWork,
     };
+
     await runTaskSynthesisPublicActions(publicFixture);
     const prewriter = await runSourcePrewriterPublicActions(publicFixture);
     const priorRows = rows();
     const priorLedger = rowValue(priorRows, 'ledger');
     const priorWork = rowValue(priorRows, 'work');
     const priorSessionJournal = sessionLedger.resume('writer-work', 1);
+
     if (!priorSessionJournal) throw new Error('prewriter session journal is unavailable');
     expect(priorSessionJournal).toEqual(prewriter);
     const version = requireRecord(prewriter.version, 'prewriter state version');
     const revision = version.revision;
     const digest = requireString(version.digest, 'state version digest');
+
     if (typeof revision !== 'number') throw new Error('state version revision must be a number');
+
     const stale = parseInvocation(
       invoke('run.ts', [
         ...args,
@@ -481,11 +536,13 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
         digest,
       ]),
     );
+
     expect(stale.status).toBe(1);
     const staleRows = rows();
     expect(rowValue(staleRows, 'ledger')).toEqual(priorLedger);
     expect(rowValue(staleRows, 'work')).toEqual(priorWork);
     expect(sessionLedger.resume('writer-work', 1)).toEqual(priorSessionJournal);
+
     const issued = parseInvocation(
       invoke('run.ts', [
         ...args,
@@ -497,6 +554,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
         digest,
       ]),
     );
+
     expect(issued.status, issued.stderr).toBe(0);
     const issuedPayload = requireRecord(issued.payload, 'issued result');
     expect(issuedPayload.status).toBe('wave_issued');
@@ -505,15 +563,20 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
     expect(firstIssuedAction.host_attempt_id).toBeDefined();
     const issuedRequest = parseSessionBridgeRequest(firstIssuedAction.request);
     const taskWorkflow = config.workflows.task_execution;
+
     if (!taskWorkflow) throw new Error('configured task workflow is missing');
     const writerStage = taskWorkflow.stages.find((stage) => stage.id === 'develop_task');
+
     if (!writerStage) throw new Error('configured task writer stage is missing');
+
     const configuredWriterIndex = writerStage.assignments.findIndex(
       (assignment) => assignment.role === 'developer-orchestrator' && assignment.profile === 'executor',
     );
+
     expect(writerStage.kind).toBe('develop');
     expect(configuredWriterIndex).toBeGreaterThanOrEqual(0);
     const configuredWriter = writerStage.assignments[configuredWriterIndex];
+
     if (!configuredWriter) throw new Error('configured task writer assignment is missing');
     expect(issuedRequest.workflow_id).toBe('task_execution');
     expect(issuedRequest.stage_id).toBe(writerStage.id);
@@ -546,6 +609,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
     fixtureComplete = true;
   } finally {
     closeSessionDatabase?.();
+
     if (fixtureComplete) rmSync(root, { recursive: true, force: true });
     else console.error(`Retained incomplete audit writer fixture: ${root}`);
   }
@@ -555,9 +619,11 @@ test('committed prewriter report returns persisted state when attached preparati
   const root = mkdtempSync(path.join(tmpdir(), 'vida-prewriter-ack-'));
   let fixtureComplete = false;
   let closeSessionDatabase: (() => void) | undefined;
+
   try {
     const bundle = path.join(root, 'tools', 'agents');
     mkdirSync(bundle, { recursive: true });
+
     for (const entry of [
       'src',
       'dist',
@@ -577,12 +643,14 @@ test('committed prewriter report returns persisted state when attached preparati
       path.join(bundle, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
+
     const invoke = (entry: string, args: string[]) =>
       spawnSync('bun', [path.join(bundle, 'bin', entry), ...args], {
         cwd: bundle,
         encoding: 'utf8',
         windowsHide: true,
       });
+
     const initialized = invoke('init.ts', [
       '--project-root',
       root,
@@ -591,6 +659,7 @@ test('committed prewriter report returns persisted state when attached preparati
       '--project',
       'writer-project',
     ]);
+
     expect(initialized.status, initialized.stderr).toBe(0);
     mkdirSync(path.join(root, 'src'), { recursive: true });
     writeFileSync(path.join(root, 'src', 'task.ts'), 'export const task = true;\n');
@@ -668,6 +737,7 @@ test('committed prewriter report returns persisted state when attached preparati
       risk: 'low',
       change_kind: 'fix',
     });
+
     const args = [
       '--project-root',
       root,
@@ -692,17 +762,21 @@ test('committed prewriter report returns persisted state when attached preparati
       '--workflow',
       'task_execution',
     ];
+
     const prepared = parseInvocation(invoke('run.ts', [...args, '--intake', path.join(workDir, 'intake.json')]));
     expect(prepared.status, prepared.stderr).toBe(0);
     const dbPath = path.join(root, '.agent', 'work', 'session-handoff.v1.sqlite');
     const sessionDatabase = new Database(dbPath);
     closeSessionDatabase = () => sessionDatabase.close();
+
     const workRow = sessionDatabase
       .query<{ readonly payload: string }, [string]>('SELECT payload FROM agent_host_state WHERE kind=?')
       .get('work');
+
     if (!workRow) throw new Error('persisted work state is missing');
     const workPayload = requireRecord(JSON.parse(workRow.payload), 'persisted work state');
     const workspaceId = requireString(workPayload.workspace_id, 'work workspace id');
+
     const sessionHost = new HostStateStore(
       sessionDatabase,
       workspaceId,
@@ -712,21 +786,26 @@ test('committed prewriter report returns persisted state when attached preparati
       undefined,
       root,
     );
+
     const sessionLedger = new MastraSessionLedger(sessionDatabase, workspaceId, config, root, sessionHost);
     const workBinding = requireRecord(workPayload.binding, 'persisted work binding');
+
     const fixtureWork = sessionHost.readHostStateSnapshot({
       repository_id: requireString(workBinding.repository_id, 'work repository id'),
       project_ids: requireStringArray(workBinding.project_ids, 'work project ids'),
       integrations_digest: requireString(workBinding.integrations_digest, 'work integrations digest'),
       work_id: requireString(workBinding.lifecycle_work_id, 'work identity id'),
     }).work;
+
     if (!fixtureWork || fixtureWork.workspace_id !== workspaceId)
       throw new Error('current Host snapshot did not contain the expected work');
+
     const publicFixture = {
       args,
       publicRun: (publicArgs: string[]) => {
         const result = parseInvocation(invoke('run.ts', publicArgs));
         expect(result.status, result.stderr).toBe(0);
+
         return result.payload;
       },
       sync: () => sessionLedger.resume('writer-work', 1),
@@ -735,9 +814,12 @@ test('committed prewriter report returns persisted state when attached preparati
       attempt: 1,
       work: fixtureWork,
     };
+
     await runTaskSynthesisPublicActions(publicFixture);
     const prewriteJournal = sessionLedger.resume('writer-work', 1);
+
     if (!prewriteJournal) throw new Error('prewriter session journal is unavailable');
+
     const issued = parseInvocation(
       invoke('run.ts', [
         ...args,
@@ -749,25 +831,33 @@ test('committed prewriter report returns persisted state when attached preparati
         prewriteJournal.version.digest,
       ]),
     );
+
     expect(issued.status, issued.stderr).toBe(0);
     const issuedPayload = requireRecord(issued.payload, 'issued result');
     expect(issuedPayload.status).toBe('wave_issued');
+
     const issuedActions = requireUnknownArray(issuedPayload.issued_actions, 'issued actions').map((entry) =>
       requireRecord(entry, 'issued action'),
     );
+
     const plannerEntry = issuedActions.find((entry) => {
       const request = requireRecord(entry.request, 'issued action request');
+
       return request.role === 'source-planner';
     });
+
     if (!plannerEntry || typeof plannerEntry.issue_id !== 'string')
       throw new Error('configured source planner issuance is missing');
     const plannerRequest = parseSessionBridgeRequest(plannerEntry.request);
+
     const preparation = createPrewriterPreparationObservation(
       { issue_id: plannerEntry.issue_id, request: plannerRequest },
       { work: fixtureWork, workId: 'writer-work' },
       1,
     );
+
     const summary = JSON.stringify(preparation);
+
     const observation = {
       schema: 'VidaSessionObservation/v1',
       action_id: plannerRequest.action_id,
@@ -779,9 +869,11 @@ test('committed prewriter report returns persisted state when attached preparati
       output_digest: canonicalJsonDigest(summary),
       evidence_refs: preparation.evidence_refs,
     };
+
     const reportPath = path.join(root, '.agent', 'work', 'writer-work', 'planner-report.json');
     writeFileSync(reportPath, JSON.stringify(observation));
     const issuedVersion = requireRecord(issuedPayload.state_version, 'issued state version');
+
     const reportArgs = [
       ...args,
       '--report',
@@ -791,17 +883,22 @@ test('committed prewriter report returns persisted state when attached preparati
       '--expected-digest',
       requireString(issuedVersion.digest, 'issued state version digest'),
     ];
+
     const reported = requireRecord(publicFixture.publicRun(reportArgs), 'committed prewriter report result');
     expect(reported.status).toBe('report_retrieved');
     expect(reported.recorded_observation).toEqual(observation);
     const committed = sessionLedger.resume('writer-work', 1);
+
     if (!committed) throw new Error('committed prewriter journal is unavailable');
+
     const committedItem = [...committed.state.items, ...committed.state.completed.flatMap((wave) => wave.items)].find(
       (item) => item.request.action_id === plannerRequest.action_id,
     );
+
     if (!committedItem?.observation) throw new Error('committed prewriter observation is missing');
     expect(canonicalJsonDigest(committedItem.observation)).toBe(canonicalJsonDigest(observation));
     const retryVersion = committed.version;
+
     const retry = requireRecord(
       publicFixture.publicRun([
         ...args,
@@ -814,6 +911,7 @@ test('committed prewriter report returns persisted state when attached preparati
       ]),
       'prewriter report retry result',
     );
+
     expect(retry.status).toBe('report_retrieved');
     const conflictingSummary = summary + ' ';
     writeFileSync(
@@ -824,6 +922,7 @@ test('committed prewriter report returns persisted state when attached preparati
         output_digest: canonicalJsonDigest(conflictingSummary),
       }),
     );
+
     const conflicting = parseInvocation(
       invoke('run.ts', [
         ...args,
@@ -835,11 +934,13 @@ test('committed prewriter report returns persisted state when attached preparati
         retryVersion.digest,
       ]),
     );
+
     expect(conflicting.status).toBe(1);
     expect(parsePublicFailure(conflicting.payload).status).toBe('blocked');
     fixtureComplete = true;
   } finally {
     closeSessionDatabase?.();
+
     if (fixtureComplete) rmSync(root, { recursive: true, force: true });
     else console.error(`Retained incomplete prewriter acknowledgement fixture: ${root}`);
   }

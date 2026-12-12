@@ -13,11 +13,15 @@ export function runtimePackageBeforeimageFixture(parent: string, bundle: string,
   const boundPaths = JSON.stringify([...currentPaths].sort());
   const root = mkdtempSync(path.join(parent, 'runtime-beforeimage-'));
   onRoot(root);
+
   const relativePaths = currentPaths.map((file) => {
     if (!file.startsWith(bundle + '/')) throw new Error('Runtime beforeimage path is outside its bundle');
+
     return file.slice(bundle.length + 1);
   });
+
   const changedPath = relativePaths.find((file) => file.endsWith('/runtime-kernel.ts'));
+
   if (!changedPath) throw new Error('Runtime beforeimage needs the maintained kernel resource');
   const changedFile = path.join(root, changedPath);
   mkdirSync(path.dirname(changedFile), { recursive: true });
@@ -29,6 +33,7 @@ export function runtimePackageBeforeimageFixture(parent: string, bundle: string,
     ]),
   );
   const changedAccess = requireSafeRepositoryAccess(root);
+
   const access: Parameters<typeof sourceSnapshots.snapshotRuntimePackageSources>[0] = {
     fileExists: (file, label) => (file === changedPath ? changedAccess : currentAccess).fileExists(file, label),
     readBytes: (file, label) =>
@@ -45,10 +50,13 @@ export function runtimePackageBeforeimageFixture(parent: string, bundle: string,
         maxBytes,
       ),
   };
+
   const snapshotRuntimePackageSources = sourceSnapshots.snapshotRuntimePackageSources;
   const before = snapshotRuntimePackageSources(access, bundle, currentPaths);
   const current = snapshotRuntimePackageSources(currentAccess, bundle, currentPaths);
+
   if (before.digest === current.digest) throw new Error('Runtime beforeimage data did not change');
+
   return {
     root,
     access,
@@ -64,16 +72,21 @@ export function runtimePackageBeforeimageFixture(parent: string, bundle: string,
             JSON.stringify([...selectedPaths].sort()) !== boundPaths
           )
             throw new Error('Runtime beforeimage snapshot escaped its selected package');
+
           return before;
         },
       );
+
       let restored = false;
+
       const restore = () => {
         if (restored) return;
         snapshotSpy.mockRestore();
         restored = true;
       };
+
       let failure: { error: unknown } | undefined;
+
       try {
         return await body(restore);
       } catch (error) {

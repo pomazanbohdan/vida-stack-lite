@@ -60,6 +60,7 @@ export {
 } from './host-capability.js';
 
 const CONFIG_FILE = LEGACY_RUNTIME_CONFIGURATION_PATH;
+
 const PROJECT_LOADER_BUNDLE_FILES = [
   'runtime-package/src/config/project-activation.ts',
   'runtime-package/src/config/project-configuration.ts',
@@ -101,10 +102,12 @@ export function assertProjectConfigurationBundleCapability(): void {
 export function activeRuntimeConfigurationSource(access: SafeRepositoryAccess): RuntimeConfigurationSource {
   return selectedRuntimeConfigurationSource(access);
 }
+
 const CONFIG_SCHEMA_ID = 'https://agent-runtime.invalid/schemas/agent-runtime-config.v1.schema.json';
 const CONFIG_SCHEMA_SHA256 = 'c93825de8336fa161ede5e5c8d539fe5b3492c7d495f809d97e3fd0662fed108';
 const CONFIG_SCHEMA_FILE = fileURLToPath(new URL('../../schemas/agent-runtime-config.v1.schema.json', import.meta.url));
 const resourceRoot = path.dirname(path.dirname(CONFIG_SCHEMA_FILE));
+
 const RUNTIME_PACKAGE_ROOT = existsSync(path.join(resourceRoot, 'package.json'))
   ? resourceRoot
   : path.dirname(resourceRoot);
@@ -112,10 +115,13 @@ const RUNTIME_PACKAGE_ROOT = existsSync(path.join(resourceRoot, 'package.json'))
 /** Package resources are owned by the executing npm package, never the consumer. */
 export function runtimePackageAccess(): SafeRepositoryAccess {
   const access = requireSafeRepositoryAccess(RUNTIME_PACKAGE_ROOT);
+
   const manifest = JSON.parse(readRuntimePackageResourceText(access, 'package.json', 'runtime package identity')) as {
     name?: unknown;
   };
+
   assertCondition(manifest.name === 'vida-agent', 'runtime package identity differs');
+
   return access;
 }
 
@@ -130,6 +136,7 @@ export function readRuntimePackageResourceBytes(
     path.resolve(access.repository_root) === realpathSync(RUNTIME_PACKAGE_ROOT),
     'runtime package access root differs',
   );
+
   return readRuntimePackageSourceResourceBytes(access, target, label, maxBytes);
 }
 
@@ -141,9 +148,11 @@ export function readRuntimePackageResourceText(
   maxBytes = MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
 ): string {
   const bytes = readRuntimePackageResourceBytes(access, target, label, maxBytes);
+
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 /** Logical inventory paths never expose a developer home or consumer checkout. */
+
 export function runtimePackageCodePaths(
   bundle: string,
   access: SafeRepositoryAccess = runtimePackageAccess(),
@@ -153,11 +162,13 @@ export function runtimePackageCodePaths(
     'runtime package access root differs',
   );
   // Discovery keeps the existing scanner; byte consumers retain live SafeAccess checks.
+
   return runtimeExecutableInventory(
     access.repository_root,
     resourceRoot === RUNTIME_PACKAGE_ROOT ? 'source' : 'dist',
   ).map((file) => bundle + '/' + file);
 }
+
 export const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 const MAX_CONFIG_DEPTH = 64;
 const MAX_SNAPSHOT_NODES = 50_000;
@@ -190,15 +201,20 @@ export const PATH_PROFILE_KEYS = [
 ] as const;
 
 export type PathProfileKey = (typeof PATH_PROFILE_KEYS)[number];
+
 export type RepositoryMode = 'monorepo';
+
 export type ProcessingScope = 'whole_repository' | 'selected_project';
+
 export type FlowIntent =
   | 'information_research'
   | 'implementation_new'
   | 'implementation_change'
   | 'bug_fix'
   | 'task_execution';
+
 export type WorkflowStageKind = 'research' | 'synthesize' | 'develop' | 'validate' | 'test' | 'deliver';
+
 export type MutationScope = 'none' | 'repository_source';
 
 function hasSourceWriteTool(allowedTools: readonly string[]): boolean {
@@ -206,6 +222,7 @@ function hasSourceWriteTool(allowedTools: readonly string[]): boolean {
 }
 
 export type PathProfileValues = { readonly [key in PathProfileKey]: string };
+
 export type PathProfileOverride = Partial<Record<Exclude<PathProfileKey, 'repository_root'>, string>>;
 
 export interface PathProfileConfig {
@@ -220,6 +237,7 @@ export interface TrustedPathProfileOverride {
   readonly scope_id: string;
   readonly paths: PathProfileOverride;
 }
+
 export interface AgentRoleProfile {
   readonly model: string;
   readonly reasoning: string;
@@ -280,7 +298,9 @@ export interface WorkItemSelection {
 }
 
 export type ResearchDecisionActivationClass = 'always_on' | 'lane_entry' | 'triggered_domain' | 'closure_reflection';
+
 export type ResearchDecisionPrivacy = 'public' | 'internal' | 'sensitive_redacted';
+
 export type ResearchDecisionInstructionStatus = 'active' | 'disabled';
 
 export interface ResearchDecisionInstruction {
@@ -529,24 +549,30 @@ export function applyProductModelToRuntimeConfig(
     mappedIds.length === modelIds.length && mappedIds.every((id) => modelIds.includes(id)),
     'product model projects require a complete explicit legacy project mapping',
   );
+
   const mapId = (id: string): string => {
     const mapped = mapping[id] ?? id;
     assertCondition(modelIds.includes(mapped), 'project reference has no product model match: ' + id);
+
     return mapped;
   };
+
   const operationalProjects = new Map(base.projects.map((project) => [mapId(project.project_id), project]));
+
   const projects = checkedModel.projects.map((product) => {
     const operational = operationalProjects.get(product.project_id);
     assertCondition(
       operational !== undefined,
       'product model project has no operational template: ' + product.project_id,
     );
+
     return {
       ...product,
       delivery_group: operational!.delivery_group,
       ...(operational!.path_overrides === undefined ? {} : { path_overrides: operational!.path_overrides }),
     };
   });
+
   const next: AgentRuntimeConfig = {
     ...base,
     schema: 'AgentRuntimeConfig/v1',
@@ -573,12 +599,14 @@ export function applyProductModelToRuntimeConfig(
     })),
     projects,
   };
+
   checkedModel.projects.forEach((project) =>
     assertCondition(
       projects.some((entry) => entry.project_id === project.project_id),
       'product model project was lost',
     ),
   );
+
   return validateRuntimeConfig(next);
 }
 
@@ -586,6 +614,7 @@ export function applyProductModelToRuntimeConfig(
 export function productModelForRuntimeConfig(config: AgentRuntimeConfig): ProductModelDefinition {
   const { prefix: _prefix, ...repository } = config.repository;
   const projects = config.projects.map(({ delivery_group: _group, path_overrides: _overrides, ...product }) => product);
+
   return productModelSchema.parse({
     schema: 'ProductModel/v1',
     version: 1,
@@ -607,8 +636,11 @@ type AjvConstructor = new (options?: Record<string, unknown>) => {
   addSchema(schema: object): unknown;
   compile(schema: object): ((value: unknown) => boolean) & { errors?: ErrorObject[] | null };
 };
+
 const Ajv2020Constructor = Ajv2020 as unknown as AjvConstructor;
+
 type ConfigValidator = ((value: unknown) => boolean) & { errors?: ErrorObject[] | null };
+
 type JsonSnapshot = null | string | boolean | number | JsonSnapshot[] | { [key: string]: JsonSnapshot };
 
 function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T {
@@ -636,6 +668,7 @@ function listOrEmpty<T>(value: readonly T[] | null | undefined): readonly T[] {
 function denseIndex(key: PropertyKey, length: number): boolean {
   const text = String(key);
   const canonical = /^(0|[1-9][0-9]*)$/.test(text);
+
   return [false, [false, Number(text) < length][Number(canonical)]!][Number(typeof key === 'string')]!;
 }
 
@@ -646,18 +679,24 @@ function yamlText(value: unknown): boolean {
 function yamlMergeItem(item: unknown): boolean {
   const record = [{}, item][Number(isYamlObject(item))] as Record<string, unknown>;
   const key = [{}, record.key][Number(isYamlObject(record.key))] as Record<string, unknown>;
+
   return key.value === '<<';
 }
 
 const OPAQUE_SECRET_REFERENCE = new RegExp('^secret://[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$');
 const SENSITIVE_CONFIG_KEY = /(?:password|passphrase|secret|token|api_?key|credential)/i;
+
 const SENSITIVE_LITERAL =
   /["']?(?:password|passphrase|secret|token|api[_-]?key|apikey|authorization|cookie|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)["']?\s*[:=]\s*["']?[^&\s,"'}]+/i;
+
 const SENSITIVE_TOKEN_LITERAL =
   /\b(?:bearer\s+[A-Za-z0-9._~+/-]{8,}|basic\s+[A-Za-z0-9+/]{8,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/i;
+
 const SENSITIVE_URL_USERINFO = /https?:\/\/[^/\s:@]+:[^/\s@]+@/i;
+
 function credentialLiteral(key: string, child: unknown): boolean {
   if (typeof child !== 'string') return false;
+
   return SENSITIVE_CONFIG_KEY.test(key)
     ? !OPAQUE_SECRET_REFERENCE.test(child)
     : SENSITIVE_LITERAL.test(child) || SENSITIVE_TOKEN_LITERAL.test(child) || SENSITIVE_URL_USERINFO.test(child);
@@ -669,6 +708,7 @@ function cacheMatches(cached: CachedConfig | undefined, digest: string): boolean
 
 function formatAjvErrors(errors: ErrorObject[] | null | undefined): string {
   const safeList = listOrEmpty(errors);
+
   return safeList
     .map(
       (error) =>
@@ -687,6 +727,7 @@ function snapshotDescriptor(value: object, key: PropertyKey, label: string, enum
     [!enumerable, (descriptor as PropertyDescriptor).enumerable === true].some(Boolean),
     label + ' must contain own data properties',
   );
+
   return descriptor as PropertyDescriptor;
 }
 
@@ -699,6 +740,7 @@ function snapshotJson(
 ): JsonSnapshot {
   assertCondition(depth <= MAX_CONFIG_DEPTH, 'runtime config exceeds the depth budget');
   const kind = typeof value;
+
   return choose(
     value === null,
     () => null,
@@ -711,6 +753,7 @@ function snapshotJson(
             kind === 'number',
             () => {
               assertCondition(isCanonicalJsonNumber(value), label + ' must contain canonical JSON numbers');
+
               return value as number;
             },
             () => {
@@ -720,6 +763,7 @@ function snapshotJson(
               seen.add(objectValue);
               state.nodes += 1;
               assertCondition(state.nodes <= MAX_SNAPSHOT_NODES, 'runtime config exceeds the node budget');
+
               const result = choose<JsonSnapshot>(
                 Array.isArray(objectValue),
                 () => {
@@ -727,15 +771,18 @@ function snapshotJson(
                   assertCondition(Number.isSafeInteger(length), label + ' has an invalid length');
                   assertCondition((length as number) >= 0, label + ' has an invalid length');
                   const keys = Reflect.ownKeys(objectValue);
+
                   const validIndexes = keys
                     .filter((key) => key !== 'length')
                     .every((key) => denseIndex(key, length as number));
+
                   assertCondition(
                     keys.length === (length as number) + 1,
                     label + ' must be a dense array without extra properties',
                   );
                   assertCondition(keys.includes('length'), label + ' must be a dense array without extra properties');
                   assertCondition(validIndexes, label + ' must be a dense array without extra properties');
+
                   return Array.from({ length: length as number }, (_, index) =>
                     snapshotJson(
                       snapshotDescriptor(objectValue, String(index), label + '[' + index + ']').value,
@@ -748,10 +795,12 @@ function snapshotJson(
                 },
                 () => {
                   assertCondition(isPlainRecord(objectValue), label + ' must be a plain object');
+
                   const resultObject: Record<string, JsonSnapshot> = Object.create(null) as Record<
                     string,
                     JsonSnapshot
                   >;
+
                   Reflect.ownKeys(objectValue).forEach((key) => {
                     assertCondition(typeof key === 'string', label + ' contains a symbol key');
                     const textKey = key as string;
@@ -768,10 +817,13 @@ function snapshotJson(
                       ),
                     });
                   });
+
                   return resultObject;
                 },
               );
+
               seen.delete(objectValue);
+
               return result as JsonSnapshot;
             },
           ),
@@ -785,6 +837,7 @@ export function snapshotRuntimeConfig(value: unknown): unknown {
 
 function assertRelativeSafe(value: string, label: string): void {
   const parts = value.split('/');
+
   const unsafe = [
     !value,
     /\p{Cc}/u.test(value),
@@ -794,7 +847,9 @@ function assertRelativeSafe(value: string, label: string): void {
     /^[A-Za-z]:/.test(value),
     parts.some((part) => part.includes(':')),
   ].some(Boolean);
+
   assertCondition(!unsafe, label + ' must be repository-relative');
+
   const unsafeSegments = parts.some((part) =>
     [
       part === '',
@@ -806,7 +861,9 @@ function assertRelativeSafe(value: string, label: string): void {
       ),
     ].some(Boolean),
   );
+
   assertCondition(!unsafeSegments, label + ' contains an unsafe path segment');
+
   const ambiguous = [
     value !== '.',
     parts.some((part) =>
@@ -818,6 +875,7 @@ function assertRelativeSafe(value: string, label: string): void {
       ].some(Boolean),
     ),
   ].every(Boolean);
+
   assertCondition(!ambiguous, label + ' contains a normalization-ambiguous segment');
 }
 
@@ -828,6 +886,7 @@ export function resolveConfigPath(repositoryRoot: string, relativePath: string, 
   const relative = path.relative(root, target);
   const escapes = [relative === '..', relative.startsWith('..' + path.sep), path.isAbsolute(relative)].some(Boolean);
   assertCondition(!escapes, label + ' escapes repository root');
+
   return target;
 }
 
@@ -840,6 +899,7 @@ function assertRegularSchemaFile(file: string, expectedSha256 = CONFIG_SCHEMA_SH
     createHash('sha256').update(raw, 'utf8').digest('hex') === expectedSha256,
     'runtime config schema content is not canonical',
   );
+
   return raw;
 }
 
@@ -849,12 +909,15 @@ function isYamlObject(value: unknown): boolean {
 
 function yamlNodeChildren(node: Record<string, unknown>): readonly unknown[] {
   const items = [[], node.items as unknown[]][Number(Array.isArray(node.items))]!;
+
   return items.flatMap((item) => {
     const object = isYamlObject(item);
     const record = [{}, item as Record<string, unknown>][Number(object)]!;
+
     const values = Object.keys(record)
       .filter((key) => ['key', 'value'].includes(key))
       .map((key) => record[key]);
+
     return [[item], values][Number([object, values.length > 0].every(Boolean))]!;
   });
 }
@@ -871,11 +934,13 @@ function assertSafeYamlNode(node: unknown, seen = new WeakSet<object>(), depth =
       assertCondition(!yamlText(record.anchor), 'runtime YAML anchors are forbidden');
       assertCondition(!yamlText(record.tag), 'runtime YAML explicit/custom tags are forbidden');
       const items = record.items;
+
       const merge = choose(
         Array.isArray(items),
         () => (items as unknown[]).some((item) => yamlMergeItem(item)),
         () => false,
       );
+
       assertCondition(!merge, 'runtime YAML merge keys are forbidden');
       yamlNodeChildren(record).forEach((child) => assertSafeYamlNode(child, seen, depth + 1));
       seen.delete(node as object);
@@ -887,14 +952,17 @@ function assertSafeYamlNode(node: unknown, seen = new WeakSet<object>(), depth =
 /** Bound collection nesting before the YAML Composer's recursive traversal. */
 function assertYamlSyntaxDepth(token: CST.Token): void {
   const pending = [{ token, depth: 0 }];
+
   while (pending.length > 0) {
     const current = pending.pop()!;
     assertCondition(current.depth <= MAX_CONFIG_DEPTH, 'runtime YAML exceeds the depth budget');
+
     if (current.token.type === 'document') {
       if (current.token.value) pending.push({ token: current.token.value, depth: current.depth });
     } else if (CST.isCollection(current.token)) {
       for (const item of current.token.items) {
         if (item.key) pending.push({ token: item.key, depth: current.depth + 1 });
+
         if (item.value) pending.push({ token: item.value, depth: current.depth + 1 });
       }
     }
@@ -911,6 +979,7 @@ function* boundedYamlTokens(raw: string): Generator<CST.Token> {
 /** Shared strict syntax boundary; the caller must validate its document schema. */
 export function parseRuntimeConfigDocument(raw: string): unknown {
   assertCondition(Buffer.byteLength(raw, 'utf8') <= MAX_CONFIG_BYTES, 'runtime YAML is too large');
+
   const composer = new Composer({
     schema: 'core',
     uniqueKeys: true,
@@ -918,19 +987,24 @@ export function parseRuntimeConfigDocument(raw: string): unknown {
     prettyErrors: false,
     strict: true,
   });
+
   let document: Document.Parsed | undefined;
+
   for (const next of composer.compose(boundedYamlTokens(raw), true, raw.length)) {
     assertCondition(document === undefined, 'runtime YAML parse failed: Source contains multiple documents');
     document = next;
   }
+
   if (document === undefined) throw new RuntimeConfigError('runtime YAML document is unavailable');
   const issues = [...document.errors, ...document.warnings].map((issue) => issue.message).join('; ');
   assertCondition(issues.length === 0, 'runtime YAML parse failed: ' + issues);
   assertSafeYamlNode(document.contents);
+
   return document.toJS({ maxAliasCount: 0, mapAsMap: false });
 }
 
 let schemaValidator: ConfigValidator | undefined;
+
 function validator(): ConfigValidator {
   return choose(
     Boolean(schemaValidator),
@@ -945,6 +1019,7 @@ function validator(): ConfigValidator {
       );
       const ajv = new Ajv2020Constructor({ strict: true, allErrors: true, ownProperties: true });
       schemaValidator = ajv.compile(schema as object) as ConfigValidator;
+
       return schemaValidator;
     },
   );
@@ -971,23 +1046,29 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
     [config.research_decision.paths.cache, 'research decision cache path'],
     [config.research_decision.paths.activation_history, 'activation history path'],
   ];
+
   const markerPaths = config.repository.root_markers.map(
     (marker) => [marker, 'repository marker ' + marker] as [string, string],
   );
+
   const repositoryPaths: [string, string][] = [[config.repository.project_root, 'repository project root']];
+
   const projectPaths = config.projects.flatMap((project) => {
     const overrideSource = [{}, project.path_overrides as PathProfileOverride][
       Number(Boolean(project.path_overrides))
     ]!;
+
     const overrides = Object.entries(overrideSource)
       .filter((entry) => entry[1] !== undefined)
       .map(([key, value]) => [value, 'project ' + project.project_id + ' path override ' + key] as [string, string]);
+
     const areaPaths = Object.values(project.documents.requirements.areas).flatMap((area) => [
       area.business,
       area.system,
       area.acceptance,
       area.test_cases,
     ]);
+
     return [
       [project.project_root, 'project ' + project.project_id + ' root'],
       [project.documents.root, 'project ' + project.project_id + ' documents root'],
@@ -1000,16 +1081,19 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
       ...overrides,
     ] as [string, string][];
   });
+
   const knowledgePaths = config.knowledge.sources.flatMap((source) =>
     choose(
       source.kind === 'local',
       () => [[source.location, 'knowledge source ' + source.id]] as [string, string][],
       () => {
         assertCondition(source.location.startsWith('https://'), 'knowledge source ' + source.id + ' is not HTTPS');
+
         return [] as [string, string][];
       },
     ),
   );
+
   [...base, ...markerPaths, ...repositoryPaths, ...projectPaths, ...knowledgePaths].forEach(([value, label]) =>
     assertRelativeSafe(value, label),
   );
@@ -1029,13 +1113,16 @@ function assertRequiredRepositoryReferences(
       'required reference ' + value + ' is unavailable',
     );
   });
+
   const files = [
     config.repository.sidecar,
     config.repository.policy,
     ...config.knowledge.sources.filter((source) => source.kind === 'local').map((source) => source.location),
   ];
+
   files.forEach((value) => {
     const packagePrefix = config.runtime.bundle + '/';
+
     if (value.startsWith(packagePrefix))
       readRuntimePackageResourceText(
         runtimePackageAccess(),
@@ -1151,15 +1238,18 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition): re
   workflow.stages.forEach((stage) => {
     assertUnique(stage.required_after, 'workflow ' + workflowId + ' stage ' + stage.id + ' prerequisites');
     const predecessors = mapValue(incoming, stage.id, []);
+
     const match = [
       predecessors.length === stage.required_after.length,
       stage.required_after.every((required) => predecessors.includes(required)),
     ].every(Boolean);
+
     assertCondition(match, 'workflow ' + workflowId + ' stage ' + stage.id + ' prerequisites do not match edges');
   });
   const indegree = new Map([...incoming].map(([id, values]) => [id, values.length]));
   const queue = [workflow.entry_stage];
   const ordered: WorkflowStage[] = [];
+
   const visit = (): void =>
     choose(
       queue.length > 0,
@@ -1177,11 +1267,13 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition): re
       },
       () => undefined,
     );
+
   visit();
   assertCondition(
     ordered.length === workflow.stages.length,
     'workflow ' + workflowId + ' is cyclic or has unreachable stages',
   );
+
   return ordered;
 }
 
@@ -1403,6 +1495,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
       'digest',
     ],
   };
+
   Object.entries(config.artifact_contracts).forEach(([artifactId, contract]) => {
     assertCondition(
       artifactId !== 'ResearchArtifact/v1' && artifactId !== 'ResearchBundle/v1',
@@ -1412,6 +1505,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
     assertCondition(artifactId.endsWith('/v1'), 'artifact contract ' + artifactId + ' is not a final v1 contract');
     assertUnique(contract.required_fields, 'artifact contract ' + artifactId + ' required fields');
     const implementationFields = implementedArtifactFields[artifactId];
+
     if (implementationFields) {
       const configuredFields = [...contract.required_fields].sort().join('\u0000');
       const expectedFields = [...implementationFields].sort().join('\u0000');
@@ -1423,6 +1517,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
   });
   Object.entries(config.workflows).forEach(([workflowId, workflow]) => {
     const ordered = topologicalStages(workflowId, workflow);
+
     for (const stage of ordered) {
       const sourceIds = stage.context_source_ids ?? [];
       const skillRefs = stage.context_skill_refs ?? [];
@@ -1432,19 +1527,23 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
         sourceIds.length + skillRefs.length <= 16,
         'workflow ' + workflowId + ' stage ' + stage.id + ' context selection is too large',
       );
+
       for (const sourceId of sourceIds)
         assertCondition(
           config.knowledge.sources.filter((source) => source.id === sourceId).length === 1,
           'workflow ' + workflowId + ' stage ' + stage.id + ' has an unknown context source',
         );
+
       for (const skillRef of skillRefs)
         assertCondition(
           /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(skillRef) && !skillRef.includes('..'),
           'workflow ' + workflowId + ' stage ' + stage.id + ' has an unsafe context skill ref',
         );
     }
+
     assertWorkflowAssignments(config, workflowId, workflow);
     assertWorkflowArtifacts(config, workflowId, ordered);
+
     if (workflow.assurance_profile !== 'research_light') {
       const position = (kind: WorkflowStageKind): number => ordered.findIndex((stage) => stage.kind === kind);
       const develop = position('develop');
@@ -1453,11 +1552,13 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
       const configuredPrewriter = ordered.find((stage) => stage.id === 'review_source_prewrite');
       const developer = ordered[develop];
       const prewriterRiskFlags = ['security', 'data_loss', 'migration', 'high'];
+
       const isReadOnlyPrewriter = (stage: WorkflowStage): boolean => {
         const sourcePlanner = stage.assignments.find((assignment) => assignment.role === 'source-planner');
         const securityPrewriter = stage.assignments.find((assignment) => assignment.role === 'security-prewriter');
         const stageRiskFlags = stage.risk_flags ?? [];
         const securityRiskFlags = securityPrewriter?.risk_flags ?? [];
+
         return [
           stage.kind === 'validate',
           stage.mode === 'parallel',
@@ -1478,7 +1579,9 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
           Boolean(developer?.required_after.length === 1 && developer.required_after[0] === stage.id),
         ].every(Boolean);
       };
+
       const preDevelopmentValidators = ordered.filter((stage, index) => index < develop && stage.kind === 'validate');
+
       const postWriteValidate = ordered.findIndex(
         (stage, index) =>
           index > develop &&
@@ -1487,11 +1590,13 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
           stage.consumes.includes('ImplementationResult/v1') &&
           stage.produces.includes('ValidationReceipt/v1'),
       );
+
       const preDevelopmentValidatorsValid = configuredPrewriter
         ? preDevelopmentValidators.length === 1 &&
           preDevelopmentValidators[0] === configuredPrewriter &&
           isReadOnlyPrewriter(configuredPrewriter)
         : preDevelopmentValidators.length === 0;
+
       assertCondition(
         preDevelopmentValidatorsValid,
         'code workflow ' +
@@ -1512,6 +1617,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
         'code workflow ' + workflowId + ' terminal stages must be deliver stages',
       );
     }
+
     assertCondition(
       config.orchestration.mastra.workflow_allowlist.includes(workflowId),
       'workflow ' + workflowId + ' is outside the Mastra allowlist',
@@ -1570,10 +1676,12 @@ function assertTeamsAndBindings(config: AgentRuntimeConfig): void {
     config.projects.map((project) => project.project_id),
     'project ids',
   );
+
   const projectIds = new Set([
     config.repository.repository_id,
     ...config.projects.map((project) => project.project_id),
   ]);
+
   const typeIds = new Set(Object.keys(config.work_items.types));
   const providerIds = new Set<string>();
   const providerProjects = new Set<string>();
@@ -1627,6 +1735,7 @@ function assertTeamsAndBindings(config: AgentRuntimeConfig): void {
       const stage = Object.values(config.workflows)
         .flatMap((workflow) => workflow.stages)
         .find((item) => item.id === stageId);
+
       const profile = config.agents.profiles[profileId];
       assertCondition(
         [Boolean(stage), Boolean(profile)].every(Boolean),
@@ -1717,6 +1826,7 @@ export function validateWorkflowConfiguration(config: AgentRuntimeConfig): Agent
   assertAgentReferences(config);
   assertWorkflowReferences(config);
   assertTeamsAndBindings(config);
+
   return config;
 }
 
@@ -1733,6 +1843,7 @@ export function validateRuntimeConfigRepairTargetBytes(
   assertCondition(bytes.byteLength <= MAX_CONFIG_BYTES, 'runtime YAML is too large');
   const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   assertCondition(Buffer.from(raw, 'utf8').equals(Buffer.from(bytes)), 'runtime YAML bytes are not canonical UTF-8');
+
   return validateRuntimeConfig(parseRuntimeConfigDocument(raw), repositoryRoot, source);
 }
 
@@ -1742,6 +1853,7 @@ export function validateRuntimeConfig(
   source: RuntimeConfigurationSource = CONFIG_FILE,
 ): AgentRuntimeConfig {
   const access = repositoryRoot === undefined ? undefined : requireSafeRepositoryAccess(path.resolve(repositoryRoot));
+
   return validateRuntimeConfigWithAccess(value, repositoryRoot, source, access);
 }
 
@@ -1778,6 +1890,7 @@ function validateRuntimeConfigWithAccess(
     () => assertRequiredRepositoryReferences(config, path.resolve(repositoryRoot as string), access!),
     () => undefined,
   );
+
   return config;
 }
 
@@ -1785,10 +1898,12 @@ interface CachedConfig {
   readonly source_digest: string;
   readonly config: AgentRuntimeConfig;
 }
+
 const configCache = new Map<string, CachedConfig>();
 const authorizedRuntimeConfigs = new WeakSet<object>();
 const authorizedRuntimeConfigRoots = new WeakMap<object, string>();
 const loadedConfigDigests = new WeakMap<object, string>();
+
 const capturedConfigurationBindings = new WeakMap<
   object,
   Readonly<{ repository_root: string; source: RuntimeConfigurationSource; source_digest: string }>
@@ -1798,6 +1913,7 @@ const capturedConfigurationBindings = new WeakMap<
 export function capturedRuntimeConfigurationBinding(config: AgentRuntimeConfig) {
   const binding = capturedConfigurationBindings.get(config);
   assertCondition(binding !== undefined, 'configuration source binding requires a successful loadRuntimeConfig');
+
   return binding!;
 }
 
@@ -1812,6 +1928,7 @@ export function assertLoadedRuntimeConfig(config: AgentRuntimeConfig, repository
   const access = requireSafeRepositoryAccess(boundRoot!);
   assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
   assertConsumerConfigurationInactive(access);
+
   if (repositoryRoot !== undefined) {
     assertCondition(path.isAbsolute(repositoryRoot), 'runtime config root must be absolute');
     assertCondition(
@@ -1835,6 +1952,7 @@ export function readRuntimeConfigurationForObservation(repositoryRoot: string): 
   const root = path.resolve(repositoryRoot);
   const access = repositoryReadOnlyObservation(requireSafeRepositoryAccess(root));
   const snapshot = readRuntimeConfigSnapshot(root, access, configCache.get(root));
+
   return Object.freeze({
     config: freezeJsonValue(structuredClone(snapshot.config)),
     source: snapshot.source,
@@ -1849,15 +1967,18 @@ export function readRuntimeConfigurationForInitializationRecovery(
 ): AgentRuntimeConfig {
   const root = access.repository_root;
   const planned = new Map(missingOutputs.map(({ output, content }) => [resolveConfigPath(root, output), content]));
+
   const references: RuntimeConfigReferenceObservation = {
     fileExists(target, label) {
       return access.fileExists(target, label) || planned.has(target);
     },
     readText(target, label) {
       const content = planned.get(target);
+
       return content !== undefined && !access.fileExists(target, label) ? content : access.readText(target, label);
     },
   };
+
   return freezeJsonValue(readRuntimeConfigSnapshot(root, access, undefined, references).config);
 }
 
@@ -1868,6 +1989,7 @@ export function readRuntimeConfigIdentityForObservation(repositoryRoot: string):
   readonly bundle: string;
 } {
   const snapshot = readRuntimeConfigurationForObservation(repositoryRoot);
+
   return Object.freeze({
     repository_id: snapshot.config.repository.repository_id,
     project_ids: snapshot.config.projects.map((project) => project.project_id),
@@ -1882,15 +2004,18 @@ function loadRuntimeConfigForSelectedSource(repositoryRoot: string): AgentRuntim
   const cached = configCache.get(root);
   const snapshot = readRuntimeConfigSnapshot(root, access, cached);
   const config = snapshot.config;
+
   if (!authorizedRuntimeConfigs.has(config)) authorizedRuntimeConfigs.add(config);
   authorizedRuntimeConfigRoots.set(config, root);
   bindLoadedConfigurationSource(config, snapshot.source);
+
   if (!cacheMatches(cached, snapshot.source_digest))
     configCache.set(root, { source_digest: snapshot.source_digest, config });
   capturedConfigurationBindings.set(
     config,
     Object.freeze({ repository_root: root, source: snapshot.source, source_digest: snapshot.source_digest }),
   );
+
   return config;
 }
 
@@ -1898,16 +2023,19 @@ function loadRuntimeConfigForSelectedSource(repositoryRoot: string): AgentRuntim
 export function assertConsumerConfigurationInactive(access: SafeRepositoryAccess | SafeRepositoryObservation): void {
   const label = 'pending initialization intent';
   const pending = readIdleConfigSlot(access, (view) => view.fileExists(RUNTIME_INITIALIZATION_PENDING_PATH, label));
+
   if (!pending) return;
   const bytes = access.readBytes(RUNTIME_INITIALIZATION_PENDING_PATH, 'pending initialization intent');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   assertCondition(Buffer.from(text, 'utf8').equals(bytes), 'pending initialization intent UTF-8 differs');
   const value: unknown = JSON.parse(text);
+
   const schema = readRuntimePackageResourceText(
     runtimePackageAccess(),
     'schemas/runtime-initialization.v1.schema.json',
     'initialization schema',
   );
+
   const intent = validateRuntimeInitializationReceipt(value, schema);
   assertCondition(
     intent.provenance === 'generated' && intent.workspace_binding_status === 'pending',
@@ -1929,15 +2057,18 @@ function readRuntimeConfigSnapshot(
   const projectFiles = cached ? warmProjectFiles(access) : access;
   const selection = selectRuntimeConfigurationSource(access, projectFiles);
   const source = selection.source;
+
   const loaded =
     source === CONFIG_FILE
       ? readLegacyRuntimeConfiguration(access, root, cached, legacyReferences)
       : readProjectRuntimeConfiguration(projectFiles, root, selection, cached);
+
   assertConsumerConfigurationInactive(access);
   assertCondition(
     recheckRuntimeConfigurationSelection(access, selection, projectFiles),
     'runtime configuration source changed during its read.',
   );
+
   return { ...loaded, source };
 }
 
@@ -1996,10 +2127,13 @@ function hasProjectUpgradeStagingEvidence(access: SafeRepositoryAccess | SafeRep
   const projectStaging =
     observedProjectPathExists(access, '.vida', 'project upgrade staging directory') &&
     access.listFiles('.vida', 'project upgrade staging directory').some(isProjectUpgradeStagingName);
+
   const workRoot = INITIALIZED_PROJECT_PATHS.work;
+
   const databaseStaging =
     observedProjectPathExists(access, workRoot, 'project upgrade database staging directory') &&
     access.listFiles(workRoot, 'project upgrade database staging directory').some(isProjectUpgradeDatabaseStagingName);
+
   return projectStaging || databaseStaging;
 }
 
@@ -2007,15 +2141,20 @@ function hasProjectUpgradeOutputEvidence(access: SafeRepositoryAccess | SafeRepo
   if (!observedProjectPathExists(access, '.vida', 'project upgrade output directory')) return false;
   const entries = access.listFiles('.vida', 'project upgrade output directory');
   // A lone admission gate is legacy reader control. Any other entry keeps the guarded probes.
+
   if (entries.length === 1 && entries[0] === STORAGE_ADMISSION_GATE_FILE) return false;
+
   const fixedOutputExists = PROJECT_UPGRADE_OUTPUT_EVIDENCE_PATHS.some((file) =>
     observedProjectPathExists(access, file, 'project upgrade output evidence'),
   );
+
   if (fixedOutputExists) return true;
   const instructionDirectory = INITIALIZED_PROJECT_PATHS.instructions;
+
   const publishedInstructions =
     observedProjectPathExists(access, instructionDirectory, 'project upgrade instruction output') &&
     access.listFiles(instructionDirectory, 'project upgrade instruction output').length > 0;
+
   return publishedInstructions || hasProjectUpgradeStagingEvidence(access);
 }
 
@@ -2028,19 +2167,23 @@ function selectRuntimeConfigurationSource(
       !hasProjectUpgradeOutputEvidence(access),
       'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
     );
+
     return { source: CONFIG_FILE };
   }
+
   assertProjectConfigurationBundleCapability();
   const activationBytes = files.readText(PROJECT_ACTIVATION_PATH, 'project activation');
   const activation = validateProjectActivation(JSON.parse(activationBytes) as unknown);
   const historyPath = projectUpgradeHistoryPath(activation.operation_id);
   const historyBytes = files.readText(historyPath, 'completed project upgrade history');
+
   const outputs = assertCompletedProjectActivationHistory(
     historyBytes,
     activationBytes,
     activation,
     access.repository_root,
   );
+
   return {
     source: PROJECT_CONFIGURATION_PATHS.project,
     activation,
@@ -2065,6 +2208,7 @@ function recheckRuntimeConfigurationSelection(
       !observedProjectPathExists(access, PROJECT_ACTIVATION_PATH, 'project activation') &&
       !hasProjectUpgradeOutputEvidence(access)
     );
+
   return (
     files.readText(PROJECT_ACTIVATION_PATH, 'project activation') === selection.activation_bytes &&
     files.readText(selection.history_path!, 'completed project upgrade history') === selection.history_bytes
@@ -2084,6 +2228,7 @@ function readLegacyRuntimeConfiguration(
   const capture = (view: SafeRepositoryAccess | SafeRepositoryObservation) => view.readBytes(target, 'runtime config');
   const bytes = cached ? readIdleConfigSlot(access, capture) : capture(access);
   const sourceDigest = runtimeConfigYamlSourceDigest(bytes);
+
   return {
     source_digest: sourceDigest,
     config: cacheMatches(cached, sourceDigest)
@@ -2108,11 +2253,13 @@ function readIdleConfigSlot<T>(
     !access.readVerifiedCaptureBytes
   )
     return read(access);
+
   try {
     return read(repositoryReadOnlyObservation(access));
   } catch (error) {
     // Keep the ordinary reader responsible for lock contention and abandoned-owner recovery.
     if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
+
     return read(access);
   }
 }
@@ -2128,11 +2275,13 @@ function readProjectRuntimeConfiguration(
 } {
   const activationBytes = selection.activation_bytes!;
   const activation = selection.activation!;
+
   const inputs = {
     project: access.readText(PROJECT_CONFIGURATION_PATHS.project, 'project runtime config'),
     agents: access.readText(PROJECT_CONFIGURATION_PATHS.agents, 'project agent config'),
     flows: access.readText(PROJECT_CONFIGURATION_PATHS.flows, 'project flow config'),
   };
+
   const inputDigest = projectConfigurationInputDigest(inputs);
   const receiptBytes = access.readBytes(PROJECT_INITIALIZATION_PATH, 'project initialization receipt');
   const receiptText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(receiptBytes);
@@ -2140,6 +2289,7 @@ function readProjectRuntimeConfiguration(
   const receipt = validateProjectInitializationReceipt(JSON.parse(receiptText) as unknown);
   assertProjectInputIdentity(inputDigest, receipt, activation);
   assertProjectOutputClosure(access, selection.outputs!, receipt.prepared_artifacts);
+
   const sourceDigest = new Bun.CryptoHasher('sha256')
     .update(PROJECT_CONFIGURATION_PATHS.project + '\0')
     .update(activationBytes)
@@ -2150,10 +2300,13 @@ function readProjectRuntimeConfiguration(
     .update('\0')
     .update(receiptBytes)
     .digest('hex');
+
   const config = cacheMatches(cached, sourceDigest)
     ? cached!.config
     : composeProjectConfigurationInputs(inputs, root, PROJECT_CONFIGURATION_PATHS.project).config;
+
   assertCurrentProjectConfigurationBinding(access, config, inputDigest, receipt, inputs);
+
   return { source_digest: sourceDigest, config };
 }
 
@@ -2180,20 +2333,24 @@ function assertProjectOutputClosure(
 ): void {
   const initialization = outputs.filter((output) => output.path === PROJECT_INITIALIZATION_PATH);
   const isConfigInput = (file: string): boolean => Object.values(PROJECT_CONFIGURATION_PATHS).includes(file as never);
+
   const prepared = outputs
     .filter((output) => output.path !== PROJECT_INITIALIZATION_PATH && !isConfigInput(output.path))
     .map(({ path: file, sha256 }) => ({ path: file, sha256 }));
+
   const expected = preparedArtifacts.filter((output) => !isConfigInput(output.path));
   assertCondition(initialization.length === 1, 'activated project initialization output is missing or duplicated');
   assertCondition(
     canonicalJsonDigest(prepared) === canonicalJsonDigest(expected),
     'activated project output closure differs from its receipt',
   );
+
   for (const output of outputs) {
     if (output.path !== PROJECT_INITIALIZATION_PATH && !isConfigInput(output.path)) {
       const digest = new Bun.CryptoHasher('sha256')
         .update(access.readBytes(output.path, 'activated project output'))
         .digest('hex');
+
       assertCondition(digest === output.sha256, 'activated project output changed: ' + output.path);
     }
   }
@@ -2204,9 +2361,11 @@ export function runtimeConfigDigest(config: AgentRuntimeConfig): string {
   // Loaded records have null prototypes; their frozen arrays retain this live hook check.
   canonicalJson([]);
   const existing = loadedConfigDigests.get(config);
+
   if (existing !== undefined) return existing;
   const digest = canonicalJsonDigest(config);
   loadedConfigDigests.set(config, digest);
+
   return digest;
 }
 
@@ -2214,6 +2373,7 @@ export function resolveAgentRoleProfile(repositoryRoot: string, profileId: strin
   assertCondition(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profileId), 'agent role profile id is invalid');
   const profile = loadRuntimeConfig(repositoryRoot).agents.profiles[profileId];
   assertCondition(Boolean(profile), 'agent role profile is not registered: ' + profileId);
+
   return profile as AgentRoleProfile;
 }
 
@@ -2223,16 +2383,20 @@ export function resolveProviderWorkItemKind(
   providerType: string,
 ): WorkItemKind {
   assertLoadedRuntimeConfig(config);
+
   const mapping = config.work_items.provider_mappings.find((item) =>
     [item.provider === provider, item.provider_type === providerType].every(Boolean),
   );
+
   assertCondition(Boolean(mapping), 'work item provider type is not registered: ' + provider + '/' + providerType);
+
   return (mapping as { canonical_kind: WorkItemKind }).canonical_kind;
 }
 
 function wildcardMatch(values: readonly string[], value: string): boolean {
   return [values.includes('*'), values.includes(value)].some(Boolean);
 }
+
 function validateWorkflowSelection(selection: unknown): asserts selection is WorkItemSelection {
   assertCondition(isPlainRecord(selection), 'workflow selection must be a plain object');
   const candidate = selection as Record<string, unknown>;
@@ -2275,6 +2439,7 @@ function validateWorkflowSelection(selection: unknown): asserts selection is Wor
     );
   });
 }
+
 export function requireConfiguredOperation(
   config: AgentRuntimeConfig,
   id: string,
@@ -2292,6 +2457,7 @@ export function requireConfiguredOperation(
     ].every(Boolean),
     'configured operation is unavailable: ' + id,
   );
+
   return operation!;
 }
 
@@ -2315,6 +2481,7 @@ export function selectWorkflow(
     team!.allowed_work_item_kinds.includes(selection.kind),
     'workflow selection work item kind is not allowed for the team',
   );
+
   const matches = [...config.workflow_bindings]
     .sort((left, right) => left.priority - right.priority)
     .filter((binding) => binding.team === selection.team)
@@ -2327,10 +2494,12 @@ export function selectWorkflow(
       ),
     )
     .filter((binding) => binding.labels.every((label) => selection.labels.includes(label)));
+
   const binding = matches[0];
   assertCondition(Boolean(binding), 'no configured workflow binding matches the work item');
   const workflow = config.workflows[(binding as WorkflowBinding).workflow];
   assertCondition(Boolean(workflow), 'selected workflow is not registered');
+
   return Object.freeze({
     binding_id: (binding as WorkflowBinding).id,
     workflow_id: (binding as WorkflowBinding).workflow,
@@ -2342,10 +2511,12 @@ export function validateCandidateIsolation(config: AgentRuntimeConfig): void {
   const bundle = config.runtime.bundle;
   assertRelativeSafe(bundle, 'runtime bundle');
   assertCondition(bundle !== '.', candidateIsolationGap + ': runtime bundle must be a separate directory');
+
   const expectedRoots = [
     [config.runtime.schema_root, bundle + '/schemas'],
     [config.runtime.tooling_root, bundle + '/tooling'],
   ] as const;
+
   expectedRoots.forEach(([actual, expected]) =>
     assertCondition(actual === expected, candidateIsolationGap + ': runtime roots do not match the bundle'),
   );
@@ -2359,5 +2530,6 @@ export function validateCandidateIsolation(config: AgentRuntimeConfig): void {
 export function validateConfiguredRepositoryAccess(repositoryRoot: string): SafeRepositoryAccess {
   const root = path.resolve(repositoryRoot);
   loadRuntimeConfig(root);
+
   return requireSafeRepositoryAccess(root);
 }

@@ -204,6 +204,7 @@ export function validateConfiguredFrontierOwnerRelease(input: {
         )
       : [],
     release = releases[0];
+
   const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
   requireContinuation(
     ticket &&
@@ -263,6 +264,7 @@ export function validateConfiguredFrontierOwnerRelease(input: {
       ),
     'configured frontier original release, resources or FIFO changed; denied without any CAS write',
   );
+
   return { ticket, claim: claims[0]!, release, resources };
 }
 
@@ -271,6 +273,7 @@ export function validateContinuationSourceChangePaths(work: WorkState, changes: 
   const allowed = new Set(work.lifecycle.scope.allowed_paths),
     implementation = work.binding.implementation_paths,
     documentation = work.lifecycle.scope.documentation_paths ?? [];
+
   requireContinuation(
     implementation.every((relative) => allowed.has(relative)) &&
       documentation.every((relative) => allowed.has(relative)),
@@ -305,6 +308,7 @@ function validVersion(value: unknown): value is StateVersion {
 function validScope(value: unknown): value is ScopedSourceSnapshot {
   if (!exactKeys(value, ['schema', 'entries', 'digest'])) return false;
   const scope = value as unknown as ScopedSourceSnapshot;
+
   return (
     scope.schema === 'ScopedSourceSnapshot/v1' &&
     digestPattern.test(scope.digest) &&
@@ -347,6 +351,7 @@ export function validateCurrentSourceScopeBridge(input: {
     'original, current or authorized Source scope is invalid',
   );
   const authorized = new Map<string, ScopedSourceChange>();
+
   for (const change of input.authorizedChanges as readonly ScopedSourceChange[]) {
     requireContinuation(
       exactKeys(change, ['path', 'kind', 'before', 'after']) &&
@@ -384,15 +389,18 @@ export function validateCurrentSourceScopeBridge(input: {
     );
     authorized.set(change.path, change);
   }
+
   const changes = compareScopedSourceSnapshots(input.original, input.current);
   requireContinuation(
     authorized.size === changes.length &&
       changes.every((change) => {
         const authorizedChange = authorized.get(change.path);
+
         return authorizedChange !== undefined && canonicalJsonDigest(authorizedChange) === canonicalJsonDigest(change);
       }),
     'current task Source changed outside the accepted beforeimage bridge',
   );
+
   return input.current;
 }
 
@@ -414,6 +422,7 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
     'native_self_attestation_digest',
     'runtime_accepted',
   ];
+
   requireContinuation(exactKeys(value, keys), 'closed Source transition fields are invalid');
   const transition = value as unknown as RuntimeConfigDeliveryTransition;
   requireContinuation(
@@ -463,6 +472,7 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
       transition.runtime_accepted === false,
     'closed Source transition binding is invalid',
   );
+
   return transition;
 }
 
@@ -477,6 +487,7 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
     'runtime_accepted',
     'writes_host_state',
   ];
+
   requireContinuation(exactKeys(value, keys), 'Source transition proof fields are invalid');
   const proof = value as unknown as ClosedConfigTransitionProof;
   const transition = validateTransition(proof.transition);
@@ -493,6 +504,7 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
       proof.writes_host_state === false,
     'Source transition proof is not a closed current transition',
   );
+
   return proof;
 }
 
@@ -512,6 +524,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
   );
   const proof = value as unknown as ClosedConfigRebindProof;
   const transition = proof.transition;
+
   const hashes = [
     'operation_sha256',
     'operation_plan_digest',
@@ -529,6 +542,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
     'native_self_attestation_digest',
     'original_intake_sha256',
   ] as const;
+
   const refs = [
     'operation_path',
     'receipt_path',
@@ -538,6 +552,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
     'source_correction_ref',
     'original_intake_ref',
   ] as const;
+
   requireContinuation(
     exactKeys(transition, [
       'schema',
@@ -597,6 +612,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
       proof.baseline_config_digest !== transition.target_config_digest,
     'normal config operation or runtime endpoints are invalid',
   );
+
   return proof;
 }
 
@@ -611,6 +627,7 @@ export function deliveredContinuationProofBinding(proof: DeliveredContinuationPr
       successor_manifest_digest: proof.transition.successor_manifest_digest,
       maintenance_generation: undefined,
     };
+
   return {
     workspace_id: proof.transition.fence.workspace_id,
     project_ids: proof.transition.fence.binding.project_ids,
@@ -627,6 +644,7 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
     'next action must be an object',
   );
   const candidate = value as Record<string, unknown>;
+
   if (candidate.kind === 'configured_frontier') {
     requireContinuation(
       exactKeys(candidate, [
@@ -655,8 +673,10 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
         request.run_id === candidate.run_id,
       'configured frontier action binding is invalid',
     );
+
     return { ...candidate, request } as unknown as ConfiguredFrontierContinuationAction;
   }
+
   requireContinuation(candidate.kind === 'historical_terminal_review', 'next action kind is unsupported');
   requireContinuation(
     exactKeys(candidate, [
@@ -704,6 +724,7 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
       request.corrective_execution === undefined,
     'historical terminal review action binding is invalid',
   );
+
   return { ...candidate, request } as unknown as HistoricalTerminalReviewAction;
 }
 
@@ -731,6 +752,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
   requireContinuation(
     engine.requests.every((request) => {
       const item = byAction.get(request.action_id);
+
       return (
         request.run_id === engine.run_id &&
         request.workflow_id === journal.items[0]?.request.workflow_id &&
@@ -752,6 +774,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
       new Set(engine.requests.map((request) => request.action_id)).size === engine.requests.length,
     'configured frontier is not one exact unissued journal action',
   );
+
   return validateDeliveredWorkContinuationAction({
     schema: 'DeliveredWorkContinuationAction/v1',
     kind: 'configured_frontier',
@@ -789,14 +812,17 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       journal.research_wave_exposure === undefined,
     'current prewriter context or original journal differs',
   );
+
   const frontier = projectConfiguredFrontierContinuationAction({
     engine,
     journal,
     targetConfigDigest: runtimeConfigDigest(config),
     currentSourceScope,
   });
+
   const step = /^wave-(0|[1-9][0-9]*)$/.exec(frontier.step_id);
   const waveIndex = step ? Number(step[1]) : -1;
+
   const plan = compileDevelopmentWorkflow(
     config,
     selection.team,
@@ -804,6 +830,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
     selection.risk_flags,
     input.lifecycleRisk,
   );
+
   const wave = plan.waves[waveIndex];
   const developer = plan.waves[waveIndex + 1]?.find((stage) => stage.kind === 'develop');
   requireContinuation(
@@ -831,6 +858,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
           undefined,
           input.lifecycleRisk,
         );
+
         return (
           entry.step_id === 'wave-' + index &&
           entry.items.length === actions.length &&
@@ -869,6 +897,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       canonicalJsonDigest(priorObservations) === canonicalJsonDigest(engine.observations),
     'current prewriter completed prefix differs',
   );
+
   const actions = sessionActionsForWave(
     config,
     selection,
@@ -879,6 +908,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
     undefined,
     input.lifecycleRisk,
   );
+
   requireContinuation(
     actions.length > 0 &&
       actions.every(
@@ -886,6 +916,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       ),
     'current prewriter assignments are missing or permit Source writes',
   );
+
   return actions.map((action) =>
     buildSessionBridgeRequest({
       runId: engine.run_id,
@@ -946,12 +977,15 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
     'action',
     'originalRequestPointer',
   ];
+
   requireContinuation(exactKeys(value, keys), 'continuation request fields are invalid');
   const request = value as unknown as DeliveredWorkContinuationRequest;
+
   const transition =
     request.sourceTransition?.status === 'closed_config_rebind_proven'
       ? validateClosedConfigRebindProof(request.sourceTransition)
       : validateClosedConfigTransitionProof(request.sourceTransition);
+
   const action = validateDeliveredWorkContinuationAction(request.action);
   const proofBinding = deliveredContinuationProofBinding(transition);
   requireContinuation(
@@ -1033,6 +1067,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
       !/\p{Cc}/u.test(request.originalRequestPointer),
     'continuation request identity, scope, transition or action binding is invalid',
   );
+
   return { ...request, action, sourceTransition: transition };
 }
 
@@ -1055,5 +1090,6 @@ export function validateDeliveredWorkContinuationAuthorization(
       authorization.action_digest === canonicalJsonDigest(request.action),
     'continuation authorization differs from its request',
   );
+
   return authorization;
 }

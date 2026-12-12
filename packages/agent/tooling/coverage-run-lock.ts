@@ -7,6 +7,7 @@ interface CoverageRunLock {
   readonly dev: bigint;
   readonly ino: bigint;
 }
+
 const descriptors = new WeakMap<CoverageRunLock, number>();
 
 /** Exclusive custody precedes run staging; an existing lock is never reclaimed. */
@@ -16,6 +17,7 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
   let descriptor: number | undefined;
   let opened = false;
   let owned: CoverageRunLock | undefined;
+
   try {
     descriptor = openSync(lockPath, 'wx', 0o600);
     opened = true;
@@ -25,6 +27,7 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
     descriptors.set(owned, creating);
     descriptor = undefined;
     writeFileSync(creating, JSON.stringify({ schema: 'VidaBunCoverageLock/v1', pid: process.pid }) + '\n');
+
     return owned;
   } catch (error) {
     if (!opened) {
@@ -32,7 +35,9 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
         throw new Error('Bun coverage run is already locked; preserve existing custody.', { cause: error });
       throw error;
     }
+
     const failures: unknown[] = [error];
+
     if (descriptor !== undefined) {
       try {
         closeSync(descriptor);
@@ -40,6 +45,7 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
         failures.push(cleanupError);
       }
     }
+
     if (!owned) failures.push(new Error('Coverage lock identity is unavailable; preserve the lock.'));
     else {
       try {
@@ -48,8 +54,11 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
         failures.push(cleanupError);
       }
     }
+
     if (failures.length > 1)
-      throw new AggregateError(failures, 'Coverage lock acquisition failed and cleanup was incomplete.');
+      throw new AggregateError(failures, 'Coverage lock acquisition failed and cleanup was incomplete.', {
+        cause: error,
+      });
     throw error;
   }
 }
@@ -59,20 +68,25 @@ export function releaseCoverageRunLock(lock: CoverageRunLock): boolean {
   const descriptor = descriptors.get(lock);
   let primaryFailure: { error: unknown } | undefined;
   let descriptorOwned = false;
+
   try {
     if (descriptor !== undefined) {
       const held = fstatSync(descriptor, { bigint: true });
+
       if (!held.isFile() || held.dev !== lock.dev || held.ino !== lock.ino)
         throw new Error('Coverage lock descriptor no longer identifies the owned lock; preserve it.');
       descriptorOwned = true;
     }
+
     let current;
+
     try {
       current = lstatSync(lock.path, { bigint: true });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false;
       throw error;
     }
+
     if (
       !descriptorOwned ||
       !current.isFile() ||
@@ -82,6 +96,7 @@ export function releaseCoverageRunLock(lock: CoverageRunLock): boolean {
     )
       throw new Error('Coverage lock path no longer identifies the owned lock; preserve it.');
     unlinkSync(lock.path);
+
     return true;
   } catch (error) {
     primaryFailure = { error };

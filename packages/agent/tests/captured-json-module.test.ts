@@ -28,11 +28,14 @@ beforeAll(() => {
   // Native and captured files use identical immutable bytes and live outside
   // the package/coverage root, so the native side uses Bun's built-in loader.
   privateDirectory = mkdtempSync(join(tmpdir(), 'vida-captured-json-parity-'));
+
   for (const directory of [nativeDirectory(), capturedDirectory()]) {
     mkdirSync(directory, { mode: 0o700 });
+
     for (const [name, source] of cases) {
       const file = join(directory, `${name}.json`);
       writeFileSync(file, source, { flag: 'wx', mode: 0o600 });
+
       if (directory === capturedDirectory()) capturedPaths.add(file);
     }
   }
@@ -54,6 +57,7 @@ afterAll(() => {
 
 async function importJson(directory: string, name: string): Promise<Record<string, unknown>> {
   const path = join(directory, `${name}.json`);
+
   return (await import(pathToFileURL(path).href, { with: { type: 'json' } })) as Record<string, unknown>;
 }
 
@@ -71,6 +75,7 @@ describe('captured JSON runtime-object parity', () => {
       importJson(nativeDirectory(), name),
       importJson(capturedDirectory(), name),
     ]);
+
     expect(namespaceValues(capturedNamespace)).toEqual(namespaceValues(nativeNamespace));
   });
 

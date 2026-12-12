@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -25,10 +25,12 @@ test('producer observer records 403 without URL or credentials before rejection'
   globalThis.fetch = Object.assign(
     async () => {
       calls++;
+
       return new Response('private body', { status: 403, headers: { 'x-private': 'secret-header' } });
     },
     { preconnect: previous.preconnect },
   );
+
   try {
     await assert.rejects(
       downloadGitHubCIProducerArtifact({
@@ -60,6 +62,7 @@ test('producer observer records 403 without URL or credentials before rejection'
 test('throwing and mutating observer cannot change download or validation', async () => {
   const request = requestFixture();
   const root = mkdtempSync(path.join(tmpdir(), 'vida-observer-isolation-'));
+
   const observer = (event: ProducerDownloadEvent): void => {
     if (event.phase === 'response') event.status = 200;
     globalThis.fetch = Object.assign(
@@ -72,6 +75,7 @@ test('throwing and mutating observer cannot change download or validation', asyn
     );
     throw new Error('observer failure');
   };
+
   try {
     await withStubbedFetch(providerFixture(request, { run: { head_sha: 'f'.repeat(40) } }), async (state) => {
       await assert.rejects(
@@ -100,6 +104,7 @@ test('throwing and mutating observer cannot change download or validation', asyn
         artifact_id: 456,
         observer,
       });
+
       assert.deepEqual(readFileSync(path.join(root, result.transport_path)), transportBytes);
       assert.equal(state.storageAuthorization, null);
       assert.equal(state.zipCalls, 1);
@@ -119,6 +124,7 @@ function requestFixture(target: 'bun-windows-x64' | 'bun-linux-x64' = 'bun-windo
     target,
     source_binding: 'b'.repeat(64),
   };
+
   return { ...body, request_id: releaseDigest(releaseJSON(body)) };
 }
 
@@ -168,6 +174,7 @@ function providerFixture(
     head_repository: { id: 1340911900 },
     ...changes.run,
   };
+
   const job = {
     id: 1234,
     name: request.target === 'bun-linux-x64' ? 'native-linux-x64' : 'native-windows-x64',
@@ -192,9 +199,11 @@ function providerFixture(
           ],
     ...changes.job,
   };
+
   const qualityJob = { ...linuxSteps().qualityJob, ...changes.qualityJob };
   const qualityJobs = changes.qualityJobs ?? [qualityJob];
   const bytes = changes.transport ?? transportBytes;
+
   const artifact = {
     id: 456,
     name: `build-${request.request_id}-123-1`,
@@ -209,6 +218,7 @@ function providerFixture(
     },
     ...changes.artifact,
   };
+
   return {
     run,
     job,
@@ -229,34 +239,45 @@ async function withStubbedFetch<T>(
   }) => Promise<T>,
 ): Promise<T> {
   const previousFetch = globalThis.fetch;
+
   const state: { calls: string[]; zipCalls: number; storageCalls: number; storageAuthorization: string | null } = {
     calls: [],
     zipCalls: 0,
     storageCalls: 0,
     storageAuthorization: null,
   };
+
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
       state.calls.push(url.href);
+
       if (url.hostname === 'api.github.com') {
         if (url.pathname.endsWith('/actions/runs/123/attempts/1')) return Response.json(fixture.run);
+
         if (
           url.pathname === '/repos/pomazanbohdan/vida-stack-lite/contents/.github/workflows/agent-native-delivery.yml'
         )
           return Response.json({ encoding: 'base64', content: workflowBytes.toString('base64') });
+
         if (url.pathname.endsWith('/actions/runs/123/attempts/1/jobs'))
           return Response.json({ jobs: fixture.jobs, total_count: fixture.jobs.length });
+
         if (url.pathname === '/repos/pomazanbohdan/vida-stack-lite/actions/artifacts/456')
           return Response.json(fixture.artifact);
+
         if (url.pathname === '/repos/pomazanbohdan/vida-stack-lite/actions/artifacts/456/zip') {
           state.zipCalls += 1;
+
           return new Response(null, { status: 302, headers: { location: fixture.redirect } });
         }
+
         throw new Error(`unexpected API request: ${url.href}`);
       }
+
       state.storageCalls += 1;
       state.storageAuthorization = new Headers(init?.headers).get('authorization');
+
       return new Response(fixture.bytes, { status: 200 });
     },
     {
@@ -265,6 +286,7 @@ async function withStubbedFetch<T>(
       },
     },
   );
+
   try {
     return await action(state);
   } finally {
@@ -287,6 +309,7 @@ test('producer downloader accepts the completed native producer during an in-pro
       run_attempt: 1,
       artifact_id: 456,
     });
+
     const downloaded = path.join(successRoot, result.transport_path);
     assert.equal(result.run_id, '123');
     assert.equal(result.artifact_id, '456');
@@ -307,6 +330,7 @@ test('producer downloader accepts the completed native producer during an in-pro
       run_attempt: 1,
       artifact_id: 456,
     });
+
     assert.deepEqual(readFileSync(path.join(emptyWindowsRoot, result.transport_path)), transportBytes);
     assert.equal(state.zipCalls, 1);
     assert.equal(state.storageAuthorization, null);
@@ -378,6 +402,7 @@ test('producer downloader accepts the completed native producer during an in-pro
       retained: true,
     },
   ];
+
   for (const negative of negatives) {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-producer-negative-'));
     const fixture = providerFixture(request, negative.changes);
@@ -396,6 +421,7 @@ test('producer downloader accepts the completed native producer during an in-pro
         negative.name,
       );
       const retained = path.join(root, '.tmp/ci-delivery', request.request_id, '123-1-456.zip');
+
       if (negative.retained) {
         assert.deepEqual(readFileSync(retained), transportBytes);
         assert.equal(state.storageCalls, 1);
@@ -417,6 +443,7 @@ function linuxSteps() {
     started_at: '2026-10-30T09:00:01Z',
     completed_at: '2026-10-30T09:00:10Z',
   };
+
   return {
     qualityJob: {
       id: 789,
@@ -454,6 +481,7 @@ test('Linux publication requires its exact successful Source quality job before 
       run_attempt: 1,
       artifact_id: 456,
     });
+
     assert.deepEqual(readFileSync(path.join(successfulRoot, result.transport_path)), transportBytes);
     assert.equal(state.zipCalls, 1);
     assert.equal(state.storageCalls, 1);
@@ -472,6 +500,7 @@ test('Linux publication requires its exact successful Source quality job before 
       run_attempt: 1,
       artifact_id: 456,
     });
+
     assert.deepEqual(readFileSync(path.join(emptyStepsRoot, result.transport_path)), transportBytes);
     assert.equal(state.zipCalls, 1);
     assert.equal(state.storageCalls, 1);
@@ -489,12 +518,14 @@ test('Linux publication requires its exact successful Source quality job before 
       run_attempt: 1,
       artifact_id: 456,
     });
+
     assert.deepEqual(readFileSync(path.join(emptyQualityStepsRoot, result.transport_path)), transportBytes);
     assert.equal(state.zipCalls, 1);
     assert.equal(state.storageCalls, 1);
     assert.equal(state.storageAuthorization, null);
   });
   rmSync(emptyQualityStepsRoot, { recursive: true, force: true });
+
   const negatives: Array<{
     name: string;
     changes: Parameters<typeof providerFixture>[1];
@@ -677,9 +708,11 @@ test('Linux publication requires its exact successful Source quality job before 
       error: /approved native producer profile required/,
     },
   ];
+
   for (const negative of negatives) {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-linux-quality-denial-'));
     const profile = profileFixture(request, negative.artifactHosts);
+
     if (negative.workflowDigest) profile.github.workflow_sha256 = negative.workflowDigest;
     await withStubbedFetch(providerFixture(request, negative.changes), async (state) => {
       await assert.rejects(
@@ -706,10 +739,12 @@ test('Linux publication requires its exact successful Source quality job before 
 test('completed-workflow downloader retains its formation artifact contract', async () => {
   const request = requestFixture();
   const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-completed-formation-'));
+
   const fixture = providerFixture(request, {
     run: { status: 'completed', conclusion: 'success' },
     artifact: { name: `${request.request_id}-1` },
   });
+
   await withStubbedFetch(fixture, async (state) => {
     const result = await downloadGitHubCIDelivery({
       root,
@@ -720,6 +755,7 @@ test('completed-workflow downloader retains its formation artifact contract', as
       run_attempt: 1,
       artifact_id: 456,
     });
+
     assert.deepEqual(readFileSync(path.join(root, result.transport_path)), transportBytes);
     assert.equal(state.storageCalls, 1);
     assert.equal(state.storageAuthorization, null);

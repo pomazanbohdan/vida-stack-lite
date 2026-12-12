@@ -14,8 +14,10 @@ export function moduleUrlResourceShape(
 ): { node: NewExpression; specifier: string } | null {
   if (node?.type !== 'NewExpression' || !isNamedIdentifier(node.callee, 'URL') || node.arguments.length !== 2)
     return null;
+
   const specifier = node.arguments[0],
     base = node.arguments[1];
+
   if (
     specifier?.type !== 'StringLiteral' ||
     base?.type !== 'MemberExpression' ||
@@ -24,5 +26,6 @@ export function moduleUrlResourceShape(
     !isImportMetaProperty(base.object)
   )
     return null;
+
   return { node, specifier: specifier.value };
 }

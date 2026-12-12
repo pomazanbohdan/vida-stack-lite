@@ -54,6 +54,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
   const workId = 'source-preflight-producer-' + randomUUID();
   const threadId = 'source-preflight-thread-' + randomUUID();
   const runId = 'source-preflight-run-' + randomUUID();
+
   const workflowId = Object.keys(currentConfig.workflows).find((id) =>
     currentConfig.workflows[id]?.stages.some((stage) =>
       stage.assignments.some(
@@ -61,30 +62,37 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       ),
     ),
   );
+
   assert.ok(workflowId, 'configured workflow has a Source-writing assignment');
   const workflow = currentConfig.workflows[workflowId];
   assert.ok(workflow, 'configured workflow remains present');
   const workflowBinding = currentConfig.workflow_bindings.find((binding) => binding.workflow === workflowId);
   assert.ok(workflowBinding, 'configured workflow has a project binding');
+
   const sourceStage = workflow.stages.find((stage) =>
     stage.assignments.some(
       (assignment) => currentConfig.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
     ),
   );
+
   assert.ok(sourceStage, 'configured workflow has a Source-writing stage');
+
   const assignmentIndex = sourceStage.assignments.findIndex(
     (assignment) => currentConfig.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
   );
+
   const sourceAssignment = sourceStage.assignments[assignmentIndex];
   assert.ok(sourceAssignment, 'configured Source-writing assignment remains present');
   const configDigest = runtimeConfigDigest(currentConfig);
   const lease = { ticket_id: 'producer-ticket', thread_id: threadId, generation: 1 };
+
   const identity: WorkIdentity = {
     repository_id: currentProjectContext.repository_id,
     project_ids: currentProjectContext.project_ids,
     integrations_digest: currentProjectContext.integrations_digest,
     work_id: workId,
   };
+
   const trustedIdentity: TrustedProjectIdentity = {
     schema: 'TrustedProjectIdentity/v1',
     source: 'authenticated-context',
@@ -94,11 +102,13 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     project: projectId,
     registry_hash: currentProjectContext.registry_hash,
   };
+
   const acIds = ['AC-1'];
   const allowedPaths = ['packages/agent/src'];
   const implementationPaths = ['packages/agent/src/orchestration'];
   const sourceRevision = 'source-1';
   const scopeId = 'scope-1';
+
   const scope: unknown = {
     schema: 'ImplementationScope/v1',
     scope_id: scopeId,
@@ -109,6 +119,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     implementation_paths: implementationPaths,
     attribution: { thread_id: threadId },
   };
+
   const acceptanceContracts = [
     {
       id: 'AC-1',
@@ -117,6 +128,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       evidence: ['test'],
     },
   ];
+
   const acceptance: unknown = {
     schema: 'AcceptanceManifest/v1',
     scope: scopeId,
@@ -124,12 +136,14 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     ac_ids: acIds,
     contracts: acceptanceContracts,
   };
+
   const scopeJson = JSON.stringify(scope);
   const acceptanceJson = JSON.stringify(acceptance);
   assert.ok(scopeJson);
   assert.ok(acceptanceJson);
   const scopeBytes = Buffer.from(scopeJson);
   const acceptanceBytes = Buffer.from(acceptanceJson);
+
   const binding: WorkState['binding'] = {
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
@@ -151,7 +165,9 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     schema_digest: 'schema-1',
     runtime_code_digest: 'runtime-1',
   };
+
   const inputDigest = 'd'.repeat(64);
+
   const operation: Omit<WorkflowAttemptApprovalRequest, 'schema' | 'operation_hash'> = {
     store_id: 'producer-test-store',
     action: 'source.write',
@@ -171,6 +187,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     attempt_id: '',
     lease,
   };
+
   assert.equal(
     Reflect.set(
       operation,
@@ -184,11 +201,13 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     ),
     true,
   );
+
   const request: WorkflowAttemptApprovalRequest = {
     schema: 'WorkflowAttemptApprovalRequest/v1',
     ...operation,
     operation_hash: canonicalJsonDigest(operation),
   };
+
   const packetUnsigned: Omit<DevelopmentTaskPacket, 'digest'> = {
     schema: 'DevelopmentTaskPacket/v1',
     packet_id: 'packet-1',
@@ -218,11 +237,13 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     source_revision: sourceRevision,
     lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
+
   const taskPacket: DevelopmentTaskPacket = { ...packetUnsigned, digest: canonicalJsonDigest(packetUnsigned) };
   const writerActionId = 'e'.repeat(64);
   const writerIssueId = '11111111-1111-4111-8111-111111111111';
   const writerSummary = 'source preparation observed';
   const writerOutputDigest = canonicalJsonDigest(writerSummary);
+
   const writerItem: MastraLedgerItem = {
     request: {
       schema: 'VidaSessionRequest/v1',
@@ -250,6 +271,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       evidence_refs: [],
     },
   };
+
   const journalState: MastraSessionLedgerSnapshot['state'] = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspaceId,
@@ -260,12 +282,15 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     completed: [{ step_id: sourceStage.id, items: [writerItem] }],
     items: [],
   };
+
   const journal: MastraSessionLedgerSnapshot = {
     state: journalState,
     version: { revision: 1, digest: canonicalJsonDigest(journalState) },
     resume_status: 'ready',
   };
+
   const writerEvidenceRef = observedReceiptEvidenceReference(journal, writerActionId, writerOutputDigest);
+
   const preparationMechanics: ReadonlyArray<{
     kind: LifecycleArtifactReference['kind'];
     mechanics: readonly string[];
@@ -276,12 +301,14 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     { kind: 'change_impact_pre', mechanics: ['affected_paths', 'invalidation', 'rollback'] },
     { kind: 'documentation_validation', mechanics: ['current_inventory', 'current_clear'] },
   ];
+
   const preparations = preparationMechanics.map(({ kind, mechanics }) => {
     const observations = mechanics.map((mechanic) => ({
       mechanic,
       actual: 'Observed current evidence for the configured Source preflight fixture.',
       evidence_ref: writerEvidenceRef,
     }));
+
     const record = lifecyclePreparationObservationSchema.parse({
       schema: 'LifecyclePreparationObservation/v1',
       record_id: `${kind}-${workId}`,
@@ -299,7 +326,9 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       observations,
       gaps: [],
     });
+
     const bytes = Buffer.from(JSON.stringify(record));
+
     const reference: LifecycleArtifactReference = {
       schema: 'LifecycleArtifactReference/v1',
       kind,
@@ -317,9 +346,12 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       decision: null,
       disposition: 'current',
     };
+
     return { reference, bytes };
   });
+
   const hostApprovalPrincipal = 'trusted-local-session-source-write';
+
   const approvalFields: EdictumWorkflowApprovalReceiptInput = {
     schema: 'EdictumWorkflowApproval/v1',
     stage_id: request.stage_id,
@@ -331,10 +363,12 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     approved_at: new Date(Date.now() - 1_000).toISOString(),
     expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
+
   const hostApproval = canonicalHostSourceWriteApproval(request, hostApprovalPrincipal, {
     ...approvalFields,
     evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(approvalFields),
   });
+
   const ledger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: workspaceId,
@@ -351,6 +385,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     operations: [],
     retirements: [],
   };
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: ledger.workspace_id,
@@ -406,6 +441,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     },
     artifacts: [],
   };
+
   const hostSnapshot: HostStateSnapshot = {
     work,
     ledger,
@@ -413,8 +449,10 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     ledgerVersion: { revision: ledger.revision, digest: coordinationLedgerDigest(ledger) },
     maintenanceGeneration: 0,
   };
+
   const workflowHostCapability = createTestWorkflowHostCapability(repositoryRoot, hostApprovalPrincipal);
   let currentChecks = 0;
+
   const context: SourceWritePreflightContext = {
     hostSnapshot,
     journal,
@@ -430,6 +468,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       currentChecks += 1;
     },
   };
+
   return {
     repositoryRoot,
     config,
@@ -449,6 +488,7 @@ async function callWithMalformedProducerInput(input: object): Promise<void> {
 function workFrom(value: Fixture): WorkState {
   const work = value.context.hostSnapshot.work;
   assert.ok(work, 'fixture contains its current Host work');
+
   return work;
 }
 

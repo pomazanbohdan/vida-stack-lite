@@ -31,20 +31,25 @@ function digest(text: string): string {
 
 function objectFromJson(text: string): Record<string, unknown> {
   const value: unknown = JSON.parse(text);
+
   if (value === null || Array.isArray(value) || typeof value !== 'object')
     throw new TypeError('expected a JSON object');
+
   return value as Record<string, unknown>;
 }
 
 function reorderJson(text: string): string {
   const entries = Object.entries(objectFromJson(text)).reverse();
+
   return `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`;
 }
 
 function journalItemId(access: SafeRepositoryAccess, operationId: string): string {
   const raw = access.readText(journalPath(operationId), 'recovery test journal witness');
   const value = objectFromJson(raw).item_id;
+
   if (typeof value !== 'string') throw new TypeError('journal item_id witness is missing');
+
   return value;
 }
 
@@ -63,10 +68,12 @@ function withAccess(binding: LocalWorkItemBinding, overrides: Partial<SafeReposi
 function observeFixtureRead(binding: LocalWorkItemBinding, afterRead: (target: string) => void): LocalWorkItemBinding {
   const { access } = binding;
   const stableRead = access.readStableBytes;
+
   return withAccess(binding, {
     readBytes(target, label) {
       const captured = access.readBytes(target, label);
       afterRead(target);
+
       return captured;
     },
     ...(stableRead
@@ -74,6 +81,7 @@ function observeFixtureRead(binding: LocalWorkItemBinding, afterRead: (target: s
           readStableBytes(target: string, label: string) {
             const captured = stableRead(target, label);
             afterRead(target);
+
             return captured;
           },
         }
@@ -94,21 +102,25 @@ localWorkItemTest(
     const peerRequest = { ...request, operation_id: 'duplicate-create-second' };
     const indexPath = 'work/index.md';
     const original = await createLocalWorkItem(binding, request);
+
     if (original.status !== 'applied') throw new Error('Expected a completed create');
     const index = access.readText(indexPath, 'single record index');
     const peer = await createLocalWorkItem(binding, peerRequest);
+
     if (peer.status !== 'applied') throw new Error('Expected a second completed create');
 
     const recordPath = `work/items/${original.item.internal_id}.md`;
     const recordText = access.readText(recordPath, 'first creation postimage');
     const peerJournal = journalPath(peerRequest.operation_id);
     const peerJournalText = access.readText(peerJournal, 'second creation journal');
+
     const overlappingJournal = {
       ...objectFromJson(peerJournalText),
       item_id: original.item.internal_id,
       record_text: recordText,
       after_hash: digest(recordText),
     };
+
     const overlapping = `${JSON.stringify(overlappingJournal)}\n`;
     await rename(path.resolve(root, `work/items/${peer.item.internal_id}.md`), path.resolve(root, 'retained-peer.md'));
     await access.replaceAtomicAsync(peerJournal, digest(peerJournalText), overlapping, 'conflicting creation fixture');
@@ -154,12 +166,14 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const native = binding.access;
+
     const stale = {
       ...binding,
       verifyConfiguration() {
         throw new Error('bound configuration changed');
       },
     };
+
     const request = { operation_id: 'cfg-bound-create', type_code: 'TASK', title: 'Bound creation' };
     expect(await createLocalWorkItem(stale, request)).toEqual({
       status: 'rejected',
@@ -170,13 +184,16 @@ localWorkItemTest(
     expect(readIfPresent(native, counterPath)).toBeNull();
 
     const created = await createLocalWorkItem(binding, request);
+
     if (created.status !== 'applied') throw new Error('Fresh configuration did not apply the create.');
+
     const fixturePaths = [
       journalPath(request.operation_id),
       counterPath,
       `work/items/${created.item.internal_id}.md`,
       'work/index.md',
     ];
+
     const snapshots = fixturePaths.map((file) => readIfPresent(native, file));
     expect(await createLocalWorkItem(stale, request)).toMatchObject({
       status: 'needs_reconciliation',
@@ -201,23 +218,28 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let fired = false;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         if (target === counterPath && !fired) {
           fired = true;
           throw new Error('injected before real counter reservation');
         }
+
         await native.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c9-create',
       type_code: 'TASK',
       title: 'Recover before reservation',
       description: 'body survives',
     });
+
     expect(fired).toBe(true);
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('create did not retain counter uncertainty');
     const id = journalItemId(native, 'c9-create');
     const journalBefore = native.readText(journalPath('c9-create'), 'C9 journal witness');
@@ -228,16 +250,20 @@ localWorkItemTest(
     expectRecordAbsent(native, id);
     const pending = await inspectLocalWorkItemStore(binding);
     expect(pending.status).toBe('needs_reconciliation');
+
     if (pending.status !== 'needs_reconciliation') throw new Error('unindexed pending store was not fenced');
     expect(pending.reason).toContain('missing its counter');
 
     const items = path.resolve(fixture.root, 'work/items');
     const heldItems = path.resolve(fixture.root, 'work/items.held');
+
     for (const target of [items, heldItems]) {
       const relative = path.relative(fixture.root, target);
+
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
         throw new Error('fixture move escaped root');
     }
+
     await rename(items, heldItems);
     expect((await resumeLocalWorkItemOperation(binding, 'c9-create')).status).toBe('needs_reconciliation');
     expect(readIfPresent(native, counterPath)).toBeNull();
@@ -247,21 +273,26 @@ localWorkItemTest(
 
     const resumed = await resumeLocalWorkItemOperation(binding, 'c9-create');
     expect(resumed.status).toBe('applied');
+
     if (resumed.status !== 'applied') throw new Error('supported resume did not apply the reserved create');
     expect(resumed.item.internal_id).toBe(id);
     expect(resumed.item.number).toBe(1);
     expect(resumed.item.description).toBe('body survives');
     const ready = await inspectLocalWorkItemStore(binding);
     expect(ready.status).toBe('ready');
+
     if (ready.status !== 'ready') throw new Error('resumed store is not ready');
     expect(ready.pending_operations).toEqual([]);
+
     const retry = await createLocalWorkItem(binding, {
       operation_id: 'c9-create',
       type_code: 'TASK',
       title: 'Recover before reservation',
       description: 'body survives',
     });
+
     expect(retry.status).toBe('already_applied');
+
     if (retry.status !== 'already_applied') throw new Error('exact retry did not settle to current result');
     expect(retry.item).toMatchObject({ internal_id: id, number: 1, description: 'body survives' });
     expect(native.listFiles('work/items', 'C9 record inventory')).toHaveLength(1);
@@ -274,11 +305,13 @@ localWorkItemTest(
   async () => {
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
+
     const first = await createLocalWorkItem(fixture.binding, {
       operation_id: 'reserved-number-first',
       type_code: 'TASK',
       title: 'Existing item',
     });
+
     if (first.status !== 'applied') throw new Error('Initial item was not applied.');
 
     const binding = withAccess(fixture.binding, {
@@ -287,6 +320,7 @@ localWorkItemTest(
         await native.replaceAtomicAsync(target, before, contents, label);
       },
     });
+
     const request = { operation_id: 'reserved-number-recovery', type_code: 'TASK', title: 'Pending item' };
     const result = await createLocalWorkItem(binding, request);
     expect(result.status).toBe('needs_reconciliation');
@@ -299,6 +333,7 @@ localWorkItemTest(
     const { description: _description, ...frontmatter } = first.item;
     const number = first.item.number + 1;
     const occupied = `work/items/${id}.md`;
+
     const conflictingItem = {
       ...frontmatter,
       internal_id: id,
@@ -307,6 +342,7 @@ localWorkItemTest(
       type_code: 'BUG',
       key: `REPO-DEMO-BUG-${number}`,
     };
+
     await native.writeExclusiveAtomicAsync(
       occupied,
       `---\n${stringifyYaml(conflictingItem).trimEnd()}\n---\n\n`,
@@ -332,18 +368,22 @@ localWorkItemTest(
     const { access } = fixture.binding;
     const completed = 'history-completed';
     const request = { operation_id: 'history-pending', type_code: 'TASK', title: 'Pending allocation' };
+
     const first = await createLocalWorkItem(fixture.binding, {
       operation_id: completed,
       type_code: 'TASK',
       title: 'Completed allocation',
     });
+
     if (first.status !== 'applied') throw new Error('Initial allocation was not applied.');
+
     const interrupted = withAccess(fixture.binding, {
       async replaceAtomicAsync(target, before, contents, label) {
         if (target === counterPath) throw new Error('injected before advancing the counter');
         await access.replaceAtomicAsync(target, before, contents, label);
       },
     });
+
     expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
     const pending = journalPath(request.operation_id);
     const id = journalItemId(access, request.operation_id);
@@ -377,19 +417,23 @@ localWorkItemTest(
   async () => {
     const { root, binding } = await createLocalWorkItemFixture();
     const { access } = binding;
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'earlier-create',
       type_code: 'TASK',
       title: 'Previously created item',
     });
+
     if (first.status !== 'applied') throw new Error('Initial allocation was not applied');
     const request = { operation_id: 'later-reservation', type_code: 'TASK', title: 'Pending item' };
+
     const interrupted = withAccess(binding, {
       async replaceAtomicAsync(target, before, contents, label) {
         if (target === counterPath) throw new Error('injected before advancing the counter');
         await access.replaceAtomicAsync(target, before, contents, label);
       },
     });
+
     expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
     const pending = journalPath(request.operation_id);
     const reservedId = journalItemId(access, request.operation_id);
@@ -400,6 +444,7 @@ localWorkItemTest(
     const earlier = journalPath('earlier-create');
     const retained = 'work/retained-earlier-create.json';
     await rename(path.join(root, earlier), path.join(root, retained));
+
     const targets = [
       ownerPath,
       counterPath,
@@ -408,6 +453,7 @@ localWorkItemTest(
       'work/index.md',
       `work/items/${first.item.internal_id}.md`,
     ];
+
     const before = targets.map((target) => readIfPresent(access, target));
     expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
       status: 'needs_reconciliation',
@@ -435,23 +481,28 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let fired = false;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         await native.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target === counterPath && !fired) {
           fired = true;
           throw new Error('injected after real counter reservation');
         }
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c10-create',
       type_code: 'TASK',
       title: 'Recover after reservation',
       description: 'persisted journal body',
     });
+
     expect(fired).toBe(true);
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('create did not retain counter uncertainty');
     const id = journalItemId(native, 'c10-create');
     const reservedCounter = native.readText(counterPath, 'C10 counter witness');
@@ -459,19 +510,24 @@ localWorkItemTest(
     expectRecordAbsent(native, id);
     const pending = await inspectLocalWorkItemStore(binding);
     expect(pending.status).toBe('needs_reconciliation');
+
     if (pending.status !== 'needs_reconciliation') throw new Error('unindexed pending store was not fenced');
     expect(pending.reason).toContain('derived index');
     const resumed = await resumeLocalWorkItemOperation(binding, 'c10-create');
     expect(resumed.status).toBe('applied');
+
     if (resumed.status !== 'applied') throw new Error('supported resume did not recover the reserved create');
     expect(resumed.item).toMatchObject({ internal_id: id, number: 1, description: 'persisted journal body' });
+
     const retry = await createLocalWorkItem(binding, {
       operation_id: 'c10-create',
       type_code: 'TASK',
       title: 'Recover after reservation',
       description: 'persisted journal body',
     });
+
     expect(retry.status).toBe('already_applied');
+
     if (retry.status !== 'already_applied') throw new Error('exact retry did not settle');
     expect(retry.item.internal_id).toBe(id);
     expect(retry.item.number).toBe(1);
@@ -486,36 +542,45 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let loseAck = true;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         await native.writeExclusiveAtomicAsync(target, contents, label);
+
         if (loseAck && target.startsWith('work/items/') && target.endsWith('.md')) {
           loseAck = false;
           throw new Error('injected lost acknowledgment after real record publication');
         }
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c11-create',
       type_code: 'TASK',
       title: 'Recover published record',
       description: 'published body',
     });
+
     expect(loseAck).toBe(false);
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('lost record acknowledgment was not retained');
     const id = journalItemId(native, 'c11-create');
     const published = await resolveLocalWorkItem(fixture.binding, { uuid: id });
     expect(published).not.toBeNull();
+
     if (!published) throw new Error('real record publication is missing');
     expect(published.number).toBe(1);
     expect(published.description).toBe('published body');
+
     const replacement = withAccess(ownerDriftedBinding(fixture.binding), {
       readStableBytes() {
         throw new Error('C11 recovery used replacement access after acquiring the original lock');
       },
     });
+
     const recoveryProduct = structuredClone(fixture.binding.product);
+
     let recoveryInput = withAccess(
       { ...fixture.binding, product: recoveryProduct },
       {
@@ -523,11 +588,13 @@ localWorkItemTest(
           return native.withExclusiveLockAsync(target, label, () => {
             recoveryProduct.work_items.enabled_types.length = 0;
             recoveryInput = replacement;
+
             return operation();
           });
         },
       },
     );
+
     const resumed = await resumeLocalWorkItemOperation(
       {
         get access() {
@@ -542,23 +609,29 @@ localWorkItemTest(
       },
       'c11-create',
     );
+
     expect(recoveryInput).toBe(replacement);
     expect(recoveryProduct.work_items.enabled_types).toHaveLength(0);
     expect(resumed).toMatchObject({ status: 'applied' });
+
     if (resumed.status !== 'applied') throw new Error('resume did not reconcile published record');
     expect(resumed.item).toMatchObject({ internal_id: id, number: 1 });
     const inspected = await inspectLocalWorkItemStore(binding);
     expect(inspected.status).toBe('ready');
+
     if (inspected.status !== 'ready') throw new Error('reconciled store is not ready');
     expect(inspected.pending_operations).toEqual([]);
     expect(inspected.items).toHaveLength(1);
+
     const retry = await createLocalWorkItem(binding, {
       operation_id: 'c11-create',
       type_code: 'TASK',
       title: 'Recover published record',
       description: 'published body',
     });
+
     expect(retry.status).toBe('already_applied');
+
     if (retry.status !== 'already_applied') throw new Error('exact retry did not report already_applied');
     expect(retry.item).toMatchObject({ internal_id: id, number: 1, description: 'published body' });
     expect(native.listFiles('work/items', 'C11 record inventory')).toEqual([`${id}.md`]);
@@ -572,23 +645,28 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let loseAck = true;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         await native.writeExclusiveAtomicAsync(target, contents, label);
+
         if (loseAck && target === 'work/index.md') {
           loseAck = false;
           throw new Error('injected lost acknowledgment after real index publication');
         }
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c12-create',
       type_code: 'TASK',
       title: 'Recover published index',
       description: 'index body',
     });
+
     expect(loseAck).toBe(false);
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('lost index acknowledgment was not retained');
     const id = journalItemId(native, 'c12-create');
     const actualIndex = native.readText('work/index.md', 'C12 derived index witness');
@@ -596,21 +674,26 @@ localWorkItemTest(
     expect(native.listFiles('work/items', 'C12 record inventory')).toEqual([`${id}.md`]);
     const resumed = await resumeLocalWorkItemOperation(binding, 'c12-create');
     expect(resumed.status).toBe('applied');
+
     if (resumed.status !== 'applied') throw new Error('resume did not bind the already published index');
     expect(resumed.item).toMatchObject({ internal_id: id, number: 1, description: 'index body' });
     const ready = await inspectLocalWorkItemStore(binding);
     expect(ready.status).toBe('ready');
+
     if (ready.status !== 'ready') throw new Error('reconciled index is not ready');
     expect(ready.pending_operations).toEqual([]);
     expect(ready.items).toHaveLength(1);
     expect(native.readText('work/index.md', 'C12 final index witness')).toBe(actualIndex);
+
     const retry = await createLocalWorkItem(binding, {
       operation_id: 'c12-create',
       type_code: 'TASK',
       title: 'Recover published index',
       description: 'index body',
     });
+
     expect(retry.status).toBe('already_applied');
+
     if (retry.status !== 'already_applied') throw new Error('exact retry did not report already_applied');
     expect(retry.item).toMatchObject({ internal_id: id, number: 1 });
   },
@@ -623,17 +706,21 @@ localWorkItemTest(
     const { binding } = await createLocalWorkItemFixture();
     const { access } = binding;
     const request = { operation_id: 'pending-index-repair', type_code: 'TASK', title: 'Verified task' };
+
     const interrupted = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         await access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target.startsWith('work/items/')) throw new Error('interrupted after publishing the record');
       },
     });
+
     expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
     const operation = journalPath(request.operation_id);
     const pending = access.readText(operation, 'pending publication journal');
     const journal = objectFromJson(pending);
     expect(journal).toMatchObject({ status: 'pending', phase: 'publishing' });
+
     if (typeof journal.item_id !== 'string') throw new Error('Missing pending WorkItem identity');
     const recordPath = `work/items/${journal.item_id}.md`;
     const indexPath = 'work/index.md';
@@ -644,14 +731,17 @@ localWorkItemTest(
     expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(original));
     const counter = access.readText(counterPath, 'reserved counter preimage');
     let changed = false;
+
     const duringIndex = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         await access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target !== indexPath || changed) return;
         await access.replaceAtomicAsync(recordPath, digest(original), edited, 'controlled edit after index repair');
         changed = true;
       },
     });
+
     const refused = await resumeLocalWorkItemOperation(duringIndex, request.operation_id);
     const retained = access.readText(operation, 'retained pending publication');
     expect({ changed, result: refused.status, journal: objectFromJson(retained).status }).toEqual({
@@ -685,9 +775,11 @@ localWorkItemTest(
     const indexPath = 'work/index.md';
     const operation = journalPath(request.operation_id);
     let publishedIndex = '';
+
     const afterIndex = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         await access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target !== indexPath) return;
         publishedIndex = access.readText(indexPath, 'published index before drift');
         const changedIndex = publishedIndex.replace('Verified task', 'Modified task');
@@ -701,6 +793,7 @@ localWorkItemTest(
         );
       },
     });
+
     const first = await createLocalWorkItem(afterIndex, request);
     const pending = access.readText(operation, 'journal after index drift');
     const id = journalItemId(access, request.operation_id);
@@ -723,6 +816,7 @@ localWorkItemTest(
     const afterJournal = withAccess(binding, {
       async replaceAtomicAsync(target, expectedHash, contents, label) {
         await access.replaceAtomicAsync(target, expectedHash, contents, label);
+
         if (target !== operation || objectFromJson(contents).status !== 'applied') return;
         await access.replaceAtomicAsync(
           indexPath,
@@ -732,6 +826,7 @@ localWorkItemTest(
         );
       },
     });
+
     const second = await resumeLocalWorkItemOperation(afterJournal, request.operation_id);
     const applied = access.readText(operation, 'completed journal after index drift');
     expect(second).toEqual({
@@ -748,9 +843,11 @@ localWorkItemTest(
     });
     expect(access.readText(indexPath, 'recovered index')).toBe(publishedIndex);
     let indexReads = 0;
+
     const observed = observeFixtureRead(binding, (target) => {
       if (target === indexPath) indexReads += 1;
     });
+
     expect(await createLocalWorkItem(observed, request)).toMatchObject({
       status: 'already_applied',
       item: { internal_id: id, number: 1 },
@@ -772,18 +869,21 @@ localWorkItemTest(
     const peerRequest = { operation_id: 'retry-index-peer', type_code: 'TASK', title: 'Missing peer' };
     const original = await createLocalWorkItem(binding, request);
     const peer = await createLocalWorkItem(binding, peerRequest);
+
     if (original.status !== 'applied' || peer.status !== 'applied') throw new Error('Expected two completed creates');
     const record = `work/items/${peer.item.internal_id}.md`;
     const retained = path.resolve(root, 'retained-peer.md');
     const originalPath = path.resolve(root, record);
     const indexPath = 'work/index.md';
     const index = access.readText(indexPath, 'complete index before the peer disappeared');
+
     const tracked = [
       counterPath,
       journalPath(request.operation_id),
       journalPath(peerRequest.operation_id),
       `work/items/${original.item.internal_id}.md`,
     ];
+
     const before = tracked.map((target) => readIfPresent(access, target));
     expect(index).toContain(`items/${peer.item.internal_id}.md`);
     await rename(originalPath, retained);
@@ -801,9 +901,11 @@ localWorkItemTest(
 
     await rename(retained, originalPath);
     let peerReads = 0;
+
     const observed = observeFixtureRead(binding, (target) => {
       if (target === journalPath(peerRequest.operation_id)) peerReads += 1;
     });
+
     expect(await createLocalWorkItem(observed, request)).toEqual({ status: 'already_applied', item: original.item });
     expect(peerReads).toBe(0);
     expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
@@ -820,6 +922,7 @@ localWorkItemTest(
     const { access } = binding;
     const peerRequest = { operation_id: 'publish-index-peer', type_code: 'TASK', title: 'Earlier item' };
     const peer = await createLocalWorkItem(binding, peerRequest);
+
     if (peer.status !== 'applied') throw new Error('Expected a completed peer create');
     const request = { operation_id: 'publish-index-pending', type_code: 'TASK', title: 'New item' };
     const index = readIfPresent(access, 'work/index.md');
@@ -827,16 +930,21 @@ localWorkItemTest(
     const peerProof = readIfPresent(access, peerJournal);
     const peerPath = path.resolve(root, 'work/items', `${peer.item.internal_id}.md`);
     const retained = path.resolve(root, 'retained-peer.md');
+
     const afterRecord = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         await access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target.startsWith('work/items/')) await rename(peerPath, retained);
       },
     });
+
     let peerReads = 0;
+
     const observed = observeFixtureRead(afterRecord, (target) => {
       if (target === peerJournal) peerReads += 1;
     });
+
     const refused = await createLocalWorkItem(observed, request);
     const saved = journalPath(request.operation_id);
     const pending = access.readText(saved, 'retained publish intent');
@@ -875,22 +983,27 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let fired = false;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         await native.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target === counterPath && !fired) {
           fired = true;
           throw new Error('injected after counter reservation for drift fixture');
         }
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c13-create',
       type_code: 'TASK',
       title: 'Retain under drift',
       description: 'preserved pending body',
     });
+
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('drift setup did not remain pending');
     const id = journalItemId(native, 'c13-create');
     const journalBefore = native.readText(journalPath('c13-create'), 'C13 retained journal');
@@ -900,6 +1013,7 @@ localWorkItemTest(
     expectRecordAbsent(native, id);
     const initial = await inspectLocalWorkItemStore(binding);
     expect(initial.status).toBe('needs_reconciliation');
+
     if (initial.status !== 'needs_reconciliation') throw new Error('unindexed drift fixture was not fenced');
     expect(initial.reason).toContain('derived index');
     expect(fired).toBe(true);
@@ -909,16 +1023,20 @@ localWorkItemTest(
       mode: 'custom',
       allowed_children: { PBI: ['BUG'], BUG: [], TASK: [] },
     };
+
     const policyBinding: LocalWorkItemBinding = {
       ...binding,
       product: { ...binding.product, work_items: { ...binding.product.work_items, hierarchy: changedPolicy } },
     };
+
     const policyRefusal = await resumeLocalWorkItemOperation(policyBinding, 'c13-create');
     expect(policyRefusal.status).toBe('needs_reconciliation');
+
     if (policyRefusal.status !== 'needs_reconciliation') throw new Error('changed policy was not fenced');
     expect(policyRefusal.reason).toContain('hierarchy policy or enabled types changed');
     const policyView = await inspectLocalWorkItemStore(policyBinding);
     expect(policyView.status).toBe('needs_reconciliation');
+
     if (policyView.status !== 'needs_reconciliation') throw new Error('policy drift did not remain fenced');
     expect(policyView.reason).toContain('derived index');
 
@@ -928,9 +1046,11 @@ localWorkItemTest(
     const driftBinding = ownerDriftedBinding(binding);
     const ownerRefusal = await resumeLocalWorkItemOperation(driftBinding, 'c13-create');
     expect(ownerRefusal.status).toBe('needs_reconciliation');
+
     if (ownerRefusal.status !== 'needs_reconciliation') throw new Error('changed owner prefix was not fenced');
     const staleOwnerRefusal = await resumeLocalWorkItemOperation(binding, 'c13-create');
     expect(staleOwnerRefusal.status).toBe('needs_reconciliation');
+
     if (staleOwnerRefusal.status !== 'needs_reconciliation') throw new Error('stored owner drift was not fenced');
     expect(staleOwnerRefusal.reason).toContain('store owner or prefixes drifted');
     const ownerView = await inspectLocalWorkItemStore(driftBinding);
@@ -939,6 +1059,7 @@ localWorkItemTest(
     expect(native.readText(journalPath('c13-create'), 'C13 preserved journal')).toBe(journalBefore);
     expect(native.readText(counterPath, 'C13 preserved counter')).toBe(counterBefore);
     expectRecordAbsent(native, id);
+
     if (typeof recordText !== 'string') throw new Error('persisted body witness is missing');
     expect(recordText).toContain('preserved pending body');
   },
@@ -950,6 +1071,7 @@ localWorkItemTest(
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
     const binding = fixture.binding;
+
     const createRequest: CreateLocalWorkItemRequest = {
       operation_id: 'c14-create-item',
       type_code: 'TASK',
@@ -957,35 +1079,47 @@ localWorkItemTest(
       description: 'keep this body',
       provider_refs: { tracker: 'T-14' },
     };
+
     const created = await createLocalWorkItem(binding, createRequest);
     expect(created.status).toBe('applied');
+
     if (created.status !== 'applied') throw new Error('C14 initial create failed');
     const itemId = created.item.internal_id;
+
     const parentResult = await createLocalWorkItem(binding, {
       operation_id: 'c14-create-parent',
       type_code: 'PBI',
       title: 'Later parent',
     });
+
     expect(parentResult.status).toBe('applied');
+
     if (parentResult.status !== 'applied') throw new Error('C14 parent create failed');
+
     const classified = await reclassifyLocalWorkItem(binding, {
       operation_id: 'c14-reclassify',
       internal_id: itemId,
       expected_revision: 1,
       type_code: 'BUG',
     });
+
     expect(classified.status).toBe('applied');
+
     if (classified.status !== 'applied') throw new Error('C14 reclassification failed');
+
     const reparented = await reparentLocalWorkItem(binding, {
       operation_id: 'c14-reparent',
       internal_id: itemId,
       expected_revision: 2,
       parent_id: parentResult.item.internal_id,
     });
+
     expect(reparented.status).toBe('applied');
+
     if (reparented.status !== 'applied') throw new Error('C14 reparent failed');
     const retry = await createLocalWorkItem(binding, createRequest);
     expect(retry.status).toBe('already_applied');
+
     if (retry.status !== 'already_applied') throw new Error('C14 completed create retry was not recognized');
     expect(retry.item).toMatchObject({
       internal_id: itemId,
@@ -1002,6 +1136,7 @@ localWorkItemTest(
     expect(byId).toMatchObject({ internal_id: itemId, revision: 3, parent_id: parentResult.item.internal_id });
     const ready = await inspectLocalWorkItemStore(binding);
     expect(ready.status).toBe('ready');
+
     if (ready.status !== 'ready') throw new Error('C14 store is not ready');
     expect(ready.items).toHaveLength(2);
     expect(ready.items.find((item) => item.internal_id === itemId)).toMatchObject({
@@ -1020,14 +1155,17 @@ localWorkItemTest(
     const { access } = binding;
     const request = { operation_id: 'c29-create', type_code: 'TASK', title: 'Verified task' } as const;
     const created = await createLocalWorkItem(binding, request);
+
     if (created.status !== 'applied') throw new Error('C29 initial create failed');
     const successor = 'c29-reclassify';
+
     const changed = await reclassifyLocalWorkItem(binding, {
       operation_id: successor,
       internal_id: created.item.internal_id,
       expected_revision: 1,
       type_code: 'BUG',
     });
+
     if (changed.status !== 'applied') throw new Error('C29 reclassification failed');
     const recordPath = `work/items/${created.item.internal_id}.md`;
     const indexPath = 'work/index.md';
@@ -1040,13 +1178,16 @@ localWorkItemTest(
     expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(verified));
 
     let editedDuringHistory = false;
+
     const duringHistory = observeFixtureRead(binding, (target) => {
       if (target !== successorPath || editedDuringHistory) return;
+
       if (access.readText(recordPath, 'C29 controlled edit preimage') !== verified)
         throw new Error('C29 controlled edit preimage changed');
       writeFileSync(path.resolve(root, recordPath), edited, { flag: 'r+' });
       editedDuringHistory = true;
     });
+
     const early = await createLocalWorkItem(duringHistory, request);
     const earlyRecord = access.readText(recordPath, 'C29 record after history edit');
     const earlyIndex = access.readText(indexPath, 'C29 index after history edit');
@@ -1055,15 +1196,18 @@ localWorkItemTest(
     await access.replaceAtomicAsync(indexPath, digest(earlyIndex), staleIndex, 'C29 prepare stale index');
 
     let editedAfterRepair = false;
+
     const afterRepair = withAccess(binding, {
       async replaceAtomicAsync(target, expectedHash, contents, label) {
         await access.replaceAtomicAsync(target, expectedHash, contents, label);
+
         if (target === indexPath && !editedAfterRepair) {
           await access.replaceAtomicAsync(recordPath, digest(verified), edited, 'C29 edit after index repair');
           editedAfterRepair = true;
         }
       },
     });
+
     const late = await createLocalWorkItem(afterRepair, request);
 
     expect({ early: early.status, late: late.status }).toEqual({
@@ -1089,14 +1233,17 @@ localWorkItemTest(
     const { access } = binding;
     const request = { operation_id: 'c26:create', type_code: 'TASK', title: 'Record with history' } as const;
     const created = await createLocalWorkItem(binding, request);
+
     if (created.status !== 'applied') throw new Error('C26 initial create failed');
     const successor = 'c26:reclassify';
+
     const changed = await reclassifyLocalWorkItem(binding, {
       operation_id: successor,
       internal_id: created.item.internal_id,
       expected_revision: 1,
       type_code: 'BUG',
     });
+
     if (changed.status !== 'applied') throw new Error('C26 reclassification failed');
     const original = journalPath(successor);
     const relocated = journalPath('c26:relocated');
@@ -1133,12 +1280,14 @@ localWorkItemTest(
     const { access } = binding;
     const operation = 'c27-phase';
     const target = journalPath(operation);
+
     const stopped = withAccess(binding, {
       async writeExclusiveAtomicAsync(file, contents, label) {
         if (file.startsWith('work/items/')) throw new Error('C27 interruption before record write');
         await access.writeExclusiveAtomicAsync(file, contents, label);
       },
     });
+
     expect(
       await createLocalWorkItem(stopped, { operation_id: operation, type_code: 'TASK', title: 'Unpublished' }),
     ).toMatchObject({ status: 'needs_reconciliation' });
@@ -1168,21 +1317,25 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const { access } = binding;
+
     const created = await createLocalWorkItem(binding, {
       operation_id: 'c28-create',
       type_code: 'TASK',
       title: 'Record before reclassification',
     });
+
     if (created.status !== 'applied') throw new Error('C28 initial create failed');
     const recordPath = `work/items/${created.item.internal_id}.md`;
     const before = access.readText(recordPath, 'C28 original record');
     const operation = 'c28-reclassify';
+
     const changed = await reclassifyLocalWorkItem(binding, {
       operation_id: operation,
       internal_id: created.item.internal_id,
       expected_revision: 1,
       type_code: 'BUG',
     });
+
     if (changed.status !== 'applied') throw new Error('C28 reclassification failed');
     const after = access.readText(recordPath, 'C28 reclassified record');
     await access.replaceAtomicAsync(recordPath, digest(after), before, 'C28 controlled record rewind');
@@ -1206,12 +1359,14 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const { access } = binding;
+
     const created = await createLocalWorkItem(binding, {
       operation_id: 'c31-create',
       type_code: 'TASK',
       title: 'Record with a protected description',
       description: 'Original description',
     });
+
     if (created.status !== 'applied') throw new Error('C31 could not create the original WorkItem');
     const recordPath = `work/items/${created.item.internal_id}.md`;
     const before = access.readText(recordPath, 'C31 original record');
@@ -1219,12 +1374,14 @@ localWorkItemTest(
     const index = access.readText('work/index.md', 'C31 original index');
     const operationId = 'c31-reclassify';
     const saved = journalPath(operationId);
+
     const stopped = withAccess(binding, {
       async replaceAtomicAsync(target, expectedHash, contents, label) {
         if (target === saved) throw new Error('C31 stop before publishing the mutation');
         await access.replaceAtomicAsync(target, expectedHash, contents, label);
       },
     });
+
     expect(
       await reclassifyLocalWorkItem(stopped, {
         operation_id: operationId,
@@ -1237,6 +1394,7 @@ localWorkItemTest(
     const raw = access.readText(saved, 'C31 reserved journal');
     const journal = objectFromJson(raw);
     expect(journal).toMatchObject({ status: 'pending', phase: 'reserved', before_hash: digest(before) });
+
     if (typeof journal.record_text !== 'string') throw new Error('C31 reserved postimage is missing');
     const recordText = journal.record_text + '\nUnexpected description edit.';
     const recomputed = JSON.stringify({ ...journal, record_text: recordText, after_hash: digest(recordText) }) + '\n';
@@ -1260,11 +1418,13 @@ localWorkItemTest(
   async () => {
     const { root, binding } = await createLocalWorkItemFixture();
     const { access } = binding;
+
     const created = await createLocalWorkItem(binding, {
       operation_id: 'c30-create',
       type_code: 'TASK',
       title: 'Verified task',
     });
+
     if (created.status !== 'applied') throw new Error('C30 initial create failed');
     const recordPath = `work/items/${created.item.internal_id}.md`;
     const original = access.readText(recordPath, 'C30 mutation preimage');
@@ -1274,20 +1434,25 @@ localWorkItemTest(
     expect(edited).not.toBe(original);
     expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(original));
     let editedDuringPlanning = false;
+
     const duringPlanning = observeFixtureRead(binding, (target) => {
       if (target !== counterPath || editedDuringPlanning) return;
+
       if (access.readText(recordPath, 'C30 controlled edit preimage') !== original)
         throw new Error('C30 controlled edit preimage changed');
       writeFileSync(path.resolve(root, recordPath), edited, { flag: 'r+' });
       editedDuringPlanning = true;
     });
+
     const operation = 'c30-reclassify';
+
     const request = {
       operation_id: operation,
       internal_id: created.item.internal_id,
       expected_revision: 1,
       type_code: 'BUG',
     } as const;
+
     const result = await reclassifyLocalWorkItem(duringPlanning, request);
 
     expect(editedDuringPlanning).toBe(true);
@@ -1313,16 +1478,19 @@ localWorkItemTest(
   'native refuses to reserve a rewound counter for completed creates',
   async () => {
     const { binding } = await createLocalWorkItemFixture();
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c20-first-create',
       type_code: 'TASK',
       title: 'First item',
     };
+
     const later: CreateLocalWorkItemRequest = {
       operation_id: 'c20-second-create',
       type_code: 'TASK',
       title: 'Second item',
     };
+
     expect(await createLocalWorkItem(binding, request)).toMatchObject({ status: 'applied', item: { number: 1 } });
     expect(await createLocalWorkItem(binding, later)).toMatchObject({ status: 'applied', item: { number: 2 } });
 
@@ -1355,26 +1523,32 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const access = binding.access;
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c21-changed-postimage',
       type_code: 'TASK',
       title: 'Reserved record',
       description: 'Original body',
     };
+
     const interrupted = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         if (target === counterPath) throw new Error('counter reservation interruption');
         await access.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     expect(await createLocalWorkItem(interrupted, request)).toMatchObject({ status: 'needs_reconciliation' });
     const saved = journalPath(request.operation_id);
     const original = access.readText(saved, 'C21 reserved journal');
     const journal = objectFromJson(original);
+
     if (typeof journal.record_text !== 'string') throw new Error('C21 reserved record text is missing');
     expect(journal.phase).toBe('reserved');
+
     const changed =
       JSON.stringify({ ...journal, record_text: journal.record_text + '\nChanged persisted body.' }) + '\n';
+
     const item = journalItemId(access, request.operation_id);
     await access.replaceAtomicAsync(saved, digest(original), changed, 'C21 controlled postimage drift');
     const counter = readIfPresent(access, counterPath);
@@ -1411,17 +1585,20 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const access = binding.access;
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c22-store-bootstrap',
       type_code: 'TASK',
       title: 'First WorkItem after interruption',
     };
+
     const interruptOwner = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         if (target === ownerPath) throw new Error('first owner publication interrupted');
         await access.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     const initial = await createLocalWorkItem(interruptOwner, request);
     expect(initial).toMatchObject({
       status: 'needs_reconciliation',
@@ -1448,6 +1625,7 @@ localWorkItemTest(
         await access.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     expect(await resumeLocalWorkItemOperation(interruptCounter, request.operation_id)).toMatchObject({
       status: 'needs_reconciliation',
       operation_id: request.operation_id,
@@ -1482,17 +1660,20 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const access = binding.access;
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c23-bootstrap-custody',
       type_code: 'TASK',
       title: 'Preserve the store preimage',
     };
+
     const interruptCounter = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         if (target === counterPath) throw new Error('first counter publication interrupted');
         await access.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     expect(await createLocalWorkItem(interruptCounter, request)).toMatchObject({
       status: 'needs_reconciliation',
       reason: 'first counter publication interrupted',
@@ -1535,29 +1716,36 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const access = binding.access;
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c24-first',
       type_code: 'TASK',
       title: 'Existing record',
     });
+
     if (first.status !== 'applied') throw new Error('C24 could not create the initial record');
     const existing = `work/items/${first.item.internal_id}.md`;
     const record = access.readText(existing, 'C24 existing record');
     const counter = access.readText(counterPath, 'C24 counter preimage');
     const index = access.readText('work/index.md', 'C24 index preimage');
     expect(objectFromJson(counter).next_number).toBe(2);
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c24-changed-journal',
       type_code: 'TASK',
       title: 'Next record',
     };
+
     const saved = journalPath(request.operation_id);
     let changed: string | undefined;
+
     const interrupted = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         if (target !== saved) return access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (typeof contents !== 'string') throw new Error('C24 expected a text journal');
         const journal = objectFromJson(contents);
+
         if (typeof journal.record_text !== 'string') throw new Error('C24 expected record text');
         changed =
           JSON.stringify({ ...journal, record_text: journal.record_text + '\nChanged before readback.' }) + '\n';
@@ -1573,6 +1761,7 @@ localWorkItemTest(
     expect(access.readText(counterPath, 'C24 unchanged counter')).toBe(counter);
     expect(access.readText('work/index.md', 'C24 unchanged index')).toBe(index);
     expect(access.readText(existing, 'C24 unchanged record')).toBe(record);
+
     if (changed === undefined) throw new Error('C24 did not retain the changed journal');
     expect(access.readText(saved, 'C24 retained journal')).toBe(changed);
     expectRecordAbsent(access, journalItemId(access, request.operation_id));
@@ -1585,26 +1774,33 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
     const access = binding.access;
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c25-first',
       type_code: 'TASK',
       title: 'Existing record',
     });
+
     if (first.status !== 'applied') throw new Error('C25 could not create the initial record');
     const counter = access.readText(counterPath, 'C25 counter preimage');
     const index = access.readText('work/index.md', 'C25 index preimage');
+
     const request: CreateLocalWorkItemRequest = {
       operation_id: 'c25-counter-drift',
       type_code: 'TASK',
       title: 'Next record',
     };
+
     const saved = journalPath(request.operation_id);
     const drifted = `  ${counter}`;
     let writtenJournal: string | undefined;
+
     const interrupted = withAccess(binding, {
       async writeExclusiveAtomicAsync(target, contents, label) {
         await access.writeExclusiveAtomicAsync(target, contents, label);
+
         if (target !== saved) return;
+
         if (typeof contents !== 'string') throw new Error('C25 expected a text journal');
         writtenJournal = contents;
         await access.replaceAtomicAsync(counterPath, digest(counter), drifted, 'C25 controlled counter byte drift');
@@ -1618,9 +1814,11 @@ localWorkItemTest(
     });
     expect(access.readText(counterPath, 'C25 retained counter')).toBe(drifted);
     expect(access.readText('work/index.md', 'C25 unchanged index')).toBe(index);
+
     if (writtenJournal === undefined) throw new Error('C25 did not save the reservation');
     expect(access.readText(saved, 'C25 retained journal')).toBe(writtenJournal);
     const reservation = objectFromJson(writtenJournal);
+
     if (typeof reservation.item_id !== 'string' || typeof reservation.record_text !== 'string')
       throw new Error('C25 reserved record witness is missing');
     expectRecordAbsent(access, reservation.item_id);
@@ -1650,6 +1848,7 @@ localWorkItemTest(
     let rewrittenRaw: string | undefined;
     let consumedExpectedHash: string | undefined;
     let journalWrites = 0;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         if (target === journalPath('c15-create') && rewrittenRaw === undefined) {
@@ -1658,8 +1857,10 @@ localWorkItemTest(
           rewrittenRaw = reorderJson(contents);
           expect(rewrittenRaw).not.toBe(contents);
           await native.writeExclusiveAtomicAsync(target, rewrittenRaw, label);
+
           return;
         }
+
         await native.writeExclusiveAtomicAsync(target, contents, label);
       },
       replaceAtomicAsync: async (target, expectedHash, contents, label) => {
@@ -1668,13 +1869,16 @@ localWorkItemTest(
         await native.replaceAtomicAsync(target, expectedHash, contents, label);
       },
     });
+
     const result = await createLocalWorkItem(binding, {
       operation_id: 'c15-create',
       type_code: 'TASK',
       title: 'Raw journal survives',
       description: 'actual captured preimage',
     });
+
     expect(result.status).toBe('applied');
+
     if (result.status !== 'applied') throw new Error('public create failed from reordered journal bytes');
     expect(journalWrites).toBe(1);
     expect(rewrittenRaw).toBeDefined();
@@ -1682,6 +1886,7 @@ localWorkItemTest(
     expect(result.item.description).toBe('actual captured preimage');
     const inspected = await inspectLocalWorkItemStore(binding);
     expect(inspected.status).toBe('ready');
+
     if (inspected.status !== 'ready') throw new Error('C15 final store is not ready');
     expect(inspected.pending_operations).toEqual([]);
     expect(await resolveLocalWorkItem(binding, { uuid: result.item.internal_id })).toMatchObject({
@@ -1700,6 +1905,7 @@ localWorkItemTest(
     let raced = false;
     let changedBytes: string | undefined;
     let raceError: unknown;
+
     const binding = withAccess(fixture.binding, {
       replaceAtomicAsync: async (target, expectedHash, contents, label) => {
         if (target === journalPath('c16-create') && !raced) {
@@ -1712,6 +1918,7 @@ localWorkItemTest(
             changedBytes,
             'C16 deterministic native interleaving',
           );
+
           try {
             await native.replaceAtomicAsync(target, expectedHash, contents, label);
             throw new Error('stale journal CAS unexpectedly overwrote the interleaving');
@@ -1722,23 +1929,29 @@ localWorkItemTest(
             throw error;
           }
         }
+
         await native.replaceAtomicAsync(target, expectedHash, contents, label);
       },
     });
+
     const firstView = await inspectLocalWorkItemStore(fixture.binding);
     expect(firstView.status).toBe('absent');
+
     const result = await createLocalWorkItem(binding, {
       operation_id: 'c16-create',
       type_code: 'TASK',
       title: 'CAS race must remain fenced',
     });
+
     expect(raced).toBe(true);
     expect(raceError).toBeInstanceOf(Error);
     expect(result.status).toBe('needs_reconciliation');
+
     if (result.status !== 'needs_reconciliation') throw new Error('stale raw-journal CAS was not fenced');
     const id = journalItemId(native, 'c16-create');
     expect(changedBytes).toBeDefined();
     const persistedChangedBytes = changedBytes;
+
     if (persistedChangedBytes === undefined) throw new Error('controlled journal byte change was not captured');
     expect(native.readText(journalPath('c16-create'), 'C16 preserved changed journal')).toBe(persistedChangedBytes);
     expectRecordAbsent(native, id);
@@ -1757,22 +1970,27 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let failBeforeRecord = true;
+
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         if (failBeforeRecord && target.startsWith('work/items/') && target.endsWith('.md')) {
           failBeforeRecord = false;
           throw new Error('controlled fault before native record publication');
         }
+
         await native.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c17-original',
       type_code: 'TASK',
       title: 'Publishing intent stays fenced',
     });
+
     expect(failBeforeRecord).toBe(false);
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('publication fault was not retained');
     const id = journalItemId(native, 'c17-original');
     const journalBefore = native.readText(journalPath('c17-original'), 'C17 publishing journal');
@@ -1780,18 +1998,22 @@ localWorkItemTest(
     expect(journal.phase).toBe('publishing');
     expect(journal.status).toBe('pending');
     expectRecordAbsent(native, id);
+
     const blocked = await createLocalWorkItem(binding, {
       operation_id: 'c17-contender',
       type_code: 'BUG',
       title: 'Must not pass the pending operation',
     });
+
     expect(blocked.status).toBe('needs_reconciliation');
+
     if (blocked.status !== 'needs_reconciliation') throw new Error('later operation passed pending publication');
     expect(blocked.operation_id).toBe('c17-original');
     const inspection = await inspectLocalWorkItemStore(binding);
     expect(inspection.status).toBe('needs_reconciliation');
     const resumed = await resumeLocalWorkItemOperation(binding, 'c17-original');
     expect(resumed.status).toBe('needs_reconciliation');
+
     if (resumed.status !== 'needs_reconciliation') throw new Error('publishing intent was blindly replayed');
     expect(resumed.reason).toContain('must not be replayed');
     expectRecordAbsent(native, id);
@@ -1821,43 +2043,52 @@ localWorkItemTest(
     let loseReleaseAck = true;
     let journalBeforeReleaseFailure: string | undefined;
     let recordBeforeReleaseFailure: string | undefined;
+
     const binding = withAccess(fixture.binding, {
       withExclusiveLockAsync: async <T>(target: string, label: string, operation: () => Promise<T>) => {
         const result = await native.withExclusiveLockAsync(target, label, operation);
+
         if (loseReleaseAck && target === 'work/.local-work-item-store-lock') {
           journalBeforeReleaseFailure = native.readText(
             journalPath('c18-create'),
             'C18 applied journal before failure',
           );
           const itemId = objectFromJson(journalBeforeReleaseFailure).item_id;
+
           if (typeof itemId !== 'string') throw new Error('completed callback has no item identity');
           recordBeforeReleaseFailure = native.readText(`work/items/${itemId}.md`, 'C18 applied record before failure');
           loseReleaseAck = false;
           throw new Error('injected lost acknowledgment after real lock callback and release');
         }
+
         return result;
       },
     });
+
     const first = await createLocalWorkItem(binding, {
       operation_id: 'c18-create',
       type_code: 'TASK',
       title: 'Effects completed before release acknowledgment',
       description: 'completed effect',
     });
+
     expect(loseReleaseAck).toBe(false);
     expect(journalBeforeReleaseFailure).toBeDefined();
     expect(objectFromJson(journalBeforeReleaseFailure ?? '')).toMatchObject({ status: 'applied', phase: 'published' });
     expect(recordBeforeReleaseFailure).toContain('completed effect');
     expect(first.status).toBe('needs_reconciliation');
+
     if (first.status !== 'needs_reconciliation') throw new Error('post-effect acknowledgment loss was not retained');
     const id = journalItemId(native, 'c18-create');
     const inspection = await inspectLocalWorkItemStore(binding);
     expect(inspection.status).toBe('ready');
+
     if (inspection.status !== 'ready') throw new Error('completed effects are not inspectable');
     expect(inspection.pending_operations).toEqual([]);
     expect(inspection.items).toHaveLength(1);
     const resumed = await resumeLocalWorkItemOperation(binding, 'c18-create');
     expect(resumed.status).toBe('already_applied');
+
     if (resumed.status !== 'already_applied') throw new Error('resume did not bind the existing completed identity');
     expect(resumed.item).toMatchObject({ internal_id: id, number: 1, description: 'completed effect' });
     expect(native.listFiles('work/items', 'C18 record inventory')).toEqual([`${id}.md`]);
@@ -1874,6 +2105,7 @@ localWorkItemTest(
     let liveAccess = withAccess(fixture.binding, {}).access;
     let liveRepository = fixture.binding.repository;
     let liveProduct: ProductDefinition = structuredClone(fixture.binding.product);
+
     const binding: LocalWorkItemBinding = {
       get access() {
         return liveAccess;
@@ -1885,14 +2117,18 @@ localWorkItemTest(
         return liveProduct;
       },
     };
+
     let gateStarted: () => void = () => {};
     let releaseGate: () => void = () => {};
+
     const started = new Promise<void>((resolve) => {
       gateStarted = resolve;
     });
+
     const gate = new Promise<void>((resolve) => {
       releaseGate = resolve;
     });
+
     let held = false;
     liveAccess = withAccess(fixture.binding, {
       withExclusiveLockAsync: async <T>(target: string, label: string, operation: () => Promise<T>) => {
@@ -1901,9 +2137,11 @@ localWorkItemTest(
           gateStarted();
           await gate;
         }
+
         return native.withExclusiveLockAsync(target, label, operation);
       },
     }).access;
+
     const request = {
       operation_id: 'c19-create',
       type_code: 'TASK',
@@ -1911,12 +2149,14 @@ localWorkItemTest(
       description: 'captured request body',
       provider_refs: { tracker: 'C-19' },
     } satisfies CreateLocalWorkItemRequest;
+
     const alternateAccess = Object.freeze({
       ...native,
       writeExclusiveAtomicAsync: async (_target: string, _contents: string | Uint8Array, _label: string) => {
         throw new Error('live replacement capability must not be used by captured operation');
       },
     });
+
     const creating = createLocalWorkItem(binding, Object.assign(request, { parent_id: undefined }));
     await started;
     request.title = 'mutated while awaiting lock';
@@ -1936,6 +2176,7 @@ localWorkItemTest(
     releaseGate();
     const created = await creating;
     expect(created.status).toBe('applied');
+
     if (created.status !== 'applied') throw new Error('captured operation failed after caller inputs changed');
     const id = created.item.internal_id;
     expect(created.item).toMatchObject({
@@ -1962,6 +2203,7 @@ localWorkItemTest(
     };
     const ownerRefusal = await createLocalWorkItem(binding, request);
     expect(ownerRefusal.status).toBe('needs_reconciliation');
+
     if (ownerRefusal.status !== 'needs_reconciliation') throw new Error('owner prefix drift did not remain enforced');
     expect(native.readText(journalPath('c19-create'), 'C19 unchanged journal')).toBe(journalBeforePrefixRefusal);
     expect(native.readText(`work/items/${id}.md`, 'C19 unchanged record')).toBe(recordBeforePrefixRefusal);
@@ -1976,6 +2218,7 @@ localWorkItemTest(
     };
     const policyRefusal = await createLocalWorkItem(binding, request);
     expect(policyRefusal.status).toBe('needs_reconciliation');
+
     if (policyRefusal.status !== 'needs_reconciliation') throw new Error('policy digest drift was not enforced');
     expect(native.readText(journalPath('c19-create'), 'C19 journal after policy refusal')).toBe(
       journalBeforePrefixRefusal,
@@ -1991,6 +2234,7 @@ localWorkItemTest(
     };
     const retryWithChangedCapability = await createLocalWorkItem(binding, request);
     expect(retryWithChangedCapability.status).toBe('already_applied');
+
     if (retryWithChangedCapability.status !== 'already_applied')
       throw new Error('capability-only change altered retry digest');
     expect(retryWithChangedCapability.item).toMatchObject({

@@ -53,6 +53,7 @@ describe('product context path membership', () => {
       { project_id: 'one', project_root: 'workspace/one', product_paths: ['packages/one/src/*.ts'] },
       { project_id: 'two', project_root: 'workspace/two', product_paths: ['packages/two/src/**/index.ts'] },
     ] as const;
+
     expect(resolveProjectPathMembership(selectors, 'packages/one/src/file.ts').project_ids).toEqual(['one']);
     expect(resolveProjectPathMembership(selectors, 'packages/one/src/nested/file.ts').project_ids).toEqual([]);
     expect(resolveProjectPathMembership(selectors, 'packages/one/srcX/file.ts').project_ids).toEqual([]);

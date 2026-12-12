@@ -23,6 +23,7 @@ import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const outputPaths = [
   'AGENTS.md',
   'AGENT.sidecar.md',
@@ -37,14 +38,20 @@ const compareNames = (left: string, right: string): number => (left < right ? -1
 
 const firstPathSegment = (value: string): string => {
   const segment = value.split('/')[0];
+
   if (segment === undefined) throw new Error(`Expected a path segment in ${value}.`);
+
   return segment;
 };
+
 const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
 const baseTest = v8CoverageMode ? test.skip : test;
 const phaseBudget = executionBudget(undefined, 30_000);
+
 type ExecutionBudget = ReturnType<typeof executionBudget>;
+
 type CommandResult = ReturnType<typeof boundedSpawnSync>;
+
 type TerminalRunResult = CommandResult & {
   readonly stdout: string;
   readonly stderr: string;
@@ -52,16 +59,19 @@ type TerminalRunResult = CommandResult & {
 };
 
 let initializationOutcomeUnknown = false;
+
 function v8CoverageTest(name: string, execute: (budget: ExecutionBudget) => Promise<void>, timeout = 5_000): void {
   baseTest(
     name,
     () => {
       if (initializationOutcomeUnknown) throw Error('Prior initializer child outcome prevents fixture reuse.');
+
       return execute(phaseBudget.child(timeout, 250));
     },
     timeout,
   );
 }
+
 const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 let root = '';
 let bundle = '';
@@ -76,23 +86,29 @@ function isJsonRecord(value: unknown): value is JsonRecord {
 
 function jsonRecord(value: unknown, label: string): JsonRecord {
   if (!isJsonRecord(value)) throw new Error(`${label} must be a JSON object.`);
+
   return value;
 }
 
 function parseJsonRecord(text: string, label: string): JsonRecord {
   const value: unknown = JSON.parse(text);
+
   return jsonRecord(value, label);
 }
 
 function stringField(record: JsonRecord, field: string, label: string): string {
   const value = record[field];
+
   if (typeof value !== 'string') throw new Error(`${label}.${field} must be a string.`);
+
   return value;
 }
 
 function arrayField(record: JsonRecord, field: string, label: string): unknown[] {
   const value = record[field];
+
   if (!Array.isArray(value)) throw new Error(`${label}.${field} must be an array.`);
+
   return value;
 }
 
@@ -102,12 +118,14 @@ function outputStatus(text: string, label: string): string {
 
 function assertStringArray(value: unknown, label: string): asserts value is string[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array.`);
+
   for (const entry of value) if (typeof entry !== 'string') throw new Error(`${label} must contain only strings.`);
 }
 
 async function readInitializationReceipt(file: string): Promise<RuntimeInitializationReceipt> {
   const value: unknown = JSON.parse(await readFile(file, 'utf8'));
   const schema = await readFile(path.join(bundle, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
+
   return validateRuntimeInitializationReceipt(value, schema);
 }
 
@@ -120,8 +138,10 @@ async function run(
 ): Promise<TerminalRunResult> {
   if (initializationOutcomeUnknown) throw Error('Prior initializer child outcome prevents fixture reuse.');
   const entrypoint = args[0];
+
   if (entrypoint === undefined) throw new Error('Initializer child requires an entrypoint.');
   const label = `initializer ${path.basename(entrypoint)}/${executable}`;
+
   const result = boundedSpawnSync(
     spawnSync,
     executable,
@@ -137,13 +157,18 @@ async function run(
     },
     label,
   );
+
   if (commandOutcomeUnknown(result)) initializationOutcomeUnknown = true;
   requireTerminalCommand(result, label);
+
   if (typeof result.status !== 'number') throw new Error(`${label}: terminal status is unavailable.`);
+
   if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
     throw new Error(`${label}: UTF-8 child output is unavailable.`);
+
   return { ...result, stdout: result.stdout, stderr: result.stderr, exitCode: result.status };
 }
+
 async function init(
   budget: ExecutionBudget,
   extra: readonly string[] = [],
@@ -170,6 +195,7 @@ beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-'));
   bundle = path.join(root, 'tools', 'agents');
   await mkdir(bundle, { recursive: true });
+
   for (const entry of [
     'src',
     'dist',
@@ -188,9 +214,11 @@ beforeAll(async () => {
       dereference: false,
     });
   }
+
   for (const entry of ['package.json', 'bun.lock', '.bun-version']) {
     expect(await readFile(path.join(bundle, entry))).toEqual(await readFile(path.join(source, entry)));
   }
+
   await symlink(path.join(source, 'node_modules'), path.join(bundle, 'node_modules'), 'junction');
   expect(await realpath(path.join(bundle, 'node_modules'))).toBe(await realpath(path.join(source, 'node_modules')));
   originalTemplate = await readFile(path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8');
@@ -208,12 +236,15 @@ beforeAll(async () => {
 
 afterEach(async () => {
   if (v8CoverageMode || initializationOutcomeUnknown) return;
+
   for (const entry of outputPaths) await rm(path.join(root, entry), { recursive: true, force: true });
   await rm(path.join(root, 'packages'), { recursive: true, force: true });
   await writeFile(path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml'), originalTemplate);
 });
+
 afterAll(async () => {
   if (v8CoverageMode || initializationOutcomeUnknown) return;
+
   if (root) await rm(root, { recursive: true, force: true });
 }, 180_000);
 
@@ -266,10 +297,12 @@ v8CoverageTest(
     const receipt = await readInitializationReceipt(path.join(root, '.agent/runtime-initialization.v1.json'));
     expect(receipt.schema).toBe('RuntimeInitialization/v1');
     expect(receipt.workspace_id).toBe(deriveWorkspaceId(config.repository.repository_id, root));
+
     for (const entry of receipt.templates) {
       expect(entry.template_sha256).toBe(hash(await readFile(path.join(bundle, entry.template))));
       expect(entry.output_sha256).toBe(hash(await readFile(path.join(root, entry.output))));
     }
+
     const repeated = await init(budget);
     expect(
       stringField(parseJsonRecord(repeated.stdout, 'repeat initialization output'), 'status', 'repeat output'),
@@ -282,43 +315,54 @@ v8CoverageTest(
 
 test('direct initialization validates existing bindings and resumes the same pending receipt with and without its canonical receipt', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-core-'));
+
   const request = {
     projectRoot,
     repository: 'different-repository',
     projectMappings: ['second-project=nested', 'different-project=.'],
   } as const;
+
   let completed = false;
+
   try {
     await mkdir(path.join(projectRoot, 'nested'));
     const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
     expect(initialized.status).toBe('initialized');
+
     const existing = await expectAsyncReturned(() =>
       initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
     );
+
     expect(existing).toMatchObject({
       status: 'existing',
       receipt: '.agent/runtime-initialization.v1.json',
     });
+
     const integrationOutputs = [
       'AGENTS.md',
       'AGENT.sidecar.md',
       'agent-runtime.config.v1.yaml',
       'docs/agent-instructions/documentation-policy.v1.json',
     ] as const;
+
     const beforeDeniedReconciliation = await Promise.all(
       integrationOutputs.map(async (output) => [output, await readFile(path.join(projectRoot, output))] as const),
     );
+
     await expectRejection(
       initializeProjectFromBundle({ ...request, repository: 'foreign-repository', reconcileExisting: true }, source),
       'Existing configuration does not match',
     );
+
     for (const [output, before] of beforeDeniedReconciliation) {
       expect(await readFile(path.join(projectRoot, output))).toEqual(before);
     }
+
     const receiptPath = path.join(projectRoot, '.agent/runtime-initialization.v1.json');
     const pendingPath = path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json');
     const archiveDirectory = path.join(projectRoot, '.agent/initialization-provenance');
     const [archiveName] = await readdir(archiveDirectory);
+
     if (!archiveName) throw new Error('Initialization did not archive its pending intent.');
     const archivePath = path.join(archiveDirectory, archiveName);
     const archivedIntent = await readFile(archivePath);
@@ -326,18 +370,22 @@ test('direct initialization validates existing bindings and resumes the same pen
 
     await writeFile(pendingPath, archivedIntent);
     await rm(archivePath);
+
     const withReceipt = await expectAsyncReturned(() =>
       initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
     );
+
     expect(withReceipt.status).toBe('resumed_initialization');
     expect(await readFile(receiptPath)).toEqual(canonicalReceipt);
 
     await writeFile(pendingPath, archivedIntent);
     await rm(archivePath);
     await rm(receiptPath);
+
     const withoutReceipt = await expectAsyncReturned(() =>
       initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
     );
+
     expect(withoutReceipt.status).toBe('resumed_initialization');
     const receiptValue: unknown = JSON.parse(await readFile(receiptPath, 'utf8'));
     const rawSchema = await readFile(path.join(source, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
@@ -351,9 +399,11 @@ test('direct initialization validates existing bindings and resumes the same pen
     const sidecarPath = path.join(projectRoot, 'AGENT.sidecar.md');
     const ownerSidecar = Buffer.concat([await readFile(sidecarPath), Buffer.from('\nProject-owned note.\n')]);
     await writeFile(sidecarPath, ownerSidecar);
+
     const adopted = await expectAsyncReturned(() =>
       initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
     );
+
     expect(adopted.status).toBe('reconciled_existing');
     expect(await readFile(sidecarPath)).toEqual(ownerSidecar);
     const adoptedValue: unknown = JSON.parse(await readFile(receiptPath, 'utf8'));
@@ -369,12 +419,15 @@ test('direct initialization validates existing bindings and resumes the same pen
 
 test('explicit recovery recreates missing generated outputs and the documentation policy directory', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-recovery-'));
+
   const request = {
     projectRoot,
     repository: 'different-repository',
     projectMappings: ['different-project'],
   } as const;
+
   let completed = false;
+
   try {
     const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
     expect(initialized.status).toBe('initialized');
@@ -387,6 +440,7 @@ test('explicit recovery recreates missing generated outputs and the documentatio
     const pendingPath = path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json');
     const archiveDirectory = path.join(projectRoot, '.agent/initialization-provenance');
     const [archiveName] = await readdir(archiveDirectory);
+
     if (!archiveName) throw new Error('Initialization did not archive its pending intent.');
 
     const originalAgents = await readFile(agentsPath);
@@ -453,15 +507,19 @@ test('explicit recovery recreates missing generated outputs and the documentatio
 
 test('repeated initialization accepts the complete configured multi-project set', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-multi-existing-'));
+
   const request = {
     projectRoot,
     repository: 'different-repository',
     projectMappings: ['beta=nested', 'alpha=.'],
   } as const;
+
   let completed = false;
+
   try {
     await mkdir(path.join(projectRoot, 'nested'));
     const templatePath = path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml');
+
     const templateWithArea = originalTemplate.replace(
       '        areas: {}',
       [
@@ -473,6 +531,7 @@ test('repeated initialization accepts the complete configured multi-project set'
         '            test_cases: docs/internal/test-cases.md',
       ].join('\n'),
     );
+
     await writeFile(templatePath, templateWithArea);
     const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, bundle));
     expect(initialized.status).toBe('initialized');
@@ -513,15 +572,18 @@ test('repeated initialization accepts the complete configured multi-project set'
         },
       },
     ]);
+
     const protectedPaths = [
       'AGENT.sidecar.md',
       'agent-runtime.config.v1.yaml',
       'docs/agent-instructions/documentation-policy.v1.json',
       '.agent/runtime-initialization.v1.json',
     ];
+
     const protectedBytes = await Promise.all(protectedPaths.map((file) => readFile(path.join(projectRoot, file))));
     await rm(path.join(projectRoot, 'AGENTS.md'));
     const failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
+
     if (!(failure instanceof Error)) throw new Error('Partial initialization must return a structured failure.');
     expect(parseJsonRecord(failure.message, 'partial initialization')).toEqual({
       status: 'partial_not_ready',
@@ -531,9 +593,11 @@ test('repeated initialization accepts the complete configured multi-project set'
       next_action: 'Complete the project-owned integration files, then use explicit reconciliation.',
     });
     expect(requireSafeRepositoryAccess(projectRoot).fileExists('AGENTS.md', 'denied initialization')).toBe(false);
+
     for (const [index, file] of protectedPaths.entries()) {
       expect(await readFile(path.join(projectRoot, file))).toEqual(protectedBytes[index]!);
     }
+
     completed = true;
   } finally {
     if (completed) await rm(projectRoot, { recursive: true, force: true });
@@ -552,6 +616,7 @@ v8CoverageTest(
     const preservedSidecar = Buffer.concat([await readFile(sidecar), Buffer.from('\nProject-owned note.\n')]);
     await writeFile(sidecar, preservedSidecar);
     const originalConfig = await readFile(path.join(root, 'agent-runtime.config.v1.yaml'));
+
     const partial = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -562,6 +627,7 @@ v8CoverageTest(
       'foreign=other',
       '--reconcile-existing',
     ]);
+
     expect(partial.exitCode).toBe(1);
     expect(partial.stderr).toContain('Existing configuration does not match');
     expect(await readdir(path.join(root, '.agent'))).not.toContain('runtime-initialization.v1.json');
@@ -579,6 +645,7 @@ v8CoverageTest(
     expect(body.provenance).toBe('adopted_existing');
     expect(body.workspace_binding_status).toBe('pending');
     const sidecarTemplate = body.templates[1];
+
     if (sidecarTemplate === undefined) throw new Error('Adoption receipt has no sidecar template entry.');
     expect(sidecarTemplate.output_sha256).toBe(hash(preservedSidecar));
     expect(await readFile(sidecar)).toEqual(preservedSidecar);
@@ -600,11 +667,13 @@ v8CoverageTest(
     expect(initialized.exitCode, initialized.stderr).toBe(0);
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     const firstProject = config.projects[0];
+
     if (!firstProject) throw new Error('Initialized configuration has no project.');
     const workId = 'work-17';
     const nativeSessionHandle = 'initialization-test-session';
     const scopeDigest = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENTS.md']).digest;
     await mkdir(path.join(root, '.agent/work', workId), { recursive: true });
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + workId,
@@ -624,6 +693,7 @@ v8CoverageTest(
       owner: 'initialization test fixture',
       created_at: new Date().toISOString(),
     };
+
     const scopePath = `.agent/work/${workId}/scope.json`;
     const acceptancePath = `.agent/work/${workId}/acceptance.json`;
     const intakePath = `.agent/work/${workId}/intake.json`;
@@ -674,6 +744,7 @@ v8CoverageTest(
         change_kind: 'feature',
       }),
     );
+
     const runArgs = [
       path.join(bundle, 'bin/run.ts'),
       '--project-root',
@@ -703,6 +774,7 @@ v8CoverageTest(
       '--workflow',
       'information_research_light',
     ];
+
     const result = await run(budget, runArgs);
     expect(result.exitCode, result.stderr).toBe(0);
     const prepared = parseJsonRecord(result.stdout, 'prepared run output');
@@ -716,22 +788,28 @@ v8CoverageTest(
     });
     const nextActions = arrayField(prepared, 'next_actions', 'prepared run output');
     expect(nextActions.length).toBeGreaterThan(0);
+
     const actionIds = nextActions.map((item, index) => {
       const action = jsonRecord(item, `prepared run output.next_actions[${index}]`);
       const request = jsonRecord(action.request, `prepared run output.next_actions[${index}].request`);
+
       return stringField(request, 'action_id', `prepared run output.next_actions[${index}].request`);
     });
+
     const resumed = await run(budget, runArgs);
     expect(resumed.exitCode, resumed.stderr).toBe(0);
     const resumedPacket = parseJsonRecord(resumed.stdout, 'resumed run output');
     expect(stringField(resumedPacket, 'resume_status', 'resumed run output')).toBe('ready');
     expect(resumedPacket.state_version).toEqual(prepared.state_version);
     const resumedActions = arrayField(resumedPacket, 'next_actions', 'resumed run output');
+
     const resumedActionIds = resumedActions.map((item, index) => {
       const action = jsonRecord(item, `resumed run output.next_actions[${index}]`);
       const request = jsonRecord(action.request, `resumed run output.next_actions[${index}].request`);
+
       return stringField(request, 'action_id', `resumed run output.next_actions[${index}].request`);
     });
+
     expect(resumedActionIds).toEqual(actionIds);
   },
   60_000,
@@ -755,12 +833,14 @@ v8CoverageTest(
       {},
       root,
     );
+
     expect(result.exitCode, result.stderr).toBe(0);
     expect(outputStatus(result.stdout, 'delegated initializer output')).toBe('initialized');
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     expect(config.runtime.bundle).toBe('tools/agents');
     expect(config.repository.repository_id).toBe('delegated-repository');
     const firstProject = config.projects[0];
+
     if (!firstProject) throw new Error('Initialized configuration has no project.');
     expect(firstProject.project_id).toBe('delegated-project');
   },
@@ -802,6 +882,7 @@ v8CoverageTest(
   async (budget) => {
     const safeAccessUrl = pathToFileURL(path.join(bundle, 'src/config/safe-repository-access.ts')).href;
     const initializerUrl = pathToFileURL(path.join(bundle, 'bin/init.ts')).href;
+
     const script = `
     import { mock } from 'bun:test';
     const actual = await import(${JSON.stringify(safeAccessUrl)});
@@ -838,6 +919,7 @@ v8CoverageTest(
       if (error.message !== 'injected exclusive creation failure') throw error;
     }
   `;
+
     const failed = await run(budget, ['-e', script]);
     expect(failed.exitCode, failed.stderr).toBe(0);
     const firstBytes = await readFile(path.join(root, 'AGENTS.md'));
@@ -869,32 +951,40 @@ test('fresh initialization refuses changed pending intent before publishing the 
   const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
   let changed: Buffer | undefined;
   let completed = false;
+
   const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((accessRoot) => {
     const nativeAccess = originalRequire(accessRoot);
+
     if (path.resolve(accessRoot) !== projectRoot) return nativeAccess;
+
     return {
       ...nativeAccess,
       readBytes(target, label) {
         const result = nativeAccess.readBytes(target, label);
+
         if (label === 'newly initialized runtime configuration') {
           changed = Buffer.concat([readFileSync(pending), Buffer.from('\n')]);
           writeFileSync(pending, changed);
         }
+
         return result;
       },
     };
   });
+
   try {
     await expectRejection(
       initializeProjectFromBundle({ projectRoot, repository: 'pending-change', projectMappings: ['app'] }, source),
       'Pending initialization intent changed before receipt publication',
     );
+
     if (!changed) throw new Error('Pending intent fixture was not changed');
     expect((await readFile(pending)).equals(changed)).toBe(true);
     expect(await rejectionReason(readFile(receipt))).toMatchObject({ code: 'ENOENT' });
     completed = true;
   } finally {
     spy.mockRestore();
+
     if (completed) await rm(projectRoot, { recursive: true, force: true });
     else console.error(`Retained failed fresh pending fixture: ${projectRoot}`);
   }
@@ -903,18 +993,21 @@ test('fresh initialization refuses changed pending intent before publishing the 
 test('pending initialization intent changed at the final resume guard prevents canonical receipt publication', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-pending-cas-'));
   let completed = false;
+
   try {
     const request = {
       projectRoot,
       repository: 'different-repository',
       projectMappings: ['different-project'],
     } as const;
+
     const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
     expect(initialized.status).toBe('initialized');
     const receiptPath = path.join(projectRoot, '.agent/runtime-initialization.v1.json');
     const pendingPath = path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json');
     const archiveDirectory = path.join(projectRoot, '.agent/initialization-provenance');
     const [archiveName] = await readdir(archiveDirectory);
+
     if (!archiveName) throw new Error('Initialization did not archive its pending intent.');
     const archivePath = path.join(archiveDirectory, archiveName);
     const pendingIntent = await readFile(archivePath);
@@ -928,23 +1021,31 @@ test('pending initialization intent changed at the final resume guard prevents c
       'agent-runtime.config.v1.yaml',
       'docs/agent-instructions/documentation-policy.v1.json',
     ] as const;
+
     const ownerBytes = await Promise.all(
       ownerOutputs.map(async (output) => ({ output, bytes: await readFile(path.join(projectRoot, output)) })),
     );
+
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((accessRoot) => {
       const nativeAccess = originalRequire(accessRoot);
+
       if (path.resolve(accessRoot) !== path.resolve(projectRoot)) return nativeAccess;
+
       return {
         ...nativeAccess,
         prepareExclusiveCreation: async () => {
           const creator = await nativeAccess.prepareExclusiveCreation();
           await writeFile(pendingPath, Buffer.concat([await readFile(pendingPath), Buffer.from('\n')]));
+
           return creator;
         },
       };
     });
+
     let failure: { error: unknown } | undefined;
+
     try {
       await expectRejection(
         initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
@@ -952,9 +1053,11 @@ test('pending initialization intent changed at the final resume guard prevents c
       );
       expect(await readFile(pendingPath)).toEqual(Buffer.concat([pendingIntent, Buffer.from('\n')]));
       expect(await rejectionReason(readFile(receiptPath))).toMatchObject({ code: 'ENOENT' });
+
       for (const { output, bytes } of ownerBytes) {
         expect(await readFile(path.join(projectRoot, output))).toEqual(bytes);
       }
+
       completed = true;
     } catch (error) {
       failure = { error };
@@ -964,6 +1067,7 @@ test('pending initialization intent changed at the final resume guard prevents c
         [
           () => {
             accessSpy.mockRestore();
+
             return undefined;
           },
         ],
@@ -999,12 +1103,14 @@ v8CoverageTest(
     const instruction = path.join(bundle, 'instructions/development-lifecycle.md');
     const content = await readFile(instruction);
     await rm(instruction);
+
     try {
       const result = await init(budget);
       expect(result.exitCode).toBe(1);
     } finally {
       if (!initializationOutcomeUnknown) await writeFile(instruction, content);
     }
+
     expect(await readdir(root)).toEqual(['tools']);
   },
   30_000,
@@ -1012,10 +1118,12 @@ v8CoverageTest(
 
 v8CoverageTest('absent root configuration fails even with the template installed', async (budget) => {
   const module = new URL('file:///' + path.join(bundle, 'src/config/runtime-config.ts').replaceAll('\\', '/')).href;
+
   const result = await run(budget, [
     '-e',
     `const {loadRuntimeConfig}=await import(${JSON.stringify(module)});loadRuntimeConfig(${JSON.stringify(root)});`,
   ]);
+
   expect(result.exitCode).toBe(1);
   expect(await readdir(root)).toEqual(['tools']);
 });
@@ -1026,8 +1134,10 @@ v8CoverageTest(
     const ordinaryBundle = bundle;
     const installedBundle = path.join(root, 'vida-agent');
     const ordinaryConfig = await readFile(externalConfig, 'utf8');
+
     try {
       await mkdir(installedBundle);
+
       for (const entry of [
         'src',
         'dist',
@@ -1052,8 +1162,10 @@ v8CoverageTest(
       expect(initialized.exitCode, initialized.stderr).toBe(0);
       const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
       const firstProject = config.projects[0];
+
       if (!firstProject) throw new Error('Initialized configuration has no project.');
       const generation = 'cutover-test';
+
       const selector = {
         schema: 'ActiveRuntimeSelector/v1',
         generation,
@@ -1065,10 +1177,12 @@ v8CoverageTest(
         payload_manifest_sha256: 'c'.repeat(64),
         state_policy: 'clean_start_no_ticket_transfer',
       };
+
       const journalRoot = path.join(root, '.agent/cutover', generation);
       await mkdir(journalRoot, { recursive: true });
       const selectorPath = path.join(root, '.agent/active-runtime-selector.v1.json');
       const record = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
       const runArgs = [
         path.join(installedBundle, 'bin/run.ts'),
         '--project-root',
@@ -1094,6 +1208,7 @@ v8CoverageTest(
         '--workflow',
         'information_research_light',
       ];
+
       await writeFile(
         path.join(journalRoot, 'prepared-install.json'),
         record({ schema: 'VidaPreparedInstallJournal/v1' }),
@@ -1121,6 +1236,7 @@ v8CoverageTest(
       );
     } finally {
       bundle = ordinaryBundle;
+
       if (!initializationOutcomeUnknown) {
         await writeFile(externalConfig, ordinaryConfig);
         await rm(installedBundle, { recursive: true, force: true });
@@ -1135,6 +1251,7 @@ v8CoverageTest(
   async (budget) => {
     const disabled = await init(budget, [], { FS_SAFE_NATIVE_MODE: 'off' });
     expect(disabled.exitCode).toBe(1);
+
     const invalid = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -1144,6 +1261,7 @@ v8CoverageTest(
       '--project',
       'valid-project',
     ]);
+
     expect(invalid.exitCode).toBe(1);
     expect(await readdir(root)).toEqual(['tools']);
   },
@@ -1152,6 +1270,7 @@ v8CoverageTest(
 
 v8CoverageTest('reparse receipt ancestors fail without writing any root integration file', async (budget) => {
   const outside = await mkdtemp(path.join(tmpdir(), 'portable-init-outside-'));
+
   try {
     await symlink(outside, path.join(root, '.agent'), process.platform === 'win32' ? 'junction' : 'dir');
     const result = await init(budget);
@@ -1176,6 +1295,7 @@ v8CoverageTest('maximum-length repository and project identities remain valid', 
     '--project',
     'p'.repeat(50),
   ]);
+
   expect(result.exitCode, result.stderr).toBe(0);
   expect(outputStatus(result.stdout, 'initialization output')).toBe('initialized');
 });
@@ -1185,6 +1305,7 @@ v8CoverageTest(
   async (budget) => {
     await mkdir(path.join(root, 'packages', 'alpha'), { recursive: true });
     await mkdir(path.join(root, 'packages', 'beta'), { recursive: true });
+
     const result = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -1196,6 +1317,7 @@ v8CoverageTest(
       '--project',
       'beta=packages/beta',
     ]);
+
     expect(result.exitCode, result.stderr).toBe(0);
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     expect(config.repository.repository_id).toBe('multi-repository');
@@ -1216,6 +1338,7 @@ v8CoverageTest(
       ['--project', 'alpha', '--project', 'beta=packages/beta'],
       ['--project', 'alpha=packages/alpha', '--project', 'alpha=packages/beta'],
     ];
+
     for (const args of cases) {
       const result = await run(budget, [
         path.join(bundle, 'bin/init.ts'),
@@ -1225,6 +1348,7 @@ v8CoverageTest(
         'multi-repository',
         ...args,
       ]);
+
       expect(result.exitCode).toBe(1);
       expect(await readdir(root)).toEqual(['tools']);
     }
@@ -1236,6 +1360,7 @@ v8CoverageTest(
   'multi-project initialization allows equal roots with distinct project identities',
   async (budget) => {
     await mkdir(path.join(root, 'packages', 'shared'), { recursive: true });
+
     const result = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -1247,6 +1372,7 @@ v8CoverageTest(
       '--project',
       'beta=packages/shared',
     ]);
+
     expect(result.exitCode, result.stderr).toBe(0);
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     expect(config.projects.map((project) => project.project_id)).toEqual(['alpha', 'beta']);
@@ -1259,6 +1385,7 @@ v8CoverageTest(
   'multi-project initialization allows a nested project root',
   async (budget) => {
     await mkdir(path.join(root, 'packages', 'child'), { recursive: true });
+
     const result = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -1270,11 +1397,13 @@ v8CoverageTest(
       '--project',
       'child=packages/child',
     ]);
+
     expect(result.exitCode, result.stderr).toBe(0);
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     expect(config.projects.map((project) => project.project_id)).toEqual(['child', 'parent']);
     const parent = config.projects.find((project) => project.project_id === 'parent');
     const child = config.projects.find((project) => project.project_id === 'child');
+
     if (!parent || !child) throw new Error('Expected both nested project identities.');
     expect(parent.project_root).toBe('packages');
     expect(child.project_root).toBe('packages/child');
@@ -1287,6 +1416,7 @@ v8CoverageTest(
   async (budget) => {
     await mkdir(path.join(root, 'packages', 'alpha'), { recursive: true });
     await mkdir(path.join(root, 'packages', 'beta'), { recursive: true });
+
     const result = await run(budget, [
       path.join(bundle, 'bin/init.ts'),
       '--project-root',
@@ -1298,6 +1428,7 @@ v8CoverageTest(
       '--project',
       'beta=packages/beta',
     ]);
+
     expect(result.exitCode, result.stderr).toBe(0);
     const bytes = await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8');
     expect(bytes).not.toMatch(/(^|\n)\s*(?:[^#\n]*:\s*)?[&*][A-Za-z0-9_-]+(?:\s|$)/m);
@@ -1307,6 +1438,7 @@ v8CoverageTest(
     const projects = arrayField(config, 'projects', 'generated configuration');
     const alphaValue = projects[0];
     const betaValue = projects[1];
+
     if (alphaValue === undefined || betaValue === undefined)
       throw new Error('Expected two generated projects and providers');
     const alpha = jsonRecord(alphaValue, 'generated configuration.projects[0]');
@@ -1315,6 +1447,7 @@ v8CoverageTest(
     const providers = arrayField(integrations, 'providers', 'generated configuration.integrations');
     const alphaProviderValue = providers[0];
     const betaProviderValue = providers[1];
+
     if (alphaProviderValue === undefined || betaProviderValue === undefined)
       throw new Error('Expected two generated projects and providers');
     const alphaProvider = jsonRecord(alphaProviderValue, 'generated configuration.integrations.providers[0]');
@@ -1329,12 +1462,14 @@ v8CoverageTest(
     expect(stringField(betaProvider, 'namespace', 'generated configuration.integrations.providers[1]')).toBe('beta');
     const teams = jsonRecord(config.teams, 'generated configuration.teams');
     const firstTeamValue = Object.values(teams)[0];
+
     if (firstTeamValue === undefined) throw new Error('Expected a generated team');
     const firstTeam = jsonRecord(firstTeamValue, 'generated configuration.teams entry');
     const allowedProjects = firstTeam.allowed_projects;
     assertStringArray(allowedProjects, 'generated configuration.teams entry.allowed_projects');
     allowedProjects.push('team-only');
     const firstProject = projects[0];
+
     if (firstProject === undefined) throw new Error('Expected the first generated project.');
     const firstProjectRecord = jsonRecord(firstProject, 'generated configuration.projects[0]');
     const firstProjectSelectors = firstProjectRecord.code_selectors;

@@ -27,6 +27,7 @@ const stateRequiredKeys = [
   'items',
   'completed',
 ] as const;
+
 const stateOptionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
 const itemOptionalKeys = ['host_reservation', 'research_activation', 'research_normalization'] as const;
 
@@ -36,43 +37,53 @@ function exactKeys(
   optional: readonly string[] = [],
 ): value is Record<string, unknown> {
   if (!isPlainRecord(value)) return false;
+
   for (const key of required) if (!Object.hasOwn(value, key)) return false;
+
   for (const key of Object.keys(value)) if (!required.includes(key) && !optional.includes(key)) return false;
+
   return true;
 }
 
 function parseJsonString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`${label} is invalid`);
+
   return value;
 }
 
 function parsePositiveSafeInteger(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} is invalid`);
+
   return value;
 }
 
 function parseStepId(value: unknown): string | null {
   if (value === null) return null;
+
   return parseJsonString(value, 'Mastra session step id');
 }
 
 function parseCorrectiveExecution(value: unknown): CorrectiveExecution | null {
   if (value === null) return null;
+
   return correctiveExecutionSchema.parse(value);
 }
 
 function parseSourceScope(value: unknown): ScopedSourceSnapshot | null {
   if (value === null) return null;
+
   return parseScopedSourceSnapshot(value);
 }
 
 function parseExposure(value: unknown): 'preparing' | 'possible' {
   if (value !== 'preparing' && value !== 'possible') throw new Error('Mastra research wave exposure marker is invalid');
+
   return value;
 }
 
 function parseResearchActivation(value: unknown): NonNullable<MastraLedgerItem['research_activation']> {
   if (!exactKeys(value, ['use', 'plan'])) throw new Error('Mastra research activation shape is invalid');
+
   return {
     use: validateActivationUse(value.use),
     plan: validateObservedActivationUseWritePlan(value.plan),
@@ -84,8 +95,10 @@ function parseLedgerItem(value: unknown): MastraLedgerItem {
     throw new Error('Mastra session ledger item shape is invalid');
   const request: SessionBridgeRequest = parseSessionBridgeRequest(value.request);
   const issueId = value.issue_id === null ? null : parseJsonString(value.issue_id, 'Mastra session issue id');
+
   const observation: SessionBridgeObservation | null =
     value.observation === null ? null : parseSessionBridgeObservation(value.observation);
+
   return {
     request,
     issue_id: issueId,
@@ -105,6 +118,7 @@ function parseLedgerItem(value: unknown): MastraLedgerItem {
 function parseCompletedWave(value: unknown): MastraSessionLedgerState['completed'][number] {
   if (!exactKeys(value, ['step_id', 'items']) || !Array.isArray(value.items))
     throw new Error('Mastra completed wave shape is invalid');
+
   return {
     step_id: parseJsonString(value.step_id, 'Mastra completed wave step id'),
     items: value.items.map(parseLedgerItem),
@@ -113,16 +127,19 @@ function parseCompletedWave(value: unknown): MastraSessionLedgerState['completed
 
 function parseLedgerItems(value: unknown): readonly MastraLedgerItem[] {
   if (!Array.isArray(value)) throw new Error('Mastra session ledger items are invalid');
+
   return value.map(parseLedgerItem);
 }
 
 function parseCompletedWaves(value: unknown): MastraSessionLedgerState['completed'] {
   if (!Array.isArray(value)) throw new Error('Mastra completed waves are invalid');
+
   return value.map(parseCompletedWave);
 }
 
 function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerState {
   if (value.schema !== 'MastraSessionLedger/v1') throw new Error('Mastra session ledger schema is invalid');
+
   return {
     schema: 'MastraSessionLedger/v1',
     workspace_id: parseJsonString(value.workspace_id, 'Mastra session workspace id'),
@@ -144,17 +161,22 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
 
 function deepFreezeClone<T>(value: T): T {
   if (Array.isArray(value)) return Object.freeze(value.map(deepFreezeClone)) as T;
+
   if (!isPlainRecord(value)) return value;
   const clone = Object.create(null) as Record<string, unknown>;
+
   for (const key of Object.keys(value)) clone[key] = deepFreezeClone(value[key]);
+
   return Object.freeze(clone) as T;
 }
 
 /** Parse a persisted Mastra journal as immutable data. This grants no Host rights. */
 export function parseMastraSessionLedgerState(value: unknown): MastraSessionLedgerState {
   assertCanonicalJsonValue(value, '$.mastra_session_ledger');
+
   if (!exactKeys(value, stateRequiredKeys, stateOptionalKeys))
     throw new Error('Mastra session ledger state shape is invalid');
+
   return deepFreezeClone(parseStateFields(value));
 }
 
@@ -173,6 +195,7 @@ export function validateResearchJournalItem(item: MastraLedgerItem, state: Mastr
     )
   )
     return false;
+
   const binding = (plan: ObservedActivationUseWritePlan | ObservedResearchRecordPlan) =>
     plan.binding.work_id === state.work_id &&
     plan.binding.attempt === state.attempt &&
@@ -181,10 +204,12 @@ export function validateResearchJournalItem(item: MastraLedgerItem, state: Mastr
     plan.binding.issue_id === item.issue_id &&
     plan.binding.scope_digest === item.request.scope_digest &&
     plan.binding.config_digest === item.request.config_digest;
+
   if (item.research_activation) {
     if (Object.keys(item.research_activation).sort().join(',') !== 'plan,use') return false;
     const use = validateActivationUse(item.research_activation.use);
     const plan = validateObservedActivationUseWritePlan(item.research_activation.plan);
+
     if (
       !binding(plan) ||
       plan.use_digest !== use.digest ||
@@ -194,10 +219,13 @@ export function validateResearchJournalItem(item: MastraLedgerItem, state: Mastr
     )
       return false;
   }
+
   if (item.research_normalization) {
     const plan = validateObservedResearchRecordPlan(item.research_normalization);
+
     if (!item.observation || !binding(plan) || plan.observation_digest !== canonicalJsonDigest(item.observation))
       return false;
   }
+
   return true;
 }

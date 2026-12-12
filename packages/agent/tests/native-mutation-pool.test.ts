@@ -4,13 +4,16 @@ import { CampaignResourceError } from '../tooling/contour-campaign.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 
 type Observation = { status: 'passed' | 'killed' | 'unknown'; reason?: string };
+
 function deferred() {
   let resolve!: (value: Observation) => void;
   let reject!: (error: unknown) => void;
+
   const promise = new Promise<Observation>((yes, no) => {
     resolve = yes;
     reject = no;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -21,23 +24,29 @@ function fixture(count = 4) {
   const started = ids.map(() => deferred());
   const calls: string[] = [];
   const publications: Array<{ id: string; completed: number }> = [];
+
   const invoke = (id: string) => {
     calls.push(id);
     started[Number(id)]!.resolve({ status: 'passed' });
+
     return tickets[Number(id)]!.promise;
   };
+
   const progress = (row: { local_id: string }, completed: number) => {
     publications.push({ id: row.local_id, completed });
   };
+
   const finish = () => {
     for (const ticket of tickets) ticket.resolve({ status: 'killed' });
   };
+
   return { batch, tickets, started, calls, publications, invoke, progress, finish };
 }
 
 test('isolated pool rolls at most two workers and reports actual observations in input order', async () => {
   const current = fixture();
   const pending = collectIsolatedNativeMutationBatch(current.batch, () => 1000, current.invoke, current.progress);
+
   try {
     expect(current.calls).toEqual(['0', '1']);
     current.tickets[1]!.resolve({ status: 'passed' });
@@ -75,6 +84,7 @@ test('isolated pool rolls at most two workers and reports actual observations in
 test('explicit four-worker pool refills one slot and retains ordered observations', async () => {
   const current = fixture(6);
   const pending = collectIsolatedNativeMutationBatch(current.batch, () => 1000, current.invoke, current.progress, 1, 4);
+
   try {
     expect(current.calls).toEqual(['0', '1', '2', '3']);
     current.tickets[3]!.resolve({ status: 'killed' });
@@ -98,6 +108,7 @@ test('explicit four-worker pool refills one slot and retains ordered observation
 test('four-worker UNKNOWN stops assignment and drains all three held siblings', async () => {
   const current = fixture(6);
   let settled = false;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -108,11 +119,13 @@ test('four-worker UNKNOWN stops assignment and drains all three held siblings', 
   ).finally(() => {
     settled = true;
   });
+
   try {
     current.tickets[1]!.resolve({ status: 'unknown', reason: 'unobserved termination' });
     await Promise.resolve();
     expect(current.calls).toEqual(['0', '1', '2', '3']);
     expect(settled).toBe(false);
+
     for (const index of [0, 2, 3]) current.tickets[index]!.resolve({ status: 'killed' });
     const result = await pending;
     expect(current.calls).toEqual(['0', '1', '2', '3']);
@@ -136,6 +149,7 @@ test.each([0, 1, 3, 5, 2.5, NaN, Infinity])('pool rejects an unsupported worker 
 test('UNKNOWN stops assignment immediately and drains a held sibling without classifying later IDs', async () => {
   const current = fixture();
   let settled = false;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -144,6 +158,7 @@ test('UNKNOWN stops assignment immediately and drains a held sibling without cla
   ).finally(() => {
     settled = true;
   });
+
   try {
     current.tickets[1]!.resolve({ status: 'unknown', reason: 'unobserved native termination' });
     await Promise.resolve();
@@ -167,6 +182,7 @@ test('UNKNOWN stops assignment immediately and drains a held sibling without cla
 test('a thrown undefined stops new assignments, keeps a later real row and leaves the progress gap explicit', async () => {
   const current = fixture();
   let settled = false;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -175,6 +191,7 @@ test('a thrown undefined stops new assignments, keeps a later real row and leave
   ).finally(() => {
     settled = true;
   });
+
   try {
     current.tickets[0]!.reject(undefined);
     await Promise.resolve();
@@ -214,16 +231,20 @@ test('a throwing outcome getter cannot escape custody or permit another launch w
   const error = new Error('outcome getter failed');
   let settled = false;
   const pending = collectIsolatedNativeMutationBatch(current.batch, () => 1000, current.invoke, current.progress);
+
   const terminal = pending.then(
     (result) => {
       settled = true;
+
       return { result };
     },
     (failure: unknown) => {
       settled = true;
+
       return { failure };
     },
   );
+
   try {
     current.tickets[0]!.resolve({
       get status(): 'passed' {
@@ -268,6 +289,7 @@ test('two storage denials stay distinct from invocation errors and unattempted I
 test('storage denial prevents refill while an already launched sibling still owns its outcome', async () => {
   const current = fixture();
   let settled = false;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -276,6 +298,7 @@ test('storage denial prevents refill while an already launched sibling still own
   ).finally(() => {
     settled = true;
   });
+
   try {
     current.tickets[1]!.reject(new CampaignResourceError('/owned', null));
     await Promise.resolve();
@@ -298,6 +321,7 @@ test('a progress error retains its row, disables publication and drains the sibl
   const error = new Error('publication failed');
   const publications: string[] = [];
   let settled = false;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -309,6 +333,7 @@ test('a progress error retains its row, disables publication and drains the sibl
   ).finally(() => {
     settled = true;
   });
+
   try {
     current.tickets[0]!.resolve({ status: 'passed' });
     await Promise.resolve();
@@ -329,6 +354,7 @@ test('a progress error retains its row, disables publication and drains the sibl
 
 test('the pool snapshots caller arrays and protects recorded observations from progress mutation', async () => {
   const current = fixture(2);
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => 1000,
@@ -337,6 +363,7 @@ test('the pool snapshots caller arrays and protects recorded observations from p
       Reflect.set(row, 'status', 'unknown');
     },
   );
+
   current.batch.identities.fill('changed');
   current.batch.local_ids.fill('changed');
   current.finish();
@@ -354,16 +381,19 @@ test.each([0, 999])(
     const current = fixture();
     let checks = 0;
     const allowances: number[] = [];
+
     const pending = collectIsolatedNativeMutationBatch(
       current.batch,
       () => (checks++ === 0 ? 1000 : below),
       (id, allowance) => {
         allowances.push(allowance);
+
         return current.invoke(id);
       },
       current.progress,
       1000,
     );
+
     try {
       expect(current.calls).toEqual(['0']);
       current.tickets[0]!.resolve({ status: 'killed' });
@@ -383,12 +413,14 @@ test.each([NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
   'malformed allowance %s fails closed before any invocation',
   async (allowance) => {
     const current = fixture();
+
     const result = await collectIsolatedNativeMutationBatch(
       current.batch,
       () => allowance,
       current.invoke,
       current.progress,
     );
+
     expect(current.calls).toEqual([]);
     expect(result.results).toEqual([]);
     expect(result.budgetExhausted).toBe(false);
@@ -402,6 +434,7 @@ test.each([NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
 test('an allowance provider error keeps its actual cause and drains an already started worker', async () => {
   const current = fixture();
   let checks = 0;
+
   const pending = collectIsolatedNativeMutationBatch(
     current.batch,
     () => {
@@ -411,6 +444,7 @@ test('an allowance provider error keeps its actual cause and drains an already s
     current.invoke,
     current.progress,
   );
+
   current.finish();
   const result = await pending;
   expect(current.calls).toEqual(['0']);
@@ -421,14 +455,19 @@ test('an allowance provider error keeps its actual cause and drains an already s
 
 test('invalid pairs and minima are rejected before invoking or consulting the budget', async () => {
   let calls = 0;
+
   const budget = () => {
     calls++;
+
     return 1000;
   };
+
   const invoke = async (): Promise<Observation> => {
     calls++;
+
     return { status: 'passed' };
   };
+
   for (const batch of [
     { identities: ['a'], local_ids: [] },
     { identities: ['a', 'a'], local_ids: ['0', '1'] },
@@ -440,6 +479,7 @@ test('invalid pairs and minima are rejected before invoking or consulting the bu
       collectIsolatedNativeMutationBatch(batch, budget, invoke, () => undefined),
       'unique paired',
     );
+
   for (const minimum of [0, -1, NaN, Infinity, 1.5])
     await expectRejection(
       collectIsolatedNativeMutationBatch(
@@ -467,5 +507,6 @@ test('an empty pool neither launches nor reads an allowance', async () => {
       throw new Error('must not publish');
     },
   );
+
   expect(result).toEqual({ results: [], budgetExhausted: false, resourceBlocks: [], failures: [] });
 });

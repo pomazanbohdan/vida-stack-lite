@@ -51,7 +51,9 @@ export function coverageShardOutputPaths(
     'runs',
     runId,
   );
+
   const shardRoot = path.join(runDirectory, 'shards', shardId);
+
   return {
     coverage_directory: path.join(shardRoot, 'coverage'),
     junit_file: path.join(shardRoot, 'suite.junit.xml'),
@@ -67,18 +69,22 @@ type CoverageShardAssignment = CoverageShardPlan['waves'][number]['assignments']
 
 function parsedStringList(value: unknown): string[] | undefined {
   const items = unknownArray(value);
+
   if (!items) return undefined;
   const result: string[] = [];
+
   for (const item of items) {
     if (typeof item !== 'string') return undefined;
     result.push(item);
   }
+
   return result;
 }
 
 export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | undefined {
   const candidate = record(value);
   const waveRows = unknownArray(candidate?.waves);
+
   if (
     !candidate ||
     Object.keys(candidate).sort().join(',') !== 'concurrency,schema,waves' ||
@@ -88,9 +94,11 @@ export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | und
   )
     return undefined;
   const waves: CoverageShardPlan['waves'][number][] = [];
+
   for (const waveValue of waveRows) {
     const wave = record(waveValue);
     const assignmentRows = unknownArray(wave?.assignments);
+
     if (
       !wave ||
       Object.keys(wave).sort().join(',') !== 'assignments,exclusive' ||
@@ -99,10 +107,12 @@ export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | und
     )
       return undefined;
     const assignments: CoverageShardAssignment[] = [];
+
     for (const assignmentValue of assignmentRows) {
       const assignment = record(assignmentValue);
       const tests = parsedStringList(assignment?.tests);
       const sharedResources = parsedStringList(assignment?.shared_resources);
+
       if (
         !assignment ||
         Object.keys(assignment).sort().join(',') !== 'selection_sha256,shard_id,shared_resources,tests' ||
@@ -119,24 +129,30 @@ export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | und
         shared_resources: sharedResources,
       });
     }
+
     waves.push({ exclusive: wave.exclusive, assignments });
   }
+
   return { schema: 'VidaCoverageShardPlan/v1', concurrency: 2, waves };
 }
 
 export function decodeCoverageShardInvocations(value: unknown): CoverageShardInvocation[] | undefined {
   const rows = unknownArray(value);
+
   if (!rows) return undefined;
   const invocations: CoverageShardInvocation[] = [];
+
   for (const rowValue of rows) {
     const row = record(rowValue);
     const paths = record(row?.output_paths);
     const argv = parsedStringList(row?.argv);
+
     if (
       paths &&
       Object.keys(paths).sort().join(',') !== 'coverage_directory,junit_file,log_file,receipt_directory,temp_directory'
     )
       failClaim('Coverage shard output path roles are malformed.');
+
     if (
       !row ||
       Object.keys(row).sort().join(',') !== 'argv,cwd,environment_sha256,output_paths,shard_id' ||
@@ -168,12 +184,15 @@ export function decodeCoverageShardInvocations(value: unknown): CoverageShardInv
       },
     });
   }
+
   return invocations;
 }
 
 export function coverageOutputPathsSha256(paths: CoverageShardInvocation['output_paths']): string {
   const serialized = canonicalJson(paths);
+
   if (serialized === undefined) throw new Error('Coverage shard output path record cannot be serialized.');
+
   return sha256(serialized);
 }
 
@@ -182,13 +201,16 @@ export function coverageAssignmentPlanSha256(
   invocations: readonly CoverageShardInvocation[],
 ): string {
   const serialized = canonicalJson({ plan, shard_invocations: invocations });
+
   if (serialized === undefined) throw new Error('Coverage shard execution plan cannot be serialized.');
+
   return sha256(serialized);
 }
 
 function pathOverlaps(left: string, right: string): boolean {
   const leftToRight = path.relative(left, right);
   const rightToLeft = path.relative(right, left);
+
   return (
     leftToRight === '' ||
     rightToLeft === '' ||
@@ -200,51 +222,66 @@ function pathOverlaps(left: string, right: string): boolean {
 function validateInvocationOutputs(invocations: readonly CoverageShardInvocation[], snapshotDirectory: string): void {
   const all: Array<{ shard: string; absolute: string }> = [];
   const physicalOwners = new Map<string, string>();
+
   for (const invocation of invocations) {
     if (typeof invocation.output_paths !== 'object' || invocation.output_paths === null)
       failClaim('Coverage shard output paths are missing.');
     const expectedRoles = ['coverage_directory', 'junit_file', 'log_file', 'receipt_directory', 'temp_directory'];
     const paths = Object.entries(invocation.output_paths);
+
     if (
       JSON.stringify(paths.map(([role]) => role).sort()) !== JSON.stringify(expectedRoles) ||
       paths.some(([, value]) => typeof value !== 'string')
     )
       failClaim('Coverage shard output path set is malformed.');
+
     const absolute = paths.map(([role, value]) => {
       if (!path.isAbsolute(value) || path.resolve(value) !== value)
         return failClaim('Coverage shard output path is not canonical and absolute.');
+
       if (pathOverlaps(value, snapshotDirectory))
         failClaim('Coverage shard output path overlaps the immutable snapshot.');
       let current = path.parse(value).root;
       const segments = value.slice(current.length).split(path.sep).filter(Boolean);
+
       for (let index = 0; index < segments.length; index++) {
         current = path.join(current, segments[index]!);
         let stat;
+
         try {
           stat = lstatSync(current);
         } catch (error) {
           if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
           break;
         }
+
         if (stat.isSymbolicLink()) failClaim('Coverage shard output path traverses a symbolic link.');
+
         if (index < segments.length - 1 && !stat.isDirectory())
           failClaim('Coverage shard output path has a non-directory parent.');
+
         if (index === segments.length - 1) {
           const identity = `${stat.dev}:${stat.ino}`;
           const prior = physicalOwners.get(identity);
+
           if (prior && prior !== `${invocation.shard_id}:${role}`)
             failClaim('Coverage shard output paths alias a physical file or directory.');
           physicalOwners.set(identity, `${invocation.shard_id}:${role}`);
         }
       }
+
       return { role, absolute: value };
     });
+
     all.push(...absolute.map(({ absolute: value }) => ({ shard: invocation.shard_id, absolute: value })));
   }
+
   for (let index = 0; index < all.length; index++) {
     const current = all[index]!;
+
     for (let other = index + 1; other < all.length; other++) {
       const next = all[other]!;
+
       if (pathOverlaps(current.absolute, next.absolute))
         failClaim('Coverage shard output paths alias or overlap within or across assignments.');
     }
@@ -275,6 +312,7 @@ export function decodeCoverageShardProcessEvidence(value: unknown): CoverageShar
   const assignedTests = parsedStringList(row?.assigned_tests);
   const activeArgv = parsedStringList(row?.active_argv);
   const coverage = record(row?.coverage);
+
   if (
     !row ||
     row.schema !== 'VidaBunCoverageProcess/v2' ||
@@ -296,6 +334,7 @@ export function decodeCoverageShardProcessEvidence(value: unknown): CoverageShar
     !coverage
   )
     return undefined;
+
   return {
     schema: 'VidaBunCoverageProcess/v2',
     run_id: row.run_id,
@@ -332,22 +371,27 @@ function failClaim(message: string): never {
 
 function unknownArray(value: unknown): readonly unknown[] | undefined {
   if (!Array.isArray(value)) return undefined;
+
   return value as unknown[];
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+
   return value as Record<string, unknown>;
 }
 
 function stringList(value: unknown, label: string): string[] {
   const items = unknownArray(value);
+
   if (!items) return failClaim(`Invalid ${label}.`);
   const result: string[] = [];
+
   for (const item of items) {
     if (typeof item !== 'string') return failClaim(`Invalid ${label}.`);
     result.push(item);
   }
+
   return result;
 }
 
@@ -357,11 +401,14 @@ function validShardId(value: string): boolean {
 
 function digestRows(value: unknown): InputDigest[] {
   const entries = unknownArray(value);
+
   if (!entries) return failClaim('Captured selected test inputs are missing.');
   const rows: InputDigest[] = [];
   const seen = new Set<string>();
+
   for (const raw of entries) {
     const item = record(raw);
+
     if (
       !item ||
       Object.keys(item).sort().join(',') !== 'path,sha256' ||
@@ -374,11 +421,13 @@ function digestRows(value: unknown): InputDigest[] {
     seen.add(item.path);
     rows.push({ path: item.path, sha256: item.sha256 });
   }
+
   return rows;
 }
 
 function sortedUnique(values: readonly string[], message: string): string[] {
   if (new Set(values).size !== values.length) return failClaim(message);
+
   return [...values].sort();
 }
 
@@ -392,6 +441,7 @@ function assertArgvSelection(
   const parallelFlags = argv.filter((argument) => argument === '--parallel' || argument.startsWith('--parallel='));
   const timeoutFlags = argv.filter((argument) => argument === '--timeout' || argument.startsWith('--timeout='));
   const isolationFlags = argv.filter((argument) => argument === '--isolate' || argument === '--no-isolate');
+
   if (
     argv[0] !== 'test' ||
     parallelFlags.length !== 1 ||
@@ -405,28 +455,37 @@ function assertArgvSelection(
   )
     failClaim('Coverage shard argv must use the sealed serial-test argument guards.');
   const selectedSet = new Set(selected);
+
   const testArgument =
     /^(?:\.\/)?tests\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:test|spec)\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/u;
+
   const allowedOptions = new Set(['--parallel=1', '--no-isolate', '--timeout']);
   const optionalSeen = new Set<string>();
   const snapshotConfig = path.join(snapshotDirectory, 'bunfig.toml');
   const snapshotPreload = path.join(snapshotDirectory, 'tooling', 'bun-coverage-preload.ts');
   const optionlessTestArguments = argv.slice(1);
+
   for (let index = 0; index < optionlessTestArguments.length; index++) {
     const argument = optionlessTestArguments[index]!;
+
     if (testArgument.test(argument)) continue;
+
     if (allowedOptions.has(argument)) {
       if (argument === '--timeout') index++;
       continue;
     }
+
     const isConfig = argument.startsWith('--config=');
     const isPreload = argument === '--preload';
     const isReporter = argument === '--reporter=junit';
     const isReporterOutput = argument.startsWith('--reporter-outfile=');
+
     if (isConfig || isPreload || isReporter || isReporterOutput) {
       const optionName = isConfig ? 'config' : isPreload ? 'preload' : isReporter ? 'reporter' : 'reporter-outfile';
+
       if (optionalSeen.has(optionName)) failClaim(`Coverage shard argv duplicates the ${optionName} option.`);
       optionalSeen.add(optionName);
+
       const optionValue = isConfig
         ? argument.slice('--config='.length)
         : isPreload
@@ -434,6 +493,7 @@ function assertArgvSelection(
           : isReporterOutput
             ? argument.slice('--reporter-outfile='.length)
             : undefined;
+
       const expectedValue = isConfig
         ? snapshotConfig
         : isPreload
@@ -441,24 +501,32 @@ function assertArgvSelection(
           : isReporterOutput
             ? invocation.output_paths.junit_file
             : undefined;
+
       if (expectedValue !== undefined && optionValue !== expectedValue)
         failClaim(`Coverage shard argv ${optionName} differs from its sealed path binding.`);
+
       if (isPreload) {
         if (optionValue === undefined) failClaim('Coverage shard argv preload path is missing.');
         index++;
       }
+
       continue;
     }
+
     failClaim('Coverage shard argv contains an unapproved test-selection modifier or option.');
   }
+
   for (const argument of argv)
     if (testArgument.test(argument) && !selectedSet.has(argument.replace(/^\.\//u, '')))
       failClaim('Coverage shard argv contains an unselected sibling test.');
+
   const argvTests = argv
     .filter((argument) => testArgument.test(argument))
     .map((argument) => argument.replace(/^\.\//u, ''));
+
   if (argv.filter((argument) => testArgument.test(argument)).some((argument) => !argument.startsWith('./')))
     failClaim('Coverage shard argv must use explicit paths for every assigned test.');
+
   if (
     JSON.stringify(sortedUnique(argvTests, 'Shard argv contains a duplicate selected test.')) !==
     JSON.stringify(sortedUnique(assigned, 'Shard assignment contains a duplicate test.'))
@@ -493,18 +561,23 @@ function validateCoverageShardPlanBinding(
   const testInputs = digestRows(run.selected_test_inputs);
   const normalizedPlan = decodeCoverageShardPlan(plan);
   const invocationRows = decodeCoverageShardInvocations(run.shard_invocations);
+
   if (!normalizedPlan || !invocationRows) failClaim('Coverage assignment plan or invocation structure is malformed.');
   const sortedGlobalTests = sortedUnique(globalTests, 'Global selected test list contains duplicates.');
+
   const sortedInputPaths = sortedUnique(
     testInputs.map(({ path: file }) => file),
     'Captured selected test inputs contain duplicates.',
   );
+
   if (JSON.stringify(sortedGlobalTests) !== JSON.stringify(sortedInputPaths))
     failClaim('Captured test input digests do not cover the complete global selection.');
+
   if (coverageAssignmentPlanSha256(normalizedPlan, invocationRows) !== run.assignment_plan_sha256)
     failClaim('Coverage assignment plan binding digest or schema is stale.');
 
   const inputByPath = new Map(testInputs.map((row) => [row.path, row]));
+
   const allAssignments = normalizedPlan.waves.flatMap((wave) => {
     if (
       wave.assignments.length === 0 ||
@@ -512,10 +585,13 @@ function validateCoverageShardPlanBinding(
       (!wave.exclusive && wave.assignments.length > 2)
     )
       failClaim('Coverage shard wave is malformed.');
+
     return wave.assignments;
   });
+
   const assignedTests: string[] = [];
   const assignments = new Map<string, CoverageShardAssignment>();
+
   for (const assignment of allAssignments) {
     if (
       !assignment ||
@@ -525,17 +601,24 @@ function validateCoverageShardPlanBinding(
       !/^[0-9a-f]{64}$/u.test(assignment.selection_sha256)
     )
       failClaim('Coverage assignment is malformed or duplicated.');
+
     if (!validShardId(assignment.shard_id)) failClaim('Coverage shard ID is not a safe path component.');
     const claimed = stringList(assignment.tests, 'assigned test claim');
+
     if (new Set(claimed).size !== claimed.length) failClaim('Coverage assignment contains a duplicate test claim.');
+
     const selectedRows = claimed.map((file) => {
       const row = inputByPath.get(file);
+
       if (!row) return failClaim('Coverage assignment claims a sibling or foreign test.');
+
       return { path: row.path, sha256: row.sha256 };
     });
+
     if (sha256(canonicalJson(selectedRows) ?? '') !== assignment.selection_sha256)
       failClaim('Coverage shard selection digest differs from captured test inputs.');
     const resources = stringList(assignment.shared_resources, 'assignment shared resources');
+
     if (
       JSON.stringify(resources) !== JSON.stringify(sortedUnique(resources, 'Assignment resources contain duplicates.'))
     )
@@ -543,9 +626,11 @@ function validateCoverageShardPlanBinding(
     assignedTests.push(...claimed);
     assignments.set(assignment.shard_id, assignment);
   }
+
   for (const wave of normalizedPlan.waves) {
     if (wave.exclusive) continue;
     const resources = new Set<string>();
+
     for (const assignment of wave.assignments) {
       for (const resource of assignment.shared_resources) {
         if (resources.has(resource)) failClaim('Coverage shard wave overlaps a shared resource.');
@@ -553,6 +638,7 @@ function validateCoverageShardPlanBinding(
       }
     }
   }
+
   if (
     JSON.stringify(sortedUnique(assignedTests, 'Coverage assignments duplicate a selected test.')) !==
     JSON.stringify(sortedGlobalTests)
@@ -560,6 +646,7 @@ function validateCoverageShardPlanBinding(
     failClaim('Coverage assignment union differs from the complete global selection.');
 
   const invocations = new Map<string, CoverageShardInvocation>();
+
   for (const invocation of invocationRows) {
     if (
       !assignments.has(invocation.shard_id) ||
@@ -572,11 +659,14 @@ function validateCoverageShardPlanBinding(
       failClaim('Coverage shard argv, cwd or environment binding is malformed.');
     invocations.set(invocation.shard_id, invocation);
   }
+
   if (invocations.size !== assignments.size)
     failClaim('Coverage shard invocation bindings do not cover every assignment.');
   validateInvocationOutputs(invocationRows, path.resolve(run.snapshot_directory));
+
   for (const [shardId, assignment] of assignments) {
     const invocation = invocations.get(shardId);
+
     if (!invocation) failClaim('Coverage shard invocation binding is missing.');
     assertArgvSelection(
       invocation.argv,
@@ -586,6 +676,7 @@ function validateCoverageShardPlanBinding(
       path.resolve(run.snapshot_directory),
     );
   }
+
   return { assignments, invocations };
 }
 
@@ -613,15 +704,18 @@ export function validateCoverageShardOutputLayout(
       run.shard_invocations.some(({ output_paths }) => pathOverlaps(output_paths.temp_directory, root)))
   )
     failClaim('Coverage shard temporary root must be canonical and outside the editable package.');
+
   for (const invocation of run.shard_invocations) {
     const focusedSnapshot = path.join(root, 'coverage', 'bun-unified', 'diagnostics', 'runs', run.run_id, 'snapshot');
     const selectionMode = run.snapshot_directory === focusedSnapshot ? 'focused-diagnostic' : 'full-current-test-set';
+
     if (
       invocation.cwd !== root ||
       JSON.stringify(invocation.output_paths) !==
         JSON.stringify(coverageShardOutputPaths(root, run.run_id, invocation.shard_id, temporaryRoot, selectionMode))
     )
       failClaim('Coverage shard launch paths differ from their canonical run layout.');
+
     for (const required of temporaryRoot === undefined
       ? []
       : ['--preload', '--reporter=junit', '--config=', '--reporter-outfile='])
@@ -641,13 +735,16 @@ export function validateCoverageShardPreloadAssignment(input: {
   const { run, plan, shard_id, assigned_tests, shard_selection_sha256 } = input;
   const planBinding = validateCoverageShardPlanBinding(run, plan);
   const assignment = planBinding.assignments.get(shard_id);
+
   if (!assignment) failClaim('Coverage preload shard is absent from its run plan.');
   const claimed = stringList(assigned_tests, 'preload assigned tests');
+
   if (
     JSON.stringify(sortedUnique(claimed, 'Preload assigned tests contain duplicates.')) !==
     JSON.stringify(sortedUnique(assignment.tests, 'Plan assignment contains duplicates.'))
   )
     failClaim('Coverage preload test selection differs from its plan assignment.');
+
   if (assignment.selection_sha256 !== shard_selection_sha256)
     failClaim('Coverage preload shard selection digest is stale.');
 }
@@ -660,6 +757,7 @@ export function validateCoverageShardEvidence(input: {
   terminals: readonly CoverageShardTerminalEvidence[];
 }): void {
   const { run, plan, processes, terminals } = input;
+
   if (
     run.schema !== 'VidaBunCoverageRun/v3' ||
     typeof run.run_id !== 'string' ||
@@ -677,11 +775,14 @@ export function validateCoverageShardEvidence(input: {
     failClaim('Coverage shard process or terminal receipt is missing or duplicated.');
   const processByShard = new Map<string, CoverageShardProcessEvidence>();
   const pids = new Set<number>();
+
   for (const process of processes) {
     const assignment = assignmentByShard.get(process.shard_id);
     const invocation = invocationByShard.get(process.shard_id);
+
     if (!assignment || processByShard.has(process.shard_id))
       failClaim('Coverage shard process receipt is foreign or duplicated.');
+
     if (
       process.schema !== 'VidaBunCoverageProcess/v2' ||
       process.run_id !== run.run_id ||
@@ -691,35 +792,48 @@ export function validateCoverageShardEvidence(input: {
       process.runtime_executable_sha256 !== run.runtime_executable_sha256
     )
       failClaim('Coverage process belongs to another run or input set.');
+
     if (process.assignment_plan_sha256 !== run.assignment_plan_sha256)
       failClaim('Coverage process assignment plan digest is stale.');
+
     if (!invocation) failClaim('Coverage process has no shard invocation binding.');
+
     if (JSON.stringify(process.active_argv) !== JSON.stringify(invocation.argv))
       failClaim('Coverage process argv differs from the sealed shard invocation.');
+
     if (process.cwd !== invocation.cwd) failClaim('Coverage process cwd differs from the sealed shard invocation.');
+
     if (process.environment_sha256 !== invocation.environment_sha256)
       failClaim('Coverage process environment digest differs from the sealed shard invocation.');
+
     if (process.output_paths_sha256 !== coverageOutputPathsSha256(invocation.output_paths))
       failClaim('Coverage process output path digest differs from the sealed shard invocation.');
+
     if (!Number.isSafeInteger(process.pid) || process.pid < 1 || pids.has(process.pid))
       failClaim('Coverage process PID is invalid or duplicated.');
+
     const claimedTests = sortedUnique(
       stringList(process.assigned_tests, 'process assigned tests'),
       'Process assigned test claim contains duplicates.',
     );
+
     if (
       JSON.stringify(claimedTests) !==
       JSON.stringify(sortedUnique(assignment.tests, 'Assignment tests have duplicates.'))
     )
       failClaim('Coverage process assigned test claim differs from its shard selection.');
+
     if (process.shard_selection_sha256 !== assignment.selection_sha256)
       failClaim('Coverage process shard selection digest is stale.');
     pids.add(process.pid);
     processByShard.set(process.shard_id, process);
   }
+
   const terminalByShard = new Map<string, CoverageShardTerminalEvidence>();
+
   for (const terminal of terminals) {
     const process = processByShard.get(terminal.shard_id);
+
     if (
       !process ||
       terminalByShard.has(terminal.shard_id) ||
@@ -741,21 +855,28 @@ export function mergeCoverageShardCounters(
   maps: readonly Record<string, unknown>[],
 ): Record<string, FileCoverageData> {
   const expectedPaths = Object.keys(expectedSourceMaps).sort();
+
   if (expectedPaths.length === 0 || new Set(expectedPaths).size !== expectedPaths.length)
     failClaim('Canonical coverage Source map domain is empty or duplicated.');
   const merged = coverageApi.createCoverageMap(structuredClone(expectedSourceMaps));
+
   for (const shardCoverage of maps) {
     for (const [file, rawCoverage] of Object.entries(shardCoverage)) {
       if (!Object.hasOwn(expectedSourceMaps, file))
         failClaim(`Coverage process source is outside maintained inventory: ${file}`);
       validateIstanbulFileCoverage(file, rawCoverage, expectedSourceMaps[file]);
     }
+
     merged.merge(shardCoverage as Record<string, FileCoverageData>);
   }
+
   const result = Object.fromEntries(merged.files().map((file) => [file, merged.fileCoverageFor(file).toJSON()]));
+
   if (JSON.stringify(Object.keys(result).sort()) !== JSON.stringify(expectedPaths))
     failClaim('Merged coverage source domain differs from the canonical Source maps.');
+
   for (const [file, coverage] of Object.entries(result))
     validateIstanbulFileCoverage(file, coverage, expectedSourceMaps[file]);
+
   return result;
 }

@@ -17,6 +17,7 @@ export function effectiveWorkflowRiskFlags(
   lifecycleRisk?: WorkflowLifecycleRisk,
 ): readonly string[] {
   const flags = riskFlags ?? [];
+
   return lifecycleRisk === 'high' && !flags.includes('high') ? [...flags, 'high'] : flags;
 }
 
@@ -48,14 +49,18 @@ function assert(condition: unknown, message: string): void {
 function workflowWaves(workflow: WorkflowDefinition): readonly (readonly WorkflowStage[])[] {
   const completed = new Set<string>();
   const waves: WorkflowStage[][] = [];
+
   for (const _stage of workflow.stages) {
     if (completed.size === workflow.stages.length) break;
+
     const ready = workflow.stages.filter(
       (stage) => !completed.has(stage.id) && stage.required_after.every((id) => completed.has(id)),
     );
+
     waves.push(ready);
     ready.forEach((stage) => completed.add(stage.id));
   }
+
   return waves.map((wave) => Object.freeze([...wave]));
 }
 
@@ -78,10 +83,12 @@ function assignmentMatchesRisk(
   riskFlags?: readonly string[],
 ): boolean {
   const assignmentRisks = assignment.risk_flags;
+
   const actions: readonly (() => boolean)[] = [
     () => true,
     () => assignmentRisks!.some((risk) => riskFlags?.includes(risk) === true),
   ];
+
   return actions[Number(Boolean(assignmentRisks?.length))]!();
 }
 
@@ -98,6 +105,7 @@ function configuredReadOnlySourcePrewriter(
   const developerStages = workflow.stages.filter((value) => value.kind === 'develop');
   const stageRiskFlags = stage?.risk_flags ?? [];
   const securityRiskFlags = securityPrewriter?.risk_flags ?? [];
+
   return Boolean(
     stage &&
     stage.kind === 'validate' &&
@@ -150,6 +158,7 @@ export function compileDevelopmentWorkflow(
     'workflow ' + workflowId + ' has a malformed configured read-only source planner/security prewriter stage',
   );
   const effectiveRiskFlags = effectiveWorkflowRiskFlags(riskFlags, lifecycleRisk);
+
   const requiresSecurityPrewriter =
     sourceWritingWorkflowIds.has(workflowId) &&
     Boolean(
@@ -157,6 +166,7 @@ export function compileDevelopmentWorkflow(
         sourcePrewriterRiskFlags.includes(risk as (typeof sourcePrewriterRiskFlags)[number]),
       ),
     );
+
   const waves = workflowWaves(workflow!).map((wave) =>
     wave.map((stage) => ({
       ...stage,
@@ -166,14 +176,17 @@ export function compileDevelopmentWorkflow(
       ),
     })),
   );
+
   const effectiveStages = waves.flat();
   assert(
     effectiveStages.some((stage) => stage.assignments.length > 0),
     'workflow ' + workflowId + ' has no effective assignments after risk filters',
   );
+
   const effectiveStageIds = new Set(
     effectiveStages.filter((stage) => stage.assignments.length > 0).map((stage) => stage.id),
   );
+
   assert(
     !configuredPrewriterStage || effectiveStageIds.has(sourcePrewriterId),
     'workflow ' + workflowId + ' configured source prewriter stage has no effective source planner after risk filters',
@@ -186,6 +199,7 @@ export function compileDevelopmentWorkflow(
         ?.assignments.some((assignment) => assignment.role === 'security-prewriter'),
     'workflow ' + workflowId + ' high-risk Source writing requires the configured risk-filtered security prewriter',
   );
+
   for (const stage of effectiveStages) {
     if (stage.assignments.length === 0) continue;
     assert(
@@ -193,12 +207,14 @@ export function compileDevelopmentWorkflow(
       'workflow ' + workflowId + ' effective stage ' + stage.id + ' is missing a required stage after risk filters',
     );
   }
+
   for (const terminal of workflow!.terminal_stages) {
     assert(
       effectiveStageIds.has(terminal),
       'workflow ' + workflowId + ' requires effective terminal stage ' + terminal + '; check risk filters',
     );
   }
+
   const effectiveProducers = new Map<string, WorkflowStage[]>();
   effectiveStages.forEach((stage) => {
     if (stage.assignments.length === 0) return;
@@ -224,13 +240,16 @@ export function compileDevelopmentWorkflow(
           );
         });
     });
+
   const validatorRoles = (effectiveProducers.get('ValidationReceipt/v1') ?? []).flatMap((stage) =>
     stage.kind === 'validate' ? stage.assignments.map(({ role }) => role) : [],
   );
+
   assert(
     new Set(validatorRoles).size === validatorRoles.length,
     'workflow ' + workflowId + ' requires distinct effective validation receipt roles',
   );
+
   for (const [artifact, role] of [
     ['TestReceipt/v1', 'tester'],
     ['DeliveryInstruction/v1', 'delivery-agent'],
@@ -249,6 +268,7 @@ export function compileDevelopmentWorkflow(
         '; check risk filters and producer cardinality',
     );
   }
+
   return Object.freeze({
     schema: 'CompiledDevelopmentWorkflow/v1',
     team_id: teamId,

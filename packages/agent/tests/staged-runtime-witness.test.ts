@@ -22,6 +22,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 
 const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const selection: WorkItemSelection = {
   team: 'default-development',
   kind: 'task',
@@ -50,6 +51,7 @@ test('staged witness inspects actual completed persistence without producing or 
   let failed = false;
   let primaryError: unknown;
   let cleanupErrors: unknown[] = [];
+
   try {
     writeFileSync(
       path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -67,6 +69,7 @@ test('staged witness inspects actual completed persistence without producing or 
     const config = loadRuntimeConfig(root);
     const context = { work_id: 'work', attempt: 1, scope_digest: 'c'.repeat(64) };
     const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
+
     const input: Parameters<typeof createStagedRuntimeWitness>[0] = {
       repositoryRoot: root,
       payloadManifestSha256: 'a'.repeat(64),
@@ -75,6 +78,7 @@ test('staged witness inspects actual completed persistence without producing or 
       lifecycleRisk: 'low',
       selection,
     };
+
     const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENTS.md']);
     const enginePath = path.join(root, config.control.work_root, 'mastra-workflows.v1.sqlite');
     await expectRejected(createStagedRuntimeWitness(input), /absent/);
@@ -95,19 +99,28 @@ test('staged witness inspects actual completed persistence without producing or 
     let engine: SessionBridgeSnapshot = await bridge.start(sourceScope);
     await expectRejected(createStagedRuntimeWitness(input), /identity|checksum|successful/);
     const fixtureEvidenceRefs: string[] = ['local://fixture/witness'];
+
     while (engine.status === 'suspended') {
       let journal = ledger.resume('work', 1);
+
       if (!journal) throw new Error('Expected the issued fixture journal');
       journal = ledger.issueWave('work', 1, journal.version);
+
       if (!journal) throw new Error('Expected the issued fixture wave');
       const taskWorkflow = config.workflows.task_execution;
+
       if (!taskWorkflow) throw new Error('Expected the configured task workflow');
+
       for (const item of journal.state.items) {
         const stageIndex = taskWorkflow.stages.findIndex(({ id }) => id === item.request.stage_id);
+
         if (stageIndex < 0) throw new Error(`Unknown fixture stage ${item.request.stage_id}`);
         const stage = taskWorkflow.stages[stageIndex];
+
         if (!stage) throw new Error(`Missing fixture stage at index ${stageIndex}`);
+
         if (item.issue_id === null) throw new Error('Expected an issued fixture issue ID');
+
         const summary =
           stage.kind === 'validate'
             ? JSON.stringify({
@@ -123,6 +136,7 @@ test('staged witness inspects actual completed persistence without producing or 
                   evidence_refs: fixtureEvidenceRefs,
                 })
               : 'Actual fixture observation';
+
         const observation = {
           schema: 'VidaSessionObservation/v1',
           action_id: item.request.action_id,
@@ -134,7 +148,9 @@ test('staged witness inspects actual completed persistence without producing or 
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: fixtureEvidenceRefs,
         } as const;
+
         const currentJournal = journal;
+
         if (!currentJournal) throw new Error('Expected the issued fixture wave');
         const sourceScopeDigest = sourceScope.digest;
         expect(() => ledger!.report('work', 1, currentJournal.version, observation)).toThrow(
@@ -143,18 +159,25 @@ test('staged witness inspects actual completed persistence without producing or 
         expect(ledger.resume('work', 1)).toEqual(currentJournal);
         expect(sourceScope.digest).toBe(sourceScopeDigest);
         journal = ledger.report('work', 1, journal.version, observation, sourceScope);
+
         if (!journal) throw new Error('Expected the reported fixture journal');
         expect(sourceScope.digest).toBe(sourceScopeDigest);
       }
+
       if (!engine.step_id) throw new Error('Expected the suspended fixture step');
+
       const observations = journal.state.items.map((item) => {
         if (!item.observation) throw new Error('Expected the reported fixture observation');
+
         return item.observation;
       });
+
       engine = await bridge.resume(engine.step_id, observations, sourceScope);
     }
+
     expect(engine.status).toBe('success');
     const database = ledger.sessionProducerBinding().database;
+
     const canonicalRows = () =>
       database
         .query<{ name: string; sql: string | null }, []>(
@@ -167,6 +190,7 @@ test('staged witness inspects actual completed persistence without producing or 
             .query<Record<string, unknown>, []>(`SELECT * FROM "${table.name.replaceAll('"', '""')}"`)
             .all(),
         }));
+
     const before = canonicalRows();
     const engineBefore = readFileSync(enginePath);
     const configBefore = readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'));
@@ -185,6 +209,7 @@ test('staged witness inspects actual completed persistence without producing or 
       createStagedRuntimeWitness({ ...input, selection: { ...selection, labels: ['foreign'] } }),
       /context differs/,
     );
+
     const handle = ledger.beginSessionProducer({
       selection,
       context,
@@ -193,18 +218,24 @@ test('staged witness inspects actual completed persistence without producing or 
       phase: 'initialize',
       runId: sessionBridgeRunId(workspaceId, context, 'task_execution'),
     });
+
     await expectRejected(createStagedRuntimeWitness(input), /producer is unknown/);
     const producerJournal = ledger.resume('work', 1);
+
     if (!producerJournal) throw new Error('Expected the fixture journal after producer reservation');
     ledger.hostState.settleSessionProducer(handle, producerJournal.version);
+
     const journal = database
       .query<{ payload: string; digest: string }, []>('SELECT payload,digest FROM agent_host_mastra_session_ledger')
       .get();
+
     if (!journal) throw new Error('Expected the persisted fixture journal');
     const invalid: unknown = JSON.parse(journal.payload);
+
     if (!isRecord(invalid) || !Array.isArray(invalid.completed) || !isRecord(invalid.completed[0]))
       throw new Error('Expected a completed fixture wave');
     const completedItems: unknown = invalid.completed[0].items;
+
     if (!Array.isArray(completedItems) || !isRecord(completedItems[0]) || !isRecord(completedItems[0].observation))
       throw new Error('Expected a persisted fixture observation');
     completedItems[0].observation.agent_id = 'substituted';
@@ -235,6 +266,7 @@ test('staged witness inspects actual completed persistence without producing or 
         cleanupErrors.push(error);
       }
     }
+
     if (ledger) {
       try {
         ledger.close();
@@ -242,9 +274,12 @@ test('staged witness inspects actual completed persistence without producing or 
         cleanupErrors.push(error);
       }
     }
+
     const safeFixtureRoot =
       path.dirname(root) === path.resolve(tmpdir()) && path.basename(root).startsWith('vida-stage-witness-');
+
     if (!safeFixtureRoot) cleanupErrors.push(new Error('unsafe witness fixture cleanup'));
+
     if (failed || cleanupErrors.length > 0) {
       console.error('Witness fixture retained for inspection: ' + root);
     } else {
@@ -255,6 +290,7 @@ test('staged witness inspects actual completed persistence without producing or 
         else cleanupErrors.push(error);
       }
     }
+
     if (cleanupErrors.length > 0) {
       primaryError = failed
         ? new AggregateError(cleanupErrors, 'Witness fixture cleanup failed after test failure', {
@@ -264,5 +300,6 @@ test('staged witness inspects actual completed persistence without producing or 
       failed = true;
     }
   }
+
   if (failed) throw primaryError;
 }, 30_000);

@@ -21,8 +21,10 @@ export function coverageImageTestContext(
   environment: NodeJS.ProcessEnv,
 ): ReturnType<typeof mutationTestContextBinding> {
   if (environment.VIDA_QUALITY_IMAGE_MANIFEST === undefined) return null;
+
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(runId))
     throw new Error('Image coverage context requires a native run UUID.');
+
   const junit = path.join(
     packageRoot,
     'coverage/bun-unified',
@@ -31,8 +33,11 @@ export function coverageImageTestContext(
     runId,
     'suite.xml',
   );
+
   const binding = mutationTestContextBinding(junit, inputs.tool_inputs);
+
   if (binding === null) throw new Error('Image coverage consumer context inputs are missing.');
+
   return binding;
 }
 
@@ -55,12 +60,15 @@ export async function prepareCoverageImageTestContext(
 ): Promise<void> {
   if (binding === null) return;
   const bytes = new Map<string, Buffer>();
+
   for (const row of binding.inputs) {
     const value = inputs.input_bytes[row.path];
+
     if (!Buffer.isBuffer(value) || sha256(value) !== row.sha256)
       throw new Error('Image coverage context input changed.');
     bytes.set(row.path, value);
   }
+
   await mkdir(path.dirname(binding.root), { recursive: true, mode: 0o700 });
   await materializeMutationTestContext(binding, bytes);
 }
@@ -86,6 +94,7 @@ function validDigest(value: unknown): value is string {
 
 function capturedConfigurationRows(toolInputs: readonly InputDigest[]): InputDigest[] {
   const selected = new Map<string, InputDigest>();
+
   for (const row of toolInputs) {
     if (
       !isRecord(row) ||
@@ -93,20 +102,26 @@ function capturedConfigurationRows(toolInputs: readonly InputDigest[]): InputDig
       !configurationPaths.includes(row.path as (typeof configurationPaths)[number])
     )
       continue;
+
     if (selected.has(row.path))
       throw new Error('Captured coverage configuration inputs contain a duplicate owner row.');
+
     if (!validDigest(row.sha256)) throw new Error('Captured coverage configuration input digest is malformed.');
     selected.set(row.path, { path: row.path, sha256: row.sha256 });
   }
+
   if (selected.size !== configurationPaths.length || configurationPaths.some((file) => !selected.has(file)))
     throw new Error('Captured coverage configuration owner rows are incomplete.');
+
   return configurationPaths.map((file) => selected.get(file)!);
 }
 
 function validatedConsumerOrigin(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
+
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== [...consumerBindingKeys].sort().join(','))
     throw new Error('Captured coverage consumer configuration origin is malformed.');
+
   if (
     consumerBindingKeys.some((key) => typeof value[key] !== 'string') ||
     !validDigest(value.root_identity_sha256) ||
@@ -118,6 +133,7 @@ function validatedConsumerOrigin(value: unknown): Record<string, string> | undef
     (value.source !== LEGACY_RUNTIME_CONFIGURATION_PATH && value.source !== PROJECT_CONFIGURATION_PATHS.project)
   )
     throw new Error('Captured coverage consumer configuration origin is malformed.');
+
   return {
     repository_root: value.repository_root as string,
     root_identity_sha256: value.root_identity_sha256,
@@ -137,6 +153,7 @@ export function buildCoverageReviewScope(input: {
   consumerConfiguration?: Awaited<ReturnType<typeof captureCoverageConsumerBinding>>;
 }): CoverageReviewScope {
   const packageAccess = input.packageAccess;
+
   if (packageAccess.schema !== 'SafeRepositoryAccess/v1' || packageAccess.platform !== process.platform)
     throw new Error('Coverage package provider metadata does not match the observed package root.');
 
@@ -144,23 +161,29 @@ export function buildCoverageReviewScope(input: {
   let scope: CoverageReviewScope | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const fingerprints = [
       input.inputs.source_fingerprint,
       input.inputs.test_fingerprint,
       input.inputs.tool_fingerprint,
     ];
+
     if (fingerprints.some((digest) => !validDigest(digest)))
       throw new Error('Captured coverage input fingerprints are malformed.');
+
     if (!validDigest(input.runtimeExecutableSha256))
       throw new Error('Coverage runtime executable digest is malformed.');
     const configRows = capturedConfigurationRows(input.inputs.tool_inputs);
     const consumerOrigin = validatedConsumerOrigin(input.consumerConfiguration);
+
     const configurationJson = canonicalJson({
       captured_configuration_inputs: configRows,
       consumer_configuration: consumerOrigin,
     });
+
     if (configurationJson === undefined) throw new Error('Coverage configuration fingerprint cannot be serialized.');
+
     if (typeof input.bunVersion !== 'string' || input.bunVersion.length === 0 || input.bunVersion.length > 128)
       throw new Error('Coverage Bun version is malformed.');
 
@@ -182,10 +205,15 @@ export function buildCoverageReviewScope(input: {
     failed = true;
     failure = error;
   }
+
   const identityAfter = packageAccess.directoryIdentity('.', 'coverage review package identity');
+
   if (identityAfter !== identityBefore) throw new Error('Coverage package root changed during scope preparation.');
+
   if (failed) throw failure;
+
   if (!scope) throw new Error('Coverage review scope could not be prepared.');
+
   return scope;
 }
 
@@ -197,8 +225,10 @@ export async function captureCoverageConsumerBinding(packageRoot: string, enviro
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const identity = access.directoryIdentity('.', 'coverage consumer configuration');
   const origin = capturedRuntimeConfigurationBinding(loadRuntimeConfig(repositoryRoot));
+
   if (access.directoryIdentity('.', 'coverage consumer configuration') !== identity)
     throw new Error('Coverage consumer root changed during configuration capture.');
+
   return Object.freeze({ ...origin, root_identity_sha256: sha256(identity) });
 }
 
@@ -211,11 +241,14 @@ export async function assertCoverageConsumerBinding(
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Coverage consumer configuration binding is malformed.');
   const keys = [...consumerBindingKeys];
+
   if (Object.keys(value).sort().join(',') !== keys.join(','))
     throw new Error('Coverage consumer configuration binding is malformed.');
+
   if (Object.values(value).some((entry) => typeof entry !== 'string'))
     throw new Error('Coverage consumer configuration binding is malformed.');
   const current = await captureCoverageConsumerBinding(packageRoot, environment);
+
   for (const key of keys)
     if (Reflect.get(value, key) !== Reflect.get(current, key))
       throw new Error('Coverage consumer configuration changed since collection: ' + key);

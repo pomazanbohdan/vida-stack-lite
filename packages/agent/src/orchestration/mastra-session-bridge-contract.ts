@@ -110,6 +110,7 @@ export function buildSessionBridgeRequest(args: {
     priorResults,
     correctiveExecution,
   } = args;
+
   return {
     ...(configuredContext ? { configured_context_digest: configuredContext.digest } : {}),
     ...(configuredContext

@@ -7,6 +7,7 @@ import type { ReviewedTestResource } from '../tooling/coverage-shard-plan.ts';
 const scope = 'a'.repeat(64);
 const digest = (path: string, fill = 'b'): InputDigest => ({ path, sha256: fill.repeat(64) });
 const resource = (namespace: string, fill = 'd'): string => `${namespace}:${fill.repeat(64)}`;
+
 const reviewed = (path: string, options: Partial<ReviewedTestResource> = {}): ReviewedTestResource => ({
   test_file: path,
   test_sha256: 'b'.repeat(64),
@@ -40,6 +41,7 @@ describe('planCoverageShards', () => {
     expect(first).toEqual(second);
     const testsInShardOrder = first.waves.flatMap((wave) => wave.assignments.flatMap((assignment) => assignment.tests));
     expect([...testsInShardOrder].sort()).toEqual(['tests/a.test.ts', 'tests/m.test.ts', 'tests/z.test.ts']);
+
     for (const assignment of first.waves.flatMap((wave) => wave.assignments))
       expect([...assignment.tests].sort()).toEqual([...assignment.tests]);
     expect(first.waves[0]?.assignments[0]?.tests).toEqual(['tests/a.test.ts', 'tests/z.test.ts']);
@@ -47,6 +49,7 @@ describe('planCoverageShards', () => {
 
   test('batches eight eligible files into two balanced serial shards in one wave', () => {
     const inputs = Array.from({ length: 8 }, (_, index) => digest(`tests/${String(index).padStart(2, '0')}.test.ts`));
+
     const plan = planCoverageShards(
       inputs,
       inputs.map(({ path }) => reviewed(path)),
@@ -65,6 +68,7 @@ describe('planCoverageShards', () => {
 
   test('flushes a wave when one test bridges resources already owned by both shards', () => {
     const inputs = ['a', 'b', 'bridge'].map((name) => digest(`tests/${name}.test.ts`));
+
     const plan = planCoverageShards(
       inputs,
       [
@@ -87,6 +91,7 @@ describe('planCoverageShards', () => {
 
   test('places reviewed global-exclusive work between concurrent waves', () => {
     const inputs = ['01-a', '02-b', '03-exclusive', '04-after'].map((name) => digest(`tests/${name}.test.ts`));
+
     const plan = planCoverageShards(
       inputs,
       [
@@ -121,18 +126,21 @@ describe('planCoverageShards', () => {
   test('changes the assignment digest when captured test bytes change under an updated review', () => {
     const original = digest('tests/a.test.ts', 'b');
     const updated = digest('tests/a.test.ts', 'c');
+
     const originalPlan = planCoverageShards(
       [original],
       [reviewed(original.path, { test_sha256: original.sha256 })],
       2,
       scope,
     );
+
     const updatedPlan = planCoverageShards(
       [updated],
       [reviewed(updated.path, { test_sha256: updated.sha256 })],
       2,
       scope,
     );
+
     expect(originalPlan.waves[0]?.assignments[0]?.selection_sha256).not.toBe(
       updatedPlan.waves[0]?.assignments[0]?.selection_sha256,
     );
@@ -153,6 +161,7 @@ describe('planCoverageShards', () => {
 
   test('keeps same-resource files sequential in one shard', () => {
     const sharedResource = resource('runtime-package-root');
+
     const plan = planCoverageShards(
       [digest('tests/a.test.ts'), digest('tests/b.test.ts')],
       [
@@ -169,8 +178,10 @@ describe('planCoverageShards', () => {
     ]);
     expect(plan.waves[0]?.assignments).toHaveLength(1);
     expect(plan.waves[0]?.assignments[0]?.tests).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
+
     for (const wave of plan.waves) {
       expect(wave.assignments.length).toBeLessThanOrEqual(2);
+
       for (let left = 0; left < wave.assignments.length; left += 1)
         for (let right = left + 1; right < wave.assignments.length; right += 1)
           expect(

@@ -10,6 +10,7 @@ test('documentation-clear reports a callable rejection message through its actua
   const packageRoot = fileURLToPath(new URL('../', import.meta.url));
   const entrypoint = fileURLToPath(new URL('../bin/documentation-clear.ts', import.meta.url));
   const clearModule = fileURLToPath(new URL('../src/documentation/clear.ts', import.meta.url));
+
   const script = `
     import { mock } from 'bun:test';
     mock.module(${JSON.stringify(clearModule)}, () => ({
@@ -28,6 +29,7 @@ test('documentation-clear reports a callable rejection message through its actua
     );
     await import(${JSON.stringify(entrypoint)});
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '--eval', script], {
     cwd: packageRoot,
     env: pinnedEnvironment(process.execPath, process.env, packageRoot),
@@ -49,6 +51,7 @@ test('caught error property reading denies primitives and preserves missing valu
   for (const value of [null, undefined, false, true, 0, NaN, 1n, '', 'message', Symbol('message')]) {
     expect(readCliErrorProperty(value, 'message')).toBeUndefined();
   }
+
   expect(readCliErrorProperty({}, 'message')).toBeUndefined();
 });
 
@@ -64,13 +67,16 @@ test('caught error property reading preserves own, inherited and callable values
 
 test('caught error property reading invokes a getter once with its original receiver', () => {
   let calls = 0;
+
   const value = {
     get message() {
       calls += 1;
       expect(this).toBe(value);
+
       return 'getter message';
     },
   };
+
   expect(readCliErrorProperty(value, 'message')).toBe('getter message');
   expect(calls).toBe(1);
 });
@@ -79,12 +85,15 @@ test('caught error property reading preserves proxy target, key, receiver and re
   const target = {};
   const result = {};
   const calls: unknown[][] = [];
+
   const proxy = new Proxy(target, {
     get(actualTarget, key, receiver) {
       calls.push([actualTarget, key, receiver]);
+
       return result;
     },
   });
+
   expect(readCliErrorProperty(proxy, 'code')).toBe(result);
   expect(calls).toHaveLength(1);
   expect(calls[0]?.[0]).toBe(target);
@@ -94,6 +103,7 @@ test('caught error property reading preserves proxy target, key, receiver and re
 
 test('caught error property reading propagates getter and proxy failures by identity', () => {
   const sentinel = new Error('property denied');
+
   for (const value of [
     {
       get message() {
@@ -110,11 +120,13 @@ test('caught error property reading propagates getter and proxy failures by iden
     ),
   ]) {
     let observed: unknown;
+
     try {
       readCliErrorProperty(value, 'message');
     } catch (error) {
       observed = error;
     }
+
     expect(observed).toBe(sentinel);
   }
 });

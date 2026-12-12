@@ -9,6 +9,7 @@ import type { SafeRepositoryAccess } from './safe-repository-access.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
+
 const artifactPath = z
   .string()
   .min(1)
@@ -18,6 +19,7 @@ const artifactPath = z
       !value.startsWith('/') &&
       value.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
   );
+
 const projectInitializationSchema = z.strictObject({
   schema: z.literal('RuntimeInitialization/v2'),
   version: z.literal(2),
@@ -49,16 +51,20 @@ const projectInitializationSchema = z.strictObject({
     .max(256),
   created_at: z.iso.datetime({ precision: 3 }),
 });
+
 export type ProjectInitializationReceipt = z.infer<typeof projectInitializationSchema>;
 
 /** Current project-format data only. Host binding and release are separate trusted transitions. */
 export function validateProjectInitializationReceipt(value: unknown): ProjectInitializationReceipt {
   const snapshot: unknown = JSON.parse(canonicalJson(value));
   const receipt = projectInitializationSchema.parse(snapshot);
+
   if (!receipt.project_ids.every((id, index) => index === 0 || receipt.project_ids[index - 1]! < id))
     throw new Error('Initialization project identities must be sorted and unique.');
+
   if (new Set(receipt.prepared_artifacts.map((entry) => entry.path)).size !== receipt.prepared_artifacts.length)
     throw new Error('Initialization artifact identities must be unique.');
+
   return freezeJsonValue(receipt);
 }
 
@@ -69,7 +75,9 @@ export function readProjectInitializationReceipt(access: SafeRepositoryAccess): 
 } {
   const bytes = access.readBytes(PROJECT_INITIALIZATION_PATH, 'project initialization receipt');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+
   if (!Buffer.from(text, 'utf8').equals(bytes)) throw new Error('Project initialization UTF-8 differs.');
   const value: unknown = JSON.parse(text);
+
   return { receipt: validateProjectInitializationReceipt(value), bytes };
 }

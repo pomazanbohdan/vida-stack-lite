@@ -18,8 +18,10 @@ export function instrumentedArtifactPath(sourcePath: string): string {
 
 function canonicalSourcePath(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0') || value.includes('\\')) return false;
+
   if (value.startsWith('/') || /^[A-Za-z]:/u.test(value)) return false;
   const parts = value.split('/');
+
   return parts.every((part) => part !== '' && part !== '.' && part !== '..') && path.posix.normalize(value) === value;
 }
 
@@ -33,13 +35,16 @@ export function parseInstrumentedSourceDigests(
     throw new Error('Coverage instrumented-source manifest cardinality differs from sources.');
   const seenSources = new Set<string>();
   const seenArtifacts = new Set<string>();
+
   return value.map((raw, index) => {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
       throw new Error('Coverage instrumented-source entry is invalid.');
     const entry = raw as Record<string, unknown>;
+
     if (Object.keys(entry).sort().join(',') !== 'artifact_path,artifact_sha256,path,source_sha256')
       throw new Error('Coverage instrumented-source entry fields are invalid.');
     const source = sources[index];
+
     if (
       !source ||
       !canonicalSourcePath(source.path) ||
@@ -49,6 +54,7 @@ export function parseInstrumentedSourceDigests(
     )
       throw new Error('Coverage instrumented-source order or source identity differs.');
     const expectedPath = instrumentedArtifactPath(source.path);
+
     if (
       entry.artifact_path !== expectedPath ||
       !canonicalSourcePath(entry.artifact_path) ||
@@ -56,6 +62,7 @@ export function parseInstrumentedSourceDigests(
       !/^[0-9a-f]{64}$/u.test(entry.artifact_sha256)
     )
       throw new Error('Coverage instrumented-source artifact identity is invalid.');
+
     if (
       seenSources.has(entry.path) ||
       seenArtifacts.has(entry.artifact_path) ||
@@ -64,6 +71,7 @@ export function parseInstrumentedSourceDigests(
       throw new Error('Coverage instrumented-source path is duplicated or collides with a captured input.');
     seenSources.add(entry.path);
     seenArtifacts.add(entry.artifact_path);
+
     return entry as InstrumentedSourceDigest;
   });
 }
@@ -71,6 +79,7 @@ export function parseInstrumentedSourceDigests(
 /** Read a derived code artifact through the existing bounded, no-symlink root reader. */
 export function readInstrumentedArtifact(root: string, entry: InstrumentedSourceDigest): Buffer {
   const absolutePath = path.resolve(root, ...entry.artifact_path.split('/'));
+
   const opened = openRootFileSync({
     absolutePath,
     rootPath: root,
@@ -80,18 +89,22 @@ export function readInstrumentedArtifact(root: string, entry: InstrumentedSource
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   if (!opened.ok)
     throw new Error(`Coverage instrumented artifact rejected (${opened.reason}): ${entry.artifact_path}`, {
       cause: opened.error,
     });
   const failures: unknown[] = [];
   let result: Buffer | undefined;
+
   try {
     const before = fstatSync(opened.fd, { bigint: true });
+
     if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maxInstrumentedArtifactBytes))
       throw new Error('Coverage instrumented artifact exceeds its file bound: ' + entry.artifact_path);
     result = readFileDescriptorBoundedSync(opened.fd, maxInstrumentedArtifactBytes);
     const after = fstatSync(opened.fd, { bigint: true });
+
     if (
       !after.isFile() ||
       before.dev !== after.dev ||
@@ -105,13 +118,17 @@ export function readInstrumentedArtifact(root: string, entry: InstrumentedSource
   } catch (error) {
     failures.push(error);
   }
+
   try {
     closeSync(opened.fd);
   } catch (error) {
     failures.push(error);
   }
+
   if (failures.length === 1) throw failures[0];
+
   if (failures.length > 1)
     throw new AggregateError(failures, 'Coverage instrumented artifact read and descriptor cleanup failed');
+
   return result!;
 }

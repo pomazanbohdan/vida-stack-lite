@@ -40,7 +40,9 @@ import { resumeReleasePreparation } from '../bin/release-preparation.ts';
 import { releaseSourceBinding, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
 
 type CIDeliveryRequest = Parameters<typeof normalizeLegacyReleaseDispatchIntent>[0]['request'];
+
 type CIDeliveryRequestBody = Omit<CIDeliveryRequest, 'request_id'>;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const selectedBunPin = readPin();
 const historicalBunPin = '1.4.2';
@@ -60,6 +62,7 @@ function writeFixture(root: string, relative: string, value: unknown): void {
 
 test('native delivery isolates tracked Source and binds reuse to the exact package dependency cache', () => {
   const sourceRoot = path.resolve(here, '../../..');
+
   const workflow = Bun.YAML.parse(
     readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8'),
   ) as {
@@ -79,10 +82,12 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
       }
     >;
   };
+
   for (const stem of ['tooling/agent/release-assurance', 'tooling/agent/controllers/forward-review-proof']) {
     assert.ok(lstatSync(path.join(sourceRoot, stem + '.ts')).isFile());
     assert.ok(!existsSync(path.join(sourceRoot, stem + '.mjs')));
   }
+
   for (const [key, input] of [
     ['CI_REQUEST', 'request'],
     ['CI_REQUEST_LINUX', 'request_linux'],
@@ -91,20 +96,25 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     ['CI_DIAGNOSE_RUNTIME', 'diagnose_runtime'],
   ]) {
     assert.equal(workflow.env[key!], '${{ inputs.' + input + ' }}');
+
     for (const job of Object.values(workflow.jobs)) assert.equal(job.env?.[key!], undefined);
   }
+
   assert.equal(workflow.env.VIDA_NATIVE_CI_ADMISSION, '${{ vars.VIDA_NATIVE_CI_ADMISSION }}');
+
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (name === 'external-linux-install') {
       assert.match(job.if, /needs\.publish\.result == 'success'/);
       continue;
     }
+
     assert.match(job.if, /vars\.VIDA_NATIVE_CI_ENABLED == 'false'/);
     assert.match(job.if, /vars\.VIDA_NATIVE_CI_ADMISSION != ''/);
     const selection = job.steps.find((step) => step.name === 'selected-source')?.run ?? '';
     const approval = selection.indexOf("throw 'Dispatch approval differs'");
     assert.ok(approval >= 0 && approval < selection.indexOf('Out-File'));
   }
+
   for (const job of ['native-windows-x64', 'native-linux-x64']) {
     const steps = workflow.jobs[job]!.steps;
     const cache = steps.find((step) => step.id === 'bun-dependency-cache')!;
@@ -113,8 +123,10 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     const evidence = steps.find((step) => step.name === 'require-bun-dependency-cache-evidence')!;
     const keyTemplate = cache.with!.key!;
     const restoreTemplate = cache.with!['restore-keys']!.trim();
+
     const hashExpression =
       "${{ hashFiles('packages/agent/.bun-version', 'packages/agent/bun.lock', 'packages/agent/package.json') }}";
+
     assert.equal(keyTemplate, `${restoreTemplate}${hashExpression}`);
     assert.equal(cache.with!.path, '${{ runner.temp }}/vida-bun-install-cache');
     assert.equal(save.with!.path, cache.with!.path);
@@ -130,6 +142,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     const copy = install.run!.slice(trackedSource);
     assert.match(copy, /foreach \(\$file in \$tracked\.Split\(\[char\[\]\]@\(\[char\]0\)/u);
     const copyFile = copy.indexOf('[IO.File]::Copy($source, $target, $false)');
+
     for (const refusal of [
       'Tracked Source inventory unavailable',
       'Unsafe tracked Source path',
@@ -138,6 +151,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
       const refusalIndex = copy.indexOf(`throw '${refusal}'`);
       assert.ok(refusalIndex >= 0 && refusalIndex < copyFile);
     }
+
     assert.doesNotMatch(install.run!, /(?:release-assurance|forward-review-proof)\.mjs/u);
     assert.match(install.run!, /\$env:CACHE_PRIMARY_KEY -cnotmatch \$cacheKeyPattern/);
     assert.match(install.run!, /\$env:CACHE_MATCHED_KEY -cnotmatch \$cacheKeyPattern/);
@@ -149,6 +163,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     assert.ok(install.run!.includes("$cacheKeyPattern = '^' + [regex]::Escape($cacheNamespace) + '[a-f0-9]{64}$'"));
     assert.ok(install.run!.includes("$cacheHit -ceq 'true' -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY"));
     assert.match(evidence.run!, /\$keyPattern = '\^vida-bun-install-v1-\[A-Za-z0-9_-\]\+-release4-bun-'/);
+
     for (const [os, arch] of [
       ['Windows', 'X64'],
       ['Linux', 'X64'],
@@ -159,6 +174,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
           .replace('${{ runner.arch }}', arch!)
           .replace('${{ steps.bun.outputs.bun-version }}', selectedBunPin)
           .replace(hashExpression, digest);
+
       const key = expand(keyTemplate, 'a'.repeat(64));
       const prefix = expand(restoreTemplate, '');
       const later = expand(keyTemplate, 'b'.repeat(64));
@@ -171,6 +187,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
       assert.ok(!old.startsWith(key) && !old.startsWith(prefix));
       assert.ok(!key.startsWith(old) && !key.startsWith(oldPrefix));
       assert.ok(!fenced.startsWith(prefix) && !earlier.startsWith(prefix));
+
       const receipt = {
         id: 1,
         key,
@@ -182,6 +199,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
         save: 'confirmed',
         save_action: 'skipped',
       };
+
       assert.deepEqual(validateDependencyCache(receipt), receipt);
       const oldReceipt = { ...receipt, key: old, matched_key: old };
       assert.deepEqual(validateDependencyCache(oldReceipt), oldReceipt);
@@ -193,6 +211,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
       assert.deepEqual(validateDependencyCache(fallbackReceipt), fallbackReceipt);
       const keyPattern = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[a-f0-9]{64}$');
       assert.ok(keyPattern.test(key) && keyPattern.test(later));
+
       for (const invalid of [
         old,
         fenced,
@@ -212,6 +231,7 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
 
 test('release Source binding covers every maintained gate root', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-release-source-roots-'));
+
   try {
     const files = [
       'package.json',
@@ -224,13 +244,16 @@ test('release Source binding covers every maintained gate root', () => {
       '.githooks/fixture.ts',
       '.github/workflows/agent-native-delivery.yml',
     ];
+
     for (const file of files) writeFixture(root, file, Buffer.from('original'));
     const original = releaseSourceBinding(root).source_binding;
+
     for (const file of files.slice(3, 8)) {
       writeFixture(root, file, Buffer.from('changed'));
       assert.notEqual(releaseSourceBinding(root).source_binding, original, file);
       writeFixture(root, file, Buffer.from('original'));
     }
+
     assert.equal(releaseSourceBinding(root).source_binding, original);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -250,6 +273,7 @@ test('explicit disposition preparation accepts one safe proposal path and at mos
     proposalPath: '.tmp/disposition.json',
     selection: { mode: 'exact', version: '0.1.3', explicit: true },
   });
+
   for (const args of [
     [],
     ['--minor'],
@@ -265,6 +289,7 @@ test('explicit disposition preparation accepts one safe proposal path and at mos
 
 test('disposition proposal reads stay inside the repository and require a bounded single-link regular file', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-release-disposition-'));
+
   try {
     const directory = path.join(root, '.tmp');
     mkdirSync(directory);
@@ -291,14 +316,17 @@ test('disposition proposal reads stay inside the repository and require a bounde
 
 test('release status reads the selected journal without provisioning scratch', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-release-status-'));
+
   try {
     const operation = 'status-pending';
+
     const journal = {
       schema: 'VidaLocalReleaseState/v1',
       operation_id: operation,
       version: '0.1.29',
       status: 'awaiting_assurance',
     };
+
     const relative = `.agent/work/agent-local-release/${operation}/release.json`;
     const scratch = path.join(root, '.tmp');
     writeFixture(root, relative, journal);
@@ -330,6 +358,7 @@ test('patch is the default and increments from the confirmed version', () => {
 test('first release preparation advances the fixture manifest and retries its pending version', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-first-release-version-'));
   let complete = false;
+
   try {
     const packageManifest = {
       name: 'vida-agent',
@@ -338,6 +367,7 @@ test('first release preparation advances the fixture manifest and retries its pe
       engines: { bun: selectedBunPin },
       packageManager: `bun@${selectedBunPin}`,
     };
+
     writeFixture(root, 'packages/agent/package.json', packageManifest);
     writeFixture(root, 'packages/agent/.bun-version', Buffer.from(`${selectedBunPin}\n`));
     const prepared = await prepareRelease(root);
@@ -356,6 +386,7 @@ test('first release preparation advances the fixture manifest and retries its pe
 
 test('independent successor retains the first candidate version and predecessor bytes', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-successor-'));
+
   try {
     const initial = {
       name: 'vida-agent',
@@ -364,15 +395,18 @@ test('independent successor retains the first candidate version and predecessor 
       engines: { bun: selectedBunPin },
       packageManager: `bun@${selectedBunPin}`,
     };
+
     writeFixture(root, 'packages/agent/package.json', initial);
     writeFixture(root, 'packages/agent/.bun-version', Buffer.from(`${selectedBunPin}\n`));
     const old = await prepareRelease(root);
     assert.ok(old);
     const oldPath = `.agent/work/agent-local-release/${old.operation_id}/release.json`;
     const oldBytes = readFileSync(path.join(root, oldPath));
+
     const oldPreparation = readFileSync(
       path.join(root, `.agent/work/agent-local-release/${old.operation_id}/preparation.json`),
     );
+
     const next = await prepareIndependentSuccessor(root, old.operation_id);
     assert.ok(next);
     assert.notEqual(next.operation_id, old.operation_id);
@@ -410,6 +444,7 @@ test('independent successor retains the first candidate version and predecessor 
 
 test('successive independent operations issue distinct Source-bound requests and retain earlier bytes', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-requests-'));
+
   try {
     writeFixture(root, 'packages/agent/package.json', {
       name: 'vida-agent',
@@ -419,6 +454,7 @@ test('successive independent operations issue distinct Source-bound requests and
       packageManager: `bun@${selectedBunPin}`,
     });
     writeFixture(root, 'packages/agent/.bun-version', Buffer.from(`${selectedBunPin}\n`));
+
     for (const file of [
       'package.json',
       'agent-runtime.config.v1.yaml',
@@ -435,16 +471,20 @@ test('successive independent operations issue distinct Source-bound requests and
     const captured: Array<{ file: string; bytes: Buffer }> = [];
     let operation = await prepareRelease(root);
     assert.ok(operation);
+
     for (let i = 0; i < 3; i++) {
       for (const target of ['bun-linux-x64', 'bun-windows-x64']) {
         const request = recordCIDeliveryRequest({ root, operation: operation.operation_id, context, target });
         requests.push(request);
+
         const file = path.join(
           root,
           `.agent/work/agent-local-release/${operation.operation_id}/ci/${request.request_id}/request.json`,
         );
+
         captured.push({ file, bytes: readFileSync(file) });
       }
+
       if (i < 2) {
         writeFixture(root, 'packages/codex/fixture.ts', Buffer.from(`revision ${i}\n`));
         const next = await prepareIndependentSuccessor(root, operation.operation_id);
@@ -452,9 +492,11 @@ test('successive independent operations issue distinct Source-bound requests and
         operation = next;
       }
     }
+
     assert.equal(new Set(requests.map((request) => request.request_id)).size, 6);
     assert.equal(new Set(requests.map((request) => request.operation_id)).size, 3);
     assert.equal(new Set(requests.map((request) => request.source_binding)).size, 3);
+
     for (const { file, bytes } of captured) assert.deepEqual(readFileSync(file), bytes);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -463,6 +505,7 @@ test('successive independent operations issue distinct Source-bound requests and
 
 test('interrupted successor preparation resumes without rewriting predecessor evidence', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-successor-resume-'));
+
   try {
     writeFixture(root, 'packages/agent/package.json', {
       name: 'vida-agent',
@@ -502,6 +545,7 @@ test('independent successor refuses missing, changed, foreign and active predece
   for (const scenario of ['missing-receipt', 'changed-journal', 'foreign', 'active', 'successful', 'initialized']) {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-successor-deny-'));
     let lock: Database | undefined;
+
     try {
       writeFixture(root, 'packages/agent/package.json', {
         name: 'vida-agent',
@@ -514,19 +558,25 @@ test('independent successor refuses missing, changed, foreign and active predece
       const old = await prepareRelease(root);
       assert.ok(old);
       const base = `.agent/work/agent-local-release/${old.operation_id}`;
+
       if (scenario === 'missing-receipt') rmSync(path.join(root, base, 'preparation.json'));
+
       if (scenario === 'changed-journal')
         writeFixture(root, `${base}/release.json`, {
           ...old,
           status: 'running',
           pid: 123,
         });
+
       if (scenario === 'initialized') writeFixture(root, '.vida/project.yaml', Buffer.from('initialized\n'));
+
       if (scenario === 'successful') writeFixture(root, '.agent/work/agent-local-release/successful.json', old);
+
       if (scenario === 'active') {
         lock = new Database(path.join(root, base, 'worker.sqlite'));
         lock.exec('BEGIN IMMEDIATE');
       }
+
       const pendingPath = path.join(root, '.agent/work/agent-local-release/pending.json');
       const journalPath = path.join(root, base, 'release.json');
       const pendingBytes = readFileSync(pendingPath);
@@ -551,6 +601,7 @@ test.each([
   { scenario: 'journal', reason: /predecessor journal differs/ },
 ])('successor chain rejects $scenario', async ({ scenario, reason }) => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-chain-deny-'));
+
   try {
     writeFixture(root, 'packages/agent/package.json', {
       name: 'vida-agent',
@@ -567,6 +618,7 @@ test.each([
     const base = '.agent/work/agent-local-release';
     const receiptPath = path.join(root, base, next.operation_id, 'preparation.json');
     const receipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
+
     const previous =
       scenario === 'cycle'
         ? next
@@ -575,6 +627,7 @@ test.each([
           : scenario === 'version'
             ? { ...old, version: '0.1.6' }
             : old;
+
     if (['cycle', 'foreign', 'version'].includes(scenario)) {
       assert.ok(isRecord(receipt));
       assert.ok(Array.isArray(receipt.targets));
@@ -583,7 +636,9 @@ test.each([
       target.before = Buffer.from(json(previous)).toString('base64');
       writeFileSync(receiptPath, json(receipt));
     }
+
     if (scenario === 'missing') rmSync(path.join(root, base, old.operation_id, 'preparation.json'));
+
     if (scenario === 'journal')
       writeFixture(root, `${base}/${old.operation_id}/release.json`, { ...old, status: 'running' });
     const pendingPath = path.join(root, base, 'pending.json');
@@ -611,6 +666,7 @@ test('minor and major selections apply SemVer reset semantics', () => {
 test('an exact version must be canonical and higher than the confirmed baseline', () => {
   assert.equal(candidateVersion('0.1.3', '0.1.3', { mode: 'exact', version: '0.5.7' }), '0.5.7');
   assert.equal(candidateVersion('0.9.99', '0.9.99', { mode: 'exact', version: '0.10.0' }), '0.10.0');
+
   for (const version of ['0.1.3', '0.1.2', '01.2.3', '1.02.3', '1.2.03', '1.2.3-alpha', '1.2.3+build']) {
     assert.throws(() => candidateVersion('0.1.3', '0.1.3', { mode: 'exact', version }), /higher|valid/);
   }
@@ -647,6 +703,7 @@ test('formed build baseline advances independently from the installed pointer', 
 
 test('a confirmed pending build keeps its operation and version on default and exact retries', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-release-version-policy-'));
+
   try {
     const installed = {
       schema: 'VidaLocalReleaseState/v1',
@@ -654,12 +711,14 @@ test('a confirmed pending build keeps its operation and version on default and e
       version: '0.1.2',
       status: 'successful',
     };
+
     const pending = {
       schema: 'VidaLocalReleaseState/v1',
       operation_id: 'local-formed',
       version: '0.1.3',
       status: 'awaiting_assurance',
     };
+
     const packageManifest = {
       name: 'vida-agent',
       version: pending.version,
@@ -667,6 +726,7 @@ test('a confirmed pending build keeps its operation and version on default and e
       engines: { bun: selectedBunPin },
       packageManager: `bun@${selectedBunPin}`,
     };
+
     const requestBody: CIDeliveryRequestBody = {
       schema: 'VidaCIDeliveryRequest/v1',
       operation_id: pending.operation_id,
@@ -676,7 +736,9 @@ test('a confirmed pending build keeps its operation and version on default and e
       target: 'bun-windows-x64',
       source_binding: 'a'.repeat(64),
     };
+
     const request: CIDeliveryRequest = { ...requestBody, request_id: digest(json(requestBody)) };
+
     const result = {
       schema: 'VidaCIDeliveryResult/v1',
       request_id: request.request_id,
@@ -695,7 +757,9 @@ test('a confirmed pending build keeps its operation and version on default and e
       run_attempt: 1,
       checks: [{ id: 'native-build', status: 'passed' }],
     };
+
     const resultBytes = Buffer.from(json(result));
+
     const formationBody = {
       schema: 'VidaLocalReleaseFormation/v1',
       authority: 'local_consistency_only',
@@ -738,6 +802,7 @@ test('a confirmed pending build keeps its operation and version on default and e
     });
     await Promise.resolve(assert.rejects(prepareRelease(root), /stable Bun pin/));
     writeFixture(root, 'packages/agent/package.json', packageManifest);
+
     const unchangedFiles = [
       'packages/agent/package.json',
       '.agent/work/agent-local-release/pending.json',
@@ -753,6 +818,7 @@ test('a confirmed pending build keeps its operation and version on default and e
         /Pending build retains its version/,
       ),
     );
+
     for (const [relative, bytes] of unchangedFiles)
       assert.deepEqual(readFileSync(path.join(root, relative)), bytes, `${relative} remains unchanged`);
   } finally {
@@ -772,10 +838,12 @@ test('fresh formation derives the canonical result from actual native artifact m
     target: 'bun-windows-x64',
     source_binding: 'a'.repeat(64),
   };
+
   const request: CIDeliveryRequest = {
     ...requestBody,
     request_id: digest(Buffer.from(JSON.stringify(requestBody, null, 2) + '\n')),
   };
+
   const profile = {
     issuer: 'github-actions',
     repository_id: request.repository_id,
@@ -783,8 +851,10 @@ test('fresh formation derives the canonical result from actual native artifact m
     target: request.target,
     required_checks: ['native-build'],
   };
+
   const archiveBytes = Buffer.from('native package archive');
   const assetBytes = Buffer.from('native executable');
+
   const manifest = {
     schema: 'VidaStandaloneBuild/v1',
     version: request.version,
@@ -798,7 +868,9 @@ test('fresh formation derives the canonical result from actual native artifact m
       sha256: digest(assetBytes),
     },
   };
+
   const manifestBytes = Buffer.from(JSON.stringify(manifest));
+
   const candidate = {
     operation_id: request.operation_id,
     version: request.version,
@@ -818,8 +890,10 @@ test('fresh formation derives the canonical result from actual native artifact m
     manifest_sha256: digest(manifestBytes),
     manifest,
   };
+
   const candidateBytes = Buffer.from(JSON.stringify(candidate));
   const cacheKey = `vida-bun-install-v1-main-bun-${selectedBunPin}-${'a'.repeat(64)}`;
+
   const nativeBuildReceipt = {
     schema: 'VidaCIPhaseResult/v2',
     request_id: request.request_id,
@@ -841,7 +915,9 @@ test('fresh formation derives the canonical result from actual native artifact m
       save_action: 'skipped',
     },
   };
+
   const nativeBuildResult = Buffer.from(JSON.stringify(nativeBuildReceipt));
+
   const members = {
     candidate_bytes: candidateBytes,
     archive_bytes: archiveBytes,
@@ -850,6 +926,7 @@ test('fresh formation derives the canonical result from actual native artifact m
     native_build_result_bytes: nativeBuildResult,
     installer_bytes: Buffer.from('installer'),
   };
+
   const providerObservation = {
     issuer: 'github-actions',
     run_id: '123',
@@ -931,6 +1008,7 @@ test('fresh formation derives the canonical result from actual native artifact m
   });
   const missKey = `vida-bun-install-v1-main-bun-${selectedBunPin}-${'c'.repeat(64)}`;
   const fallbackKey = `${missKey.slice(0, -64)}${'d'.repeat(64)}`;
+
   const cacheMissReceipt = {
     ...nativeBuildReceipt,
     dependency_cache: {
@@ -941,6 +1019,7 @@ test('fresh formation derives the canonical result from actual native artifact m
       save_action: 'success',
     },
   };
+
   assert.doesNotThrow(() =>
     validateCIDeliveryFormationMembers({
       request,
@@ -949,6 +1028,7 @@ test('fresh formation derives the canonical result from actual native artifact m
       profile,
     }),
   );
+
   for (const status of ['failed', 'UNKNOWN']) {
     assert.throws(
       () =>
@@ -964,6 +1044,7 @@ test('fresh formation derives the canonical result from actual native artifact m
       /native-build result differs from the selected request and provider run/,
     );
   }
+
   assert.throws(
     () =>
       validateCIDeliveryFormationMembers({
@@ -1022,6 +1103,7 @@ test('one-time pending disposition requires exact terminal or explicit no-issue 
     repository_id: 1,
     workflow_id: 2,
   };
+
   const success = {
     request_id: 'a'.repeat(64),
     source_commit: '1'.repeat(40),
@@ -1029,6 +1111,7 @@ test('one-time pending disposition requires exact terminal or explicit no-issue 
     no_issue: false,
     runs: [successfulRun],
   };
+
   const noIssue = {
     request_id: 'b'.repeat(64),
     source_commit: null,
@@ -1036,18 +1119,21 @@ test('one-time pending disposition requires exact terminal or explicit no-issue 
     no_issue: true,
     runs: [],
   };
+
   const actual = {
     operation_id: 'local-old',
     version: '0.1.2',
     observed_at: '2026-10-07T09:00:00.000Z',
     requests: [success, noIssue],
   };
+
   const accepted = classifyReleaseDispositionCensus({
     operation_id: actual.operation_id,
     version: actual.version,
     request_ids: [success.request_id, noIssue.request_id],
     actual_census: actual,
   });
+
   assert.equal(accepted.status, 'eligible');
   assert.equal(accepted.terminal_success_count, 1);
   assert.equal(accepted.terminal_failure_count, 0);
@@ -1098,6 +1184,7 @@ test('issued dispatch intents join only to a unique run after issue time and out
     prior_run_ids: ['90'],
     known_run_id: null,
   };
+
   const run = {
     run_id: '100',
     kind: 'ACTUAL_PROVIDER_OBSERVATION',
@@ -1109,12 +1196,14 @@ test('issued dispatch intents join only to a unique run after issue time and out
     workflow_id: issued.workflow_id,
     created_at: '2026-10-07T09:00:00Z',
   };
+
   const joined = joinReleaseDispatchIntents({
     request_id: issued.request_id,
     issued_intents: [issued],
     runs: [run],
     observed_at: '2026-10-07T09:02:00Z',
   });
+
   assert.equal(joined.status, 'eligible');
   assert.deepEqual(joined.assignments, [
     {
@@ -1139,6 +1228,7 @@ test('dispatch join excludes prior runs and leaves a distinct unmatched source u
     prior_run_ids: ['100'],
     known_run_id: null,
   };
+
   const second = {
     ...first,
     reference_path: 'dispatch-new.json',
@@ -1146,6 +1236,7 @@ test('dispatch join excludes prior runs and leaves a distinct unmatched source u
     issued_at: '2026-10-07T09:01:00Z',
     prior_run_ids: [],
   };
+
   const run = {
     run_id: '101',
     kind: 'ACTUAL_PROVIDER_OBSERVATION',
@@ -1157,12 +1248,14 @@ test('dispatch join excludes prior runs and leaves a distinct unmatched source u
     workflow_id: 2,
     created_at: '2026-10-07T09:01:00Z',
   };
+
   const joined = joinReleaseDispatchIntents({
     request_id: first.request_id,
     issued_intents: [first, second],
     runs: [run],
     observed_at: '2026-10-07T09:03:00Z',
   });
+
   assert.equal(joined.status, 'eligible');
   assert.deepEqual(joined.unmatched_intent_paths, ['dispatch-old.json']);
   const assignment = joined.assignments[0];
@@ -1190,6 +1283,7 @@ test('a run cannot close two issued intents, even when request and source match'
     prior_run_ids: [],
     known_run_id: null,
   };
+
   const joined = joinReleaseDispatchIntents({
     request_id: intent.request_id,
     issued_intents: [intent, { ...intent, reference_path: 'dispatch-b.json' }],
@@ -1208,12 +1302,15 @@ test('a run cannot close two issued intents, even when request and source match'
     ],
     observed_at: '2026-10-07T09:02:00Z',
   });
+
   assert.equal(joined.status, 'blocked');
+
   const nearIntent = {
     ...intent,
     reference_path: 'dispatch-near.json',
     issued_at: '2026-10-07T09:00:04Z',
   };
+
   const nearRun = {
     run_id: '201',
     kind: 'ACTUAL_PROVIDER_OBSERVATION',
@@ -1225,6 +1322,7 @@ test('a run cannot close two issued intents, even when request and source match'
     workflow_id: 2,
     created_at: '2026-10-07T09:00:04Z',
   };
+
   assert.equal(
     joinReleaseDispatchIntents({
       request_id: intent.request_id,
@@ -1246,11 +1344,14 @@ test('legacy one-shot dispatch evidence normalizes only with an exact retained r
     target: 'bun-windows-x64',
     source_binding: 'a'.repeat(64),
   };
+
   const request: CIDeliveryRequest = {
     ...body,
     request_id: digest(json(body)),
   };
+
   const sourceCommit = 'b'.repeat(40);
+
   const value = {
     status: 'issued-once-no-automatic-retry',
     observed_at: '2026-10-07T09:00:00.500Z',
@@ -1263,6 +1364,7 @@ test('legacy one-shot dispatch evidence normalizes only with an exact retained r
     },
     earlier_run_ids: [90],
   };
+
   const profileReference = {
     request,
     profile: {
@@ -1279,12 +1381,14 @@ test('legacy one-shot dispatch evidence normalizes only with an exact retained r
       },
     },
   };
+
   const normalized = normalizeLegacyReleaseDispatchIntent({
     request,
     reference_path: 'legacy-dispatch.json',
     value,
     related_profiles: [profileReference],
   });
+
   assert.deepEqual(normalized, {
     reference_path: 'legacy-dispatch.json',
     request_id: request.request_id,
@@ -1295,6 +1399,7 @@ test('legacy one-shot dispatch evidence normalizes only with an exact retained r
     prior_run_ids: ['90'],
     known_run_id: null,
   });
+
   for (const field of ['previous_failed_run', 'prior_failed_run']) {
     const normalizedPrior = normalizeLegacyReleaseDispatchIntent({
       request,
@@ -1302,18 +1407,22 @@ test('legacy one-shot dispatch evidence normalizes only with an exact retained r
       value: { ...value, earlier_run_ids: undefined, [field]: 90 },
       related_profiles: [profileReference],
     });
+
     assert.deepEqual(normalizedPrior.prior_run_ids, ['90']);
   }
+
   const approvedPolicyReference = {
     request,
     policy: { ...profileReference.profile, purpose: 'formation-only' },
   };
+
   const normalizedPolicy = normalizeLegacyReleaseDispatchIntent({
     request,
     reference_path: 'legacy-dispatch.json',
     value: { ...value, earlier_run_ids: undefined, prior_failed_run: 90 },
     related_profiles: [approvedPolicyReference],
   });
+
   assert.deepEqual(normalizedPolicy.prior_run_ids, ['90']);
   assert.throws(
     () =>

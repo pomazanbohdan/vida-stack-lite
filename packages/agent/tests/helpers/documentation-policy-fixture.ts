@@ -29,14 +29,18 @@ type PreparedFixtureOptions = {
 function fixture(options: PreparedFixtureOptions = {}) {
   const bundle = process.env.VIDA_POLICY_TEST_BUNDLE ?? path.resolve(import.meta.dirname, '../..');
   const scratch = process.env.VIDA_DOCUMENTATION_POLICY_FIXTURE_ROOT ?? tmpdir();
+
   if (!scratch || !path.isAbsolute(scratch)) throw Error('absolute private fixture root required');
   mkdirSync(scratch, { recursive: true });
   const root = mkdtempSync(path.join(scratch, 'policy-'));
+
   const put = (file: string, content: string | Uint8Array) => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), content);
   };
+
   mkdirSync(path.join(root, '.git'));
+
   const template = (file: string) =>
     readFileSync(path.join(bundle, 'templates', file), 'utf8')
       .replaceAll('{{REPOSITORY}}', 'fixture-repository')
@@ -46,9 +50,11 @@ function fixture(options: PreparedFixtureOptions = {}) {
       .replaceAll('{{PRODUCT_PREFIX}}', 'FIXTUREPROJECT')
       .replaceAll('{{BUNDLE}}', 'vida-agent')
       .replaceAll('{{CREATED_AT}}', '2026-09-30T00:00:00.000Z');
+
   put('AGENTS.md', template('AGENTS.template.md'));
   put('AGENT.sidecar.md', template('AGENT.sidecar.template.md'));
   put('agent-runtime.config.v1.yaml', template('agent-runtime.config.template.v1.yaml'));
+
   for (const file of ['package.json', 'TESTING.md', 'instructions/development-lifecycle.md'])
     put('vida-agent/' + file, readFileSync(path.join(bundle, file)));
   cpSync(path.join(bundle, 'schemas'), path.join(root, 'vida-agent/schemas'), {
@@ -57,6 +63,7 @@ function fixture(options: PreparedFixtureOptions = {}) {
   });
   const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
   const templatePolicy: unknown = JSON.parse(template('documentation-policy.template.v1.json'));
+
   const oldPolicy = {
     ...validateDocumentationPolicy(templatePolicy, policyPath),
     required: true,
@@ -67,12 +74,16 @@ function fixture(options: PreparedFixtureOptions = {}) {
       ...(options.extraMappedDocument ? [options.extraMappedDocument.path] : []),
     ],
   };
+
   const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
   put(policyPath, json(oldPolicy));
   put(oldPolicy.changelog_path, '');
+
   if (options.extraMappedDocument) put(options.extraMappedDocument.path, options.extraMappedDocument.originalBytes);
+
   const config = loadRuntimeConfig(root),
     workspace = deriveWorkspaceId(config.repository.repository_id, root);
+
   mkdirSync(path.join(root, '.agent/work'), { recursive: true });
   const db = new Database(path.join(root, '.agent/work/session-handoff.v1.sqlite'), { create: true, strict: true });
   new HostStateStore(db, workspace, undefined, undefined, undefined, undefined, root);
@@ -81,6 +92,7 @@ function fixture(options: PreparedFixtureOptions = {}) {
     '.agent/active-runtime-selector.v1.json',
     json({ schema: 'ActiveRuntimeSelector/v1', generation: 'fixture-parent', payload_manifest_sha256: '1'.repeat(64) }),
   );
+
   const work = 'fixture-policy-transition',
     files = [
       policyPath,
@@ -88,12 +100,14 @@ function fixture(options: PreparedFixtureOptions = {}) {
       'vida-agent/instructions/development-lifecycle.md',
       ...(options.extraMappedDocument ? [options.extraMappedDocument.path] : []),
     ];
+
   return { root, put, config, workspace, policyPath, oldPolicy, json, work, files, bundle, ...options };
 }
 
 export async function preparedFixture(options: PreparedFixtureOptions = {}) {
   const f = fixture(options),
     revision = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.files).digest;
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: 'scope-fixture-policy',
@@ -113,7 +127,9 @@ export async function preparedFixture(options: PreparedFixtureOptions = {}) {
     owner: 'project:fixture',
     created_at: new Date().toISOString(),
   };
+
   f.put(`.agent/work/${f.work}/scope.json`, f.json(scope));
+
   const input = {
     repository_root: f.root,
     repository_id: f.config.repository.repository_id,
@@ -121,11 +137,14 @@ export async function preparedFixture(options: PreparedFixtureOptions = {}) {
     work_id: f.work,
     source_revision: revision,
   };
+
   const baseline = await executeDocumentationClearFromWork(input, 'baseline'),
     before = readFileSync(path.join(f.root, baseline.path));
+
   const targetPolicy = f.json({ ...f.oldPolicy, map_paths: [...f.oldPolicy.map_paths, 'vida-agent/TESTING.md'] });
   const targetPath = `.agent/work/${f.work}/target-policy.json`;
   f.put(targetPath, targetPolicy);
+
   const args = (mode: string) => [
     '--kind',
     'documentation-policy',
@@ -156,5 +175,6 @@ export async function preparedFixture(options: PreparedFixtureOptions = {}) {
         ]
       : []),
   ];
+
   return { f, scope, input, baseline, before, targetPolicy, targetPath, args };
 }

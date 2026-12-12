@@ -23,16 +23,20 @@ import {
 
 const label = 'VIDA upgrade storage';
 const byteLimit = 8 * 1024 * 1024;
+
 export interface ClosedWorkspaceDatabaseImage {
   readonly device: string;
   readonly inode: string;
   readonly size: number;
   readonly sha256: string;
 }
+
 const bootstrapTable = 'vida_workspace_bootstrap';
+
 const bootstrapSql =
   'CREATE TABLE vida_workspace_bootstrap (' +
   'id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL,digest TEXT NOT NULL)';
+
 const validatedImages = new WeakSet<object>();
 
 function requireStorage(condition: unknown, message: string): asserts condition {
@@ -42,6 +46,7 @@ function requireStorage(condition: unknown, message: string): asserts condition 
 /** Data validation only; an attributable binding is not an initialization capability. */
 function validateWorkspaceBootstrapBinding(value: unknown): WorkspaceBootstrapBinding {
   const snapshot: unknown = JSON.parse(canonicalJson(value));
+
   return freezeJsonValue(workspaceBootstrapBindingSchema.parse(snapshot));
 }
 
@@ -69,6 +74,7 @@ export function validateInitialWorkspaceDatabaseImage(value: unknown): InitialWo
   );
   const frozen = freezeJsonValue(image);
   validatedImages.add(frozen);
+
   return frozen;
 }
 
@@ -89,8 +95,10 @@ function assertEmptyInitialTables(
     if (entry.type !== 'table') continue;
     const quoted = '"' + entry.name.replaceAll('"', '""') + '"';
     const row = database.query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM ' + quoted).get();
+
     const expected =
       entry.name === bootstrapTable || (maintenance && entry.name === 'agent_host_maintenance') ? 1n : 0n;
+
     requireStorage(row !== null && BigInt(row.count) === expected, 'initial table contains operational rows');
   }
 }
@@ -114,6 +122,7 @@ function retainInitialImage(database: Database, binding: WorkspaceBootstrapBindi
   const schema = databaseSchema(database);
   assertEmptyInitialTables(database, schema);
   const bytes = database.serialize();
+
   return validateInitialWorkspaceDatabaseImage({
     schema: 'VidaInitialWorkspaceImage/v1',
     binding,
@@ -134,6 +143,7 @@ async function closePreparedDatabase(
   } catch (error) {
     errors.push(error);
   }
+
   try {
     database.close(true);
   } catch (error) {
@@ -148,6 +158,7 @@ export async function prepareInitialWorkspaceDatabaseImage(value: unknown): Prom
   const errors: unknown[] = [];
   let storage: LibSQLStore | undefined;
   let image: InitialWorkspaceDatabaseImage | undefined;
+
   try {
     const client = createInMemoryBunSqliteClient(database);
     storage = new LibSQLStore({ id: 'vida-workspace-schema-preparation', client });
@@ -161,10 +172,14 @@ export async function prepareInitialWorkspaceDatabaseImage(value: unknown): Prom
   } catch (error) {
     errors.push(error);
   }
+
   await closePreparedDatabase(database, storage, errors);
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'Workspace schema preparation and close failed');
   requireStorage(image !== undefined, 'initial image was not prepared');
+
   return image;
 }
 
@@ -197,11 +212,13 @@ export function inspectInitialWorkspaceDatabaseImage(
     canonicalJson(inspectClosedWorkspaceDatabaseImage(repositoryRoot, relative)) === canonicalJson(image),
     'initial image changed during schema inspection',
   );
+
   return image;
 }
 
 function assertNoSidecars(access: SafeRepositoryAccess, relative: string): void {
   const observation = repositoryReadOnlyObservation(access);
+
   for (const suffix of ['-wal', '-shm', '-journal'])
     requireStorage(!observation.fileExists(relative + suffix, label), 'database sidecar remains: ' + suffix);
 }
@@ -213,6 +230,7 @@ function physicalImage(repositoryRoot: string, relative: string) {
     'database is not a private regular file',
   );
   requireStorage(file.size > 0n && file.size <= BigInt(byteLimit), 'database exceeds the supported publication size');
+
   return { device: String(file.dev), inode: String(file.ino), size: Number(file.size) };
 }
 
@@ -232,6 +250,7 @@ export function inspectClosedWorkspaceDatabaseImage(
   requireStorage(canonicalJson(before) === canonicalJson(after) && bytes.byteLength === after.size, 'database changed');
   requireStorage(access.directoryIdentity(parent, label) === parentIdentity, 'database parent was replaced');
   assertNoSidecars(access, relative);
+
   return Object.freeze({ ...after, sha256: new Bun.CryptoHasher('sha256').update(bytes).digest('hex') });
 }
 
@@ -252,10 +271,13 @@ function inspectWorkspaceBootstrapSentinel(
           "SELECT sql FROM sqlite_master WHERE type='table' AND name='vida_workspace_bootstrap'",
         )
         .get();
+
       requireStorage(schema?.sql === bootstrapSql, 'unsupported bootstrap schema');
+
       const rows = database
         .query<{ id: number; payload: string; digest: string }, []>(`SELECT id,payload,digest FROM ${bootstrapTable}`)
         .all();
+
       requireStorage(rows.length === 1, 'bootstrap sentinel count differs');
       const row = rows[0]!;
       requireStorage(
@@ -270,20 +292,24 @@ function inspectWorkspaceBootstrapSentinel(
   );
   const after = inspectClosedWorkspaceDatabaseImage(repositoryRoot, relative);
   requireStorage(canonicalJson(before) === canonicalJson(after), 'bootstrap database changed during inspection');
+
   return after;
 }
 
 function truncateCheckpoint(database: Database): void {
   const mode = database.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get();
   requireStorage(mode !== null, 'journal mode is unavailable');
+
   if (mode.journal_mode !== 'wal') return;
   requireStorage(
     database.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0) === 0,
     'WAL persistence cannot be disabled',
   );
+
   const checkpoint = database
     .query<{ busy: number; log: number; checkpointed: number }, []>('PRAGMA wal_checkpoint(TRUNCATE)')
     .get();
+
   requireStorage(
     checkpoint?.busy === 0 &&
       Number.isSafeInteger(checkpoint.log) &&
@@ -301,6 +327,7 @@ export function checkpointAndCloseWorkspaceDatabase(
   expected: Pick<ClosedWorkspaceDatabaseImage, 'device' | 'inode'>,
 ): ClosedWorkspaceDatabaseImage {
   const errors: unknown[] = [];
+
   try {
     const before = physicalImage(repositoryRoot, relative);
     requireStorage(
@@ -314,14 +341,18 @@ export function checkpointAndCloseWorkspaceDatabase(
   } catch (error) {
     errors.push(error);
   }
+
   try {
     closeWorkspaceDatabaseWithAdmission(database);
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'Workspace checkpoint and close failed');
   const image = inspectClosedWorkspaceDatabaseImage(repositoryRoot, relative);
   requireStorage(image.device === expected.device && image.inode === expected.inode, 'closed database was replaced');
+
   return image;
 }

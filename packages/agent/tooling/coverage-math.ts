@@ -66,11 +66,14 @@ export function baselineFunctionEvidenceForSource(
   if (!isRecord(coverage) || !isRecord(coverage.fnMap) || !isRecord(coverage.f))
     throw new Error(`Published baseline function coverage is missing: ${file}`);
   const entries = Object.entries(coverage.fnMap);
+
   if (entries.length !== rows.length) throw new Error(`Published baseline function inventory is incomplete: ${file}`);
   const idsByBody = new Map<string, string[]>();
+
   for (const [id, raw] of entries) {
     if (!isRecord(raw) || !isRecord(raw.loc) || !isRecord(raw.loc.start) || !isRecord(raw.loc.end)) continue;
     const { start, end } = raw.loc;
+
     if (
       typeof start.line !== 'number' ||
       !Number.isSafeInteger(start.line) ||
@@ -88,20 +91,27 @@ export function baselineFunctionEvidenceForSource(
       continue;
     const key = [start.line, start.column, end.line, end.column].join(':');
     const ids = idsByBody.get(key);
+
     if (ids) ids.push(id);
     else idsByBody.set(key, [id]);
   }
+
   const mapped = new Set<string>();
   const functions: BaselineFunctionEvidence[] = [];
+
   for (const row of rows) {
     const key = [row.bodyLine, row.bodyColumn, row.bodyEndLine, row.bodyEndColumn].join(':');
     const matches = idsByBody.get(key) ?? [];
+
     if (matches.length !== 1) throw new Error(`Published baseline function mapping is ambiguous: ${row.identity}`);
     const id = matches[0];
+
     if (id === undefined) throw new Error(`Published baseline function mapping is missing: ${row.identity}`);
+
     if (mapped.has(id)) throw new Error(`Published baseline function mapping is ambiguous: ${row.identity}`);
     mapped.add(id);
     const counter = coverage.f[id];
+
     if (!Object.hasOwn(coverage.f, id) || typeof counter !== 'number' || !Number.isSafeInteger(counter) || counter < 0)
       throw new Error(`Published baseline function counter is invalid: ${row.identity}`);
     const fraction = counter > 0 ? 1 : 0;
@@ -118,6 +128,7 @@ export function baselineFunctionEvidenceForSource(
       },
     });
   }
+
   return functions;
 }
 
@@ -128,6 +139,7 @@ export function exactFullCoverage(
   file: string,
 ): void {
   const value = summary?.[metric];
+
   if (
     !value ||
     !Number.isSafeInteger(value.total) ||
@@ -152,14 +164,17 @@ function checkedPosition(value: unknown, lines: readonly string[], label: string
   )
     throw new Error(`Invalid source position: ${label}`);
   const sourceLine = lines[value.line - 1];
+
   if (sourceLine === undefined || value.column > sourceLine.length)
     throw new Error(`Source position is outside its line: ${label}`);
+
   return { line: value.line, column: value.column };
 }
 
 function checkedLocation(value: unknown, lines: readonly string[], label: string): void {
   if (!isRecord(value) || value.start === undefined) throw new Error(`Coverage location requires a start: ${label}`);
   checkedPosition(value.start, lines, `${label}.start`);
+
   if (value.end !== undefined) checkedPosition(value.end, lines, `${label}.end`);
 }
 
@@ -173,18 +188,25 @@ export function validateCoverageLocations(
   if (canonicalBranchMap && JSON.stringify(fileCoverage.branchMap) !== JSON.stringify(canonicalBranchMap))
     throw new Error(`Branch coverage map differs from exact Source instrumentation: ${file}`);
   const lines = source.split(/\r?\n/u);
+
   for (const [id, location] of Object.entries(fileCoverage.statementMap))
     checkedLocation(location, lines, `${file}.statementMap.${id}`);
+
   for (const [id, rawFunction] of Object.entries(fileCoverage.fnMap)) {
     if (!isRecord(rawFunction)) throw new Error(`Invalid function map: ${file}.fnMap.${id}`);
     const fn: CoverageFunctionLike = rawFunction;
+
     if (fn.loc !== undefined) checkedLocation(fn.loc, lines, `${file}.fnMap.${id}.loc`);
+
     if (fn.decl !== undefined) checkedLocation(fn.decl, lines, `${file}.fnMap.${id}.decl`);
   }
+
   for (const [id, rawBranch] of Object.entries(fileCoverage.branchMap)) {
     if (!isRecord(rawBranch)) throw new Error(`Invalid branch map: ${file}.branchMap.${id}`);
     const branch: CoverageBranchLike = rawBranch;
+
     if (branch.loc !== undefined) checkedLocation(branch.loc, lines, `${file}.branchMap.${id}.loc`);
+
     if (!Array.isArray(branch.locations)) throw new Error(`Branch locations are missing: ${file}.branchMap.${id}`);
     const locations = branch.locations;
     locations.forEach((location, index) => {

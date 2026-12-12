@@ -23,12 +23,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function recordValue(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('fixture record required');
+
   return value;
 }
 
 function statusOf(value: unknown): string {
   const result = recordValue(value);
+
   if (typeof result.status !== 'string') throw new Error('reconcile result status required');
+
   return result.status;
 }
 
@@ -37,6 +40,7 @@ test('policy transition paths reject unsafe work IDs and preserve valid length b
     expect(() => documentationPolicyTransitionPath(workId)).toThrow(
       'documentation policy transition: work identity invalid',
     );
+
   for (const workId of ['a', 'work.id_1-test', 'a'.repeat(128)])
     expect(documentationPolicyTransitionPath(workId)).toBe(
       `.agent/work/${workId}/documentation-policy-transition.v1.json`,
@@ -46,10 +50,12 @@ test('policy transition paths reject unsafe work IDs and preserve valid length b
 test('policy registration accepts additive maps with every other field exact', () => {
   expect(validatePolicyMapAddition(bytes(policy), bytes(target))).toEqual(['bundle/TESTING.md']);
 });
+
 test('policy registration rejects ownership, timestamp and relations changes', () => {
   for (const change of [{ owner: 'different' }, { updated_at: '2026-09-30T00:00:00.000Z' }, { relations: [] }])
     expect(() => validatePolicyMapAddition(bytes(policy), bytes({ ...target, ...change }))).toThrow('non-map');
 });
+
 test('policy registration rejects removal, duplicate, reorder and empty additions', () => {
   for (const maps of [[], ['docs/map.md', 'docs/map.md'], policy.map_paths])
     expect(() => validatePolicyMapAddition(bytes(policy), bytes({ ...policy, map_paths: maps }))).toThrow();
@@ -61,6 +67,7 @@ test('policy registration rejects removal, duplicate, reorder and empty addition
     ),
   ).toThrow('order');
 });
+
 test('policy transition parser rejects unknown fields and incomplete forged closure', () => {
   expect(() =>
     parseDocumentationPolicyTransition(
@@ -84,11 +91,13 @@ test('public policy transition rejects a persisted malformed source admission be
   const plan = recordValue(original.plan);
   const malformedPlan = { ...plan, source_admission: {} };
   const { operation_digest: _oldDigest, ...operationBody } = original;
+
   const body = {
     ...operationBody,
     plan: malformedPlan,
     plan_digest: canonicalJsonDigest(malformedPlan),
   };
+
   f.put(documentationPolicyTransitionPath(f.work), f.json({ ...body, operation_digest: canonicalJsonDigest(body) }));
   expect(recordValue(recordValue(JSON.parse(readFileSync(operationPath, 'utf8'))).plan).source_admission).toEqual({});
   const policyBefore = readFileSync(path.join(f.root, f.policyPath));
@@ -131,10 +140,12 @@ test('selected forward policy proof denies an ordinary persisted transition with
   const operation = recordValue(JSON.parse(operationBytes.toString('utf8')));
   const plan = recordValue(operation.plan);
   const closeout = recordValue(operation.closeout);
+
   if (typeof closeout.path !== 'string') throw new Error('fixture closeout path required');
   const baselineBytes = readFileSync(path.join(f.root, baseline.path));
   const closeoutBytes = readFileSync(path.join(f.root, closeout.path));
   const scopeBytes = readFileSync(path.join(f.root, '.agent/work', f.work, 'scope.json'));
+
   if (typeof plan.bundle_digest !== 'string' || typeof plan.target_policy_bytes !== 'string')
     throw new Error('fixture plan digests required');
   const parentManifestDigest = plan.bundle_digest;
@@ -160,15 +171,18 @@ test('selected forward policy proof denies an ordinary persisted transition with
 });
 
 const interruptedPhases = ['fence_acquired', 'events_frozen', 'events_published', 'applied', 'released'] as const;
+
 for (const phase of interruptedPhases) {
   test(`public policy transition resumes interruption at ${phase} without duplicate lineage`, async () => {
     const { f, input, baseline, before, targetPolicy, args } = await preparedFixture();
     await expectAsyncReturned(() => runReconcileArtifacts(args('plan')));
+
     const fault = {
       onPhase: (actual: string): void => {
         if (actual === phase) throw Error('fixture interruption');
       },
     };
+
     if (phase === 'fence_acquired') {
       await Promise.resolve(
         expect(runReconcileArtifacts(args('apply'), fault)).rejects.toThrow('fixture interruption'),
@@ -184,6 +198,7 @@ for (const phase of interruptedPhases) {
         expect(runReconcileArtifacts(args('resume'), fault)).rejects.toThrow('fixture interruption'),
       );
     }
+
     expect(statusOf(await expectAsyncReturned(() => runReconcileArtifacts(args('resume'))))).toBe('applied');
     const lineage = readFileSync(path.join(f.root, f.oldPolicy.changelog_path), 'utf8');
     expect(lineage.trim().split('\n')).toHaveLength(1);
@@ -206,8 +221,10 @@ test('public CLEAR rejects forged phase, events and closure references', async (
       }),
     ).rejects.toThrow('before closeout'),
   );
+
   const file = `.agent/work/${f.work}/documentation-policy-transition.v1.json`,
     original = readFileSync(path.join(f.root, file), 'utf8');
+
   const forged = recordValue(JSON.parse(original));
   forged.phase = 'applied';
   forged.maintenance_released = true;
@@ -220,19 +237,23 @@ test('public CLEAR rejects forged phase, events and closure references', async (
   f.put(file, original);
   await expectAsyncReturned(() => runReconcileArtifacts(args('resume')));
   const applied = readFileSync(path.join(f.root, file), 'utf8');
+
   const mutations: ((record: Record<string, unknown>) => void)[] = [
     (record) => {
       if (!Array.isArray(record.events)) throw new Error('fixture events required');
       const event = recordValue(record.events[0]);
+
       if (typeof event.bytes !== 'string') throw new Error('fixture event bytes required');
       event.bytes = event.bytes.replace('finalize', 'init');
     },
     (record) => {
       const closeout = recordValue(record.closeout);
+
       if (typeof closeout.sha256 !== 'string') throw new Error('fixture closeout digest required');
       closeout.sha256 = '0'.repeat(64);
     },
   ];
+
   for (const mutation of mutations) {
     const record = recordValue(JSON.parse(applied));
     mutation(record);
@@ -241,6 +262,7 @@ test('public CLEAR rejects forged phase, events and closure references', async (
     f.put(file, f.json(record));
     await Promise.resolve(expect(executeDocumentationClearFromWork(input, 'verify')).rejects.toThrow());
   }
+
   f.put(file, applied);
   expect((await executeDocumentationClearFromWork(input, 'verify')).status).toBe('verified');
 }, 30000);
@@ -248,6 +270,7 @@ test('public CLEAR rejects forged phase, events and closure references', async (
 test('public policy planning denies an extra or substituted map outside exact scope', async () => {
   const { f, targetPath, args } = await preparedFixture();
   const additions: string[][] = [['docs/unapproved.md'], ['vida-agent/TESTING.md', 'docs/unapproved.md']];
+
   for (const paths of additions) {
     f.put(targetPath, f.json({ ...f.oldPolicy, map_paths: [...f.oldPolicy.map_paths, ...paths] }));
     await Promise.resolve(
@@ -263,12 +286,14 @@ test('public policy planning rejects caller or instruction identity drift before
   const policyBytes = readFileSync(path.join(f.root, f.policyPath));
   const changelogBytes = readFileSync(path.join(f.root, f.oldPolicy.changelog_path));
   const baselineBytes = readFileSync(path.join(f.root, baseline.path));
+
   for (const [option, wrongValue] of [
     ['--actor', 'project:foreign-caller'],
     ['--instruction-ref', 'TEST SETUP: foreign pointer'],
   ] as const) {
     const invocation = args('plan');
     const optionIndex = invocation.indexOf(option);
+
     if (optionIndex < 0 || invocation[optionIndex + 1] === undefined)
       throw new Error(`fixture invocation omitted ${option}`);
     invocation[optionIndex + 1] = wrongValue;
@@ -288,6 +313,7 @@ test('public policy planning rejects foreign baseline identity fields before wri
   const baselineBytes = readFileSync(path.join(f.root, baseline.path));
   const baselineRecord = recordValue(JSON.parse(baselineBytes.toString('utf8')));
   const operationPath = path.join(f.root, documentationPolicyTransitionPath(f.work));
+
   for (const [key, foreign] of [
     ['repository_id', 'foreign-repository'],
     ['project_id', 'foreign-project'],

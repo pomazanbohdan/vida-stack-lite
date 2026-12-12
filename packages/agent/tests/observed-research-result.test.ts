@@ -16,7 +16,9 @@ import {
 
 const { config } = configuredTestContext();
 const configuredProject = config.projects[0];
+
 if (!configuredProject) throw new Error('Test configuration requires a project');
+
 const projectId = configuredProject.project_id;
 
 const sha = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
@@ -89,6 +91,7 @@ interface ObservedResearchFixture extends ObservedResearchResultInput {
 function fixture(): ObservedResearchFixture {
   const sourceRevision = 'b'.repeat(64);
   const actionId = 'a'.repeat(64);
+
   const workItem = {
     schema: 'WorkItem/v1',
     id: 'work-1',
@@ -102,6 +105,7 @@ function fixture(): ObservedResearchFixture {
     provider: 'internal',
     provider_type: 'local',
   } satisfies ObservedResearchResultInput['workItem'];
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: 'scope-1',
@@ -120,6 +124,7 @@ function fixture(): ObservedResearchFixture {
     owner: 'fixture-owner',
     created_at: timestamp,
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: 'acceptance-1',
@@ -130,10 +135,12 @@ function fixture(): ObservedResearchFixture {
     source_revision: sourceRevision,
     contracts: [{ id: 'AC-1', definition: 'Answer the research question.', sr: 'SR-1', evidence: ['source audit'] }],
   };
+
   const scopeBytes = Buffer.from(JSON.stringify(scope));
   const acceptanceBytes = Buffer.from(JSON.stringify(acceptance));
   const scopeDigest = sha(scopeBytes);
   const acceptanceDigest = sha(acceptanceBytes);
+
   const work = {
     schema: 'WorkState/v1',
     workspace_id: 'workspace-fixture',
@@ -205,6 +212,7 @@ function fixture(): ObservedResearchFixture {
     },
     artifacts: [],
   } satisfies WorkState;
+
   const activationUseBody = {
     schema: 'InstructionActivationUse/v1',
     use_id: 'use-1',
@@ -224,10 +232,12 @@ function fixture(): ObservedResearchFixture {
     pointer: 'WORK.md',
     timestamp,
   } satisfies Omit<ActivationUse, 'digest'>;
+
   const boundActivationUse: ActivationUse = {
     ...activationUseBody,
     digest: canonicalJsonDigest(activationUseBody),
   };
+
   const request = {
     schema: 'VidaSessionRequest/v1',
     run_id: work.execution.run_id ?? 'unreachable-run',
@@ -241,6 +251,7 @@ function fixture(): ObservedResearchFixture {
     scope_digest: sourceRevision,
     bindings_manifest_ref: 'e'.repeat(64),
   } satisfies SessionBridgeRequest;
+
   const sourceRefs = [
     {
       source_id: 'source-one',
@@ -265,6 +276,7 @@ function fixture(): ObservedResearchFixture {
       digest: null,
     },
   ] satisfies readonly ResearchObservationSource[];
+
   const output = {
     schema: 'VidaResearchObservationOutput/v1',
     topic: 'bounded research',
@@ -310,8 +322,10 @@ function fixture(): ObservedResearchFixture {
     },
     readiness: 'ready',
   } satisfies ResearchObservationOutput;
+
   const summary = JSON.stringify(output);
   const issueId = '11111111-1111-4111-8111-111111111111';
+
   const observation = {
     schema: 'VidaSessionObservation/v1',
     action_id: actionId,
@@ -323,6 +337,7 @@ function fixture(): ObservedResearchFixture {
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: sourceRefs.map((source) => source.source_id),
   } satisfies SessionBridgeObservation;
+
   return {
     config,
     observation,
@@ -340,9 +355,11 @@ function fixture(): ObservedResearchFixture {
 test('uses only substantive observed research and host-bound identity', async () => {
   const input = fixture();
   const acceptanceSchemaId = 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
+
   const compilation = observeAjvCompiles(
     (schema) => typeof schema === 'object' && schema !== null && '$id' in schema && schema.$id === acceptanceSchemaId,
   );
+
   try {
     const parsedAcceptance: unknown = JSON.parse(input.acceptanceBytes.toString('utf8'));
     expect(validateAcceptanceManifestSchema(parsedAcceptance)).toBe(true);
@@ -352,6 +369,7 @@ test('uses only substantive observed research and host-bound identity', async ()
     const freshConsumer = (await import(
       `../src/orchestration/observed-research-result.ts?acceptance-reuse=${randomUUID()}`
     )) as typeof import('../src/orchestration/observed-research-result.ts');
+
     const freshResult = freshConsumer.buildObservedResearchResult(input);
     expect(freshResult.result_id).toBe(`research-${input.request.action_id.slice(0, 40)}`);
     expect(freshResult.actor).toBe(input.observation.agent_id);
@@ -409,6 +427,7 @@ test('uses only substantive observed research and host-bound identity', async ()
       },
     }),
   ).toThrow('must exactly match accepted scope and be source-backed');
+
   const invalidOutputs: readonly ResearchObservationOutput[] = [
     { ...input.output, ac_ids: [] },
     {
@@ -419,6 +438,7 @@ test('uses only substantive observed research and host-bound identity', async ()
       })),
     },
   ];
+
   for (const invalid of invalidOutputs) {
     const invalidSummary = JSON.stringify(invalid);
     expect(() =>
@@ -432,6 +452,7 @@ test('uses only substantive observed research and host-bound identity', async ()
       }),
     ).toThrow('must exactly match accepted scope and be source-backed');
   }
+
   const provenance = { ...input.output, actor: 'forged-agent' };
   const provenanceSummary = JSON.stringify(provenance);
   expect(() =>

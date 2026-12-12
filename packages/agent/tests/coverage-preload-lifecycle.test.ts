@@ -65,6 +65,7 @@ for (const outcome of [
     () => {
       const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-preload-lifecycle-'));
       let passed = false;
+
       try {
         const runId = randomUUID();
         const snapshotRelative = `coverage/bun-unified/runs/${runId}/snapshot`;
@@ -76,6 +77,7 @@ for (const outcome of [
         const otherSource = 'export function hit() { return 2; }\nexport const identity = {};\n';
         inputs.set('src/other.ts', Buffer.from(otherSource));
         const tests = ['tests/first.test.ts', 'tests/last.test.ts'];
+
         for (const [index, file] of tests.entries()) {
           inputs.set(
             file,
@@ -91,6 +93,7 @@ for (const outcome of [
             ),
           );
         }
+
         for (const [file, bytes] of inputs) {
           for (const directory of [root, snapshot]) {
             const target = path.join(directory, file);
@@ -99,21 +102,29 @@ for (const outcome of [
           }
         }
         // Isolated CLI configuration; production preload is passed explicitly.
+
         writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
+
         if (outcome === 'uncaptured-query')
           writeFileSync(path.join(root, 'src/unbound.ts'), 'export const unbound = true;\n');
         symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+
         if (outcome === 'report-write-failure') writeFileSync(reports, 'owned obstruction');
+
         const digests = (files: readonly string[]) =>
           files.map((file) => {
             const bytes = inputs.get(file);
+
             if (!bytes) throw new Error('Missing owned lifecycle input: ' + file);
+
             return { path: file, sha256: sha256(bytes) };
           });
+
         const sources = digests(['src/fixture.ts', 'src/other.ts']);
         const testInputs = digests(tests);
         const toolInputs = digests(coverageToolInputs);
         const manifestPath = path.join(root, 'manifest.json');
+
         const argv = [
           'test',
           ...(outcome === 'bail-assertion-failure' ? ['--bail=1'] : []),
@@ -123,6 +134,7 @@ for (const outcome of [
           path.join(snapshot, 'tooling/bun-coverage-preload.ts'),
           ...tests.map((file) => './' + file),
         ];
+
         const instrumentedSources = [
           { path: 'src/fixture.ts', source },
           { path: 'src/other.ts', source: otherSource },
@@ -133,6 +145,7 @@ for (const outcome of [
           const target = path.join(snapshot, artifactPath);
           mkdirSync(path.dirname(target), { recursive: true });
           writeFileSync(target, artifactBytes);
+
           return {
             row: {
               path: sourcePath,
@@ -143,6 +156,7 @@ for (const outcome of [
             fileCoverage: instrumented.fileCoverage,
           };
         });
+
         const manifest = {
           schema: 'VidaBunCoverageRun/v2',
           run_id: runId,
@@ -164,6 +178,7 @@ for (const outcome of [
             instrumentedSources.map(({ row, fileCoverage }) => [path.join(root, row.path), fileCoverage]),
           ),
         };
+
         const childEnvironment = {
           ...process.env,
           BUN_OPTIONS: '',
@@ -182,15 +197,19 @@ for (const outcome of [
           BUN_TEST_WORKER_ID: '1',
           JEST_WORKER_ID: '1',
         };
+
         const environmentHash = coverageEnvironmentSha256(childEnvironment);
+
         if (outcome === 'pass' || outcome === 'environment-mismatch')
           Object.assign(manifest.execution_scope, { serial_environment_sha256: environmentHash });
         writeFileSync(manifestPath, JSON.stringify(manifest));
+
         if (outcome === 'query-import')
           writeFileSync(
             path.join(root, 'src/fixture.ts'),
             'export function hit() { return 99; }\nexport const identity = {};\n',
           );
+
         const result = spawnSync(process.execPath, argv, {
           cwd: root,
           encoding: 'utf8',
@@ -201,16 +220,19 @@ for (const outcome of [
             ...(outcome === 'environment-mismatch' ? { VIDA_TEST_ENVIRONMENT_CONTROL: 'changed' } : {}),
           },
         });
+
         writeFileSync(path.join(root, 'child.stdout.log'), result.stdout ?? '');
         writeFileSync(path.join(root, 'child.stderr.log'), result.stderr ?? '');
         expect(result.error).toBeUndefined();
         expect(result.signal).toBeNull();
         expect(result.status, result.stderr).toBe(outcome === 'pass' || outcome === 'query-import' ? 0 : 1);
+
         if (outcome === 'environment-mismatch') {
           expect(result.stderr).toContain('Coverage serial environment differs from its manifest.');
           expect(existsSync(reports)).toBe(false);
         } else if (outcome === 'bail-assertion-failure') expect(result.stderr).toContain('Bailed out after 1 failure');
         else expect(result.stderr).toContain(`Ran ${outcome === 'report-write-failure' ? 3 : 2} tests across 2 files.`);
+
         if (outcome === 'report-write-failure') {
           expect(result.stderr).toContain('Bun coverage child report failed:');
           expect(readFileSync(reports, 'utf8')).toBe('owned obstruction');
@@ -225,12 +247,15 @@ for (const outcome of [
           expect(files).toHaveLength(1);
           const receipt: unknown = JSON.parse(readFileSync(path.join(reports, files[0]!), 'utf8'));
           expect(receipt).toMatchObject({ schema: 'VidaBunCoverageProcess/v1', run_id: runId, shard_id: 'bun-test' });
+
           if (outcome === 'pass') expect(receipt).toHaveProperty('environment_sha256', environmentHash);
           expect(receipt).toHaveProperty(['coverage', path.join(root, 'src/fixture.ts'), 'f', '0'], 4);
           expect(receipt).toHaveProperty('loaded_inputs', expect.arrayContaining([sources[0]]));
+
           for (const file of tests)
             expect(receipt).toHaveProperty('loaded_inputs', expect.arrayContaining([digests([file])[0]]));
         }
+
         passed = true;
       } finally {
         if (passed) rmSync(root, { recursive: true, force: true });
@@ -249,16 +274,20 @@ test.each([
   (_label, fileCount, mode) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-preload-v3-lifecycle-'));
     let passed = false;
+
     try {
       const runId = randomUUID();
       const snapshotRelative = `coverage/bun-unified/runs/${runId}/snapshot`;
       const snapshot = path.join(root, snapshotRelative);
+
       const testFiles = Array.from(
         { length: fileCount },
         (_, index) => `tests/${index + 1 === 1 ? 'one' : 'two'}.test.ts`,
       );
+
       const inputs = new Map(capturedTools);
       inputs.set('src/fixture.ts', Buffer.from('export function hit() { return 1; }\n'));
+
       for (const [index, testFile] of testFiles.entries())
         inputs.set(
           testFile,
@@ -267,6 +296,7 @@ test.each([
               `test('v3 assigned test ${index + 1}', () => expect(1).toBe(1));\nafterAll(() => hit());\n`,
           ),
         );
+
       for (const [file, bytes] of inputs) {
         for (const directory of [root, snapshot]) {
           const target = path.join(directory, file);
@@ -274,24 +304,32 @@ test.each([
           writeFileSync(target, bytes);
         }
       }
+
       writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
       symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+
       const digestRows = (files: readonly string[]) =>
         files.map((file) => {
           const bytes = inputs.get(file);
+
           if (!bytes) throw new Error('Missing versioned preload input: ' + file);
+
           return { path: file, sha256: sha256(bytes) };
         });
+
       const sources = digestRows(['src/fixture.ts']);
       const testInputs = digestRows(testFiles);
       const toolInputs = digestRows(coverageToolInputs);
       const runtimeHash = sha256(readFileSync(process.execPath));
+
       const selection =
         mode === 'focused-diagnostic'
           ? { mode, contour: 'focused-preload-lifecycle', sources: ['src/fixture.ts'], tests: testFiles }
           : { mode, tests: testFiles };
+
       const reviewScope = 'a'.repeat(64);
       const sharedResource = `lifecycle:${'b'.repeat(64)}`;
+
       const reviews = testInputs.map((entry) => ({
         test_file: entry.path,
         test_sha256: entry.sha256,
@@ -300,11 +338,13 @@ test.each([
         exclusive_run: false,
         reviewer_ref: 'synthetic-lifecycle-control',
       }));
+
       const assignmentPlan = planCoverageShards(testInputs, reviews, 2, reviewScope);
       const assignment = assignmentPlan.waves[0]!.assignments[0]!;
       expect(assignment.tests).toEqual(testFiles);
       const shardId = assignment.shard_id;
       const outputRoot = path.join(root, 'coverage', 'bun-unified', 'runs', runId);
+
       const outputPaths = {
         coverage_directory: path.join(outputRoot, 'shards', shardId, 'coverage'),
         junit_file: path.join(outputRoot, 'shards', shardId, 'suite.junit.xml'),
@@ -312,6 +352,7 @@ test.each([
         receipt_directory: path.join(outputRoot, 'processes', shardId),
         temp_directory: path.join(outputRoot, 'shards', shardId, 'tmp'),
       };
+
       const argv = [
         'test',
         '--timeout',
@@ -323,7 +364,9 @@ test.each([
         path.join(snapshot, 'tooling/bun-coverage-preload.ts'),
         ...testFiles.map((file) => './' + file),
       ];
+
       const manifestPath = path.join(root, 'manifest.json');
+
       const baseEnvironment: NodeJS.ProcessEnv = {
         ...process.env,
         BUN_OPTIONS: '',
@@ -348,8 +391,10 @@ test.each([
         JEST_WORKER_ID: '1',
         AGENT_RUNTIME_NATIVE_COVERAGE_MAIN: '1',
       };
+
       delete baseEnvironment.BUN_OPTIONS;
       const environmentDigest = coverageEnvironmentSha256(baseEnvironment);
+
       const shardInvocations = [
         {
           shard_id: shardId,
@@ -359,11 +404,13 @@ test.each([
           output_paths: outputPaths,
         },
       ];
+
       const instrumented = instrumentSource(path.join(root, 'src/fixture.ts'), 'export function hit() { return 1; }\n');
       const artifactBytes = Buffer.from(instrumented.code);
       const artifactPath = '__coverage_instrumented__/src/fixture.ts';
       mkdirSync(path.dirname(path.join(snapshot, artifactPath)), { recursive: true });
       writeFileSync(path.join(snapshot, artifactPath), artifactBytes);
+
       const manifest = {
         schema: 'VidaBunCoverageRun/v3',
         run_id: runId,
@@ -393,7 +440,9 @@ test.each([
         assignment_plan_sha256: coverageAssignmentPlanSha256(assignmentPlan, shardInvocations),
         shard_invocations: shardInvocations,
       };
+
       writeFileSync(manifestPath, JSON.stringify(manifest));
+
       const result = spawnSync(process.execPath, argv, {
         cwd: root,
         encoding: 'utf8',
@@ -401,6 +450,7 @@ test.each([
         maxBuffer: 1024 * 1024,
         env: baseEnvironment,
       });
+
       expect(result.error).toBeUndefined();
       expect(result.signal).toBeNull();
       expect(result.status, result.stderr).toBe(0);
@@ -409,9 +459,11 @@ test.each([
       );
       const receiptFiles = readdirSync(outputPaths.receipt_directory);
       expect(receiptFiles).toHaveLength(1);
+
       const receipt: unknown = JSON.parse(
         readFileSync(path.join(outputPaths.receipt_directory, receiptFiles[0]!), 'utf8'),
       );
+
       expect(receipt).toMatchObject({
         schema: 'VidaBunCoverageProcess/v2',
         run_id: runId,
@@ -437,6 +489,7 @@ test.each([
 test('captured preload denies a sibling after bootstrap changes the assigned-test environment', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-preload-v3-sibling-guard-'));
   let passed = false;
+
   try {
     const runId = randomUUID();
     const snapshotRelative = `coverage/bun-unified/runs/${runId}/snapshot`;
@@ -465,6 +518,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
       ),
     );
     const bootstrap = inputs.get('tooling/coverage-shard-evidence.ts');
+
     if (!bootstrap) throw new Error('Captured v3 bootstrap input is absent.');
     inputs.set(
       'tooling/coverage-shard-evidence.ts',
@@ -473,6 +527,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         bootstrap,
       ]),
     );
+
     for (const [file, bytes] of inputs) {
       for (const directory of [root, snapshot]) {
         const target = path.join(directory, file);
@@ -480,20 +535,26 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         writeFileSync(target, bytes);
       }
     }
+
     writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
     symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+
     const digestRows = (files: readonly string[]) =>
       files.map((file) => {
         const bytes = inputs.get(file);
+
         if (!bytes) throw new Error('Missing sibling-guard preload input: ' + file);
+
         return { path: file, sha256: sha256(bytes) };
       });
+
     const sources = digestRows(['src/fixture.ts']);
     const testInputs = digestRows(testFiles);
     const toolInputs = digestRows(coverageToolInputs);
     const runtimeHash = sha256(readFileSync(process.execPath));
     const selection = { mode: 'full-current-test-set' as const, tests: testFiles };
     const reviewScope = 'c'.repeat(64);
+
     const reviews = testInputs.map((entry) => ({
       test_file: entry.path,
       test_sha256: entry.sha256,
@@ -502,17 +563,21 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
       exclusive_run: false,
       reviewer_ref: 'synthetic-sibling-guard-control',
     }));
+
     const assignmentPlan = planCoverageShards(testInputs, reviews, 2, reviewScope);
     const assignments = assignmentPlan.waves[0]!.assignments;
     expect(assignments).toHaveLength(2);
     const assignedTest = testFiles[0];
     const siblingTest = testFiles[1];
+
     if (!assignedTest || !siblingTest) throw new Error('Sibling-guard fixture requires both tests.');
     const selectedAssignment = assignments.find(({ tests }) => tests.includes(assignedTest));
+
     if (!selectedAssignment) throw new Error('Global v3 plan omitted the assigned test.');
     expect(selectedAssignment.tests).toEqual([assignedTest]);
     expect(assignments.some(({ tests }) => tests.includes(siblingTest))).toBe(true);
     const outputRoot = path.join(root, 'coverage', 'bun-unified', 'runs', runId);
+
     const makeInvocation = (assignment: (typeof assignments)[number]) => {
       const outputPaths = {
         coverage_directory: path.join(outputRoot, 'shards', assignment.shard_id, 'coverage'),
@@ -521,6 +586,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         receipt_directory: path.join(outputRoot, 'processes', assignment.shard_id),
         temp_directory: path.join(outputRoot, 'shards', assignment.shard_id, 'tmp'),
       };
+
       const argv = [
         'test',
         '--timeout',
@@ -532,6 +598,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         path.join(snapshot, 'tooling/bun-coverage-preload.ts'),
         ...assignment.tests.map((file) => './' + file),
       ];
+
       const environment: NodeJS.ProcessEnv = {
         ...process.env,
         BUN_OPTIONS: '',
@@ -556,7 +623,9 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         JEST_WORKER_ID: '1',
         AGENT_RUNTIME_NATIVE_COVERAGE_MAIN: '1',
       };
+
       delete environment.BUN_OPTIONS;
+
       return {
         shard_id: assignment.shard_id,
         argv,
@@ -566,14 +635,17 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         environment,
       };
     };
+
     const invocations = assignments.map(makeInvocation);
     const selectedInvocation = invocations.find(({ shard_id }) => shard_id === selectedAssignment.shard_id);
+
     if (!selectedInvocation) throw new Error('Global v3 plan omitted the selected invocation.');
     const instrumented = instrumentSource(path.join(root, 'src/fixture.ts'), 'export function hit() { return 1; }\n');
     const artifactBytes = Buffer.from(instrumented.code);
     const artifactPath = '__coverage_instrumented__/src/fixture.ts';
     mkdirSync(path.dirname(path.join(snapshot, artifactPath)), { recursive: true });
     writeFileSync(path.join(snapshot, artifactPath), artifactBytes);
+
     const assignmentPlanSha256 = coverageAssignmentPlanSha256(
       assignmentPlan,
       invocations.map(({ shard_id, argv, cwd, environment_sha256, output_paths }) => ({
@@ -584,7 +656,9 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         output_paths,
       })),
     );
+
     const manifestPath = path.join(root, 'manifest.json');
+
     const manifest = {
       schema: 'VidaBunCoverageRun/v3',
       run_id: runId,
@@ -620,7 +694,9 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
         output_paths,
       })),
     };
+
     writeFileSync(manifestPath, JSON.stringify(manifest));
+
     const result = spawnSync(process.execPath, selectedInvocation.argv, {
       cwd: root,
       encoding: 'utf8',
@@ -628,6 +704,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
       maxBuffer: 1024 * 1024,
       env: selectedInvocation.environment,
     });
+
     expect(Number.isSafeInteger(result.pid) && result.pid > 0).toBe(true);
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
@@ -652,19 +729,24 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
   let bodyError: unknown;
   let descriptorCloseErrors: unknown[] = [];
   const ownedLogFds: Array<{ fd: number; closeAttempted: boolean }> = [];
+
   const closeOwnedLogFds = (): unknown[] => {
     const errors: unknown[] = [];
+
     for (const owned of ownedLogFds) {
       if (owned.closeAttempted) continue;
       owned.closeAttempted = true;
+
       try {
         closeSync(owned.fd);
       } catch (error) {
         errors.push(error);
       }
     }
+
     return errors;
   };
+
   try {
     const runId = randomUUID();
     const snapshotRelative = `coverage/bun-unified/runs/${runId}/snapshot`;
@@ -679,6 +761,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     const inputs = new Map(capturedTools);
     inputs.set('src/shared.ts', Buffer.from(sharedSource));
     inputs.set('src/seeded.ts', Buffer.from(seededSource));
+
     for (const [index, testFile] of testFiles.entries()) {
       const shardId = `shard-${String(index + 1).padStart(4, '0')}`;
       const calls = index === 0 ? 'expect(hit()).toBe(1);' : 'expect(hit()).toBe(1); expect(hit()).toBe(1);';
@@ -713,21 +796,26 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
         writeFileSync(target, bytes);
       }
     }
+
     writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
     symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
 
     const digestRows = (files: readonly string[]) =>
       files.map((file) => {
         const bytes = inputs.get(file);
+
         if (!bytes) throw new Error('Pilot capture omitted input bytes: ' + file);
+
         return { path: file, sha256: sha256(bytes) };
       });
+
     const sources = digestRows(['src/shared.ts', 'src/seeded.ts']);
     const testInputs = digestRows(testFiles);
     const toolInputs = digestRows(coverageToolInputs);
     const selection = { mode: 'full-current-test-set' as const, tests: testFiles };
     const runtimeHash = sha256(readFileSync(process.execPath));
     const packageStat = statSync(root, { bigint: true });
+
     const reviewScopeInputs = {
       source_fingerprint: sha256(JSON.stringify(sources)),
       test_fingerprint: sha256(JSON.stringify(testInputs)),
@@ -751,7 +839,9 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
         JSON.stringify({ dev: packageStat.dev.toString(), ino: packageStat.ino.toString() }),
       ),
     };
+
     const reviewScope = canonicalCoverageReviewScope(reviewScopeInputs);
+
     const reviews = testInputs.map((entry) => ({
       test_file: entry.path,
       test_sha256: entry.sha256,
@@ -760,12 +850,14 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       exclusive_run: false,
       reviewer_ref: 'synthetic-two-shard-lifecycle-pilot',
     }));
+
     const eligibility = {
       schema: 'VidaCoverageShardEligibility/v1',
       scope: reviewScopeInputs,
       review_scope_sha256: reviewScope,
       reviews,
     };
+
     const prepared = prepareCoverageShardLaunches({
       root,
       temporary_root: path.resolve(os.tmpdir()),
@@ -775,7 +867,9 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       eligibility,
       environment: { ...process.env, VIDA_COVERAGE_PILOT_MARKERS: markerDirectory },
     });
+
     expect(prepared.status).toBe('prepared');
+
     if (prepared.status !== 'prepared') throw new Error('Pilot resource review denied the initial wave.');
     ownedTemporaryRunRoot = path.join(path.resolve(os.tmpdir()), 'vida-coverage-' + runId);
     const planned = prepared.plan;
@@ -783,6 +877,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     expect(planned.waves[0]?.assignments).toHaveLength(2);
     const plan = decodeCoverageShardPlan(planned);
     expect(plan).toBeDefined();
+
     if (!plan) throw new Error('Pilot planner output did not decode.');
     const assignments = plan.waves[0]!.assignments;
     expect(assignments.flatMap(({ tests }) => tests).sort()).toEqual([...testFiles].sort());
@@ -797,6 +892,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       const target = path.join(snapshot, artifactPath);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, artifactBytes);
+
       return {
         row: {
           path: sourcePath,
@@ -807,17 +903,21 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
         fileCoverage: instrumented.fileCoverage,
       };
     });
+
     const expectedMaps = Object.fromEntries(
       sourceRows.map(({ row, fileCoverage }) => [path.join(root, row.path), fileCoverage]),
     );
+
     const invocations = prepared.launches.map((launch) => {
       const assignment = assignments.find(({ shard_id }) => shard_id === launch.shard_id);
       const invocation = prepared.invocations.find(({ shard_id }) => shard_id === launch.shard_id);
+
       if (!assignment || !invocation) throw new Error('Prepared pilot omitted a shard binding.');
       mkdirSync(invocation.output_paths.temp_directory, { recursive: true });
       mkdirSync(path.dirname(invocation.output_paths.log_file), { recursive: true });
       const logFd = openSync(invocation.output_paths.log_file, 'wx', 0o600);
       ownedLogFds.push({ fd: logFd, closeAttempted: false });
+
       return {
         assignment,
         argv: invocation.argv,
@@ -827,14 +927,17 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
         invocation,
       };
     });
+
     const decodedInvocations = decodeCoverageShardInvocations(invocations.map(({ invocation }) => invocation));
     expect(decodedInvocations).toBeDefined();
+
     if (!decodedInvocations) throw new Error('Pilot invocation bindings did not decode.');
     const allOutputPaths = decodedInvocations.flatMap(({ output_paths }) => Object.values(output_paths));
     expect(new Set(allOutputPaths).size).toBe(allOutputPaths.length);
 
     const assignmentPlanSha256 = coverageAssignmentPlanSha256(plan, decodedInvocations);
     const manifestPath = path.join(runDirectory, 'manifest.json');
+
     const manifest = {
       schema: 'VidaBunCoverageRun/v3' as const,
       run_id: runId,
@@ -858,9 +961,11 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       shard_invocations: decodedInvocations,
       shard_temporary_root: path.resolve(os.tmpdir()),
     };
+
     writeFileSync(manifestPath, JSON.stringify(manifest));
 
     let settledGroup: Awaited<ReturnType<typeof superviseCoverageProducers>> | undefined;
+
     const groupPromise = superviseCoverageProducers(
       invocations.map(({ assignment, argv, environment, logFd }) => ({
         shard_id: assignment.shard_id,
@@ -873,19 +978,25 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       budget,
     ).then((group) => {
       settledGroup = group;
+
       return group;
     });
+
     const waitForMarkers = async (suffix: string) => {
       const targets = assignments.map(({ shard_id }) => path.join(markerDirectory, `${shard_id}-${suffix}`));
+
       while (!targets.every(existsSync)) {
         if (settledGroup) throw new Error('Pilot producers terminated before the ' + suffix + ' boundary.');
         await new Promise((resolve) => setTimeout(resolve, Math.min(20, budget.remaining())));
       }
+
       return targets.map((target) => readFileSync(target, 'utf8'));
     };
+
     let coordinationError: unknown;
     let readyPids: string[] = [];
     let runningPids: string[] = [];
+
     try {
       readyPids = await waitForMarkers('ready');
       writeFileSync(path.join(markerDirectory, 'go'), 'go');
@@ -898,8 +1009,10 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       writeFileSync(path.join(markerDirectory, 'go'), 'go');
       writeFileSync(path.join(markerDirectory, 'release'), 'release');
     }
+
     const group = await groupPromise;
     const closeErrors = closeOwnedLogFds();
+
     if (closeErrors.length)
       throw new AggregateError(closeErrors, 'Pilot parent-owned log descriptors failed to close.');
     const observationPath = path.join(runDirectory, 'supervisor-observation.json');
@@ -914,6 +1027,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     });
     expect(observation).not.toHaveProperty('coverage');
     expect(observation).not.toHaveProperty('metrics');
+
     if (coordinationError) throw coordinationError;
     expect(new Set(readyPids).size).toBe(2);
     expect(new Set(runningPids).size).toBe(2);
@@ -941,6 +1055,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
 
     const collectCoverageShardReport = Reflect.get(runBunCoverageModule, 'collectCoverageShardReport');
     expect(typeof collectCoverageShardReport).toBe('function');
+
     if (typeof collectCoverageShardReport !== 'function')
       throw new Error('Coverage runner has no collectCoverageShardReport implementation.');
     const report = collectCoverageShardReport({ root, manifestPath, manifest, group });
@@ -967,6 +1082,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     expect(report.shards).toHaveLength(2);
 
     const reportMetadata = structuredClone(report);
+
     const refuseMutatedGroupWithoutChangingReport = (
       mutate: (outcome: (typeof group.outcomes)[number] & Record<string, unknown>) => void,
     ) => {
@@ -978,6 +1094,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       expect<typeof settledGroup>(group).toEqual(settledGroup);
       expect(report).toEqual(reportMetadata);
     };
+
     refuseMutatedGroupWithoutChangingReport((outcome) => {
       outcome.unknown = true;
     });
@@ -1001,14 +1118,17 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       shard_invocations: decodedInvocations,
       snapshot_directory: snapshot,
     };
+
     const processEvidence: CoverageShardProcessEvidence[] = [];
     const terminals: CoverageShardTerminalEvidence[] = report.shards;
+
     for (const outcome of group.outcomes) {
       const invocation = invocations.find(({ assignment }) => assignment.shard_id === outcome.shard_id)!;
       const receiptFiles = readdirSync(invocation.outputPaths.receipt_directory);
       expect(receiptFiles).toHaveLength(1);
       const processReceipt = report.processes.find(({ shard_id }) => shard_id === outcome.shard_id);
       expect(processReceipt).toBeDefined();
+
       if (!processReceipt) throw new Error('Coverage report omitted a pilot process receipt.');
       expect(processReceipt.file).toBe(path.join(outcome.shard_id, receiptFiles[0]!));
       const receiptBytes = readFileSync(path.join(runDirectory, 'processes', processReceipt.file));
@@ -1017,6 +1137,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
       const evidence = decodeCoverageShardProcessEvidence(receipt);
       expect(evidence).toBeDefined();
+
       if (!evidence) throw new Error('Pilot process receipt failed the v2 decoder.');
       expect<number | null>(evidence.pid).toBe(outcome.producer_pid);
       expect(evidence.shard_id).toBe(outcome.shard_id);
@@ -1036,11 +1157,13 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       const childLog = readFileSync(invocation.outputPaths.log_file, 'utf8');
       expect(childLog).toContain(`PILOT-${outcome.shard_id}-stdout-marker`);
       expect(childLog).toContain(`PILOT-${outcome.shard_id}-stderr-marker`);
+
       for (const sibling of group.outcomes.filter(({ shard_id }) => shard_id !== outcome.shard_id)) {
         expect(childLog).not.toContain(`PILOT-${sibling.shard_id}-stdout-marker`);
         expect(childLog).not.toContain(`PILOT-${sibling.shard_id}-stderr-marker`);
       }
     }
+
     expect(
       processEvidence
         .map(({ assigned_tests }) => assigned_tests)
@@ -1064,6 +1187,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       expectedMaps,
       processEvidence.map(({ coverage }) => coverage),
     );
+
     const sharedPath = path.join(root, 'src/shared.ts');
     const seededPath = path.join(root, 'src/seeded.ts');
     expect(merged[sharedPath]?.f['0']).toBe(3);
@@ -1076,16 +1200,20 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
   } finally {
     descriptorCloseErrors = closeOwnedLogFds();
   }
+
   if (descriptorCloseErrors.length > 0) {
     const cause = bodyFailed ? [bodyError, ...descriptorCloseErrors] : descriptorCloseErrors;
     console.error('Preserved untrusted two-shard pilot fixture after log descriptor close failure at ' + root);
     throw new AggregateError(cause, 'Pilot log descriptor cleanup failed.');
   }
+
   if (bodyFailed) {
     console.error('Preserved failed untrusted two-shard pilot fixture at ' + root);
     throw bodyError;
   }
+
   if (!passed) throw new Error('Untrusted two-shard pilot ended without completing its assertions.');
+
   try {
     const exhaustedProducerBudget = executionBudget(1, 1);
     expect(() => exhaustedProducerBudget.remaining()).toThrow('Execution budget exhausted before child launch.');
@@ -1094,6 +1222,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     const runIds = readdirSync(runDirectory);
     expect(runIds).toHaveLength(1);
     const runId = runIds[0];
+
     if (typeof runId !== 'string') throw new Error('Retained pilot run identity missing.');
     expect(existsSync(path.join(runDirectory, runId, 'supervisor-observation.json'))).toBe(true);
     budget.remaining();
@@ -1101,6 +1230,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     console.error('Preserved untrusted two-shard pilot fixture after budget exhaustion at ' + root);
     throw error;
   }
+
   try {
     if (ownedTemporaryRunRoot) rmSync(ownedTemporaryRunRoot, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });

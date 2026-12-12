@@ -30,6 +30,7 @@ export interface RuntimeInitializationReceipt {
 type AjvConstructor = new (options: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const Constructor = Ajv2020 as unknown as AjvConstructor;
 let receiptValidator: ValidateFunction<RuntimeInitializationReceipt> | undefined;
 let checkedSchemaText: string | undefined;
@@ -38,6 +39,7 @@ let checkedSchemaText: string | undefined;
 function assertRuntimeInitializationSchema(rawSchema: string): void {
   if (rawSchema === checkedSchemaText) return;
   const schema: unknown = JSON.parse(rawSchema);
+
   if (!Bun.deepEquals(schema, initializationSchema, true))
     throw new Error('Initialization schema is not supported by this runtime; use the matching bundle upgrade.');
   checkedSchemaText = rawSchema;
@@ -50,9 +52,12 @@ export function validateRuntimeInitializationReceipt(value: unknown, rawSchema: 
   receiptValidator ??= new Constructor({ strict: true, allErrors: false, ownProperties: true }).compile(
     initializationSchema,
   );
+
   if (!receiptValidator(receipt)) throw new Error('Initialization receipt does not satisfy current v1 schema.');
+
   if (receipt.schema_sha256 !== new Bun.CryptoHasher('sha256').update(rawSchema).digest('hex'))
     throw new Error('Initialization receipt schema digest is stale.');
+
   return freezeJsonValue(receipt);
 }
 
@@ -64,10 +69,12 @@ export function readRuntimeInitializationReceipt(access: SafeRepositoryAccess): 
   const bytes = access.readBytes(RUNTIME_INITIALIZATION_PATH, 'runtime initialization receipt');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(text);
+
   const schema = readRuntimePackageResourceText(
     runtimePackageAccess(),
     'schemas/runtime-initialization.v1.schema.json',
     'initialization schema',
   );
+
   return { receipt: validateRuntimeInitializationReceipt(value, schema), bytes };
 }

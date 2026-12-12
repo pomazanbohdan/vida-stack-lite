@@ -5,6 +5,7 @@ import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outc
 
 function readTimingEvent(json: string): { schema: unknown; operation: unknown; outcome: unknown } {
   const value = JSON.parse(json) as unknown;
+
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -13,11 +14,13 @@ function readTimingEvent(json: string): { schema: unknown; operation: unknown; o
     !('outcome' in value)
   )
     throw new Error('runtime timing event shape is invalid');
+
   return value;
 }
 
 test('default runtime timing preserves strict public JSON stdout and emits telemetry on stderr', () => {
   const module = new URL('../src/runtime-timing.js', import.meta.url).href;
+
   const child = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -28,8 +31,10 @@ test('default runtime timing preserves strict public JSON stdout and emits telem
     { encoding: 'utf8', env: process.env, budget: executionBudget(4_000, 250), timeout: 4_000 },
     'default runtime timing output',
   );
+
   requireTerminalCommand(child, 'default runtime timing output');
   requireSynchronousChildSuccess(child, '{"status":"pass"}');
+
   if (typeof child.stdout !== 'string' || typeof child.stderr !== 'string')
     throw new Error('Runtime timing child UTF-8 output is unavailable.');
   expect(JSON.parse(child.stdout)).toEqual({ status: 'pass' });

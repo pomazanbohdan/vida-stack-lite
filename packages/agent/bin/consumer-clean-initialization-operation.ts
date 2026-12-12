@@ -77,6 +77,7 @@ function reportCleanInitializationPhase(phase: string, startedAt: number): void 
 }
 
 type CleanInitializationRequest = Parameters<typeof captureConsumerCleanInitializationV2>[0];
+
 type AcquiredOperationInput = {
   readonly repositoryRoot: string;
   readonly operationId: string;
@@ -120,6 +121,7 @@ function captureRequest(value: unknown): CleanInitializationRequest {
         (typeof image.executorModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(image.executorModel))),
     'request shape is invalid',
   );
+
   return freezeJsonValue(image) as CleanInitializationRequest;
 }
 
@@ -132,6 +134,7 @@ function readPending(
 ): { readonly bytes: Buffer; readonly operation: ConsumerCleanInitializationOperationV2 } | null {
   const access = requireSafeRepositoryAccess(root);
   const view = repositoryReadOnlyObservation(access);
+
   if (!view.fileExists(CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH, label)) return null;
   const identify = view.observeFileIdentity ?? access.observeFileIdentity;
   const capture = access.readVerifiedCaptureBytes;
@@ -147,12 +150,14 @@ function readPending(
       access.directoryIdentity('.', label) === rootIdentity,
     'pending operation identity changed during capture',
   );
+
   return { bytes, operation: decodeCleanInitializationOperationV2(bytes) };
 }
 
 function assertExactPending(root: string, expected: Uint8Array): ConsumerCleanInitializationOperationV2 {
   const current = readPending(root);
   requireOperation(current !== null && current.bytes.equals(Buffer.from(expected)), 'exact pending bytes changed');
+
   return current.operation;
 }
 
@@ -214,6 +219,7 @@ function assertFileObservationAt(
       access.directoryIdentity(parent, 'clean initialization file parent') === parentIdentity,
     'file identity or bytes changed',
   );
+
   return bytes;
 }
 
@@ -262,6 +268,7 @@ function assertPublishableHostDatabase(
         undefined,
         true,
       );
+
       requireOperation(store.readMaintenanceFence()?.status !== 'held', 'Host maintenance fence is held');
     },
     sourceOwner.closeSource,
@@ -278,10 +285,13 @@ function operationConfig(root: string, operation: ConsumerCleanInitializationOpe
   const access = requireSafeRepositoryAccess(root);
   const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
   const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
+
   if (move && original && move.state === 'completed') {
     const bytes = assertFileObservationAt(root, move.target, original);
+
     return parseArchivedRuntimeConfig(bytes);
   }
+
   if (
     move &&
     original &&
@@ -290,8 +300,10 @@ function operationConfig(root: string, operation: ConsumerCleanInitializationOpe
     pathEntryExists(root, move.target)
   ) {
     const bytes = assertFileObservationAt(root, move.target, original);
+
     return parseArchivedRuntimeConfig(bytes);
   }
+
   if (access.fileExists('agent-runtime.config.v1.yaml', label))
     return readRuntimeConfigurationForObservation(root).config;
   requireOperation(false, 'original runtime configuration is neither present nor verified in the archive');
@@ -303,6 +315,7 @@ function parseArchivedRuntimeConfig(bytes: Uint8Array): AgentRuntimeConfig {
     Buffer.from(raw, 'utf8').equals(Buffer.from(bytes)),
     'archived runtime config is not canonical UTF-8',
   );
+
   return parseRuntimeConfigYaml(raw);
 }
 
@@ -323,6 +336,7 @@ function assertCurrentOperation(
     deriveWorkspaceId(operation.request.repository, root) === operation.workspace_id,
     'operation workspace differs',
   );
+
   if (expectedBytes !== undefined) {
     const current = assertExactPending(root, expectedBytes);
     requireOperation(
@@ -330,6 +344,7 @@ function assertCurrentOperation(
       'pending operation binding differs',
     );
   }
+
   const runtime = captureInitializationRuntimeBinding();
   requireOperation(canonicalJsonDigest(runtime) === canonicalJsonDigest(operation.runtime), 'runtime identity differs');
   const config = operationConfig(root, operation);
@@ -338,6 +353,7 @@ function assertCurrentOperation(
     'validated repository config differs',
   );
   const mappings = projectMappings(operation.request.projectMappings);
+
   for (const mapping of mappings) {
     const current = config.projects.find((project) => project.project_id === mapping.id);
     requireOperation(
@@ -346,14 +362,17 @@ function assertCurrentOperation(
     );
     access.directoryIdentity(mapping.root, 'clean initialization project mapping');
   }
+
   const configuredProtection = consumerCleanInitializationProtectedPaths(config);
   requireOperation(
     configuredProtection.every((relative) => operation.protected_paths.includes(relative)),
     'current configured protection exceeds the captured union',
   );
+
   if (operation.phase === 'intent' && operation.prepared === null && operation.initialization === 'not-started') {
     for (const entry of [...operation.inventory, ...operation.preserved]) assertFileObservation(root, entry);
   }
+
   return { config, mappings };
 }
 
@@ -365,21 +384,26 @@ function projectMappingTuples(
 ): { readonly projectIds: string[]; readonly tuples: readonly (readonly [string, string, string])[] } {
   const access = requireSafeRepositoryAccess(root);
   const mappingById = new Map(mappings.map((entry) => [entry.id, entry.root]));
+
   const projectIds = [
     ...new Set([...config.projects.map((project) => project.project_id), ...mappings.map((entry) => entry.id)]),
   ].sort();
+
   const tuples = projectIds.map((projectId) => {
     const project = config.projects.find((entry) => entry.project_id === projectId);
     requireOperation(project !== undefined, 'current project mapping is missing');
     const requestedRoot = mappingById.get(projectId);
     const relative = requestedRoot ?? project.project_root;
     requireOperation(relative === project.project_root, 'current project mapping tuple differs');
+
     return [projectId, relative, access.directoryIdentity(relative, 'clean initialization project identity')] as const;
   });
+
   requireOperation(
     operation.request.repository === config.repository.repository_id,
     'project repository identity differs',
   );
+
   return { projectIds, tuples };
 }
 
@@ -390,6 +414,7 @@ function maintenanceBinding(
   mappings: readonly { id: string; root: string }[],
 ): MaintenanceFenceBinding {
   const { projectIds, tuples } = projectMappingTuples(root, config, mappings, operation);
+
   const binding = {
     schema: 'MaintenanceFenceBinding/v1' as const,
     project_ids: projectIds,
@@ -417,6 +442,7 @@ function maintenanceBinding(
     }),
     bundle_digest: canonicalJsonDigest(operation.runtime),
   };
+
   return freezeJsonValue(binding) as MaintenanceFenceBinding;
 }
 
@@ -433,11 +459,13 @@ function recoveryToken(operation: ConsumerCleanInitializationOperationV2): strin
     0,
     MAX_CANONICAL_NODES,
   ).json;
+
   const hex = createHash('sha256')
     .update(tokenDomain + '\0')
     .update(input, 'utf8')
     .digest('hex')
     .slice(0, 32);
+
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -449,6 +477,7 @@ function createAcquisitionVerifier(
   expectedBinding: MaintenanceFenceBinding,
 ): MaintenanceReleaseVerifier {
   const expectedDigest = canonicalJsonDigest(expectedBinding);
+
   return Object.freeze<MaintenanceReleaseVerifier>({
     principal: fixedPrincipal,
     projectIds: expectedBinding.project_ids,
@@ -463,6 +492,7 @@ function createAcquisitionVerifier(
       const currentContext = assertCurrentOperation(root, current, pendingBytes);
       const recalculated = maintenanceBinding(root, current, currentContext.config, currentContext.mappings);
       requireOperation(canonicalJsonDigest(recalculated) === expectedDigest, 'native acquisition identities changed');
+
       if (prior?.status === 'held') {
         requireOperation(
           canonicalJsonDigest(prior.binding) === expectedDigest,
@@ -507,6 +537,7 @@ function acquireFence(
   requireOperation(hostRelative !== workflowRelative, 'Host and workflow database paths collide');
   const admission = acquireStorageReadAdmission(root, operation.workspace_id, hostRelative);
   let host: Database | undefined;
+
   try {
     host = openExistingWorkspaceDatabaseWithCleanInitializationIntent(
       root,
@@ -519,21 +550,27 @@ function acquireFence(
     const store = new HostStateStore(host, operation.workspace_id, undefined, undefined, undefined, verifier, root);
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(binding, token);
     requireOperation(receipt.fence.status === 'held', 'Host did not return a held maintenance fence');
+
     return { receipt, host, hostRelative, workflowRelative };
   } catch (error) {
     if (host) {
       try {
         closeWorkspaceDatabaseWithAdmission(host);
       } catch (closeError) {
-        throw new AggregateError([error, closeError], label + ': Host acquisition and close failed');
+        throw new AggregateError([error, closeError], label + ': Host acquisition and close failed', {
+          cause: closeError,
+        });
       }
     } else {
       try {
         admission.close();
       } catch (closeError) {
-        throw new AggregateError([error, closeError], label + ': admission open and close failed');
+        throw new AggregateError([error, closeError], label + ': admission open and close failed', {
+          cause: closeError,
+        });
       }
     }
+
     throw error;
   }
 }
@@ -568,6 +605,7 @@ export async function publishConsumerCleanInitializationIntent(input: CleanIniti
       );
     });
   });
+
   return operationId;
 }
 
@@ -583,6 +621,7 @@ export function planConsumerCleanInitialization(
   const request = captureRequest(input);
   requireOperation(operationIdPattern.test(operationId), 'plan operation identity is invalid');
   const operation = captureConsumerCleanInitializationV2(request, operationId);
+
   return freezeJsonValue({
     status: 'planned' as const,
     operation,
@@ -599,6 +638,7 @@ export function inspectConsumerCleanInitialization(repositoryRoot: string): Cons
     'inspection root must be canonical',
   );
   const pending = readPending(repositoryRoot);
+
   if (pending === null)
     return freezeJsonValue({
       status: 'absent' as const,
@@ -608,17 +648,21 @@ export function inspectConsumerCleanInitialization(repositoryRoot: string): Cons
     });
   const { operation, bytes } = pending;
   let status: ConsumerCleanInitializationInspection['status'];
+
   if (operation.phase === 'complete') {
     status = observeReleasedFence(repositoryRoot, operation, bytes) ? 'complete' : 'needs_reconciliation';
   } else {
     assertCurrentOperation(repositoryRoot, operation);
+
     const pristineIntent =
       operation.phase === 'intent' &&
       operation.prepared === null &&
       operation.initialization === 'not-started' &&
       [...operation.moves, ...operation.containers].every((effect) => effect.state === 'not-started');
+
     status = pristineIntent ? 'planned' : 'needs_reconciliation';
   }
+
   return freezeJsonValue({
     status,
     operation,
@@ -663,10 +707,12 @@ export async function publishReviewedConsumerCleanInitialization(input: {
   await withExclusiveInitConfigAdmission(root, operation.workspace_id, async (proof, sourceOwner) => {
     await withCleanInitializationPublicationLocks(proof, root, operation.workspace_id, async () => {
       requireOperation(readPending(root) === null, 'pending initialization state is not absent');
+
       const current = captureConsumerCleanInitializationV2(
         operation.request,
         operation.operation_id as `${string}-${string}-${string}-${string}-${string}`,
       );
+
       requireOperation(
         canonicalBytes(current).equals(canonicalBytes(operation)),
         'reviewed plan no longer matches current inputs',
@@ -683,6 +729,7 @@ export async function publishReviewedConsumerCleanInitialization(input: {
       requireOperation(published !== null && published.bytes.equals(next), 'published pending bytes differ');
     });
   });
+
   return inspectConsumerCleanInitialization(root);
 }
 
@@ -718,6 +765,7 @@ export async function withAcquiredConsumerCleanInitialization<T>(
     pending.operation.operation_id === request.operationId,
     'requested operation differs from pending intent',
   );
+
   return withAcquiredPendingCleanInitialization(
     request.repositoryRoot,
     pending,
@@ -744,11 +792,13 @@ async function withAcquiredPendingCleanInitialization<T>(
   const acquired = acquireFence(root, pending.operation, pending.bytes, context.config, context.mappings);
   reportCleanInitializationPhase('acquire-native-fence', startedAt);
   let hostClosed = false;
+
   const closeHostOwner = () => {
     if (hostClosed) return;
     closeWorkspaceDatabaseWithAdmission(acquired.host);
     hostClosed = true;
   };
+
   try {
     const result = await withCleanInitializationHostAdmission({
       repositoryRoot: root,
@@ -774,10 +824,13 @@ async function withAcquiredPendingCleanInitialization<T>(
             canonicalJsonDigest(maintenanceBinding(root, operation, context.config, context.mappings)),
           'admitted operation identities changed',
         );
+
         return operationCallback({ operation, bytes }, capability, proof, acquired.receipt, acquired.hostRelative);
       },
     });
+
     reportCleanInitializationPhase('acquire-host-admission-and-callback', startedAt);
+
     return result;
   } finally {
     closeHostOwner();
@@ -785,6 +838,7 @@ async function withAcquiredPendingCleanInitialization<T>(
 }
 
 type PendingOwner = { operation: ConsumerCleanInitializationOperationV2; bytes: Buffer };
+
 type MutationInput = {
   readonly repositoryRoot: string;
   readonly operationId: string;
@@ -818,6 +872,7 @@ async function compareAndSwapPending(root: string, owner: PendingOwner, candidat
   );
   const written = readPending(root);
   requireOperation(written !== null && written.bytes.equals(bytes), 'journal CAS result is not the exact owned image');
+
   return { operation: written.operation, bytes: written.bytes };
 }
 
@@ -825,19 +880,25 @@ function pathEntryExists(root: string, relative: string): boolean {
   const access = requireSafeRepositoryAccess(root);
   let parent = '.';
   const parts = relative.split('/');
+
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]!;
+
     const matches = access
       .listFiles(parent, 'clean initialization effect path')
       .filter((name) => name.toLowerCase() === part.toLowerCase());
+
     requireOperation(
       matches.length <= 1 && (!matches.length || matches[0] === part),
       'effect path has an alias or case collision',
     );
+
     if (!matches.length) return false;
     parent = parent === '.' ? part : `${parent}/${part}`;
+
     if (index < parts.length - 1) access.directoryIdentity(parent, 'clean initialization effect parent');
   }
+
   return true;
 }
 
@@ -854,35 +915,44 @@ function expectedContainerParent(
   containerPath: string,
 ): string | null {
   const parent = path.posix.dirname(containerPath);
+
   if (parent === '.agent') return null;
   const owned = operation.containers.find((entry) => entry.path === parent);
   requireOperation(
     owned?.state === 'completed' && owned.identity !== null,
     'archive parent is not an owned completed container',
   );
+
   return owned.identity;
 }
 
 async function createArchiveContainers(root: string, initial: PendingOwner): Promise<PendingOwner> {
   let owner = initial;
+
   for (const container of owner.operation.containers) {
     const current = owner.operation.containers.find((entry) => entry.path === container.path)!;
+
     if (current.state === 'completed') {
       requireOperation(current.identity !== null, 'completed archive container identity is missing');
       assertDirectoryIdentity(root, current.path, current.identity);
       continue;
     }
+
     requireOperation(current.state === 'not-started', 'archive container creation has an unknown outcome');
+
     const preexistingSharedHistory =
       current.path === '.agent/clean-initialization-history' && pathEntryExists(root, current.path);
+
     requireOperation(
       preexistingSharedHistory || !pathEntryExists(root, current.path),
       'unrecorded archive container already exists',
     );
     const parent = path.posix.dirname(current.path);
+
     const parentBefore =
       expectedContainerParent(owner.operation, current.path) ??
       requireSafeRepositoryAccess(root).directoryIdentity(parent, 'clean initialization archive parent');
+
     owner = await compareAndSwapPending(root, owner, {
       ...owner.operation,
       phase: 'archiving',
@@ -891,6 +961,7 @@ async function createArchiveContainers(root: string, initial: PendingOwner): Pro
       ),
     });
     const access = requireSafeRepositoryAccess(root);
+
     if (!preexistingSharedHistory)
       await access.ensureDirectoryAsync(current.path, 'clean initialization archive container');
     requireOperation(
@@ -906,6 +977,7 @@ async function createArchiveContainers(root: string, initial: PendingOwner): Pro
       ),
     });
   }
+
   return owner;
 }
 
@@ -919,11 +991,13 @@ function exactMoveObservation(
 } {
   const source = pathEntryExists(root, move.source);
   const target = pathEntryExists(root, move.target);
+
   if (source) {
     const inventory = operation.inventory.find((item) => item.path === move.source);
     requireOperation(inventory !== undefined, 'archive source inventory is missing');
     assertFileObservation(root, inventory);
   }
+
   if (target) {
     const inventory = operation.inventory.find((item) => item.path === move.source);
     requireOperation(inventory !== undefined, 'archive target inventory is missing');
@@ -936,18 +1010,22 @@ function exactMoveObservation(
     assertDirectoryIdentity(root, targetParent, targetContainer.identity);
     assertFileObservationAt(root, move.target, inventory);
   }
+
   return { source, target };
 }
 
 async function archiveManagedFiles(root: string, initial: PendingOwner): Promise<PendingOwner> {
   const startedAt = performance.now();
   let owner = initial;
+
   if (owner.operation.phase === 'intent')
     owner = await compareAndSwapPending(root, owner, { ...owner.operation, phase: 'archiving' });
   reportCleanInitializationPhase('archive-intent-cas', startedAt);
+
   if (owner.operation.phase === 'archiving') {
     owner = await createArchiveContainers(root, owner);
     reportCleanInitializationPhase('archive-containers', startedAt);
+
     for (const original of owner.operation.moves) {
       let move = owner.operation.moves.find((entry) => entry.source === original.source)!;
       const inventory = owner.operation.inventory.find((entry) => entry.path === move.source);
@@ -962,6 +1040,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
       assertDirectoryIdentity(root, targetParent, container.identity);
       const observation = exactMoveObservation(root, owner.operation, move);
       reportCleanInitializationPhase(`archive-observe-${move.source}`, startedAt);
+
       if (move.state === 'completed') {
         requireOperation(
           !observation.source && observation.target,
@@ -969,7 +1048,9 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
         );
         continue;
       }
+
       requireOperation(move.state === 'not-started' || move.state === 'issued', 'archive move state is invalid');
+
       if (!observation.source && observation.target) {
         requireOperation(move.state === 'issued', 'unrecorded archive target cannot be adopted');
         owner = await compareAndSwapPending(root, owner, {
@@ -980,6 +1061,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
         });
         continue;
       }
+
       requireOperation(
         observation.source && !observation.target,
         'archive move has both, neither, or foreign path outcomes',
@@ -988,6 +1070,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
       const sourceParentBefore = access.directoryIdentity(sourceParent, 'clean initialization source parent');
       assertFileObservation(root, inventory);
       reportCleanInitializationPhase(`archive-source-capture-${move.source}`, startedAt);
+
       if (move.state === 'not-started') {
         owner = await compareAndSwapPending(root, owner, {
           ...owner.operation,
@@ -997,6 +1080,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
         });
         move = owner.operation.moves.find((entry) => entry.source === move.source)!;
       }
+
       assertDirectoryIdentity(root, targetParent, container.identity);
       assertFileObservation(root, inventory);
       await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
@@ -1016,6 +1100,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
       reportCleanInitializationPhase(`archive-complete-cas-${move.source}`, startedAt);
       reportCleanInitializationPhase(`archive-move-${move.source}`, startedAt);
     }
+
     requireOperation(
       owner.operation.moves.every((entry) => entry.state === 'completed') &&
         owner.operation.containers.every((entry) => entry.state === 'completed'),
@@ -1024,16 +1109,19 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
     owner = await compareAndSwapPending(root, owner, { ...owner.operation, phase: 'archive_complete' });
     reportCleanInitializationPhase('archive-terminal-cas', startedAt);
   }
+
   return owner;
 }
 
 function preparedForOperation(operation: ConsumerCleanInitializationOperationV2): PreparedInitialization {
   requireOperation(operation.prepared !== null, 'prepared initialization receipt is missing');
+
   return Object.freeze({ ...operation.prepared, preserved: operation.preserved });
 }
 
 function initializationRequest(operation: ConsumerCleanInitializationOperationV2) {
   const model = productModelForRuntimeConfig(operationConfig(operation.root, operation));
+
   return {
     projectRoot: operation.request.projectRoot,
     repository: operation.request.repository,
@@ -1065,12 +1153,14 @@ async function verifyCompletedInitialization(
     'initialization is not journaled complete',
   );
   assertNoPendingInitializationReceipt(root);
+
   const result = await finishPreparedInitializationUnderAdmission(
     proof,
     initializationRequest(owner.operation),
     preparedForOperation(owner.operation),
     pendingDigest(owner.bytes),
   );
+
   requireOperation(result.status === 'already_completed', 'initializer terminal result is not read-only completed');
 }
 
@@ -1081,16 +1171,19 @@ async function advanceInitialization(
 ): Promise<PendingOwner> {
   const startedAt = performance.now();
   let owner = initial;
+
   if (owner.operation.phase === 'archive_complete') {
     requireOperation(
       owner.operation.prepared === null && owner.operation.initialization === 'not-started',
       'archive completion is inconsistent',
     );
+
     const prepared = prepareInitializationUnderAdmission(
       proof,
       initializationRequest(owner.operation),
       pendingDigest(owner.bytes),
     );
+
     reportCleanInitializationPhase('initializer-prepare', startedAt);
     owner = await compareAndSwapPending(root, owner, {
       ...owner.operation,
@@ -1106,14 +1199,17 @@ async function advanceInitialization(
     });
     reportCleanInitializationPhase('initializer-issued-cas', startedAt);
   }
+
   if (owner.operation.phase === 'initializing') {
     requireOperation(owner.operation.prepared !== null, 'initialization journal lacks its prepared receipt');
+
     const result = await finishPreparedInitializationUnderAdmission(
       proof,
       initializationRequest(owner.operation),
       preparedForOperation(owner.operation),
       pendingDigest(owner.bytes),
     );
+
     reportCleanInitializationPhase('initializer-finish', startedAt);
     requireOperation(
       typeof result.status === 'string' &&
@@ -1132,6 +1228,7 @@ async function advanceInitialization(
     });
     reportCleanInitializationPhase('initializer-complete-cas', startedAt);
   }
+
   return owner;
 }
 
@@ -1142,21 +1239,26 @@ function terminalVerifier(
   proof: JoinedInitConfigAdmissionProof<MaintenanceFence>,
 ): MaintenanceReleaseVerifier {
   const operation = owner.operation;
+
   const binding = maintenanceBinding(
     root,
     operation,
     operationConfig(root, operation),
     projectMappings(operation.request.projectMappings),
   );
+
   return Object.freeze({
     principal: fixedPrincipal,
     projectIds: binding.project_ids,
     verify: async (fence: MaintenanceFence) => {
       assertCleanInitializationHostAdmission(capability, root, operation.workspace_id, operation.operation_id);
+
       if (canonicalJsonDigest(fence.binding) !== canonicalJsonDigest(binding)) return null;
       const latest = readPending(root);
+
       if (latest === null || !latest.bytes.equals(owner.bytes)) return null;
       await verifyCompletedInitialization(root, owner, proof);
+
       return {
         schema: 'MaintenanceReleaseAuthorization/v1' as const,
         principal: fixedPrincipal,
@@ -1186,6 +1288,7 @@ async function releaseCompletedFence(
         owner.operation.workspace_id,
         owner.operation.operation_id,
       );
+
       const store = new HostStateStore(
         host,
         owner.operation.workspace_id,
@@ -1195,20 +1298,28 @@ async function releaseCompletedFence(
         terminalVerifier(root, owner, capability, proof),
         root,
       );
+
       store.assertMaintenanceFence(receipt);
+
       const releasedReceipt: MaintenanceFenceReceipt = {
         fence: { ...receipt.fence, revision: receipt.fence.revision + 1, status: 'released' },
         token: receipt.token,
       };
+
       try {
         await store.releaseMaintenanceFence(receipt);
       } catch (error) {
         try {
           store.assertReleasedMaintenanceFence(releasedReceipt);
         } catch (reconcileError) {
-          throw new AggregateError([error, reconcileError], label + ': release result is not exact and remains fenced');
+          throw new AggregateError(
+            [error, reconcileError],
+            label + ': release result is not exact and remains fenced',
+            { cause: reconcileError },
+          );
         }
       }
+
       store.assertReleasedMaintenanceFence(releasedReceipt);
     },
     proof.closeSource,
@@ -1244,6 +1355,7 @@ function strictMutationRequest(
       image.authorization.plan_binding === image.planBinding,
     'mutation request, exact pending-byte token, or local consent is invalid',
   );
+
   return image;
 }
 
@@ -1278,6 +1390,7 @@ async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitia
         'pending state changed before joined effects admission',
       );
       let owner: PendingOwner = { operation: acquiredOperation, bytes: Buffer.from(pendingBytes) };
+
       if (owner.operation.phase === 'intent' || owner.operation.phase === 'archiving')
         owner = await archiveManagedFiles(root, owner);
       reportCleanInitializationPhase('archive-complete', phaseStartedAt);
@@ -1285,11 +1398,13 @@ async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitia
       reportCleanInitializationPhase('witnessed-initialization-complete', phaseStartedAt);
       await releaseCompletedFence(root, owner, capability, proof, receipt, hostRelative);
       reportCleanInitializationPhase('private-terminal-release-complete', phaseStartedAt);
+
       return undefined;
     },
     phaseStartedAt,
   );
   reportCleanInitializationPhase('apply-inspection-complete', phaseStartedAt);
+
   return inspectConsumerCleanInitialization(root);
 }
 
@@ -1301,12 +1416,15 @@ function observeReleasedFence(
 ): boolean {
   if (retiredMetadata)
     requireOperation(readPending(root) === null, 'retired metadata unexpectedly has a pending owner');
+
   const context = retiredMetadata
     ? assertCurrentOperation(root, operation)
     : assertCurrentOperation(root, operation, bytes);
+
   const hostRelative = sessionHandoffDatabaseRelativePath(context.config);
   const admission = acquireStorageReadAdmission(root, operation.workspace_id, hostRelative);
   let host: Database | undefined;
+
   try {
     host = retiredMetadata
       ? openExistingWorkspaceDatabaseWithAdmission(root, hostRelative, admission, true)
@@ -1318,6 +1436,7 @@ function observeReleasedFence(
           bytes,
         );
     const binding = maintenanceBinding(root, operation, context.config, context.mappings);
+
     const store = new HostStateStore(
       host,
       operation.workspace_id,
@@ -1331,13 +1450,16 @@ function observeReleasedFence(
       },
       root,
     );
+
     const fence = store.readMaintenanceFence();
+
     if (fence?.status !== 'released') return false;
     requireOperation(
       canonicalJsonDigest(fence.binding) === canonicalJsonDigest(binding),
       'released Host fence belongs to another operation or closure',
     );
     store.assertReleasedMaintenanceFence({ fence, token: recoveryToken(operation) });
+
     return true;
   } finally {
     if (host) closeWorkspaceDatabaseWithAdmission(host);
@@ -1372,6 +1494,7 @@ export async function applyConsumerCleanInitialization(input: {
   const repositoryRoot = operation.root;
   let inspection: ConsumerCleanInitializationInspection;
   const current = readPending(repositoryRoot);
+
   if (current === null) {
     inspection = await publishReviewedConsumerCleanInitialization(image);
   } else {
@@ -1381,7 +1504,9 @@ export async function applyConsumerCleanInitialization(input: {
     );
     inspection = inspectConsumerCleanInitialization(repositoryRoot);
   }
+
   requireOperation(inspection.operation !== null, 'published pending operation is missing');
+
   return runHeldEffects({
     repositoryRoot,
     operationId: operation.operation_id,
@@ -1406,6 +1531,7 @@ export async function resumeConsumerCleanInitialization(
     pendingDigest(pending.bytes) === request.expectedState.pending_sha256,
     'resume pending-byte CAS is stale',
   );
+
   if (
     pending.operation.phase === 'complete' &&
     observeReleasedFence(request.repositoryRoot, pending.operation, pending.bytes)
@@ -1414,8 +1540,10 @@ export async function resumeConsumerCleanInitialization(
       const owner = { operation: pending.operation, bytes: pending.bytes };
       await verifyCompletedInitialization(request.repositoryRoot, owner, proof);
     });
+
     return inspectConsumerCleanInitialization(request.repositoryRoot);
   }
+
   return runHeldEffects(request);
 }
 
@@ -1432,11 +1560,14 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
   const readVerifiedCaptureBytes = access.readVerifiedCaptureBytes;
   requireOperation(readVerifiedCaptureBytes !== undefined, 'native retired metadata readback is unavailable');
   const pending = readPending(request.repositoryRoot);
+
   if (pending === null) {
     requireOperation(pathEntryExists(request.repositoryRoot, target), 'retired metadata is absent');
+
     const bytes = Buffer.from(
       readVerifiedCaptureBytes(target, 'retired clean initialization metadata', maxPendingBytes),
     );
+
     requireOperation(
       pendingDigest(bytes) === request.expectedState.pending_sha256,
       'retired metadata does not match the expected pending bytes',
@@ -1450,8 +1581,10 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
         observeReleasedFence(request.repositoryRoot, operation, bytes, true),
       'retired metadata is not exact verified terminal state',
     );
+
     return { status: 'retired', operation, archive_root: operation.archive_root };
   }
+
   requireOperation(
     pending.operation.operation_id === request.operationId &&
       pending.operation.binding === request.planBinding &&
@@ -1480,10 +1613,12 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
   requireOperation(!pathEntryExists(request.repositoryRoot, target), 'metadata history destination is occupied');
   const sourceIdentity = access.observeFileIdentity;
   requireOperation(sourceIdentity !== undefined, 'native pending metadata identity is unavailable');
+
   const pendingIdentity = sourceIdentity(
     CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
     'clean initialization pending metadata',
   );
+
   await access.moveNoReplaceAsync(
     CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
     target,
@@ -1498,5 +1633,6 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
   requireOperation(retiredIdentity === pendingIdentity, 'retired metadata identity differs from exact pending source');
   const retiredBytes = readVerifiedCaptureBytes(target, 'retired clean initialization metadata', maxPendingBytes);
   requireOperation(retiredBytes.equals(pending.bytes), 'retired metadata bytes differ');
+
   return { status: 'retired', operation: pending.operation, archive_root: pending.operation.archive_root };
 }

@@ -38,7 +38,9 @@ export function assertedKind() { return typeof (<string>schema); }
 export function nonNullKind() { return typeof schema!; }
 export function typeOnly(): typeof schema { return 'schema/v1'; }
 `;
+
   const packageRoot = path.resolve(import.meta.dir, '..');
+
   const image = await generateMutationImage(
     packageRoot,
     {
@@ -52,13 +54,17 @@ export function typeOnly(): typeof schema { return 'schema/v1'; }
     },
     { 'src/state.ts': Buffer.from(source) },
   );
+
   const mutant = image.universe.mutants.find((row) => row.location.start.line === 1 && row.replacement === '""');
+
   if (!mutant) throw new Error('Module constant mutation is missing.');
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-module-consumption-'));
   let completed = false;
+
   try {
     await mkdir(path.join(root, 'src'));
     await writeFile(path.join(root, 'src/state.ts'), image.files[0]!.content);
+
     const scenario = `import { test, expect } from 'bun:test';
 import * as subject from '../src/state.ts';
 test('constant value is consumed through one live capability owner', async () => {
@@ -68,6 +74,7 @@ test('constant value is consumed through one live capability owner', async () =>
   expect(same.owns(value)).toBe(true);
   expect(subject.read()).toBe('schema/v1');
 });`;
+
     const baseline = await runAdapterChild(root, scenario, 'module-baseline', { exitCode: 0 });
     expect(junitOutcome(baseline.junit, [baseline.selectedTest], [], baseline.events).outcome).toBe('passed');
     const positive = await runAdapterChild(root, scenario, 'module-consumption', { activeMutantId: mutant.local_id });
@@ -98,10 +105,12 @@ test('shadow and typeof do not consume the changed value in this body', () => {
         `module-unrelated-${hook}`,
         { activeMutantId: mutant.local_id },
       );
+
       const outcome = junitOutcome(negative.junit, [negative.selectedTest], [], negative.events);
       expect(nativeMutationActivationHitCount(negative.events, mutant.local_id)).toBe(0);
       expect(confirmedRunnerOutcome(negative.exitCode, outcome.outcome, 0)).toBe('unknown');
     }
+
     completed = true;
   } finally {
     if (completed) await rm(root, { recursive: true, force: true });
@@ -131,11 +140,14 @@ async function runAdapterChild(
       body: fileBody,
     }),
   );
+
   const receiptFile = path.join(root, `body-${suffix}.jsonl`);
   const junitFile = path.join(root, `junit-${suffix}.xml`);
   await mkdir(path.join(root, 'tests'), { recursive: true });
+
   for (const entry of sourceFiles) await writeFile(entry.file, entry.body);
   await writeFile(receiptFile, '');
+
   const child = Bun.spawn(
     [
       process.execPath,
@@ -169,21 +181,26 @@ async function runAdapterChild(
       stderr: 'pipe',
     },
   );
+
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
+
   expect({ stdout, stderr, exitCode }).toMatchObject({ exitCode: options.exitCode ?? 1 });
+
   const junit = await readFile(junitFile, 'utf8').catch((error: unknown) => {
     if (options.ci === 'true' && isRecord(error) && error.code === 'ENOENT') return '';
     throw new Error(`Adapter child did not produce JUnit: ${stderr}`, { cause: error });
   });
+
   const bodyEventBytes = await readFile(receiptFile);
   // Evidence records bind canonical forward-slash relative paths (the preload
   // test key, MutationBodyEvent/v1 and per-test capture all emit that form);
   // derive expectations in the same form instead of the host separator.
   const selectedTests = sourceFiles.map(({ file }) => path.relative(root, file).replaceAll('\\', '/'));
+
   return {
     exitCode,
     stderr,
@@ -198,6 +215,7 @@ async function runAdapterChild(
 test('native CLI activation belongs to the failing child assertion', async () => {
   const source = Buffer.from("const allowed = true;\nconsole.log('child result');\nprocess.exit(allowed ? 0 : 17);\n");
   const packageRoot = path.resolve(import.meta.dir, '..');
+
   const image = await generateMutationImage(
     packageRoot,
     {
@@ -211,11 +229,14 @@ test('native CLI activation belongs to the failing child assertion', async () =>
     },
     { 'src/cli.ts': source },
   );
+
   const mutant = image.universe.mutants.find((row) => row.location.start.line === 1 && row.replacement === 'false');
+
   if (!mutant) throw new Error('CLI condition mutation is missing.');
 
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-cli-activation-'));
   let completed = false;
+
   try {
     await mkdir(path.join(root, 'src'));
     await writeFile(path.join(root, 'src/cli.ts'), image.files[0]!.content);
@@ -237,12 +258,15 @@ const run = (entry: string, expected: number) => assertCliSubprocess(
   },
 );
 test('checks and attributes only the observed child', () => { ${assertions} });`;
+
     const nativeCliAssertion = process.platform === 'linux';
     const selected = { activeMutantId: mutant.local_id, nativeCliAssertion } as const;
+
     const baseline = await runAdapterChild(root, scenario("run('src/cli.ts', 0);"), 'cli-baseline', {
       exitCode: 0,
       nativeCliAssertion,
     });
+
     expect(junitOutcome(baseline.junit, [baseline.selectedTest], [], baseline.events).outcome).toBe('passed');
     const positive = await runAdapterChild(root, scenario("run('src/cli.ts', 0);"), 'cli-positive', selected);
     const positiveHits = nativeMutationActivationHitCount(positive.events, mutant.local_id);
@@ -264,12 +288,14 @@ test('checks and attributes only the observed child', () => { ${assertions} });`
         'cli-missing-frame',
         selected,
       );
+
       expect(missing.stderr).toContain('Mutation CLI activation frame has an invalid size.');
       expect(nativeMutationActivationHitCount(missing.events, mutant.local_id)).toBeUndefined();
       expect(() => junitOutcome(missing.junit, [missing.selectedTest], [], missing.events)).toThrow(
         'JUnit failure is not proven to be a Bun assertion failure.',
       );
     }
+
     completed = true;
   } finally {
     if (completed) await rm(root, { recursive: true, force: true });
@@ -280,6 +306,7 @@ test('generated image activation records only the selected local ID at a failing
   const packageRoot = path.resolve(import.meta.dir, '..');
   const source = Buffer.from("export const flag = () => true;\nexport const schema = 'schema/v1';\n");
   const sourceDigest = createHash('sha256').update(source).digest('hex');
+
   const image = await generateMutationImage(
     packageRoot,
     {
@@ -293,23 +320,29 @@ test('generated image activation records only the selected local ID at a failing
     },
     { 'src/flag.ts': source },
   );
+
   const mutant = image.universe.mutants.find((row) => row.replacement === 'false');
   expect(mutant).toBeDefined();
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-activation-'));
   let completed = false;
+
   try {
     await mkdir(path.join(root, 'src'), { recursive: true });
     await writeFile(path.join(root, 'src/flag.ts'), image.files[0]!.content);
     const body = `import { test, expect } from 'bun:test';\nimport { flag } from '../src/flag.ts';\ntest('generated selected branch', () => { expect(flag()).toBe(true); expect(false).toBe(true); });\n`;
+
     const selected = await runAdapterChild(root, body, 'selected', {
       activeMutantId: mutant!.local_id,
       exitCode: 1,
     });
+
     const selectedEvent = selected.events.find(
       (event) => event.kind === 'body' && event.assertion_cause && event.activation?.mutant_id === mutant!.local_id,
     );
+
     const selectedHitCount = selectedEvent?.kind === 'body' ? selectedEvent.activation?.hit_count : undefined;
     expect(selectedHitCount).toBeDefined();
+
     if (selectedHitCount === undefined) throw new Error('Selected generated branch has no activation observation.');
     expect(selectedHitCount).toBeGreaterThan(0);
     expect(junitOutcome(selected.junit, [selected.selectedTest], [], selected.events).outcome).toBe('killed');
@@ -317,7 +350,9 @@ test('generated image activation records only the selected local ID at a failing
     expect(confirmedRunnerOutcome(selected.exitCode, 'killed', selectedHitCount)).toBe('killed');
 
     const initializationMutant = image.universe.mutants.find((row) => row.replacement === '""');
+
     if (!initializationMutant) throw new Error('Generated image has no schema initialization mutant.');
+
     const initialization = await runAdapterChild(
       root,
       `import { test, expect } from 'bun:test';
@@ -336,12 +371,14 @@ test('fresh module initialization belongs to the asserting body', () => {
       'module-initialization',
       { activeMutantId: initializationMutant.local_id, exitCode: 1 },
     );
+
     const initializationOutcome = junitOutcome(
       initialization.junit,
       [initialization.selectedTest],
       [],
       initialization.events,
     );
+
     const initializationHits = nativeMutationActivationHitCount(initialization.events, initializationMutant.local_id);
     expect(initializationHits).toBe(2);
     expect(confirmedRunnerOutcome(initialization.exitCode, initializationOutcome.outcome, initializationHits)).toBe(
@@ -360,29 +397,39 @@ test('unrelated assertion after a later activating hook', () => expect(3).toBe(4
       'stale-body-activation',
       { activeMutantId: mutant!.local_id, maxConcurrency: 1, exitCode: 1 },
     );
+
     const staleCases: MutationJUnitCase[] = [];
+
     const staleOutcome = junitOutcome(stale.junit, [stale.selectedTest], [], stale.events, (row) =>
       staleCases.push(row),
     );
+
     expect(staleOutcome).toMatchObject({ tests: 3, failures: 2, errors: 0, outcome: 'killed' });
+
     const staleFailureIds = staleCases
       .filter((row) => row.outcome === 'failed')
       .map((row) => {
         const match = /^\[mutation-body:(\d+)\]/u.exec(row.name);
+
         if (!match) throw new Error(`Failed JUnit case has no body identity: ${row.name}`);
+
         return Number(match[1]);
       })
       .sort((left, right) => left - right);
+
     const staleAssertionEvents = stale.events.filter((event) => event.kind === 'body' && event.assertion_cause);
     expect(
       staleAssertionEvents.map((event) => (event.kind === 'body' ? event.body_id : -1)).sort((a, b) => a - b),
     ).toEqual(staleFailureIds);
     expect(staleAssertionEvents).toHaveLength(2);
+
     for (const event of staleAssertionEvents) {
       expect(event.kind).toBe('body');
+
       if (event.kind !== 'body') throw new Error('Expected a body assertion event.');
       expect(event.activation).toEqual({ mutant_id: mutant!.local_id, hit_count: 0 });
     }
+
     const staleHitCount = nativeMutationActivationHitCount(stale.events, mutant!.local_id);
     expect(staleHitCount).toBe(0);
     expect(confirmedRunnerOutcome(stale.exitCode, staleOutcome.outcome, staleHitCount)).toBe('unknown');
@@ -400,10 +447,12 @@ test('awaited selected mutant branch', async () => {
       'awaited-activation',
       { activeMutantId: mutant!.local_id, maxConcurrency: 1, exitCode: 1 },
     );
+
     const awaitedOutcome = junitOutcome(awaited.junit, [awaited.selectedTest], [], awaited.events);
     const awaitedEvent = awaited.events.find((event) => event.kind === 'body' && event.assertion_cause);
     expect(awaitedOutcome.outcome).toBe('killed');
     expect(awaitedEvent?.kind).toBe('body');
+
     if (awaitedEvent?.kind !== 'body') throw new Error('Awaited mutant assertion has no body receipt.');
     expect(awaitedEvent.activation?.mutant_id).toBe(mutant!.local_id);
     expect(awaitedEvent.activation?.hit_count).toBeGreaterThan(0);
@@ -429,11 +478,13 @@ test('later unrelated assertion waits for the settled body task', async () => {
       'late-settled-activation',
       { activeMutantId: mutant!.local_id, maxConcurrency: 1, exitCode: 1 },
     );
+
     const lateCases: MutationJUnitCase[] = [];
     const lateOutcome = junitOutcome(late.junit, [late.selectedTest], [], late.events, (row) => lateCases.push(row));
     expect(lateOutcome).toMatchObject({ tests: 2, failures: 1, errors: 0, outcome: 'killed' });
     const lateFailure = late.events.find((event) => event.kind === 'body' && event.assertion_cause);
     expect(lateFailure?.kind).toBe('body');
+
     if (lateFailure?.kind !== 'body') throw new Error('Late-task control has no body assertion event.');
     expect(lateCases.filter((row) => row.outcome === 'failed')).toHaveLength(1);
     expect(lateFailure.activation).toEqual({ mutant_id: mutant!.local_id, hit_count: 0 });
@@ -468,6 +519,7 @@ test('failed result classification settles its body before a late task', async (
       'throwing-result',
       { activeMutantId: mutant!.local_id, maxConcurrency: 1, exitCode: 1 },
     );
+
     expect(() => junitOutcome(classified.junit, [classified.selectedTest], [], classified.events)).toThrow(
       'JUnit failure is not proven to be a Bun assertion failure.',
     );
@@ -492,6 +544,7 @@ test('failed result classification settles its body before a late task', async (
       activeMutantId: `foreign-${mutant!.local_id}`,
       exitCode: 1,
     });
+
     const foreignEvent = foreign.events.find((event) => event.kind === 'body' && event.assertion_cause);
     expect(foreignEvent?.kind === 'body' ? foreignEvent.activation : undefined).toEqual({
       mutant_id: `foreign-${mutant!.local_id}`,
@@ -549,11 +602,14 @@ test.failing('expected assertion',()=>{hit('expected');expect(1).toBe(2);});
 test('per-test diagnostic capture isolates concurrent bodies, expanded rows and static lifecycle hits', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-'));
   let passed = false;
+
   try {
     const child = await runAdapterChild(root, perTestSubject, 'coverage', { capture: true, exitCode: 0 });
+
     const capture = JSON.parse(
       await readFile(path.join(root, 'adapters-coverage', 'per-test-coverage.json'), 'utf8'),
     ) as PerTestCapture;
+
     expect(capture.schema).toBe('MutationPerTestCapture/v2');
     expect(capture.coverage_observed).toBe(true);
     expect(capture.registrations).toEqual(
@@ -598,17 +654,21 @@ test('per-test diagnostic capture isolates concurrent bodies, expanded rows and 
 test('per-test file token can select one expanded row while preserving registration and causal assertions', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-filter-'));
   let passed = false;
+
   try {
     const selected = 'tests/child-filter.test.ts';
     const token = Buffer.from(selected).toString('base64url');
+
     const child = await runAdapterChild(root, perTestSubject, 'filter', {
       capture: true,
       exitCode: 0,
       pattern: `\\[mutation-body:4\\] \\[mutation-file:${token}\\] `,
     });
+
     const capture = JSON.parse(
       await readFile(path.join(root, 'adapters-filter', 'per-test-coverage.json'), 'utf8'),
     ) as PerTestCapture;
+
     expect(capture.registrations).toHaveLength(5);
     expect(capture.invocations.filter((entry) => entry.kind === 'body').map((entry) => entry.id)).toEqual([4]);
     expect(capture.mutant_coverage.perTest).toEqual({ [`${selected}#body:4`]: { 'row-2': 1 } });
@@ -635,9 +695,11 @@ test('per-test file token can select one expanded row while preserving registrat
 test('per-test filtered failure binds the exact expanded body to coverage, assertion and complete JUnit', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-filter-cause-'));
   let passed = false;
+
   try {
     const selected = 'tests/child-selected-failure.test.ts';
     const token = Buffer.from(selected).toString('base64url');
+
     const child = await runAdapterChild(
       root,
       `import { test, expect } from 'bun:test';
@@ -650,9 +712,11 @@ test.each([0,1,2])('row %i',value=>{
       'selected-failure',
       { capture: true, pattern: `\\[mutation-body:2\\] \\[mutation-file:${token}\\] ` },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-selected-failure', 'per-test-coverage.json'), 'utf8'),
     );
+
     expect(capture).toEqual({
       schema: 'MutationPerTestCapture/v2',
       describes: [],
@@ -680,12 +744,14 @@ test.each([0,1,2])('row %i',value=>{
     const outcome = junitOutcome(child.junit, [selected], [], child.events);
     expect(outcome).toMatchObject({ tests: 3, skipped: 2, failures: 1, errors: 0, outcome: 'killed' });
     expect(confirmedRunnerOutcome(child.exitCode, outcome.outcome)).toBe('killed');
+
     for (const change of [{ body_id: 1 }, { test_file: 'tests/foreign.test.ts' }, { assertion_cause: false }]) {
       const mismatched = child.events.map((event) => ({ ...event, ...change }));
       const unproven = junitOutcome(child.junit, [selected], [], mismatched);
       expect(unproven.outcome).toBe('unproven');
       expect(confirmedRunnerOutcome(child.exitCode, unproven.outcome)).toBe('unknown');
     }
+
     expect(() =>
       parseMutationBodyEvents(Buffer.from(JSON.stringify({ ...child.events[0], test_file: 'tests/foreign.test.ts' })), [
         selected,
@@ -702,10 +768,12 @@ test.each([0,1,2])('row %i',value=>{
 test('diagnostic: Bun bail omits unexecuted cases while classifying the first causal assertion', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-bail-diagnostic-'));
   let passed = false;
+
   try {
     const selected = 'tests/child-bail-diagnostic.test.ts';
     const laterBody = path.join(root, 'later-body-ran');
     const registered = path.join(root, 'all-cases-registered');
+
     const child = await runAdapterChild(
       root,
       `import { expect, test } from 'bun:test';
@@ -717,6 +785,7 @@ writeFileSync(${JSON.stringify(registered)}, 'registered');
       'bail-diagnostic',
       { bail: true },
     );
+
     const cases: MutationJUnitCase[] = [];
     const outcome = junitOutcome(child.junit, [selected], [], child.events, (row) => cases.push(row));
     expect(outcome).toMatchObject({ tests: 1, failures: 1, skipped: 0, outcome: 'killed' });
@@ -738,19 +807,23 @@ writeFileSync(${JSON.stringify(registered)}, 'registered');
 test('diagnostic: bail keeps the full two-file selection and accepts only a causal partial Killed report', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-bail-multifile-'));
   let passed = false;
+
   try {
     const firstLoaded = path.join(root, 'first-file-loaded');
     const sameFileLaterBody = path.join(root, 'same-file-later-body-ran');
     const secondFileLoaded = path.join(root, 'second-file-loaded');
     const secondFileBody = path.join(root, 'second-file-body-ran');
+
     const passingFirstFile = `import { expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 test('first causal assertion', () => expect(1).toBe(1));
 test('later same-file body', () => writeFileSync(${JSON.stringify(sameFileLaterBody)}, 'ran'));
 writeFileSync(${JSON.stringify(firstLoaded)}, 'loaded');
 `;
+
     const failingFirstFile = passingFirstFile.replace('expect(1).toBe(1)', 'expect(1).toBe(2)');
     expect(failingFirstFile).not.toBe(passingFirstFile);
+
     const secondFile = `import { test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 test('later selected file body', () => writeFileSync(${JSON.stringify(secondFileBody)}, 'ran'));
@@ -761,6 +834,7 @@ writeFileSync(${JSON.stringify(secondFileLoaded)}, 'loaded');
       additionalFiles: [{ suffix: 'bail-multifile-later', body: secondFile }],
       exitCode: 0,
     });
+
     expect(baseline.selectedTests).toEqual([
       'tests/child-bail-multifile.test.ts',
       'tests/child-bail-multifile-later.test.ts',
@@ -773,16 +847,19 @@ writeFileSync(${JSON.stringify(secondFileLoaded)}, 'loaded');
       skipped: 0,
       outcome: 'passed',
     });
+
     for (const marker of [firstLoaded, sameFileLaterBody, secondFileLoaded, secondFileBody])
       expect(existsSync(marker)).toBe(true);
 
     await Promise.all(
       [firstLoaded, sameFileLaterBody, secondFileLoaded, secondFileBody].map((marker) => rm(marker, { force: true })),
     );
+
     const bailed = await runAdapterChild(root, failingFirstFile, 'bail-multifile', {
       additionalFiles: [{ suffix: 'bail-multifile-later', body: secondFile }],
       bail: true,
     });
+
     expect(bailed.selectedTests).toEqual(baseline.selectedTests);
     expect(existsSync(firstLoaded)).toBe(true);
     expect(existsSync(sameFileLaterBody)).toBe(false);
@@ -790,6 +867,7 @@ writeFileSync(${JSON.stringify(secondFileLoaded)}, 'loaded');
     expect(existsSync(secondFileBody)).toBe(false);
 
     const cases: MutationJUnitCase[] = [];
+
     const incompleteKilled = junitOutcome(
       bailed.junit,
       bailed.selectedTests,
@@ -798,6 +876,7 @@ writeFileSync(${JSON.stringify(secondFileLoaded)}, 'loaded');
       (row) => cases.push(row),
       true,
     );
+
     expect(incompleteKilled).toMatchObject({ tests: 1, failures: 1, errors: 0, skipped: 0, outcome: 'killed' });
     expect(cases).toHaveLength(1);
     expect(cases[0]).toMatchObject({ test_file: bailed.selectedTests[0], outcome: 'failed' });
@@ -831,9 +910,11 @@ writeFileSync(${JSON.stringify(secondFileLoaded)}, 'loaded');
 test('diagnostic: bail serializes concurrent bodies while zero assertion counts stay unproven', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-bail-concurrent-slot-'));
   let passed = false;
+
   try {
     const secondStarted = path.join(root, 'second-concurrent-body-started');
     const secondSettled = path.join(root, 'second-concurrent-body-settled');
+
     const child = await runAdapterChild(
       root,
       `import { expect, test } from 'bun:test';
@@ -851,6 +932,7 @@ test.concurrent('second queued body', async () => {
       'bail-concurrent-slot',
       { bail: true, maxConcurrency: 1 },
     );
+
     const cases: MutationJUnitCase[] = [];
     const outcome = junitOutcome(child.junit, [child.selectedTest], [], child.events, (row) => cases.push(row));
     expect(outcome).toMatchObject({ tests: 1, assertions: 0, failures: 1, errors: 0, skipped: 0, outcome: 'unproven' });
@@ -875,11 +957,14 @@ test.concurrent('second queued body', async () => {
 test('incomplete bail reports with runtime errors or hook failures remain unproven', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-bail-negative-controls-'));
   let passed = false;
+
   try {
     const selected = 'tests/child-bail-runtime-error.test.ts';
+
     const later = `import { test } from 'bun:test';
 test('later file body', () => {});
 `;
+
     const runtimeError = await runAdapterChild(
       root,
       `import { test } from 'bun:test';
@@ -888,6 +973,7 @@ test('runtime error', () => { throw new Error('runtime failure'); });
       'bail-runtime-error',
       { additionalFiles: [{ suffix: 'bail-runtime-error-later', body: later }], bail: true },
     );
+
     expect(runtimeError.selectedTests).toContain(selected);
     expect(() =>
       junitOutcome(runtimeError.junit, runtimeError.selectedTests, [], runtimeError.events, undefined, true),
@@ -902,6 +988,7 @@ test('body blocked by hook', () => {});
       'bail-hook-error',
       { additionalFiles: [{ suffix: 'bail-hook-error-later', body: later }], bail: true },
     );
+
     const hookFile = hookFailure.selectedTest;
     expect(hookFailure.events).toContainEqual({
       schema: 'MutationBodyEvent/v1',
@@ -927,6 +1014,7 @@ test.each([
 ])('per-test capture preserves $label coverage', async ({ observed }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-empty-'));
   let passed = false;
+
   try {
     const child = await runAdapterChild(
       root,
@@ -936,9 +1024,11 @@ test('empty',()=>expect(true).toBe(true));`,
       'empty',
       { capture: true, exitCode: 0 },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-empty', 'per-test-coverage.json'), 'utf8'),
     );
+
     expect(capture).toEqual({
       schema: 'MutationPerTestCapture/v2',
       describes: [],
@@ -968,9 +1058,11 @@ test.each([
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-unsupported-'));
   // A successful parent control does not dispose the child's expected UNKNOWN evidence.
   console.error('Retained unsupported per-test fixture: ' + root);
+
   const body = `import { test, it, expect } from 'bun:test';
 test('ordinary',()=>expect(true).toBe(true));
 ${registration}`;
+
   const ordinary = await runAdapterChild(root, body, 'ordinary', { exitCode: 0 });
   expect(junitOutcome(ordinary.junit, [ordinary.selectedTest], [], ordinary.events)).toMatchObject({
     outcome: 'passed',
@@ -986,6 +1078,7 @@ ${registration}`;
 test('per-test capture accounts for skipped callbacks without rejecting conditional modifier setup', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-skipped-'));
   let passed = false;
+
   try {
     const child = await runAdapterChild(
       root,
@@ -999,9 +1092,11 @@ test.failingIf(true)('expected assertion',()=>expect(true).toBe(false));`,
       'skipped',
       { capture: true, exitCode: 0 },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-skipped', 'per-test-coverage.json'), 'utf8'),
     );
+
     expect(capture).toEqual({
       schema: 'MutationPerTestCapture/v2',
       describes: [],
@@ -1040,9 +1135,11 @@ test.failingIf(true)('expected assertion',()=>expect(true).toBe(false));`,
 test('per-test capture binds nested hook registrations to the selected describe ancestry', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-scopes-'));
   let passed = false;
+
   try {
     const selected = 'tests/child-scopes.test.ts';
     const token = Buffer.from(selected).toString('base64url');
+
     const child = await runAdapterChild(
       root,
       `import { test, expect, describe, beforeAll, beforeEach, afterEach, afterAll } from 'bun:test';
@@ -1063,9 +1160,11 @@ test('root body',()=>{throw new Error('root body ran');});`,
       'scopes',
       { capture: true, exitCode: 0, pattern: `\\[mutation-body:4\\] \\[mutation-file:${token}\\] ` },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-scopes', 'per-test-coverage.json'), 'utf8'),
     );
+
     if (!isRecord(capture) || !Array.isArray(capture.invocations))
       throw new Error('Missing scoped capture invocations');
     expect(capture.schema).toBe('MutationPerTestCapture/v2');
@@ -1088,6 +1187,7 @@ test('root body',()=>{throw new Error('root body ran');});`,
         hookNames.map((hook, offset) => ({ test_file: selected, hook_id: index * 4 + offset + 1, hook, describe_ids })),
       ),
     );
+
     const invocations = capture.invocations.map((entry: unknown) => {
       if (
         !isRecord(entry) ||
@@ -1097,8 +1197,10 @@ test('root body',()=>{throw new Error('root body ran');});`,
       )
         throw new Error('Invalid scoped invocation');
       const { elapsed_ms: _elapsed_ms, ...identity } = entry;
+
       return identity;
     });
+
     expect(invocations.filter((entry) => entry.kind === 'body')).toEqual([
       { test_file: selected, kind: 'body', id: 4, outcome: 'returned' },
     ]);
@@ -1145,9 +1247,11 @@ test.each([
 ])('per-test scope capture refuses unsupported describe $label', async ({ label, registration }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-unsupported-describe-'));
   console.error('Retained unsupported describe fixture: ' + root);
+
   const body = `import { describe, test, expect } from 'bun:test';
 test('ordinary',()=>expect(true).toBe(true));
 ${registration}`;
+
   const syntheticOnlyCI = label === 'only' ? { ci: 'false' as const } : {};
   const ordinary = await runAdapterChild(root, body, 'ordinary', { exitCode: 0, ...syntheticOnlyCI });
   expect(junitOutcome(ordinary.junit, [ordinary.selectedTest], [], ordinary.events).outcome).toBe('passed');
@@ -1156,12 +1260,14 @@ ${registration}`;
   expect(existsSync(path.join(root, 'adapters-unsupported-describe', 'per-test-coverage.json'))).toBe(false);
   expect(() => junitOutcome(unsupported.junit, [unsupported.selectedTest], [], unsupported.events)).toThrow();
   expect(confirmedRunnerOutcome(unsupported.exitCode, 'unproven')).toBe('unknown');
+
   if (label === 'only') {
     const nativeGuard = await runAdapterChild(root, body, 'native-only-ci-guard', { capture: true, ci: 'true' });
     expect(nativeGuard.stderr).toContain('.only is disabled in CI environments');
     expect(nativeGuard.events).toEqual([]);
     expect(nativeGuard.bodyEventBytes).toHaveLength(0);
     const nativeCapture = path.join(root, 'adapters-native-only-ci-guard', 'per-test-coverage.json');
+
     if (existsSync(nativeCapture)) {
       const capture: unknown = JSON.parse(await readFile(nativeCapture, 'utf8'));
       expect(() =>
@@ -1174,6 +1280,7 @@ ${registration}`;
         }),
       ).toThrow('Per-test registration probe executed work or has invalid coverage/exit evidence.');
     }
+
     expect(confirmedRunnerOutcome(nativeGuard.exitCode, 'unproven')).toBe('unknown');
   }
 });
@@ -1181,6 +1288,7 @@ ${registration}`;
 test('per-test scope capture stays invalid after an unsupported registration error is caught', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-caught-scope-'));
   console.error('Retained caught unsupported describe fixture: ' + root);
+
   const child = await runAdapterChild(
     root,
     `import { describe, test, expect } from 'bun:test';
@@ -1191,6 +1299,7 @@ test('survives catch',()=>expect(true).toBe(true));`,
   );
   // Structured JUnit cases bind the surviving body; console pass lines are
   // not emitted for piped (non-TTY) Bun reporters.
+
   const caughtCases: MutationJUnitCase[] = [];
   observeJUnitCases(child.junit, [child.selectedTest], (row) => caughtCases.push(row));
   expect(caughtCases).toEqual([
@@ -1210,6 +1319,7 @@ test('survives catch',()=>expect(true).toBe(true));`,
 test('per-test capture keeps duplicate hook registrations distinct across concurrent bodies', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-duplicate-hooks-'));
   let passed = false;
+
   try {
     const child = await runAdapterChild(
       root,
@@ -1224,16 +1334,20 @@ describe('concurrent',()=>{
       'duplicate-hooks',
       { capture: true, exitCode: 0 },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-duplicate-hooks', 'per-test-coverage.json'), 'utf8'),
     );
+
     if (!isRecord(capture) || !Array.isArray(capture.invocations)) throw new Error('Missing duplicate hook capture');
     expect(capture.hooks).toEqual(
       [1, 2].map((hook_id) => ({ test_file: child.selectedTest, hook_id, hook: 'beforeEach', describe_ids: [1] })),
     );
+
     const hooks = capture.invocations.filter(
       (entry: unknown): entry is Record<string, unknown> => isRecord(entry) && entry.kind === 'hook',
     );
+
     expect(hooks.map((entry) => entry.hook_id).sort((a, b) => Number(a) - Number(b))).toEqual([1, 1, 2, 2]);
     expect(new Set(hooks.map((entry) => entry.id)).size).toBe(4);
     expect(hooks.every((entry) => entry.outcome === 'returned')).toBe(true);
@@ -1261,9 +1375,11 @@ describe('concurrent',()=>{
 test('real Bun capture and JUnit reconcile against synthetic public dry-run inputs without granting runner admission', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-parent-'));
   let passed = false;
+
   try {
     const file = 'tests/child-parent.test.ts';
     const token = Buffer.from(file).toString('base64url');
+
     const child = await runAdapterChild(
       root,
       `import { test, expect } from 'bun:test';
@@ -1272,9 +1388,11 @@ test.each([1,2])('row %i',value=>{ns.mutantCoverage.perTest[ns.currentTestId]={'
       'parent',
       { capture: true, exitCode: 0, pattern: `\\[mutation-body:1\\] \\[mutation-file:${token}\\] ` },
     );
+
     const capture: unknown = JSON.parse(
       await readFile(path.join(root, 'adapters-parent', 'per-test-coverage.json'), 'utf8'),
     );
+
     const binding = {
       run_id: '00000000-0000-4000-8000-000000000001',
       partition: 'fixture-only',
@@ -1284,12 +1402,14 @@ test.each([1,2])('row %i',value=>{ns.mutantCoverage.perTest[ns.currentTestId]={'
       tool_fingerprint: 'd'.repeat(64),
       partition_sources: [{ path: 'src/fixture.ts', sha256: 'e'.repeat(64) }],
     };
+
     const planned = {
       describes: [],
       hooks: [],
       registrations: [1, 2].map((body_id) => ({ test_file: file, body_id, expected_failure: false, describe_ids: [] })),
     };
     // Public-map metadata is a fixture, not an observed Stryker run or native custody proof.
+
     const dryRun = {
       schema: 'MutationMapDryRun/v1',
       binding,
@@ -1306,6 +1426,7 @@ test.each([1,2])('row %i',value=>{ns.mutantCoverage.perTest[ns.currentTestId]={'
         mutantCoverage: { static: { '0': 1 }, perTest: { [`${file}#body:1`]: { '0': 1 } } },
       },
     };
+
     const result = validateMutationPerTestJoin({
       capture,
       dryRun,
@@ -1323,6 +1444,7 @@ test.each([1,2])('row %i',value=>{ns.mutantCoverage.perTest[ns.currentTestId]={'
         ]),
       },
     });
+
     expect(result).toMatchObject({
       qualification: 'diagnostic-only',
       origin_qualified: false,
@@ -1341,6 +1463,7 @@ test.each([1,2])('row %i',value=>{ns.mutantCoverage.perTest[ns.currentTestId]={'
 test('per-test capture preserves assertion causes and makes settled background work static', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-cause-'));
   let passed = false;
+
   try {
     const child = await runAdapterChild(
       root,
@@ -1355,9 +1478,11 @@ test('second',async()=>{release();await detached;hit('second');expect(1).toBe(2)
       'cause',
       { capture: true },
     );
+
     const capture = JSON.parse(
       await readFile(path.join(root, 'adapters-cause', 'per-test-coverage.json'), 'utf8'),
     ) as PerTestCapture;
+
     expect(capture.mutant_coverage.static).toEqual({ detached: 1 });
     expect(capture.mutant_coverage.perTest).toEqual({
       [`${child.selectedTest}#body:1`]: { first: 1 },
@@ -1378,6 +1503,7 @@ test('per-test diagnostic preserves a timed-out pending body without claiming a 
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-pending-'));
   // An expected timeout is retained evidence, even when this parent control passes.
   console.error('Retained expected-timeout per-test fixture: ' + root);
+
   const child = await runAdapterChild(
     root,
     `
@@ -1386,9 +1512,11 @@ test('pending',()=>new Promise(()=>undefined),20);`,
     'pending',
     { capture: true },
   );
+
   const capture: unknown = JSON.parse(
     await readFile(path.join(root, 'adapters-pending', 'per-test-coverage.json'), 'utf8'),
   );
+
   expect(capture).toEqual({
     schema: 'MutationPerTestCapture/v2',
     describes: [],
@@ -1406,6 +1534,7 @@ test.each(['null', '{static:{bad:NaN},perTest:{}}', '{static:{},perTest:{foreign
   async (map) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-invalid-'));
     let passed = false;
+
     try {
       const child = await runAdapterChild(
         root,
@@ -1415,6 +1544,7 @@ test('invalid map',()=>{globalThis.__stryker__.mutantCoverage=${map};expect(true
         'invalid',
         { capture: true },
       );
+
       expect(existsSync(path.join(root, 'adapters-invalid', 'per-test-coverage.json'))).toBe(false);
       expect(confirmedRunnerOutcome(child.exitCode, 'unproven')).toBe('unknown');
       passed = true;
@@ -1427,6 +1557,7 @@ test('invalid map',()=>{globalThis.__stryker__.mutantCoverage=${map};expect(true
 
 test('real adapter parses plain TypeScript angle syntax and records the target assertion', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-typescript-syntax-'));
+
   try {
     const child = await runAdapterChild(
       root,
@@ -1435,6 +1566,7 @@ const identity = <T>(value: T): T => value;
 test('generic arrow and angle assertion', () => { expect(identity(<number>1)).toBe(2); });`,
       'syntax',
     );
+
     expect(child.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
     ]);
@@ -1448,12 +1580,14 @@ test('generic arrow and angle assertion', () => { expect(identity(<number>1)).to
 
 test('real adapter records async node assertion failures and keeps unrelated errors unproven', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-async-assertion-'));
+
   try {
     const assertionRun = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('async assertion failure', async () => { await assert.rejects(Promise.resolve('unchanged')); });\ntest('passing assert rejects', async () => { await assert.rejects(Promise.reject(new Error('expected'))); });\n`,
       'assertion',
     );
+
     expect(assertionRun.exitCode).toBe(1);
     expect(assertionRun.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'node-assert' },
@@ -1467,6 +1601,7 @@ test('real adapter records async node assertion failures and keeps unrelated err
       `import { test, expect } from 'bun:test';\ntest('async matcher failure', async () => { await expect(Promise.resolve(1)).resolves.toBe(2); });\n`,
       'matcher',
     );
+
     expect(matcherRun.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
     ]);
@@ -1478,6 +1613,7 @@ test('real adapter records async node assertion failures and keeps unrelated err
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('passing assert rejects', async () => { await assert.rejects(Promise.reject(new Error('expected'))); });\ntest('unrelated runtime failure', async () => { throw new Error('runtime failure'); });\n`,
       'runtime',
     );
+
     expect(runtimeRun.exitCode).toBe(1);
     expect(runtimeRun.events).toMatchObject([
       { kind: 'body', body_id: 2, assertion_cause: false, assertion_source: null },
@@ -1495,17 +1631,21 @@ test.each(['sync', 'async'] as const)(
   'real adapter keeps a consumed %s assertion error unproven when later thrown by the body',
   async (mode) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-consumed-assertion-'));
+
     try {
       const assertion = `let saved: unknown; const failingAssertion = () => { try { assert.equal(1, 2); } catch (error) { saved = error; throw error; } };`;
+
       const consumed =
         mode === 'sync'
           ? `expect(failingAssertion).toThrow();`
           : `try { failingAssertion(); } catch {} await expect(Promise.reject(saved)).rejects.toThrow();`;
+
       const child = await runAdapterChild(
         root,
         `import assert from 'node:assert/strict';\nimport { test, expect } from 'bun:test';\ntest('consumed assertion then body error', async () => { ${assertion} ${consumed} throw saved; });\n`,
         mode,
       );
+
       const classified = junitOutcome(child.junit, [child.selectedTest], [], child.events).outcome;
       expect(classified).toBe('unproven');
       expect(confirmedRunnerOutcome(child.exitCode, classified)).toBe('unknown');
@@ -1523,16 +1663,19 @@ test.each(['sync', 'async'] as const)(
   'real adapter clears a consumed node assert %s callback failure before a later body throw',
   async (mode) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-consumed-node-assert-'));
+
     try {
       const failing =
         mode === 'sync'
           ? `const fail = () => { try { assert.equal(1, 2); } catch (error) { saved = error; throw error; } }; assert.throws(fail);`
           : `const fail = async () => { try { assert.equal(1, 2); } catch (error) { saved = error; throw error; } }; await assert.rejects(fail);`;
+
       const child = await runAdapterChild(
         root,
         `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('consumed node assertion then body error', async () => { let saved: unknown; ${failing} throw saved; });\n`,
         `node-${mode}`,
       );
+
       const classified = junitOutcome(child.junit, [child.selectedTest], [], child.events).outcome;
       expect(classified).toBe('unproven');
       expect(confirmedRunnerOutcome(child.exitCode, classified)).toBe('unknown');
@@ -1546,12 +1689,14 @@ test.each(['sync', 'async'] as const)(
 
 test('real adapter binds each expanded table row to its own body ID', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-each-rows-'));
+
   try {
     const child = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest.each([[1], [2]])('row %i', value => { assert.equal(value, 0); });\n`,
       'each-rows',
     );
+
     expect(child.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'node-assert' },
       { kind: 'body', body_id: 2, assertion_cause: true, assertion_source: 'node-assert' },
@@ -1563,6 +1708,7 @@ test('real adapter binds each expanded table row to its own body ID', async () =
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest.each([{ value: 1 }, { value: 2 }])('object row $value', ({ value }) => { assert.equal(value, 0); });\n`,
       'each-object-rows',
     );
+
     expect(objectRows.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'node-assert' },
       { kind: 'body', body_id: 2, assertion_cause: true, assertion_source: 'node-assert' },
@@ -1575,15 +1721,18 @@ test('real adapter binds each expanded table row to its own body ID', async () =
 
 test('real adapter assigns a fresh body ID to every row when one each registrar is reused', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-each-reused-registrar-'));
+
   try {
     const child = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\nconst tupleRows = [[1, { row: 'tuple-1' }], [2, { row: 'tuple-2' }]] as const;\nconst tupleCases = test.each(tupleRows);\ntupleCases('tuple first %i', function (value, row) { if (arguments.length !== 2 || row !== tupleRows[value - 1]?.[1]) throw new Error('tuple callback arguments or object identity changed'); assert.equal(value, 0); });\ntupleCases('tuple second %i', function (value, row) { if (arguments.length !== 2 || row !== tupleRows[value - 1]?.[1]) throw new Error('tuple callback arguments or object identity changed'); assert.equal(value, 0); });\nconst objectRows = [{ value: 3 }, { value: 4 }];\nconst objectCases = test.each(objectRows);\nobjectCases('object first $value', function (row) { if (arguments.length !== 1 || (row !== objectRows[0] && row !== objectRows[1])) throw new Error('object callback arguments or identity changed'); assert.equal(row.value, 0); });\nobjectCases('object second $value', function (row) { if (arguments.length !== 1 || (row !== objectRows[0] && row !== objectRows[1])) throw new Error('object callback arguments or identity changed'); assert.equal(row.value, 0); });\n`,
       'each-reused-registrar',
     );
+
     const bodyEvents = child.events.filter(
       (event): event is Extract<(typeof child.events)[number], { kind: 'body' }> => event.kind === 'body',
     );
+
     expect(bodyEvents.map((event) => event.body_id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(bodyEvents).toMatchObject(
       Array.from({ length: 8 }, (_, index) => ({
@@ -1595,6 +1744,7 @@ test('real adapter assigns a fresh body ID to every row when one each registrar 
       })),
     );
     expect(bodyEvents).toHaveLength(8);
+
     for (const [id, testcase] of [
       [1, 'tuple first 1'],
       [2, 'tuple first 2'],
@@ -1607,6 +1757,7 @@ test('real adapter assigns a fresh body ID to every row when one each registrar 
     ] as const) {
       expect(child.junit).toContain(`name="[mutation-body:${id}] ${testcase}"`);
     }
+
     expect(junitOutcome(child.junit, [child.selectedTest], [], child.events).outcome).toBe('killed');
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -1615,6 +1766,7 @@ test('real adapter assigns a fresh body ID to every row when one each registrar 
 
 test('real adapter rejects repeated body IDs from retried executions', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-retry-rows-'));
+
   try {
     await expectRejection(
       runAdapterChild(
@@ -1631,12 +1783,14 @@ test('real adapter rejects repeated body IDs from retried executions', async () 
 
 test('real adapter preserves direct node assertion evidence when no consumer catches it', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-node-assert-positive-'));
+
   try {
     const child = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('direct node assertion failure', () => { assert.equal(1, 2); });\n`,
       'node-positive',
     );
+
     expect(child.events).toMatchObject([{ kind: 'body', assertion_cause: true, assertion_source: 'node-assert' }]);
     expect(junitOutcome(child.junit, [child.selectedTest], [], child.events).outcome).toBe('killed');
   } finally {
@@ -1646,16 +1800,19 @@ test('real adapter preserves direct node assertion evidence when no consumer cat
 
 test.each(['sync', 'async'] as const)('real adapter confirms an escaping %s callback matcher failure', async (mode) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-escaping-matcher-'));
+
   try {
     const assertion =
       mode === 'sync'
         ? `expect(() => assert.equal(1, 2)).toThrow('different expected error');`
         : `await expect(Promise.reject(new Error('actual error'))).rejects.toThrow('different expected error');`;
+
     const child = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test, expect } from 'bun:test';\ntest('escaping callback matcher', async () => { ${assertion} });\n`,
       mode,
     );
+
     expect(child.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
     ]);
@@ -1669,13 +1826,16 @@ test.each(['sync', 'async'] as const)('real adapter confirms an escaping %s call
 
 test('real adapter denies a mutation kill when fast-check wraps the matcher failure', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-property-wrapper-'));
+
   try {
     const fastCheck = import.meta.resolve('fast-check');
+
     const wrapped = await runAdapterChild(
       root,
       `import { test, expect } from 'bun:test';\nimport fc from ${JSON.stringify(fastCheck)};\ntest('wrapped property assertion', () => { fc.assert(fc.property(fc.constant(1), value => { expect(value).toBe(2); }), { numRuns: 1, seed: 20261010, endOnFailure: true }); });\n`,
       'wrapped-property',
     );
+
     expect(wrapped.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: false, assertion_source: 'bun-expect' },
     ]);
@@ -1689,6 +1849,7 @@ test('real adapter denies a mutation kill when fast-check wraps the matcher fail
       `import { test, expect } from 'bun:test';\ntest('direct property assertion', () => { expect(1).toBe(2); });\n`,
       'direct-property',
     );
+
     expect(direct.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
     ]);
@@ -1702,11 +1863,14 @@ test('real adapter denies a mutation kill when fast-check wraps the matcher fail
 
 test('real adapter confirms the original property matcher error without a wrapper assertion', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-original-property-[owned].'));
+
   try {
     const fastCheck = import.meta.resolve('fast-check');
     const propertyHelper = fileURLToPath(new URL('./helpers/assert-property.ts', import.meta.url));
+
     const propertyBody = (parameters: { seed: number; numRuns: number; path?: string }): string =>
       `import { test, expect } from 'bun:test';\nimport fc from ${JSON.stringify(fastCheck)};\nimport { assertProperty } from ${JSON.stringify(propertyHelper)};\ntest('original property assertion', () => { assertProperty(fc.property(fc.integer({ min: 1, max: 8 }), value => { process.stderr.write('VIDA_PROPERTY_SAMPLE:' + value + '\\n'); expect(value).toBe(0); }), ${JSON.stringify(parameters)}); });\n`;
+
     const original = await runAdapterChild(root, propertyBody({ numRuns: 8, seed: 20261010 }), 'original-property');
     expect(original.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
@@ -1715,8 +1879,10 @@ test('real adapter confirms the original property matcher error without a wrappe
     const originalOutcome = junitOutcome(original.junit, [original.selectedTest], [], original.events);
     expect(confirmedRunnerOutcome(original.exitCode, originalOutcome.outcome)).toBe('killed');
     const diagnostic = original.stderr.split('\n').find((line) => line.startsWith('VIDA property replay: '));
+
     if (diagnostic === undefined) throw new Error('Original property failure has no replay diagnostic');
     const replay: unknown = JSON.parse(diagnostic.slice('VIDA property replay: '.length));
+
     if (
       !replay ||
       typeof replay !== 'object' ||
@@ -1730,11 +1896,13 @@ test('real adapter confirms the original property matcher error without a wrappe
     expect(replay.path).toMatch(/^\d+(?::\d+)*$/u);
     const samples = original.stderr.split('\n').filter((line) => line.startsWith('VIDA_PROPERTY_SAMPLE:'));
     expect(samples.at(-1)).toBe('VIDA_PROPERTY_SAMPLE:1');
+
     const replayed = await runAdapterChild(
       root,
       propertyBody({ numRuns: 8, seed: replay.seed, path: replay.path }),
       'replayed-property',
     );
+
     expect(replayed.stderr.split('\n').filter((line) => line.startsWith('VIDA_PROPERTY_SAMPLE:'))).toEqual([
       'VIDA_PROPERTY_SAMPLE:1',
     ]);
@@ -1753,9 +1921,11 @@ test.each(['false', 'runtime', 'skipped', 'interrupted'] as const)(
   'real adapter denies property %s outcomes without an escaping matcher',
   async (mode) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-property-control-'));
+
     try {
       const fastCheck = import.meta.resolve('fast-check');
       const propertyHelper = fileURLToPath(new URL('./helpers/assert-property.ts', import.meta.url));
+
       const predicate =
         mode === 'false'
           ? 'expect(value).toBe(1); return false;'
@@ -1764,25 +1934,31 @@ test.each(['false', 'runtime', 'skipped', 'interrupted'] as const)(
             : mode === 'skipped'
               ? 'fc.pre(false);'
               : "throw new Error('interrupted predicate must not execute');";
+
       const bounds =
         mode === 'skipped' ? ', maxSkipsPerRun: 0' : mode === 'interrupted' ? ', interruptAfterTimeLimit: 0' : '';
+
       const control = await runAdapterChild(
         root,
         `import { test, expect } from 'bun:test';\nimport fc from ${JSON.stringify(fastCheck)};\nimport { assertProperty } from ${JSON.stringify(propertyHelper)};\ntest('unconfirmed property ${mode}', () => { assertProperty(fc.property(fc.constant(1), value => { ${predicate} }), { numRuns: 1, seed: 20261010 ${bounds} }); });\n`,
         mode,
       );
+
       expect(control.events).toMatchObject([
         { kind: 'body', body_id: 1, assertion_cause: false, assertion_source: null },
       ]);
       expect(control.events).toHaveLength(1);
+
       if (mode === 'interrupted') {
         expect(control.stderr).toContain('"interrupted":true');
         expect(control.stderr).toContain('"runs":0');
       }
+
       if (mode === 'skipped') {
         expect(control.stderr).toContain('Property check did not complete:');
         expect(control.stderr).toContain('"skips":1');
       }
+
       expect(() => junitOutcome(control.junit, [control.selectedTest], [], control.events)).toThrow(
         'JUnit failure is not proven to be a Bun assertion failure.',
       );
@@ -1794,6 +1970,7 @@ test.each(['false', 'runtime', 'skipped', 'interrupted'] as const)(
 
 test('real adapter confirms failure when the shared rejection helper receives fulfillment', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-rejection-helper-'));
+
   try {
     const helperPath = fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url));
     const copiedHelperPath = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
@@ -1801,11 +1978,13 @@ test('real adapter confirms failure when the shared rejection helper receives fu
     const helperBytes = await readFile(helperPath);
     await writeFile(copiedHelperPath, helperBytes);
     expect(await readFile(copiedHelperPath)).toEqual(helperBytes);
+
     const child = await runAdapterChild(
       root,
       `import { test } from 'bun:test';\nimport { expectRejection } from ${JSON.stringify(copiedHelperPath)};\ntest('fulfilled operation fails the helper assertion', async () => { await expectRejection(Promise.resolve('unexpected fulfillment')); });\n`,
       'helper',
     );
+
     expect(child.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'bun-expect' },
     ]);
@@ -1819,6 +1998,7 @@ test('real adapter confirms failure when the shared rejection helper receives fu
 test('real adapter observes node assert in shared async return helper for undefined and synchronous failures', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-async-returned-helper-'));
   let completed = false;
+
   try {
     const helperPath = fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url));
     const copiedHelperPath = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
@@ -1832,6 +2012,7 @@ test('real adapter observes node assert in shared async return helper for undefi
       `import { test } from 'bun:test';\nimport { expectAsyncReturned } from ${JSON.stringify(copiedHelperPath)};\ntest('fulfilled undefined is returned', async () => { const value = await expectAsyncReturned(async () => undefined); if (value !== undefined) throw new Error('undefined fulfillment was not preserved'); });\ntest('rejected undefined fails the success helper', async () => { await expectAsyncReturned(async () => { throw undefined; }); });\ntest('synchronous TypeError fails the success helper', async () => { await expectAsyncReturned(() => { throw new TypeError('optional result failed before returning a promise'); }); });\n`,
       'async-returned-helper',
     );
+
     expect(child.events).toEqual([
       {
         schema: 'MutationBodyEvent/v1',
@@ -1890,6 +2071,7 @@ test('real adapter observes node assert in shared async return helper for undefi
 test('real adapter attributes the maintained synchronous return helper through imported node assert', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-sync-returned-helper-'));
   let completed = false;
+
   try {
     const sourceHelper = fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url));
     const candidateHelper = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
@@ -1899,12 +2081,14 @@ test('real adapter attributes the maintained synchronous return helper through i
     expect(await readFile(candidateHelper, 'utf8')).toBe(original);
 
     const imported = JSON.stringify(candidateHelper);
+
     const passing = await runAdapterChild(
       root,
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\nimport { expectReturned } from ${imported};\ntest('ordinary return is preserved', () => { assert.equal(expectReturned(() => 42), 42); });\ntest('undefined return is preserved', () => { assert.equal(expectReturned(() => undefined), undefined); });\n`,
       'sync-return-pass',
       { exitCode: 0 },
     );
+
     expect(passing.events).toEqual([]);
     expect(junitOutcome(passing.junit, [passing.selectedTest], [], passing.events)).toMatchObject({
       tests: 2,
@@ -1918,6 +2102,7 @@ test('real adapter attributes the maintained synchronous return helper through i
       `import { test } from 'bun:test';\nimport { expectReturned } from ${imported};\ntest('throwing undefined is an assertion failure', () => { let caught: unknown; try { expectReturned(() => { throw undefined; }); } catch (error) { caught = error; } if (!(caught instanceof Error) || caught.name !== 'AssertionError' || !('actual' in caught) || caught.actual !== undefined) throw new Error('throw undefined did not preserve the node assertion actual'); process.stderr.write("VIDA_SYNC_THROW_UNDEFINED_ACTUAL_OK" + String.fromCharCode(10)); throw caught; });\n`,
       'sync-return-undefined',
     );
+
     expect(thrownUndefined.stderr).toContain('VIDA_SYNC_THROW_UNDEFINED_ACTUAL_OK');
     expect(thrownUndefined.events).toEqual([
       {
@@ -1929,12 +2114,14 @@ test('real adapter attributes the maintained synchronous return helper through i
         assertion_source: 'node-assert',
       },
     ]);
+
     const thrownOutcome = junitOutcome(
       thrownUndefined.junit,
       [thrownUndefined.selectedTest],
       [],
       thrownUndefined.events,
     );
+
     expect(thrownOutcome).toMatchObject({ assertions: 0, failures: 1, errors: 0, outcome: 'killed' });
     expect(confirmedRunnerOutcome(thrownUndefined.exitCode, thrownOutcome.outcome)).toBe('killed');
 
@@ -1943,6 +2130,7 @@ test('real adapter attributes the maintained synchronous return helper through i
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('native assert argument error is not an assertion kill', () => { let caught: unknown; try { assert.doesNotThrow(null as never); } catch (error) { caught = error; } if (!(caught instanceof TypeError)) throw new Error('invalid doesNotThrow argument did not produce a TypeError'); process.stderr.write("VIDA_NATIVE_ASSERT_ARGUMENT_TYPEERROR" + String.fromCharCode(10)); throw caught; });\n`,
       'sync-return-invalid-assert-argument',
     );
+
     expect(invalidArgument.stderr).toContain('VIDA_NATIVE_ASSERT_ARGUMENT_TYPEERROR');
     expect(invalidArgument.events).toMatchObject([
       { kind: 'body', body_id: 1, assertion_cause: true, assertion_source: 'node-assert' },
@@ -1956,6 +2144,7 @@ test('real adapter attributes the maintained synchronous return helper through i
       `import assert from 'node:assert/strict';\nimport { test } from 'bun:test';\ntest('runtime error after successful assertion is unrelated', () => { assert.equal(1, 1); throw new Error('runtime failure'); });\n`,
       'sync-return-unrelated-runtime',
     );
+
     expect(unrelatedRuntime.events).toEqual([
       {
         schema: 'MutationBodyEvent/v1',
@@ -1978,6 +2167,7 @@ test('real adapter attributes the maintained synchronous return helper through i
 
 test('child health failures never become assertion-confirmed mutation kills', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-child-health-'));
+
   try {
     const helperPath = path.join(root, 'tests', 'helpers', 'synchronous-child-outcome.ts');
     await mkdir(path.dirname(helperPath), { recursive: true });
@@ -1985,6 +2175,7 @@ test('child health failures never become assertion-confirmed mutation kills', as
       helperPath,
       await readFile(fileURLToPath(new URL('./helpers/synchronous-child-outcome.ts', import.meta.url))),
     );
+
     const cases = [
       { status: 1, signal: null, stdout: 'COMPLETE', stderr: '' },
       { status: null, signal: 'SIGKILL', stdout: 'COMPLETE', stderr: '' },
@@ -1994,13 +2185,16 @@ test('child health failures never become assertion-confirmed mutation kills', as
       { status: 0, stdout: 'COMPLETE', stderr: '' },
       { status: 0, signal: '', stdout: 'COMPLETE', stderr: '' },
     ];
+
     const child = await runAdapterChild(
       root,
       `import { test } from 'bun:test';\nimport { requireSynchronousChildSuccess } from ${JSON.stringify(helperPath)};\n${cases.map((result, index) => `test('child health ${index}', () => requireSynchronousChildSuccess(${JSON.stringify(result)}, 'COMPLETE'));`).join('\n')}\n`,
       'child-health',
     );
+
     expect(child.exitCode).toBe(1);
     expect(child.events).toHaveLength(cases.length);
+
     for (const event of child.events)
       expect(event).toMatchObject({ kind: 'body', assertion_cause: false, assertion_source: null });
     expect(() => junitOutcome(child.junit, [child.selectedTest], [], child.events)).toThrow(
@@ -2014,6 +2208,7 @@ test('child health failures never become assertion-confirmed mutation kills', as
 
 test('real adapter keeps a consumed helper assertion unproven across module boundaries', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-helper-consumed-'));
+
   try {
     const helperPath = path.join(root, 'tests', 'helpers', 'consumed.ts');
     await mkdir(path.dirname(helperPath), { recursive: true });
@@ -2021,11 +2216,13 @@ test('real adapter keeps a consumed helper assertion unproven across module boun
       helperPath,
       `import { expect } from 'bun:test';\nexport function consumedFailure() { let saved: unknown; expect(() => { try { expect(1).toBe(2); } catch (error) { saved = error; throw error; } }).toThrow(); return saved; }\n`,
     );
+
     const child = await runAdapterChild(
       root,
       `import { test } from 'bun:test';\nimport { consumedFailure } from ${JSON.stringify(helperPath)};\ntest('consumed helper failure', async () => { await Promise.resolve(); throw consumedFailure(); });\n`,
       'helper-consumed',
     );
+
     expect(child.events).toMatchObject([{ kind: 'body', body_id: 1, assertion_cause: false, assertion_source: null }]);
     expect(child.events).toHaveLength(1);
     const classified = junitOutcome(child.junit, [child.selectedTest], [], child.events).outcome;
@@ -2038,6 +2235,7 @@ test('real adapter keeps a consumed helper assertion unproven across module boun
 
 test('real adapter isolates overlapping helper assertion and runtime failures', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-helper-overlap-'));
+
   try {
     const helperPath = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
     await mkdir(path.dirname(helperPath), { recursive: true });
@@ -2045,11 +2243,13 @@ test('real adapter isolates overlapping helper assertion and runtime failures', 
       helperPath,
       await readFile(fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url))),
     );
+
     const child = await runAdapterChild(
       root,
       `import { test } from 'bun:test';\nimport { expectRejection } from ${JSON.stringify(helperPath)};\nlet arrived = 0; let release: () => void; const joined = new Promise<void>(resolve => { release = resolve; }); function rendezvous() { if (++arrived === 2) release(); return joined; }\ntest.concurrent('helper assertion', async () => { await rendezvous(); await expectRejection(Promise.resolve('fulfilled')); });\ntest.concurrent('runtime failure', async () => { await rendezvous(); throw new Error('unrelated runtime failure'); });\n`,
       'helper-overlap',
     );
+
     expect(child.events).toHaveLength(2);
     expect(child.events.find((event) => event.kind === 'body' && event.body_id === 1)).toMatchObject({
       kind: 'body',

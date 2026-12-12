@@ -39,6 +39,7 @@ afterAll(() => {
 function newTemporaryRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-project-paths-'));
   temporaryRoots.push(root);
+
   return root;
 }
 

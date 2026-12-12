@@ -66,15 +66,19 @@ let caseCompleted = false;
 let projectAuthorityFixtureRoot: string | undefined;
 const { repositoryRoot } = configuredTestContext();
 const bundleRoot = path.resolve(import.meta.dirname, '../..');
+
 const fixtureFiles = ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'].map(
   (file) => [file, readFileSync(path.join(repositoryRoot, file))] as const,
 );
+
 const documentationPolicy = readFileSync(
   path.join(repositoryRoot, 'docs/agent-instructions/documentation-policy.v1.json'),
 );
+
 const initializationSchemaSha256 = createHash('sha256')
   .update(readFileSync(path.join(bundleRoot, 'schemas/runtime-initialization.v1.schema.json')))
   .digest('hex');
+
 const initializationTemplates = fixtureInitializationTemplates(repositoryRoot, bundleRoot);
 
 async function expectInitializationResult<T>(action: () => Promise<T>): Promise<T> {
@@ -82,6 +86,7 @@ async function expectInitializationResult<T>(action: () => Promise<T>): Promise<
   await assert.doesNotReject(async () => {
     result = await action();
   });
+
   return result;
 }
 
@@ -94,6 +99,7 @@ async function expectNoRetryDelay<T>(action: () => Promise<T>): Promise<T> {
     retrySleeps += 1;
     throw new Error('Initialization scheduled a forbidden retry delay');
   }) as typeof Bun.sleep;
+
   try {
     try {
       result = await action();
@@ -104,8 +110,11 @@ async function expectNoRetryDelay<T>(action: () => Promise<T>): Promise<T> {
     Bun.sleep = originalSleep;
   }
   // Preserve a primary assertion, but always reject an attempted forbidden retry.
+
   if (!failure || retrySleeps !== 0) expect(retrySleeps).toBe(0);
+
   if (failure) throw failure.error;
+
   return result;
 }
 
@@ -122,29 +131,36 @@ async function expectAdmissionExpiry(
   let clockAdvanced = false;
   Date.now = () => startedWallTime;
   let binding: Promise<unknown>;
+
   try {
     binding = action();
   } catch (error) {
     Date.now = originalNow;
     throw error;
   }
+
   const observedBinding = binding.then(
     () => {
       bindingSettled = true;
+
       return { status: 'fulfilled' as const };
     },
     (error: unknown) => {
       bindingSettled = true;
+
       return { status: 'rejected' as const, error };
     },
   );
+
   let bodyFailure: { readonly error: unknown } | undefined;
   let drainFailure: { readonly error: unknown } | undefined;
+
   try {
     const firstAttempt = await Promise.race([
       observedBinding.then(({ status }) => status),
       new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 25)),
     ]);
+
     expect(firstAttempt).toBe('pending');
     expect(originalNow()).toBeLessThan(deadline);
     assertRetainedState();
@@ -152,12 +168,15 @@ async function expectAdmissionExpiry(
     Date.now = () => deadline;
     clockAdvanced = true;
     expect(Date.now()).toBe(deadline);
+
     try {
       await expectNoRetryDelay(() => binding);
     } catch (error) {
       caught = error;
     }
+
     expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
+
     if (caught instanceof RuntimeInitializationBindingError)
       expect(caught.cause).toBeInstanceOf(SafeRepositoryLockContentionError);
   } catch (error) {
@@ -168,6 +187,7 @@ async function expectAdmissionExpiry(
         Date.now = () => deadline;
         clockAdvanced = true;
         const drained = await expectNoRetryDelay(() => observedBinding);
+
         if (
           drained.status === 'fulfilled' ||
           !(drained.error instanceof RuntimeInitializationBindingError) ||
@@ -194,12 +214,16 @@ async function expectAdmissionExpiry(
       Date.now = originalNow;
     }
   }
+
   if (bodyFailure !== undefined && drainFailure !== undefined)
     throw new AggregateError([bodyFailure.error, drainFailure.error], `${label} assertion and binding drain failed`, {
       cause: bodyFailure.error,
     });
+
   if (bodyFailure !== undefined) throw bodyFailure.error;
+
   if (drainFailure !== undefined) throw drainFailure.error;
+
   return caught;
 }
 
@@ -209,16 +233,19 @@ beforeEach(() => {
   database = undefined;
   racers = [];
   root = mkdtempSync(path.join(tmpdir(), 'vida-init-binding-'));
+
   for (const [file, bytes] of fixtureFiles) writeFileSync(path.join(root, file), bytes);
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), documentationPolicy);
   mkdirSync(path.join(root, '.agent'));
   const config = loadRuntimeConfig(root);
+
   const workspaceId = canonicalJsonDigest({
     schema: 'WorkspaceIdentity/v1',
     repository_id: config.repository.repository_id,
     repository_root: realpathSync.native(root),
   });
+
   receiptPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
   receipt = {
     schema: 'RuntimeInitialization/v1',
@@ -241,9 +268,11 @@ beforeEach(() => {
 
 afterEach(async () => {
   __setFsSafeTestHooksForTest(undefined);
+
   for (const racer of racers)
     if (racer.child.exitCode === null && racer.child.signalCode === null) racer.child.kill('SIGKILL');
   const racerOutcomes = await Promise.allSettled(racers.map((racer) => racer.done));
+
   for (let index = 0; index < racers.length; index += 1) {
     const racer = racers[index]!;
     const outcome = racerOutcomes[index]!;
@@ -254,41 +283,56 @@ afterEach(async () => {
       signalCode: racer.child.signalCode,
     });
   }
+
   racers = [];
+
   if (projectAuthorityFixtureRoot !== undefined) {
     if (!caseCompleted) {
       console.error('INIT_V2_AUTHORITY_FIXTURE_RETAINED', { root: projectAuthorityFixtureRoot, caseCompleted });
     } else {
       rmSync(projectAuthorityFixtureRoot, { recursive: true, force: true });
     }
+
     projectAuthorityFixtureRoot = undefined;
   }
+
   let closeFailure: { readonly error: unknown } | undefined;
+
   if (database) {
     try {
       closeWorkspaceDatabaseWithAdmission(database);
     } catch (error) {
       closeFailure = { error };
     }
+
     if (closeFailure === undefined) database = undefined;
   }
+
   if (root.length === 0) {
     console.error('INIT_FIXTURE_ROOT_NOT_CREATED', { caseCompleted, closeFailure });
+
     if (closeFailure !== undefined) throw closeFailure.error;
+
     return;
   }
+
   if (!caseCompleted || closeFailure !== undefined) {
     console.error('INIT_FIXTURE_ROOT_RETAINED', { root, caseCompleted, closeFailure });
+
     if (closeFailure !== undefined) throw closeFailure.error;
+
     return;
   }
+
   console.error('INIT_FIXTURE_ROOT_REMOVE_START', { root });
+
   try {
     rmSync(root, { recursive: true, force: true });
   } catch (error) {
     console.error('INIT_FIXTURE_ROOT_REMOVE_FAILED', { root, error });
     throw error;
   }
+
   console.error('INIT_FIXTURE_ROOT_REMOVED', { root });
 });
 
@@ -298,6 +342,7 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
   );
   const loadedConfig = loadRuntimeConfig(root);
   const other = mkdtempSync(path.join(tmpdir(), 'vida-other-workspace-'));
+
   try {
     expect(expectReturned(() => deriveWorkspaceId(receipt.repository_id, other))).not.toBe(receipt.workspace_id);
     expect(() => readRuntimeInitializationAuthority(other, loadedConfig)).toThrow(
@@ -306,12 +351,15 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
   } finally {
     rmSync(other, { recursive: true, force: true });
   }
+
   let invalidIdentity: unknown;
+
   try {
     deriveWorkspaceId('Invalid Repository ID', root);
   } catch (error) {
     invalidIdentity = error;
   }
+
   expect(invalidIdentity).toBeInstanceOf(WorkspaceIdentityError);
   expect(invalidIdentity).toMatchObject({
     name: 'WorkspaceIdentityError',
@@ -319,11 +367,13 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
     message: 'repository identity is invalid',
   });
   let numericIdentityFailure: unknown;
+
   try {
     deriveWorkspaceId(123 as unknown as string, root);
   } catch (error) {
     numericIdentityFailure = error;
   }
+
   expect(numericIdentityFailure).toBeInstanceOf(WorkspaceIdentityError);
   expect(numericIdentityFailure).toMatchObject({
     name: 'WorkspaceIdentityError',
@@ -332,18 +382,23 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
   });
 
   let identityCoercions = 0;
+
   const observableIdentity = {
     toString: () => {
       identityCoercions++;
+
       return 'valid-repository';
     },
   } as unknown as string;
+
   let observableIdentityFailure: unknown;
+
   try {
     deriveWorkspaceId(observableIdentity, root);
   } catch (error) {
     observableIdentityFailure = error;
   }
+
   expect(observableIdentityFailure).toBeInstanceOf(WorkspaceIdentityError);
   expect(observableIdentityFailure).toMatchObject({
     name: 'WorkspaceIdentityError',
@@ -354,17 +409,20 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
 
   for (const validIdentity of ['a', '0'])
     expect(expectReturned(() => deriveWorkspaceId(validIdentity, root))).toMatch(/^[a-f0-9]{64}$/u);
+
   for (const invalidId of ['A', '', '-a', 'a_'])
     expect(() => deriveWorkspaceId(invalidId, root)).toThrow('repository identity is invalid');
   expect(expectReturned(() => deriveWorkspaceId('another-repository', root))).not.toBe(receipt.workspace_id);
   expect(expectReturned(() => deriveWorkspaceId('a'.repeat(64), root))).toMatch(/^[a-f0-9]{64}$/u);
   expect(() => deriveWorkspaceId('a'.repeat(65), root)).toThrow('repository identity is invalid');
   let relativeRootError: unknown;
+
   try {
     deriveWorkspaceId(receipt.repository_id, 'relative/root');
   } catch (error) {
     relativeRootError = error;
   }
+
   expect(relativeRootError).toBeInstanceOf(WorkspaceIdentityError);
   expect(relativeRootError).toMatchObject({
     name: 'WorkspaceIdentityError',
@@ -378,6 +436,7 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
   expect(() => deriveWorkspaceId(receipt.repository_id, receiptPath)).toThrow(
     'repository root must be a non-link directory',
   );
+
   if (process.platform === 'linux') {
     const linkedRoot = path.join(root, 'linked-checkout');
     symlinkSync(root, linkedRoot, 'dir');
@@ -386,6 +445,7 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
     );
     unlinkSync(linkedRoot);
   }
+
   const authority = expectReturned(() => readRuntimeInitializationAuthority(root, loadedConfig));
   expect(authority).toEqual({
     format: 'RuntimeInitialization/v1',
@@ -415,11 +475,13 @@ test('reads v2 initialization authority from a completed real project upgrade', 
   const projectReceiptPath = path.join(projectRoot, '.vida/runtime-initialization.v2.json');
   const projectReceiptBytes = readFileSync(projectReceiptPath);
   let legacyConfigFailure: unknown;
+
   try {
     readRuntimeInitializationAuthority(projectRoot, legacyConfig);
   } catch (error) {
     legacyConfigFailure = error;
   }
+
   expect(legacyConfigFailure).toBeInstanceOf(RuntimeInitializationBindingError);
   expect(legacyConfigFailure).toMatchObject({
     name: 'RuntimeInitializationBindingError',
@@ -456,6 +518,7 @@ test('reads v2 initialization authority from a completed real project upgrade', 
   expect(databaseRelativePath).toBe(PROJECT_WORKSPACE_DATABASE_PATH);
   const bindingDatabase = openHostStateDatabase(projectRoot, databaseRelativePath, authority.binding.workspace_id);
   let bindingFailure: { error: unknown } | undefined;
+
   try {
     const bindingStore = new HostStateStore(
       bindingDatabase,
@@ -470,6 +533,7 @@ test('reads v2 initialization authority from a completed real project upgrade', 
       },
       projectRoot,
     );
+
     const bound = await expectAsyncReturned(() => bindRuntimeInitialization(projectRoot, bindingStore));
     expect(bound).toEqual({ ...authority.receipt, workspace_binding_status: 'bound' });
     const boundBytes = readFileSync(projectReceiptPath);
@@ -479,15 +543,18 @@ test('reads v2 initialization authority from a completed real project upgrade', 
   } catch (error) {
     bindingFailure = { error };
   }
+
   completeOwnedCleanup(
     [
       () => {
         closeWorkspaceDatabaseWithAdmission(bindingDatabase);
+
         return undefined;
       },
     ],
     bindingFailure,
   );
+
   if (bindingFailure) throw bindingFailure.error;
   caseCompleted = true;
 }, 90_000);
@@ -500,6 +567,7 @@ test('same workspace binding is idempotent under concurrent callers', async () =
   const originalConfigDigest = receipt.config_digest;
   const sourceDocument = parseDocument(readFileSync(configPath, 'utf8'));
   const projectsNode = sourceDocument.get('projects', true);
+
   if (!isSeq(projectsNode) || projectsNode.items.length < 2)
     throw new Error('Runtime configuration needs at least two projects for order coverage.');
   projectsNode.items.reverse();
@@ -518,6 +586,7 @@ test('same workspace binding is idempotent under concurrent callers', async () =
     expectInitializationResult(() => bindRuntimeInitialization(root, store)),
     expectInitializationResult(() => bindRuntimeInitialization(root, store)),
   ]);
+
   expect(results[0]).toEqual({ ...receipt, workspace_binding_status: 'bound' });
   expect(results[1]).toEqual(results[0]);
   const boundBytes = readFileSync(receiptPath);
@@ -529,8 +598,10 @@ test('same workspace binding is idempotent under concurrent callers', async () =
 test('workspace binding retries a read-only activation preflight while its owned reclaim guard remains', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const vida = path.join(root, '.vida');
   mkdirSync(vida, { recursive: true });
   expect(existsSync(path.join(vida, 'activation.v1.json'))).toBe(false);
@@ -539,6 +610,7 @@ test('workspace binding retries a read-only activation preflight while its owned
   const guardIdentity = lstatSync(guardPath);
   const receiptBytes = readFileSync(receiptPath);
   const binding = bindRuntimeInitialization(root, store);
+
   try {
     const firstAttempt = await Promise.race([
       binding.then(
@@ -547,6 +619,7 @@ test('workspace binding retries a read-only activation preflight while its owned
       ),
       new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 25)),
     ]);
+
     expect(firstAttempt).toBe('pending');
     expect(readFileSync(receiptPath)).toEqual(receiptBytes);
     const retainedGuard = lstatSync(guardPath);
@@ -554,8 +627,10 @@ test('workspace binding retries a read-only activation preflight while its owned
     expect(retainedGuard.ino).toBe(guardIdentity.ino);
   } finally {
     const currentGuard = lstatSync(guardPath);
+
     if (currentGuard.dev === guardIdentity.dev && currentGuard.ino === guardIdentity.ino) rmdirSync(guardPath);
   }
+
   expect(await expectInitializationResult(() => binding)).toEqual({ ...receipt, workspace_binding_status: 'bound' });
   caseCompleted = true;
 });
@@ -563,8 +638,10 @@ test('workspace binding retries a read-only activation preflight while its owned
 test('workspace binding retains receipt and exact reclaim guard after read-only preflight contention expires', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const vida = path.join(root, '.vida');
   mkdirSync(vida, { recursive: true });
   expect(existsSync(path.join(vida, 'activation.v1.json'))).toBe(false);
@@ -572,6 +649,7 @@ test('workspace binding retains receipt and exact reclaim guard after read-only 
   mkdirSync(guardPath);
   const guardIdentity = lstatSync(guardPath);
   const receiptBytes = readFileSync(receiptPath);
+
   const caught = await expectAdmissionExpiry(
     () => bindRuntimeInitialization(root, store),
     () => {
@@ -582,7 +660,9 @@ test('workspace binding retains receipt and exact reclaim guard after read-only 
     },
     'read-only preflight',
   );
+
   expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
+
   if (caught instanceof RuntimeInitializationBindingError)
     expect(caught.cause).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
@@ -590,6 +670,7 @@ test('workspace binding retains receipt and exact reclaim guard after read-only 
   expect(retainedGuard.dev).toBe(guardIdentity.dev);
   expect(retainedGuard.ino).toBe(guardIdentity.ino);
   const currentGuard = lstatSync(guardPath);
+
   if (currentGuard.dev === guardIdentity.dev && currentGuard.ino === guardIdentity.ino) rmdirSync(guardPath);
   caseCompleted = true;
 });
@@ -597,8 +678,10 @@ test('workspace binding retains receipt and exact reclaim guard after read-only 
 test('workspace binding retains receipt and lock reclaim guard when contention expires at the deadline', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const guardPath = path.join(path.dirname(receiptPath), path.basename(receiptPath) + '.lock.reclaim');
   mkdirSync(guardPath);
   const guardIdentity = lstatSync(guardPath);
@@ -606,6 +689,7 @@ test('workspace binding retains receipt and lock reclaim guard when contention e
   const receiptIdentity = lstatSync(receiptPath);
   const databasePath = path.join(root, '.agent/host.sqlite');
   const hostSnapshot = readFileSync(databasePath);
+
   const caught = await expectAdmissionExpiry(
     () => bindRuntimeInitialization(root, store),
     () => {
@@ -620,7 +704,9 @@ test('workspace binding retains receipt and lock reclaim guard when contention e
     },
     'receipt lock admission',
   );
+
   expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
+
   if (caught instanceof RuntimeInitializationBindingError)
     expect(caught.cause).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
@@ -632,6 +718,7 @@ test('workspace binding retains receipt and lock reclaim guard when contention e
   expect(retainedGuard.dev).toBe(guardIdentity.dev);
   expect(retainedGuard.ino).toBe(guardIdentity.ino);
   const currentGuard = lstatSync(guardPath);
+
   if (currentGuard.dev === guardIdentity.dev && currentGuard.ino === guardIdentity.ino) rmdirSync(guardPath);
   caseCompleted = true;
 });
@@ -654,42 +741,54 @@ async function captureReplacementFailure(
   const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   await import('../../src/runtime-initialization.ts');
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
+
   const injectedCause =
     failureMode === 'typed-contention' ? new Error('replacement owner still holds the receipt lock') : undefined;
+
   const injectedContention =
     injectedCause !== undefined
       ? new originalSafeExports.SafeRepositoryLockContentionError('bind runtime initialization', injectedCause)
       : undefined;
+
   let isolatedBindingError: typeof RuntimeInitializationBindingError | undefined;
   let replaceAttempts = 0;
   let guardIdentity: { readonly dev: number; readonly ino: number } | undefined;
   let caught: unknown;
+
   try {
     await mock.module(safeModuleUrl, () => ({
       ...originalSafeExports,
       requireSafeRepositoryAccess: (requestedRoot: string) => {
         const access = originalSafeExports.requireSafeRepositoryAccess(requestedRoot);
+
         if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
         const replaceAtomic = access.replaceAtomicAsync;
+
         return {
           ...access,
           replaceAtomicAsync: async (...args: Parameters<typeof replaceAtomic>) => {
             replaceAttempts += 1;
+
             if (injectedContention !== undefined) throw injectedContention;
+
             if (failureMode === 'real-guard-contention') {
               mkdirSync(guardPath);
               const stats = lstatSync(guardPath);
               guardIdentity = { dev: stats.dev, ino: stats.ino };
+
               return replaceAtomic(...args);
             }
+
             throw undefined;
           },
         };
       },
     }));
+
     const isolatedInitialization = (await import(
       `${initModuleUrl}?replacement-fault=${randomUUID()}`
     )) as typeof import('../../src/runtime-initialization.ts');
+
     isolatedBindingError = isolatedInitialization.RuntimeInitializationBindingError;
     await expectNoRetryDelay(() => isolatedInitialization.bindRuntimeInitialization(root, store));
   } catch (error) {
@@ -701,6 +800,7 @@ async function captureReplacementFailure(
   if (isolatedBindingError === undefined)
     throw new Error('Fresh initialization module was not imported.', { cause: caught });
   expect(caught).toBeInstanceOf(isolatedBindingError);
+
   if (!(caught instanceof isolatedBindingError))
     throw new Error('Replacement failure was not wrapped as a runtime initialization binding error.', {
       cause: caught,
@@ -708,17 +808,21 @@ async function captureReplacementFailure(
   expect(caught).toMatchObject({ name: 'RuntimeInitializationBindingError', code: 'GAP-RUNTIME-INIT-BIND-001' });
   expect(replaceAttempts).toBe(1);
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
+
   return { caught, injectedContention, injectedCause, receiptBytes, guardIdentity };
 }
 
 test('workspace binding does not retry typed contention from the receipt replacement effect', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const { caught, injectedContention, injectedCause } = await captureReplacementFailure('typed-contention');
   expect(injectedContention).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(injectedCause).toBeInstanceOf(Error);
+
   if (injectedContention === undefined || injectedCause === undefined)
     throw new Error('Typed replacement contention fixture was not created.');
   expect(injectedContention.cause).toBe(injectedCause);
@@ -728,12 +832,14 @@ test('workspace binding does not retry typed contention from the receipt replace
   expect(realContention.caught.cause).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(readFileSync(receiptPath)).toEqual(realContention.receiptBytes);
   const guardIdentity = realContention.guardIdentity;
+
   if (guardIdentity === undefined) throw new Error('real replacement contention did not create a reclaim guard');
   const guardPath = path.join(path.dirname(receiptPath), '.' + path.basename(receiptPath) + '.cas.lock.reclaim');
   const retainedGuard = lstatSync(guardPath);
   expect(retainedGuard.dev).toBe(guardIdentity.dev);
   expect(retainedGuard.ino).toBe(guardIdentity.ino);
   const currentGuard = lstatSync(guardPath);
+
   if (currentGuard.dev === retainedGuard.dev && currentGuard.ino === retainedGuard.ino) rmdirSync(guardPath);
   caseCompleted = true;
 });
@@ -741,8 +847,10 @@ test('workspace binding does not retry typed contention from the receipt replace
 test('workspace binding denies an unsafe activation reclaim guard without retrying', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const vida = path.join(root, '.vida');
   mkdirSync(vida, { recursive: true });
   expect(existsSync(path.join(vida, 'activation.v1.json'))).toBe(false);
@@ -752,16 +860,20 @@ test('workspace binding denies an unsafe activation reclaim guard without retryi
   const guardIdentity = lstatSync(guardPath);
   const receiptBytes = readFileSync(receiptPath);
   let caught: unknown;
+
   try {
     await expectNoRetryDelay(() => bindRuntimeInitialization(root, store));
   } catch (error) {
     caught = error;
   }
+
   expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
+
   if (caught instanceof RuntimeInitializationBindingError) {
     expect(caught.cause).toBeInstanceOf(Error);
     expect(caught.cause).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   }
+
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
   const retainedGuard = lstatSync(guardPath);
   expect(retainedGuard.dev).toBe(guardIdentity.dev);
@@ -774,8 +886,10 @@ test('workspace binding denies an unsafe activation reclaim guard without retryi
 test('workspace binding waits for an owned activation lock quarantine to clear before binding once', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const vida = path.join(root, '.vida');
   mkdirSync(vida, { recursive: true });
   const lockName = '.activation.v1.json.cas.lock';
@@ -788,6 +902,7 @@ test('workspace binding waits for an owned activation lock quarantine to clear b
   const databasePath = path.join(root, '.agent/host.sqlite');
   const hostSnapshot = readFileSync(databasePath);
   const binding = bindRuntimeInitialization(root, store);
+
   const firstAttempt = await Promise.race([
     binding.then(
       () => 'fulfilled',
@@ -795,6 +910,7 @@ test('workspace binding waits for an owned activation lock quarantine to clear b
     ),
     new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 25)),
   ]);
+
   expect(firstAttempt).toBe('pending');
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
   const retainedReceipt = lstatSync(receiptPath);
@@ -804,6 +920,7 @@ test('workspace binding waits for an owned activation lock quarantine to clear b
   const retainedQuarantine = lstatSync(quarantinePath);
   expect(retainedQuarantine.dev).toBe(quarantineIdentity.dev);
   expect(retainedQuarantine.ino).toBe(quarantineIdentity.ino);
+
   if (retainedQuarantine.dev === quarantineIdentity.dev && retainedQuarantine.ino === quarantineIdentity.ino)
     unlinkSync(quarantinePath);
   const bound = await expectInitializationResult(() => binding);
@@ -819,8 +936,10 @@ test('workspace binding waits for an owned activation lock quarantine to clear b
 test('workspace binding retains an orphan activation lock quarantine after read admission expires', async () => {
   if (process.platform !== 'linux') {
     caseCompleted = true;
+
     return;
   }
+
   const vida = path.join(root, '.vida');
   mkdirSync(vida, { recursive: true });
   const lockName = '.activation.v1.json.cas.lock';
@@ -832,6 +951,7 @@ test('workspace binding retains an orphan activation lock quarantine after read 
   const receiptIdentity = lstatSync(receiptPath);
   const databasePath = path.join(root, '.agent/host.sqlite');
   const hostSnapshot = readFileSync(databasePath);
+
   const caught = await expectAdmissionExpiry(
     () => bindRuntimeInitialization(root, store),
     () => {
@@ -847,7 +967,9 @@ test('workspace binding retains an orphan activation lock quarantine after read 
     },
     'orphan lock quarantine',
   );
+
   expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
+
   if (caught instanceof RuntimeInitializationBindingError)
     expect(caught.cause).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
@@ -874,6 +996,7 @@ test.skipIf(process.platform !== 'win32')(
         injected = true;
         unlinkSync(lockPath);
         const persistedReceipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
+
         if (
           typeof persistedReceipt !== 'object' ||
           persistedReceipt === null ||
@@ -912,6 +1035,7 @@ test('foreign or stale receipt is rejected without replacing the pending bytes',
   ] as const) {
     const bytes = JSON.stringify({ ...receipt, [field]: value }) + '\n';
     writeFileSync(receiptPath, bytes);
+
     const expectedError = {
       workspace_id: 'initialization workspace identity differs',
       repository_id: 'initialization repository identity differs',
@@ -921,11 +1045,13 @@ test('foreign or stale receipt is rejected without replacing the pending bytes',
       schema_sha256: 'Initialization receipt schema digest is stale.',
       workspace_binding_status: 'Initialization receipt does not satisfy current v1 schema.',
     }[field];
+
     await expectNoRetryDelay(() =>
       Promise.resolve(expect(bindRuntimeInitialization(root, store)).rejects.toThrow(expectedError)),
     );
     expect(readFileSync(receiptPath, 'utf8')).toBe(bytes);
   }
+
   caseCompleted = true;
 });
 
@@ -933,13 +1059,16 @@ test('binding errors retain typed cause evidence', async () => {
   const bytes = '{ invalid receipt json\n';
   writeFileSync(receiptPath, bytes);
   let caught: unknown;
+
   try {
     await expectNoRetryDelay(() => bindRuntimeInitialization(root, store));
   } catch (error) {
     caught = error;
   }
+
   expect(caught).toBeInstanceOf(RuntimeInitializationBindingError);
   expect(caught).toMatchObject({ name: 'RuntimeInitializationBindingError', code: 'GAP-RUNTIME-INIT-BIND-001' });
+
   if (caught instanceof RuntimeInitializationBindingError) expect(caught.cause).toBeInstanceOf(Error);
   expect(readFileSync(receiptPath, 'utf8')).toBe(bytes);
   caseCompleted = true;
@@ -974,50 +1103,62 @@ async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Pr
   const receiptLockCalls: Array<{ readonly target: string; readonly label: string }> = [];
   const fileExistsCalls: Array<{ readonly target: string; readonly label: string }> = [];
   const replacementCalls: Array<Parameters<SafeRepositoryAccess['replaceAtomicAsync']>> = [];
+
   try {
     await mock.module(safeModuleUrl, () => ({
       ...originalSafeExports,
       requireSafeRepositoryAccess: (requestedRoot: string) => {
         const access = originalSafeExports.requireSafeRepositoryAccess(requestedRoot);
+
         if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
+
         return {
           ...access,
           withExclusiveLockAsync: async <T>(target: string, label: string, operation: () => Promise<T>) => {
             if (target !== receiptRelative) return access.withExclusiveLockAsync(target, label, operation);
             receiptLockCalls.push({ target, label });
             lockAttempts++;
+
             if (lockAttempts === 1) throw Object.assign(new Error('pre-entry lock collision'), { code });
+
             return access.withExclusiveLockAsync(target, label, async () => {
               callbackEntries++;
+
               return operation();
             });
           },
           fileExists: (target: string, label: string) => {
             if (target === receiptRelative) fileExistsCalls.push({ target, label });
+
             return access.fileExists(target, label);
           },
           replaceAtomicAsync: async (...args: Parameters<typeof access.replaceAtomicAsync>) => {
             replacements++;
             replacementCalls.push(args);
+
             return access.replaceAtomicAsync(...args);
           },
         };
       },
     }));
+
     const isolated = (await import(
       `${initModuleUrl}?pre-entry-retry=${randomUUID()}`
     )) as typeof import('../../src/runtime-initialization.ts');
+
     const upgradeMarkerPath = path.join(root, PROJECT_UPGRADE_OPERATION_PATH);
     mkdirSync(path.dirname(upgradeMarkerPath), { recursive: true });
     const upgradeMarkerBytes = Buffer.from('controlled incomplete project-upgrade barrier fixture\n');
     writeFileSync(upgradeMarkerPath, upgradeMarkerBytes, { flag: 'wx' });
     const upgradeMarkerIdentity = lstatSync(upgradeMarkerPath);
     let upgradeDenied: unknown;
+
     try {
       await expectNoRetryDelay(() => isolated.bindRuntimeInitialization(root, store));
     } catch (error) {
       upgradeDenied = error;
     }
+
     expect(upgradeDenied).toBeInstanceOf(isolated.RuntimeInitializationBindingError);
     expect(upgradeDenied).toMatchObject({
       name: 'RuntimeInitializationBindingError',
@@ -1025,6 +1166,7 @@ async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Pr
       message:
         'runtime initialization binding failed: Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
     });
+
     if (upgradeDenied instanceof isolated.RuntimeInitializationBindingError) {
       expect(upgradeDenied.cause).toBeInstanceOf(RuntimeConfigError);
       expect(upgradeDenied.cause).toMatchObject({
@@ -1033,6 +1175,7 @@ async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Pr
           'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
       });
     }
+
     expect({ lockAttempts, callbackEntries, replacements }).toEqual({
       lockAttempts: 0,
       callbackEntries: 0,
@@ -1088,6 +1231,7 @@ async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Pr
       replacements: 1,
     });
     expect(database!.query('SELECT * FROM agent_host_state').all()).toEqual(hostBefore);
+
     return bound;
   } finally {
     await mock.module(safeModuleUrl, () => originalSafeExports);
@@ -1120,15 +1264,19 @@ test('binding denies a disagreeing configuration-source observation before repla
   const hostRows = database!.query('SELECT * FROM agent_host_state').all();
   let injected = 0;
   let replacements = 0;
+
   try {
     await mock.module(pathsModuleUrl, () => ({
       ...originalPaths,
       runtimeConfigurationSourceFor: (config: Parameters<typeof originalPaths.runtimeConfigurationSourceFor>[0]) => {
         const source = originalPaths.runtimeConfigurationSourceFor(config);
+
         if (source === originalPaths.LEGACY_RUNTIME_CONFIGURATION_PATH && injected === 0) {
           injected++;
+
           return originalPaths.PROJECT_CONFIGURATION_PATHS.project;
         }
+
         return source;
       },
     }));
@@ -1136,25 +1284,32 @@ test('binding denies a disagreeing configuration-source observation before repla
       ...originalSafe,
       requireSafeRepositoryAccess: (requestedRoot: string) => {
         const access = originalSafe.requireSafeRepositoryAccess(requestedRoot);
+
         if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
+
         return {
           ...access,
           replaceAtomicAsync: async (...args: Parameters<typeof access.replaceAtomicAsync>) => {
             replacements++;
+
             return access.replaceAtomicAsync(...args);
           },
         };
       },
     }));
+
     const isolated = (await import(
       `${initModuleUrl}?selection-fault=${randomUUID()}`
     )) as typeof import('../../src/runtime-initialization.ts');
+
     let failure: unknown;
+
     try {
       await isolated.bindRuntimeInitialization(root, store);
     } catch (error) {
       failure = error;
     }
+
     expect(failure).toBeInstanceOf(isolated.RuntimeInitializationBindingError);
     expect(failure).toHaveProperty('message', 'runtime configuration selection changed');
     expect({ injected, replacements }).toEqual({ injected: 1, replacements: 0 });
@@ -1164,6 +1319,7 @@ test('binding denies a disagreeing configuration-source observation before repla
     await mock.module(safeModuleUrl, () => originalSafe);
     await mock.module(pathsModuleUrl, () => originalPaths);
   }
+
   const bound = await expectAsyncReturned(() => bindRuntimeInitialization(root, store));
   expect(bound).toEqual({ ...receipt, workspace_binding_status: 'bound' });
   expect(readFileSync(receiptPath, 'utf8')).toBe(JSON.stringify(bound, null, 2) + '\n');
@@ -1176,18 +1332,23 @@ test('binding propagates a generic pre-entry lock error without retrying or chan
   const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   await import('../../src/runtime-initialization.ts');
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
+
   type IsolatedBindingError =
     (typeof import('../../src/runtime-initialization.ts'))['RuntimeInitializationBindingError'];
+
   const lockFailure = new Error('generic pre-entry lock failure');
   let isolatedBindingError: IsolatedBindingError | undefined;
   let lockAttempts = 0;
   let caught: unknown;
+
   try {
     await mock.module(safeModuleUrl, () => ({
       ...originalSafeExports,
       requireSafeRepositoryAccess: (requestedRoot: string) => {
         const access = originalSafeExports.requireSafeRepositoryAccess(requestedRoot);
+
         if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
+
         return {
           ...access,
           withExclusiveLockAsync: async () => {
@@ -1197,9 +1358,11 @@ test('binding propagates a generic pre-entry lock error without retrying or chan
         };
       },
     }));
+
     const isolatedInitialization = (await import(
       `${initModuleUrl}?pre-entry-lock=${randomUUID()}`
     )) as typeof import('../../src/runtime-initialization.ts');
+
     isolatedBindingError = isolatedInitialization.RuntimeInitializationBindingError;
     await expectNoRetryDelay(() => isolatedInitialization.bindRuntimeInitialization(root, store));
   } catch (error) {
@@ -1212,6 +1375,7 @@ test('binding propagates a generic pre-entry lock error without retrying or chan
     throw new Error('Fresh initialization module was not imported.', { cause: caught });
   expect(caught).toBeInstanceOf(isolatedBindingError);
   expect(lockAttempts).toBe(1);
+
   if (caught instanceof isolatedBindingError) expect(caught.cause).toBe(lockFailure);
   expect(readFileSync(receiptPath)).toEqual(receiptBytes);
 
@@ -1236,11 +1400,13 @@ test('fails closed when the host store or persisted receipt does not match deter
   expect(readFileSync(receiptPath)).toEqual(bytes);
   rmSync(receiptPath);
   let missingReceiptFailure: unknown;
+
   try {
     await expectNoRetryDelay(() => bindRuntimeInitialization(root, store));
   } catch (error) {
     missingReceiptFailure = error;
   }
+
   expect(missingReceiptFailure).toBeInstanceOf(RuntimeInitializationBindingError);
   expect(missingReceiptFailure).toMatchObject({
     name: 'RuntimeInitializationBindingError',
@@ -1272,6 +1438,7 @@ describe('separate process initialization', () => {
     const safeModule = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
     const initModule = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
     const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');
+
     const program = `
       import { mock } from 'bun:test';
       import path from 'node:path';
@@ -1317,27 +1484,39 @@ describe('separate process initialization', () => {
         mark('BIND_DONE');
       } finally { closeWorkspaceDatabaseWithAdmission(db); }
     `;
+
     for (let index = 0; index < 2; index += 1) {
       let resolveDone!: (stdout: string) => void;
       let rejectDone!: (error: Error) => void;
+
       const done = new Promise<string>((resolve, reject) => {
         resolveDone = resolve;
         rejectDone = reject;
       });
+
       let resolveReady!: () => void;
       let rejectReady!: (error: Error) => void;
+
       const ready = new Promise<void>((resolve, reject) => {
         resolveReady = resolve;
         rejectReady = reject;
       });
-      void ready.catch(() => undefined);
+
+      void ready.catch(() => {
+        /* guard against an unhandled rejection if the test aborts before awaiting readiness */ return undefined;
+      });
       let resolveReceiptLockAttempt!: () => void;
       let rejectReceiptLockAttempt!: (error: Error) => void;
+
       const receiptLockAttempt = new Promise<void>((resolve, reject) => {
         resolveReceiptLockAttempt = resolve;
         rejectReceiptLockAttempt = reject;
       });
-      void receiptLockAttempt.catch(() => undefined);
+
+      void receiptLockAttempt.catch(() => {
+        /* guard against an unhandled rejection if the test aborts before awaiting the lock attempt */ return undefined;
+      });
+
       const child = execFile(
         process.execPath,
         ['-e', program],
@@ -1347,12 +1526,15 @@ describe('separate process initialization', () => {
             rejectDone(
               new Error(`Initialization racer failed: ${error.message}\n${stdout}\n${stderr}`, { cause: error }),
             );
+
             return;
           }
+
           if (stderr.length > 0) console.error(stderr);
           resolveDone(stdout);
         },
       );
+
       const racer: Racer = { child, stdin: child.stdin, ready, receiptLockAttempt, done };
       racers.push(racer);
       done.then(() => rejectReady(new Error('race process exited before release')), rejectReady);
@@ -1360,15 +1542,19 @@ describe('separate process initialization', () => {
         () => rejectReceiptLockAttempt(new Error('race process exited before its receipt lock attempt')),
         rejectReceiptLockAttempt,
       );
+
       if (!child.stdout || !child.stdin) {
         const error = new Error('Initialization racer pipes are unavailable');
         rejectReady(error);
         throw error;
       }
+
       let output = '';
       child.stdout.on('data', (chunk: Buffer) => {
         output += chunk.toString();
+
         if (output.includes('RECEIPT_LOCK_ATTEMPT\n')) resolveReceiptLockAttempt();
+
         if (output.includes('READY\n')) resolveReady();
       });
       await racer.ready;
@@ -1377,13 +1563,17 @@ describe('separate process initialization', () => {
 
   test('separate processes bind one pending receipt without changing its identity', async () => {
     let release!: () => void;
+
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     let markLocked!: () => void;
+
     const locked = new Promise<void>((resolve) => {
       markLocked = resolve;
     });
+
     const access = requireSafeRepositoryAccess(root);
     const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
     const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
@@ -1391,9 +1581,11 @@ describe('separate process initialization', () => {
     const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');
     let parentReceiptLockAttempts = 0;
     let resolveParentReceiptLockAttempt!: () => void;
+
     const parentReceiptLockAttempt = new Promise<void>((resolve) => {
       resolveParentReceiptLockAttempt = resolve;
     });
+
     const lock = access.withExclusiveLockAsync(
       path.relative(root, receiptPath),
       'initialization concurrency fixture',
@@ -1402,10 +1594,12 @@ describe('separate process initialization', () => {
         await released;
       },
     );
+
     let observedBinding: Promise<unknown> | undefined;
     let binding: Promise<unknown> | undefined;
     let failure: { error: unknown } | undefined;
     let drainErrors: unknown[] = [];
+
     try {
       await expectAsyncReturned(() =>
         Promise.race([
@@ -1420,32 +1614,41 @@ describe('separate process initialization', () => {
         ...originalSafeExports,
         requireSafeRepositoryAccess: (requestedRoot: string) => {
           const originalAccess = originalSafeExports.requireSafeRepositoryAccess(requestedRoot);
+
           if (path.resolve(requestedRoot) !== path.resolve(root)) return originalAccess;
+
           return {
             ...originalAccess,
             withExclusiveLockAsync: async <T>(target: string, label: string, operation: () => Promise<T>) => {
               const pending = originalAccess.withExclusiveLockAsync(target, label, operation);
+
               if (target.split(path.sep).join('/') === receiptRelative) {
                 parentReceiptLockAttempts += 1;
                 resolveParentReceiptLockAttempt();
               }
+
               return pending;
             },
           };
         },
       }));
+
       const isolated = (await import(
         `${initModuleUrl}?receipt-race=${randomUUID()}`
       )) as typeof import('../../src/runtime-initialization.ts');
+
       for (const racer of racers) {
         if (!racer.stdin) throw new Error('Initialization racer stdin is unavailable');
         racer.stdin.end('go\n');
       }
+
       binding = isolated.bindRuntimeInitialization(root, store);
+
       const bindingObservation = binding.then(
         () => 'settled',
         () => 'settled',
       );
+
       observedBinding = bindingObservation;
       await expectAsyncReturned(() =>
         Promise.race([
@@ -1471,21 +1674,25 @@ describe('separate process initialization', () => {
       release();
       const drained = await Promise.allSettled([lock, ...(observedBinding ? [observedBinding] : [])]);
       drainErrors = drained.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason as unknown] : []));
+
       try {
         await mock.module(safeModuleUrl, () => originalSafeExports);
       } catch (error) {
         drainErrors.push(error);
       }
     }
+
     if (drainErrors.length)
       throw new AggregateError(
         [...(failure ? [failure.error] : []), ...drainErrors],
         'Initialization concurrency fixture did not settle cleanly',
         failure ? { cause: failure.error } : undefined,
       );
+
     if (failure) throw failure.error;
     expect(await expectAsyncReturned(() => binding!)).toEqual({ ...receipt, workspace_binding_status: 'bound' });
     const outputs = await expectAsyncReturned(() => Promise.all(racers.map((racer) => racer.done)));
+
     for (const output of outputs) {
       expect(output.match(/RECEIPT_LOCK_ATTEMPT\n/g)).toHaveLength(1);
       expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual({
@@ -1493,6 +1700,7 @@ describe('separate process initialization', () => {
         workspace_binding_status: 'bound',
       });
     }
+
     expect(JSON.parse(readFileSync(receiptPath, 'utf8'))).toEqual({ ...receipt, workspace_binding_status: 'bound' });
     caseCompleted = true;
   }, 20_000);

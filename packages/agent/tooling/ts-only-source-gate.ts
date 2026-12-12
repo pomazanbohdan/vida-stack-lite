@@ -47,6 +47,7 @@ export type GateArguments = { format: 'json' | 'table' };
 
 function sourceExtension(file: string): string | undefined {
   const extension = path.posix.extname(file);
+
   return JAVASCRIPT_EXTENSIONS.has(extension) || TYPESCRIPT_EXTENSIONS.has(extension) ? extension : undefined;
 }
 
@@ -58,15 +59,19 @@ function isCodeSourceKind(kind: MaintainedSourceKind): kind is 'typescript' | 'j
 
 function isGeneratedSourcePath(file: string): boolean {
   for (const boundary of GENERATED_BOUNDARIES) if (file === boundary || file.startsWith(`${boundary}/`)) return true;
+
   return false;
 }
 
 /** Classifies one repository-relative path without consulting the filesystem. */
 export function classifyMaintainedSourcePath(file: string): MaintainedSourceKind {
   if (!MAINTAINED_SOURCE_ROOTS.some((root) => file.startsWith(`${root}/`))) return 'outside';
+
   if (isGeneratedSourcePath(file)) return 'generated';
   const extension = sourceExtension(file);
+
   if (extension === undefined) return 'other';
+
   return TYPESCRIPT_EXTENSIONS.has(extension) ? 'typescript' : 'javascript';
 }
 
@@ -84,18 +89,22 @@ function assertSafeRoot(repositoryRoot: string): string {
   if (!path.isAbsolute(repositoryRoot) || path.resolve(repositoryRoot) !== repositoryRoot)
     throw new Error('Repository root must be absolute and normalized.');
   const info = lstatSync(repositoryRoot);
+
   if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(repositoryRoot) !== repositoryRoot)
     throw new Error('Repository root must be a canonical non-link directory.');
+
   return repositoryRoot;
 }
 
 function assertDeclaredRoots(roots: readonly string[]): void {
   if (!Array.isArray(roots)) throw new Error('Maintained source roots must be an array.');
+
   if (
     roots.length !== MAINTAINED_SOURCE_ROOTS.length ||
     roots.some((root: string, index: number) => root !== MAINTAINED_SOURCE_ROOTS[index])
   )
     throw new Error('Unknown or reordered maintained source roots are forbidden.');
+
   if (roots.some((root: string) => !isSafeRelativeRoot(root)))
     throw new Error('Maintained source root escapes the repository.');
 }
@@ -114,6 +123,7 @@ export function scanMaintainedSources(
 ): SourceGateReport {
   const root = assertSafeRoot(repositoryRoot);
   assertDeclaredRoots(roots);
+
   const state: ScanState = {
     root,
     visitedNodes: 0,
@@ -124,6 +134,7 @@ export function scanMaintainedSources(
     violations: [],
     generatedExcludedPaths: [],
   };
+
   for (const sourceRoot of roots) walkDirectory(state, sourceRoot, 0);
   state.violations.sort((left, right) => comparePaths(left.path, right.path));
   state.generatedExcludedPaths.sort(comparePaths);
@@ -160,20 +171,25 @@ type ScanState = {
 function resolveInsideRoot(root: string, relativePath: string): string {
   const absolutePath = path.resolve(root, relativePath);
   const relativeCheck = path.relative(root, absolutePath);
+
   if (relativeCheck === '..' || relativeCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relativeCheck))
     throw new Error(`Maintained source path escapes the repository at ${relativePath}.`);
+
   return absolutePath;
 }
 
 function recordFile(state: ScanState, relativePath: string): void {
   const absolutePath = resolveInsideRoot(state.root, relativePath);
   const info = lstatSync(absolutePath);
+
   if (!info.isFile() || info.isSymbolicLink())
     throw new Error(`Maintained source entry is not a regular file: ${relativePath}.`);
   state.files += 1;
   const classification = classifyMaintainedSourcePath(relativePath);
+
   if (!isCodeSourceKind(classification)) return;
   state.codeFiles.push(relativePath);
+
   if (classification === 'typescript') {
     state.typescript += 1;
     state.typescriptFiles.push(relativePath);
@@ -189,19 +205,27 @@ function visitEntry(
   depth: number,
 ): void {
   const relativePath = `${relativeDirectory}/${name}`;
+
   if (isLink && relativePath.endsWith('/node_modules') && GENERATED_BOUNDARIES.has(relativePath)) {
     state.generatedExcludedPaths.push(relativePath);
+
     return;
   }
+
   if (isLink) throw new Error(`Maintained source symbolic link is forbidden: ${relativePath}.`);
+
   if (isGeneratedSourcePath(relativePath) && isDirectory) {
     state.generatedExcludedPaths.push(relativePath);
+
     return;
   }
+
   if (isDirectory) {
     walkDirectory(state, relativePath, depth + 1);
+
     return;
   }
+
   recordFile(state, relativePath);
 }
 
@@ -209,19 +233,24 @@ function walkDirectory(state: ScanState, relativeDirectory: string, depth: numbe
   if (depth > MAX_DEPTH) throw new Error(`Maintained source traversal exceeds depth bound at ${relativeDirectory}.`);
   const absoluteDirectory = resolveInsideRoot(state.root, relativeDirectory);
   const directoryInfo = lstatSync(absoluteDirectory);
+
   if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink())
     throw new Error(`Maintained source directory is unsafe: ${relativeDirectory}.`);
   const entries = readdirSync(absoluteDirectory, { withFileTypes: true }).sort((a, b) => comparePaths(a.name, b.name));
   state.visitedNodes += entries.length;
+
   if (state.visitedNodes > MAX_NODES) throw new Error('Maintained source traversal exceeds its path bound.');
+
   for (const entry of entries)
     visitEntry(state, relativeDirectory, entry.name, entry.isDirectory(), entry.isSymbolicLink(), depth);
 }
 
 export function parseArguments(arguments_: readonly string[]): GateArguments {
   if (arguments_.length === 0) return { format: 'json' };
+
   if (arguments_.length !== 2 || arguments_[0] !== '--format' || !['json', 'table'].includes(arguments_[1] ?? ''))
     throw new Error('Unsupported arguments. Usage: ts-only-source-gate [--format json|table].');
+
   return { format: arguments_[1] as GateArguments['format'] };
 }
 
@@ -234,6 +263,7 @@ function renderTable(report: SourceGateReport): string {
     'path\textension',
     ...report.violations.map(({ path: file, extension }) => `${file}\t${extension}`),
   ];
+
   return `${lines.join('\n')}\n`;
 }
 
@@ -246,6 +276,7 @@ if (import.meta.main) {
     const options = parseArguments(process.argv.slice(2));
     const report = scanMaintainedSources(repositoryRootFromModule());
     process.stdout.write(options.format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderTable(report));
+
     if (report.counts.violations > 0) process.exitCode = 1;
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : 'Unknown gate failure.'}\n`);

@@ -1,5 +1,7 @@
 import path from 'node:path';
+
 type ProjectMapping = { readonly id: string; readonly root: string };
+
 type ParsedProjectMapping = { readonly id: string; readonly root: string | null };
 
 function requireRelativeProjectRoot(value: unknown): asserts value is string {
@@ -25,6 +27,7 @@ function normalizeProjectRoot(value: unknown): string {
   requirePortableProjectRoot(value);
   const normalized = value === '.' ? '.' : value.replace(/\/+$/u, '');
   requireNormalizedProjectRoot(normalized);
+
   return normalized;
 }
 
@@ -36,6 +39,7 @@ function splitProjectMapping(entry: string): ParsedProjectMapping {
   const separator = entry.indexOf('=');
   const id = separator < 0 ? entry : entry.slice(0, separator);
   const root = separator < 0 ? null : entry.slice(separator + 1);
+
   return { id, root };
 }
 
@@ -51,6 +55,7 @@ function parseProjectMapping(entry: unknown): ParsedProjectMapping {
   requireMappingText(entry);
   const { id, root } = splitProjectMapping(entry);
   requireProjectId(id);
+
   return { id, root: normalizedMappingRoot(root) };
 }
 
@@ -69,6 +74,7 @@ export function projectMappings(value: unknown): ProjectMapping[] {
   requireExplicitMultiProjectRoots(mappings);
   const normalized = mappings.map((entry) => ({ ...entry, root: entry.root ?? '.' }));
   requireUniqueProjectIds(normalized);
+
   return normalized.sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -76,10 +82,13 @@ function mappingTexts(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0)
     throw new Error('Projects must be a non-empty explicit project mapping set');
   const texts: string[] = [];
+
   for (let index = 0; index < value.length; index += 1) {
     const entry: unknown = Object.getOwnPropertyDescriptor(value, index)?.value;
+
     if (typeof entry !== 'string') throw new Error('Projects must be a non-empty explicit project mapping set');
     texts.push(entry);
   }
+
   return texts;
 }

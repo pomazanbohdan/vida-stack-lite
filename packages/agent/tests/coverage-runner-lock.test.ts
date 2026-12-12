@@ -18,6 +18,7 @@ import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const maintainedSources = [
   'src/host-state.ts',
   'src/lifecycle/lifecycle-state.ts',
@@ -34,8 +35,10 @@ function write(root: string, relative: string, bytes: string | Uint8Array): void
 
 async function createRunnerCandidate(): Promise<string> {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-runner-lock-candidate-'));
+
   try {
     await prepareCoverageRunnerInputs(root, packageRoot, ['src/**', 'bin/**']);
+
     for (const source of maintainedSources) write(root, source, 'export const fixture = true;\n');
     write(
       root,
@@ -48,6 +51,7 @@ async function createRunnerCandidate(): Promise<string> {
     write(root, 'templates/fixture.template.yaml', 'fixture: true\n');
     write(root, 'instructions/fixture.md', 'fixture\n');
     symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+
     return root;
   } catch (error) {
     console.error(`Preserved failed coverage runner candidate at ${root}`);
@@ -82,6 +86,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
 }));
 `,
   );
+
   return preload;
 }
 
@@ -113,6 +118,7 @@ function launchRunner(
 test('focused runner retains both canonical implicit-else branch arms', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     write(
       root,
@@ -171,6 +177,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
   async (mode) => {
     const root = await createRunnerCandidate();
     let passed = false;
+
     try {
       const prepared = path.join(root, 'sdk-preparation.json');
       const capture = path.join(root, 'coverage-capture-probe.json');
@@ -178,6 +185,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
       write(root, 'tests/sdk-package-compatibility.test.ts', 'export const inert = true;\n');
       write(root, 'tests/paused-replacement-entrypoint.test.ts', 'export const launcher = true;\n');
       write(root, 'tests/configured-workflow.test.ts', 'export const sourceOnly = true;\n');
+
       const captureSdkGuard =
         mode === 'no-sdk'
           ? ''
@@ -187,6 +195,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
               selectedInputs: new Map([['src/probe.ts', Buffer.from('captured-source')]]) });
             if (!existsSync(${JSON.stringify(prepared)})) throw new Error('SDK preparation did not complete');
           `;
+
       const preload = writeCaptureProbe(root, `${captureSdkGuard}\nthrow new Error('focused SDK capture stop');\n`);
       const entrypoint = 'tooling/focused-sdk-options-probe.ts';
       write(
@@ -216,6 +225,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
       expect(result.error).toBeUndefined();
       expect(result.signal).toBeNull();
       expect(result.status).toBe(1);
+
       if (mode === 'sdk' || mode === 'launcher-sdk') {
         expect(result.stderr).toContain('focused SDK capture stop');
         const preparation: unknown = JSON.parse(readFileSync(prepared, 'utf8'));
@@ -242,6 +252,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
         expect(existsSync(typecheck)).toBe(false);
         expect(existsSync(capture)).toBe(false);
       }
+
       expect(existsSync(path.join(root, 'coverage/bun-unified/coverage-final.json'))).toBe(false);
       passed = true;
     } finally {
@@ -254,6 +265,7 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
 test('real Bun coverage runner preserves a foreign lock and artifacts before staging a run', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const runs = path.join(outputRoot, 'runs');
@@ -284,13 +296,16 @@ test('real Bun coverage runner preserves a foreign lock and artifacts before sta
     expect(readFileSync(reportPath)).toEqual(reportBytes);
     expect(readFileSync(stagingPath)).toEqual(stagingBytes);
     expect(readFileSync(lockPath)).toEqual(lockBytes);
+
     for (const [index, file] of [reportPath, stagingPath, lockPath].entries()) {
       const before = artifactIdentities[index];
+
       if (!before) throw new Error('Artifact identity was not captured.');
       const after = lstatSync(file, { bigint: true });
       expect(after.dev).toBe(before.dev);
       expect(after.ino).toBe(before.ino);
     }
+
     expect(readdirSync(runs).sort()).toEqual(priorRuns);
     expect(existsSync(path.join(root, 'coverage-capture-probe.json'))).toBe(false);
     expect(existsSync(path.join(outputRoot, '.coverage-final.json.tmp-' + process.pid))).toBe(false);
@@ -304,6 +319,7 @@ test('real Bun coverage runner preserves a foreign lock and artifacts before sta
 test('real Bun coverage runner captures once under its owned lock and cleans up after capture failure', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const preload = writeCaptureProbe(root, "throw new Error('controlled capture failure');");
@@ -315,6 +331,7 @@ test('real Bun coverage runner captures once under its owned lock and cleans up 
     expect(readFileSync(path.join(root, 'typecheck.marker'), 'utf8')).toBe('ran');
     const observation: unknown = JSON.parse(readFileSync(path.join(root, 'coverage-capture-probe.json'), 'utf8'));
     expect(observation).toMatchObject({ calls: 1 });
+
     if (typeof observation !== 'object' || observation === null || !('dev' in observation) || !('ino' in observation))
       throw new Error('Owned lock observation is missing.');
     expect(existsSync(path.join(outputRoot, 'coverage-run.lock'))).toBe(false);
@@ -324,6 +341,7 @@ test('real Bun coverage runner captures once under its owned lock and cleans up 
     const outcomeFiles = readdirSync(outcomeDirectory);
     expect(outcomeFiles).toHaveLength(1);
     const outcomeFile = outcomeFiles[0];
+
     if (!outcomeFile) throw new Error('Controlled capture failure outcome was not recorded.');
     const operation: unknown = JSON.parse(readFileSync(path.join(outcomeDirectory, outcomeFile), 'utf8'));
     expect(operation).toMatchObject({
@@ -346,10 +364,12 @@ test('real Bun coverage runner captures once under its owned lock and cleans up 
 test('current coverage typecheck failure releases the owned lock before capture', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;
     };
+
     manifest.scripts['typecheck:pinned'] = 'bun -e "process.exit(7)"';
     write(root, 'package.json', JSON.stringify(manifest));
     const preload = writeCaptureProbe(root, "throw new Error('capture must not follow failed typecheck');");
@@ -371,6 +391,7 @@ test('current coverage typecheck failure releases the owned lock before capture'
 test('historical baseline selection skips current typecheck before a controlled capture failure', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const preload = writeCaptureProbe(root, "throw new Error('controlled baseline capture failure');");
     const result = launchRunner(root, preload, {}, ['--published-baseline=b549951']);
@@ -393,6 +414,7 @@ test('historical baseline selection skips current typecheck before a controlled 
 test('unknown current typecheck producer retains the shared coverage lock', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     write(
       root,
@@ -409,6 +431,7 @@ mock.module('node:child_process', () => ({
 }));
 `,
     );
+
     const result = spawnSync(
       process.execPath,
       [
@@ -425,6 +448,7 @@ mock.module('node:child_process', () => ({
         env: { ...process.env, BUN_OPTIONS: '' },
       },
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(1);
@@ -438,6 +462,7 @@ mock.module('node:child_process', () => ({
     if (passed) console.warn(`Retained controlled UNKNOWN typecheck fixture at ${root}`);
     else console.error(`Preserved failed unknown typecheck fixture at ${root}`);
   }
+
   expect(existsSync(root)).toBe(true);
   expect(existsSync(path.join(root, 'coverage/bun-unified/coverage-run.lock'))).toBe(true);
 });
@@ -445,6 +470,7 @@ mock.module('node:child_process', () => ({
 test('spent inherited command budget launches neither typecheck nor capture', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const preload = writeCaptureProbe(root, "throw new Error('capture must not run with spent budget');");
     const result = launchRunner(root, preload, { VIDA_PINNED_COMMAND_BUDGET_MS: '0' });
@@ -465,10 +491,12 @@ test('spent inherited command budget launches neither typecheck nor capture', as
 test('real Bun coverage runner preserves a foreign replacement lock after capture failure', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const foreignPath = path.join(root, 'foreign-lock.json');
     const foreignBytes = Buffer.from('{"schema":"foreign-replacement"}\n');
+
     const preload = writeCaptureProbe(
       root,
       `unlinkSync(lockPath);
@@ -477,6 +505,7 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
     writeFileSync(${JSON.stringify(foreignPath)}, JSON.stringify({ dev: String(foreign.dev), ino: String(foreign.ino) }));
     throw new Error('capture failed after foreign lock replacement');`,
     );
+
     const result = launchRunner(root, preload);
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
@@ -487,6 +516,7 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
     expect(readFileSync(lockPath)).toEqual(foreignBytes);
     const foreignIdentity: unknown = JSON.parse(readFileSync(foreignPath, 'utf8'));
     const current = lstatSync(lockPath, { bigint: true });
+
     if (
       typeof foreignIdentity !== 'object' ||
       foreignIdentity === null ||
@@ -509,6 +539,7 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
 test('real Bun coverage runner rejects captured pin drift before staging', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const preload = writeCaptureProbe(root, "return { input_bytes: { '.bun-version': Buffer.from('0.0.0\\n') } };");
@@ -531,6 +562,7 @@ test('real Bun coverage runner rejects captured pin drift before staging', async
 test('an asynchronously observed coverage producer timeout retains the run but releases its reservation', async () => {
   const root = await createRunnerCandidate();
   let passed = false;
+
   try {
     write(
       root,
@@ -568,6 +600,7 @@ mock.module('node:child_process', () => ({
 }));
 `,
     );
+
     const result = spawnSync(
       process.execPath,
       [
@@ -584,6 +617,7 @@ mock.module('node:child_process', () => ({
         env: { ...process.env, BUN_OPTIONS: '' },
       },
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(1);
@@ -592,6 +626,7 @@ mock.module('node:child_process', () => ({
     const runs = readdirSync(path.join(outputRoot, 'runs'));
     expect(runs).toHaveLength(1);
     const runId = runs[0];
+
     if (typeof runId !== 'string') throw new Error('Retained coverage run identity missing');
     const manifest: unknown = JSON.parse(readFileSync(path.join(outputRoot, 'runs', runId, 'manifest.json'), 'utf8'));
     expect(manifest).toMatchObject({
@@ -614,12 +649,15 @@ mock.module('node:child_process', () => ({
       kill_signal: 'SIGKILL',
     });
     expect(child).toHaveProperty('pid');
+
     if (typeof child !== 'object' || child === null || !('pid' in child) || typeof child.pid !== 'number')
       throw new Error('Expected the native async producer PID');
     expect(child.pid).toBeGreaterThan(0);
+
     const supervisor: unknown = JSON.parse(
       readFileSync(path.join(processDirectory, 'observations', 'supervisor.json'), 'utf8'),
     );
+
     expect(supervisor).toEqual({
       schema: 'VidaBunCoverageSupervisorObservation/v1',
       run_id: runId,
@@ -642,14 +680,17 @@ mock.module('node:child_process', () => ({
       resourceSafeToAdvance: false,
     });
     expect(child).toHaveProperty('timeout_ms');
+
     if (typeof child !== 'object' || child === null || !('timeout_ms' in child))
       throw new Error('Expected bounded native async producer timeout');
     expect(child.timeout_ms).toBe(100);
     // The owner uses its explicit timer, rather than an opaque spawn timeout.
     expect(child).not.toHaveProperty('suite_timeout');
+
     const operation: unknown = JSON.parse(
       readFileSync(path.join(outputRoot, 'operation-outcomes', runId + '.json'), 'utf8'),
     );
+
     expect(operation).toMatchObject({
       run_id: runId,
       status: 'UNKNOWN',

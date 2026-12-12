@@ -25,22 +25,28 @@ import { LEGACY_RUNTIME_CONFIGURATION_PATH, PROJECT_CONFIGURATION_PATHS } from '
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
+
 const originalConfig = validateRuntimeConfig(
   parseRuntimeConfigDocument(readFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'), 'utf8')),
 );
+
 if (originalConfig.schema !== 'AgentRuntimeConfig/v1') throw new Error('Expected the legacy v1 fixture');
+
 const original = originalConfig;
 const originalDocuments = splitRuntimeConfig(original, LEGACY_RUNTIME_CONFIGURATION_PATH);
+
 const baseInputs = Object.freeze({
   project: stringify(originalDocuments.project, { lineWidth: 0 }),
   agents: stringify(originalDocuments.agents, { lineWidth: 0 }),
   flows: stringify(originalDocuments.flows, { lineWidth: 0 }),
 });
+
 const inputPaths = [
   PROJECT_CONFIGURATION_PATHS.project,
   PROJECT_CONFIGURATION_PATHS.agents,
   PROJECT_CONFIGURATION_PATHS.flows,
 ] as const;
+
 const inputKeys = ['project', 'agents', 'flows'] as const;
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 
@@ -68,10 +74,12 @@ const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 describe('project configuration component contracts', () => {
   test('serialize then parse preserves supported IDs and YAML-sensitive settings', () => {
     const identifier = fc.oneof(fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/), fc.constant('z'.repeat(128)));
+
     const title = fc.oneof(
       fc.string({ minLength: 1, maxLength: 48 }).filter((value) => value.trim().length > 0),
       fc.constantFrom('Ключ: "значення"\n# рядок', '例 & * [ ] { } : \t', 'emoji 🧪 and \u2028 separator'),
     );
+
     fc.assert(
       fc.property(identifier, title, (configId, repositoryTitle) => {
         const config = {
@@ -79,12 +87,15 @@ describe('project configuration component contracts', () => {
           config_id: configId,
           repository: { ...original.repository, title: repositoryTitle },
         };
+
         const documents = splitRuntimeConfig(config, LEGACY_RUNTIME_CONFIGURATION_PATH);
+
         const inputs = {
           project: stringify(documents.project),
           agents: stringify(documents.agents),
           flows: stringify(documents.flows),
         };
+
         const parsed = parseProjectConfiguration(inputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH);
         expect(parsed.config).toEqual(config);
         expect(parsed.documents).toEqual(documents);
@@ -105,8 +116,10 @@ describe('project configuration component contracts', () => {
       original.research_decision.registry.instructions,
     );
     expect(roundTrip.project.knowledge).toEqual(original.knowledge);
+
     for (const source of original.knowledge.sources.filter((entry) => entry.kind === 'local')) {
       const packagePrefix = original.runtime.bundle + '/';
+
       if (source.location.startsWith(packagePrefix)) {
         readRuntimePackageResourceText(
           runtimePackageAccess(),
@@ -117,6 +130,7 @@ describe('project configuration component contracts', () => {
         expect(existsSync(path.resolve(repositoryRoot, source.location))).toBe(true);
       }
     }
+
     expect(Object.isFrozen(roundTrip)).toBe(true);
     expect(Object.isFrozen(roundTrip.project)).toBe(true);
     expect(Object.isFrozen(roundTrip.project.knowledge.sources)).toBe(true);
@@ -156,6 +170,7 @@ describe('project configuration component contracts', () => {
       enumerable: true,
       get() {
         getterCalls += 1;
+
         return baseInputs.project;
       },
     });
@@ -179,10 +194,12 @@ describe('project configuration component contracts', () => {
         agents: baseInputs.agents,
       }),
     ).toBe(expected);
+
     for (const key of inputKeys) {
       const changed: Record<'project' | 'agents' | 'flows', string> = { ...baseInputs, [key]: `${baseInputs[key]}\n` };
       expect(projectConfigurationInputDigest(changed)).not.toBe(expected);
     }
+
     const revision = { ...asRecord(parseRuntimeConfigDocument(baseInputs.project)) };
     revision.revision = Number(revision.revision) + 1;
     const revisionInput = { ...baseInputs, project: stringify(revision, { lineWidth: 0 }) };
@@ -210,7 +227,9 @@ describe('project configuration component contracts', () => {
     const ajv = new Ajv2020({ strict: true, allErrors: false, ownProperties: true });
     ajv.addSchema(runtimeSchema);
     const validate = ajv.getSchema('https://agent-runtime.invalid/schemas/agent-runtime-config.v1.schema.json');
+
     if (validate === undefined) throw new Error('runtime config schema was not registered');
+
     const fields: readonly (readonly (string | number)[])[] = [
       ['config_revision'],
       ['workflow_bindings', 0, 'priority'],
@@ -226,6 +245,7 @@ describe('project configuration component contracts', () => {
       ['observability', 'max_error_log_bytes'],
       ['timing', 'threshold_ms'],
     ];
+
     for (const field of fields) {
       const atBoundary = structuredClone(original);
       setNumericField(atBoundary, field, Number.MAX_SAFE_INTEGER);
@@ -274,6 +294,7 @@ describe('project configuration component contracts', () => {
         flows: stringify(flowsDoc),
       }),
     ).not.toThrow();
+
     for (const { revision: invalidRevision, error: expectedError } of [
       { revision: 0, error: /schema is invalid/ },
       { revision: -1, error: /schema is invalid/ },
@@ -299,6 +320,7 @@ describe('project configuration component contracts', () => {
     ]) {
       expect(() => parseProjectConfiguration({ ...baseInputs, project: invalid })).toThrow();
     }
+
     const loneSurrogate = { project: '\ud800', agents: '', flows: '' };
     expect(() => projectConfigurationInputDigest(loneSurrogate)).toThrow(/invalid Unicode/);
   });
@@ -314,9 +336,11 @@ function independentDigest(inputs: Readonly<Record<'project' | 'agents' | 'flows
   const hash = createHash('sha256');
   hash.update('VidaProjectConfigurationInputs/v1\0');
   const keys = inputKeys;
+
   for (let index = 0; index < inputPaths.length; index += 1) {
     const key = keys[index];
     const inputPath = inputPaths[index];
+
     if (key === undefined || inputPath === undefined) throw new Error('Digest input order is incomplete.');
     const text = inputs[key];
     const bytes = Buffer.byteLength(text, 'utf8');
@@ -326,6 +350,7 @@ function independentDigest(inputs: Readonly<Record<'project' | 'agents' | 'flows
     hash.update('\0');
     hash.update(text);
   }
+
   return hash.digest('hex');
 }
 
@@ -333,13 +358,17 @@ function projectSourceInputs(): Readonly<Record<'project' | 'agents' | 'flows', 
   const project = asRecord(parseRuntimeConfigDocument(baseInputs.project));
   const research = asRecord(project.research_decision);
   const registry = asRecord(research.registry);
+
   if (!Array.isArray(registry.instructions)) throw new TypeError('Expected instruction rows.');
+
   const instructions = registry.instructions.map((value, index) => ({
     ...asRecord(value),
     source_path: `${PROJECT_CONFIGURATION_PATHS.project}#research_decision.registry.instructions.${index}`,
   }));
+
   const registryBody: Record<string, unknown> = { ...registry, instructions };
   delete registryBody.digest;
+
   const projectYaml = stringify(
     {
       ...project,
@@ -347,26 +376,32 @@ function projectSourceInputs(): Readonly<Record<'project' | 'agents' | 'flows', 
     },
     { lineWidth: 0 },
   );
+
   return { ...baseInputs, project: projectYaml };
 }
 
 /** @param {unknown} value @returns {boolean} */
 function isFrozenTree(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return true;
+
   if (!Object.isFrozen(value)) return false;
+
   return Reflect.ownKeys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
     return descriptor !== undefined && isFrozenTree(descriptor.value);
   });
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected a record.');
+
   return value as Record<string, unknown>;
 }
 
 function setNumericField(root: unknown, pathParts: readonly (string | number)[], value: number): void {
   let current: unknown = root;
+
   for (const segment of pathParts.slice(0, -1)) {
     if (typeof segment === 'number') {
       if (!Array.isArray(current) || current[segment] === undefined) throw new Error('numeric test path is invalid');
@@ -377,7 +412,9 @@ function setNumericField(root: unknown, pathParts: readonly (string | number)[],
       current = (current as Record<string, unknown>)[segment];
     }
   }
+
   const leaf = pathParts[pathParts.length - 1];
+
   if (typeof leaf !== 'string' || typeof current !== 'object' || current === null)
     throw new Error('numeric test path leaf is invalid');
   (current as Record<string, unknown>)[leaf] = value;

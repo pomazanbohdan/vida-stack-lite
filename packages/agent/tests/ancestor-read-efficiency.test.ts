@@ -24,6 +24,7 @@ test.skipIf(process.platform !== 'linux')(
       passed = true;
     } finally {
       dirnameSpy.mockRestore();
+
       if (passed) rmSync(fixture, { recursive: true, force: true });
     }
   },

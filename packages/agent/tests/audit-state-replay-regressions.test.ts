@@ -12,22 +12,29 @@ import {
   type SessionBridgeObservation,
   type SessionBridgeRequest,
 } from '../src/orchestration/mastra-session-bridge.ts';
+
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'audit-state-replay-'));
+
   const template = readFileSync(path.join(packageRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
     .replaceAll('{{REPOSITORY}}', 'replay-consumer')
     .replaceAll('{{REPOSITORY_PREFIX}}', 'REPLAYCONSUMER')
     .replaceAll('{{PROJECT}}', 'sample')
     .replaceAll('{{PRODUCT_PREFIX}}', 'SAMPLE')
     .replaceAll('{{BUNDLE}}', 'vida-agent');
+
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), template);
   writeFileSync(path.join(root, 'AGENTS.md'), 'TEST-SETUP policy');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'TEST-SETUP source map');
+
   const config = loadRuntimeConfig(root),
     db = openHostStateDatabase(root, 'fixture.sqlite', 'a'.repeat(64)),
     workspace = 'a'.repeat(64);
+
   const ledger = new MastraSessionLedger(db, workspace, config, root, new HostStateStore(db, workspace));
+
   const request = (id: string, index = 0): SessionBridgeRequest =>
     parseSessionBridgeRequest({
       schema: 'VidaSessionRequest/v1',
@@ -42,6 +49,7 @@ function fixture() {
       scope_digest: 'b'.repeat(64),
       bindings_manifest_ref: 'c'.repeat(64),
     });
+
   return {
     root,
     ledger,
@@ -49,21 +57,27 @@ function fixture() {
     close() {
       ledger.close();
       const relative = path.relative(path.resolve(tmpdir()), root);
+
       if (relative.includes(path.sep) || !relative.startsWith('audit-state-replay-'))
         throw new Error('unsafe fixture cleanup');
       rmSync(root, { recursive: true, force: true });
     },
   };
 }
+
 test('exact reported observation retry survives lost ACK and wave advancement, while conflicting payload remains denied', () => {
   const f = fixture();
+
   try {
     let state = f.ledger.sync('test', 1, 'run-test', 'wave0', [f.request('1')]);
     state = f.ledger.issueWave('test', 1, state.version);
+
     const oldVersion = state.version,
       item = state.state.items[0],
       summary = 'Actual fixture terminal observation';
+
     if (!item || item.issue_id === null) throw new Error('issued fixture item is missing its issue ID');
+
     const report: SessionBridgeObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: item.request.action_id,
@@ -75,6 +89,7 @@ test('exact reported observation retry survives lost ACK and wave advancement, w
       output_digest: canonicalJsonDigest(summary),
       evidence_refs: ['fixture:source'],
     };
+
     const recorded = f.ledger.report('test', 1, oldVersion, report);
     expect(f.ledger.report('test', 1, oldVersion, report)).toEqual(recorded);
     const advanced = f.ledger.sync('test', 1, 'run-test', 'wave1', [f.request('2', 1)]);
@@ -91,11 +106,14 @@ test('exact reported observation retry survives lost ACK and wave advancement, w
 
 test('null suspended step requires the authoritative Mastra success status', () => {
   const f = fixture();
+
   try {
     let state = f.ledger.sync('test', 1, 'run-test', 'wave0', [f.request('1')]);
     state = f.ledger.issueWave('test', 1, state.version);
+
     const item = state.state.items[0],
       summary = 'Observed terminal fixture';
+
     if (!item || item.issue_id === null) throw new Error('issued fixture item is missing its issue ID');
     f.ledger.report('test', 1, state.version, {
       schema: 'VidaSessionObservation/v1',
@@ -108,6 +126,7 @@ test('null suspended step requires the authoritative Mastra success status', () 
       output_digest: canonicalJsonDigest(summary),
       evidence_refs: ['fixture:terminal'],
     });
+
     for (const status of ['failed', 'canceled', 'unknown'] as const)
       expect(f.ledger.sync('test', 1, 'run-test', null, [], null, status).resume_status).toBe('blocked');
     expect(f.ledger.sync('test', 1, 'run-test', null, [], null, 'success').resume_status).toBe('complete');
@@ -119,12 +138,15 @@ test('null suspended step requires the authoritative Mastra success status', () 
 
 test('failed research observation is durable without a successful result or resume gate', () => {
   const f = fixture();
+
   try {
     let state = f.ledger.sync('test', 1, 'run-test', 'wave0', [f.request('1'), f.request('2'), f.request('3')]);
     state = f.ledger.issueWave('test', 1, state.version);
+
     for (const [index, item] of state.state.items.entries()) {
       if (item.issue_id === null) throw new Error('issued fixture item is missing its issue ID');
       const summary = index === 2 ? 'Observed failure' : 'Observed completion';
+
       const report: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: item.request.action_id,
@@ -136,8 +158,10 @@ test('failed research observation is durable without a successful result or resu
         output_digest: canonicalJsonDigest(summary),
         evidence_refs: ['fixture:wave'],
       };
+
       state = f.ledger.report('test', 1, state.version, report);
     }
+
     expect(state.resume_status).toBe('blocked');
     expect(state.state.items.every((item) => item.observation !== null)).toBe(true);
     expect(state.state.items.some((item) => item.research_normalization)).toBe(false);

@@ -13,6 +13,7 @@ export async function prepareCoverageRunnerInputs(
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   };
+
   write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
   write(
     'package.json',
@@ -24,19 +25,24 @@ export async function prepareCoverageRunnerInputs(
     }),
   );
   const runtimeBytes = new Map<string, Buffer>();
+
   for (const file of coverageToolInputs) {
     if (file === '.bun-version' || file === 'package.json') continue;
+
     if (file.startsWith('tooling/') || file.startsWith('bin/')) {
       runtimeBytes.set(file, readFileSync(path.join(packageRoot, file)));
     } else write(file, 'inert fixture capture input\n');
   }
+
   await captureRuntimeInputClosure(packageRoot, [...runtimeBytes.keys()], [], [], runtimeBytes);
+
   for (const [file, bytes] of runtimeBytes) if (file !== 'package.json' && file !== '.bun-version') write(file, bytes);
 }
 
 /** Only for a completed, owned inert fixture; never follow its dependency links. */
 export function restoreOwnedCoverageDirectoryWrites(directory: string): void {
   chmodSync(directory, 0o700);
+
   for (const entry of readdirSync(directory, { withFileTypes: true }))
     if (entry.isDirectory()) restoreOwnedCoverageDirectoryWrites(path.join(directory, entry.name));
 }

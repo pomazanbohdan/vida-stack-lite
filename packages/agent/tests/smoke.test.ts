@@ -13,9 +13,12 @@ import type {
   ProjectAuthorizationRequest,
   TrustedProjectIdentity,
 } from '../src/contracts/public-ingress.ts';
+
 const { repositoryRoot, config, context: projectContext } = configuredTestContext();
 const configuredProjectId = projectContext.project_ids[0];
+
 if (!configuredProjectId) throw new Error('Test configuration requires a project');
+
 const projectId: string = configuredProjectId;
 
 function identity(role = 'developer-orchestrator'): TrustedProjectIdentity {
@@ -57,6 +60,7 @@ describe('clean v1 package surface', () => {
       'validateStatusDelta',
     ] as const)
       expect(runtime[name]).toBe(facade[name]);
+
     const names: readonly (keyof typeof runtime)[] = [
       'loadRuntimeConfig',
       'selectWorkflow',
@@ -68,7 +72,9 @@ describe('clean v1 package surface', () => {
       'createFileWorkflowHostCapability',
       'createDeliveryEvidenceAuthority',
     ];
+
     for (const name of names) expect(typeof runtime[name]).toBe('function');
+
     const bindings = {
       repositoryRoot,
       repositoryId: projectContext.repository_id,
@@ -79,6 +85,7 @@ describe('clean v1 package surface', () => {
       runtimeRevision: () => ({ sourceRevision: 'test-source', currentRevision: 1 }),
       casWriter: () => undefined,
     };
+
     const proof = createRuntimeKernelHostProofForCompositionRoot(bindings);
     const host = runtime.createRuntimeKernelHost(proof);
     expect(runtime.createDeliveryEvidenceAuthority(host)).toBeDefined();
@@ -142,6 +149,7 @@ describe('clean v1 package surface', () => {
         labels: [],
       },
     });
+
     expect(result.workflowId).toBe('implementation_new');
     expect(result.compiled.waves.flat().map((stage) => stage.kind)).toContain('deliver');
   });

@@ -166,6 +166,7 @@ function fixture(): Fixture {
   const targetConfigDigest = canonicalJsonDigest(config);
   const baselineInputSet = inputSet(baselineTexts, targetConfigDigest);
   const targetInputSet = inputSet(targetTexts, targetConfigDigest);
+
   const baselineReceipt = receipt(
     baselineInputSet.config_digest,
     baselineInputSet.input_digest,
@@ -173,12 +174,14 @@ function fixture(): Fixture {
     baselineInputSet.input_digest,
     null,
   );
+
   const targetReceipt: ProjectInitializationReceipt = {
     ...baselineReceipt,
     current_config_digest: targetInputSet.config_digest,
     current_input_digest: targetInputSet.input_digest,
     configuration_rebind_id: operationId,
   };
+
   const plan: RebindPlan = {
     configuration_format: 'project-split-v2',
     baseline_inputs: baselineInputSet,
@@ -202,6 +205,7 @@ function fixture(): Fixture {
     state_digest: sha256('state'),
     token: '123e4567-e89b-42d3-a456-426614174000',
   };
+
   const operation: RebindOperation = {
     schema: 'ConfigRebindOperation/v1',
     revision: 2,
@@ -210,8 +214,10 @@ function fixture(): Fixture {
     plan_digest: '',
     plan,
   };
+
   resign(operation);
   persist(root, operation);
+
   return {
     root,
     access,
@@ -225,6 +231,7 @@ function fixture(): Fixture {
 
 test('initial activation accepts matching current config and exact input digests', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-project-config-initial-binding-'));
+
   try {
     const access = requireSafeRepositoryAccess(root);
     const currentInputs = inputs('initial');
@@ -238,15 +245,18 @@ test('initial activation accepts matching current config and exact input digests
     console.error(`Retained initial project configuration fixture at ${root}`);
     throw error;
   }
+
   rmSync(root, { recursive: true, force: true });
 });
 
 test('completed project split rebind accepts exact operation, target inputs, and receipt beforeimage', () => {
   const value = fixture();
   let passed = false;
+
   try {
     expect(value.receipt.configuration_rebind_id).toBe(operationId);
     const baselineReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
+
     if (!isPlainRecord(baselineReceipt)) throw new Error('Expected a receipt beforeimage object');
     expect(projectInitializationIdentityDigest(baselineReceipt as unknown as ProjectInitializationReceipt)).toBe(
       projectInitializationIdentityDigest({
@@ -275,6 +285,7 @@ test('completed project split rebind accepts exact operation, target inputs, and
 test('completed rebind rejects a plan whose operation identity differs from its receipt pointer', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.plan.operation_id = 'different-operation';
     resign(value.operation);
@@ -298,6 +309,7 @@ test('completed rebind rejects a plan whose operation identity differs from its 
 test('completed rebind rejects repository identity drift even when the plan is rehashed', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.plan.repository_id = 'foreign-repository';
     resign(value.operation);
@@ -321,6 +333,7 @@ test('completed rebind rejects repository identity drift even when the plan is r
 test('completed rebind rejects target input bytes that no longer match their frozen hash', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.plan.target_inputs.project.text += '# changed\n';
     resign(value.operation);
@@ -344,6 +357,7 @@ test('completed rebind rejects target input bytes that no longer match their fro
 test('completed rebind rejects a target input digest that does not bind its fixed text set', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.plan.target_inputs.input_digest = sha256('different input set');
     resign(value.operation);
@@ -367,6 +381,7 @@ test('completed rebind rejects a target input digest that does not bind its fixe
 test('completed rebind rejects current input text that differs from the frozen target set', () => {
   const value = fixture();
   let passed = false;
+
   try {
     const changedInputs = { ...value.inputs, flows: `${value.inputs.flows}# changed\n` };
     expect(() =>
@@ -388,6 +403,7 @@ test('completed rebind rejects current input text that differs from the frozen t
 test('completed rebind requires the applied phase', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.phase = 'fenced';
     persist(value.root, value.operation);
@@ -410,6 +426,7 @@ test('completed rebind requires the applied phase', () => {
 test('completed rebind requires maintenance to be released', () => {
   const value = fixture();
   let passed = false;
+
   try {
     value.operation.maintenance_released = false;
     persist(value.root, value.operation);
@@ -432,8 +449,10 @@ test('completed rebind requires maintenance to be released', () => {
 test('completed rebind rejects a receipt beforeimage whose operation pointer did not advance', () => {
   const value = fixture();
   let passed = false;
+
   try {
     const beforeReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
+
     if (beforeReceipt === null || typeof beforeReceipt !== 'object' || Array.isArray(beforeReceipt))
       throw new Error('Expected a receipt beforeimage object');
     const before = beforeReceipt as Record<string, unknown>;

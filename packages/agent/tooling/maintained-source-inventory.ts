@@ -41,6 +41,7 @@ export const standaloneBuildInputFiles = [
 ] as const;
 
 type InventoryAccess = Pick<SafeRepositoryAccess, 'fileExists' | 'listFiles' | 'readBytes'>;
+
 type InventoryManifest = { files: unknown[]; bin?: Record<string, unknown> };
 
 export interface MaintainedSourceInventory {
@@ -53,17 +54,20 @@ export interface MaintainedSourceInventory {
   readonly bunCoverageSources: readonly string[];
   readonly missingBunCoverageSources: readonly string[];
 }
+
 const comparePaths = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 // SafeAccess control sidecars are runtime custody, never executable/resource inputs.
 // Match their complete reserved names; ordinary hidden package sources remain selected.
 const repositoryControlEntry =
   /^\.(?:.+\.cas\.lock|\.?vida-resource-lock-[a-f0-9]{64}\.lock)(?:\.reclaim)?(?:\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:released|reclaimed))?$/u;
+
 const resourceReclaimControlEntry =
   /^(?:.+\.lock\.reclaim|\..+\.lock\.reclaim\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:released|reclaimed))$/u;
 
 export function isInventorySourceEntry(entry: string | { readonly name: string }): boolean {
   const name = typeof entry === 'string' ? entry : entry.name;
+
   return !(repositoryControlEntry.test(name) || resourceReclaimControlEntry.test(name));
 }
 
@@ -77,10 +81,12 @@ export const expectedJavascriptFiles: readonly string[] = [
 /** Historical executable inventory comes only from the selected native manifest. */
 export function runtimeManifestExecutableInventory(inputs: unknown): string[] {
   if (!Array.isArray(inputs)) throw new Error('Runtime manifest input inventory is invalid.');
+
   return inputs
     .map((entry: unknown) => {
       if (typeof entry !== 'object' || entry === null || !('path' in entry) || typeof entry.path !== 'string')
         throw new Error('Runtime manifest input inventory is invalid.');
+
       return entry.path;
     })
     .filter(
@@ -113,10 +119,13 @@ export function runtimeExecutableInventory(
   access?: InventoryAccess,
 ): readonly string[] {
   const maintained = maintainedSourceInventory(root, access);
+
   if (shape !== 'source' && shape !== 'dist') throw new Error('Runtime package execution shape is invalid.');
   const hasDist = expectedJavascriptFiles.some((file) => inventoryExists(root, 'dist/src/' + file, access));
+
   if (shape === 'dist' || hasDist) assertRuntimePackageExports(root, access);
   const schemas = sourceFiles(path.join(root, 'schemas'), '.json', root, [], access);
+
   const paths = [
     'package.json',
     'tooling/maintained-source-inventory.ts',
@@ -126,21 +135,28 @@ export function runtimeExecutableInventory(
     ...(hasDist ? expectedJavascriptFiles.map((file) => 'dist/src/' + file) : []),
     ...(hasDist ? sourceFiles(path.join(root, 'dist', 'schemas'), '.json', root, [], access) : []),
   ].sort(comparePaths);
+
   if (!paths.length || paths.some((file) => !inventoryExists(root, file, access)))
     throw new Error('Runtime package executable inventory is incomplete.');
+
   return paths;
 }
 
 function standaloneResourcePaths(root: string, relative: string, files: string[], budget: { nodes: number }): void {
   const directory = lstatSync(path.join(root, relative));
+
   if (!directory.isDirectory() || directory.isSymbolicLink())
     throw new Error('Standalone resource directory is unsafe.');
   const entries = readdirSync(path.join(root, relative), { withFileTypes: true });
+
   if ((budget.nodes += entries.length) > 16384)
     throw new Error('Standalone resource inventory exceeds the path bound.');
+
   for (const entry of entries.filter(isInventorySourceEntry)) {
     const file = relative + '/' + entry.name;
+
     if (entry.isSymbolicLink()) throw new Error('Standalone source link forbidden.');
+
     if (entry.isDirectory()) standaloneResourcePaths(root, file, files, budget);
     else {
       if (!entry.isFile()) throw new Error('Standalone source must be regular.');
@@ -153,8 +169,10 @@ function standaloneResourcePaths(root: string, relative: string, files: string[]
 export function standaloneBuildInputInventory(root: string): string[] {
   const files = [...runtimeExecutableInventory(root, 'dist'), ...standaloneBuildInputFiles];
   const budget = { nodes: 0 };
+
   for (const directory of ['instructions', 'templates', 'schemas'])
     standaloneResourcePaths(root, directory, files, budget);
+
   return [...new Set(files)].sort(comparePaths);
 }
 
@@ -175,7 +193,9 @@ function inventoryDirectoryEntries(
   const entries = access
     ? access.listFiles(relative, 'runtime inventory directory')
     : readdirSync(directory, { withFileTypes: true });
+
   if (access && (budget.nodes += entries.length) > 512) throw new Error('Runtime inventory exceeds the path bound.');
+
   return entries.filter(isInventorySourceEntry);
 }
 
@@ -189,30 +209,38 @@ function sourceFiles(
 ): string[] {
   const extensions = typeof extension === 'string' ? [extension] : extension;
   const relative = path.relative(root, directory).replaceAll('\\', '/');
+
   if (!inventoryExists(root, relative, access)) return values;
   const entries = inventoryDirectoryEntries(directory, relative, access, budget);
+
   for (const entry of entries) {
     const name = typeof entry === 'string' ? entry : entry.name;
     const absolute = path.join(directory, name);
     const file = path.relative(root, absolute).replaceAll('\\', '/');
+
     if (access) access.fileExists(file, 'runtime inventory entry');
     const info = typeof entry === 'string' ? lstatSync(absolute) : entry;
+
     if (info.isDirectory()) sourceFiles(absolute, extensions, root, values, access, budget);
     else if (info.isFile() && extensions.some((suffix) => name.endsWith(suffix))) values.push(file);
   }
+
   return values;
 }
 
 function globRegExp(pattern: string): RegExp {
   let result = '^';
+
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern.charAt(index);
+
     if (character === '*' && pattern[index + 1] === '*') {
       result += '.*';
       index += 1;
     } else if (character === '*') result += '[^/]*';
     else result += character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
   }
+
   return new RegExp(result + '$');
 }
 
@@ -228,6 +256,7 @@ function includedByPackageFiles(file: string, included: readonly RegExp[], exclu
 export function selectMaintainedSourcePaths(files: readonly string[], patterns: readonly string[]): string[] {
   const included = patterns.filter((pattern) => !pattern.startsWith('!')).map(globRegExp);
   const excluded = patterns.filter((pattern) => pattern.startsWith('!')).map((pattern) => globRegExp(pattern.slice(1)));
+
   return files.filter((file) => includedByPackageFiles(file, included, excluded)).sort(comparePaths);
 }
 
@@ -243,7 +272,9 @@ function isInventoryManifest(value: unknown): value is InventoryManifest {
 
 function inventoryManifest(bytes: Uint8Array): InventoryManifest {
   const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   if (!isInventoryManifest(raw)) throw new Error('Package inventory requires files and an optional CLI mapping.');
+
   return raw;
 }
 
@@ -257,6 +288,7 @@ export function maintainedSourceInventory(
     (access
       ? access.readBytes('package.json', 'runtime inventory manifest')
       : readFileSync(path.join(root, 'package.json')));
+
   const packageJson = inventoryManifest(bytes);
 
   const packagePatterns = packageJson.files.map((entry) => String(entry).replaceAll('\\', '/'));
@@ -266,13 +298,17 @@ export function maintainedSourceInventory(
   const typescriptSources = selectMaintainedSourcePaths(allTypescriptSources, packagePatterns);
   const binSources = selectMaintainedSourcePaths(allBinSources, packagePatterns);
   const sourceFilesForMutation = [...typescriptSources, ...binSources].sort(comparePaths);
+
   const publicBinSources = Object.values(packageJson.bin ?? {})
     .map((entry) => String(entry).replaceAll('\\', '/').replace(/^\.\//u, ''))
     .sort(comparePaths);
+
   const missingPublicBins = publicBinSources.filter(
     (file) => !allBinSources.includes(file) || !isPackedFile(file, packedPatterns),
   );
+
   const missingBunCoverageSources = bunCoverageSources.filter((file) => !typescriptSources.includes(file));
+
   const missingPackageSources = [...new Set([...publicBinSources, ...bunCoverageSources])].filter(
     (file) => !sourceFilesForMutation.includes(file),
   );
@@ -281,6 +317,7 @@ export function maintainedSourceInventory(
     throw new Error(
       `Public package bins are absent from the maintained source inventory: ${missingPublicBins.join(', ')}`,
     );
+
   if (!sourceFilesForMutation.length) throw new Error('Package source inventory is empty.');
 
   return {

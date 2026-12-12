@@ -14,7 +14,9 @@ let temporaryRoots: string[] = [];
 function fixture(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ts-only-source-gate-'));
   temporaryRoots.push(root);
+
   for (const sourceRoot of roots) mkdirSync(path.join(root, sourceRoot), { recursive: true });
+
   return root;
 }
 
@@ -30,6 +32,7 @@ function compileFiles(packageRoot: string, root: string, files: readonly string[
     flag: 'wx',
     mode: 0o600,
   });
+
   return spawnSync(process.execPath, ['check', '--project', configPath, '--no-pretty'], {
     cwd: packageRoot,
     encoding: 'utf8',
@@ -80,6 +83,7 @@ describe('TS-only maintained source gate', () => {
   test('excludes links only at the declared package dependency roots', () => {
     const root = fixture();
     const baseline = scanMaintainedSources(root);
+
     for (const relative of ['packages/agent/node_modules', 'packages/codex/node_modules']) {
       const target = path.join(root, 'external', relative.replaceAll('/', '-'));
       mkdirSync(target, { recursive: true });
@@ -192,9 +196,11 @@ describe('TS-only maintained source gate', () => {
     );
     const report = scanMaintainedSources(root);
     const packageRoot = path.resolve(process.cwd());
+
     const files = report.typescriptFiles.map((file, index) =>
       index % 2 === 0 ? path.relative(packageRoot, path.resolve(root, file)) : path.resolve(root, file),
     );
+
     const result = compileFiles(packageRoot, root, files);
 
     expect(result.error).toBeUndefined();
@@ -223,6 +229,7 @@ describe('TS-only maintained source gate', () => {
     const packageRoot = path.join(root, 'packages/agent');
     const maintainedPackage = path.resolve(import.meta.dir, '..');
     put(root, 'package.json', '{"type":"module"}\n');
+
     for (const file of [
       '.bun-version',
       'tsconfig.json',
@@ -236,12 +243,14 @@ describe('TS-only maintained source gate', () => {
     ])
       put(root, `packages/agent/${file}`, readFileSync(path.join(maintainedPackage, file), 'utf8'));
     symlinkSync(path.join(maintainedPackage, 'node_modules'), path.join(packageRoot, 'node_modules'), 'dir');
+
     const run = async (name: string) =>
       executeMutationCommand([process.execPath, 'tooling/quality-current.ts'], packageRoot, 30_000, {
         ownedProcessGroup: true,
         stdoutFile: path.join(root, `${name}.stdout.log`),
         stderrFile: path.join(root, `${name}.stderr.log`),
       });
+
     const success = await run('success');
     expect(success.exitCode).toBe(0);
     expect(success.output_capture?.complete).toBe(true);
@@ -254,9 +263,11 @@ describe('TS-only maintained source gate', () => {
     expect(failure.timedOut).toBe(false);
     expect(failure.output_capture?.complete).toBe(true);
     expect(failure.processCustody?.processGroupTerminationObserved).toBe(true);
+
     const diagnostic =
       readFileSync(path.join(root, 'failure.stdout.log'), 'utf8') +
       readFileSync(path.join(root, 'failure.stderr.log'), 'utf8');
+
     expect(diagnostic).toContain('TS2322');
   });
 

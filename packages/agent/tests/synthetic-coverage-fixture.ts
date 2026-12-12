@@ -20,7 +20,9 @@ import { planCoverageShards } from '../tooling/coverage-shard-plan.ts';
 import { coverageAssignmentPlanSha256, coverageOutputPathsSha256 } from '../tooling/coverage-shard-evidence.ts';
 
 type InstrumentedFile = ReturnType<typeof instrumentSource>['fileCoverage'];
+
 type CoverageMap = Record<string, InstrumentedFile>;
+
 type JsonRecord = Record<string, unknown>;
 
 const sourcePaths = [
@@ -31,9 +33,11 @@ const sourcePaths = [
   'src/orchestration/session-handoff.ts',
   'src/runtime-kernel.ts',
 ];
+
 export const syntheticFixtureSourcePaths = [
   ...new Set([...sourcePaths, ...coverageToolInputs.filter((file) => /^(?:src|bin)\/.+\.ts$/u.test(file))]),
 ].sort();
+
 const bootstrapPaths = [
   'tooling/bun-coverage-preload.ts',
   'tooling/bun-coverage-evidence.ts',
@@ -41,6 +45,7 @@ const bootstrapPaths = [
   'tooling/source-instrumentation.ts',
   'tooling/maintained-source-inventory.ts',
 ];
+
 const executionScope = { kind: 'synthetic-validator-fixture' };
 export const syntheticFixtureTestPath = 'tests/fixture.test.ts';
 const activeArgv = ['bun', 'test', syntheticFixtureTestPath];
@@ -75,23 +80,28 @@ export async function createSyntheticCoverageFixture(
 ): Promise<SyntheticFixture> {
   const root = mkdtempSync(path.join(os.tmpdir(), 'untrusted-coverage-validator-'));
   let succeeded = false;
+
   try {
     // The helper lives beside the owning tests; `../` is packages/agent.
     const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../');
     const pinBytes = readFileSync(path.join(packageRoot, '.bun-version'));
     write(root, '.bun-version', pinBytes);
     write(root, 'package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
+
     const fixtureSource = options.focused
       ? 'export function fixture(): boolean { return true; }\n'
       : 'export const fixture = true;\n';
+
     for (const source of sourcePaths) write(root, source, fixtureSource);
     write(root, syntheticFixtureTestPath, "import { test } from 'bun:test'; test('inert fixture', () => {});\n");
+
     if (options.versionedShards)
       write(
         root,
         'tests/fixture-extra.spec.ts',
         "import { test } from 'bun:test'; test('second inert fixture', () => {});\n",
       );
+
     for (const file of coverageToolInputs) {
       if (file === '.bun-version' || file === 'package.json' || sourcePaths.includes(file)) continue;
       write(
@@ -102,6 +112,7 @@ export async function createSyntheticCoverageFixture(
           : 'UNTRUSTED SYNTHETIC TOOL INPUT\n',
       );
     }
+
     write(root, 'schemas/fixture.schema.json', '{}\n');
     write(root, 'templates/fixture.template.yaml', 'fixture: true\n');
     write(root, 'instructions/fixture.md', 'fixture\n');
@@ -120,27 +131,33 @@ export async function createSyntheticCoverageFixture(
           }
         : 'current',
     );
+
     const runId = randomUUID();
     const pid = process.pid;
     const runRelative = path.posix.join('coverage/bun-unified', options.focused ? 'diagnostics/runs' : 'runs', runId);
     const snapshotRelative = path.posix.join(runRelative, 'snapshot');
     const snapshotDirectory = path.join(root, ...snapshotRelative.split('/'));
+
     for (const [file, bytes] of Object.entries(inputs.input_bytes)) write(snapshotDirectory, file, bytes);
 
     const sourceMaps: CoverageMap = {};
+
     const instrumentedSources: Array<{
       path: string;
       source_sha256: string;
       artifact_path: string;
       artifact_sha256: string;
     }> = [];
+
     for (const source of inputs.sources) {
       const bytes = inputs.input_bytes[source.path];
+
       if (!bytes) throw new Error(`Fixture capture omitted source bytes: ${source.path}`);
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       const absolute = path.resolve(root, source.path);
       const instrumented = instrumentSource(absolute, text);
       sourceMaps[absolute] = instrumented.fileCoverage;
+
       if (!options.legacyManifest) {
         const artifactPath = `__coverage_instrumented__/${source.path}`;
         const artifactBytes = Buffer.from(instrumented.code);
@@ -153,13 +170,16 @@ export async function createSyntheticCoverageFixture(
         });
       }
     }
+
     const coverage = options.versionedShards ? undefined : clone(sourceMaps);
     const runtimeHash = sha256(readFileSync(process.execPath));
     const manifestPath = path.posix.join(runRelative, 'manifest.json');
     const testsInputRows = inputs.test_inputs.filter(({ path: file }) => inputs.tests.includes(file));
+
     const coveragePlan = options.versionedShards
       ? planCoverageShards(testsInputRows, [], 2, '9'.repeat(64))
       : undefined;
+
     const shardInvocations = coveragePlan?.waves.flatMap((wave) =>
       wave.assignments.map((assignment) => ({
         shard_id: assignment.shard_id,
@@ -182,6 +202,7 @@ export async function createSyntheticCoverageFixture(
         },
       })),
     );
+
     const manifest: JsonRecord = {
       schema: options.legacyManifest
         ? 'VidaBunCoverageRun/v1'
@@ -213,25 +234,33 @@ export async function createSyntheticCoverageFixture(
           }
         : {}),
     };
+
     const manifestBytes = Buffer.from(JSON.stringify(manifest));
     write(root, manifestPath, manifestBytes);
 
     const preload = inputs.tool_inputs.find(({ path: file }) => file === 'tooling/bun-coverage-preload.ts');
+
     if (!preload) throw new Error('Fixture capture omitted the preload binding.');
+
     const boundByPath = new Map(
       [...inputs.sources, ...inputs.test_inputs, ...inputs.tool_inputs].map((entry) => [entry.path, entry.sha256]),
     );
+
     const loadedInputs = [
       ...new Set([...inputs.tests, ...bootstrapPaths, ...inputs.sources.map(({ path }) => path)]),
     ].map((file) => {
       const digest = boundByPath.get(file);
+
       if (!digest) throw new Error(`Fixture capture omitted loaded input binding: ${file}`);
+
       return { path: file, sha256: digest };
     });
+
     const children: JsonRecord[] = coveragePlan
       ? coveragePlan.waves.flatMap((wave, index) =>
           wave.assignments.map((assignment) => {
             const invocation = shardInvocations!.find(({ shard_id }) => shard_id === assignment.shard_id)!;
+
             const assignedLoadedInputs = [
               ...new Set([
                 ...assignment.tests,
@@ -242,14 +271,18 @@ export async function createSyntheticCoverageFixture(
               ]),
             ].map((file) => {
               const digest = boundByPath.get(file);
+
               if (!digest) throw new Error(`Fixture capture omitted versioned bootstrap input: ${file}`);
+
               return { path: file, sha256: digest };
             });
+
             const sparseCoverage: CoverageMap = {
               [Object.keys(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!]: clone(
                 Object.values(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!,
               ),
             };
+
             return {
               schema: 'VidaBunCoverageProcess/v2',
               run_id: runId,
@@ -298,23 +331,29 @@ export async function createSyntheticCoverageFixture(
             coverage,
           },
         ];
+
     const child = children[0]!;
+
     const processPaths = children.map((child) => {
       const childPid = child.pid;
       const shardId = child.shard_id;
+
       if (typeof childPid !== 'number' || !Number.isSafeInteger(childPid) || typeof shardId !== 'string')
         throw new Error('Synthetic coverage process identity is malformed.');
       const nonce = randomUUID();
       const receiptName = `${runId}.${shardId}.${childPid}.${nonce}.json`;
       const relativeReceiptName = options.versionedShards ? `${shardId}/${receiptName}` : receiptName;
+
       return {
         child,
         receiptName: relativeReceiptName,
         processPath: path.join(root, ...runRelative.split('/'), 'processes', relativeReceiptName),
       };
     });
+
     const processPath = processPaths[0]!.processPath;
     const reportPath = path.join(root, 'untrusted-report.json');
+
     const report: JsonRecord = {
       schema: options.focused
         ? 'VidaBunFocusedCoverageDiagnostic/v1'
@@ -365,14 +404,20 @@ export async function createSyntheticCoverageFixture(
       const receipts = processPaths.map(({ child, receiptName, processPath: target }) => {
         const childBytes = Buffer.from(JSON.stringify(child));
         write(root, path.relative(root, target).replaceAll(path.sep, '/'), childBytes);
+
         return { file: receiptName, pid: child.pid, shard_id: child.shard_id, sha256: sha256(childBytes) };
       });
+
       report.processes = receipts;
+
       if (!coveragePlan) report.coverage = clone(children[0]!.coverage);
+
       return Buffer.from(JSON.stringify(report));
     };
+
     writeChildAndReceipt();
     succeeded = true;
+
     return {
       root,
       inputs,
@@ -384,6 +429,7 @@ export async function createSyntheticCoverageFixture(
       snapshotDirectory,
       rewriteChildAndReceiptHash(change) {
         change(child);
+
         return writeChildAndReceipt();
       },
       reportBytes: () => Buffer.from(JSON.stringify(report)),

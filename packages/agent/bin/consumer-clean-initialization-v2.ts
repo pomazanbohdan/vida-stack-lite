@@ -8,6 +8,7 @@ import { freezeJsonValue } from '../src/contracts/public-ingress.js';
 import { projectMappings } from './project-mapping-contract.ts';
 
 type EffectState = 'not-started' | 'issued' | 'completed';
+
 interface CleanFileObservationV2 {
   readonly type: 'file';
   readonly path: string;
@@ -15,6 +16,7 @@ interface CleanFileObservationV2 {
   readonly size: number;
   readonly sha256: string;
 }
+
 interface CleanMoveV2 {
   readonly kind: 'archive';
   readonly source: string;
@@ -23,11 +25,13 @@ interface CleanMoveV2 {
   readonly type: 'file';
   readonly state: EffectState;
 }
+
 interface CleanContainerV2 {
   readonly path: string;
   readonly state: EffectState;
   readonly identity: string | null;
 }
+
 interface CleanPreparedInitializationV2 {
   readonly intent: string;
   readonly rootIdentity: string;
@@ -35,6 +39,7 @@ interface CleanPreparedInitializationV2 {
   readonly projectIdentities: readonly string[];
   readonly resourceDigest: string;
 }
+
 export interface ConsumerCleanInitializationOperationV2 {
   readonly schema: 'ConsumerCleanInitializationOperation/v2';
   readonly version: 2;
@@ -63,31 +68,38 @@ export interface ConsumerCleanInitializationOperationV2 {
 }
 
 type AjvConstructor = new (options: Record<string, unknown>) => { compile<T>(schema: object): ValidateFunction<T> };
+
 const Constructor = Ajv2020 as unknown as AjvConstructor;
+
 const validateShape = new Constructor({
   strict: true,
   allErrors: false,
   ownProperties: true,
 }).compile<ConsumerCleanInitializationOperationV2>(schema);
+
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_NODES = 32 * 10000 + 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true });
+
 export const CLEAN_INITIALIZATION_ARCHIVE_SOURCES = Object.freeze([
   'AGENTS.md',
   'agent-runtime.config.v1.yaml',
   'docs/agent-instructions/documentation-policy.v1.json',
   '.agent/runtime-initialization.v1.json',
 ] as const);
+
 export const CLEAN_INITIALIZATION_PRESERVABLE_SOURCES = Object.freeze([
   'AGENT.sidecar.md',
   'AGENTS.md',
   'docs/agent-instructions/documentation-policy.v1.json',
 ] as const);
+
 const REQUIRED_PROTECTED_PATHS = ['.agent/coordination', '.agent/work'] as const;
 
 function fail(message: string): never {
   throw new Error('Invalid clean initialization v2 journal: ' + message);
 }
+
 const capture = (value: unknown) => canonicalJsonImageWithNodeLimit(value, 0, MAX_NODES);
 const folded = (value: string) => value.toLowerCase();
 const contains = (parent: string, child: string) => child === parent || child.startsWith(parent + '/');
@@ -96,8 +108,10 @@ const overlap = (a: string, b: string) => contains(a, b) || contains(b, a);
 function hasControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
+
     if (code < 32 || code === 127) return true;
   }
+
   return false;
 }
 
@@ -116,22 +130,28 @@ function safePath(value: string, allowDot: boolean): void {
 function lexicalRoot(root: string): void {
   const windows = path.win32.isAbsolute(root) && path.win32.normalize(root) === root;
   const posix = path.posix.isAbsolute(root) && path.posix.normalize(root) === root;
+
   if ((!windows && !posix) || hasControlCharacters(root)) fail('root is not absolute and normalized');
 }
 
 function uniquePaths(paths: readonly string[], disjoint: boolean, allowDot = false): void {
   const seen = new Set<string>();
+
   for (const item of paths) {
     safePath(item, allowDot);
     const key = folded(item);
+
     if (seen.has(key)) fail('duplicate paths');
     seen.add(key);
   }
+
   if (disjoint) {
     for (const item of seen) {
       let parent = item;
+
       while (parent.includes('/')) {
         parent = parent.slice(0, parent.lastIndexOf('/'));
+
         if (seen.has(parent)) fail('overlapping paths');
       }
     }
@@ -140,12 +160,15 @@ function uniquePaths(paths: readonly string[], disjoint: boolean, allowDot = fal
 
 function consistentPathCase(paths: readonly string[]): void {
   const spellings = new Map<string, string>();
+
   for (const item of paths) {
     let prefix = '';
+
     for (const part of item.split('/')) {
       prefix = prefix ? `${prefix}/${part}` : part;
       const key = folded(prefix);
       const previous = spellings.get(key);
+
       if (previous !== undefined && previous !== prefix) fail('path case collision');
       spellings.set(key, prefix);
     }
@@ -167,10 +190,13 @@ function isPreservableSource(value: string): value is (typeof CLEAN_INITIALIZATI
 /** Ancestors below .agent for the owned V2 archive targets. */
 export function cleanInitializationArchiveContainerPaths(targets: readonly string[]): ReadonlySet<string> {
   const paths = new Set<string>();
+
   for (const target of targets) {
     const parts = target.split('/');
+
     for (let count = 2; count < parts.length; count += 1) paths.add(parts.slice(0, count).join('/'));
   }
+
   return paths;
 }
 
@@ -201,10 +227,12 @@ function immutableBinding(record: ConsumerCleanInitializationOperationV2): strin
 
 function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   lexicalRoot(record.root);
+
   if (record.root !== record.request.projectRoot || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(record.request.repository))
     fail('request identity');
   const mappings = projectMappings(record.request.projectMappings);
   const expectedArchiveRoot = `.agent/clean-initialization-history/${record.operation_id}/payload`;
+
   if (record.archive_root !== expectedArchiveRoot) fail('archive root');
 
   const sources = record.moves.map((move) => move.source);
@@ -240,12 +268,17 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   for (const required of REQUIRED_PROTECTED_PATHS) {
     if (!protectedPaths.includes(required)) fail('required protected path');
   }
+
   if (record.inventory.length !== record.moves.length) fail('file inventory and move counts differ');
+
   for (const move of record.moves) {
     if (!isArchiveSource(move.source)) fail('archive source');
+
     if (move.target !== `${expectedArchiveRoot}/${move.source}`) fail('archive target');
     const file = record.inventory.find((entry) => entry.path === move.source);
+
     if (!file || file.identity !== move.source_identity) fail('move inventory identity');
+
     if (
       protectedPaths.some(
         (entry) =>
@@ -254,17 +287,20 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     )
       fail('protected archive source or target');
   }
+
   for (const entry of record.preserved) {
     if (!isPreservableSource(entry.path)) fail('preserved source');
   }
 
   const expectedContainers = cleanInitializationArchiveContainerPaths(targets);
   const actualContainers = record.containers.map((entry) => entry.path);
+
   if (
     actualContainers.length !== expectedContainers.size ||
     actualContainers.some((containerPath) => !expectedContainers.has(containerPath))
   )
     fail('container set differs from owned archive targets');
+
   for (const container of record.containers) {
     if (
       (container.state === 'completed' && container.identity === null) ||
@@ -274,19 +310,25 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   }
 
   const allDone = [...record.moves, ...record.containers].every((effect) => effect.state === 'completed');
+
   if (
     record.phase === 'intent' &&
     [...record.moves, ...record.containers].some((effect) => effect.state !== 'not-started')
   )
     fail('intent effects');
+
   if (['archive_complete', 'initializing', 'complete'].includes(record.phase) && !allDone) fail('incomplete archive');
+
   if (
     ['intent', 'archiving', 'archive_complete'].includes(record.phase) &&
     (record.prepared !== null || record.initialization !== 'not-started')
   )
     fail('early initialization');
+
   if (record.initialization !== 'not-started' && record.prepared === null) fail('missing prepared initialization');
+
   if (record.phase === 'complete' && record.initialization !== 'completed') fail('incomplete initialization');
+
   if (
     record.prepared &&
     (record.prepared.rootIdentity !== record.root_identity ||
@@ -299,7 +341,9 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
 
 function captureOperationShape(value: unknown): ConsumerCleanInitializationOperationV2 {
   const { image, json } = capture(value);
+
   if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !validateShape(image)) fail('shape or serialized size');
+
   return image;
 }
 
@@ -307,23 +351,29 @@ function captureOperationShape(value: unknown): ConsumerCleanInitializationOpera
 export function validateCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
   const image = captureOperationShape(value);
   checkSemantics(image);
+
   if (immutableBinding(image) !== image.binding) fail('binding');
+
   return freezeJsonValue(image);
 }
 
 /** Capture the caller before inspection and compute only the immutable-plan binding. */
 export function sealCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
   const { image } = capture(value);
+
   if (image === null || typeof image !== 'object' || Array.isArray(image) || Object.hasOwn(image, 'binding'))
     fail('draft shape');
   const candidate = { ...image, binding: '0'.repeat(64) };
+
   if (!validateShape(candidate)) fail('draft shape');
   checkSemantics(candidate);
+
   return freezeJsonValue(captureOperationShape({ ...candidate, binding: immutableBinding(candidate) }));
 }
 
 /** Pending-byte integrity and authority to act belong to a later operation owner. */
 export function decodeCleanInitializationOperationV2(bytes: Uint8Array): ConsumerCleanInitializationOperationV2 {
   if (bytes.byteLength > MAX_BYTES) fail('serialized size');
+
   return validateCleanInitializationOperationV2(JSON.parse(decoder.decode(bytes)) as unknown);
 }

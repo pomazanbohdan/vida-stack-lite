@@ -19,23 +19,31 @@ import { fixtureInitializationTemplates } from './helpers/runtime-initialization
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const record = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
 type StateVersion = { revision: number; digest: string };
+
 type IssuedAction = {
   issue_id: string;
   request: { action_id: string; stage_id: string };
   instruction_activation?: { use_id: string };
   instruction_bindings?: unknown[];
 };
+
 type MainRunResult = {
   status: string;
   state_version: StateVersion;
   issued_actions: IssuedAction[];
   resume_status?: string;
 };
+
 type ReconcileResult = { status: string; retained_issue_id?: string };
+
 type SessionLedger = ReturnType<typeof openConfiguredMastraSessionLedger>;
+
 type OwnerSnapshot = ReturnType<SessionLedger['hostState']['readHostStateSnapshot']>;
+
 type JournalSnapshot = NonNullable<ReturnType<SessionLedger['resume']>>;
+
 type Launcher = (args: string[]) => Promise<unknown>;
 
 function isLauncher(value: unknown): value is Launcher {
@@ -46,6 +54,7 @@ function requireModuleExports(value: unknown, label: string): Record<string, unk
   // Keep the looser object check local to values returned by trusted imports.
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`${label} is not a module namespace.`);
+
   return value as Record<string, unknown>;
 }
 
@@ -60,7 +69,9 @@ function requireLaunchers(
   const reconcile = requireModuleExports(reconcileModule, 'Reconciliation module');
   const run = main.run;
   const runReconcileArtifacts = reconcile.runReconcileArtifacts;
+
   if (!isLauncher(run) || !isLauncher(runReconcileArtifacts)) throw new Error('Fixture launchers are unavailable.');
+
   return { run, runReconcileArtifacts };
 }
 
@@ -119,11 +130,13 @@ function assertOwnerSnapshot(snapshot: OwnerSnapshot): asserts snapshot is Owner
 
 function requireVersion(version: StateVersion | null, label: string): StateVersion {
   if (version === null) throw new Error(`${label} is missing.`);
+
   return version;
 }
 
 function requireJournal(snapshot: ReturnType<SessionLedger['resume']>, label: string): JournalSnapshot {
   if (snapshot === null || snapshot === undefined) throw new Error(`${label} is missing.`);
+
   return snapshot;
 }
 
@@ -133,36 +146,47 @@ function currentJournalVersion(ledger: SessionLedger, workId: string, label: str
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new Error(`${label} is not an object.`);
+
   return value;
 }
 
 function requireString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`${label} is not a string.`);
+
   return value;
 }
 
 function requireArray(value: unknown, label: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`${label} is not an array.`);
+
   return value;
 }
 
 function at<T>(items: readonly T[], index: number, label: string): T {
   const value = items[index];
+
   if (value === undefined) throw new Error(`${label} is missing at index ${index}.`);
+
   return value;
 }
 
 function parseMainRunResult(value: unknown): MainRunResult {
   if (typeof value !== 'object' || value === null) throw new Error('Launcher returned no result object.');
+
   if (!('status' in value) || typeof value.status !== 'string') throw new Error('Launcher result has no status.');
+
   if (!('state_version' in value) || typeof value.state_version !== 'object' || value.state_version === null)
     throw new Error('Launcher result has no state version.');
+
   if (!('revision' in value.state_version) || typeof value.state_version.revision !== 'number')
     throw new Error('Launcher result has an invalid state revision.');
+
   if (!('digest' in value.state_version) || typeof value.state_version.digest !== 'string')
     throw new Error('Launcher result has an invalid state digest.');
   const rawIssuedActions = 'issued_actions' in value ? value.issued_actions : [];
+
   if (!Array.isArray(rawIssuedActions)) throw new Error('Launcher result has an invalid issued action list.');
+
   const issuedActions = rawIssuedActions.map((candidate: unknown): IssuedAction => {
     const item = requireRecord(candidate, 'Launcher issued action');
     const issueId = requireString(item.issue_id, 'Issued action ID');
@@ -170,13 +194,17 @@ function parseMainRunResult(value: unknown): MainRunResult {
     const actionId = requireString(request.action_id, 'Issued action request action ID');
     const stageId = requireString(request.stage_id, 'Issued action request stage ID');
     let instructionActivation: { use_id: string } | undefined;
+
     if (item.instruction_activation !== undefined) {
       const activation = requireRecord(item.instruction_activation, 'Issued action instruction activation');
       instructionActivation = { use_id: requireString(activation.use_id, 'Instruction activation use ID') };
     }
+
     let instructionBindings: unknown[] | undefined;
+
     if (item.instruction_bindings !== undefined)
       instructionBindings = requireArray(item.instruction_bindings, 'Issued action instruction bindings');
+
     return {
       issue_id: issueId,
       request: { action_id: actionId, stage_id: stageId },
@@ -184,9 +212,12 @@ function parseMainRunResult(value: unknown): MainRunResult {
       ...(instructionBindings === undefined ? {} : { instruction_bindings: instructionBindings }),
     };
   });
+
   const resumeStatus = 'resume_status' in value ? value.resume_status : undefined;
+
   if (resumeStatus !== undefined && typeof resumeStatus !== 'string')
     throw new Error('Launcher result has an invalid resume status.');
+
   return {
     status: value.status,
     state_version: { revision: value.state_version.revision, digest: value.state_version.digest },
@@ -199,17 +230,22 @@ function parseReconcileResult(value: unknown): ReconcileResult {
   if (typeof value !== 'object' || value === null || !('status' in value) || typeof value.status !== 'string')
     throw new Error('Reconciliation returned no status.');
   const retainedIssueId = 'retained_issue_id' in value ? value.retained_issue_id : undefined;
+
   if (retainedIssueId !== undefined && typeof retainedIssueId !== 'string')
     throw new Error('Reconciliation returned an invalid retained issue ID.');
+
   return {
     status: value.status,
     ...(typeof retainedIssueId === 'string' ? { retained_issue_id: retainedIssueId } : {}),
   };
 }
+
 const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProject = false) => {
   const fixtureBundle = path.join(root, bundleName);
+
   if (bundleName === 'vida-agent') {
     mkdirSync(fixtureBundle);
+
     for (const entry of [
       'src',
       'dist',
@@ -239,17 +275,21 @@ const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProj
     );
     cpSync(path.join(packageRoot, 'TESTING.md'), path.join(fixtureBundle, 'TESTING.md'));
   }
+
   writeFileSync(path.join(root, 'AGENTS.md'), '# Mutation fixture\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Mutation fixture\n');
+
   let configText = readFileSync(path.join(packageRoot, 'templates', 'agent-runtime.config.template.v1.yaml'), 'utf8')
     .replaceAll('{{REPOSITORY}}', 'mutation-repository')
     .replaceAll('{{REPOSITORY_PREFIX}}', 'MUTATIONREPOSITORY')
     .replaceAll('{{PROJECT}}', 'mutation-project')
     .replaceAll('{{PRODUCT_PREFIX}}', 'MUTATIONPROJECT')
     .replaceAll('{{BUNDLE}}', bundleName);
+
   if (multiProject) {
     configText = configText.replaceAll('\r\n', '\n');
     const projectBlock = configText.match(/(?<=\nprojects:\n)[\s\S]*?(?=\nagents:)/)?.[0];
+
     if (!projectBlock) throw new Error('Mutation fixture project template is missing.');
     mkdirSync(path.join(root, 'mutation-project-root', bundleName), { recursive: true });
     mkdirSync(path.join(root, 'alpha-project-root'));
@@ -266,12 +306,14 @@ const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProj
       '\n    - id: local-alpha-project\n      provider: local\n      project_id: "alpha-project"\n      tenant_id: local\n      namespace: "alpha-project"\nruntime:',
     );
   }
+
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configText);
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}\n');
   const config = loadRuntimeConfig(root);
   const schema = readFileSync(path.join(fixtureBundle, 'schemas', 'runtime-initialization.v1.schema.json'));
   const initializationPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
+
   const initialization: RuntimeInitializationReceipt = {
     schema: 'RuntimeInitialization/v1',
     version: 1,
@@ -286,8 +328,10 @@ const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProj
     templates: fixtureInitializationTemplates(root, fixtureBundle),
     created_at: new Date().toISOString(),
   };
+
   mkdirSync(path.dirname(initializationPath), { recursive: true });
   writeFileSync(initializationPath, record(initialization));
+
   const args = [
     '--project-root',
     root,
@@ -312,8 +356,10 @@ const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProj
     '--workflow',
     'information_research_light',
   ];
+
   return { args, initialization, initializationPath, fixtureBundle };
 };
+
 const asTaskExecution = (args: string[]): string[] =>
   args.map((value, index) =>
     args[index - 1] === '--workflow' || args[index - 1] === '--intent'
@@ -322,9 +368,11 @@ const asTaskExecution = (args: string[]): string[] =>
         ? 'task'
         : value,
   );
+
 const createImplementationTask = (root: string, previousArgs: string[] | null = null) => {
   let fixture: ReturnType<typeof createFixture> | undefined;
   let base: string[];
+
   if (previousArgs !== null) {
     base = previousArgs.map((value, index) =>
       previousArgs[index - 1] === '--work-id' ? `mutation-run-${randomUUID()}` : value,
@@ -333,9 +381,12 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
     fixture = createFixture(root, 'vida-agent');
     base = fixture.args;
   }
+
   const workId = base[base.indexOf('--work-id') + 1];
+
   if (workId === undefined) throw new Error('Fixture work ID argument is missing.');
   mkdirSync(path.join(root, 'src', 'dist'), { recursive: true });
+
   if (!existsSync(path.join(root, 'src', 'dist', 'task.ts')))
     writeFileSync(path.join(root, 'src', 'dist', 'task.ts'), 'export const task = true;\n');
   const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md', 'src/task.ts']);
@@ -343,6 +394,7 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
   const workDir = path.join(root, '.agent', 'work', workId);
   mkdirSync(workDir, { recursive: true });
   const relative = (name: string) => `.agent/work/${workId}/${name}`;
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: scopeId,
@@ -362,6 +414,7 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
     owner: 'fixture',
     created_at: new Date().toISOString(),
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: `${workId}-acceptance`,
@@ -372,6 +425,7 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
     source_revision: source.digest,
     contracts: [{ id: 'AC-TASK-1', definition: 'Scoped task is accepted.', sr: 'SR-TASK-1', evidence: ['fixture'] }],
   };
+
   const workItem = {
     schema: 'WorkItem/v1',
     id: workId,
@@ -385,6 +439,7 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
     labels: [],
     risk_flags: [],
   };
+
   const intake = {
     schema: 'VidaLocalSessionIntake/v1',
     native_session_handle: 'fixture-native-session',
@@ -396,12 +451,15 @@ const createImplementationTask = (root: string, previousArgs: string[] | null = 
     risk: 'medium',
     change_kind: 'fix',
   };
+
   writeFileSync(path.join(workDir, 'scope.json'), record(scope));
   writeFileSync(path.join(workDir, 'acceptance.json'), record(acceptance));
   writeFileSync(path.join(workDir, 'intake.json'), record(intake));
+
   const args = asTaskExecution(base)
     .map((value, index) => (base[index - 1] === '--scope-digest' ? source.digest : value))
     .concat('--intake', path.join(workDir, 'intake.json'));
+
   return { args, workId, initialization: fixture?.initialization, initializationPath: fixture?.initializationPath };
 };
 
@@ -416,6 +474,7 @@ const fixtureObservation = (
   const sourceDigest = createHash('sha256').update(sourceBytes).digest('hex');
   const sourceId = `fixture-source-${index}`;
   const sources = synthesis ? sourceIds : [sourceId];
+
   const shared = {
     uncertainties: [],
     conflicts: [],
@@ -452,6 +511,7 @@ const fixtureObservation = (
     },
     readiness: 'informational',
   };
+
   const output = synthesis
     ? {
         schema: 'VidaSynthesisObservationOutput/v1',
@@ -497,7 +557,9 @@ const fixtureObservation = (
         evidence_classes: ['Code'],
         ...shared,
       };
+
   const summary = JSON.stringify(output);
+
   return {
     schema: 'VidaSessionObservation/v1',
     action_id: item.request.action_id,
@@ -519,41 +581,53 @@ test.each([false, true])(
     let ledger: SessionLedger | undefined;
     let testFailure: { value: unknown } | undefined;
     let retainFixtureRoot = false;
+
     try {
       const fixture = createImplementationTask(root);
       const privatePackage = path.join(root, 'vida-agent');
       const runtimeConfigSource = await import('../src/config/runtime-config.ts');
       const canonicalRuntimeAccess = runtimeConfigSource.runtimePackageAccess();
+
       const canonicalRuntimePaths = [
         ...runtimeConfigSource.runtimePackageCodePaths('vida-agent', canonicalRuntimeAccess),
       ];
+
       const runtimePath = at(canonicalRuntimePaths, 0, 'Canonical runtime code path');
       const runtimeFile = path.join(root, runtimePath);
+
       const canonicalRuntimeFile = path.join(
         canonicalRuntimeAccess.repository_root,
         runtimePath.slice('vida-agent/'.length),
       );
+
       const canonicalRuntimeBytes = readFileSync(canonicalRuntimeFile);
       writeFileSync(
         runtimeFile,
         Buffer.concat([canonicalRuntimeBytes, Buffer.from('\n// fixture predecessor before canonical rebind\n')]),
       );
+
       const launchers = requireLaunchers(
         await import(pathToFileURL(path.join(privatePackage, 'bin/run.ts')).href),
         await import(pathToFileURL(path.join(privatePackage, 'bin/reconcile-artifacts.ts')).href),
       );
+
       const runtimeCodeRebind = await import('../bin/runtime-code-rebind.ts');
       const forwardReviewProof = await import('../bin/forward-review-proof.ts');
       const run = async (runArgs: string[]): Promise<MainRunResult> => parseMainRunResult(await launchers.run(runArgs));
+
       const runReconcileArtifacts = async (runArgs: string[]): Promise<ReconcileResult> => {
         const kindIndex = runArgs.indexOf('--kind');
+
         const rawResult =
           kindIndex >= 0 && runArgs[kindIndex + 1] === 'runtime-code'
             ? await runtimeCodeRebind.runRuntimeCodeRebind(runArgs)
             : await launchers.runReconcileArtifacts(runArgs);
+
         return parseReconcileResult(rawResult);
       };
+
       const { createNativeTsPublicCliFixtureRunner } = await import('./helpers/public-cli-fixture-runner.ts');
+
       const publicCli = createNativeTsPublicCliFixtureRunner({
         bundleRoot: privatePackage,
         diagnosticReceiptPath: path.join(root, '.agent', 'work', 'public-cli-entrypoint.jsonl'),
@@ -562,8 +636,10 @@ test.each([false, true])(
           retainFixtureRoot = true;
         },
       });
+
       const runPublicCli = (runArgs: string[]): MainRunResult => {
         const result = publicCli.spawn(runArgs);
+
         if (result.status !== 0 || result.signal !== null || result.error !== undefined) {
           retainFixtureRoot = true;
           throw new Error(
@@ -575,14 +651,18 @@ test.each([false, true])(
             })}`,
           );
         }
+
         let value: unknown;
+
         try {
           value = JSON.parse(result.stdout);
         } catch {
           throw new Error('Public run CLI returned malformed JSON.');
         }
+
         return parseMainRunResult(value);
       };
+
       const args = fixture.args.map((value, index) =>
         fixture.args[index - 1] === '--workflow'
           ? workflow
@@ -592,7 +672,9 @@ test.each([false, true])(
               ? 'implementation_change'
               : value,
       );
+
       const workId = fixture.workId;
+
       if (workflow === 'implementation_change') {
         const intakePath = path.join(root, '.agent', 'work', workId, 'intake.json');
         const intakeValue: unknown = JSON.parse(readFileSync(intakePath, 'utf8'));
@@ -610,20 +692,26 @@ test.each([false, true])(
           }),
         );
       }
+
       const continuing = args.slice(0, -2);
       const prepared = await run(args);
+
       const expected = (version: { revision: number; digest: string }) => [
         '--expected-revision',
         String(version.revision),
         '--expected-digest',
         version.digest,
       ];
+
       const reportFile = path.join(root, '.agent', 'work', workId, 'report.json');
+
       const observationFor = (item: Parameters<typeof fixtureObservation>[0], index: number) => {
         const observed = fixtureObservation(item, index, root);
+
         if (workflow !== 'implementation_change') return observed;
         const outputValue: unknown = JSON.parse(observed.summary);
         const output = requireRecord(outputValue, 'Fixture observation output');
+
         const summary = JSON.stringify({
           ...output,
           topic: `${requireString(output.topic, 'Fixture observation topic')} ${index}`,
@@ -634,15 +722,19 @@ test.each([false, true])(
             claim: 'AC-TASK-1 SR-TASK-1: the implementation fixture source is present.',
           })),
         });
+
         return { ...observed, summary, output_digest: canonicalJsonDigest(summary) };
       };
+
       const report = async (
         version: { revision: number; digest: string },
         observation: ReturnType<typeof observationFor>,
       ) => {
         writeFileSync(reportFile, record(observation));
+
         return run([...continuing, ...expected(version), '--report', reportFile]);
       };
+
       let current = await run([...continuing, ...expected(prepared.state_version), '--issue-wave', 'true']);
       const original = current.issued_actions;
       expect(original.length).toBe(3);
@@ -652,27 +744,36 @@ test.each([false, true])(
       const activeLedger = ledger;
       const config = loadRuntimeConfig(root);
       const project = loadProjectSetContext(root, config, 'mutation-repository', ['mutation-project']);
+
       const identity = {
         repository_id: project.repository_id,
         project_ids: project.project_ids,
         integrations_digest: project.integrations_digest,
         work_id: workId,
       };
+
       const readOwnerSnapshot = () => {
         const snapshot = activeLedger.hostState.readHostStateSnapshot(identity);
         assertOwnerSnapshot(snapshot);
+
         return snapshot;
       };
+
       const now = new Date().toISOString();
+
       const pauseFixtureOwner = (pauseId: string) => {
         const pauseAt = new Date().toISOString();
         const host = readOwnerSnapshot();
+
         if (host.work.lease === null) throw new Error('Fixture owner has no active lease.');
         const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === host.work.lease?.ticket_id);
+
         if (ticket === undefined) throw new Error('Fixture owner ticket is missing.');
+
         const claim = host.ledger.claims.find(
           (entry) => entry.ticket_id === ticket.ticket_id && entry.status === 'active',
         );
+
         if (claim === undefined) throw new Error('Fixture owner claim is missing.');
         activeLedger.hostState.compareAndSwapHostState({
           expectedWork: host.workVersion,
@@ -721,7 +822,9 @@ test.each([false, true])(
           },
         });
       };
+
       pauseFixtureOwner('original');
+
       const repair = [
         '--kind',
         'readonly-dispatch',
@@ -746,9 +849,11 @@ test.each([false, true])(
         '--native-handle',
         'fixture-native-session',
       ];
+
       expect((await runReconcileArtifacts(['--mode', 'plan', ...repair])).status).toBe('planned');
       expect((await runReconcileArtifacts(['--mode', 'apply', ...repair.slice(0, 6)])).status).toBe('prepared');
       let pausedVersion = currentJournalVersion(activeLedger, workId, 'Paused journal version');
+
       if (workflow === 'implementation_change') {
         const switched = activeLedger.activateReadOnlyReplacement(
           workId,
@@ -756,6 +861,7 @@ test.each([false, true])(
           pausedVersion,
           at(original, 1, 'original action').request.action_id,
         );
+
         expect(at(switched.snapshot.state.items, 1, 'replacement state item').issue_id).toBe(
           switched.dispatch.issue_id,
         );
@@ -763,6 +869,7 @@ test.each([false, true])(
         expect(switchedOwner.work.lease).toBeNull();
         pausedVersion = requireVersion(switched.snapshot.version, 'Replacement journal version');
         const pausedOwner = readOwnerSnapshot();
+
         const resumed = resumePausedLocalWork({
           store: activeLedger.hostState,
           ledger: activeLedger,
@@ -775,38 +882,51 @@ test.each([false, true])(
           configDigest: runtimeConfigDigest(config),
           sourceDigest: (() => {
             const scope = switched.snapshot.state.source_scope;
+
             if (scope === null || scope === undefined) throw new Error('Replacement source scope is missing.');
+
             return scope.digest;
           })(),
         });
+
         expect(resumed.status).toBe('resumed');
         // The raw intake listed only bin/run; omitted engine files still bind freshness.
+
         const canonicalIntake = readOwnerSnapshot().work.artifacts.find(
           (ref) => ref.artifact_id === 'local-session-intake',
         );
+
         if (canonicalIntake === undefined) throw new Error('Canonical fixture intake is missing.');
         const intakeValue: unknown = JSON.parse(readFileSync(path.join(root, canonicalIntake.path), 'utf8'));
         const intakeRecord = requireRecord(intakeValue, 'Canonical fixture intake');
+
         const runtimePaths = requireArray(intakeRecord.runtime_code_paths, 'Runtime code paths').map((entry) =>
           requireString(entry, 'Runtime code path'),
         );
+
         expect(runtimePaths).toEqual(canonicalRuntimePaths);
+
         const manifestFiles = () =>
           runtimePaths.map((relative: string) => {
             const bytes = readFileSync(path.join(root, relative));
+
             return { path: relative, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
           });
+
         const parentManifest = { schema: 'VidaAgentPreparedPayload/v1', files: manifestFiles() };
         writeFileSync(runtimeFile, canonicalRuntimeBytes);
         const newBytes = readFileSync(runtimeFile);
         expect(newBytes).toEqual(canonicalRuntimeBytes);
         const successorManifest = { schema: 'VidaAgentPreparedPayload/v1', files: manifestFiles() };
+
         const canonicalManifestFiles = runtimePaths.map((relative) => {
           const bytes = readFileSync(
             path.join(canonicalRuntimeAccess.repository_root, relative.slice('vida-agent/'.length)),
           );
+
           return { path: relative, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
         });
+
         expect(parentManifest.files.map((entry) => entry.path)).toEqual(canonicalRuntimePaths);
         expect(successorManifest.files).toEqual(canonicalManifestFiles);
         const oldRuntimeManifestEntry = parentManifest.files.find((entry) => entry.path === runtimePath);
@@ -846,6 +966,7 @@ test.each([false, true])(
             payload_manifest_sha256: manifestSha(successorManifest),
           }),
         );
+
         const rebind = [
           '--kind',
           'runtime-code',
@@ -874,6 +995,7 @@ test.each([false, true])(
           '--owner-no-call-ref',
           'fixture-owner-attests-no-native-call',
         ];
+
         const selectorFile = path.join(root, '.agent', 'active-runtime-selector.v1.json');
         writeFileSync(selectorFile, record({ payload_manifest_sha256: '0'.repeat(64) }));
         await expectRejection(
@@ -900,11 +1022,13 @@ test.each([false, true])(
         const stateBeforeTamper = readOwnerSnapshot();
         const journalBeforeTamper = currentJournalVersion(activeLedger, workId, 'Journal version before tamper');
         const db = new Database(path.join(root, config.control.work_root, 'session-handoff.v1.sqlite'));
+
         const storedRepairValue: unknown = db
           .query(
             'SELECT payload,digest FROM agent_host_readonly_dispatch_repair WHERE work_id=? AND logical_action_id=?',
           )
           .get(workId, at(original, 1, 'original action').request.action_id);
+
         const storedRepair = requireRecord(storedRepairValue, 'Stored readonly-dispatch repair');
         const payload = requireString(storedRepair.payload, 'Stored repair payload');
         const repairDigest = requireString(storedRepair.digest, 'Stored repair digest');
@@ -916,24 +1040,30 @@ test.each([false, true])(
         const { digest: _priorDigest, ...forgedBody } = forged;
         const forgedDigest = canonicalJsonDigest(forgedBody);
         forged.digest = forgedDigest;
+
         const forgedWrite = db
           .query(
             'UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=? WHERE work_id=? AND logical_action_id=?',
           )
           .run(record(forged), forgedDigest, workId, at(original, 1, 'original action').request.action_id);
+
         expect(forgedWrite.changes).toBe(1);
+
         const persistedTamperValue: unknown = db
           .query(
             'SELECT payload,digest FROM agent_host_readonly_dispatch_repair WHERE work_id=? AND logical_action_id=?',
           )
           .get(workId, at(original, 1, 'original action').request.action_id);
+
         const persistedTamper = requireRecord(persistedTamperValue, 'Persisted forged readonly-dispatch repair');
         expect(requireString(persistedTamper.payload, 'Persisted forged repair payload')).toBe(record(forged));
         expect(requireString(persistedTamper.digest, 'Persisted forged repair digest')).toBe(forgedDigest);
+
         const persistedTamperBody = requireRecord(
           JSON.parse(requireString(persistedTamper.payload, 'Persisted forged repair payload')),
           'Persisted forged repair body',
         );
+
         expect(requireString(persistedTamperBody.prior_issue_id, 'Persisted forged prior issue ID')).toBe(
           'forged-prior-issue',
         );
@@ -944,27 +1074,33 @@ test.each([false, true])(
         expect(readOwnerSnapshot().workVersion).toEqual(stateBeforeTamper.workVersion);
         expect(readOwnerSnapshot().ledgerVersion).toEqual(stateBeforeTamper.ledgerVersion);
         expect(currentJournalVersion(activeLedger, workId, 'Paused journal version')).toEqual(journalBeforeTamper);
+
         const restoreWrite = db
           .query(
             'UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=? WHERE work_id=? AND logical_action_id=?',
           )
           .run(payload, repairDigest, workId, at(original, 1, 'original action').request.action_id);
+
         expect(restoreWrite.changes).toBe(1);
+
         const restoredRepairValue: unknown = db
           .query(
             'SELECT payload,digest FROM agent_host_readonly_dispatch_repair WHERE work_id=? AND logical_action_id=?',
           )
           .get(workId, at(original, 1, 'original action').request.action_id);
+
         const restoredRepair = requireRecord(restoredRepairValue, 'Restored readonly-dispatch repair');
         expect(requireString(restoredRepair.payload, 'Restored repair payload')).toBe(payload);
         expect(requireString(restoredRepair.digest, 'Restored repair digest')).toBe(repairDigest);
         db.close();
         const stateBeforeUnplannedDrift = readOwnerSnapshot();
+
         const journalBeforeUnplannedDrift = currentJournalVersion(
           activeLedger,
           workId,
           'Journal version before unplanned runtime drift',
         );
+
         writeFileSync(runtimeFile, Buffer.concat([newBytes, Buffer.from('// unplanned drift\n')]));
         await expectRejection(
           launchers.runReconcileArtifacts(['--mode', 'apply', ...rebind.slice(0, 6)]),
@@ -976,6 +1112,7 @@ test.each([false, true])(
           journalBeforeUnplannedDrift,
         );
         writeFileSync(runtimeFile, newBytes);
+
         if (simulateCrashAfterResume) {
           const resumedBeforeRebind = resumePausedLocalWork({
             store: activeLedger.hostState,
@@ -989,15 +1126,20 @@ test.each([false, true])(
             configDigest: runtimeConfigDigest(config),
             sourceDigest: (() => {
               const scope = requireJournal(activeLedger.resume(workId, 1), 'Resumed journal').state.source_scope;
+
               if (scope === null || scope === undefined) throw new Error('Resumed source scope is missing.');
+
               return scope.digest;
             })(),
           });
+
           expect(resumedBeforeRebind.status).toBe('resumed');
         }
+
         const rebound = await expectAsyncReturned(() =>
           runReconcileArtifacts(['--mode', 'apply', ...rebind.slice(0, 6)]),
         );
+
         expect(rebound.status).toBe('rebound');
         const resumedForRebind = readOwnerSnapshot();
         expect(resumedForRebind.work.execution.status).toBe('active');
@@ -1006,9 +1148,11 @@ test.each([false, true])(
         expect(rebound.retained_issue_id).toBe(switched.dispatch.issue_id);
         const beforeRebindReplay = readOwnerSnapshot();
         const journalBeforeRebindReplay = currentJournalVersion(activeLedger, workId, 'Journal before rebind replay');
+
         const rebindReplay = await expectAsyncReturned(() =>
           runReconcileArtifacts(['--mode', 'resume', ...rebind.slice(0, 6)]),
         );
+
         expect(rebindReplay.status).toBe('already_rebound');
         expect(rebindReplay.retained_issue_id).toBe(switched.dispatch.issue_id);
         const afterRebindReplay = readOwnerSnapshot();
@@ -1027,34 +1171,42 @@ test.each([false, true])(
         rmSync(path.join(root, '.agent', 'active-runtime-selector.v1.json'));
         rmSync(forwardDir, { recursive: true });
       }
+
       current = await run([...continuing, ...expected(pausedVersion), '--issue-wave', 'true']);
       expect(current.status).toBe('wave_retrieved');
+
       if (workflow === 'implementation_change') {
         const replacementDispatch = activeLedger.replacementDispatch(
           workId,
           1,
           at(original, 1, 'original action').request.action_id,
         );
+
         if (replacementDispatch === null || replacementDispatch === undefined)
           throw new Error('Replacement dispatch is missing.');
         expect(at(current.issued_actions, 0, 'replacement action').issue_id).toBe(replacementDispatch.issue_id);
       }
+
       expect(current.issued_actions.length).toBe(1);
       const replacementAction = at(current.issued_actions, 0, 'replacement action');
       expect(replacementAction.issue_id).not.toBe(at(original, 1, 'original action').issue_id);
       expect(replacementAction.request.stage_id).toBe(at(original, 1, 'original action').request.stage_id);
       const activation = replacementAction.instruction_activation;
+
       if (activation === undefined) throw new Error('Replacement action has no instruction activation.');
       const bindings = replacementAction.instruction_bindings;
+
       if (bindings === undefined) throw new Error('Replacement action has no instruction bindings.');
       expect(activation.use_id).toContain(replacementAction.issue_id);
       expect(bindings.length).toBeGreaterThan(0);
+
       const historyPath = path.join(
         root,
         config.research_decision.paths.activation_history,
         workId,
         'instruction-activation-history.jsonl',
       );
+
       const historyBeforeReplay = readFileSync(historyPath, 'utf8');
       await expectRejection(report(current.state_version, observationFor(at(original, 1, 'original action'), 1)));
       expect(currentJournalVersion(activeLedger, workId, 'Current journal version')).toEqual(current.state_version);
@@ -1062,13 +1214,16 @@ test.each([false, true])(
       const retriedAction = at(reissued.issued_actions, 0, 'retried action');
       expect(retriedAction.issue_id).toBe(at(current.issued_actions, 0, 'replacement action').issue_id);
       expect(readFileSync(historyPath, 'utf8')).toBe(historyBeforeReplay);
+
       const activationIds = historyBeforeReplay
         .trim()
         .split('\n')
         .map((line) => {
           const historyValue: unknown = JSON.parse(line);
+
           return requireString(requireRecord(historyValue, 'Activation history entry').use_id, 'Activation use ID');
         });
+
       expect(new Set(activationIds).size).toBe(activationIds.length);
       expect(activationIds.at(-1)).toContain(retriedAction.issue_id);
       current = await report(
@@ -1076,9 +1231,11 @@ test.each([false, true])(
         observationFor(at(reissued.issued_actions, 0, 'reissued action'), 1),
       );
       expect(current.status).toBe('replacement_observed');
+
       const next = simulateCrashAfterResume
         ? await expectAsyncReturned(() => run(continuing))
         : expectReturned(() => runPublicCli(continuing));
+
       expect(next.resume_status).not.toBe('issued_outcome_uncertain');
       expect(readOwnerSnapshot().work.lifecycle.phase).toBe('INTAKE');
     } catch (error) {
@@ -1100,6 +1257,7 @@ test.each([false, true])(
         testFailure === undefined ? undefined : { error: testFailure.value },
       );
     }
+
     if (testFailure !== undefined) throw testFailure.value;
   },
   180_000,

@@ -24,5 +24,6 @@ export async function prepareAuditedPolicyTransition() {
   expect(await expectAsyncReturned(() => runReconcileArtifacts(args('resume')))).toHaveProperty('status', 'applied');
   expect(readFileSync(path.join(f.root, f.oldPolicy.changelog_path), 'utf8')).toBe(lineage);
   expect(readFileSync(path.join(f.root, baseline.path)).equals(before)).toBe(true);
+
   return { input, args };
 }

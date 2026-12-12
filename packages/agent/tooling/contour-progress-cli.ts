@@ -28,9 +28,11 @@ const empty = { schema: 'VidaContourProgress/v1', attempts: [] };
 const maximumBytes = 32 * 1024 * 1024;
 const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
 /** Bounded diagnostic bytes only; native proof still uses its stricter persisted reader. */
+
 export function readContourArtifact(file: string, byteLimit = maximumBytes): Buffer {
   const descriptor = openSync(file, 'r');
   let failure: { error: unknown } | undefined;
+
   try {
     return readFileDescriptorBoundedSync(descriptor, byteLimit);
   } catch (error) {
@@ -47,11 +49,13 @@ export function readContourArtifact(file: string, byteLimit = maximumBytes): Buf
     );
   }
 }
+
 function load(file: string): unknown;
 function load(file: string, withDigest: true): { value: unknown; sha256: string };
 function load(file: string, withDigest = false): unknown {
   const bytes = readContourArtifact(file);
   const value: unknown = JSON.parse(bytes.toString('utf8'));
+
   return withDigest ? { value, sha256: createHash('sha256').update(bytes).digest('hex') } : value;
 }
 
@@ -66,23 +70,27 @@ function publishSnapshot(output: string, snapshot: ReturnType<typeof mergeContou
   const report = path.join(output, 'CONTOUR-STATUS.md');
   // JSON remains recoverable if the disposable Markdown publication is interrupted.
   atomic(report, document);
+
   return report;
 }
 
 /** Repack already admitted observations without scanning or importing producer artifacts. */
 export function repackContourProgressSnapshot(output: string): { attempts: number; report: string } {
   const snapshot = mergeContourProgress(load(path.join(output, 'CONTOUR-STATUS.json')), []);
+
   return { attempts: snapshot.attempts.length, report: publishSnapshot(output, snapshot) };
 }
 
 function outputRoot(root: string): string {
   return path.join(root, 'coverage/bun-unified/contours');
 }
+
 function atomic(file: string, text: string): void {
   if (Buffer.byteLength(text) > maximumBytes) throw new Error('Contour publication exceeds byte bound.');
   const temporary = file + '.tmp-' + randomUUID();
   const fd = openSync(temporary, 'wx', 0o600);
   let failure: { error: unknown } | undefined;
+
   try {
     writeFileSync(fd, text);
     fsyncSync(fd);
@@ -99,10 +107,13 @@ function atomic(file: string, text: string): void {
       failure,
     );
   }
+
   renameSync(temporary, file);
+
   if (process.platform === 'win32') return;
   const directory = openSync(path.dirname(file), 'r');
   failure = undefined;
+
   try {
     fsyncSync(directory);
   } catch (error) {
@@ -123,15 +134,19 @@ function atomic(file: string, text: string): void {
 /** Legacy terminal summaries omitted executed test paths; reuse their captured descriptor, never today's registry as evidence. */
 function withSelections(value: unknown, selections: { file: string; value: unknown }[]): unknown {
   if (!isRecord(value) || !Array.isArray(value.partition_source_bindings)) return value;
+
   return {
     ...value,
     partition_source_bindings: value.partition_source_bindings.map((binding: unknown) => {
       if (!isRecord(binding) || Array.isArray(binding.tests)) return binding;
       const matches = selections.filter((item) => isRecord(item.value) && item.value.partition === binding.partition);
+
       if (!matches.length) return binding;
+
       if (matches.length !== 1) throw new Error('Ambiguous captured mutation selection.');
       const selected = matches[0]!;
       const descriptor = selected.value;
+
       if (
         !isRecord(descriptor) ||
         !isMutationInputDescriptorSchema(descriptor.schema) ||
@@ -142,6 +157,7 @@ function withSelections(value: unknown, selections: { file: string; value: unkno
         canonicalJson(descriptor.tool_inputs) !== canonicalJson(value.tool_inputs)
       )
         throw new Error('Captured mutation selection differs from its terminal report.');
+
       return { ...binding, tests: descriptor.tests, test_selection_artifact: selected.file };
     }),
   };
@@ -160,6 +176,7 @@ function coverageRun(file: string, report: unknown) {
   const outcomeFile = path.join(path.dirname(file), 'operation-outcomes', report.run_id + '.json');
   const outcome = load(outcomeFile);
   const fingerprints = isRecord(outcome) ? outcome.input_fingerprints : undefined;
+
   if (
     !isRecord(outcome) ||
     outcome.schema !== 'VidaBunCoverageOperationOutcome/v1' ||
@@ -170,6 +187,7 @@ function coverageRun(file: string, report: unknown) {
     !['source', 'test', 'tool'].every((name) => {
       const fingerprint = report[name + '_fingerprint'];
       const key = name === 'source' ? 'source' : name + 's';
+
       return (
         typeof fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(fingerprint) && fingerprints[key] === fingerprint
       );
@@ -177,6 +195,7 @@ function coverageRun(file: string, report: unknown) {
     outcome.selection.fingerprint !== report.test_fingerprint
   )
     throw new Error('Coverage operation outcome differs from its diagnostic.');
+
   return { file: outcomeFile, value: outcome };
 }
 
@@ -184,17 +203,23 @@ function coverageRun(file: string, report: unknown) {
 function measurementRows(value: unknown, lane: 'coverage' | 'frozen-crap') {
   const report = contourRecord(value);
   const entries = lane === 'coverage' ? report.metrics : report.functions;
+
   if (!Array.isArray(entries)) throw new Error('Contour measurements require an array.');
+
   const measurement = (row: Record<string, unknown>, identity: 'identity' | 'current_identity') => ({
     identity: row[identity],
     complexity: row.complexity,
     coverage: typeof row.coverage === 'number' ? row.coverage : null,
     crap: row.crap,
   });
+
   return entries.flatMap((value: unknown) => {
     const row = contourRecord(value);
+
     if (lane === 'frozen-crap') return row.kind === 'removed' ? [] : [measurement(row, 'current_identity')];
+
     if (!Array.isArray(row.functions)) throw new Error('Coverage function measurements require an array.');
+
     return row.functions.map((entry: unknown) => measurement(contourRecord(entry), 'identity'));
   });
 }
@@ -204,11 +229,13 @@ function assertMatchingMeasurements(
   scoped: ReturnType<typeof measurementRows>,
 ): void {
   const byIdentity = new Map(coverage.map((row) => [row.identity, row]));
+
   if (
     byIdentity.size !== coverage.length ||
     scoped.length !== byIdentity.size ||
     scoped.some((row) => {
       const measured = byIdentity.get(row.identity);
+
       return (
         !measured ||
         measured.complexity !== row.complexity ||
@@ -228,16 +255,21 @@ function coverageFileObservation(
   testCases?: CoverageTestCases,
 ) {
   const source = attempt.sources.find((row) => row.path === file);
+
   if (!source) return null;
+
   if (!attempt.coverage_binding) throw new Error('File inspection requires bound coverage bytes.');
   const binding = { ...attempt.coverage_binding, source_sha256: source.sha256 };
   const { metrics, source_fingerprint, test_fingerprint, tool_fingerprint } = contourRecord(report);
   const counts = Array.isArray(metrics) && metrics.map(contourRecord).find((row) => row.file === file);
+
   if (!counts || !Array.isArray(counts.functions))
     throw new Error('Coverage metrics do not contain the requested file.');
+
   const functions = attempt.accepted
     ? counts.functions.map((value: unknown) => {
         const { identity, complexity, coverage, crap } = contourRecord(value);
+
         if (
           typeof identity !== 'string' ||
           !identity.startsWith(file + '#') ||
@@ -247,9 +279,11 @@ function coverageFileObservation(
           typeof crap !== 'number'
         )
           throw new Error('Coverage function does not bind to the requested file.');
+
         return { identity, complexity, coverage, crap };
       })
     : [];
+
   return {
     contour: attempt.contour,
     run_id: attempt.run_id,
@@ -271,16 +305,20 @@ export function recordContourReport(root: string, report: unknown, artifact: str
     { artifact, commit: 'not-captured', recorded_at: new Date().toISOString() },
     artifactSha256,
   );
+
   const snapshot = mergeContourProgress(empty, attempts);
   const directory = path.join(outputRoot(root), 'observations');
   mkdirSync(directory, { recursive: true });
+
   for (const attempt of snapshot.attempts) {
     const name = [attempt.contour, attempt.lane, attempt.run_id].join('.');
+
     if (!/^[a-zA-Z0-9_.-]+$/u.test(name)) throw new Error('Unsafe contour observation identity.');
     const file = path.join(directory, name + '.json');
     // An identical replay is harmless; changed producer evidence for the same run is rejected.
     const before = existsSync(file) ? load(file) : empty;
     const merged = mergeContourProgress(before, [attempt]);
+
     if (canonicalJson(before) === canonicalJson(merged)) continue;
     atomic(file, JSON.stringify(merged) + '\n');
   }
@@ -294,6 +332,7 @@ function readPrelaunchStageOutcome(
   const directory = path.dirname(file);
   const report = contourRecord(load(file));
   const request = contourRecord(load(path.join(directory, 'request.json')));
+
   const bindings: readonly (readonly [unknown, unknown])[] = [
     [report.schema, 'VidaContourStagePrelaunchResourceRefusal/v1'],
     [report.run_id, path.basename(directory)],
@@ -304,6 +343,7 @@ function readPrelaunchStageOutcome(
     [report.contour, request.contour],
     [report.lane, request.lane],
   ];
+
   if (
     bindings.some(([observed, expected]) => observed !== expected) ||
     !path.isAbsolute(String(report.resource_path)) ||
@@ -311,6 +351,7 @@ function readPrelaunchStageOutcome(
     existsSync(path.join(directory, 'execution.json'))
   )
     throw new Error('Prelaunch refusal differs from its retained request or includes a launch.');
+
   return contourAttempts(report, { artifact: file, commit, recorded_at });
 }
 
@@ -318,22 +359,27 @@ function readPrelaunchStageOutcome(
 function readStageOutcome(file: string, commit: string, recorded_at: string): ReturnType<typeof contourAttempts> {
   if (path.basename(file) === 'prelaunch-resource-refusal.json')
     return readPrelaunchStageOutcome(file, commit, recorded_at);
+
   if (path.basename(file) !== 'publication-error.json')
     throw new Error('Stage outcome must name publication-error.json.');
   const directory = path.dirname(file);
   const run_id = path.basename(directory);
+
   if (!/^contour-stage-[a-zA-Z0-9_-]+$/u.test(run_id)) throw new Error('Invalid retained stage run identity.');
   const rawReport = contourRecord(load(file));
   const launch = contourRecord(load(path.join(directory, 'launch.json')));
   const execution = contourRecord(load(path.join(directory, 'execution.json')));
+
   const report =
     rawReport.schema === undefined && rawReport.run_id === undefined
       ? { ...rawReport, schema: 'VidaContourStagePublicationError/v1', run_id }
       : rawReport;
+
   const diagnostic = contourRecord(rawReport.diagnostic);
   const result = contourRecord(execution.result);
   const custody = result.processCustody === null ? {} : contourRecord(result.processCustody);
   const capture = result.output_capture === undefined ? {} : contourRecord(result.output_capture);
+
   if (launch.runtime_root !== undefined) {
     if (
       JSON.stringify(launch.runtime_root) !== JSON.stringify(execution.runtime_root) ||
@@ -344,12 +390,14 @@ function readStageOutcome(file: string, commit: string, recorded_at: string): Re
       typeof execution.runtime_inputs_unchanged !== 'boolean'
     )
       throw new Error('Stage outcome differs from its retained runtime inputs.');
+
     if (
       report.accepted === true &&
       (execution.runtime_inputs_unchanged !== true || execution.namespace_termination_observed !== true)
     )
       throw new Error('Stage runtime inputs changed before publication.');
   }
+
   const observations: readonly (readonly [unknown, unknown])[] = [
     [report.run_id, run_id],
     [diagnostic.directory, directory],
@@ -380,8 +428,10 @@ function readStageOutcome(file: string, commit: string, recorded_at: string): Re
         ] as const)),
     [diagnostic.elapsed_ms, execution.elapsed_ms],
   ];
+
   if (observations.some(([observed, expected]) => observed !== expected))
     throw new Error('Stage outcome differs from its retained scope or terminal custody.');
+
   return contourAttempts(report, { artifact: file, commit, recorded_at });
 }
 
@@ -398,13 +448,16 @@ export function runContourProgress(
   let recordedAt = new Date().toISOString();
   const reports: { file: string; pair: boolean }[] = [];
   const selections: { file: string; value: unknown }[] = [];
+
   for (let index = 0; index < args.length; index++) {
     const name = args[index];
     const value = args[++index];
+
     if (!value)
       throw new Error(
         'Expected --report, --coverage-run, --selection, --snapshot, --output, --commit, --file or --at with a value.',
       );
+
     if (name === '--report' || name === '--coverage-run')
       reports.push({ file: path.resolve(value), pair: name === '--coverage-run' });
     else if (name === '--selection') selections.push({ file: path.resolve(value), value: load(path.resolve(value)) });
@@ -415,44 +468,57 @@ export function runContourProgress(
     else if (name === '--at') recordedAt = value;
     else throw new Error('Unknown contour option: ' + name);
   }
+
   const target = path.join(output, 'CONTOUR-STATUS.json');
+
   if (snapshotPath && !existsSync(snapshotPath)) throw new Error('Missing explicit contour snapshot: ' + snapshotPath);
   const readTarget = snapshotPath === target || (!inspectedFile && existsSync(target));
   let snapshot = mergeContourProgress(readTarget ? load(target) : empty, []);
+
   if (snapshotPath && snapshotPath !== target)
     snapshot = mergeContourProgress(snapshot, mergeContourProgress(load(snapshotPath), []).attempts);
   const incoming: ReturnType<typeof contourAttempts> = [...qualifiedNativeAttempts];
   const observations = path.join(outputRoot(root), 'observations');
+
   if (!inspectedFile && existsSync(observations)) {
     const names = readdirSync(observations)
       .filter((name) => name.endsWith('.json'))
       .sort();
+
     if (names.length > 10000) throw new Error('Contour observation count exceeds bound.');
+
     for (const name of names) {
       const observation = mergeContourProgress(load(path.join(observations, name)), []);
       incoming.push(...observation.attempts);
     }
   }
+
   const coverageRuns: unknown[] = [];
   const testRuns: unknown[] = [];
   const mayCompareMeasurements = reports.some(({ pair }) => pair) && reports.some(({ pair }) => !pair);
+
   const coverageMeasurements: {
     attempt: ReturnType<typeof contourAttempts>[number];
     rows: ReturnType<typeof measurementRows>;
   }[] = [];
+
   const scopedMeasurements: typeof coverageMeasurements = [];
+
   const fileObservations: {
     attempt: ReturnType<typeof contourAttempts>[number];
     observation: NonNullable<ReturnType<typeof coverageFileObservation>>;
   }[] = [];
+
   for (const { file, pair } of reports) {
     const { value, sha256 } = pair ? load(file, true) : { value: load(file), sha256: undefined };
+
     if (!pair && isFuzzRun(value)) {
       incoming.push(
         fuzzContourAttempt(readRetainedFuzzRun(file, value), { artifact: file, commit, recorded_at: recordedAt }),
       );
       continue;
     }
+
     const attempts = contourAttempts(
       withSelections(value, selections),
       {
@@ -462,13 +528,17 @@ export function runContourProgress(
       },
       sha256,
     );
+
     incoming.push(...attempts);
+
     if (mayCompareMeasurements && !pair && attempts.some((attempt) => attempt.lane === 'frozen-crap')) {
       const rows = measurementRows(value, 'frozen-crap');
+
       for (const attempt of attempts) {
         if (attempt.lane === 'frozen-crap') scopedMeasurements.push({ attempt, rows });
       }
     }
+
     if (
       !pair &&
       isRecord(value) &&
@@ -476,29 +546,38 @@ export function runContourProgress(
       typeof value.run_id === 'string'
     ) {
       const testCases = readCoverageTestCases(value.test_cases, value.run_id);
+
       if (testCases) testRuns.push({ run_id: value.run_id, operation_status: value.status, test_cases: testCases });
     }
+
     if (pair) {
       const outcome = coverageRun(file, value);
+
       const outcomeAttempts = contourAttempts(outcome.value, {
         artifact: outcome.file,
         commit,
         recorded_at: recordedAt,
       });
+
       incoming.push(...outcomeAttempts);
       const rows = mayCompareMeasurements ? measurementRows(value, 'coverage') : [];
+
       for (const attempt of attempts) {
         if (mayCompareMeasurements) coverageMeasurements.push({ attempt, rows });
         const operationStatus = outcomeAttempts[0]!.status;
+
         const testCases = readCoverageTestCases(outcome.value.test_cases, attempt.run_id, {
           manifest_sha256: attempt.coverage_binding?.manifest_sha256,
           tests: attempt.selected_tests,
         });
+
         if (inspectedFile) {
           const observation = coverageFileObservation(inspectedFile, value, attempt, operationStatus, testCases);
+
           if (observation) fileObservations.push({ attempt, observation });
           continue;
         }
+
         coverageRuns.push({
           contour: attempt.contour,
           run_id: attempt.run_id,
@@ -511,22 +590,29 @@ export function runContourProgress(
       }
     }
   }
+
   for (const coverage of coverageMeasurements) {
     for (const scoped of scopedMeasurements) {
       if (coverage.attempt.contour === scoped.attempt.contour && compatibleFrozenCrap(coverage.attempt, scoped.attempt))
         assertMatchingMeasurements(coverage.rows, scoped.rows);
     }
   }
+
   snapshot = mergeContourProgress(snapshot, incoming);
+
   if (inspectedFile) {
     if (!fileObservations.length) throw new Error('File inspection requires a matching --coverage-run.');
+
     const observations = fileObservations.map(({ attempt, observation }) => ({
       ...observation,
       contour_proofs: matchingContourProofs(attempt, snapshot),
     }));
+
     return JSON.stringify({ schema: 'VidaContourFileView/v1', file: inspectedFile, observations }) + '\n';
   }
+
   const report = publishSnapshot(output, snapshot);
+
   return (
     JSON.stringify({
       schema: snapshot.schema,
@@ -557,40 +643,51 @@ export async function runContourProgressWithNative(
   const nativeFiles: string[] = [];
   const stageOutcomeFiles: string[] = [];
   const ordinary: string[] = [];
+
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--native-report' || args[index] === '--stage-outcome') {
       const option = args[index]!;
       const file = args[++index];
+
       if (!file) throw new Error('Expected ' + option + ' with a value.');
       (option === '--native-report' ? nativeFiles : stageOutcomeFiles).push(path.resolve(file));
     } else ordinary.push(args[index]!);
   }
+
   const commitIndex = ordinary.lastIndexOf('--commit');
   const atIndex = ordinary.lastIndexOf('--at');
   const commit = commitIndex >= 0 ? (ordinary[commitIndex + 1] ?? 'not-captured') : 'not-captured';
   const recorded_at = atIndex >= 0 ? (ordinary[atIndex + 1] ?? new Date().toISOString()) : new Date().toISOString();
   const packageRoot = root;
   const attempts: ReturnType<typeof contourAttempts> = [];
+
   for (const file of stageOutcomeFiles) attempts.push(...readStageOutcome(file, commit, recorded_at));
+
   for (const file of nativeFiles) {
     const bytes = await readBoundedMutationArtifact(path.dirname(file), path.basename(file), mutationArtifactByteLimit);
     const report: unknown = JSON.parse(fatalDecoder.decode(bytes));
+
     if (!isRecord(report) || !isRecord(report.binding) || typeof report.binding.partition !== 'string')
       throw new Error('Native report does not bind a declared partition.');
     const partitionName = report.binding.partition;
     const partition = mutationPartitions().find((row) => row.name === partitionName);
+
     if (!partition || partition.environment === 'static' || partition.environment === 'retired')
       throw new Error('Native report does not bind an active executable partition.');
+
     const read = await readNativeMutationPartitionProof({
       packageRoot,
       artifactDirectory: path.dirname(file),
       report,
       expectedPartition: partition,
     });
+
     attempts.push(nativeMutationAttempt(read, { artifact: file, commit, recorded_at }));
   }
+
   const output = runContourProgress(ordinary, root, attempts);
   options.onPublished?.();
   await (options.writeOutput ?? writeContourOutput)('stdout', output);
 }
+
 if (import.meta.main) await runContourProgressWithNative(process.argv.slice(2));

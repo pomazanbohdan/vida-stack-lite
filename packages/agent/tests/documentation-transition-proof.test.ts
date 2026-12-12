@@ -24,6 +24,7 @@ const schemaIds = {
   event: 'https://vida-agent.invalid/schemas/documentation-change-event.v1.schema.json',
   checkpoint: 'https://vida-agent.invalid/schemas/documentation-clear-checkpoint.v1.schema.json',
 } as const;
+
 const policy = { ...policyTemplate, updated_at: '2026-09-29T00:00:00.000Z' };
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { repositoryRoot, config, context } = configuredTestContext();
@@ -34,12 +35,15 @@ function forwardCheckpointFixture(): {
   cleanup(): void;
 } {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-checkpoint-'));
+
   const write = (relativePath: string, content: string): void => {
     const file = path.join(root, relativePath);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, content);
   };
+
   mkdirSync(path.join(root, '.git'));
+
   for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
     write(file, readFileSync(path.join(repositoryRoot, file), 'utf8'));
   const schemaPath = `${config.runtime.bundle}/schemas/documentation-policy.v1.schema.json`;
@@ -50,7 +54,9 @@ function forwardCheckpointFixture(): {
   write('docs/agent-instructions/index.md', 'index\n');
   write('docs/agent-instructions/current.md', 'current\n');
   const projectId = context.project_ids[0];
+
   if (!projectId) throw new Error('Configured test context has no project ID.');
+
   const input = {
     repository_root: root,
     repository_id: runtime.loadRuntimeConfig(root).repository.repository_id,
@@ -59,6 +65,7 @@ function forwardCheckpointFixture(): {
     source_revision: 'source-1',
     scope_paths: ['docs/agent-instructions/current.md'],
   };
+
   write(
     `.agent/work/${input.work_id}/scope.json`,
     JSON.stringify({
@@ -86,6 +93,7 @@ function forwardCheckpointFixture(): {
       updated_at: '2026-09-29T00:00:00.000Z',
     }) + '\n',
   );
+
   return {
     root,
     input,
@@ -102,6 +110,7 @@ function forwardCheckpointFixture(): {
 
 function schemaId(schema: unknown): string | undefined {
   const id = typeof schema === 'object' && schema !== null && '$id' in schema ? schema.$id : undefined;
+
   return typeof id === 'string' && Object.values(schemaIds).some((expected) => expected === id) ? id : undefined;
 }
 
@@ -110,17 +119,21 @@ async function expectAsyncReturned<T>(operation: () => Promise<T>): Promise<T> {
   await assert.doesNotReject(async () => {
     result = { value: await operation() };
   });
+
   if (!result) throw new Error('Expected documentation proof operation to fulfill.');
+
   return result.value;
 }
 
 test('forward CLEAR checkpoint parser accepts producer bytes and rejects digest and status tampering', () => {
   const fixture = forwardCheckpointFixture();
   let passed = false;
+
   try {
     const checkpoint = expectReturned(() =>
       runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
     );
+
     expect(checkpoint.status).toBe('pass');
 
     const producerBytes = Buffer.from(JSON.stringify(checkpoint));
@@ -133,10 +146,12 @@ test('forward CLEAR checkpoint parser accepts producer bytes and rejects digest 
 
     const { digest: _oldDigest, ...blockedBody } = checkpoint;
     const statusBlocked = { ...blockedBody, status: 'blocked' as const };
+
     const correctlyDigestedBlocked = {
       ...statusBlocked,
       digest: runtime.canonicalJsonDigest(statusBlocked),
     };
+
     expect(() => parseForwardClearCheckpoint(Buffer.from(JSON.stringify(correctlyDigestedBlocked)))).toThrow(
       'forward documentation proof: CLEAR checkpoint integrity/status differs',
     );
@@ -149,6 +164,7 @@ test('forward CLEAR checkpoint parser accepts producer bytes and rejects digest 
 
 test('documentation consumers do not compile duplicate CLEAR checkpoint validators during import', async () => {
   const compilation = observeAjvCompiles((schema) => schemaId(schema) === schemaIds.checkpoint);
+
   try {
     await expectAsyncReturned(() => import(`../src/documentation/clear.ts?cold=${randomUUID()}`));
     await expectAsyncReturned(() => import(`../src/documentation/policy-transition.ts?cold=${randomUUID()}`));
@@ -161,6 +177,7 @@ test('documentation consumers do not compile duplicate CLEAR checkpoint validato
 
 test('forward proof import captures scope schema without compiling its Ajv validator', async () => {
   const compilation = observeAjvCompiles((schema) => schemaId(schema) === schemaIds.scope);
+
   try {
     await expectAsyncReturned(() => import(`../src/documentation/transition-proof.ts?cold-scope=${randomUUID()}`));
     expect(compilation.schemas).toHaveLength(0);
@@ -179,6 +196,7 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     const checkpoint = expectReturned(() =>
       runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
     );
+
     expect(checkpoint.status).toBe('pass');
     const producerBytes = Buffer.from(JSON.stringify(checkpoint));
     // An earlier ordinary case may already have warmed the one shared owner.
@@ -194,6 +212,7 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     )) as typeof import('../src/documentation/transition-proof.ts');
     // Import captures the scope schema but defers Ajv compilation until the
     // selected-forward proof validates accepted scope bytes.
+
     expect(observedSchemaIds()).toEqual(producerCompilations);
 
     const parsers = [
@@ -236,6 +255,7 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     )) as {
       validateDocumentationClearCheckpointSchema(value: unknown): value is Record<string, unknown>;
     };
+
     expect(privateOwner.validateDocumentationClearCheckpointSchema(checkpoint)).toBe(true);
     expect(privateOwner.validateDocumentationClearCheckpointSchema(checkpoint)).toBe(true);
     expect(observedSchemaIds().filter((id) => id === schemaIds.checkpoint)).toHaveLength(checkpointCompiles + 1);
@@ -252,6 +272,7 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     const validPolicy = expectReturned(() =>
       parseForwardPolicyIdentity(Buffer.from(JSON.stringify(policy)), policy.source_path),
     );
+
     expect(validPolicy).toEqual(policy);
     expect(() => parseForwardPolicyIdentity(Buffer.from(JSON.stringify(policy)), 'docs/other-policy.json')).toThrow(
       'canonical policy identity differs',
@@ -259,6 +280,7 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     passed = true;
   } finally {
     compilation.restore();
+
     if (passed) fixture.cleanup();
     else console.error(`Retained failed forward checkpoint fixture: ${fixture.root}`);
   }
@@ -267,19 +289,23 @@ test('forward proof parsers compile private Ajv validators on first use', async 
 test('committed parent policy proof accepts persisted checkpoint and event bindings, then denies attribution drift', () => {
   const fixture = forwardCheckpointFixture();
   let passed = false;
+
   try {
     const before = Buffer.from('current\n');
     const after = Buffer.from('current parent edit\n');
     const documentPath = 'docs/agent-instructions/current.md';
     writeFileSync(path.join(fixture.root, documentPath), before);
+
     const baseline = expectReturned(() =>
       runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
     );
+
     const baselinePath = `.agent/work/${fixture.input.work_id}/documentation-baseline-0001.v1.json`;
     const baselineBytes = Buffer.from(JSON.stringify(baseline));
     writeFileSync(path.join(fixture.root, baselinePath), baselineBytes);
 
     writeFileSync(path.join(fixture.root, documentPath), after);
+
     const closeout = expectReturned(() =>
       runtime.produceDocumentationClearCheckpoint({
         ...fixture.input,
@@ -288,10 +314,12 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
         baseline_path: baselinePath,
       }),
     );
+
     const closeoutBytes = Buffer.from(JSON.stringify(closeout));
     writeFileSync(path.join(fixture.root, 'closeout.json'), closeoutBytes);
     const policyBytes = readFileSync(path.join(fixture.root, baseline.policy_path));
     const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
     const event = (id: string, file: string, oldBytes: Buffer, newBytes: Buffer) =>
       Buffer.from(
         JSON.stringify({
@@ -311,10 +339,12 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
           timestamp: '2026-09-29T00:00:00.000Z',
         }),
       );
+
     const policyEventBytes = event('policy-event', baseline.policy_path, Buffer.from('prior policy'), policyBytes);
     const documentEventBytes = event('document-event', documentPath, before, after);
     writeFileSync(path.join(fixture.root, 'policy-event.json'), policyEventBytes);
     writeFileSync(path.join(fixture.root, 'document-event.json'), documentEventBytes);
+
     const changes = [
       {
         path: baseline.policy_path,
@@ -331,6 +361,7 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
         new_size: after.byteLength,
       },
     ];
+
     const proof = {
       baselineBytes: readFileSync(path.join(fixture.root, baselinePath)),
       closeoutBytes: readFileSync(path.join(fixture.root, 'closeout.json')),
@@ -342,6 +373,7 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
 
     expect(expectReturned(() => verifyCommittedParentPolicyProof(proof))).toBe(baseline.policy_path);
     const documentEvent: unknown = JSON.parse(proof.documentEventBytes.toString('utf8'));
+
     if (documentEvent === null || typeof documentEvent !== 'object' || Array.isArray(documentEvent))
       throw new Error('Expected a persisted document event object.');
     expect(() =>

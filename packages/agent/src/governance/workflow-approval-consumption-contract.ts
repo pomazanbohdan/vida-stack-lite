@@ -10,6 +10,7 @@ const identityText = z.string().regex(WORKFLOW_APPROVAL_IDENTITY_PATTERN);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const timestamp = z.string().refine((value) => rfc3339TimestampMilliseconds(value) !== null);
 const plainRecord = z.custom<Record<string, unknown>>(isPlainRecord);
+
 const bindingFields = {
   stage_id: identityText,
   approval_id: identityText,
@@ -17,7 +18,9 @@ const bindingFields = {
   tenant: identityText,
   project: identityText,
 };
+
 const bindingFieldCount = Object.keys(bindingFields).length;
+
 const binding = plainRecord
   .refine((value) => Object.keys(value).length === bindingFieldCount)
   .pipe(z.object(bindingFields).strict());
@@ -34,6 +37,7 @@ const recordFields = {
 };
 
 const recordFieldCount = Object.keys(recordFields).length;
+
 export const workflowApprovalConsumptionRecordSchema = plainRecord
   .refine((value) => Object.keys(value).length === recordFieldCount + (value.status === 'reserved' ? 1 : 2))
   .pipe(
@@ -47,6 +51,8 @@ export const workflowApprovalConsumptionRecordSchema = plainRecord
 
 export function parseWorkflowApprovalConsumptionRecord(value: unknown): WorkflowApprovalConsumptionRecord {
   const parsed = workflowApprovalConsumptionRecordSchema.safeParse(value);
+
   if (!parsed.success) throw new Error('host workflow approval record is invalid');
+
   return parsed.data;
 }

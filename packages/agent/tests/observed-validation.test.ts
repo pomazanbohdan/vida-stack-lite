@@ -37,9 +37,13 @@ const workId = 'observed-validator-test';
 const owned = ['packages/agent/TESTING.md'];
 const initial = snapshotDeclaredSources(requireSafeRepositoryAccess(root), owned);
 const configuredTeam = config.teams['default-development'];
+
 if (!configuredTeam) throw new Error('Test configuration requires default-development');
+
 const project = configuredTeam.allowed_projects[0];
+
 if (!project) throw new Error('Configured development team has no allowed project.');
+
 const selection = {
   team: 'default-development',
   kind: 'feature',
@@ -48,7 +52,9 @@ const selection = {
   risk_flags: [],
   labels: [],
 } satisfies WorkItemSelection;
+
 const context = { work_id: workId, attempt: 1, scope_digest: initial.digest };
+
 const packetInput = {
   packet_id: 'observed-validator-packet',
   work_item_id: workId,
@@ -83,7 +89,9 @@ const packetInput = {
   source_revision: initial.digest,
   lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
 } satisfies DevelopmentTaskPacketInput;
+
 const packet = buildDevelopmentTaskPacket(config, packetInput);
+
 const implementationResultInput = {
   result_id: 'observed-validator-implementation',
   packet_id: packet.packet_id,
@@ -92,16 +100,22 @@ const implementationResultInput = {
   changed_paths: [],
   test_refs: [],
 } satisfies ImplementationResultInput;
+
 const result = buildImplementationResult(packet, implementationResultInput);
 const workflow = compileDevelopmentWorkflow(config, selection.team, 'implementation_change', []);
+
 const waveIndex = workflow.waves.findIndex((wave) =>
   wave.some((stage) => stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')),
 );
+
 if (waveIndex < 0) throw new Error('Configured workflow has no validation receipt stage.');
+
 const action = sessionActionsForWave(config, selection, context, 'implementation_change', waveIndex, []).find(
   (entry) => entry.role === 'correctness-validator',
 );
+
 if (!action) throw new Error('Configured correctness validator action is unavailable.');
+
 const request = {
   schema: 'VidaSessionRequest/v1',
   run_id: 'fixture-run',
@@ -115,14 +129,17 @@ const request = {
   scope_digest: initial.digest,
   bindings_manifest_ref: 'b'.repeat(64),
 } satisfies SessionBridgeRequest;
+
 const issueId = randomUUID();
 const evidenceRefs = ['packages/agent/TESTING.md#validator'];
+
 const summary = JSON.stringify({
   schema: 'VidaValidatorVerdict/v1',
   verdict: 'pass',
   findings: [],
   evidence_refs: evidenceRefs,
 });
+
 const observation = {
   schema: 'VidaSessionObservation/v1',
   action_id: action.action_id,
@@ -134,6 +151,7 @@ const observation = {
   output_digest: canonicalJsonDigest(summary),
   evidence_refs: evidenceRefs,
 } satisfies SessionBridgeObservation;
+
 const authority: DeliveryEvidenceAuthority = {
   issueValidationReceipt: (input: ValidationReceiptInput): ValidationReceipt => ({
     schema: 'ValidationReceipt/v1',
@@ -143,6 +161,7 @@ const authority: DeliveryEvidenceAuthority = {
     throw new Error('Observed validator fixture does not issue tester receipts.');
   },
 };
+
 const journalState = {
   schema: 'MastraSessionLedger/v1',
   workspace_id: 'observed-validator-workspace',
@@ -154,11 +173,13 @@ const journalState = {
   items: [],
   completed: [{ step_id: 'wave-' + waveIndex, items: [{ request, issue_id: issueId, observation }] }],
 } satisfies MastraSessionLedgerState;
+
 const journal = {
   version: { revision: 1, digest: canonicalJsonDigest(journalState) },
   state: journalState,
   resume_status: 'complete',
 } satisfies MastraSessionLedgerSnapshot;
+
 const receiptInput = {
   repositoryRoot: root,
   config,
@@ -267,6 +288,7 @@ test('rejects foreign action, work, report, stale fingerprint, and inconsistent 
     }),
   ).toThrow(/validator observation is not bound to the issued action/);
   expect(() => parseObservedValidatorVerdict({ ...observation, status: 'reported_failed' })).toThrow(/status differs/);
+
   for (const evidence_refs of [
     ['../outside.txt'],
     ['packages/agent/TESTING.md#../outside.txt'],
@@ -280,10 +302,12 @@ test('rejects foreign action, work, report, stale fingerprint, and inconsistent 
       findings: [],
       evidence_refs,
     });
+
     expect(() => parseObservedValidatorVerdict({ ...observation, summary: unsafeSummary, evidence_refs })).toThrow(
       /safe internal citation/,
     );
   }
+
   expect(() =>
     issueObservedValidationReceipt({
       ...receiptInput,
@@ -313,12 +337,15 @@ function completedDevelopmentFixture(): {
 } {
   // Synthetic persisted data for this pure reader test; it is not a Host CAS or authorization receipt.
   const developerWave = workflow.waves.findIndex((wave) => wave.some((stage) => stage.kind === 'develop'));
+
   if (developerWave < 0) throw new Error('Configured workflow has no developer stage.');
   const developer = sessionActionsForWave(config, selection, context, 'implementation_change', developerWave, [])[0];
+
   if (!developer) throw new Error('Configured developer action is unavailable.');
   const attemptId = 'd'.repeat(64);
   const developIssue = randomUUID();
   const developSummary = 'Observed bounded fixture execution';
+
   const developObservation = {
     schema: 'VidaSessionObservation/v1',
     action_id: developer.action_id,
@@ -332,6 +359,7 @@ function completedDevelopmentFixture(): {
     output_digest: canonicalJsonDigest(developSummary),
     evidence_refs: [],
   } satisfies SessionBridgeObservation;
+
   const developRequest = {
     ...request,
     wave_index: developerWave,
@@ -340,22 +368,29 @@ function completedDevelopmentFixture(): {
     stage_id: developer.stage_id,
     role: developer.role,
   } satisfies SessionBridgeRequest;
+
   const developerStage = config.workflows[packet.workflow_id]?.stages.find((stage) => stage.id === developer.stage_id);
   const developerAssignment = developerStage?.assignments[developer.assignment_index];
+
   if (!developerStage || !developerAssignment) throw new Error('Configured developer assignment is unavailable.');
+
   const operation = config.operations.registry.find(
     (entry) => entry.profile === config.orchestration.mastra.default_profile && entry.tool === 'runtime.read',
   );
+
   const profile = operation && config.agents.profiles[operation.profile];
   const roleInstruction = config.agents.role_instructions[developer.role];
+
   if (!operation || !profile || !roleInstruction)
     throw new Error('Configured workflow invocation evidence is unavailable.');
   const projectContext = loadProjectSetContext(root, config, config.repository.repository_id, [selection.project]);
+
   const workItemDigest = canonicalJsonDigest({
     kind: selection.kind,
     intent: selection.intent,
     project: selection.project,
   });
+
   const binding = {
     repository_id: config.repository.repository_id,
     project_ids: [selection.project],
@@ -377,6 +412,7 @@ function completedDevelopmentFixture(): {
     schema_digest: 'f'.repeat(64),
     runtime_code_digest: 'a'.repeat(64),
   } satisfies WorkState['binding'];
+
   const developerAttempt = {
     assignment_id: developer.action_id,
     attempt_id: attemptId,
@@ -392,6 +428,7 @@ function completedDevelopmentFixture(): {
     result_digest: canonicalJsonDigest(developObservation),
     reconciliation: null,
   } satisfies AssignmentAttempt;
+
   const assignmentRequest = {
     repositoryRoot: root,
     configDigest: runtimeConfigDigest(config),
@@ -404,6 +441,7 @@ function completedDevelopmentFixture(): {
     workContextDigest: '1'.repeat(64),
     input: {},
   };
+
   const workContext = {
     schema: 'WorkExecutionContext/v1',
     binding,
@@ -426,6 +464,7 @@ function completedDevelopmentFixture(): {
       },
     },
   } satisfies WorkExecutionContext;
+
   const invocation = {
     operation,
     authentication: {
@@ -466,6 +505,7 @@ function completedDevelopmentFixture(): {
     workContext,
     input: {},
   } satisfies TrustedWorkflowAssignment;
+
   const hostReservation = {
     schema: 'WorkflowSessionReservation/v1',
     request: assignmentRequest,
@@ -485,6 +525,7 @@ function completedDevelopmentFixture(): {
     approvalAction: null,
     authorization: null,
   } satisfies WorkflowSessionReservation;
+
   const state = {
     ...journal.state,
     completed: [
@@ -501,11 +542,13 @@ function completedDevelopmentFixture(): {
       },
     ],
   } satisfies MastraSessionLedgerState;
+
   const ledger = {
     version: { revision: 1, digest: canonicalJsonDigest(state) },
     state,
     resume_status: 'complete',
   } satisfies MastraSessionLedgerSnapshot;
+
   const work = {
     schema: 'WorkState/v1',
     workspace_id: journal.state.workspace_id,
@@ -557,6 +600,7 @@ function completedDevelopmentFixture(): {
     },
     artifacts: [],
   } satisfies WorkState;
+
   return {
     host: {
       work,
@@ -575,6 +619,7 @@ function completedDevelopmentFixture(): {
 
 test('builds implementation evidence from a matching persisted completion and rejects unknown outcomes', () => {
   const fixture = completedDevelopmentFixture();
+
   const actual = buildAdmittedImplementationResult({
     repositoryRoot: root,
     config,
@@ -582,10 +627,13 @@ test('builds implementation evidence from a matching persisted completion and re
     host: fixture.host,
     ledger: fixture.ledger,
   });
+
   expect(actual.implementation_fingerprint).toBe(initial.digest);
   expect(actual.test_refs).toEqual([]);
+
   for (const status of ['started', 'uncertain'] as const) {
     const work = fixture.host.work;
+
     if (!work) throw new Error('Completed development fixture lost its Host Work.');
     expect(() =>
       buildAdmittedImplementationResult({
@@ -610,23 +658,29 @@ test('builds implementation evidence from a matching persisted completion and re
 
 test('does not issue a validation receipt when admitted source changes after implementation evidence', () => {
   const fixture = completedDevelopmentFixture();
+
   const changedEntries = initial.entries.map((entry) =>
     entry.path === owned[0] ? { ...entry, sha256: 'f'.repeat(64) } : entry,
   );
+
   const changedSource = {
     schema: 'ScopedSourceSnapshot/v1' as const,
     entries: changedEntries,
     digest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: changedEntries }),
   };
+
   let snapshotCalls = 0;
   const hostWork = fixture.host.work;
+
   if (!hostWork) throw new Error('Observed validator fixture lost its Host Work.');
+
   const expectedIdentity = {
     repository_id: hostWork.binding.repository_id,
     project_ids: hostWork.binding.project_ids,
     integrations_digest: hostWork.binding.integrations_digest,
     work_id: hostWork.binding.lifecycle_work_id,
   };
+
   const sourceStore: NonNullable<Parameters<typeof issueObservedValidationReceipt>[0]['sourceStore']> = {
     snapshotCurrentTaskSourceSources(identity, threadId, paths, attempt) {
       snapshotCalls += 1;
@@ -634,14 +688,18 @@ test('does not issue a validation receipt when admitted source changes after imp
       expect(threadId).toBe('observed-validator-caller');
       expect(paths).toEqual(owned);
       expect(attempt).toBe(1);
+
       return changedSource;
     },
   };
+
   let receiptCalls = 0;
+
   const observedAuthority: DeliveryEvidenceAuthority = {
     ...authority,
     issueValidationReceipt: (input) => {
       receiptCalls += 1;
+
       return authority.issueValidationReceipt(input);
     },
   };

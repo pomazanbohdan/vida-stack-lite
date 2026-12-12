@@ -25,15 +25,19 @@ interface Input {
 
 function required<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(label + ' is missing');
+
   return value;
 }
 
 export async function runSessionPrincipalRetry(input: Input) {
   const config = loadRuntimeConfig(input.root);
   const ledger = openConfiguredMastraSessionLedger(input.root);
+
   let dispatchCalls = 0,
     casWriterCalls = 0;
+
   const compose = runtimeKernel.createTrustedLocalSessionComposition;
+
   const compositionObserver = spyOn(runtimeKernel, 'createTrustedLocalSessionComposition').mockImplementation(
     (request) =>
       compose({
@@ -42,30 +46,39 @@ export async function runSessionPrincipalRetry(input: Input) {
           ...request.services,
           dispatchWorkflowAssignment: (...args) => {
             dispatchCalls++;
+
             if (!request.services.dispatchWorkflowAssignment) throw new Error('Native dispatch boundary is absent');
+
             return request.services.dispatchWorkflowAssignment(...args);
           },
           casWriter: (...args) => {
             casWriterCalls++;
+
             return request.services.casWriter(...args);
           },
         },
       }),
   );
+
   return withInitialSourceCleanup(
     async () => {
       const host = ledger.hostState;
       const before = host.readHostStateSnapshot(input.identity);
+
       if (!before.work || !before.workVersion || !before.ledgerVersion || !before.work.lease)
         throw new Error('Native Source retry fixture has no current admitted lease');
+
       if (before.work.lease.thread_id !== input.nativeSessionHandle)
         throw new Error('Native Source retry fixture received a different current handle');
       const journal = required(ledger.resume(input.identity.work_id, 1), 'current Journal');
+
       if (journal.state.items.length !== 1)
         throw new Error('Native Source retry fixture needs one current Journal item');
       const item = required(journal.state.items[0], 'current Journal item');
+
       if (item.issue_id !== null || item.observation !== null || item.host_reservation !== undefined)
         throw new Error('Native Source retry fixture requires a genuinely unissued Journal item');
+
       if (item.request.stage_id !== 'develop_task')
         throw new Error('Native Source retry fixture is not at develop_task');
 
@@ -90,15 +103,19 @@ export async function runSessionPrincipalRetry(input: Input) {
         input.selection.project,
         input.identity.work_id,
       );
+
       const capability = execution.composition.workflowExecutionCapability;
+
       if (!capability) throw new Error('Native Source retry fixture has no admitted workflow capability');
       const configDigest = runtimeConfigDigest(config);
+
       const prepared = await prepareWorkflowExecution(capability, {
         repositoryRoot: input.root,
         configDigest,
         teamId: input.selection.team,
         workItemId: input.identity.work_id,
       });
+
       const request = {
         repositoryRoot: input.root,
         configDigest,
@@ -111,7 +128,9 @@ export async function runSessionPrincipalRetry(input: Input) {
         workContextDigest: prepared.workContextDigest,
         input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
       };
+
       const reservation = await reserveWorkflowAssignmentForSession(capability, request);
+
       if (
         reservation.schema !== 'WorkflowSessionReservation/v1' ||
         reservation.request.workflowId !== item.request.workflow_id ||
@@ -123,6 +142,7 @@ export async function runSessionPrincipalRetry(input: Input) {
       )
         throw new Error('Native Source retry fixture did not return the configured public Source reservation');
       const attempt = reservation.receipt.attempt;
+
       if (
         attempt.status !== 'started' ||
         (input.mode === 'seed'
@@ -130,8 +150,10 @@ export async function runSessionPrincipalRetry(input: Input) {
           : attempt.previous_attempt_id !== input.previousAttemptId)
       )
         throw new Error('Native Source retry fixture did not receive the exact real Host retry attempt');
+
       if (reservation.requestDigest !== attempt.request_digest)
         throw new Error('Native Source retry fixture reservation digest differs from its attempt');
+
       if (dispatchCalls !== 0 || casWriterCalls !== 0)
         throw new Error('Native Source reservation entered a dispatch or writer boundary');
 
@@ -139,9 +161,11 @@ export async function runSessionPrincipalRetry(input: Input) {
         input.mode === 'seed'
           ? input.nativeSessionHandle
           : required(input.successorSessionHandle, 'successor session handle');
+
       const proofPath = `.agent/work/${input.identity.work_id}/session-principal-no-effect-${input.mode}-${attempt.attempt_id}.json`;
       const decisionPath = `.agent/work/${input.identity.work_id}/session-principal-decision-${input.mode}-${attempt.attempt_id}.json`;
       const inspectedAt = new Date().toISOString();
+
       const proof = {
         schema: 'LocalSessionNoEffectEvidence/v1',
         work_id: input.identity.work_id,
@@ -163,12 +187,15 @@ export async function runSessionPrincipalRetry(input: Input) {
         inspected_at: inspectedAt,
         finding: 'confirmed_not_invoked_and_quiescent',
       };
+
       const proofBytes = Buffer.from(JSON.stringify(proof));
+
       const evidence = {
         schema: proof.schema,
         path: proofPath,
         sha256: createHash('sha256').update(proofBytes).digest('hex'),
       };
+
       const decision = {
         schema: 'WorkflowAttemptRecoveryDecision/v1',
         work_id: input.identity.work_id,
@@ -189,6 +216,7 @@ export async function runSessionPrincipalRetry(input: Input) {
         decided_at: inspectedAt,
         reason: 'The configured Host reservation completed without Journal issue, dispatch, or writer argv entry.',
       };
+
       writeFileSync(path.join(input.root, proofPath), proofBytes, { flag: 'wx' });
       writeFileSync(path.join(input.root, decisionPath), JSON.stringify(decision), { flag: 'wx' });
       await reconcileUnissuedLocalSessionAction({
@@ -201,14 +229,19 @@ export async function runSessionPrincipalRetry(input: Input) {
       });
       const after = host.readHostStateSnapshot(input.identity);
       const retained = required(ledger.resume(input.identity.work_id, 1), 'retained Journal after reconciliation');
+
       if (retained.state.items[0]?.issue_id !== null || retained.state.items[0]?.observation !== null)
         throw new Error('Native Source retry fixture changed the Journal issue or observation');
+
       if (after.work?.lease?.thread_id !== successor || after.work.lease.generation !== attempt.lease.generation + 1)
         throw new Error('Native Source retry fixture did not persist the exact successor retry lease');
+
       if (!after.work) throw new Error('Native Source retry fixture lost its current Work afterimage');
+
       const afterimage = after.work.execution.assignment_attempts.find(
         (entry) => entry.attempt_id === attempt.attempt_id,
       );
+
       if (
         !afterimage ||
         afterimage.status !== 'no_effect' ||
@@ -217,6 +250,7 @@ export async function runSessionPrincipalRetry(input: Input) {
         afterimage.request_digest !== attempt.request_digest
       )
         throw new Error('Native Source retry fixture has no matching current no-effect Host afterimage');
+
       return {
         marker: 'SESSION_PRINCIPAL_RETRY_DONE',
         mode: input.mode,
@@ -253,10 +287,12 @@ export async function runSessionPrincipalRetry(input: Input) {
       completeOwnedCleanup([
         () => {
           compositionObserver.mockRestore();
+
           return undefined;
         },
         () => {
           ledger.close();
+
           return undefined;
         },
       ]),

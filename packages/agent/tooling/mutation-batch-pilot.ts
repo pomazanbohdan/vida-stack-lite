@@ -56,6 +56,7 @@ type NativeBatchRow = {
 export function nativeMutationCommandAllowance(baselineElapsedMs: number): number {
   if (!Number.isFinite(baselineElapsedMs) || baselineElapsedMs < 0 || baselineElapsedMs > Number.MAX_SAFE_INTEGER)
     throw new Error('Native mutation baseline elapsed time is invalid.');
+
   return Math.min(
     mutationLimits.commandMs + mutationLimits.mutantOverheadMs,
     Math.ceil(baselineElapsedMs * mutationLimits.mutantTimeoutFactor) + mutationLimits.mutantOverheadMs,
@@ -71,26 +72,32 @@ export async function collectNativeMutationBatch(
   minimumAllowanceMs = 1,
 ) {
   if (batch.identities.length !== batch.local_ids.length) throw new Error('Native batch identity pairing differs.');
+
   if (!Number.isSafeInteger(minimumAllowanceMs) || minimumAllowanceMs < 1)
     throw new Error('Native mutation minimum allowance is invalid.');
   const results: NativeBatchRow[] = [];
   let budgetExhausted = false;
   let resourceBlocked: { observed_path: string; available_bytes: string | null } | undefined;
   let failure: { error: unknown } | undefined;
+
   try {
     for (const [offset, id] of batch.local_ids.entries()) {
       let allowance: number;
+
       try {
         allowance = remaining();
       } catch {
         budgetExhausted = true;
         break;
       }
+
       if (allowance < minimumAllowanceMs) {
         budgetExhausted = true;
         break;
       }
+
       let observed: Awaited<ReturnType<typeof invoke>>;
+
       try {
         observed = await invoke(id, allowance);
       } catch (error) {
@@ -98,25 +105,31 @@ export async function collectNativeMutationBatch(
           resourceBlocked = { observed_path: error.observedPath, available_bytes: error.availableBytes };
           break;
         }
+
         throw error;
       }
+
       const row: NativeBatchRow = {
         identity: batch.identities[offset]!,
         local_id: id,
         status: observed.status === 'passed' ? 'survived' : observed.status,
         ...(observed.status === 'unknown' ? { reason: observed.reason } : {}),
       };
+
       results.push(row);
       progress(row, results.length);
+
       if (row.status === 'unknown') break;
     }
   } catch (error) {
     failure = { error };
   }
+
   return { results, budgetExhausted, resourceBlocked, failure };
 }
 
 type NativeCollectorArguments = Parameters<typeof collectNativeMutationBatch>;
+
 export type IsolatedNativeBatchResult = {
   results: NativeBatchRow[];
   budgetExhausted: boolean;
@@ -137,6 +150,7 @@ export async function collectIsolatedNativeMutationBatch(
     throw new Error('Isolated native workers require an explicit bound of two or four.');
   const identities = [...batch.identities];
   const ids = [...batch.local_ids];
+
   if (
     identities.length !== ids.length ||
     [identities, ids].some(
@@ -146,6 +160,7 @@ export async function collectIsolatedNativeMutationBatch(
     )
   )
     throw new Error('Isolated native batch requires unique paired identities and IDs.');
+
   if (!Number.isSafeInteger(minimumAllowanceMs) || minimumAllowanceMs < 1)
     throw new Error('Native mutation minimum allowance is invalid.');
   const rows = new Array<NativeBatchRow | undefined>(ids.length);
@@ -154,30 +169,40 @@ export async function collectIsolatedNativeMutationBatch(
   let published = 0;
   let stopped = false;
   let publicationFailed = false;
+
   const fail = (offset: number, phase: IsolatedNativeBatchResult['failures'][number]['phase'], error: unknown) => {
     stopped = true;
     outcome.failures.push({ offset, phase, error });
   };
+
   const worker = async () => {
     while (!stopped && next < ids.length) {
       const offset = next;
       let allowance: number;
+
       try {
         allowance = remaining();
+
         if (!Number.isSafeInteger(allowance) || allowance < 0)
           throw new Error('Isolated native mutation allowance is invalid.');
       } catch (error) {
         fail(offset, 'allowance', error);
+
         return;
       }
+
       if (allowance < minimumAllowanceMs) {
         stopped = outcome.budgetExhausted = true;
+
         return;
       }
+
       next++;
+
       try {
         const observed = await invoke(ids[offset]!, allowance);
         const status = observed.status;
+
         if (status !== 'passed' && status !== 'killed' && status !== 'unknown')
           throw new Error('Isolated native mutation outcome is invalid.');
         rows[offset] = Object.freeze({
@@ -186,9 +211,11 @@ export async function collectIsolatedNativeMutationBatch(
           status: status === 'passed' ? 'survived' : status,
           ...(status === 'unknown' ? { reason: observed.reason } : {}),
         });
+
         if (status === 'unknown') stopped = true;
       } catch (error) {
         stopped = true;
+
         if (error instanceof CampaignResourceError)
           outcome.resourceBlocks.push({
             offset,
@@ -196,12 +223,15 @@ export async function collectIsolatedNativeMutationBatch(
             available_bytes: error.availableBytes,
           });
         else fail(offset, 'invoke', error);
+
         return;
       }
       // A non-row gap stops publication; later sibling observations still return.
+
       while (!publicationFailed && rows[published] !== undefined) {
         const row = rows[published]!;
         published++;
+
         try {
           progress(row, published);
         } catch (error) {
@@ -211,10 +241,12 @@ export async function collectIsolatedNativeMutationBatch(
       }
     }
   };
+
   await Promise.all(Array.from({ length: maximumWorkers }, worker));
   outcome.results = rows.filter((row) => row !== undefined);
   outcome.resourceBlocks.sort((left, right) => left.offset - right.offset);
   outcome.failures.sort((left, right) => left.offset - right.offset);
+
   return outcome;
 }
 
@@ -227,17 +259,22 @@ export function selectNativeMutationBatchIndices(
   const wanted = nativeDiagnosticIdSet(diagnosticMutantIds);
   const requested = new Set(wanted);
   const indices: number[] = [];
+
   for (const [index, batch] of plan.batches.entries()) {
     if (batch.identities.length !== 1 || batch.local_ids.length !== 1)
       throw new Error('Targeted diagnostics require singleton batches.');
     const matches = [...new Set([batch.local_ids[0]!, batch.identities[0]!])].filter((id) => requested.has(id));
+
     if (matches.length > 1) throw new Error('Diagnostic set names the same mutant through multiple aliases.');
+
     if (matches.length === 1) {
       if (!wanted.delete(matches[0]!)) throw new Error('Diagnostic token is ambiguous across generated mutants.');
       indices.push(index);
     }
   }
+
   if (wanted.size > 0) throw new Error('Diagnostic mutant is absent from the complete generated plan.');
+
   return indices;
 }
 
@@ -247,8 +284,10 @@ export function selectNativeMutationBatchWindow(
   diagnosticMutantId?: string,
 ) {
   if (diagnosticMutantId === undefined) return { start: 0, end: Math.min(maxBatches, plan.batches.length) };
+
   if (plan.limit !== 1 || maxBatches !== 1) throw new Error('Targeted diagnostics require singleton batches.');
   const index = selectNativeMutationBatchIndices(plan, [diagnosticMutantId])[0]!;
+
   return { start: index, end: index + 1 };
 }
 
@@ -308,9 +347,11 @@ export function nativeMutationMechanicsWorkerCommand(input: {
   const temporary = path.join(outputRoot, 'tmp');
   const scratch = path.join(outputRoot, 'scratch');
   const scratchTarget = path.join(sandbox, '.tmp');
+
   for (const directory of [repositoryRoot, sandbox, outputRoot])
     if (realpathSync(directory) !== directory || !statSync(directory).isDirectory())
       throw new Error('Native mechanics requires canonical existing directories.');
+
   if (
     ![bwrap, tini, executable].every((file) => path.isAbsolute(file)) ||
     !sandbox.startsWith(repositoryRoot + path.sep) ||
@@ -320,11 +361,14 @@ export function nativeMutationMechanicsWorkerCommand(input: {
     sandbox.startsWith(outputRoot + path.sep)
   )
     throw new Error('Native mechanics input and output roots must be separate within the repository.');
+
   for (const directory of [temporary, scratch, scratchTarget])
     if (realpathSync(directory) !== directory || !statSync(directory).isDirectory())
       throw new Error('Native mechanics requires canonical existing directories.');
+
   if (reportOverlay) {
     const { directory, descriptorFile } = reportOverlay;
+
     if (
       realpathSync(directory) !== directory ||
       !statSync(directory).isDirectory() ||
@@ -336,6 +380,7 @@ export function nativeMutationMechanicsWorkerCommand(input: {
     )
       throw new Error('Native report overlay must bind the owned operation and descriptor.');
     const sandboxTarget = path.join(outputRoot, path.relative(directory, sandbox));
+
     if (
       realpathSync(sandboxTarget) !== sandboxTarget ||
       !statSync(sandboxTarget).isDirectory() ||
@@ -347,12 +392,15 @@ export function nativeMutationMechanicsWorkerCommand(input: {
       )
     )
       throw new Error('Native report overlay sandbox destination is invalid.');
+
     for (const file of [descriptorFile, path.join(outputRoot, path.basename(descriptorFile))]) {
       const info = statSync(file);
+
       if (realpathSync(file) !== file || !info.isFile() || info.nlink !== 1)
         throw new Error('Native report overlay descriptor requires canonical single-link files.');
     }
   }
+
   return [
     tini,
     '-s',
@@ -419,6 +467,7 @@ export function nativeMutationMechanicsWorkerCommand(input: {
 async function runMutationBatchPilot(root: string, args: readonly string[]): Promise<void> {
   const pilotStarted = performance.now();
   const partitionBudget = executionBudget(mutationLimits.partitionMs, 0);
+
   const {
     partition,
     batchSize,
@@ -430,13 +479,17 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
     isolatedWorkers,
     maximumWorkers = 2,
   } = selectMutationBatchPilot(args, mutationPartitions());
+
   const pin = readPin(root);
   checkManifest(root, pin);
+
   if (process.versions.bun !== pin) throw new Error('Mutation batch pilot requires the pinned Bun.');
   const repository = repositoryRootForPackage(root);
   const bwrap = Bun.which('bwrap');
   const tini = isolatedWorkers ? Bun.which('tini') : undefined;
+
   if (!repository || !bwrap) throw new Error('Mutation batch pilot requires repository layout and bwrap.');
+
   if (isolatedWorkers && !tini) throw new Error('Isolated mutation workers require qualified Tini.');
   requireCampaignStorage(root);
   const runId = randomUUID();
@@ -446,18 +499,24 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
     JSON.stringify({ schema: 'MutationBatchPilotLocation/v1', directory, run_id: runId, contour: partition.name }),
   );
   const record = (file: string, value: unknown) => writeMutationMapArtifact(directory, file, value);
+
   try {
     const tests = partition.tests;
+
     if (!tests) throw new Error('Mutation batch Source/test binding is incomplete.');
+
     const inputs = await qualityInputs(root, mutationToolInputs, {
       mode: 'focused-diagnostic',
       contour: partition.name,
       sources: [...mutationPartitionSources(partition)].sort(),
       tests: [...tests].sort(),
     });
+
     const fingerprint = qualityFingerprint(inputs, perTestCapture);
     const source = mutationPartitionSourceBinding(partition.name, mutationPartitionSources(partition), inputs.sources);
+
     if (!source) throw new Error('Mutation batch Source/test binding is incomplete.');
+
     const binding: MutationMapBinding = {
       run_id: runId,
       partition: partition.name,
@@ -467,16 +526,21 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       tool_fingerprint: inputs.tool_fingerprint,
       partition_sources: source.sourceInputs,
     };
+
     const image = await generateMutationImage(root, binding, inputs.input_bytes);
+
     if (image.universe.mutants.some((row) => row.generated_status !== 'Pending'))
       throw new Error('Generated dispositions require review before a native batch pilot.');
     const plan = planMutationBatches(root, binding, image.universe, batchSize);
+
     const diagnosticBatchIndices =
       diagnosticMutantIds === undefined ? undefined : selectNativeMutationBatchIndices(plan, diagnosticMutantIds);
+
     const window =
       diagnosticMutantIds === undefined
         ? selectNativeMutationBatchWindow(plan, maxBatches, diagnosticMutantId)
         : undefined;
+
     const artifacts = {
       generated_image: record('generated-image.json', image),
       batch_plan: record('batch-plan.json', plan),
@@ -497,28 +561,34 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
       }),
     };
+
     if (admitComplete && maxBatches < plan.batches.length)
       throw new Error('Complete native admission requires every planned batch before any test launch.');
     const sandboxRoot = path.join(directory, 'stryker-tmp');
     const sandbox = path.join(sandboxRoot, 'sandbox-native');
     await mkdir(sandbox, { recursive: true });
     // Repository context remains under the existing captured/verified parent owner.
+
     for (const [file, bytes] of Object.entries(inputs.input_bytes)) {
       if (file.startsWith('_repository/')) continue;
       const target = path.resolve(sandbox, file);
+
       if (!target.startsWith(sandbox + path.sep)) throw new Error('Mutation snapshot path escaped its owner.');
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, bytes, { flag: 'wx', mode: 0o600 });
     }
+
     for (const file of image.files) await writeFile(path.join(sandbox, file.path), file.content);
     const sandboxTmp = path.join(sandbox, '.tmp');
     await mkdir(sandboxTmp, { recursive: true });
     await symlink(path.join(root, 'node_modules'), path.join(sandbox, 'node_modules'), 'dir');
     let transpilerCache = isolatedWorkers ? '0' : process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
     if (transpilerCache !== '' && transpilerCache !== '0') {
       transpilerCache = path.join(directory, 'bun-transpiler-cache');
       await mkdir(transpilerCache, { mode: 0o700 });
     }
+
     const environment: NodeJS.ProcessEnv = {
       ...process.env,
       BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
@@ -535,14 +605,18 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       AGENT_RUNTIME_TEST_FINGERPRINT: inputs.test_fingerprint,
       AGENT_RUNTIME_TOOL_FINGERPRINT: inputs.tool_fingerprint,
     };
+
     delete environment.__STRYKER_ACTIVE_MUTANT__;
     delete environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
     delete environment.AGENT_MUTATION_PER_TEST_CAPTURE;
+
     if (perTestCapture !== undefined) environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE = perTestCapture;
+
     if (isolatedWorkers) {
       Object.freeze(environment);
       await mkdir(path.join(directory, 'workers'), { mode: 0o700 });
     }
+
     const parentIdentity = () =>
       collectExecutionIdentity({
         executable: process.execPath,
@@ -558,20 +632,24 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         platform: process.platform,
         arch: process.arch,
       });
+
     const identity = await parentIdentity();
     const context = { identity, hookFiles: testFilesWithLifecycleHooks(tests, inputs.input_bytes) };
     const command = nativeMutationBatchCommand(bwrap, directory, sandbox, sandboxTmp, process.execPath, repository);
     const receipts = new Map<string, NativeMutationReceiptReference>();
     const maximumMutantAllowanceMs = mutationLimits.commandMs + mutationLimits.mutantOverheadMs;
     let mutantAllowanceMs = maximumMutantAllowanceMs;
+
     const invoke = async (id: string | null, remaining: number, census?: readonly MutationJUnitCase[]) => {
       requireCampaignStorage(directory);
       const key = id === null ? 'dry-run' : sha256(id);
       let invocation = command;
       let outputRoot: string | undefined;
+
       if (isolatedWorkers) {
         outputRoot = path.join(directory, 'workers', key);
         await mkdir(outputRoot, { mode: 0o700 });
+
         for (const leaf of ['tmp/bun-install-cache', 'scratch', path.relative(directory, sandbox)])
           await mkdir(path.join(outputRoot, leaf), { recursive: true, mode: 0o700 });
         await writeFile(path.join(outputRoot, `${partition.name}.inputs.json`), '', { flag: 'wx', mode: 0o600 });
@@ -594,6 +672,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
           active_mutant_id: id,
         });
       }
+
       const result = await executeMutationCommand(
         invocation,
         sandbox,
@@ -605,7 +684,9 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
           stderrFile: path.join(directory, `launcher-${key}.stderr.log`),
         },
       );
+
       const launcherArtifact = record(`launcher-${key}.json`, result);
+
       if (
         result.timedOut ||
         result.signal ||
@@ -616,6 +697,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         result.processCustody?.processGroupTerminationObserved !== true
       )
         return { status: 'unknown' as const, reason: 'Native mutation producer or capture did not close cleanly.' };
+
       if (outputRoot) {
         try {
           await publishNativeMutationOutput({
@@ -632,6 +714,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
           };
         }
       }
+
       const outcome = await confirmRunnerReceipt(
         directory,
         runId,
@@ -647,22 +730,29 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         id === null ? perTestCapture : undefined,
         true,
       );
+
       if (outcome.status === 'unknown') return outcome;
+
       if (result.exitCode !== (outcome.status === 'passed' ? 0 : 1))
         return {
           status: 'unknown' as const,
           reason: 'Native launcher exit differs from the confirmed runner outcome.',
         };
+
       if (!outcome.native_receipt)
         return { status: 'unknown' as const, reason: 'Native mutation receipt reference is missing.' };
       const nativeReceipt = { ...outcome.native_receipt, launcher: { artifact: launcherArtifact, result } };
+
       if (id !== null) receipts.set(id, nativeReceipt);
+
       return { ...outcome, native_receipt: nativeReceipt };
     };
+
     const baselineStarted = performance.now();
     const baseline = await invoke(null, partitionBudget.remaining(mutationLimits.dryRunEnvelopeMs));
     const baselineElapsedMs = performance.now() - baselineStarted;
     const baselineArtifact = record('baseline.json', baseline);
+
     if (baseline.status !== 'passed' || !baseline.native_receipt)
       throw new Error(
         `Native mutation baseline is not a complete passing receipt. Retained outcome: ${path.join(directory, baselineArtifact.file)}`,
@@ -671,6 +761,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
     mutantAllowanceMs = nativeMutationCommandAllowance(baselineElapsedMs);
     const batches: Array<Parameters<typeof validateNativeMutationPartitionProof>[4]['batches'][number]> = [];
     const results: NativeBatchRow[] = [];
+
     const totals = {
       generated: image.universe.mutants.length,
       attempted: 0,
@@ -679,20 +770,25 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       unknown: 0,
       unattempted: image.universe.mutants.length,
     };
+
     const countObservation = (row: NativeBatchRow) => {
       totals.attempted++;
       totals[row.status]++;
       totals.unattempted--;
     };
+
     let resourceBlocked: { observed_path: string; available_bytes: string | null } | undefined;
+
     const batchCount =
       perTestCapture === undefined ? (diagnosticBatchIndices?.length ?? window!.end - window!.start) : 0;
+
     for (let position = 0; position < batchCount; position++) {
       const index = diagnosticBatchIndices?.[position] ?? window!.start + position;
       const batch = plan.batches[index]!;
       const started = position === 0 ? pilotStarted : performance.now();
       let publishedCount = 0;
       const collect = isolatedWorkers ? collectIsolatedNativeMutationBatch : collectNativeMutationBatch;
+
       const collected = await collect(
         batch,
         () => partitionBudget.remaining(),
@@ -717,6 +813,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         mutantAllowanceMs,
         maximumWorkers,
       );
+
       const observed =
         'failures' in collected
           ? {
@@ -733,6 +830,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
                 : undefined,
             }
           : collected;
+
       if ('failures' in collected)
         record(`batch-${index}.workers.json`, {
           ...collected,
@@ -741,11 +839,14 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       const current = observed.results;
       results.push(...current);
       // A non-row gap suppresses live prefix publication, not later real results.
+
       for (const row of current.slice(publishedCount)) countObservation(row);
       resourceBlocked = observed.resourceBlocked;
       let failure = observed.failure;
+
       try {
         if (failure) throw failure.error;
+
         for (const file of image.files)
           if (sha256(await readFile(path.join(sandbox, file.path))) !== file.sha256)
             throw new Error('Native instrumented image drifted.');
@@ -768,22 +869,30 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
                 resource_blocked: resourceBlocked ?? null,
                 results: current,
               };
+
               batches.push({ artifact: record(`batch-${index}.json`, value), value });
+
               return undefined;
             },
           ],
           failure,
         );
       }
+
       if (current.length !== batch.identities.length || current.some((row) => row.status === 'unknown')) break;
     }
+
     const current = await readQualityInputs(root, Object.keys(inputs.input_bytes));
+
     for (const [file, bytes] of current)
       if (!bytes.equals(inputs.input_bytes[file]!)) throw new Error('Native mutation parent inputs drifted.');
     const observedIdentity = await parentIdentity();
+
     if (executionIdentityDigest(observedIdentity) !== executionIdentityDigest(identity))
       throw new Error('Native mutation executable identity drifted.');
+
     if (results.length !== totals.attempted) throw new Error('Native mutation progress observation count differs.');
+
     const summary = {
       schema: 'MutationBatchPilotSummary/v2',
       scope: 'diagnostic-only',
@@ -812,8 +921,10 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
             }
           : {}),
     };
+
     record('terminal-summary.json', summary);
     console.log(JSON.stringify(summary));
+
     if (admitComplete && !totals.unknown && !totals.survived && !totals.unattempted) {
       const proof = validateNativeMutationPartitionProof(root, binding, image.universe, plan, {
         tests,
@@ -822,6 +933,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         batches,
         receipts,
       });
+
       const validationContext: NativeMutationValidationContext = {
         schema: 'NativeMutationValidationContext/v1',
         binding,
@@ -831,12 +943,15 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         hook_files: context.hookFiles,
         source_inputs: inputs.sources,
       };
+
       const contextualProof: NativeMutationPartitionProofV2 = {
         ...proof,
         schema: 'NativeMutationPartitionProof/v2',
         validation_context: record('validation-context.json', validationContext),
       };
+
       const proofArtifact = record('native-partition-proof.json', contextualProof);
+
       const report = {
         schema: 'CandidateNativeMutationReport/v1',
         producer_kind: 'native-instrumenter-batches/v1',
@@ -853,6 +968,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         unknown_mutants: [],
         native_partition_proof: proofArtifact,
       };
+
       record('native-partition-report.json', report);
       console.log(
         JSON.stringify({
@@ -862,6 +978,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         }),
       );
     }
+
     if (totals.unknown || totals.survived || totals.unattempted) process.exitCode = 1;
   } catch (error) {
     completeOwnedCleanup(
@@ -874,6 +991,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
             full_contour_qualification: false,
             error: String(error),
           });
+
           return undefined;
         },
       ],

@@ -40,17 +40,21 @@ export class SetupInputError extends Error {
 export function readSetupInput(file: string): SetupInputDraft {
   try {
     const absolute = path.resolve(file);
+
     const bytes = requireSafeRepositoryAccess(path.dirname(absolute)).readCapturedBytes(
       path.basename(absolute),
       'setup input',
       32768,
     );
+
     const document = parseDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes), {
       uniqueKeys: true,
       merge: false,
     });
+
     if (document.errors.length || document.warnings.length) throw Error('Invalid setup document');
     const value: unknown = document.toJS({ maxAliasCount: 0 });
+
     return setupFileSchema.parse(value);
   } catch {
     throw new SetupInputError(
@@ -66,13 +70,17 @@ export function mergeSetupInput(
   explicit: Pick<SetupInputDraft, 'projectRoot' | 'reconcile'>,
 ): SetupInputDraft {
   const merged = { ...draft };
+
   for (const key of ['projectRoot', 'reconcile'] as const) {
     const value = explicit[key];
+
     if (value === undefined) continue;
+
     if (draft[key] !== undefined && !Object.is(draft[key], value))
       throw new SetupInputError('explicit_value_changed', `/${key}`, 'CLI and setup file values conflict.');
     merged[key] = value;
   }
+
   return merged;
 }
 
@@ -81,9 +89,12 @@ export async function resolveCliSetup(
   port?: SetupPromptPort,
 ): Promise<ResolveSetupInputResult> {
   const validation: SetupInputValidation = validateSetupInput(draft);
+
   if (validation.status !== 'missing') return validation;
+
   if (port || !process.stdin.isTTY || !process.stderr.isTTY) return resolveSetupInput(draft, port);
   const terminal = createTerminalSetupPort();
+
   try {
     return await resolveSetupInput(draft, terminal);
   } finally {
@@ -121,7 +132,10 @@ export function configurationRequestForSetup(input: CompleteInitInput): SetupCon
 
 export function setupExitCode(value: unknown): number | undefined {
   if (!isPlainRecord(value)) return undefined;
+
   if (value.status === 'cancelled') return 130;
+
   if (value.status === 'input_required' || value.status === 'refused') return 1;
+
   return undefined;
 }

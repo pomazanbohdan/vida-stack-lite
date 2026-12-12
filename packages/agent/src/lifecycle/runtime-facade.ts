@@ -54,23 +54,29 @@ function digest(json: string): string {
 
 function text(value: unknown, name: string): string {
   if (typeof value !== 'string' || !value.trim()) fail(`${name} missing`);
+
   return value.trim();
 }
 
 function optionalText(value: unknown, name: string): string | null {
   if (value === null || value === undefined) return null;
+
   return text(value, name);
 }
 
 function integerOrNull(value: unknown, name: string, minimum: number): number | null {
   if (value === null || value === undefined) return null;
+
   if (!Number.isSafeInteger(value) || (value as number) < minimum) fail(`${name} invalid`);
+
   return value as number;
 }
 
 function digestOrNull(value: unknown, name: string): string | null {
   if (value === null || value === undefined) return null;
+
   if (typeof value !== 'string' || !digestPattern.test(value)) fail(`${name} invalid`);
+
   return value;
 }
 
@@ -84,6 +90,7 @@ function pick(input: JsonObject, key: string, defaultValue: unknown): unknown {
 
 function identity(input: JsonObject): JsonObject {
   const packet = objectOrEmpty(input.packet);
+
   const value: JsonObject = {
     work_id: text(input.work_id, 'assurance context work id'),
     revision: integerOrNull(input.revision, 'assurance context revision', 1),
@@ -115,6 +122,7 @@ function identity(input: JsonObject): JsonObject {
     documentation_skill_validation_status:
       input.documentation_skill_validation_status === undefined ? null : input.documentation_skill_validation_status,
   };
+
   if (
     Object.hasOwn(input, 'documentation_clear_id') ||
     Object.hasOwn(input, 'documentation_inventory_digest') ||
@@ -131,6 +139,7 @@ function identity(input: JsonObject): JsonObject {
     value.current_documentation_artifact =
       input.current_documentation_artifact === undefined ? null : input.current_documentation_artifact;
   }
+
   return value;
 }
 
@@ -145,6 +154,7 @@ export function buildRuntimeAssuranceContext(input: RuntimeAssuranceContextInput
   const captured = canonicalJsonImageWithNodeLimit(identity(input), 0, MAX_CANONICAL_NODES);
   const values = freezeJsonValue(captured.image as JsonObject);
   const nextAction = text(input.next_action, 'assurance context next action');
+
   const value = {
     schema: assuranceSchema,
     context_id: digest(captured.json),
@@ -152,6 +162,7 @@ export function buildRuntimeAssuranceContext(input: RuntimeAssuranceContextInput
     next_action: nextAction,
     authority: 'derived_non_authoritative' as const,
   };
+
   return Object.freeze(value) as RuntimeAssuranceContext;
 }
 
@@ -161,16 +172,20 @@ export function validateRuntimeAssuranceContext(value: unknown): RuntimeAssuranc
   const context = value as RuntimeAssuranceContext;
   validateDocumentationStatus(context.documentation_skill_validation_status);
   const expected = digest(stable(identity(context)));
+
   if (context.context_id !== expected || !digestPattern.test(context.context_id))
     fail('assurance context digest invalid');
   text(context.next_action, 'assurance context next action');
+
   if (context.authority !== 'derived_non_authoritative') fail('assurance context authority invalid');
+
   return context;
 }
 
 /** A bounded status projection; validation keeps its digest and authority tied to the full context. */
 export function compactRuntimeAssuranceContext(value: unknown): JsonObject {
   const context = validateRuntimeAssuranceContext(value);
+
   return {
     schema: context.schema,
     context_id: context.context_id,
@@ -221,7 +236,9 @@ const deltaFields = [
 export function statusDelta(previous: RuntimeAssuranceContext, current: RuntimeAssuranceContext): RuntimeStatusDelta {
   validateRuntimeAssuranceContext(previous);
   validateRuntimeAssuranceContext(current);
+
   if (previous.work_id !== current.work_id) fail('assurance status work id mismatch');
+
   const changed = deltaFields
     .filter(
       (field) =>
@@ -229,6 +246,7 @@ export function statusDelta(previous: RuntimeAssuranceContext, current: RuntimeA
         stable([current[field] === undefined, pick(current, field, null)]),
     )
     .map((field) => ({ field, value: pick(current, field, null) }));
+
   return Object.freeze({
     schema: deltaSchema,
     status: changed.length ? 'changed' : 'unchanged',
@@ -256,6 +274,7 @@ function validateDeltaIdentity(value: unknown): RuntimeStatusDelta {
   if (!isRecord(value) || value.schema !== deltaSchema || !['changed', 'unchanged'].includes(value.status as string))
     fail('assurance status delta invalid');
   const delta = value as RuntimeStatusDelta;
+
   const fields = [
     'schema',
     'status',
@@ -267,23 +286,30 @@ function validateDeltaIdentity(value: unknown): RuntimeStatusDelta {
     'next_action',
     'watermark',
   ];
+
   if (!exactFields(delta, fields)) fail('assurance status delta fields invalid');
   text(delta.work_id, 'assurance status delta work id');
+
   if (delta.from_revision === undefined || delta.to_revision === undefined)
     fail('assurance status delta revisions invalid');
   integerOrNull(delta.from_revision, 'assurance status delta from revision', 1);
   integerOrNull(delta.to_revision, 'assurance status delta to revision', 1);
+
   if (digestOrNull(delta.context_id, 'assurance status delta context id') === null)
     fail('assurance status delta context id invalid');
+
   if (!Array.isArray(delta.changed)) fail('assurance status delta changes invalid');
+
   return delta;
 }
 
 function validateDeltaChanges(delta: RuntimeStatusDelta): void {
   const remaining = new Set<string>(deltaFields);
+
   for (const change of delta.changed) {
     if (!exactFields(change, ['field', 'value'])) fail('assurance status delta change invalid');
     text(change.field, 'assurance status delta change field');
+
     if (!remaining.delete(change.field as string)) fail('assurance status delta change field invalid');
     stable(change.value);
   }
@@ -291,7 +317,9 @@ function validateDeltaChanges(delta: RuntimeStatusDelta): void {
 
 function validateDeltaWatermark(delta: RuntimeStatusDelta): void {
   const watermark = delta.watermark;
+
   if (!exactFields(watermark, ['context_id', 'revision'])) fail('assurance status delta watermark invalid');
+
   if (watermark.context_id !== delta.context_id || watermark.revision !== delta.to_revision)
     fail('assurance status delta watermark mismatch');
 }
@@ -299,6 +327,7 @@ function validateDeltaWatermark(delta: RuntimeStatusDelta): void {
 export function validateStatusDelta(value: unknown): RuntimeStatusDelta {
   const delta = validateDeltaIdentity(value);
   validateDeltaChanges(delta);
+
   if ((delta.status === 'changed') !== Boolean(delta.changed.length))
     fail(
       {
@@ -308,5 +337,6 @@ export function validateStatusDelta(value: unknown): RuntimeStatusDelta {
     );
   text(delta.next_action, 'assurance status delta next action');
   validateDeltaWatermark(delta);
+
   return delta;
 }

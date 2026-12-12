@@ -18,6 +18,7 @@ import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import assert from 'node:assert/strict';
 
 type MutableStageFixture = { id: string; risk_flags?: string[] };
+
 type MutableWorkflowFixture = {
   workflows: {
     information_research_light: { stages: MutableStageFixture[] };
@@ -27,10 +28,12 @@ type MutableWorkflowFixture = {
 
 function requireMutableWorkflowFixture(value: unknown): asserts value is MutableWorkflowFixture {
   assert.ok(isPlainRecord(value) && isPlainRecord(value.workflows), 'fixture workflows must be records');
+
   for (const name of ['information_research_light', 'bug_fix']) {
     const workflow: unknown = value.workflows[name];
     assert.ok(isPlainRecord(workflow) && Array.isArray(workflow.stages), 'fixture stages must be arrays');
     const stages: unknown[] = workflow.stages;
+
     for (const stage of stages) {
       assert.ok(isPlainRecord(stage) && typeof stage.id === 'string', 'fixture stage must have a string ID');
       assert.ok(
@@ -59,6 +62,7 @@ function loadedConfig(change?: (config: MutableWorkflowFixture) => void) {
   const packageDocs = path.join(root, 'packages/agent');
   mkdirSync(packageDocs, { recursive: true });
   copyFileSync(path.join(repositoryRoot, 'packages/agent/TESTING.md'), path.join(packageDocs, 'TESTING.md'));
+
   return loadRuntimeConfig(root);
 }
 
@@ -88,6 +92,7 @@ test('executable wave mapping preserves sparse original indexes, action order, a
     produces: [],
     required_after: [],
   });
+
   const plan: Pick<CompiledPlan, 'waves'> = {
     waves: [
       [stage('empty', [])],
@@ -103,6 +108,7 @@ test('executable wave mapping preserves sparse original indexes, action order, a
       [stage('last', [{ role: 'd', profile: 'delivery' }])],
     ],
   };
+
   expect(executableWorkflowWaveIndices(plan)).toEqual([1, 3]);
   expect(executableWorkflowWaveIndices(plan, ['last'])).toEqual([3]);
   expect(executableWorkflowWaveIndices(plan, ['also-first', 'last'])).toEqual([1, 3]);
@@ -145,6 +151,7 @@ test('high lifecycle risk enables the configured read-only security prewriter wi
   const flags: string[] = [];
   const low = compileDevelopmentWorkflow(config, 'default-development', 'implementation_new', flags, 'low');
   const high = compileDevelopmentWorkflow(config, 'default-development', 'implementation_new', flags, 'high');
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: 'feature',
@@ -153,17 +160,21 @@ test('high lifecycle risk enables the configured read-only security prewriter wi
     risk_flags: flags,
     labels: [],
   };
+
   const context = { work_id: 'workflow-plan-case', attempt: 1, scope_digest: 'a'.repeat(64) };
   const prewriterWave = high.waves.findIndex((wave) => wave.some((stage) => stage.id === 'review_source_prewrite'));
+
   const roles = (plan: CompiledPlan) =>
     plan.waves
       .flat()
       .find((stage) => stage.id === 'review_source_prewrite')
       ?.assignments.map((assignment) => assignment.role);
+
   expect(roles(low)).toEqual(['source-planner']);
   expect(roles(high)).toEqual(['source-planner', 'security-prewriter']);
   expect(flags).toEqual([]);
   expect(executableWorkflowWaveIndices(high, ['review_source_prewrite'])).toEqual([prewriterWave]);
+
   const actions = sessionActionsForWave(
     config,
     selection,
@@ -174,6 +185,7 @@ test('high lifecycle risk enables the configured read-only security prewriter wi
     undefined,
     'high',
   );
+
   expect(actions.map((action) => [action.stage_id, action.role, action.action_order, action.assignment_index])).toEqual(
     [
       ['review_source_prewrite', 'source-planner', 0, 0],
@@ -197,6 +209,7 @@ test('compiler rejects unavailable, foreign, empty-effective, and unsupported co
   const filtered = loadedConfig((candidate) => {
     for (const stage of candidate.workflows.information_research_light.stages) stage.risk_flags = ['security'];
   });
+
   expect(() => compileDevelopmentWorkflow(filtered, 'default-development', 'information_research_light')).toThrow(
     'workflow information_research_light has no effective assignments after risk filters',
   );
@@ -206,9 +219,11 @@ test('risk filtering cannot erase a dependency producer or a terminal stage', ()
   const missingProducer = loadedConfig((candidate) => {
     const first = candidate.workflows.information_research_light.stages[0];
     expect(first).toBeDefined();
+
     if (!first) throw new Error('configured research workflow has no first stage');
     first.risk_flags = ['security'];
   });
+
   expect(() =>
     compileDevelopmentWorkflow(missingProducer, 'default-development', 'information_research_light'),
   ).toThrow(/missing a required stage after risk filters|without an effective producer after risk filters/);
@@ -216,9 +231,11 @@ test('risk filtering cannot erase a dependency producer or a terminal stage', ()
   const missingTerminal = loadedConfig((candidate) => {
     const terminal = candidate.workflows.bug_fix.stages.find((stage) => stage.id === 'prepare_delivery');
     expect(terminal).toBeDefined();
+
     if (!terminal) throw new Error('configured bug workflow has no delivery stage');
     terminal.risk_flags = ['security'];
   });
+
   expect(() => compileDevelopmentWorkflow(missingTerminal, 'default-development', 'bug_fix', [])).toThrow(
     'requires effective terminal stage prepare_delivery; check risk filters',
   );

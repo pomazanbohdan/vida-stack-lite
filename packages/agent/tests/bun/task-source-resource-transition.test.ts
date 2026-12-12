@@ -35,14 +35,18 @@ async function withResourceTransitionFixture(
   } = {},
 ): Promise<void> {
   const deadline = performance.now() + 5_000;
+
   const f = createTaskSourceHostFixture({
     retainedResources: options.retainedResources ?? [],
     policyVerifier: async ({ request }) => trustedTaskSourcePolicyDecision(request),
   });
+
   let completed = false,
     failure: { error: unknown } | undefined;
+
   try {
     if (options.rotate) f.rotateOwnerReservation();
+
     if (options.queued) f.seedPeerReservation();
     const request = { ...f.request, operation: options.operation ?? f.request.operation };
     expectReturned(() =>
@@ -54,28 +58,35 @@ async function withResourceTransitionFixture(
     );
     const before = expectReturned(() => f.store.readHostStateSnapshot(f.identity));
     requireHostState(before);
+
     const issued = await expectAsyncReturned(() =>
       f.store.issueTaskSourceBindingOperation({ request, identity: f.identity }),
     );
+
     expect(issued.status).toBe(options.queued ? 'queued' : 'issued');
     const after = expectReturned(() => f.store.readHostStateSnapshot(f.identity));
     requireHostState(after);
+
     const stored = f.database
       .query<{ payload: string; digest: string }, [string, string]>(
         'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
       )
       .get(f.store.workspaceId, f.request.operation_id);
+
     if (!stored) throw new Error('Native resource receipt is missing');
     const candidate: unknown = JSON.parse(stored.payload);
     const receipt = expectReturned(() => parseTaskSourceResourceTransitionReceipt(candidate));
     expect(canonicalJsonDigest(receipt)).toBe(stored.digest);
+
     const row = f.database
       .query<JoinedPreparedOperationRow, [string, string]>(
         'SELECT workspace_id,operation_id,request_id,request_digest,revision,payload,digest FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
       )
       .get(f.store.workspaceId, f.request.operation_id);
+
     if (!row || typeof row.payload !== 'string') throw new Error('Native prepared row is missing');
     const operation: unknown = JSON.parse(row.payload);
+
     if (!isPlainRecord(operation)) throw new Error('Native prepared operation is not a record');
     await body({
       f,
@@ -101,6 +112,7 @@ async function withResourceTransitionFixture(
       [
         () => {
           f.close(false, completed ? 'reserved proposal without observation; no replay' : 'failed');
+
           if (performance.now() >= deadline) throw new Error('Resource fixture cleanup exhausted its deadline');
         },
       ],
@@ -112,13 +124,17 @@ async function withResourceTransitionFixture(
 test('TaskSource receipt construction rejects detached CAS, authority, resource and ticket changes', async () => {
   await withResourceTransitionFixture(({ input, receipt }) => {
     requireHostState(input.before);
+
     const before = input.before,
       work = before.work,
       ledger = before.ledger;
+
     if (!isPlainRecord(input.authority)) throw new Error('Native prepared authority is not a record');
     const prior = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id);
     const issued = input.nextLedger.tickets.find((ticket) => ticket.ticket_id === receipt.ticket.ticket_id);
+
     if (!prior || !issued) throw new Error('Native reservation tickets missing');
+
     const cases: readonly [string, TaskSourceResourceTransitionInput, string][] = [
       ['no Work', { ...input, before: { ...before, work: null } }, 'complete Host before snapshot'],
       ['no Ledger', { ...input, before: { ...before, ledger: null } }, 'complete Host before snapshot'],
@@ -277,6 +293,7 @@ test('TaskSource receipt construction rejects detached CAS, authority, resource 
         'ticket projection differs',
       ],
     ];
+
     for (const [name, changed, message] of cases)
       expect(() => createTaskSourceResourceTransitionReceipt(changed), name).toThrow(message);
     expect(createTaskSourceResourceTransitionReceipt(input)).toEqual(receipt);
@@ -350,6 +367,7 @@ test('TaskSource persisted receipt parser rejects detached schema, ordering and 
         },
       ],
     ];
+
     for (const [name, changed] of cases)
       expect(() => parseTaskSourceResourceTransitionReceipt(changed), name).toThrow();
     expect(parseTaskSourceResourceTransitionReceipt(receipt)).toEqual(receipt);
@@ -360,6 +378,7 @@ test('TaskSource prepared join retains exact row bytes through identity, shape a
   await withResourceTransitionFixture(({ f, receipt, row }) => {
     if (typeof row.revision !== 'number' || typeof row.payload !== 'string')
       throw new Error('Native prepared row types differ');
+
     const cases: readonly [string, JoinedPreparedOperationRow][] = [
       ['workspace', { ...row, workspace_id: 'foreign' }],
       ['operation', { ...row, operation_id: 'foreign' }],
@@ -372,9 +391,11 @@ test('TaskSource prepared join retains exact row bytes through identity, shape a
       ['invalid JSON', { ...row, payload: '{' }],
       ['invalid envelope', { ...row, payload: '{}' }],
     ];
+
     for (const [name, changed] of cases)
       expect(() => validateJoinedPreparedTaskSourceOperation(receipt, changed), name).toThrow();
     const operation: unknown = JSON.parse(row.payload);
+
     if (!isPlainRecord(operation)) throw new Error('Native prepared operation is not a record');
     const noncanonical = { ...row, payload: JSON.stringify(operation, null, 2) };
     expect(() => validateJoinedPreparedTaskSourceOperation(receipt, noncanonical)).toThrow(
@@ -415,6 +436,7 @@ test('TaskSource native queued receipt retains the original owner and unrelated 
       expect(input.nextWork.lease).toEqual(input.before.work.lease);
       expect(input.nextLedger.claims).toEqual(input.before.ledger.claims);
       expect(input.nextLedger.operations).toEqual(input.before.ledger.operations);
+
       for (const ticket of input.before.ledger.tickets) expect(input.nextLedger.tickets).toContainEqual(ticket);
       expect(createTaskSourceResourceTransitionReceipt(input)).toEqual(receipt);
       expect(() =>
@@ -453,8 +475,10 @@ test('TaskSource native adoption reserves the requested pair without observing a
 test('TaskSource rewind binds successor bytes and preserves a later candidate without accepting altered history', async () => {
   await withResourceTransitionFixture(({ input, receipt }) => {
     requireHostState(input.before);
+
     const work = input.nextWork,
       binding = work.binding;
+
     expect(rewindTaskSourceResourceBinding({ ...work, revision: work.revision + 1 }, binding, receipt)).toEqual(
       input.before.work.binding,
     );
@@ -472,10 +496,12 @@ test('TaskSource rewind binds successor bytes and preserves a later candidate wi
     expect(() => rewindTaskSourceResourceBinding(work, extended, receipt)).toThrow(
       'future or does not match successor',
     );
+
     const missing = {
       ...binding,
       allowed_resources: binding.allowed_resources.filter((resource) => resource !== receipt.added_resources[0]),
     };
+
     const missingWork = { ...work, binding: missing };
     expect(() =>
       rewindTaskSourceResourceBinding(missingWork, missing, {
@@ -496,15 +522,19 @@ test('TaskSource native single-resource addition preserves retained resources an
       requireHostState(input.before);
       expect(receipt.added_resources).toHaveLength(1);
       expect(receipt.added_resources[0]).toMatch(/^worktree:/);
+
       for (const resource of input.before.work.binding.allowed_resources)
         expect(input.nextWork.binding.allowed_resources).toContain(resource);
       const historical = input.before.ledger.claims.filter((claim) => claim.status !== 'active');
       expect(historical.length).toBeGreaterThan(0);
+
       for (const claim of historical) expect(input.nextLedger.claims).toContainEqual(claim);
       expect(createTaskSourceResourceTransitionReceipt(input)).toEqual(receipt);
+
       const prior = input.before.ledger.tickets.find(
         (ticket) => ticket.ticket_id === input.before.work!.lease?.ticket_id,
       );
+
       if (!prior) throw new Error('Native rotated predecessor missing');
       const duplicated = { ...input.before.ledger, tickets: [...input.before.ledger.tickets, prior] };
       expect(() =>
@@ -525,10 +555,14 @@ test('TaskSource native single-resource addition preserves retained resources an
 test('TaskSource resource reservation keeps queued ownership and promotes an existing ticket without another sequence', async () => {
   await withResourceTransitionFixture(({ input, receipt }) => {
     requireHostState(input.before);
+
     const before = input.before,
       prior = before.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id);
+
     const target = input.nextLedger.tickets.find((ticket) => ticket.ticket_id === receipt.ticket.ticket_id);
+
     if (!prior || !target) throw new Error('Native reservation tickets missing');
+
     const claimId =
       'task-source-claim:' +
       receipt.request.work_id +
@@ -536,6 +570,7 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
       receipt.request.attempt +
       ':' +
       receipt.request.operation_id;
+
     expect(
       taskSourceReservationLedger(
         before.ledger,
@@ -546,6 +581,7 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
         target.created_at,
       ),
     ).toEqual(input.nextLedger);
+
     const queued = {
       ...target,
       status: 'queued' as const,
@@ -554,6 +590,7 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
       expires_at: null,
       claim_ids: [],
     };
+
     const waiting = taskSourceReservationLedger(
       before.ledger,
       prior,
@@ -562,10 +599,12 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
       receipt.request.source_root!,
       target.created_at,
     );
+
     expect(waiting.claims).toEqual(before.ledger.claims);
     expect(waiting.operations).toEqual(before.ledger.operations);
     expect(waiting.tickets).toEqual([...before.ledger.tickets, queued]);
     expect(waiting.next_sequence).toBe(before.ledger.next_sequence + 1);
+
     const promoted = taskSourceReservationLedger(
       waiting,
       prior,
@@ -574,6 +613,7 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
       receipt.request.source_root!,
       target.created_at,
     );
+
     expect(promoted.next_sequence).toBe(waiting.next_sequence);
     expect(promoted.tickets.filter((ticket) => ticket.ticket_id === target.ticket_id)).toEqual([target]);
     expect(promoted.claims.filter((claim) => claim.status === 'active')).toHaveLength(1);
@@ -585,11 +625,14 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
 
 test('TaskSource resource history rolls back with native Ledger and late action faults before exact retry', async () => {
   const deadline = performance.now() + 5_000;
+
   const f = createTaskSourceHostFixture({
     policyVerifier: async ({ request }) => trustedTaskSourcePolicyDecision(request),
   });
+
   let completed = false,
     failure: { error: unknown } | undefined;
+
   try {
     expectReturned(() => f.prepare());
     const before = expectReturned(() => f.store.readHostStateSnapshot(f.identity));
@@ -601,11 +644,14 @@ test('TaskSource resource history rolls back with native Ledger and late action 
     );
     const schema = () => f.database.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
     const originalSchema = schema();
+
     const preparedRows = () =>
       f.database
         .query('SELECT * FROM agent_host_task_source_binding_operation ORDER BY workspace_id,operation_id')
         .all();
+
     const prepared = preparedRows();
+
     for (const fault of [
       {
         name: 'resource_ledger_fault',
@@ -620,6 +666,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
     ]) {
       f.database.exec(fault.sql);
       let faultFailure: { error: unknown } | undefined;
+
       try {
         await expectRejection(
           f.store.issueTaskSourceBindingOperation({ request: f.request, identity: f.identity }),
@@ -638,6 +685,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
           faultFailure,
         );
       }
+
       expect(f.database.inTransaction).toBe(false);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
@@ -650,17 +698,21 @@ test('TaskSource resource history rolls back with native Ledger and late action 
           .get(),
       ).toBeNull();
     }
+
     const issued = await expectAsyncReturned(() =>
       f.store.issueTaskSourceBindingOperation({ request: f.request, identity: f.identity }),
     );
+
     expect(issued.status).toBe('issued');
     const after = f.store.readHostStateSnapshot(f.identity);
     requireHostState(after);
+
     const rows = f.database
       .query<{ payload: string; digest: string }, [string, string]>(
         'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
       )
       .all(f.store.workspaceId, f.request.operation_id);
+
     expect(rows).toHaveLength(1);
     const candidate: unknown = JSON.parse(rows[0]!.payload);
     const receipt = expectReturned(() => parseTaskSourceResourceTransitionReceipt(candidate));
@@ -679,10 +731,13 @@ test('TaskSource resource history rolls back with native Ledger and late action 
       rewindTaskSourceResourceBinding(after.work, { ...after.work.binding, lifecycle_work_id: 'foreign' }, receipt),
     ).toThrow('identity differs');
     const preparedRow: unknown = prepared[0];
+
     if (!isPlainRecord(preparedRow) || typeof preparedRow.payload !== 'string')
       throw new Error('Native prepared row is missing');
     const operation: unknown = JSON.parse(preparedRow.payload);
+
     if (!isPlainRecord(operation)) throw new Error('Native prepared operation is not a record');
+
     const input = {
       request: f.request,
       prepared_state_version: receipt.prepared_state_version,
@@ -692,6 +747,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
       nextLedger: after.ledger,
       additions: receipt.added_resources,
     };
+
     expect(createTaskSourceResourceTransitionReceipt(input)).toEqual(receipt);
     expect(() =>
       createTaskSourceResourceTransitionReceipt({
@@ -727,6 +783,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
       [
         () => {
           f.close(false, completed ? 'issued proposal without observation; no replay' : 'failed');
+
           if (performance.now() >= deadline) throw new Error('Resource fixture cleanup exhausted its deadline');
         },
       ],

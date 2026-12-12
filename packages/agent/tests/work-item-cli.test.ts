@@ -25,26 +25,34 @@ function cli(root: string, args: string[]) {
       timeout: 25_000,
     },
   );
+
   if (child.error) throw child.error;
   const { stdout, stderr, status } = child;
+
   if (!(stdout || stderr)) throw new Error(`${args[0]} returned no CLI result (exit ${status}).`);
   const result: unknown = JSON.parse(stdout || stderr);
   expect(isPlainRecord(result)).toBe(true);
+
   if (!isPlainRecord(result)) throw new Error('Expected a JSON CLI result.');
+
   return { exit: status, result };
 }
 
 function record(result: Record<string, unknown>) {
   const item = result.item;
+
   if (!isPlainRecord(item) || typeof item.internal_id !== 'string' || typeof item.key !== 'string')
     throw new Error('Expected a work item in the CLI result.');
+
   return { ...item, key: item.key, internal_id: item.internal_id };
 }
 
 function initialize(root: string) {
   const values: unknown = parse(readFileSync(proposedModel, 'utf8'));
+
   if (!isPlainRecord(values)) throw new Error('Missing approved product model.');
   const model = productModelSchema.parse({ schema: 'ProductModel/v1', version: 1, ...values });
+
   for (const project of model.projects) mkdirSync(path.join(root, project.project_root), { recursive: true });
   const input = path.join(root, 'setup.json');
   writeFileSync(input, JSON.stringify({ projectRoot: root, model, reconcile: false }));
@@ -60,22 +68,28 @@ test('public help declares the WorkItem command without project state', () => {
 
 test('public WorkItem commands use the initialized product, hierarchy, stable identity and owner retry', () => {
   const runId = process.env.VIDA_BUN_COVERAGE_RUN_ID;
+
   if (runId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(runId))
     throw new Error('Coverage run ID is invalid.');
   const prefix = path.join(tmpdir(), 'vida-work-item-cli-');
   const root = runId ? prefix + runId : realpathSync(mkdtempSync(prefix));
+
   if (runId) mkdirSync(root, { mode: 0o700 });
   let complete = false;
+
   try {
     initialize(root);
     const storeRoot = path.join(root, 'packages/agent/backlogs');
     const configFile = path.join(root, 'agent-runtime.config.v1.yaml');
     const beforeConfig = readFileSync(configFile);
     const selection = ['--project-root', root, '--repository', 'vida-agent', '--project', 'agent'];
+
     const request = (mode: string, input: Record<string, unknown>, selectionArgs = selection) => {
       writeFileSync(path.join(root, 'request.json'), JSON.stringify(input));
+
       return cli(root, ['work-item', mode, ...selectionArgs, '--request', 'request.json']);
     };
+
     expect(cli(root, ['work-item', 'inspect', ...selection])).toEqual({ exit: 0, result: { status: 'absent' } });
     expect(request('create', { operation_id: 'disabled', type_code: 'FEATURE', title: 'Disabled' })).toMatchObject({
       exit: 1,
@@ -85,6 +99,7 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
     const parentResult = request('create', { operation_id: 'parent', type_code: 'PBI', title: 'Delivery' });
     expect(parentResult).toMatchObject({ exit: 0, result: { status: 'applied' } });
     const parent = record(parentResult.result);
+
     const childResult = request('create', {
       operation_id: 'child',
       type_code: 'TASK',
@@ -92,25 +107,30 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
       description: 'Verify fixtures',
       provider_refs: { local: 'CHECK-2' },
     });
+
     expect(childResult).toMatchObject({ exit: 0, result: { status: 'applied' } });
     const child = record(childResult.result);
     expect(child).toMatchObject({ key: 'VIDA-AGENT-TASK-2', number: 2, revision: 1, parent_id: null });
+
     const reparent = {
       operation_id: 'link',
       internal_id: child.internal_id,
       expected_revision: 1,
       parent_id: parent.internal_id,
     } satisfies ReparentLocalWorkItemRequest;
+
     expect(request('reparent', reparent)).toMatchObject({
       exit: 0,
       result: { status: 'applied', item: { parent_id: parent.internal_id, revision: 2, key: child.key } },
     });
+
     const reclassify = {
       operation_id: 'classify',
       internal_id: child.internal_id,
       expected_revision: 2,
       type_code: 'BUG',
     } satisfies ReclassifyLocalWorkItemRequest;
+
     const expectedItem = {
       internal_id: child.internal_id,
       key: 'VIDA-AGENT-BUG-2',
@@ -121,6 +141,7 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
       description: 'Verify fixtures',
       provider_refs: { local: 'CHECK-2' },
     };
+
     expect(request('reclassify', reclassify)).toMatchObject({
       exit: 0,
       result: { status: 'applied', item: expectedItem },
@@ -156,6 +177,7 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
       result: { status: 'ready', pending_operations: [] },
     });
     const items = finalInspection.result.items;
+
     if (!Array.isArray(items)) throw new Error('Expected an inspected item inventory.');
     const records: unknown[] = items;
     expect(records.find((item) => isPlainRecord(item) && item.internal_id === child.internal_id)).toMatchObject(

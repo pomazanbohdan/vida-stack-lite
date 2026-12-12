@@ -8,11 +8,14 @@ import path from 'node:path';
 // Run this file in a fresh Bun process: mock.module changes process-wide exports.
 const realFs = { ...fs };
 const realLstat = realFs.lstatSync;
+
 const packageRoot = path.resolve(
   path.dirname(realpathSync(createRequire(import.meta.url).resolve('@openclaw/fs-safe'))),
   '..',
 );
+
 const gate = { denied: false, calls: 0 };
+
 const routedLstat = new Proxy(realLstat, {
   apply(target, receiver, args): unknown {
     if (
@@ -23,24 +26,30 @@ const routedLstat = new Proxy(realLstat, {
       gate.calls++;
       throw new Error('Injected package attestation root refusal');
     }
+
     return Reflect.apply(target, receiver, args);
   },
 });
+
 if (process.platform === 'win32')
   void mock.module('node:fs', () => ({
     ...realFs,
     lstatSync: routedLstat,
     default: { ...realFs, lstatSync: routedLstat },
   }));
+
 const { requireSafeRepositoryAccess, repositoryReadOnlyObservation } =
   await import('../src/config/safe-repository-access.js');
+
 afterAll(() => {
   gate.denied = false;
+
   if (process.platform === 'win32') void mock.module('node:fs', () => ({ ...realFs, default: realFs }));
 });
 
 const windowsTest = test.skipIf(process.platform !== 'win32');
 const hash = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
+
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-readonly-metadata-')));
   writeFileSync(path.join(root, 'value'), 'first');
@@ -48,8 +57,10 @@ function fixture() {
   const view = repositoryReadOnlyObservation(access);
   const observe = view.observeLargeFile;
   const identity = view.observeFileIdentity;
+
   if (!observe || !identity || !access.observeLargeFile || !access.observeFileIdentity)
     throw new Error('Windows metadata observers unavailable');
+
   return { root, access, observe, identity };
 }
 
@@ -61,6 +72,7 @@ type Binding = {
   fstatIdentity: (fd: number) => unknown;
   sha256File: (fd: number) => Promise<unknown>;
 };
+
 function isBinding(value: unknown): value is Binding {
   return (
     typeof value === 'object' &&
@@ -79,14 +91,18 @@ function isBinding(value: unknown): value is Binding {
     typeof value.sha256File === 'function'
   );
 }
+
 function nativeModule() {
   const require = createRequire(import.meta.url);
   const entry = realpathSync(require.resolve('@openclaw/fs-safe'));
   const key = require.resolve(path.join(path.dirname(entry), 'native.js'));
   const value: unknown = require(key);
+
   if (!isNativeModule(value)) throw new Error('Invalid native module');
   const binding: unknown = Reflect.apply(value.getNativeBinding, value, []);
+
   if (!isBinding(binding)) throw new Error('Invalid native binding');
+
   return { require, key, native: value, binding };
 }
 
@@ -135,6 +151,7 @@ windowsTest(
   async () => {
     const { observe, identity } = fixture();
     const prior = process.env.FS_SAFE_NATIVE_MODE;
+
     try {
       process.env.FS_SAFE_NATIVE_MODE = 'off';
       expect(() => identity('value', 'disabled')).toThrow();
@@ -154,6 +171,7 @@ windowsTest(
     await observe('value', 'baseline');
     const prior = process.env.FS_SAFE_NATIVE_MODE;
     const pending = observe('value', 'pending hash');
+
     try {
       process.env.FS_SAFE_NATIVE_MODE = 'off';
       await Promise.resolve(expect(pending).rejects.toThrow('native provider to remain enabled'));
@@ -161,6 +179,7 @@ windowsTest(
       if (prior === undefined) delete process.env.FS_SAFE_NATIVE_MODE;
       else process.env.FS_SAFE_NATIVE_MODE = prior;
     }
+
     expect((await observe('value', 'restored')).identity).toBe(identity('value', 'restored identity'));
   },
   5000,
@@ -172,14 +191,18 @@ windowsTest(
     const { observe, identity } = fixture();
     const { native, binding } = nativeModule();
     let calls = 0;
+
     const foreign = {
       ...binding,
       openBeneath: (...args: Parameters<Binding['openBeneath']>) => {
         calls++;
+
         return binding.openBeneath(...args);
       },
     };
+
     const getter = spyOn(native, 'getNativeBinding').mockReturnValue(foreign);
+
     try {
       expect(() => identity('value', 'foreign')).toThrow();
       await Promise.resolve(expect(observe('value', 'foreign')).rejects.toThrow());
@@ -201,8 +224,10 @@ windowsTest(
     let calls = 0;
     binding.openBeneath = (...args) => {
       calls++;
+
       return original(...args);
     };
+
     try {
       expect(() => identity('value', 'method')).toThrow();
       await Promise.resolve(expect(observe('value', 'method')).rejects.toThrow());
@@ -222,8 +247,10 @@ windowsTest.each(['js', 'native'] as const)(
     const nativeRequire = createRequire(key);
     const selected = which === 'js' ? key : realpathSync(nativeRequire.resolve('@openclaw/fs-safe-win32-x64-msvc'));
     const original = require.cache[selected];
+
     if (!original) throw new Error('Qualified cache entry unavailable');
     const replacement = { ...original };
+
     try {
       delete require.cache[selected];
       expect(() => identity('value', 'missing cache')).toThrow();
@@ -246,16 +273,19 @@ windowsTest.each(['large', 'identity', 'creation'] as const)(
     const { root, access, observe, identity } = fixture();
     const oldLarge = access.observeLargeFile;
     const oldIdentity = access.observeFileIdentity;
+
     if (!oldLarge || !oldIdentity) throw new Error('Full observers unavailable');
     const baseline = await observe('value', 'baseline');
     gate.calls = 0;
     gate.denied = true;
+
     try {
       writeFileSync(path.join(root, 'value'), 'fresh');
       const fresh = await observe('value', 'fresh');
       expect(fresh).toEqual({ identity: baseline.identity, size: 5, sha256: hash('fresh') });
       expect(identity('value', 'fresh identity')).toBe(fresh.identity);
       expect(gate.calls).toBe(0);
+
       if (route === 'large') await Promise.resolve(expect(oldLarge('value', 'full')).rejects.toThrow());
       else if (route === 'identity') expect(() => oldIdentity('value', 'full')).toThrow();
       else await Promise.resolve(expect(access.prepareExclusiveCreation()).rejects.toThrow());

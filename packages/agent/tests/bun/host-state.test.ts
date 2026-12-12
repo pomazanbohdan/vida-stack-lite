@@ -220,22 +220,29 @@ import { configuredTestContext } from '../configured-context.ts';
 const workspace = 'a'.repeat(64);
 const failedFinalHostCaseTimeoutMs = 20_000;
 // These integration cases exercise the real workflow and writer reservation during setup.
+
 const nativeHostWorkflowCaseTimeoutMs = 60_000;
+
 const runtimeConfigPrefix = (value: string): string => {
   const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
   return /^[A-Z]/.test(cleaned) ? cleaned : `P${cleaned}`;
 };
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
 // a scoped module mock is registered.
+
 const originalFsExports = { ...nodeFs };
 const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
 const identity = {
   repository_id: 'project-repository',
   project_ids: ['project'],
   integrations_digest: 'e'.repeat(64),
   work_id: 'work',
 } satisfies WorkIdentity;
+
 type HostStateWrite = Parameters<HostStateStore['compareAndSwapHostState']>[0];
+
 type DeepMutable<T> = T extends (...args: never[]) => unknown
   ? T
   : T extends readonly (infer Item)[]
@@ -243,18 +250,26 @@ type DeepMutable<T> = T extends (...args: never[]) => unknown
     : T extends object
       ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> }
       : T;
+
 type MutableHostStateWrite = DeepMutable<HostStateWrite>;
+
 type HostSnapshot = HostStateSnapshot;
+
 type PresentHostSnapshot = HostSnapshot & {
   readonly work: WorkState;
   readonly ledger: CoordinationLedger;
   readonly workVersion: StateVersion;
   readonly ledgerVersion: StateVersion;
 };
+
 type TestJournal = DeepMutable<MastraSessionLedgerSnapshot>;
+
 type TestJournalState = TestJournal['state'];
+
 type WorkBinding = WorkState['binding'];
+
 type LifecycleArtifact = WorkState['lifecycle']['references'][number];
+
 let root!: string;
 let configuredInstructionRoot!: string;
 let hostFixtureInputs!: { instructions: Buffer; sidecar: Buffer; runtimeTemplate: string };
@@ -278,6 +293,7 @@ type GovernanceSqlRow = {
   readonly payload: string;
   readonly digest: string;
 };
+
 type HostStateSqlRow = {
   readonly workspace_id: string;
   readonly kind: string;
@@ -286,6 +302,7 @@ type HostStateSqlRow = {
   readonly payload: string;
   readonly digest: string;
 };
+
 type SessionLedgerSqlRow = {
   readonly workspace_id: string;
   readonly work_id: string;
@@ -294,6 +311,7 @@ type SessionLedgerSqlRow = {
   readonly payload: string;
   readonly digest: string;
 };
+
 function readFixtureHostRows(db: Database) {
   return {
     host: db
@@ -314,6 +332,7 @@ function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify
   const ddl = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
   let suspended: ReturnType<typeof readFixtureHostRows> | undefined;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     suspend();
     suspended = readFixtureHostRows(db);
@@ -332,6 +351,7 @@ function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify
       [
         ...before.host.map((original) => (): undefined => {
           if (!changed) return;
+
           const current = requiredValue(
             changed.host.find(
               (row) =>
@@ -339,6 +359,7 @@ function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify
             ),
             'Suspended fixture row',
           );
+
           if (
             current.payload === original.payload &&
             current.digest === original.digest &&
@@ -371,7 +392,9 @@ function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify
     );
   }
 }
+
 type ScalarCountRow = { readonly count: number | bigint };
+
 function withCorruptedFixtureWorkRow(
   db: Database,
   host: HostStateStore,
@@ -382,15 +405,19 @@ function withCorruptedFixtureWorkRow(
 ): void {
   const originalRows = readFixtureHostRows(db);
   const originalPayload = canonicalJson(work);
+
   const workRows = originalRows.host.filter(
     (row) => row.workspace_id === host.workspaceId && row.kind === 'work' && row.payload === originalPayload,
   );
+
   expect(workRows).toHaveLength(1);
   const originalRow = requiredValue(workRows[0], 'Persisted fixture Work');
   const changedDigest = canonicalJsonDigest(changed);
+
   const writeTarget = db.query(
     "UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
   );
+
   expect(
     writeTarget.run(
       canonicalJson(changed),
@@ -403,6 +430,7 @@ function withCorruptedFixtureWorkRow(
   ).toBe(1);
   const corruptRows = readFixtureHostRows(db);
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     verify();
     expect(readFixtureHostRows(db)).toEqual(corruptRows);
@@ -428,6 +456,7 @@ function withCorruptedFixtureWorkRow(
       primaryFailure,
     );
   }
+
   expect(readFixtureHostRows(db)).toEqual(originalRows);
   expect(host.readHostStateSnapshot(identity).work).toEqual(work);
 }
@@ -441,6 +470,7 @@ function expectTerminalHostResultMutationDenied(
 ): void {
   expect(work.execution.assignment_attempts[0]?.status).toBe('completed');
   const changedResult = { fixture_only: true, operation: 'tampered-readonly-preparation' };
+
   const changed = {
     ...work,
     execution: {
@@ -456,6 +486,7 @@ function expectTerminalHostResultMutationDenied(
       ),
     },
   };
+
   withCorruptedFixtureWorkRow(db, host, identity, work, changed, () => {
     expect(() => host.readHostStateSnapshot(identity)).toThrow(message);
   });
@@ -467,23 +498,37 @@ type GovernanceStoreSqlRow = {
   readonly revision: number;
   readonly digest: string;
 };
+
 type SqliteMasterRow = { readonly name: string; readonly sql: string | null };
+
 type SqliteNameRow = { readonly name: string };
+
 type SqliteJournalModeRow = { readonly journal_mode: string };
+
 type SqliteSynchronousRow = { readonly synchronous: number };
+
 type SqliteBusyTimeoutRow = { readonly timeout: number };
+
 type PayloadSqlRow = { readonly payload: string };
+
 type RevisionPayloadDigestSqlRow = {
   readonly revision: number;
   readonly payload: string;
   readonly digest: string;
 };
+
 type ProducerOperationSqlRow = { readonly revision: number; readonly payload: string };
+
 type MastraWorkflowSnapshotSqlRow = { readonly snapshot: string; readonly parsed: string };
+
 type MaintenanceSqlRow = { readonly revision: number; readonly payload: string; readonly digest: string };
+
 type BridgeOpenArgs = Parameters<typeof MastraSessionBridge.open>[0];
+
 type ProducerInput = Parameters<HostStateStore['beginSessionProducer']>[1];
+
 type HostWorkflowAssignment = Parameters<HostStateStore['claimWorkflowAssignment']>[0];
+
 type ProducerInputBase = Omit<
   ProducerInput,
   'phase' | 'runId' | 'expectedWork' | 'expectedLedger' | 'expectedJournal' | 'maintenanceGeneration'
@@ -503,7 +548,9 @@ function readPresentSnapshot(target: HostStateStore, workIdentity: WorkIdentity)
 
 function presentSnapshot(snapshot: HostSnapshot): PresentHostSnapshot {
   const { work, ledger, workVersion, ledgerVersion } = snapshot;
+
   if (!work || !ledger || !workVersion || !ledgerVersion) throw new Error('expected populated Host snapshot');
+
   return {
     ...snapshot,
     work,
@@ -521,6 +568,7 @@ function runtimeCodeFixtureRequest(
 ): Parameters<HostStateStore['commitQualifiedRuntimeCodeContinuation']>[0] {
   const source = requiredValue(journal.state.source_scope, 'foreign-owner code request Source');
   const codePaths = source.entries.map((entry) => entry.path).sort();
+
   return {
     schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
     identity: workIdentity,
@@ -551,7 +599,9 @@ function runtimeCodeFixtureRequest(
 
 function parseJsonRecord(source: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(source);
+
   if (!isPlainRecord(parsed)) throw new Error('expected JSON object fixture');
+
   return parsed;
 }
 
@@ -569,18 +619,23 @@ function withTemporaryFixtureReceipt(
         `SELECT payload,digest FROM ${table} WHERE workspace_id=? AND work_id=? AND attempt=1`,
       )
       .get(workspaceId, workId);
+
   const original = requiredValue(row(), 'Native receipt before corruption');
   const before = readFixtureHostRows(db);
   const ddl = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
   const changed = parseJsonRecord(original.payload);
   mutate(changed);
+
   const payload = canonicalJson(changed),
     digest = canonicalJsonDigest(changed);
+
   const replace = db.query(
     `UPDATE ${table} SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND payload=? AND digest=?`,
   );
+
   let installed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     installed = replace.run(payload, digest, workspaceId, workId, original.payload, original.digest).changes === 1;
     expect(installed).toBe(true);
@@ -623,6 +678,7 @@ function readFixtureTaskSourceRows(db: Database) {
       : [],
   }));
 }
+
 function withTaskSourceProofCorruption(
   db: Database,
   store: HostStateStore,
@@ -635,24 +691,30 @@ function withTaskSourceProofCorruption(
 ): void {
   const table =
     kind === 'receipt' ? 'agent_host_task_source_resource_transition' : 'agent_host_task_source_binding_operation';
+
   const row = () =>
     db
       .query<Record<string, SQLQueryBindings>, [string, string]>(
         'SELECT * FROM ' + table + ' WHERE workspace_id=? AND operation_id=?',
       )
       .get(store.workspaceId, operationId);
+
   const original = requiredValue(row(), 'TaskSource proof before corruption'),
     before = readFixtureHostRows(db),
     taskSourceBefore = readFixtureTaskSourceRows(db),
     ddl = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
+
   if (typeof original.payload !== 'string' || typeof original.digest !== 'string')
     throw new Error('TaskSource fixture proof lacks canonical payload/digest strings');
   const changed = parseJsonRecord(original.payload);
   mutate?.(changed);
+
   const payload = canonicalJson(changed),
     digest = rehash ? canonicalJsonDigest(changed) : '0'.repeat(64);
+
   let installed = false,
     failure: { error: unknown } | undefined;
+
   try {
     const result = mutate
       ? db
@@ -665,6 +727,7 @@ function withTaskSourceProofCorruption(
       : db
           .query('DELETE FROM ' + table + ' WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?')
           .run(store.workspaceId, operationId, original.payload!, original.digest!);
+
     installed = result.changes === 1;
     expect(installed).toBe(true);
     expect(() => store.readHostStateSnapshot(identity)).toThrow(error);
@@ -707,6 +770,7 @@ function withTaskSourceProofCorruption(
               ).toBe(1);
             }
           }
+
           expect(row()).toEqual(original);
           expect(readFixtureHostRows(db)).toEqual(before);
           expect(readFixtureTaskSourceRows(db)).toEqual(taskSourceBefore);
@@ -721,37 +785,48 @@ function withTaskSourceProofCorruption(
 
 function parseMaintenanceRow(source: string): MaintenanceSqlRow {
   const parsed = parseJsonRecord(source);
+
   if (typeof parsed.revision !== 'number' || typeof parsed.payload !== 'string' || typeof parsed.digest !== 'string')
     throw new Error('expected maintenance row from Bun fixture');
+
   return { revision: parsed.revision, payload: parsed.payload, digest: parsed.digest };
 }
 
 function recordAt(record: Record<string, unknown>, key: string): Record<string, unknown> {
   const value = record[key];
+
   if (!isPlainRecord(value)) throw new Error(`expected record at ${key}`);
+
   return value;
 }
 
 function arrayAt(record: Record<string, unknown>, key: string): unknown[] {
   const value = record[key];
+
   if (!Array.isArray(value)) throw new Error(`expected array at ${key}`);
+
   return value;
 }
 
 function firstOf<T>(values: readonly T[], label: string): T {
   const first = values[0];
+
   if (first === undefined) throw new Error(`${label} fixture is missing`);
+
   return first;
 }
 
 function atIndex<T>(values: readonly T[], index: number, label: string): T {
   const value = values[index];
+
   if (value === undefined) throw new Error(`${label} fixture entry ${index} is missing`);
+
   return value;
 }
 
 function requiredValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`${label} fixture is missing`);
+
   return value;
 }
 
@@ -761,7 +836,9 @@ function requiredMigration(
   work: WorkState | DeepMutable<WorkState>,
 ): WorkMigrationLineage | DeepMutable<WorkMigrationLineage> {
   const migration = work.migration;
+
   if (!migration) throw new Error('migration lineage fixture is missing');
+
   return migration;
 }
 
@@ -777,7 +854,9 @@ function requiredSessionJournal(
   attempt = 1,
 ): MastraSessionLedgerSnapshot {
   const journal = ledger.resume(workId, attempt);
+
   if (!journal) throw new Error(`session journal fixture ${workId}/${attempt} is missing`);
+
   return journal;
 }
 
@@ -803,7 +882,9 @@ function requiredLease(
   work: WorkState | DeepMutable<WorkState>,
 ): NonNullable<WorkState['lease']> | NonNullable<DeepMutable<WorkState>['lease']> {
   const lease = work.lease;
+
   if (!lease) throw new Error('fixture lease is missing');
+
   return lease;
 }
 
@@ -816,7 +897,9 @@ function requiredRuntimeWorkflow(
   workflowId: string,
 ): NonNullable<ReturnType<typeof loadRuntimeConfig>['workflows'][string]> {
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw new Error(`runtime fixture workflow ${workflowId} is missing`);
+
   return workflow;
 }
 
@@ -841,7 +924,9 @@ function reserveRequiredOperation(
   requestDigest: string,
 ): NonNullable<ReturnType<HostStateStore['reserveOperation']>> {
   const reservation = target.reserveOperation(storeId, operationKey, requestDigest);
+
   if (!reservation) throw new Error('expected operation reservation fixture');
+
   return reservation;
 }
 
@@ -855,18 +940,22 @@ test.each(['error', 'undefined', 'return'] as const)(
   'exclusive Host transaction retains operation and native close failures (%s)',
   async (outcome) => {
     const primary = outcome === 'error' ? new Error('controlled exclusive operation failure') : undefined;
+
     const input = {
       repositoryRoot: root,
       databaseRelativePath: 'exclusive-transaction.sqlite',
       workspaceId: workspace,
     };
+
     const target = path.join(root, input.databaseRelativePath);
     const nativeClose: unknown = Reflect.get(Database.prototype, 'close');
+
     if (typeof nativeClose !== 'function') throw new Error('Native SQLite close method is missing.');
     const closeFailure = new Error('controlled exclusive native close failure');
     let closeCalls = 0;
     let restore = () => {};
     let failure: unknown;
+
     try {
       failure = await rejectionReason(
         Promise.resolve().then(() =>
@@ -879,10 +968,14 @@ test.each(['error', 'undefined', 'return'] as const)(
                 closeCalls++;
                 throw closeFailure;
               }
+
               Reflect.apply(nativeClose, this, args);
             });
+
             restore = () => closeSpy.mockRestore();
+
             if (outcome !== 'return') throw primary;
+
             return 'observed but unclosed result';
           }),
         ),
@@ -891,9 +984,12 @@ test.each(['error', 'undefined', 'return'] as const)(
       restore();
       retryPendingWorkspaceDatabaseCloses();
     }
+
     expect(closeCalls).toBe(1);
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('Exclusive transaction did not aggregate failures.');
+
     if (outcome === 'return') {
       expect(failure.errors).toEqual([closeFailure]);
     } else {
@@ -901,9 +997,11 @@ test.each(['error', 'undefined', 'return'] as const)(
       expect(failure.errors[0]).toBe(primary);
       const cleanup: unknown = failure.errors[1];
       expect(cleanup).toBeInstanceOf(AggregateError);
+
       if (!(cleanup instanceof AggregateError)) throw new Error('Paired close failure was not retained.');
       expect(cleanup.errors).toEqual([closeFailure]);
     }
+
     expect(withHostStateExclusiveTransaction(input, () => 'observed result')).toBe('observed result');
   },
 );
@@ -942,6 +1040,7 @@ test('absent Work exposes no continuation or corrective authority and leaves sto
   const absentRows = hostRows.all();
   let leaseVerifications = 0;
   // Raw runtime DTOs deliberately violate the nonnull TypeScript version contract.
+
   const malformedLeaseRequest = {
     identity,
     attempt: 1,
@@ -956,6 +1055,7 @@ test('absent Work exposes no continuation or corrective authority and leaves sto
       throw new Error('Absent Work must not reach a lease verifier');
     },
   };
+
   for (const variant of [
     {
       invoke: store.renewActiveLocalLease.bind(store),
@@ -975,6 +1075,7 @@ test('absent Work exposes no continuation or corrective authority and leaves sto
     expect(catalog.all()).toEqual(schemaBefore);
     expect(database.inTransaction).toBe(false);
   }
+
   expect(store.readWorkspaceSnapshot()).toEqual(before);
   expect(catalog.all()).toEqual(schemaBefore);
 });
@@ -985,10 +1086,12 @@ test('completed Source report rejects a stale retry root even when its current f
     verifyNoEffectReport({ store: host, ledger, identity: owner, journal, observation, source, preparePeerAdmission }) {
       const original = readPresentSnapshot(host, owner);
       const originalLease = requiredLease(original.work);
+
       const noEffect = requiredValue(
         original.work.execution.assignment_attempts.find((attempt) => attempt.status === 'no_effect'),
         'stale-root no-effect predecessor',
       );
+
       expect(noEffect.lease.ticket_id).toBe(originalLease.ticket_id);
       expect(noEffect.lease.generation).toBe(original.ledger.open_generation);
       expect(originalLease.generation).toBe(original.ledger.open_generation + 1);
@@ -1005,6 +1108,7 @@ test('completed Source report rejects a stale retry root even when its current f
       ).status = 'ready_for_handoff';
       const saved = commitHostStateOn(host, ready);
       const freeze = next(saved);
+
       const contour = {
         schema: 'ReleaseContour/v1',
         contour_id: peerId,
@@ -1014,6 +1118,7 @@ test('completed Source report rejects a stale retry root even when its current f
         frozen: true,
         created_at: new Date().toISOString(),
       };
+
       freeze.nextLedger.contours.push({ ...contour, contour_digest: canonicalJsonDigest(contour) });
       freeze.nextLedger.open_generation += 1;
       commitHostStateOn(host, freeze);
@@ -1024,10 +1129,12 @@ test('completed Source report rejects a stale retry root even when its current f
       expect(before.workVersion).toEqual(original.workVersion);
       expect(before.ledger.open_generation).toBe(originalLease.generation);
       expect(requiredLease(before.work)).toEqual(originalLease);
+
       const currentTicket = requiredValue(
         before.ledger.tickets.find((ticket) => ticket.ticket_id === originalLease.ticket_id),
         'stale-root active ticket',
       );
+
       expect(currentTicket).toEqual(
         requiredValue(
           original.ledger.tickets.find((ticket) => ticket.ticket_id === originalLease.ticket_id),
@@ -1062,9 +1169,11 @@ test.each(['jump', 'ambiguous-parent', 'duplicate-parent'] as const)(
       noEffectRetries: corruption === 'jump' ? 2 : 1,
       verifyNoEffectReport({ database, store: host, ledger, identity: owner, journal, observation, source }) {
         const original = readPresentSnapshot(host, owner);
+
         const noEffects = original.work.execution.assignment_attempts.filter(
           (attempt) => attempt.status === 'no_effect',
         );
+
         expect(noEffects).toHaveLength(2);
         const first = requiredValue(noEffects[0], 'first retained no-effect attempt');
         const second = requiredValue(noEffects[1], 'second retained no-effect attempt');
@@ -1073,25 +1182,31 @@ test.each(['jump', 'ambiguous-parent', 'duplicate-parent'] as const)(
         expect(second.lease).toEqual(requiredValue(first.reconciliation?.retry_lease, 'first exact retry lease'));
         expect(retryLease.generation).toBe(first.lease.generation + 2);
         expect(requiredLease(original.work)).toEqual(retryLease);
+
         const writer = requiredValue(
           original.work.execution.assignment_attempts.find(
             (attempt) => attempt.attempt_id === observation.host_attempt_id,
           ),
           'completed next-slot writer',
         );
+
         expect(writer.status).toBe('completed');
         expect(writer.previous_attempt_id).toBeNull();
         expect(writer.stage_id).not.toBe(first.stage_id);
         const corrupted = clone(original.work);
+
         if (corruption === 'jump')
           corrupted.execution.assignment_attempts = corrupted.execution.assignment_attempts.filter(
             (attempt) => attempt.attempt_id !== second.attempt_id,
           );
+
         const corruptedFirst = requiredValue(
           corrupted.execution.assignment_attempts.find((attempt) => attempt.attempt_id === first.attempt_id),
           'corrupted first no-effect attempt',
         );
+
         requiredValue(corruptedFirst.reconciliation, 'corrupted retry proof').retry_lease = clone(retryLease);
+
         if (corruption === 'duplicate-parent') {
           corruptedFirst.lease = clone(second.lease);
           corruptedFirst.attempt_id = canonicalJsonDigest({
@@ -1103,6 +1218,7 @@ test.each(['jump', 'ambiguous-parent', 'duplicate-parent'] as const)(
           requiredValue(corruptedFirst.reconciliation, 'corrupted duplicate-parent proof').attempt_id =
             corruptedFirst.attempt_id;
         }
+
         withCorruptedFixtureWorkRow(database, host, owner, original.work, corrupted, () => {
           expect(host.readHostStateSnapshot(owner).work).toEqual(corrupted);
           expect(() => ledger.report(owner.work_id, 1, journal.version, observation, source)).toThrow(
@@ -1112,15 +1228,18 @@ test.each(['jump', 'ambiguous-parent', 'duplicate-parent'] as const)(
         });
         expect(host.readHostStateSnapshot(owner)).toEqual(original);
         const accepted = ledger.report(owner.work_id, 1, journal.version, observation, source);
+
         const acceptedItem = requiredValue(
           accepted.state.items.find((item) => item.request.action_id === observation.action_id),
           'restored report observation',
         );
+
         expect(acceptedItem.observation).toEqual(observation);
         const after = readPresentSnapshot(host, owner);
         expect(requiredLease(after.work).ticket_id).not.toBe(retryLease.ticket_id);
         expect(requiredLease(after.work).generation).toBe(after.ledger.open_generation);
         expect(after.work.execution.assignment_attempts).toEqual(original.work.execution.assignment_attempts);
+
         if (performance.now() >= deadline)
           throw new Error('No-effect corrupted-history proof exceeded its case deadline.');
       },
@@ -1143,6 +1262,7 @@ test(
         ledger.report(owner.work_id, pendingJournal.state.attempt, pendingJournal.version, observation, source);
         const beforeReplay = host.readHostStateSnapshot(owner);
         const journal = host.readWorkSessionJournal(owner);
+
         if (!beforeReplay.work?.lease || !beforeReplay.ledger || !journal)
           throw new Error('Repeated no-effect Source fixture lost its persisted Host or Journal state.');
         const attempts = beforeReplay.work.execution.assignment_attempts;
@@ -1156,32 +1276,39 @@ test(
         expect(firstNoEffect.lease.generation).toBe(beforeReplay.ledger.open_generation);
         expect(secondNoEffect.previous_attempt_id).toBe(firstNoEffect.attempt_id);
         expect(secondNoEffect.lease.generation).toBe(firstNoEffect.lease.generation + 1);
+
         const terminalAttempt = requiredValue(
           attempts.find(
             (attempt) => attempt.status === 'completed' && attempt.previous_attempt_id === secondNoEffect.attempt_id,
           ),
           'completed repeated retry',
         );
+
         expect(terminalAttempt.lease.generation).toBe(secondNoEffect.lease.generation + 1);
         const noEffectTicketId = firstNoEffect.lease.ticket_id;
         expect(terminalAttempt.lease.ticket_id).toBe(noEffectTicketId);
         expect(noEffectAttempts.every((attempt) => attempt.lease.ticket_id === noEffectTicketId)).toBe(true);
         const releasedFileTicket = beforeReplay.ledger.tickets.find((ticket) => ticket.ticket_id === noEffectTicketId);
         expect(releasedFileTicket?.status).toBe('released');
+
         const currentTicket = requiredValue(
           beforeReplay.ledger.tickets.find((ticket) => ticket.ticket_id === beforeReplay.work!.lease!.ticket_id),
           'current repeated retry execution ticket',
         );
+
         const currentClaim = beforeReplay.ledger.claims.find(
           (claim) => claim.ticket_id === beforeReplay.work!.lease!.ticket_id && claim.status === 'active',
         );
+
         expect(beforeReplay.work.lease.generation).toBe(beforeReplay.ledger.open_generation);
         expect(currentTicket).toMatchObject({ generation: beforeReplay.ledger.open_generation, status: 'active' });
         expect(currentClaim).toMatchObject({ generation: beforeReplay.ledger.open_generation, status: 'active' });
         expect(currentTicket.exclusive_resources).toEqual(['execution:' + owner.work_id]);
+
         const terminalItem = [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)].find(
           (item) => item.host_reservation?.receipt.attempt.attempt_id === terminalAttempt.attempt_id,
         );
+
         if (!terminalItem?.observation)
           throw new Error('Repeated no-effect report has no retained terminal observation.');
         const ledgerBeforeReplay = requiredValue(ledger.resume(owner.work_id, journal.attempt), 'retry Journal');
@@ -1192,8 +1319,10 @@ test(
         );
         expect(host.readHostStateSnapshot(owner)).toEqual(beforeReplay);
         expect(host.readWorkSessionJournal(owner)).toEqual(journal);
+
         if (performance.now() >= deadline)
           throw new Error('Repeated no-effect Source fixture exceeded its case deadline.');
+
         return cleanupCompleted;
       },
     });
@@ -1210,9 +1339,11 @@ test(
     const f = await createFailedFinalCorrectionFixture('failed', { noEffectRetry: 'next-writer' });
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       if (performance.now() >= deadline)
         throw new Error('Host failed-final fixture preparation exceeded the case deadline.');
+
       const prepared = prepareLifecycleForCorrection({
         root: f.root,
         config: f.config,
@@ -1221,8 +1352,10 @@ test(
         journal: f.journal,
         preparationPath: f.preparationPath,
       });
+
       const before = f.store.readHostStateSnapshot(f.identity);
       const journal = f.store.readWorkSessionJournal(f.identity);
+
       if (
         !prepared.workVersion ||
         !prepared.ledgerVersion ||
@@ -1231,11 +1364,14 @@ test(
         !journal
       )
         throw new Error('Prepared corrective Host fixture is incomplete.');
+
       const noEffectAttempts = before.work.execution.assignment_attempts.filter(
         (attempt) => attempt.status === 'no_effect',
       );
+
       expect(noEffectAttempts).toHaveLength(1);
       const noEffect = noEffectAttempts[0];
+
       if (!noEffect?.reconciliation || noEffect.result !== null || noEffect.result_digest !== null)
         throw new Error('Corrective fixture has no terminal no-effect sibling.');
       expect(noEffect.reconciliation.outcome).toBe('no_effect');
@@ -1246,6 +1382,7 @@ test(
       });
       const noEffectDecisionRef = noEffect.reconciliation.decision;
       const noEffectProviderEvidence = noEffect.reconciliation.provider_evidence;
+
       if (!noEffectDecisionRef || !noEffectProviderEvidence)
         throw new Error('No-effect reconciliation lost its operational evidence references.');
       expect(before.work.contracts.decisions).toContainEqual(noEffectDecisionRef);
@@ -1259,37 +1396,45 @@ test(
           .digest('hex'),
       ).toBe(noEffectProviderEvidence.sha256);
       const journalItems = [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)];
+
       if (typeof noEffectDecision.action_id !== 'string')
         throw new Error('No-effect decision action identity is malformed.');
+
       const retriedSibling = requiredValue(
         journalItems.find((item) => item.request.action_id === noEffectDecision.action_id),
         'completed no-effect retry Journal item',
       );
+
       expect(retriedSibling.issue_id).not.toBeNull();
       expect(retriedSibling.observation?.status).toBe('reported_complete');
       expect(retriedSibling.host_reservation).toBeUndefined();
+
       const originalWriter = requiredValue(
         journalItems.find(
           (item) => item.request.stage_id === 'develop_task' && item.observation?.status === 'reported_complete',
         ),
         'original completed writer Journal item',
       );
+
       expect(originalWriter.host_reservation).toBeDefined();
       expect(originalWriter.observation?.host_attempt_id).toBe(
         originalWriter.host_reservation?.receipt.attempt.attempt_id,
       );
+
       const originalWriterAttempt = requiredValue(
         before.work.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === originalWriter.host_reservation?.receipt.attempt.attempt_id,
         ),
         'completed different-slot writer attempt',
       );
+
       expect(originalWriterAttempt.status).toBe('completed');
       expect(originalWriterAttempt.previous_attempt_id).toBeNull();
       expect(originalWriterAttempt.stage_id).not.toBe(noEffect.stage_id);
       expect(originalWriterAttempt.lease).toEqual(
         requiredValue(noEffect.reconciliation.retry_lease, 'next-slot retry lease'),
       );
+
       const request = {
         identity: f.identity,
         attempt: 1,
@@ -1300,7 +1445,9 @@ test(
         userInstructionRef: 'fixture:host-corrective-owner',
         config: f.config,
       };
+
       expect(request.stageIds).not.toContain(noEffect.stage_id);
+
       const lookup = {
         identity: f.identity,
         attempt: request.attempt,
@@ -1308,8 +1455,11 @@ test(
         stageIds: request.stageIds,
         userInstructionRef: request.userInstructionRef,
       };
+
       expect(f.store.retrieveCorrectiveAuthorization(lookup)).toBeNull();
+
       if (f.config.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
+
       const denied: readonly [Partial<typeof request>, string][] = [
         [{ userInstructionRef: ' ' }, 'attributable corrective authorization missing'],
         [
@@ -1337,8 +1487,10 @@ test(
           'corrective workflow configuration differs',
         ],
       ];
+
       const authorityPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json');
       const persistedBefore = readFixtureHostRows(f.database);
+
       for (const [change, message] of denied) {
         expect(() => f.store.authorizeCorrectiveExecution({ ...request, ...change })).toThrow(message);
         const persisted = readFixtureHostRows(f.database);
@@ -1346,20 +1498,25 @@ test(
         expect(persisted.journal).toEqual(persistedBefore.journal);
         expect(existsSync(authorityPath)).toBe(false);
       }
+
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
+
       const recoveryTable = f.database.query(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_corrective_recovery'",
       );
+
       const recoveryRows = () =>
         recoveryTable.get()
           ? f.database.query('SELECT * FROM agent_host_corrective_recovery ORDER BY work_id,attempt,generation').all()
           : null;
+
       const recoveryBefore = recoveryRows();
       f.database.exec(
         "CREATE TEMP TRIGGER deny_corrective_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled corrective Journal failure'); END",
       );
       let triggerFailure: { error: unknown } | undefined;
+
       try {
         expect(() => f.store.authorizeCorrectiveExecution(request)).toThrow('controlled corrective Journal failure');
       } catch (error) {
@@ -1375,24 +1532,31 @@ test(
           triggerFailure,
         );
       }
+
       expect(f.database.inTransaction).toBe(false);
       expect(readFixtureHostRows(f.database)).toEqual(persistedBefore);
       expect(recoveryRows()).toEqual(recoveryBefore);
       expect(f.store.retrieveCorrectiveAuthorization(lookup)).toBeNull();
       const artifactBase = authorityPath.slice(0, -'-authorization.json'.length);
+
       const retainedArtifacts = ['authorization', 'recovery', 'feedback'].map((kind) => {
         const file = artifactBase + '-' + kind + '.json';
+
         return { file, bytes: readFileSync(file) };
       });
+
       const proposed = correctiveAssignmentAuthorizationSchema.parse(
         JSON.parse(firstOf(retainedArtifacts, 'retained corrective authorization').bytes.toString('utf8')) as unknown,
       );
+
       const retainedRecovery = requiredValue(
         retainedArtifacts.find((artifact) => artifact.file.endsWith('-recovery.json')),
         'retained corrective recovery artifact',
       );
+
       writeFileSync(retainedRecovery.file, Buffer.concat([retainedRecovery.bytes, Buffer.from(' ')]));
       let artifactFailure: { error: unknown } | undefined;
+
       try {
         expect(() => f.store.authorizeCorrectiveExecution(request)).toThrow('corrective artifact retry differs');
         expect(readFixtureHostRows(f.database)).toEqual(persistedBefore);
@@ -1412,9 +1576,11 @@ test(
           artifactFailure,
         );
       }
+
       const issued = f.store.authorizeCorrectiveExecution(request);
       const after = f.store.readHostStateSnapshot(f.identity);
       const corrected = f.store.readWorkSessionJournal(f.identity);
+
       if (!after.work?.lease || !after.workVersion || !after.ledgerVersion || !corrected)
         throw new Error('Corrective authorization lost its persisted state.');
       expect(after.work.lifecycle.phase).toBe('EXECUTE');
@@ -1426,13 +1592,16 @@ test(
       expect(corrected.state.completed).toEqual([]);
       expect(corrected.state.run_id).toBe(issued.engine_run_id);
       expect(issued.engine_run_id).toBe(proposed.engine_run_id);
+
       for (const artifact of retainedArtifacts) expect(readFileSync(artifact.file)).toEqual(artifact.bytes);
       expect(issued.base_run_id).toBe(before.work.execution.run_id);
       expect(issued.stage_ids).toEqual(request.stageIds);
       const authorityBytes = readFileSync(authorityPath);
+
       const authority = correctiveAssignmentAuthorizationSchema.parse(
         JSON.parse(authorityBytes.toString('utf8')) as unknown,
       );
+
       expect(authority.user_instruction_ref).toBe(request.userInstructionRef);
       expect(authority.issued_at).toBe(proposed.issued_at);
       expect(authority.stage_ids).toEqual(request.stageIds);
@@ -1445,24 +1614,32 @@ test(
       expect(createHash('sha256').update(authorityBytes).digest('hex')).toBe(issued.authorization.sha256);
       expect(f.store.retrieveCorrectiveAuthorization(lookup)).toEqual(issued);
       const authorizedRows = readFixtureHostRows(f.database);
+
       const inspectWorkspace = () =>
         inspectHostWorkspaceDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.store.workspaceId);
+
       const observed = inspectWorkspace();
       expect(firstOf(observed.journals, 'authorized corrective Journal inspection').state).toEqual(corrected.state);
       expect(readFixtureHostRows(f.database)).toEqual(authorizedRows);
+
       for (const artifact of retainedArtifacts) expect(readFileSync(artifact.file)).toEqual(artifact.bytes);
+
       const authorizedJournal = requiredValue(
         authorizedRows.journal.find((row) => row.work_id === f.identity.work_id && row.attempt === 1),
         'authorized corrective Journal preimage',
       );
+
       const inspectChangedJournal = (change: (state: Record<string, unknown>) => void) => {
         const state = parseJsonRecord(authorizedJournal.payload);
         change(state);
+
         const payload = canonicalJson(state),
           digest = canonicalJsonDigest(state);
+
         const rewrite = f.database.query<never, SQLQueryBindings[]>(
           'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
         );
+
         expect(
           rewrite.run(
             payload,
@@ -1488,11 +1665,13 @@ test(
         ).toBe(1);
         expect(readFixtureHostRows(f.database)).toEqual(authorizedRows);
       };
+
       inspectChangedJournal((state) => {
         const execution = requiredValue(
           isPlainRecord(state.corrective_execution) ? state.corrective_execution : undefined,
           'corrective Journal execution',
         );
+
         execution.base_run_id = 'foreign-base-run';
       });
       inspectChangedJournal((state) => {
@@ -1500,6 +1679,7 @@ test(
           isPlainRecord(state.corrective_execution) ? state.corrective_execution : undefined,
           'corrective Journal execution',
         );
+
         execution.engine_run_id = randomUUID();
       });
       inspectChangedJournal((state) => {
@@ -1511,10 +1691,12 @@ test(
       inspectChangedJournal((state) => {
         state.attempt = 2;
       });
+
       const inspectionAuthorizedWork = requiredValue(
         authorizedRows.host.find((row) => row.kind === 'work' && row.digest === after.workVersion?.digest),
         'authorized corrective Work preimage',
       );
+
       const missingConsumedAuthority = {
         ...after.work,
         lifecycle: {
@@ -1525,12 +1707,16 @@ test(
           ),
         },
       };
+
       expect(missingConsumedAuthority.lifecycle.references.length).toBeLessThan(after.work.lifecycle.references.length);
+
       const missingConsumedPayload = canonicalJson(missingConsumedAuthority),
         missingConsumedDigest = canonicalJsonDigest(missingConsumedAuthority);
+
       const rewriteWork = f.database.query<never, SQLQueryBindings[]>(
         "UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
       );
+
       expect(
         rewriteWork.run(
           missingConsumedPayload,
@@ -1573,11 +1759,14 @@ test(
       expect(readFixtureHostRows(f.database)).toEqual(authorizedRows);
       const withoutExecution = parseJsonRecord(authorizedJournal.payload);
       expect(Reflect.deleteProperty(withoutExecution, 'corrective_execution')).toBe(true);
+
       const probePayload = canonicalJson(withoutExecution),
         probeDigest = canonicalJsonDigest(withoutExecution);
+
       const replaceJournal = f.database.query(
         'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
       );
+
       expect(
         replaceJournal.run(
           probePayload,
@@ -1589,6 +1778,7 @@ test(
         ).changes,
       ).toBe(1);
       let probeFailure: { error: unknown } | undefined;
+
       try {
         expect(
           f.store.retrieveCorrectiveAuthorization({
@@ -1625,6 +1815,7 @@ test(
           probeFailure,
         );
       }
+
       expect(f.store.retrieveCorrectiveAuthorization(lookup)).toEqual(issued);
       expect(f.database.transaction(() => f.store.retrieveCorrectiveAuthorization(lookup)).deferred()).toEqual(issued);
       expect(corrected.version).not.toEqual(lookup.journal);
@@ -1644,15 +1835,18 @@ test(
       ).toThrow('corrective authorization instruction differs');
       expect(f.store.assertCorrectiveExecution(f.identity, 1, issued)).toBeUndefined();
       expect(f.store.assertCorrectiveExecutionForWork(f.identity.work_id, 1, issued)).toBeUndefined();
+
       const correctiveProducer = f.ledger.beginSessionProducer({
         ...f.producerInput,
         phase: 'initialize',
         runId: issued.engine_run_id,
       });
+
       f.store.assertSessionProducerCurrent(correctiveProducer);
       f.store.settleSessionProducer(correctiveProducer, corrected.version);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(corrected);
+
       const producerOperation = requiredValue(
         f.database
           .query<{ payload: string }, [string, string]>(
@@ -1661,6 +1855,7 @@ test(
           .get(f.store.workspaceId, correctiveProducer.operation.operation_key),
         'settled corrective producer operation',
       );
+
       expect(parseJsonRecord(producerOperation.payload)).toMatchObject({
         status: 'applied',
         terminal_revision: 3,
@@ -1697,10 +1892,12 @@ test(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(corrected);
       expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+
       const archived = requiredValue(
         journal.state.completed.flatMap((wave) => wave.items).find((item) => item.observation !== null),
         'Original completed corrective archive item',
       );
+
       const archivedIdentity = requiredValue(archived.observation, 'Original complete archive observation');
       expect(f.store.findArchivedReportedObservation(f.identity.work_id, 1, archivedIdentity)).toEqual(archived);
       expect(() =>
@@ -1715,6 +1912,7 @@ test(
       expect(f.store.findArchivedReportedObservation(f.identity.work_id, 2, archivedIdentity)).toBeNull();
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(corrected);
+
       const correctiveRequest = {
         identity: f.identity,
         expectedWork: after.workVersion,
@@ -1725,23 +1923,31 @@ test(
         requestDigest: canonicalJsonDigest({ fixture: 'corrective-claim', authorization: issued.authorization }),
         lease: after.work.lease,
       };
+
       const authorizedWorkVersion = after.workVersion;
+
       const authorizedWork = requiredValue(
         authorizedRows.host.find((row) => row.kind === 'work' && row.digest === authorizedWorkVersion.digest),
         'authorized corrective Work preimage',
       );
+
       const authorityIndex = after.work.lifecycle.references.findIndex(
         (ref) => ref.path === issued.authorization.path && ref.sha256 === issued.authorization.sha256,
       );
+
       expect(authorityIndex).toBeGreaterThanOrEqual(0);
+
       const replaceWork = f.database.query(
         "UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
       );
+
       const authorizedRecovery = recoveryRows();
+
       for (const mode of ['missing-reference', 'different-generation'] as const) {
         const probeAuthorityBytes = Buffer.from(
           canonicalJson({ ...authority, correction_generation: authority.correction_generation + 1 }),
         );
+
         const probeWork = {
           ...after.work,
           lifecycle: {
@@ -1756,8 +1962,10 @@ test(
                   ),
           },
         };
+
         const changedPayload = canonicalJson(probeWork),
           changedDigest = canonicalJsonDigest(probeWork);
+
         expect(
           replaceWork.run(
             changedPayload,
@@ -1769,6 +1977,7 @@ test(
           ).changes,
         ).toBe(1);
         let authorityFailure: { error: unknown } | undefined;
+
         try {
           if (mode === 'different-generation') writeFileSync(authorityPath, probeAuthorityBytes);
           expect(() =>
@@ -1784,6 +1993,7 @@ test(
             ),
           });
           expect(recoveryRows()).toEqual(authorizedRecovery);
+
           for (const artifact of retainedArtifacts)
             expect(readFileSync(artifact.file)).toEqual(
               mode === 'different-generation' && artifact.file === authorityPath ? probeAuthorityBytes : artifact.bytes,
@@ -1813,9 +2023,12 @@ test(
             authorityFailure,
           );
         }
+
         expect(readFixtureHostRows(f.database)).toEqual(authorizedRows);
+
         for (const artifact of retainedArtifacts) expect(readFileSync(artifact.file)).toEqual(artifact.bytes);
       }
+
       const claimed = f.store.claimWorkflowAttempt(correctiveRequest);
       expect(claimed.attempt.correction_generation).toBe(1);
       expect(claimed.attempt.correction_authorization).toEqual(issued.authorization);
@@ -1841,9 +2054,11 @@ test(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(terminal);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(corrected);
       expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+
       const producerRows = f.database.query<{ record_key: string; payload: string }, [string]>(
         "SELECT record_key,payload FROM agent_host_governance WHERE workspace_id=? AND store_id='vida-session-producers' AND kind='operation' ORDER BY record_key",
       );
+
       const producerKeysBefore = new Set(producerRows.all(f.store.workspaceId).map((row) => row.record_key));
       let correctiveBridge: MastraSessionBridge | undefined;
       await withInitialSourceCleanup(
@@ -1857,10 +2072,12 @@ test(
             correctiveExecution: issued,
           });
           const started = await correctiveBridge.start(corrected.state.source_scope);
+
           const startedJournal = requiredValue(
             f.store.readWorkSessionJournal(f.identity),
             'prepared corrective producer Journal',
           );
+
           expect(started.run_id).toBe(issued.engine_run_id);
           expect(started.status).toBe('suspended');
           expect(startedJournal.state.corrective_execution).toEqual(issued);
@@ -1869,21 +2086,26 @@ test(
           expect(startedJournal.state.completed).toEqual([]);
           expect(startedJournal.state.items.map((item) => item.request)).toEqual([...started.requests]);
           expect(startedJournal.state.items.length).toBeGreaterThan(0);
+
           for (const item of startedJournal.state.items) {
             expect(item.issue_id).toBeNull();
             expect(item.observation).toBeNull();
             expect(item.request.run_id).toBe(issued.engine_run_id);
             expect(issued.stage_ids).toContain(item.request.stage_id);
           }
+
           expect(f.store.readHostStateSnapshot(f.identity).work?.execution.assignment_attempts).toEqual(
             terminal.work.execution.assignment_attempts,
           );
           expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+
           const operations = producerRows
             .all(f.store.workspaceId)
             .filter((row) => !producerKeysBefore.has(row.record_key))
             .map((row) => parseJsonRecord(row.payload));
+
           expect(operations).toHaveLength(2);
+
           for (const operation of operations)
             expect(operation).toMatchObject({ status: 'applied', terminal_revision: 3 });
           const expectedStartDigest = canonicalJsonDigest({ engine: started, journal: startedJournal.version });
@@ -1920,6 +2142,7 @@ test(
     const f = await createFailedFinalCorrectionFixture('passing');
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       if (performance.now() >= deadline) throw new Error('Host assurance fixture exceeded the case deadline.');
       const journal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'Completed assurance Journal');
@@ -1944,6 +2167,7 @@ test(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(unprepared);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
       expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
+
       let assurance = prepareFinalAssurance({
         root: f.root,
         config: f.config,
@@ -1952,6 +2176,7 @@ test(
         journal: { ...journal, resume_status: mastraLedgerStatus(journal.state) },
         preparationPath: f.preparationPath,
       });
+
       const before = readPresentSnapshot(f.store, f.identity),
         packet = assurance.state.packet,
         save = (next: typeof assurance.state, expected = assurance.version) =>
@@ -1963,6 +2188,7 @@ test(
             expectedLedger: before.ledgerVersion,
             next,
           });
+
       expect(before.work.lifecycle.phase).toBe('VERIFY');
       expect(assurance.state.actions).toHaveLength(6);
       expect(finalAssuranceStatus(assurance.state)).toBe('ready');
@@ -1984,10 +2210,13 @@ test(
       ).toThrow('final assurance has stale or foreign lifecycle binding');
       expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+
       const changedBytesRefusal = (relative: string, operation: () => unknown, message: string) => {
         const file = path.join(f.root, relative),
           bytes = readFileSync(file);
+
         let bodyFailure: { error: unknown } | undefined;
+
         try {
           writeFileSync(file, Buffer.concat([bytes, Buffer.from('\n')]));
           expect(operation).toThrow(message);
@@ -2002,14 +2231,17 @@ test(
             [
               () => {
                 writeFileSync(file, bytes);
+
                 return undefined;
               },
             ],
             bodyFailure,
           );
         }
+
         expect(readFileSync(file)).toEqual(bytes);
       };
+
       changedBytesRefusal(
         requiredValue(before.work.lifecycle.scope.allowed_paths[0], 'Admitted Source path'),
         () => save(issued),
@@ -2028,17 +2260,21 @@ test(
       );
       assurance = save(issued);
       expect(finalAssuranceStatus(assurance.state)).toBe('issued_outcome_uncertain');
+
       const checks = {
         scope_and_trace: 'pass',
         tests_security_rollback: 'pass',
         evidence_invalidation_binding: 'pass',
       } as const;
+
       for (const kind of ['review', 'reverse'] as const) {
         if (kind === 'reverse') assurance = save(issueFinalAssuranceWave(assurance.state));
+
         for (const action of assurance.state.actions.filter((entry) => entry.kind === kind)) {
           const review = assurance.state.actions.find(
             (entry) => entry.kind === 'review' && entry.perspective === action.perspective,
           );
+
           const binding = {
             work_id: packet.work_id,
             attempt: packet.attempt,
@@ -2055,6 +2291,7 @@ test(
             evidence_refs: [`local://fixture/synthetic-host-${kind}-${action.perspective}`],
             checks,
           };
+
           const report: FinalAssuranceReport =
             kind === 'review'
               ? { ...binding, schema: 'FinalAssuranceReview/v1', perspective: action.perspective, findings: [] }
@@ -2064,8 +2301,10 @@ test(
                   review_action_id: requiredValue(review, 'Matching review').action_id,
                   review_issue_id: requiredValue(review?.issue_id, 'Matching issued review'),
                 };
+
           const next = reportFinalAssurance(assurance.state, report),
             priorVersion = assurance.version;
+
           assurance = save(next);
           expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
           expect(reportFinalAssurance(assurance.state, report)).toBe(assurance.state);
@@ -2074,6 +2313,7 @@ test(
           expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
         }
       }
+
       expect(finalAssuranceStatus(assurance.state)).toBe('reviewed');
       const manifestPath = `.agent/work/${f.identity.work_id}/delivery.json`;
       writeFileSync(
@@ -2089,6 +2329,7 @@ test(
       );
       const references = finalAssuranceReceiptReferences(f.root, before.work, assurance.state);
       expect(references).toHaveLength(8);
+
       const request = {
         identity: f.identity,
         attempt: 1,
@@ -2103,6 +2344,7 @@ test(
           work_id: f.identity.work_id,
         },
       };
+
       const denied: readonly [Partial<typeof request>, string][] = [
         [
           { expectedWork: { ...before.workVersion, revision: before.workVersion.revision + 1 } },
@@ -2134,12 +2376,14 @@ test(
           'assurance reference bytes changed',
         ],
       ];
+
       for (const [change, message] of denied) {
         expect(() => f.store.commitFinalAssuranceDelivery({ ...request, ...change })).toThrow(message);
         expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
         expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
         expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
       }
+
       changedBytesRefusal(
         requiredValue(references[0], 'Bound review reference').path,
         () => f.store.commitFinalAssuranceDelivery(request),
@@ -2168,6 +2412,7 @@ test(
         }),
       ).toThrow('final assurance cannot progress after delivery');
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(delivered);
+
       if (performance.now() >= deadline) throw new Error('Host final assurance exceeded the case deadline.');
       completed = true;
     } catch (error) {
@@ -2178,6 +2423,7 @@ test(
         [
           () => {
             f.close(() => completed && performance.now() < deadline);
+
             return undefined;
           },
         ],
@@ -2195,6 +2441,7 @@ test(
     const f = await createFailedFinalCorrectionFixture();
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       if (performance.now() >= deadline) throw new Error('Native rebind fixture setup exhausted its deadline');
       prepareLifecycleForCorrection({
@@ -2207,6 +2454,7 @@ test(
       });
       const before = f.store.readHostStateSnapshot(f.identity);
       const journal = f.store.readWorkSessionJournal(f.identity);
+
       if (
         !before.work?.lease ||
         !before.work.execution.run_id ||
@@ -2230,13 +2478,16 @@ test(
             ref.implementation_fingerprint === null,
         ),
       ).toBeDefined();
+
       const failed = [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)].find(
         (item) => item.observation?.status === 'reported_failed',
       );
+
       if (!failed?.issue_id) throw new Error('Native rebind needs its actual failed Journal issue');
       const principal = 'fixture:host-runtime-rebind';
       let rejectAuthorization = false;
       // Controlled qualification seam only; this does not attest installed runtime code.
+
       const verifier: RuntimeCodeRebindVerifier = {
         principal,
         verify: (request) => ({
@@ -2249,6 +2500,7 @@ test(
           owner_correction_pointer: request.focusedFailureCorrection!.ownerCorrectionPointer,
         }),
       };
+
       const checked = new HostStateStore(
         f.database,
         f.store.workspaceId,
@@ -2259,6 +2511,7 @@ test(
         f.root,
         verifier,
       );
+
       const request: RuntimeCodeRebindRequest = {
         identity: f.identity,
         attempt: 1,
@@ -2276,11 +2529,15 @@ test(
         successorManifestDigest: canonicalJsonDigest('fixture:host-runtime-successor-manifest'),
         focusedFailureCorrection: { ownerCorrectionPointer: 'fixture:host-correct-known-failure' },
       };
+
       const rowsBefore = readFixtureHostRows(f.database);
+
       const receiptTable = f.database.query<SqliteNameRow, []>(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_runtime_code_rebind'",
       );
+
       expect(receiptTable.get()).toBeNull();
+
       const denied: readonly [Partial<RuntimeCodeRebindRequest>, string][] = [
         [
           { expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 } },
@@ -2304,6 +2561,7 @@ test(
         ],
         [{ issueId: randomUUID() }, 'VERIFY rebind requires exact accepted negative report'],
       ];
+
       for (const [change, message] of denied) {
         const failure = await rejectionReason(checked.rebindRuntimeCode({ ...request, ...change }));
         expect(() => {
@@ -2312,6 +2570,7 @@ test(
         expect(readFixtureHostRows(f.database)).toEqual(rowsBefore);
         expect(receiptTable.get()).toBeNull();
       }
+
       rejectAuthorization = true;
       const deniedAuthorization = await rejectionReason(checked.rebindRuntimeCode(request));
       expect(() => {
@@ -2330,8 +2589,10 @@ test(
       expect(checked.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(receiptTable.get()).toBeNull();
       f.database.exec('DROP TRIGGER reject_host_runtime_rebind');
+
       if (performance.now() >= deadline) throw new Error('Native rebind denials exhausted the case deadline');
       const after = await checked.rebindRuntimeCode(request);
+
       if (!after.work) throw new Error('Native rebind lost its Work');
       expect(after.work.binding).toEqual({
         ...before.work.binding,
@@ -2345,9 +2606,11 @@ test(
       expect(after.work.lifecycle.phase).toBe('VERIFY');
       expect(after.work.lifecycle.seal).toEqual(before.work.lifecycle.seal);
       expect(after.work.lifecycle.assurance).toEqual(before.work.lifecycle.assurance);
+
       const implementation = before.work.lifecycle.references.find(
         (ref) => ref.kind === 'implementation_result' && ref.disposition === 'current',
       );
+
       if (!implementation) throw new Error('Native rebind lost its source implementation evidence');
       expect(after.work.lifecycle.references).toContainEqual(implementation);
       expect(checked.readFinalAssurance(f.identity, 1)).toBeNull();
@@ -2355,10 +2618,13 @@ test(
         'delivery requires three reviews',
       );
       expect(checked.readWorkSessionJournal(f.identity)).toEqual(journal);
+
       const receiptQuery = f.database.query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       );
+
       const row = receiptQuery.get(f.store.workspaceId, f.identity.work_id, 1, request.actionId);
+
       if (!row) throw new Error('Native rebind receipt is missing');
       const receipt = parseJsonRecord(row.payload);
       expect(canonicalJsonDigest(receipt)).toBe(row.digest);
@@ -2374,6 +2640,7 @@ test(
           terminal_attempt_ids: before.work.execution.assignment_attempts.map((entry) => entry.attempt_id),
         },
       });
+
       const reopened = new HostStateStore(
         f.database,
         f.store.workspaceId,
@@ -2384,6 +2651,7 @@ test(
         f.root,
         verifier,
       );
+
       expect(reopened.readHostStateSnapshot(f.identity)).toEqual(after);
       expect(reopened.readWorkSessionJournal(f.identity)).toEqual(journal);
       const rowsBeforeOmission = readFixtureHostRows(f.database);
@@ -2392,9 +2660,11 @@ test(
       expect(Object.hasOwn(withoutBindingHistory, 'binding_history')).toBe(false);
       const omittedPayload = canonicalJson(withoutBindingHistory);
       const omittedDigest = canonicalJsonDigest(withoutBindingHistory);
+
       const replaceReceipt = f.database.query(
         'UPDATE agent_host_runtime_code_rebind SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=? AND payload=? AND digest=?',
       );
+
       expect(
         replaceReceipt.run(
           omittedPayload,
@@ -2408,6 +2678,7 @@ test(
         ).changes,
       ).toBe(1);
       let omissionFailure: { error: unknown } | undefined;
+
       try {
         expect(() => reopened.readHostStateSnapshot(f.identity)).toThrow('attempt assignment binding invalid');
         expect(readFixtureHostRows(f.database)).toEqual(rowsBeforeOmission);
@@ -2437,13 +2708,16 @@ test(
           omissionFailure,
         );
       }
+
       expect(readFixtureHostRows(f.database)).toEqual(rowsBeforeOmission);
       const staleRetry = await rejectionReason(checked.rebindRuntimeCode(request));
       expect(() => {
         throw staleRetry;
       }).toThrow('state compare-and-swap conflict');
       expect(reopened.readHostStateSnapshot(f.identity)).toEqual(after);
+
       if (!after.workVersion || !after.ledgerVersion) throw new Error('Rebound Host versions are missing');
+
       const correctionRequest = {
         identity: f.identity,
         attempt: 1,
@@ -2454,6 +2728,7 @@ test(
         userInstructionRef: 'fixture:explicit-post-rebind-correction',
         config: f.config,
       };
+
       const reboundRows = readFixtureHostRows(f.database);
       expect(() => reopened.authorizeCorrectiveExecution({ ...correctionRequest, userInstructionRef: ' ' })).toThrow(
         'attributable corrective authorization missing',
@@ -2465,6 +2740,7 @@ test(
       const issued = reopened.authorizeCorrectiveExecution(correctionRequest);
       const corrected = reopened.readHostStateSnapshot(f.identity);
       const correctedJournal = reopened.readWorkSessionJournal(f.identity);
+
       if (!corrected.work || !correctedJournal) throw new Error('Explicit rebind correction lost its state');
       expect(corrected.work.lifecycle.phase).toBe('EXECUTE');
       expect(corrected.work.lifecycle.seal).toBeNull();
@@ -2484,6 +2760,7 @@ test(
       expect(issued.base_run_id).toBe(before.work.execution.run_id);
       expect(issued.stage_ids).toEqual(correctionRequest.stageIds);
       expect(reopened.assertCorrectiveExecution(f.identity, 1, issued)).toBeUndefined();
+
       const recovery = parseJsonRecord(
         readFileSync(
           path.join(
@@ -2495,11 +2772,13 @@ test(
           'utf8',
         ),
       );
+
       expect(recovery.original_journal).toEqual({ version: journal.version, state: journal.state });
       expect(recovery.original_work).toEqual(after.work);
       expect(() => reopened.authorizeCorrectiveExecution(correctionRequest)).toThrow('state compare-and-swap conflict');
       expect(reopened.readHostStateSnapshot(f.identity)).toEqual(corrected);
       expect(reopened.readWorkSessionJournal(f.identity)).toEqual(correctedJournal);
+
       if (performance.now() >= deadline) throw new Error('Native rebind body exhausted its deadline');
       completed = true;
     } catch (error) {
@@ -2523,20 +2802,26 @@ test('Host artifact mutation preserves primary and rollback failures with native
   const f = createAutomaticWorkAdmissionFixture(false, true);
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const admission = f.prepare('host-guarded-mutation', 'fixture:guarded-owner');
     const admitted = f.admit(admission);
+
     if (!admitted.host.work) throw new Error('Guarded mutation fixture has no admitted Work');
     const binding = admitted.host.work.binding;
+
     const identity: WorkIdentity = {
       repository_id: binding.repository_id,
       project_ids: binding.project_ids,
       integrations_digest: binding.integrations_digest,
       work_id: admission.context.work_id,
     };
+
     const before = presentSnapshot(f.store.readHostStateSnapshot(identity));
     const journal = f.store.readWorkSessionJournal(identity);
+
     if (!journal) throw new Error('Guarded mutation fixture has no current Journal');
+
     const guard = {
       repositoryRoot: f.root,
       identity,
@@ -2546,6 +2831,7 @@ test('Host artifact mutation preserves primary and rollback failures with native
       expectedJournal: journal.version,
       expectedMaintenanceGeneration: before.maintenanceGeneration,
     };
+
     const artifact = path.join(f.root, '.agent/work', identity.work_id, 'guarded-artifact.json');
     writeFileSync(artifact, 'before');
     f.database.exec('CREATE TABLE fixture_guarded_mutation (value TEXT NOT NULL)');
@@ -2557,6 +2843,7 @@ test('Host artifact mutation preserves primary and rollback failures with native
     expect(queryOnly.get()?.query_only).toBe(0);
     f.database.exec('PRAGMA query_only=ON');
     let readonlyFailure: { error: unknown } | undefined;
+
     try {
       const denied = await rejectionReason(
         f.store.withHistoricalNormalizationMutation({
@@ -2569,7 +2856,9 @@ test('Host artifact mutation preserves primary and rollback failures with native
           },
         }),
       );
+
       expect(denied).toBeInstanceOf(Error);
+
       if (!(denied instanceof Error)) throw new Error('Native readonly denial must retain its SQLite error');
       expect(Reflect.get(denied, 'code')).toBe('SQLITE_READONLY');
       expect(f.database.inTransaction).toBe(false);
@@ -2591,7 +2880,9 @@ test('Host artifact mutation preserves primary and rollback failures with native
         readonlyFailure,
       );
     }
+
     expect(queryOnly.get()?.query_only).toBe(0);
+
     for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal'] as const) {
       const denied = await rejectionReason(
         f.store.withHistoricalNormalizationMutation({
@@ -2605,6 +2896,7 @@ test('Host artifact mutation preserves primary and rollback failures with native
           },
         }),
       );
+
       expect(() => {
         throw denied;
       }).toThrow(
@@ -2612,20 +2904,24 @@ test('Host artifact mutation preserves primary and rollback failures with native
       );
       expect(readFixtureHostRows(f.database)).toEqual(rows);
     }
+
     expect(entered).toBe(0);
     expect(restored).toBe(0);
+
     const published = await f.store.withHistoricalNormalizationMutation({
       ...guard,
       action: async () => {
         expect(() => f.store.recordAdmissionAttempt('guarded-reentrant-writer', 1, {})).toThrow();
         f.database.query('INSERT INTO fixture_guarded_mutation VALUES (?)').run('committed');
         writeFileSync(artifact, 'published');
+
         return { value: readFileSync(artifact, 'utf8') };
       },
       rollback: () => {
         restored += 1;
       },
     });
+
     expect(published).toEqual({ value: 'published' });
     expect(values()).toEqual([{ value: 'committed' }]);
     expect(
@@ -2638,11 +2934,13 @@ test('Host artifact mutation preserves primary and rollback failures with native
     expect(restored).toBe(0);
     const primary = new Error('fixture guarded body failure');
     const rollback = new Error('fixture guarded restoration failure');
+
     const failures = [
       { primary, rollback: undefined },
       { primary, rollback: { error: rollback } },
       { primary: undefined, rollback: { error: undefined } },
     ];
+
     for (const mode of ['historical', 'working'] as const)
       for (const failure of failures) {
         const action = () => {
@@ -2650,11 +2948,14 @@ test('Host artifact mutation preserves primary and rollback failures with native
           f.database.query('INSERT INTO fixture_guarded_mutation VALUES (?)').run('rolled-back');
           throw failure.primary;
         };
+
         const restore = () => {
           restored += 1;
           writeFileSync(artifact, 'published');
+
           if (failure.rollback) throw failure.rollback.error;
         };
+
         const reason = await rejectionReason(
           Promise.resolve().then(() =>
             mode === 'historical'
@@ -2662,8 +2963,10 @@ test('Host artifact mutation preserves primary and rollback failures with native
               : f.store.withWorkingMutation(f.root, guard.expectedMaintenanceGeneration, action, restore),
           ),
         );
+
         if (failure.rollback) {
           expect(reason).toBeInstanceOf(AggregateError);
+
           if (!(reason instanceof AggregateError))
             throw new Error('Both guarded mutation failures must remain inspectable');
           expect(reason.errors).toEqual([failure.primary, failure.rollback.error]);
@@ -2689,13 +2992,17 @@ test('Host artifact mutation preserves primary and rollback failures with native
               )),
         ).toBe('ready');
       }
+
     expect(restored).toBe(6);
     const sqlRollback = new Error('fixture SQL rollback failure');
     const nativeExec = f.database.exec.bind(f.database);
+
     const exec = spyOn(f.database, 'exec').mockImplementation((sql) => {
       if (sql === 'ROLLBACK') throw sqlRollback;
+
       return nativeExec(sql);
     });
+
     try {
       const reason = await rejectionReason(
         f.store.withHistoricalNormalizationMutation({
@@ -2708,15 +3015,19 @@ test('Host artifact mutation preserves primary and rollback failures with native
           },
         }),
       );
+
       expect(reason).toBeInstanceOf(AggregateError);
+
       if (!(reason instanceof AggregateError)) throw new Error('All guarded mutation failures must remain inspectable');
       expect(reason.errors).toEqual([primary, rollback, sqlRollback]);
       expect(reason.cause).toBe(primary);
       expect(f.database.inTransaction).toBe(true);
     } finally {
       exec.mockRestore();
+
       if (f.database.inTransaction) f.database.exec('ROLLBACK');
     }
+
     expect(f.database.inTransaction).toBe(false);
     expect(readFixtureHostRows(f.database)).toEqual(rows);
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
@@ -2741,19 +3052,23 @@ test('Host unprepared release rolls back both rows and retries the retained requ
   const f = createAutomaticWorkAdmissionFixture(false, true);
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const peerInput = f.prepare('unprepared-disjoint-peer', 'fixture:unprepared-peer', 'fixture:peer-session');
     const peer = presentSnapshot(f.admit(peerInput).host);
+
     const peerIdentity: WorkIdentity = {
       repository_id: peer.work.binding.repository_id,
       project_ids: peer.work.binding.project_ids,
       integrations_digest: peer.work.binding.integrations_digest,
       work_id: peerInput.context.work_id,
     };
+
     const peerTicket = requiredValue(
       peer.ledger.tickets.find((item) => item.ticket_id === peer.work.lease?.ticket_id),
       'Earlier unprepared disjoint peer ticket',
     );
+
     const peerClaims = peer.ledger.claims.filter((item) => item.ticket_id === peerTicket.ticket_id);
     expect(peerTicket.status).toBe('active');
     expect(peerTicket.exclusive_resources).toEqual(['execution:' + peerIdentity.work_id]);
@@ -2771,13 +3086,16 @@ test('Host unprepared release rolls back both rows and retries the retained requ
       }),
     );
     const admitted = admitLocalSessionWork(admission);
+
     if (!admitted.host.work) throw new Error('Unprepared admission did not persist its Host work.');
+
     const identity: WorkIdentity = {
       repository_id: admitted.host.work.binding.repository_id,
       project_ids: admitted.host.work.binding.project_ids,
       integrations_digest: admitted.host.work.binding.integrations_digest,
       work_id: admission.context.work_id,
     };
+
     const context = {
       identity,
       attempt: 1,
@@ -2785,17 +3103,21 @@ test('Host unprepared release rolls back both rows and retries the retained requ
       decisionPointer: 'fixture:release-unprepared',
       config: f.config,
     };
+
     const before = f.store.readHostStateSnapshot(identity);
+
     if (!before.work) throw new Error('Unprepared Host work is missing before inspection.');
     expect(() => f.store.inspectUnpreparedWorkRecovery(context)).toThrow('preparation engine unavailable');
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
     expect(existsSync(path.join(f.root, sessionBridgeDatabaseRelativePath(f.config)))).toBe(false);
     const engine = new Database(path.join(f.root, sessionBridgeDatabaseRelativePath(f.config)));
+
     try {
       engine.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot TEXT)');
     } finally {
       engine.close();
     }
+
     const request = f.store.inspectUnpreparedWorkRecovery(context);
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
     expect(f.store.readWorkSessionJournal(identity)).toBeNull();
@@ -2805,6 +3127,7 @@ test('Host unprepared release rolls back both rows and retries the retained requ
     f.database.exec(
       "CREATE TEMP TRIGGER deny_host_release BEFORE UPDATE ON agent_host_state WHEN OLD.kind='ledger' BEGIN SELECT RAISE(ABORT, 'controlled ledger publication failure'); END",
     );
+
     try {
       expect(() => f.store.releaseUnpreparedWork(context, request)).toThrow('controlled ledger publication failure');
       expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
@@ -2812,7 +3135,9 @@ test('Host unprepared release rolls back both rows and retries the retained requ
     } finally {
       f.database.exec('DROP TRIGGER deny_host_release');
     }
+
     const released = f.store.releaseUnpreparedWork(context, request);
+
     if (!released.work || !released.ledger) throw new Error('Release did not preserve its Host rows.');
     expect(released.work.lease).toBeNull();
     expect(released.work.execution.status).toBe('suspended');
@@ -2866,17 +3191,21 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
   const f = createAutomaticWorkAdmissionFixture(false, true);
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const input = f.prepare('host-empty-task-source', 'fixture:task-source-owner');
     const admitted = f.admit(input);
+
     if (!admitted.host.work?.lease) throw new Error('Task-source fixture has no active owner.');
     const binding = admitted.host.work.binding;
+
     const workIdentity: WorkIdentity = {
       repository_id: binding.repository_id,
       project_ids: binding.project_ids,
       integrations_digest: binding.integrations_digest,
       work_id: input.context.work_id,
     };
+
     const read = () => f.store.readCurrentTaskSourceBinding(workIdentity, input.nativeSessionHandle, 1);
     const before = f.store.readHostStateSnapshot(workIdentity);
     expect(read()).toBeNull();
@@ -2906,6 +3235,7 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
       f.database.transaction(() => initializeTaskSourceBindingWorkProjectionSchema(f.database)).immediate(),
     ).toThrow('task source schema requires an unshared database');
     const index = 'agent_host_task_source_binding_operation_work';
+
     for (const definition of [
       `CREATE INDEX ${index} ON agent_host_task_source_binding_operation(workspace_id,operation_id,work_id)`,
       `CREATE INDEX ${index} ON agent_host_task_source_binding_operation(workspace_id,work_id,operation_id DESC)`,
@@ -2923,6 +3253,7 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
       ).toBe(definition);
       expect(f.store.readHostStateSnapshot(workIdentity)).toEqual(before);
     }
+
     f.database.exec(`DROP INDEX ${index}`);
     initializeTaskSourceBindingWorkProjectionSchema(f.database);
     expect(read()).toBeNull();
@@ -2948,15 +3279,18 @@ test('task-source preparation and inspection persist one retry-stable operation 
   const f = createTaskSourceHostFixture();
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const input = { request: f.request, identity: f.identity, verifyCurrent: f.trustedVerifyCurrent };
     const absentIdentity = { ...f.identity, work_id: 'task-source-absent-work' };
     const verifyAbsent = mock(f.trustedVerifyCurrent);
+
     const absentInput = {
       request: { ...f.request, work_id: absentIdentity.work_id },
       identity: absentIdentity,
       verifyCurrent: verifyAbsent,
     };
+
     const catalog = f.database.query('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
     const catalogBefore = catalog.all();
     const nativeBefore = readFixtureHostRows(f.database);
@@ -3009,19 +3343,23 @@ test('task-source preparation and inspection persist one retry-stable operation 
     ).toBe(f.identity.work_id);
     expect(f.prepare()).toEqual(prepared);
     expect(f.store.inspectTaskSourceBindingOperation(input)).toEqual({ ...prepared, status: 'inspected' });
+
     const missing = {
       ...f.request,
       operation_id: 'task-source-not-prepared',
       request_id: 'task-source-not-prepared-request',
     };
+
     expect(f.store.inspectTaskSourceBindingOperation({ ...input, request: missing }).status).toBe('not_found');
     expect(() =>
       f.store.prepareTaskSourceBindingOperation({ ...input, request: { ...f.request, request_id: 'changed-request' } }),
     ).toThrow('task source operation retry changed');
+
     const changedAuthority = () => ({
       source_authorization_sha256: 'd'.repeat(64),
       source_scope_digest: f.journal.source_scope!.digest,
     });
+
     expect(() => f.prepare(changedAuthority)).toThrow('task source operation retry changed');
     expect(() => f.store.inspectTaskSourceBindingOperation({ ...input, verifyCurrent: changedAuthority })).toThrow(
       'task source inspection request or current authority differs',
@@ -3044,6 +3382,7 @@ test('task-source preparation and inspection persist one retry-stable operation 
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
     expect(f.store.inspectTaskSourceBindingOperation(input)).toEqual({ ...prepared, status: 'inspected' });
+
     if (performance.now() >= deadline) throw new Error('TaskSource projected preparation exceeded its case deadline');
     completed = true;
   } catch (error) {
@@ -3054,6 +3393,7 @@ test('task-source preparation and inspection persist one retry-stable operation 
       [
         () => {
           f.close(() => completed && performance.now() < deadline);
+
           if (performance.now() >= deadline) throw new Error('TaskSource projected cleanup exceeded its case deadline');
         },
       ],
@@ -3068,6 +3408,7 @@ test('task-source expired owner denies preparation and inspection before the tru
   const clock = spyOn(Date, 'now').mockReturnValue(expires + 1);
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const before = f.store.readHostStateSnapshot(f.identity);
     const journalBefore = f.store.readWorkSessionJournal(f.identity);
@@ -3103,6 +3444,7 @@ test('task-source trusted-verifier and CAS denials roll back native preparation 
   const f = createTaskSourceHostFixture();
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const before = f.store.readHostStateSnapshot(f.identity);
     const journalBefore = f.store.readWorkSessionJournal(f.identity);
@@ -3112,14 +3454,17 @@ test('task-source trusted-verifier and CAS denials roll back native preparation 
         throw denial;
       }),
     ).toThrow(denial);
+
     const invalid = () => ({
       source_authorization_sha256: 'invalid',
       source_scope_digest: f.journal.source_scope!.digest,
     });
+
     expect(() => f.prepare(invalid)).toThrow('task source preparation authorization is invalid');
     expect(() =>
       f.store.inspectTaskSourceBindingOperation({ request: f.request, identity: f.identity, verifyCurrent: invalid }),
     ).toThrow('task source inspection authorization is invalid');
+
     for (const expected_host of [
       {
         ...f.request.expected_host,
@@ -3153,6 +3498,7 @@ test('task-source trusted-verifier and CAS denials roll back native preparation 
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
     }
+
     const prepared = f.prepare();
     expect(prepared.status).toBe('prepared');
     expect(() =>
@@ -3183,13 +3529,17 @@ test('task-source trusted-verifier and CAS denials roll back native preparation 
 
 test('task-source inspection preserves ownership and permits a distinct proposal after its observed report', async () => {
   const deadline = performance.now() + 5_000;
+
   const policy = mock(async ({ request }: { request: Parameters<typeof trustedTaskSourcePolicyDecision>[0] }) => {
     expect(request.operation_id).toBe('task-source-op-expiry-after-inspect');
+
     return trustedTaskSourcePolicyDecision(request);
   });
+
   const f = createTaskSourceHostFixture({ policyVerifier: policy });
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const { branch_ref: _branch, ...base } = f.request;
     const request = { ...base, operation: 'inspect' as const, source_root: f.root };
@@ -3213,6 +3563,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       status: 'already_issued',
       command_argv: null,
     });
+
     const actionVersion = requiredValue(
       f.database
         .query<StateVersion, [string]>(
@@ -3221,6 +3572,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
         .get(request.operation_id),
       'Issued inspection state version',
     );
+
     const report: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: request.operation,
@@ -3243,6 +3595,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
         },
       }),
     };
+
     const reportInput = { ...input, report, expectedActionStateVersion: actionVersion };
     const observed = f.store.reportTaskSourceBindingOperation(reportInput);
     expect(observed).toMatchObject({
@@ -3262,10 +3615,13 @@ test('task-source inspection preserves ownership and permits a distinct proposal
     expect(readFixtureHostRows(f.database)).toEqual(nativeBefore);
     expect(policy).not.toHaveBeenCalled();
     expect(existsSync(path.join(f.root, 'task-source'))).toBe(false);
+
     const inspectRow = f.database.query<{ payload: string; digest: string }, [string]>(
       'SELECT payload,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
     );
+
     const inspectBefore = requiredValue(inspectRow.get(request.operation_id), 'reported inspection row');
+
     const started = f.store.claimWorkflowAttempt({
       identity: f.identity,
       expectedWork: before.workVersion,
@@ -3276,16 +3632,19 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       requestDigest: canonicalJsonDigest(report),
       lease: requiredValue(before.work.lease, 'TaskSource history owner'),
     });
+
     const terminal = f.store.completeWorkflowAttempt(started, { observation_digest: canonicalJsonDigest(report) });
     const withHistory = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     expect(terminal.attempt.status).toBe('completed');
     expect(withHistory.work.execution.assignment_attempts).toEqual([terminal.attempt]);
+
     const proposal = {
       ...f.request,
       operation_id: f.request.operation_id + '-after-inspect',
       request_id: f.request.request_id + '-after-inspect',
       expected_host: { ...f.request.expected_host, work: withHistory.workVersion, ledger: withHistory.ledgerVersion },
     };
+
     const proposalInput = { request: proposal, identity: f.identity };
     f.store.prepareTaskSourceBindingOperation({ ...proposalInput, verifyCurrent: f.trustedVerifyCurrent });
     expect(f.store.inspectTaskSourceBindingAction({ ...proposalInput, verifyCurrent: f.trustedVerifyCurrent })).toEqual(
@@ -3306,6 +3665,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
     expect(proposalIssue.command_argv).not.toBeNull();
     expect(policy).toHaveBeenCalledTimes(1);
     const reserved = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
+
     const retainedTransition = requiredValue(
       f.database
         .query<{ payload: string; digest: string }, [string, string]>(
@@ -3314,6 +3674,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
         .get(f.store.workspaceId, proposal.operation_id),
       'retained TaskSource transition',
     );
+
     const transition = parseJsonRecord(retainedTransition.payload);
     expect(transition).toMatchObject({
       schema: 'TaskSourceResourceTransitionReceipt/v2',
@@ -3349,6 +3710,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       [
         () => {
           f.close(false, completed ? 'issued proposal without observation; no replay' : 'failed or timed out');
+
           if (performance.now() >= deadline) throw new Error('TaskSource inspection cleanup exhausted its deadline');
         },
       ],
@@ -3359,19 +3721,23 @@ test('task-source inspection preserves ownership and permits a distinct proposal
 
 test('task-source issued and UNKNOWN actions retain reservations without exposing replay argv', async () => {
   const retainedResources = ['branch:refs/heads/accepted-source', 'execution:task-source-expiry'];
+
   const policy = mock(
     async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) =>
       trustedTaskSourcePolicyDecision(request),
   );
+
   const f = createTaskSourceHostFixture({
     policyVerifier: policy,
     retainedResources,
     configuredHost: { repositoryRoot: root, identity: { ...identity } },
   });
   // Keep both the native action DB and its configured Host root for the expected UNKNOWN.
+
   preserveHostFixtureRoot = 'expected UNKNOWN';
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const predecessor = f.rotateOwnerReservation();
     expect(predecessor.work?.lease?.ticket_id).not.toBe(f.initial.work?.lease?.ticket_id);
@@ -3388,11 +3754,13 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       command_argv: null,
     });
     const issued = await f.store.issueTaskSourceBindingOperation(input);
+
     const version = f.database
       .query<StateVersion, [string]>(
         'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
       )
       .get(f.request.operation_id);
+
     if (!version) throw new Error('Expected one native issued Task-source action.');
     expect(issued).toMatchObject({
       schema: 'TaskSourceBindingActionResult/v1',
@@ -3411,12 +3779,14 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
     );
     const reserved = f.store.readHostStateSnapshot(f.identity);
     const verifiedInput = requiredValue(policy.mock.calls[0]?.[0], 'Original TaskSource policy input');
+
     const retainedPolicy = createTaskSourceMutationPolicyRequest({
       repositoryRoot: root,
       operation: verifiedInput.operation,
       preparedStateVersion: verifiedInput.stateVersion,
       hostSnapshot: reserved,
     });
+
     const expectedPolicy = {
       schema: 'TaskSourceMutationPolicyRequest/v1' as const,
       action: 'source.write' as const,
@@ -3432,6 +3802,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       proposed_argv: ['git', '-C', root, 'worktree', 'add', '-b', 'codex/task-source', sourceRoot],
       prepared_record_cas: { operation_id: f.request.operation_id, state_version: verifiedInput.stateVersion },
     };
+
     expect(retainedPolicy).toEqual({ ...expectedPolicy, operation_hash: canonicalJsonDigest(expectedPolicy) });
     expect(retainedPolicy.operation_hash).not.toBe(verifiedInput.request.operation_hash);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
@@ -3444,16 +3815,19 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       work_id: f.request.work_id,
       thread_id: f.request.thread_id,
     });
+
     const expectedResources = [
       ...retainedResources,
       'file:src/task.ts',
       `branch:${f.request.branch_ref}`,
       `worktree:${process.platform === 'win32' ? sourceRoot.toLocaleLowerCase('en-US') : sourceRoot}`,
     ].sort();
+
     const nativeTicket = requiredValue(
       reserved.ledger?.tickets.find((ticket) => ticket.ticket_id === ticketId),
       'issued TaskSource ticket',
     );
+
     expect(nativeTicket.exclusive_resources).toEqual(expectedResources);
     expect(nativeTicket.active_resources).toEqual(expectedResources);
     expect(reserved.ledger?.claims.filter((claim) => claim.ticket_id === ticketId)).toMatchObject([
@@ -3470,10 +3844,13 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
     expect(
       reserved.ledger?.claims.filter((claim) => claim.ticket_id === f.initial.work?.lease?.ticket_id),
     ).toMatchObject([{ status: 'released', resources: ['file:src/task.ts', ...retainedResources].sort() }]);
+
     const predecessors = requiredValue(reserved.ledger, 'Issued ledger').tickets.filter((ticket) =>
       [f.initial.work?.lease?.ticket_id, predecessor.work?.lease?.ticket_id].includes(ticket.ticket_id),
     );
+
     expect(predecessors).toHaveLength(2);
+
     for (const prior of predecessors) {
       expect(prior).toMatchObject({
         status: 'released',
@@ -3485,6 +3862,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
         { status: 'released', resources: prior.exclusive_resources },
       ]);
     }
+
     expect(await f.store.issueTaskSourceBindingOperation(input)).toEqual({
       ...issued,
       status: 'already_issued',
@@ -3492,6 +3870,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
     });
     expect(f.store.inspectTaskSourceBindingAction(observation)).toEqual({ ...issued, command_argv: null });
     expect(policy).toHaveBeenCalledTimes(1);
+
     const unknown: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: f.request.operation,
@@ -3503,6 +3882,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       binding: null,
       reason: 'controlled cooperative report, no command executed',
     };
+
     expect(() =>
       f.store.reportTaskSourceBindingOperation({
         ...input,
@@ -3511,11 +3891,13 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       }),
     ).toThrow('task source report action CAS is stale');
     expect(f.store.inspectTaskSourceBindingAction(observation)).toEqual({ ...issued, command_argv: null });
+
     const uncertain = f.store.reportTaskSourceBindingOperation({
       ...input,
       expectedActionStateVersion: version,
       report: unknown,
     });
+
     const uncertainVersion = { revision: version.revision + 1, digest: canonicalJsonDigest(uncertain.action) };
     expect(uncertain).toMatchObject({
       status: 'unknown',
@@ -3537,13 +3919,16 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
         report: unknown,
       }),
     ).toThrow('uncertain task source action accepts only one later observed recovery report');
+
     if (!reserved.workVersion || !reserved.ledgerVersion) throw new Error('Expected native reservation CAS.');
+
     const second = {
       ...f.request,
       operation_id: 'blocked-second-operation',
       request_id: 'blocked-second-request',
       expected_host: { ...f.request.expected_host, work: reserved.workVersion, ledger: reserved.ledgerVersion },
     };
+
     f.store.prepareTaskSourceBindingOperation({
       request: second,
       identity: f.identity,
@@ -3587,17 +3972,21 @@ test.each(['direct', 'recovered-unknown'] as const)(
     mkdirSync(path.join(root, 'src'), { recursive: true });
     writeFileSync(path.join(root, 'src/task.ts'), 'host');
     const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['src/task.ts']);
+
     const f = createTaskSourceHostFixture({
       sourceScope,
       configuredHost: { repositoryRoot: root, identity: { ...identity } },
       policyVerifier: async ({ request }) => trustedTaskSourcePolicyDecision(request),
     });
+
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       const taskRoot = requiredValue(f.request.source_root, 'task source root');
       mkdirSync(path.join(taskRoot, 'src'), { recursive: true });
       writeFileSync(path.join(taskRoot, 'src/task.ts'), 'task');
+
       const input = {
         identity: f.identity,
         threadId: f.request.thread_id,
@@ -3605,12 +3994,14 @@ test.each(['direct', 'recovered-unknown'] as const)(
         canonicalHostRoot: root,
         paths: ['src/task.ts'],
       };
+
       const hostEntry = {
         path: 'src/task.ts',
         exists: true,
         bytes: 4,
         sha256: createHash('sha256').update('host').digest('hex'),
       };
+
       const taskEntry = { ...hostEntry, sha256: createHash('sha256').update('task').digest('hex') };
       expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([hostEntry]);
       const catalog = f.database.query('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
@@ -3618,6 +4009,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
       expect(f.store.readCurrentTaskSourceBinding(f.identity, f.request.thread_id, 1)).toBeNull();
       expect(catalog.all()).toEqual(beforeReadSchema);
       const { branch_ref: _branch, ...inspectBase } = f.request;
+
       const inspectRequest = {
         ...inspectBase,
         operation: 'inspect' as const,
@@ -3625,9 +4017,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
         request_id: 'historical-source-inspect-request',
         source_root: root,
       };
+
       const inspectInput = { request: inspectRequest, identity: f.identity };
       f.store.prepareTaskSourceBindingOperation({ ...inspectInput, verifyCurrent: f.trustedVerifyCurrent });
       expect((await f.store.issueTaskSourceBindingOperation(inspectInput)).status).toBe('issued');
+
       const inspectVersion = requiredValue(
         f.database
           .query<StateVersion, [string]>(
@@ -3636,6 +4030,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
           .get(inspectRequest.operation_id),
         'historical fixture inspection version',
       );
+
       const inspected = f.store.reportTaskSourceBindingOperation({
         ...inspectInput,
         expectedActionStateVersion: inspectVersion,
@@ -3661,14 +4056,17 @@ test.each(['direct', 'recovered-unknown'] as const)(
           }),
         },
       });
+
       expect(inspected.status).toBe('reported');
       expect(f.store.readCurrentTaskSourceBinding(f.identity, f.request.thread_id, 1)).toBeNull();
       expect(f.store.snapshotHistoricalTaskSourceSources(input)).toEqual(sourceScope);
       f.prepare();
       expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([hostEntry]);
+
       if (performance.now() >= deadline) throw new Error('TaskSource setup exhausted its case deadline.');
       const issued = await f.store.issueTaskSourceBindingOperation({ request: f.request, identity: f.identity });
       const issuedVersion = issued.state_version;
+
       if (
         !isPlainRecord(issuedVersion) ||
         typeof issuedVersion.revision !== 'number' ||
@@ -3682,6 +4080,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
       expect(() => f.store.snapshotHistoricalTaskSourceSources(input)).toThrow(
         'historical task source effect remains issued or unknown',
       );
+
       const unknownReport: TaskSourceBindingReport | null =
         reportMode === 'recovered-unknown'
           ? {
@@ -3696,6 +4095,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
               reason: 'fresh fixture observation pending; no command executed',
             }
           : null;
+
       if (unknownReport) {
         const uncertain = f.store.reportTaskSourceBindingOperation({
           request: f.request,
@@ -3703,6 +4103,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
           expectedActionStateVersion: version,
           report: unknownReport,
         });
+
         const uncertainVersion = requiredValue(
           f.database
             .query<StateVersion, [string]>(
@@ -3711,6 +4112,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
             .get(f.request.operation_id),
           'fresh unknown action version',
         );
+
         expect(uncertain).toMatchObject({
           status: 'unknown',
           command_argv: null,
@@ -3728,6 +4130,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
         );
         version = uncertainVersion;
       }
+
       const report: TaskSourceBindingReport = {
         schema: 'TaskSourceBindingReport/v1',
         operation: f.request.operation,
@@ -3749,6 +4152,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
           },
         }),
       };
+
       const reportInput = { request: f.request, identity: f.identity, expectedActionStateVersion: version, report };
       expect(() =>
         f.store.reportTaskSourceBindingOperation({
@@ -3775,8 +4179,10 @@ test.each(['direct', 'recovered-unknown'] as const)(
       const beforeHealthyRead = readFixtureHostRows(f.database);
       writeFileSync(path.join(taskRoot, 'src/task.ts'), 'host');
       let healthyReadFailure: { error: unknown } | undefined;
+
       try {
         const current = presentSnapshot(reserved);
+
         const pendingInput = {
           identity: f.identity,
           request: {
@@ -3794,6 +4200,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
           },
           verifyCurrent: f.trustedVerifyCurrent,
         };
+
         const pending = f.store.prepareTaskSourceBindingOperation(pendingInput);
         expect(pending.status).toBe('prepared');
         expect(f.store.prepareTaskSourceBindingOperation(pendingInput)).toEqual(pending);
@@ -3806,9 +4213,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
           state_version: null,
           command_argv: null,
         });
+
         const actionRows = f.database.query(
           'SELECT * FROM agent_host_task_source_binding_action ORDER BY operation_id',
         );
+
         const beforeDuplicateIssue = actionRows.all();
         await expectRejection(
           f.store.issueTaskSourceBindingOperation({ request: pendingInput.request, identity: pendingInput.identity }),
@@ -3836,8 +4245,10 @@ test.each(['direct', 'recovered-unknown'] as const)(
           healthyReadFailure,
         );
       }
+
       expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([taskEntry]);
       expect(readFileSync(path.join(root, 'src/task.ts'), 'utf8')).toBe('host');
+
       for (const [changed, reason] of [
         [{ attempt: 0 }, 'historical task source read context is invalid'],
         [{ canonicalHostRoot: taskRoot }, 'historical task source canonical Host root differs'],
@@ -3848,9 +4259,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
         expect(() => f.store.snapshotHistoricalTaskSourceSources({ ...input, ...changed })).toThrow(reason);
         expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
       }
+
       expect(() => f.database.transaction(() => f.store.snapshotHistoricalTaskSourceSources(input)).deferred()).toThrow(
         'historical task source read context is invalid',
       );
+
       const actionRow = requiredValue(
         f.database
           .query<{ payload: string; digest: string }, [string]>(
@@ -3859,9 +4272,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
           .get(f.request.operation_id),
         'retained action',
       );
+
       const updateAction = f.database.query(
         'UPDATE agent_host_task_source_binding_action SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
       );
+
       for (const [patch, reason] of [
         [{ revision: 90 }, 'historical task source action/preparation integrity differs'],
         [{ created_at: 'not-a-date' }, 'historical task source action/preparation integrity differs'],
@@ -3892,6 +4307,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
           ).changes,
         ).toBe(1);
         let mutationFailure: { error: unknown } | undefined;
+
         try {
           expect(() => f.store.snapshotHistoricalTaskSourceSources(input)).toThrow(reason);
           expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
@@ -3916,19 +4332,26 @@ test.each(['direct', 'recovered-unknown'] as const)(
             mutationFailure,
           );
         }
+
         expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([taskEntry]);
       }
+
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
       expect(f.store.reportTaskSourceBindingOperation(reportInput)).toEqual(observed);
+
       const changeActionRequest = f.database.query(
         'UPDATE agent_host_task_source_binding_action SET request_id=? WHERE workspace_id=? AND operation_id=? AND request_id=?',
       );
+
       const mismatchedRequest = 'historical-action-foreign-request';
+
       const setActionRequest = (request: string, expected: string) =>
         changeActionRequest.run(request, f.store.workspaceId, f.request.operation_id, expected).changes;
+
       expect(setActionRequest(mismatchedRequest, f.request.request_id)).toBe(1);
       let actionBindingFailure: { error: unknown } | undefined;
+
       try {
         expect(() => f.store.snapshotHistoricalTaskSourceSources(input)).toThrow(
           'historical task source action/preparation integrity differs',
@@ -3948,10 +4371,12 @@ test.each(['direct', 'recovered-unknown'] as const)(
           actionBindingFailure,
         );
       }
+
       expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([taskEntry]);
       const peer = f.seedPeerReservation({ workId: 'historical-source-peer', executionOnly: true });
       const peerHost = presentSnapshot(peer.host);
       const peerRoot = path.join(f.root, 'foreign-unissued-task-source');
+
       const peerRequest: TaskSourceBindingRequest = {
         ...f.request,
         operation_id: 'foreign-source-prepared',
@@ -3967,16 +4392,20 @@ test.each(['direct', 'recovered-unknown'] as const)(
           maintenance_generation: peerHost.maintenanceGeneration,
         },
       };
+
       const peerPrepared = f.store.prepareTaskSourceBindingOperation({
         request: peerRequest,
         identity: peer.identity,
         verifyCurrent: f.trustedVerifyCurrent,
       });
+
       expect(peerPrepared.status).toBe('prepared');
       const withPeerRows = readFixtureHostRows(f.database);
+
       const preparedPeerRows = f.database.query(
         'SELECT * FROM agent_host_task_source_binding_operation ORDER BY operation_id',
       );
+
       const withPeerPreparations = preparedPeerRows.all();
       expect(f.store.readCurrentTaskSourceBinding(peer.identity, peer.thread_id, 1)).toBeNull();
       expect(() => f.store.readCurrentTaskSourceBinding(f.identity, f.request.thread_id, 1)).toThrow(
@@ -4026,9 +4455,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
           ).changes,
       ).toBe(1);
       const withSuccessor = readFixtureHostRows(f.database);
+
       const retainedActions = f.database.query(
         'SELECT * FROM agent_host_task_source_binding_action ORDER BY operation_id',
       );
+
       const actionBeforeSuccessorRead = retainedActions.all();
       expect(f.store.readCurrentTaskSourceBinding(f.identity, input.threadId, successorJournal.attempt)).toBeNull();
       expect(
@@ -4048,11 +4479,13 @@ test.each(['direct', 'recovered-unknown'] as const)(
         [
           () => {
             f.close(() => completed && performance.now() < deadline);
+
             if (performance.now() >= deadline) throw new Error('TaskSource fixture exhausted its case deadline.');
           },
         ],
         primaryFailure,
       );
+
       if (completed) preserveHostFixtureRoot = false;
     }
   },
@@ -4061,7 +4494,9 @@ test.each(['direct', 'recovered-unknown'] as const)(
 test('task-source policy denials preserve preparation and queued retries preserve native FIFO', async () => {
   const deadline = performance.now() + 5_000;
   const denial = new Error('fixture trusted policy denied');
+
   type PolicyDecision = Awaited<ReturnType<typeof trustedTaskSourcePolicyDecision>>;
+
   const invalidModes = [
     'null',
     'scalar',
@@ -4080,6 +4515,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
     'source-format',
     'source-mismatch',
   ] as const;
+
   const invalidDecisions: Record<(typeof invalidModes)[number], (allowed: PolicyDecision) => unknown> = {
     null: () => null,
     scalar: () => 'not a policy decision',
@@ -4107,21 +4543,27 @@ test('task-source policy denials preserve preparation and queued retries preserv
     'source-format': (allowed) => ({ ...allowed, source_authorization_sha256: 'invalid' }),
     'source-mismatch': (allowed) => ({ ...allowed, source_authorization_sha256: 'd'.repeat(64) }),
   };
+
   let mode: 'throw' | 'allow' | (typeof invalidModes)[number] = 'throw';
+
   const policy = mock(
     async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) => {
       if (mode === 'throw') throw denial;
       const allowed = trustedTaskSourcePolicyDecision(request);
+
       if (mode === 'allow') return allowed;
       // Deliberately violate the provider's static return contract at its runtime
       // trust boundary; Host must reject the actual malformed bytes/shape.
+
       return invalidDecisions[mode](allowed) as PolicyDecision;
     },
   );
+
   const retainedResources = ['execution:task-source-expiry', 'branch:refs/heads/accepted-source'];
   const f = createTaskSourceHostFixture({ policyVerifier: policy, retainedResources });
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const peer = f.seedPeerReservation();
     const prepared = f.prepare();
@@ -4129,12 +4571,15 @@ test('task-source policy denials preserve preparation and queued retries preserv
     const peerBefore = presentSnapshot(f.store.readHostStateSnapshot(peer.identity));
     const journalBefore = f.store.readWorkSessionJournal(f.identity);
     const nativeBefore = readFixtureHostRows(f.database);
+
     const preparedRows = f.database.query(
       'SELECT * FROM agent_host_task_source_binding_operation ORDER BY operation_id',
     );
+
     const originalPreparedRows = preparedRows.all();
     const sourceRoot = path.resolve(requiredValue(f.request.source_root, 'Proposed TaskSource root'));
     expect(existsSync(sourceRoot)).toBe(false);
+
     for (const value of ['throw', ...invalidModes] as const) {
       mode = value;
       await Promise.resolve(
@@ -4155,6 +4600,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
           .all(),
       ).toEqual([]);
     }
+
     expect(policy).toHaveBeenCalledTimes(invalidModes.length + 1);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
@@ -4172,10 +4618,12 @@ test('task-source policy denials preserve preparation and queued retries preserv
     });
     const reserved = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     const ticketId = `task-source-ticket:${f.request.work_id}:${f.request.attempt}:${f.request.operation_id}`;
+
     const ticket = requiredValue(
       reserved.ledger.tickets.find((item) => item.ticket_id === ticketId),
       'queued ticket',
     );
+
     expect(ticket).toMatchObject({
       status: 'queued',
       sequence: 3,
@@ -4185,10 +4633,12 @@ test('task-source policy denials preserve preparation and queued retries preserv
     });
     expect(ticket.blocked_resources).toEqual(ticket.exclusive_resources);
     expect(ticket.blocked_resources).toContain(`branch:${f.request.branch_ref}`);
+
     for (const resource of retainedResources) expect(ticket.blocked_resources).toContain(resource);
     const queuedNativeBefore = readFixtureHostRows(f.database);
     const queuedPolicy = requiredValue(policy.mock.calls.at(-1)?.[0], 'native queued policy input');
     // Adverse pure inputs never become persisted Host authority.
+
     for (const revision of [reserved.workVersion.revision, f.request.expected_host.work.revision]) {
       const staleRequest = {
         ...f.request,
@@ -4197,6 +4647,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
           work: { revision, digest: '0'.repeat(64) },
         },
       };
+
       expect(() =>
         createTaskSourceMutationPolicyRequest({
           repositoryRoot: queuedPolicy.repositoryRoot,
@@ -4206,12 +4657,15 @@ test('task-source policy denials preserve preparation and queued retries preserv
         }),
       ).toThrow('task source mutation request is stale, same-root, or not a create proposal');
     }
+
     const addedResources = [
       `branch:${f.request.branch_ref}`,
       `worktree:${process.platform === 'win32' ? sourceRoot.toLocaleLowerCase('en-US') : sourceRoot}`,
     ];
+
     for (const omitted of addedResources) {
       expect(reserved.work.binding.allowed_resources).toContain(omitted);
+
       const work = {
         ...reserved.work,
         binding: {
@@ -4219,6 +4673,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
           allowed_resources: reserved.work.binding.allowed_resources.filter((resource) => resource !== omitted),
         },
       };
+
       expect(work.binding.allowed_resources).not.toContain(omitted);
       expect(() =>
         createTaskSourceMutationPolicyRequest({
@@ -4238,15 +4693,19 @@ test('task-source policy denials preserve preparation and queued retries preserv
         }),
       ).toThrow('task source mutation request is stale, same-root, or not a create proposal');
     }
+
     const predecessorId = requiredLease(reserved.work).ticket_id;
     const malformedLedger = clone(reserved.ledger);
+
     const malformedPredecessor = requiredValue(
       malformedLedger.tickets.find((entry) => entry.ticket_id === predecessorId),
       'malformed DTO predecessor',
     );
+
     expect(Reflect.deleteProperty(malformedPredecessor, 'ticket_id')).toBe(true);
     expect(Object.hasOwn(malformedPredecessor, 'ticket_id')).toBe(false);
     const stalePolicyMessage = 'task source mutation request is stale, same-root, or not a create proposal';
+
     const adverseHosts: {
       hostSnapshot: Parameters<typeof createTaskSourceMutationPolicyRequest>[0]['hostSnapshot'];
       message: string;
@@ -4258,10 +4717,12 @@ test('task-source policy denials preserve preparation and queued retries preserv
         message: stalePolicyMessage,
       },
     ];
+
     const activePeerClaim = requiredValue(
       reserved.ledger.claims.find((claim) => claim.status === 'active'),
       'existing active queued-policy peer claim',
     );
+
     expect(activePeerClaim.ticket_id).not.toBe(ticketId);
     adverseHosts.push({
       hostSnapshot: {
@@ -4275,6 +4736,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       },
       message: 'queued TaskSource ticket has active or incomplete ownership',
     });
+
     for (const key of ['repository_id', 'project_ids', 'integrations_digest'] as const) {
       const binding = clone(reserved.work.binding);
       expect(Reflect.deleteProperty(binding, key)).toBe(true);
@@ -4284,6 +4746,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
         message: key === 'project_ids' ? 'work identity project ids invalid' : 'work identity invalid',
       });
     }
+
     const projectIds = requiredValue(reserved.work.binding.project_ids, 'queued Work project IDs');
     const foreignProject = 'zz-foreign-project';
     expect(projectIds).not.toContain(foreignProject);
@@ -4297,6 +4760,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       },
       message: 'TaskSource coordination ticket differs from its exact request',
     });
+
     for (const { hostSnapshot, message } of adverseHosts) {
       expect(() =>
         createTaskSourceMutationPolicyRequest({
@@ -4307,6 +4771,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
         }),
       ).toThrow(message);
     }
+
     expect(() =>
       createTaskSourceMutationPolicyRequest({
         repositoryRoot: queuedPolicy.repositoryRoot,
@@ -4322,6 +4787,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       }),
     ).toThrow('task source mutation request is stale, same-root, or not a create proposal');
     // These snapshots are adverse pure inputs, never persisted or supplied as current Host authority.
+
     const adverseLedgers: readonly { ledger: CoordinationLedger; message: string }[] = [
       {
         ledger: {
@@ -4356,6 +4822,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
         message: 'task source mutation request is stale, same-root, or not a create proposal',
       },
     ];
+
     for (const adverse of adverseLedgers)
       expect(() =>
         createTaskSourceMutationPolicyRequest({
@@ -4391,6 +4858,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
         )
         .all(),
     ).toEqual([]);
+
     if (performance.now() >= deadline) throw new Error('TaskSource queued retry exhausted its case deadline');
     completed = true;
   } catch (error) {
@@ -4401,6 +4869,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       [
         () => {
           f.close(() => completed && performance.now() < deadline);
+
           if (performance.now() >= deadline) throw new Error('TaskSource queued retry cleanup exhausted its deadline');
         },
       ],
@@ -4426,6 +4895,7 @@ function assertHistoricalCaptureRefusals(
   const provenanceError = 'historical synthesis provenance invalid';
   const ownerError = 'historical synthesis custody requires one exact active original owner release';
   const releaseError = 'historical synthesis custody release operation is incomplete';
+
   const variants: readonly [Partial<typeof input>, string][] = [
     [{ attempt: 0 }, requestError],
     [{ actionId: '' }, requestError],
@@ -4506,39 +4976,48 @@ function assertHistoricalCaptureRefusals(
       'historical synthesis custody Journal CAS differs',
     ],
   ];
+
   const { nextWork: _nextWork, ...withoutWork } = input;
   const { nextLedger: _nextLedger, ...withoutLedger } = input;
+
   const requests: readonly [typeof input, string][] = [
     [withoutWork, ownerError],
     [withoutLedger, ownerError],
     ...variants.map(([change, message]): [typeof input, string] => [{ ...input, ...change }, message]),
   ];
+
   for (const [request, message] of requests) {
     expect(() => store.captureHistoricalTerminalSynthesisAndRelease(request)).toThrow(message);
     expect(readFixtureHostRows(database)).toEqual(before);
     expect(schema.all()).toEqual(schemaBefore);
   }
+
   expect(store.readHostStateSnapshot(input.identity)).toEqual(active);
 }
 
 test('TaskSource promotes its earliest queued reservation after idle peer release while retaining the later waiter', async () => {
   const deadline = performance.now() + 5_000;
+
   const policy = mock(
     async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) =>
       trustedTaskSourcePolicyDecision(request),
   );
+
   const f = createTaskSourceHostFixture({ policyVerifier: policy });
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const peer = f.seedPeerReservation();
     f.prepare();
     const input = { request: f.request, identity: f.identity };
     expect((await f.store.issueTaskSourceBindingOperation(input)).status).toBe('queued');
+
     const resourceRows = () =>
       f.database
         .query('SELECT * FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?')
         .all(f.store.workspaceId, f.request.operation_id);
+
     const queuedResources = resourceRows();
     expect(queuedResources).toHaveLength(1);
     expect(await f.store.issueTaskSourceBindingOperation(input)).toMatchObject({
@@ -4550,13 +5029,16 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
     expect(resourceRows()).toEqual(queuedResources);
     const queued = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     const firstTicketId = `task-source-ticket:${f.request.work_id}:${f.request.attempt}:${f.request.operation_id}`;
+
     const firstTicketBefore = requiredValue(
       queued.ledger.tickets.find((ticket) => ticket.ticket_id === firstTicketId),
       'first queued ticket',
     );
+
     const peerBefore = presentSnapshot(f.store.readHostStateSnapshot(peer.identity));
     expect(peer.journal.state.items).toEqual([]);
     expect(peer.journal.state.completed).toEqual([]);
+
     const released = presentSnapshot(
       suspendLocalWork({
         store: f.store,
@@ -4576,6 +5058,7 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
         },
       }),
     );
+
     expect(released.work.lease).toBeNull();
     expect(released.work.execution.status).toBe('suspended');
     expect(
@@ -4595,6 +5078,7 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
     const current = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     const waiterBefore = presentSnapshot(f.store.readHostStateSnapshot(waiter.identity));
     expect(current.work).toEqual(queued.work);
+
     const laterRequest = {
       ...f.request,
       operation_id: f.request.operation_id + '-later',
@@ -4609,16 +5093,19 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
         maintenance_generation: current.maintenanceGeneration,
       },
     };
+
     const laterInput = { request: laterRequest, identity: waiter.identity };
     f.store.prepareTaskSourceBindingOperation({ ...laterInput, verifyCurrent: f.trustedVerifyCurrent });
     expect((await f.store.issueTaskSourceBindingOperation(laterInput)).status).toBe('queued');
     const withWaiter = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     const waitingOwner = presentSnapshot(f.store.readHostStateSnapshot(waiter.identity));
     const laterTicketId = `task-source-ticket:${laterRequest.work_id}:${laterRequest.attempt}:${laterRequest.operation_id}`;
+
     const laterTicketBefore = requiredValue(
       withWaiter.ledger.tickets.find((ticket) => ticket.ticket_id === laterTicketId),
       'later queued ticket',
     );
+
     expect(laterTicketBefore.sequence).toBeGreaterThan(firstTicketBefore.sequence);
     expect(laterTicketBefore.status).toBe('queued');
     expect(laterTicketBefore.claim_ids).toEqual([]);
@@ -4630,10 +5117,12 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
     expect(issued.command_argv).not.toBeNull();
     const after = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     expect(after.work.lease?.ticket_id).toBe(firstTicketId);
+
     const promoted = requiredValue(
       after.ledger.tickets.find((ticket) => ticket.ticket_id === firstTicketId),
       'promoted first ticket',
     );
+
     expect(promoted).toMatchObject({
       status: 'active',
       sequence: firstTicketBefore.sequence,
@@ -4661,12 +5150,14 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
     expect(resourceRows()).toEqual(queuedResources);
     const nativeAfter = readFixtureHostRows(f.database);
     const policyInput = requiredValue(policy.mock.calls[0]?.[0], 'First TaskSource policy input');
+
     const policyRequest = {
       repositoryRoot: policyInput.repositoryRoot,
       operation: policyInput.operation,
       preparedStateVersion: policyInput.stateVersion,
       hostSnapshot: after,
     };
+
     expect(createTaskSourceMutationPolicyRequest(policyRequest).operation_id).toBe(f.request.operation_id);
     expect(() =>
       createTaskSourceMutationPolicyRequest({
@@ -4699,6 +5190,7 @@ test('TaskSource promotes its earliest queued reservation after idle peer releas
       [
         () => {
           f.close(false, completed ? 'issued promoted proposal without observation; no replay' : 'failed or timed out');
+
           if (performance.now() >= deadline) throw new Error('TaskSource promotion cleanup exhausted its deadline');
         },
       ],
@@ -4714,13 +5206,17 @@ test('trusted Host continuation atomically retains historical evidence and never
   let f: Awaited<ReturnType<typeof continuationFixture>> | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   const retain = () => {
     retainContinuationFixtureRoot(fixtureRoot);
+
     if (configRoot) retainContinuationFixtureRoot(configRoot);
   };
+
   try {
     // Maintained trusted-caller fixture; this does not establish external approval or Runtime acceptance.
     configRoot = continuationFixtureRepositoryRoot();
+
     const current = await continuationFixture({
       root: fixtureRoot,
       completedAttempt: true,
@@ -4728,7 +5224,9 @@ test('trusted Host continuation atomically retains historical evidence and never
       lifecycleScopeReference: true,
       beforeCapture: assertHistoricalCaptureRefusals,
     });
+
     f = current;
+
     if (performance.now() >= deadline) throw new Error('Host continuation fixture exhausted its case deadline.');
     const request = continuationRequestFor(f);
     const before = presentSnapshot(current.store.readHostStateSnapshot(current.identity));
@@ -4763,9 +5261,11 @@ test('trusted Host continuation atomically retains historical evidence and never
       result: { summary: 'Retained original implementation result.' },
     });
     const journalBefore = current.store.readWorkSessionJournal(current.identity);
+
     if (!journalBefore || journalBefore.state.step_id === null)
       throw new Error('Expected the fixture historical Journal step.');
     const releasedFence = current.store.readMaintenanceFence();
+
     if (!releasedFence || releasedFence.status !== 'released')
       throw new Error('Expected a real released fixture fence.');
     const captureRead = current.store.readHistoricalTerminalSynthesisCaptureForRequest(current.captureInput);
@@ -4824,6 +5324,7 @@ test('trusted Host continuation atomically retains historical evidence and never
     expect(current.store.readDeliveredWorkContinuationReceipt(current.identity, 1)).toBeNull();
     expect(current.store.readQualifiedRuntimeCodeContinuations(current.identity, 1)).toEqual([]);
     const terminal = journalBefore.state.items[0];
+
     if (!terminal?.issue_id) throw new Error('Expected the genuine fixture terminal action identity.');
     expect(
       current.store.findArchivedReportedObservation(current.identity.work_id, 1, {
@@ -4855,6 +5356,7 @@ test('trusted Host continuation atomically retains historical evidence and never
     const result = await current.store.continueDeliveredWork(request);
     const after = presentSnapshot(result.snapshot);
     const journalAfter = current.store.readWorkSessionJournal(current.identity);
+
     if (!journalAfter) throw new Error('Expected the continued Journal.');
     expect(result.status).toBe('continued');
     expect(result.action).toEqual(request.action);
@@ -4903,6 +5405,7 @@ test('trusted Host continuation atomically retains historical evidence and never
       observation: null,
     });
     const lookup = current.store.readDeliveredWorkContinuation(current.identity, 1);
+
     if (!lookup) throw new Error('Expected the persisted Host continuation lookup.');
     expect(lookup.receipt).toEqual(result.receipt);
     const beforeReceiptRead = readFixtureHostRows(current.db);
@@ -4916,11 +5419,14 @@ test('trusted Host continuation atomically retains historical evidence and never
     expect(lookup.item_statuses).toEqual(['unissued']);
     expect(lookup.items).toEqual(journalAfter.state.items);
     expect(Object.isFrozen(lookup)).toBe(true);
+
     const receiptRows = current.db.query<{ payload: string; digest: string }, []>(
       'SELECT payload,digest FROM agent_host_delivered_work_continuation',
     );
+
     const receiptRow = requiredValue(receiptRows.get(), 'Historical continuation original receipt row');
     const persistedRows = readFixtureHostRows(current.db);
+
     const absentAttempt = await rejectionReason(
       current.store.continueDeliveredWork({
         ...request,
@@ -4930,6 +5436,7 @@ test('trusted Host continuation atomically retains historical evidence and never
         expectedJournal: journalAfter.version,
       }),
     );
+
     expect(() => {
       throw absentAttempt;
     }).toThrow(
@@ -4966,6 +5473,7 @@ test('trusted Host continuation atomically retains historical evidence and never
     expect(peerAfter.workVersion).toEqual(requiredValue(peer.snapshot.workVersion, 'Original disjoint peer version'));
     expect(peerAfter.ledger.tickets.find((item) => item.ticket_id === peer.ticket.ticket_id)).toEqual(peer.ticket);
     expect(peerAfter.ledger.claims.filter((item) => item.ticket_id === peer.ticket.ticket_id)).toEqual([peer.claim]);
+
     const journalRow = requiredValue(
       current.db
         .query<RevisionPayloadDigestSqlRow, [string, string]>(
@@ -4974,9 +5482,11 @@ test('trusted Host continuation atomically retains historical evidence and never
         .get(current.workspaceId, current.identity.work_id),
       'historical continuation Journal beforeimage',
     );
+
     const reviewItem = firstOf(journalAfter.state.items, 'historical continuation review item');
     const issuedItem = { ...reviewItem, issue_id: '71e62a38-b44b-470e-b732-81cefbaf983a' };
     const summary = 'Controlled historical review fixture; no executor effect.';
+
     const reportedItem = {
       ...issuedItem,
       observation: parseSessionBridgeObservation({
@@ -4991,8 +5501,10 @@ test('trusted Host continuation atomically retains historical evidence and never
         evidence_refs: ['fixture:historical-review-evidence'],
       }),
     };
+
     const originalReportDigest = reportedItem.observation.output_digest;
     const changedReportDigest = (originalReportDigest.startsWith('0') ? '1' : '0') + originalReportDigest.slice(1);
+
     for (const variant of [
       { item: issuedItem, status: 'issued' },
       { item: reportedItem, status: 'reported' },
@@ -5000,10 +5512,12 @@ test('trusted Host continuation atomically retains historical evidence and never
       const journal = { ...journalAfter.state, items: [variant.item] };
       withFrontierJournalFixture(current, journalRow, journal, (version) => {
         const controlledRows = readFixtureHostRows(current.db);
+
         const observed = requiredValue(
           current.store.readDeliveredWorkContinuation(current.identity, 1),
           'controlled historical lookup',
         );
+
         expect(observed).toEqual({
           ...lookup,
           journal: { state: journal, version },
@@ -5019,6 +5533,7 @@ test('trusted Host continuation atomically retains historical evidence and never
       expect(readFixtureHostRows(current.db)).toEqual(persistedRows);
       expect(current.store.readDeliveredWorkContinuation(current.identity, 1)).toEqual(lookup);
     }
+
     for (const item of [
       { ...issuedItem, issue_id: '' },
       { ...reportedItem, observation: { ...reportedItem.observation, action_id: '0'.repeat(64) } },
@@ -5040,17 +5555,20 @@ test('trusted Host continuation atomically retains historical evidence and never
       expect(readFixtureHostRows(current.db)).toEqual(persistedRows);
       expect(current.store.readDeliveredWorkContinuation(current.identity, 1)).toEqual(lookup);
     }
+
     expect(await current.store.continueDeliveredWork(request)).toEqual(retry);
     expect(
       current.db.query('UPDATE agent_host_delivered_work_continuation SET digest=?').run('0'.repeat(64)).changes,
     ).toBe(1);
     let repairFailure: { error: unknown } | undefined;
+
     try {
       const inspection = current.store.inspectDeliveredWorkContinuationRepair(
         current.identity,
         1,
         current.capture.action_id,
       );
+
       expect(inspection.row).toEqual({
         payload: receiptRow.payload,
         before_digest: '0'.repeat(64),
@@ -5085,6 +5603,7 @@ test('trusted Host continuation atomically retains historical evidence and never
         repairFailure,
       );
     }
+
     expect(current.store.readDeliveredWorkContinuation(current.identity, 1)).toEqual(lookup);
     expect(readFixtureHostRows(current.db)).toEqual(persistedRows);
     completed = true;
@@ -5138,6 +5657,7 @@ function capturedPendingActivation(item: MastraSessionLedgerState['items'][numbe
       config_digest: item.request.config_digest,
     },
   });
+
   return { use: activation.activationUse, plan: activation.activationPlan };
 }
 
@@ -5151,14 +5671,17 @@ test('captured native research predecessors remain completed through historical 
         researchAssignments: 2,
         beforeAdmission: async ({ database, store, config }) => {
           const projectIds = config.projects.map((project) => project.project_id).sort();
+
           const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
             ...maintenanceVerifier,
             projectIds,
           });
+
           const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
           await maintenance.releaseMaintenanceFence(receipt);
         },
       });
+
       fixture = f;
       const prepared = await prepareNativeUnnormalizedSynthesis(f, { stopBeforeSynthesisReport: true });
       const host = initialSourceHostStore(f);
@@ -5211,24 +5734,30 @@ test('captured native research predecessors remain completed through historical 
           },
         },
       });
+
       const capture = requiredValue(
         host.readHistoricalTerminalSynthesisCapture(f.identity, 1, item.request.action_id),
         'Captured native research receipt',
       );
+
       const principal = 'fixture:captured-research-source-transition';
+
       const artifact = requiredValue(
         before.work.artifacts.find((entry) => entry.schema === 'ResearchResult/v1'),
         'Native predecessor artifact',
       );
+
       const recordPath = path.join(f.root, artifact.path);
       const originalRecord = readFileSync(recordPath);
       const changedRecord = Buffer.concat([originalRecord, Buffer.from('\n')]);
       let changeDuringAuthorization = false;
+
       const verifier: import('../../src/orchestration/delivered-work-continuation.ts').DeliveredWorkContinuationVerifier =
         {
           principal,
           verify: (request) => {
             if (changeDuringAuthorization) writeFileSync(recordPath, changedRecord);
+
             return {
               schema: 'VidaDeliveredWorkContinuationAuthorization/v1',
               request_digest: canonicalJsonDigest(request),
@@ -5238,6 +5767,7 @@ test('captured native research predecessors remain completed through historical 
             };
           },
         };
+
       const trusted = new HostStateStore(
         requiredValue(f.database, 'Captured research database'),
         before.work.workspace_id,
@@ -5250,6 +5780,7 @@ test('captured native research predecessors remain completed through historical 
         undefined,
         verifier,
       );
+
       const request = continuationRequestFor(
         {
           store: trusted,
@@ -5263,12 +5794,15 @@ test('captured native research predecessors remain completed through historical 
         },
         { currentSourceScope: f.originalSource },
       );
+
       const database = requiredValue(f.database, 'Native predecessor refusal database');
       const originalRows = readFixtureHostRows(database);
       const originalDdl = database.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
       const originalJournal = trusted.readWorkSessionJournal(f.identity);
+
       for (const when of ['before-authorization', 'during-authorization']) {
         let primaryFailure: { error: unknown } | undefined;
+
         try {
           if (when === 'before-authorization') writeFileSync(recordPath, changedRecord);
           changeDuringAuthorization = when === 'during-authorization';
@@ -5288,12 +5822,14 @@ test('captured native research predecessors remain completed through historical 
             primaryFailure,
           );
         }
+
         expect(readFixtureHostRows(database)).toEqual(originalRows);
         expect(database.query('SELECT name,sql FROM sqlite_master ORDER BY name').all()).toEqual(originalDdl);
         expect(trusted.readWorkSessionJournal(f.identity)).toEqual(originalJournal);
         expect(trusted.readHistoricalTerminalSynthesisCapture(f.identity, 1, item.request.action_id)).toEqual(capture);
         expect(database.inTransaction).toBe(false);
       }
+
       const withoutRoot = new HostStateStore(
         database,
         before.work.workspace_id,
@@ -5306,6 +5842,7 @@ test('captured native research predecessors remain completed through historical 
         undefined,
         verifier,
       );
+
       await expectRejection(withoutRoot.continueDeliveredWork(request), /requires its bound repository/);
       expect(readFixtureHostRows(database)).toEqual(originalRows);
       const result = await trusted.continueDeliveredWork(request);
@@ -5313,22 +5850,27 @@ test('captured native research predecessors remain completed through historical 
       expect(result.receipt.successor_journal.completed).toEqual(prepared.journal.state.completed);
       expect(result.receipt.successor_journal.research_wave_exposure).toBe('possible');
       expect(trusted.readDeliveredWorkContinuationReceipt(f.identity, 1)).toEqual(result.receipt);
+
       const receiptQuery = database.query<{ payload: string; digest: string }, [string, string]>(
         'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=?',
       );
+
       const savedReceipt = requiredValue(
         receiptQuery.get(before.work.workspace_id, f.identity.work_id),
         'Native continuation receipt row',
       );
+
       const replaceDigest = database.query(
         'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND digest=?',
       );
+
       const staleDigest = '0'.repeat(64);
       const rowsBeforeRepair = readFixtureHostRows(database);
       expect(
         replaceDigest.run(staleDigest, before.work.workspace_id, f.identity.work_id, savedReceipt.digest).changes,
       ).toBe(1);
       let repairFailure: { error: unknown } | undefined;
+
       try {
         const repair = trusted.inspectDeliveredWorkContinuationRepair(f.identity, 1, item.request.action_id);
         expect(repair.row).toEqual({
@@ -5359,6 +5901,7 @@ test('captured native research predecessors remain completed through historical 
           repairFailure,
         );
       }
+
       withTemporaryFixtureReceipt(
         database,
         'agent_host_delivered_work_continuation',
@@ -5375,10 +5918,12 @@ test('captured native research predecessors remain completed through historical 
           ),
       );
       let historyFailure: { error: unknown } | undefined;
+
       const predecessor = firstOf(
         firstOf(prepared.journal.state.completed, 'Native predecessor wave').items,
         'Native predecessor item',
       );
+
       const duplicatedAction = {
         request: item.request,
         issue_id: issueId,
@@ -5388,6 +5933,7 @@ test('captured native research predecessors remain completed through historical 
           issue_id: issueId,
         },
       };
+
       for (const [completed, error] of [
         [[], 'captured research predecessor set is not exact'],
         [
@@ -5416,6 +5962,7 @@ test('captured native research predecessors remain completed through historical 
           () => expect(() => trusted.readHostStateSnapshot(f.identity)).toThrow(error),
         );
       }
+
       try {
         writeFileSync(recordPath, changedRecord);
         expect(trusted.readDeliveredWorkContinuationReceipt(f.identity, 1)).toEqual(result.receipt);
@@ -5433,6 +5980,7 @@ test('captured native research predecessors remain completed through historical 
           historyFailure,
         );
       }
+
       expect((await trusted.continueDeliveredWork(request)).receipt).toEqual(result.receipt);
     },
     async () => {
@@ -5449,15 +5997,18 @@ test('captured pending synthesis refuses detached predecessor refs without chang
   const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
   retainContinuationFixtureRoot(root);
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const f = await continuationFixture({
       root,
       capturedPending: true,
       journalItemsBeforeCapture: (items) => {
         const item = firstOf(items, 'Captured pending activation item');
+
         return [{ ...item, research_activation: capturedPendingActivation(item) }];
       },
     });
+
     const before = requiredValue(f.store.readWorkSessionJournal(f.identity), 'Captured pending Journal');
     expect(before.state.items).toHaveLength(1);
     expect(before.state.items[0]).toMatchObject({
@@ -5498,23 +6049,30 @@ test.each([
   const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
   retainContinuationFixtureRoot(root);
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const f = await continuationFixture({
       root,
       capturedPending: true,
       journalItemsBeforeCapture: (items) => {
         const item = firstOf(items, 'Captured pending fixture item');
+
         if (variant === 'absent-activation') return items;
+
         if (variant === 'wrong-issue') return [{ ...item, issue_id: '22222222-2222-4222-8222-222222222222' }];
+
         if (variant === 'wrong-stage') return [{ ...item, request: { ...item.request, stage_id: 'synthesize' } }];
+
         if (variant === 'foreign-activation') {
           const activation = capturedPendingActivation(item);
           const { digest: _digest, ...original } = activation.plan;
           const plan = { ...original, binding: { ...original.binding, work_id: 'foreign-work' } };
+
           return [
             { ...item, research_activation: { ...activation, plan: { ...plan, digest: canonicalJsonDigest(plan) } } },
           ];
         }
+
         return [
           item,
           {
@@ -5525,6 +6083,7 @@ test.each([
         ];
       },
     });
+
     const request = continuationRequestFor(f);
     const rows = readFixtureHostRows(f.db);
     const journal = f.store.readWorkSessionJournal(f.identity);
@@ -5554,6 +6113,7 @@ test('A1 captured pending item with research normalization denies continuation w
   const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
   retainContinuationFixtureRoot(root);
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const f = await continuationFixture({
       root,
@@ -5561,6 +6121,7 @@ test('A1 captured pending item with research normalization denies continuation w
       journalItemsBeforeCapture: (items) => {
         const item = firstOf(items, 'A1 captured pending normalization item');
         const issueId = requiredValue(item.issue_id, 'A1 captured pending normalization issue');
+
         const body = {
           schema: 'ObservedResearchRecordPlan/v1' as const,
           binding: {
@@ -5589,6 +6150,7 @@ test('A1 captured pending item with research normalization denies continuation w
           changelog_sha256: 'd'.repeat(64),
           before_digest: null,
         };
+
         return [
           {
             ...item,
@@ -5598,6 +6160,7 @@ test('A1 captured pending item with research normalization denies continuation w
         ];
       },
     });
+
     const rows = readFixtureHostRows(f.db);
     const journal = f.store.readWorkSessionJournal(f.identity);
     await expectRejection(
@@ -5629,6 +6192,7 @@ test('historical capture releases its original owner while preserving the same-o
   let configRoot: string | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     configRoot = continuationFixtureRepositoryRoot();
     const current = await continuationFixture({ root: fixtureRoot, queued: true });
@@ -5673,8 +6237,10 @@ test('historical capture releases its original owner while preserving the same-o
         () => {
           if (!completed || performance.now() >= deadline) {
             retainContinuationFixtureRoot(fixtureRoot);
+
             if (configRoot) retainContinuationFixtureRoot(configRoot);
           }
+
           cleanupContinuationFixtures();
         },
       ],
@@ -5688,16 +6254,20 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
     bindFrontierContractReferences(input);
     seedFrontierHostFixture(f, input);
+
     const before = requiredValue(
       f.store.readDeliveredWorkContinuation(f.identity, 1),
       'configured continuation before lookup',
     );
+
     const beforeViewRows = readFixtureHostRows(f.db);
     expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 2)).toBeNull();
+
     const beforeView = requiredValue(
       f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
       'configured original recovery view',
     );
+
     expect(beforeView).toEqual({ original: input.receipt, recovery: null });
     expect(Object.isFrozen(beforeView)).toBe(true);
     expect(f.store.readConfiguredFrontierRecoveryView(f.identity, 1)).toEqual(beforeView);
@@ -5717,6 +6287,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     const beforeItem = requiredValue(before.item, 'configured continuation item');
     const beforeLedger = requiredValue(before.snapshot.ledger, 'configured continuation ledger');
     const beforeTicket = requiredValue(beforeLedger.tickets[0], 'configured continuation ticket');
+
     for (const value of [
       before,
       before.receipt,
@@ -5735,6 +6306,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     expect(before.items.some((item) => item.request.action_id === input.receipt.request.action.request.action_id)).toBe(
       false,
     );
+
     const row = requiredValue(
       f.db
         .query<RevisionPayloadDigestSqlRow, [string, string]>(
@@ -5743,12 +6315,16 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
         .get(workspaceId, f.identity.work_id),
       'configured continuation native Journal',
     );
+
     const issueIds = ['71e62a38-b44b-470e-b732-81cefbaf983a', '1727e065-c8d6-4db1-b942-7d22388e7954'];
+
     const issuedItems = beforeJournal.state.items.map((item, index) => ({
       ...item,
       issue_id: requiredValue(issueIds[index], 'controlled issue id'),
     }));
+
     const summary = 'Controlled persisted reviewer result; no executor effect.';
+
     const reportedItems = issuedItems.map((item) => ({
       ...item,
       observation: parseSessionBridgeObservation({
@@ -5763,14 +6339,17 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
         evidence_refs: ['fixture:review-evidence'],
       }),
     }));
+
     const firstIssued = requiredValue(issuedItems[0], 'first controlled issued item');
     const firstReported = requiredValue(reportedItems[0], 'first controlled reported item');
     const secondUnissued = requiredValue(beforeJournal.state.items[1], 'second unissued item');
+
     const states = [
       { items: [firstIssued, secondUnissued], statuses: ['issued', 'unissued'], action: 'issued' },
       { items: [firstReported, secondUnissued], statuses: ['reported', 'unissued'], action: 'issued' },
       { items: reportedItems, statuses: ['reported', 'reported'], action: 'reported' },
     ] as const;
+
     for (const variant of states) {
       const journal = { ...beforeJournal.state, items: [...variant.items] };
       withFrontierJournalFixture(f, row, journal, (version) => {
@@ -5785,6 +6364,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
       });
       expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toEqual(before);
     }
+
     const corrupt = { ...beforeJournal.state, items: [firstIssued] };
     withFrontierJournalFixture(f, row, corrupt, () => {
       expect(() => f.store.readDeliveredWorkContinuation(f.identity, 1)).toThrow(
@@ -5810,6 +6390,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     const controlled = { ...beforeJournal.state, items: [firstIssued, secondUnissued] };
     const failure = new Error('controlled frontier Journal assertion failure');
     let observedFailure: unknown;
+
     try {
       withFrontierJournalFixture(f, row, controlled, () => {
         throw failure;
@@ -5817,6 +6398,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     } catch (error) {
       observedFailure = error;
     }
+
     expect(observedFailure).toBe(failure);
     expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toEqual(before);
     expect(() =>
@@ -5836,11 +6418,13 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     expect(planner.request.role).toBe('source-planner');
     // Controlled readonly caller reports exercise persistence, not independent native review.
     const originalWork = requiredValue(before.snapshot.work, 'Native prewriter Work');
+
     const preparation = createPrewriterPreparationObservation(
       { request: planner.request, issue_id: requiredValue(planner.issue_id, 'Native planner issue identity') },
       { work: originalWork, workId: f.identity.work_id },
       1,
     );
+
     const plannerSummary = JSON.stringify(preparation),
       observation = parseSessionBridgeObservation({
         schema: 'VidaSessionObservation/v1',
@@ -5854,6 +6438,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
         evidence_refs: preparation.evidence_refs,
       }),
       source = requiredValue(current.state.source_scope, 'Native prewriter Source scope');
+
     current = ledger.report(f.identity.work_id, 1, current.version, observation, source);
     const planned = readPresentSnapshot(f.store, f.identity);
     expect(planned.work.lifecycle.phase).toBe('PLAN');
@@ -5881,10 +6466,12 @@ test('configured code adoption refuses retained Source ownership before endpoint
   await withConfiguredFrontierHostFixture((f, { input }) => {
     bindFrontierContractReferences(input);
     seedFrontierHostFixture(f, input);
+
     const original = requiredValue(
       f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
       'Configured component lineage',
     );
+
     const before = readPresentSnapshot(f.store, f.identity);
     const journal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'Configured component Journal');
     const request = runtimeCodeFixtureRequest(f.identity, before, journal, 'current');
@@ -5909,6 +6496,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
     seedFrontierHostFixture(f, input);
     const before = readPresentSnapshot(f.store, f.identity);
     const beforeRows = readFixtureHostRows(f.db);
+
     const row = () =>
       requiredValue(
         f.db
@@ -5918,15 +6506,18 @@ test('configured continuation digest repair preserves linked state, fences nativ
           .get(workspaceId, f.identity.work_id),
         'continuation digest row',
       );
+
     const governance = () =>
       f.db
         .query<GovernanceSqlRow, []>(
           'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
         )
         .all();
+
     const originalRow = row();
     const ledger = new MastraSessionLedger(f.db, workspaceId, f.config, f.root, f.store);
     const context = { work_id: 'repair-producer-control', attempt: 1, scope_digest: 'c'.repeat(64) };
+
     const producerInput = {
       repositoryRoot: f.root,
       config: f.config,
@@ -5948,6 +6539,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
       expectedJournal: null,
       maintenanceGeneration: before.maintenanceGeneration,
     } satisfies ProducerInput;
+
     const producer = f.store.beginSessionProducer(ledger, producerInput);
     expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
     expect(
@@ -5965,6 +6557,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
       before_digest: staleRow.digest,
       after_digest: originalRow.digest,
     });
+
     const body = {
       schema: 'DeliveredWorkContinuationIntegrityRepairPlan/v1',
       branch: 'configured_frontier',
@@ -5973,8 +6566,10 @@ test('configured continuation digest repair preserves linked state, fences nativ
       timestamp: new Date().toISOString(),
       inspection,
     };
+
     const plan = { ...body, digest: canonicalJsonDigest(body) };
     const pending = governance();
+
     const invalidBodies = [
       { ...body, extra: true },
       { ...body, schema: 'ForeignRepair/v1' },
@@ -6000,12 +6595,14 @@ test('configured continuation digest repair preserves linked state, fences nativ
       { ...body, inspection: { ...inspection, journal: { ...inspection.journal, extra: true } } },
       { ...body, inspection: { ...inspection, row: { ...inspection.row, payload: '{"request":null}' } } },
     ];
+
     const invalidPlans = [
       ...invalidBodies.map((changed) => ({ ...changed, digest: canonicalJsonDigest(changed) })),
       { ...plan, digest: null },
       { ...plan, digest: 'not-a-digest' },
       { ...plan, digest: '0'.repeat(64) },
     ];
+
     for (const invalid of invalidPlans) {
       for (const operation of [
         () => f.store.reserveDeliveredWorkContinuationRepair(invalid),
@@ -6017,6 +6614,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
         expect(row()).toEqual(staleRow);
       }
     }
+
     expect(() => f.store.reserveDeliveredWorkContinuationRepair(plan)).toThrow(
       'session producer is pending or unknown',
     );
@@ -6061,6 +6659,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
     f.db.exec(
       "CREATE TEMP TRIGGER interrupt_host_continuation_repair BEFORE UPDATE OF digest ON agent_host_delivered_work_continuation BEGIN SELECT RAISE(ABORT, 'controlled continuation digest failure'); END",
     );
+
     try {
       expect(() => f.store.applyDeliveredWorkContinuationRepair(plan)).toThrow(
         'controlled continuation digest failure',
@@ -6079,6 +6678,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
     } finally {
       f.db.exec('DROP TRIGGER interrupt_host_continuation_repair');
     }
+
     expect(f.store.applyDeliveredWorkContinuationRepair(plan)).toEqual({
       status: 'applied',
       digest: originalRow.digest,
@@ -6098,6 +6698,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
     });
     const laterProducer = f.store.beginSessionProducer(ledger, producerInput);
     const later = governance();
+
     for (const operation of [
       () => f.store.reserveDeliveredWorkContinuationRepair(plan),
       () => f.store.applyDeliveredWorkContinuationRepair(plan),
@@ -6107,6 +6708,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
       expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
       expect(row()).toEqual(originalRow);
     }
+
     f.store.settleSessionProducer(laterProducer, null);
     expect(
       f.db
@@ -6141,11 +6743,13 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
           )
           .run('0'.repeat(64), workspaceId, f.identity.work_id).changes,
       ).toBe(1);
+
       const inspection = f.store.inspectDeliveredWorkContinuationRepair(
         f.identity,
         1,
         input.receipt.request.action.request.action_id,
       );
+
       const body = {
         schema: 'DeliveredWorkContinuationIntegrityRepairPlan/v1',
         branch: 'configured_frontier',
@@ -6154,42 +6758,52 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
         timestamp: new Date().toISOString(),
         inspection,
       };
+
       const plan = { ...body, digest: canonicalJsonDigest(body) };
       const peerDb = new Database(f.db.filename, { strict: true });
       const transactionDescriptor = Object.getOwnPropertyDescriptor(peerDb, 'transaction');
       const originalTransaction = peerDb.transaction.bind(peerDb);
       let interleaved = false;
       let applied: ReturnType<HostStateStore['reserveDeliveredWorkContinuationRepair']> | undefined;
+
       const governance = () =>
         f.db
           .query<GovernanceSqlRow, []>(
             'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
           )
           .all();
+
       let afterPeer: GovernanceSqlRow[] | undefined;
       let primaryFailure: { error: unknown } | undefined;
+
       try {
         const peer = new HostStateStore(peerDb, workspaceId, undefined, undefined, undefined, undefined, f.root);
         // Interpose only after A's real deferred read commits, before its immediate writer begins.
         // B uses the other real connection and the public reserve/apply operations.
         peerDb.transaction = <Args extends unknown[], Result>(callback: (...args: Args) => Result) => {
           const pending = originalTransaction(callback);
+
           const deferred = (...args: Args) => {
             const result = pending.deferred(...args);
+
             if (!interleaved) {
               interleaved = true;
               expect(result).toBeNull();
               expect(peerDb.inTransaction).toBe(false);
               const changedBody = { ...body, actor: 'fixture:other-repair-owner' };
+
               const peerPlan =
                 peerState === 'different-plan' ? { ...changedBody, digest: canonicalJsonDigest(changedBody) } : plan;
+
               const reserved = f.store.reserveDeliveredWorkContinuationRepair(peerPlan);
               expect(reserved.status).toBe('reserved');
+
               if (peerState === 'unknown') {
                 f.db.exec(
                   "CREATE TEMP TRIGGER interrupt_peer_repair BEFORE UPDATE OF digest ON agent_host_delivered_work_continuation BEGIN SELECT RAISE(ABORT, 'controlled peer repair interruption'); END",
                 );
                 let applyFailure: { error: unknown } | undefined;
+
                 try {
                   expect(() => f.store.applyDeliveredWorkContinuationRepair(peerPlan)).toThrow(
                     'controlled peer repair interruption',
@@ -6213,6 +6827,7 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
                   digest: inspection.row.after_digest,
                 });
               }
+
               applied = f.store.reserveDeliveredWorkContinuationRepair(peerPlan);
               expect(applied.status).toBe(
                 peerState === 'unknown' ? 'commit_unknown' : peerState === 'reserved' ? 'reserved' : 'applied',
@@ -6220,14 +6835,17 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
               expect(applied.fencing_token).toBe(reserved.fencing_token);
               afterPeer = governance();
             }
+
             return result;
           };
+
           return Object.assign((...args: Args) => pending(...args), {
             deferred,
             immediate: pending.immediate,
             exclusive: pending.exclusive,
           });
         };
+
         if (peerState === 'applied') {
           const reservation = peer.reserveDeliveredWorkContinuationRepair(plan);
           expect(reservation).toEqual(requiredValue(applied, 'peer applied reservation'));
@@ -6243,6 +6861,7 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
               : 'delivered-work continuation repair is pending or unknown',
           );
         }
+
         expect(interleaved).toBe(true);
         expect(governance()).toEqual(requiredValue(afterPeer, 'peer governance afterimage'));
         expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
@@ -6286,9 +6905,12 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
   preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
     seedFrontierHostFixture(f, input);
+
     const ledger = mutableCoordinationLedger(input.receipt.successor_ledger),
       originalJournal = input.receipt.successor_journal;
+
     const expired = new Date(Date.now() - 1000).toISOString();
+
     const activeTicket = requiredValue(
         ledger.tickets.find((item) => item.status === 'active'),
         'active ticket',
@@ -6297,6 +6919,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
         ledger.claims.find((item) => item.status === 'active'),
         'active claim',
       );
+
     activeTicket.expires_at = expired;
     activeClaim.lease_expires_at = expired;
     const journal = failedFrontierJournalFixture(originalJournal);
@@ -6308,12 +6931,15 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
         'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
       )
       .run(canonicalJson(journal), canonicalJsonDigest(journal), workspaceId, f.identity.work_id);
+
     const before = presentSnapshot(f.store.readHostStateSnapshot(f.identity)),
       beforeJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'pre-recovery journal');
+
     requiredValue(before.work, 'pre-recovery work');
     requiredValue(before.work.lease, 'pre-recovery lease');
     requiredValue(before.workVersion, 'pre-recovery work version');
     requiredValue(before.ledgerVersion, 'pre-recovery ledger version');
+
     const receiptBytes = requiredValue(
       f.db
         .query<{ payload: string }, [string]>(
@@ -6322,6 +6948,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
         .get(workspaceId),
       'original continuation receipt',
     ).payload;
+
     const request = {
       identity: f.identity,
       attempt: 1,
@@ -6332,12 +6959,15 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
       expectedMaintenanceGeneration: before.maintenanceGeneration,
       verifyCurrent: () => {},
     } satisfies Parameters<typeof f.store.recoverFailedPrewriterOwner>[0];
+
     const versionKeys: readonly ('expectedWork' | 'expectedLedger' | 'expectedJournal')[] = [
       'expectedWork',
       'expectedLedger',
       'expectedJournal',
     ];
+
     const beforeRows = readFixtureHostRows(f.db);
+
     for (const key of versionKeys) {
       expect(() =>
         f.store.recoverFailedPrewriterOwner({
@@ -6350,6 +6980,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
     }
+
     expect(() =>
       f.store.recoverFailedPrewriterOwner({
         ...request,
@@ -6358,10 +6989,12 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
         },
       }),
     ).toThrow('fixture current proof changed');
+
     const invalidVerifiers: readonly { verifyCurrent: unknown; message: string }[] = [
       { verifyCurrent: () => Promise.resolve(), message: 'must finish synchronously' },
       { verifyCurrent: async () => {}, message: 'failed prewriter owner recovery requires a valid nonnested request' },
     ];
+
     for (const invalid of invalidVerifiers) {
       expect(() => {
         Reflect.apply(f.store.recoverFailedPrewriterOwner.bind(f.store), undefined, [
@@ -6370,12 +7003,14 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
       }).toThrow(invalid.message);
       expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
     }
+
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
     f.db.exec(
       "CREATE TRIGGER reject_failed_owner_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled failed owner Journal write'); END",
     );
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       expect(() => f.store.recoverFailedPrewriterOwner(request)).toThrow('controlled failed owner Journal write');
       expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
@@ -6393,6 +7028,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
         primaryFailure,
       );
     }
+
     const recovery = f.store.recoverFailedPrewriterOwner(request);
     const result = presentSnapshot(recovery);
     expect(recovery.journalVersion).toEqual({
@@ -6417,21 +7053,26 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
     expect(recoveredOwnerWork.binding).toEqual(requiredValue(before.work, 'before owner work').binding);
     expect(recoveredOwnerWork.execution).toEqual(requiredValue(before.work, 'before owner work').execution);
     expect(recoveredOwnerLease.ticket_id).not.toBe(requiredValue(before.work, 'before owner work').lease?.ticket_id);
+
     const ticket = requiredValue(
       result.ledger.tickets.find((item) => item.ticket_id === recoveredOwnerLease.ticket_id),
       'recovered owner ticket',
     );
+
     const originalActiveTicket = requiredValue(
       ledger.tickets.find((item) => item.status === 'active'),
       'original active ticket',
     );
+
     expect(ticket.exclusive_resources).toEqual(originalActiveTicket.exclusive_resources);
     expect(ticket.active_resources).toEqual(originalActiveTicket.active_resources);
     expect(ticket.blocked_resources).toEqual([]);
+
     const recoveredClaim = requiredValue(
       result.ledger.claims.find((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active'),
       'recovered owner claim',
     );
+
     expect(recoveredClaim.resources).toEqual(activeClaim.resources);
     expect(ticket.claim_ids).toEqual([recoveredClaim.claim_id]);
     expect(recoveredClaim.lease_expires_at).toBe(requiredValue(ticket.expires_at, 'recovered ticket expiry'));
@@ -6453,8 +7094,10 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
       requiredValue(f.store.readDeliveredWorkContinuation(f.identity, 1), 'delivered continuation').item_statuses,
     ).toEqual(['reported', 'reported']);
     expectHistorySnapshotAfterOwner(f.store, result.work);
+
     const current = f.store.readHostStateSnapshot(f.identity),
       currentJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'current journal');
+
     expect(() =>
       f.store.recoverFailedPrewriterOwner({
         ...request,
@@ -6483,6 +7126,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
     const before = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
     const journal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'failed prewriter journal');
     const source = requiredValue(failed.source_scope, 'failed prewriter source scope');
+
     const changed = continuationSourceScope(
       source.entries.map((entry) => ({
         ...entry,
@@ -6490,9 +7134,12 @@ test('Host failed prewriter transition atomically retains failed reports and ori
         sha256: '9'.repeat(64),
       })),
     );
+
     const originalProof = input.receipt.request.sourceTransition;
+
     if (originalProof.status !== 'closed_config_rebind_proven')
       throw new Error('Expected fixture configured endpoint proof');
+
     const request: FailedPrewriterTransitionRequest = {
       schema: 'FailedPrewriterTransitionRequest/v1',
       recovery_id: 'host-fixture-failed-wave',
@@ -6509,7 +7156,9 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       sourceTransition: originalProof,
       targetProjectContextDigest: input.receipt.request.targetProjectContextDigest,
     };
+
     const rows = readFixtureHostRows(f.db);
+
     const originalBytes = requiredValue(
       f.db
         .query<{ payload: string }, [string]>(
@@ -6518,12 +7167,15 @@ test('Host failed prewriter transition atomically retains failed reports and ori
         .get(workspaceId),
       'original continuation row',
     ).payload;
+
     const receiptTable = () =>
       f.db
         .query<SqliteNameRow, [string]>('SELECT name FROM sqlite_master WHERE name=?')
         .all('agent_host_failed_prewriter_recovery');
+
     const beforeTables = receiptTable();
     expect(beforeTables).toEqual([]);
+
     for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal'] as const) {
       expect(() =>
         f.store.transitionFailedPrewriter({
@@ -6537,8 +7189,10 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       );
       expect(readFixtureHostRows(f.db)).toEqual(rows);
     }
+
     const proofError = new Error('controlled failed-wave proof');
     let proofFailure: unknown;
+
     try {
       f.store.transitionFailedPrewriter({
         request,
@@ -6549,9 +7203,11 @@ test('Host failed prewriter transition atomically retains failed reports and ori
     } catch (error) {
       proofFailure = error;
     }
+
     expect(proofFailure).toBe(proofError);
     expect(readFixtureHostRows(f.db)).toEqual(rows);
     expect(f.store.readFailedPrewriterRecoveryReceipt(f.identity, 1)).toBeNull();
+
     const invalidVerifiers: readonly { verifyCurrent: unknown; message: string }[] = [
       {
         verifyCurrent: () => Promise.resolve(),
@@ -6559,16 +7215,19 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       },
       { verifyCurrent: async () => {}, message: 'failed prewriter transition requires synchronous current proof' },
     ];
+
     for (const { verifyCurrent, message } of invalidVerifiers) {
       expect(() => {
         Reflect.apply(f.store.transitionFailedPrewriter.bind(f.store), undefined, [{ request, verifyCurrent }]);
       }).toThrow(message);
       expect(readFixtureHostRows(f.db)).toEqual(rows);
     }
+
     f.db.exec(
       "CREATE TRIGGER reject_host_failed_wave BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled failed-wave Journal write'); END",
     );
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       expect(() => f.store.transitionFailedPrewriter({ request, verifyCurrent: () => {} })).toThrow(
         'controlled failed-wave Journal write',
@@ -6590,6 +7249,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
         primaryFailure,
       );
     }
+
     const result = presentSnapshot(
       f.store.transitionFailedPrewriter({
         request,
@@ -6601,35 +7261,45 @@ test('Host failed prewriter transition atomically retains failed reports and ori
         },
       }),
     );
+
     const recovery = requiredValue(
       f.store.readFailedPrewriterRecoveryReceipt(f.identity, 1),
       'failed-wave recovery receipt',
     );
+
     const recoveryViewRows = readFixtureHostRows(f.db);
     expect(f.store.readFailedPrewriterRecoveryReceipt(f.identity, 2)).toBeNull();
+
     const recoveryView = requiredValue(
       f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
       'configured recovered frontier view',
     );
+
     expect(recoveryView).toEqual({ original: input.receipt, recovery });
+
     const recoveredLookup = requiredValue(
       f.store.readDeliveredWorkContinuation(f.identity, 1),
       'configured continuation after recovery',
     );
+
     expect(recoveredLookup.recovery).toEqual(recovery);
     expect(Object.isFrozen(recoveredLookup)).toBe(true);
     expect(Object.isFrozen(recoveryView)).toBe(true);
     expect(f.store.readConfiguredFrontierRecoveryView(f.identity, 1)).toEqual(recoveryView);
     expect(readFixtureHostRows(f.db)).toEqual(recoveryViewRows);
+
     const archiveRows = f.db.query(
       'SELECT * FROM agent_host_failed_prewriter_recovery ORDER BY workspace_id,work_id,attempt,recovery_id',
     );
+
     const retainedArchive = archiveRows.all();
     expect(retainedArchive).toHaveLength(1);
+
     const archivedItem = requiredValue(
       recovery.prior_journal.items.find((item) => item.observation !== null),
       'failed-wave archived report item',
     );
+
     const archivedObservation = requiredValue(archivedItem.observation, 'failed-wave archived observation');
     expect(f.store.findArchivedReportedObservation(f.identity.work_id, 1, archivedObservation)).toEqual(archivedItem);
     expect(() =>
@@ -6691,22 +7361,27 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       },
     });
     expect(result.work.execution).toEqual(before.work.execution);
+
     const priorTicket = requiredValue(
       before.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(before.work).ticket_id),
       'prior failed-wave ticket',
     );
+
     const priorClaim = requiredValue(
       before.ledger.claims.find((claim) => claim.ticket_id === priorTicket.ticket_id && claim.status === 'active'),
       'prior failed-wave claim',
     );
+
     const nextTicket = requiredValue(
       result.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(result.work).ticket_id),
       'successor failed-wave ticket',
     );
+
     const nextClaim = requiredValue(
       result.ledger.claims.find((claim) => claim.ticket_id === nextTicket.ticket_id && claim.status === 'active'),
       'successor failed-wave claim',
     );
+
     expect(nextTicket.ticket_id).not.toBe(priorTicket.ticket_id);
     expect(nextTicket.exclusive_resources).toEqual(priorTicket.exclusive_resources);
     expect(nextTicket.active_resources).toEqual(priorTicket.active_resources);
@@ -6733,11 +7408,13 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       recovery.successor_journal,
     );
     expect(recovery.successor_journal.items.length).toBeGreaterThan(0);
+
     for (const item of recovery.successor_journal.items) {
       expect(item.issue_id).toBeNull();
       expect(item.observation).toBeNull();
       expect(failed.items.some((prior) => prior.request.action_id === item.request.action_id)).toBe(false);
     }
+
     const currentEngine = readConfiguredContinuationSessionEngineSnapshot(
       {
         ...input.prewriterBinding,
@@ -6747,9 +7424,11 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       input.receipt,
       recovery,
     );
+
     expect(currentEngine.status).toBe('suspended');
     expect(currentEngine.run_id).toBe(requiredValue(input.receipt.prior_work.execution.run_id, 'original engine run'));
     expect(currentEngine.requests).toEqual(recovery.successor_journal.items.map((item) => item.request));
+
     for (const failedItem of failed.items) {
       expect(
         f.store.findArchivedReportedObservation(
@@ -6759,6 +7438,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
         ),
       ).toEqual(failedItem);
     }
+
     expect(
       requiredValue(
         f.db
@@ -6784,6 +7464,7 @@ function completeReadonlyFixtureHostPreparation(
 ) {
   const host = initialSourceHostStore(current);
   const before = presentSnapshot(host.readHostStateSnapshot(current.identity));
+
   const preparation = host.claimWorkflowAttempt({
     identity: current.identity,
     expectedWork: before.workVersion,
@@ -6798,26 +7479,32 @@ function completeReadonlyFixtureHostPreparation(
     }),
     lease: requiredValue(before.work.lease, 'Readonly fixture preparation lease'),
   });
+
   const result = {
     fixture_only: true,
     operation: 'read-current-config',
     config_digest: runtimeConfigDigest(loadRuntimeConfig(current.root)),
   };
+
   expect(result.config_digest).toBe(before.work.binding.config_digest);
   const completed = host.completeWorkflowAttempt(preparation, result);
   expect(completed.attempt).toMatchObject({ status: 'completed', result, result_digest: canonicalJsonDigest(result) });
+
   return completed;
 }
 
 async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>) {
   const { db, host, peerIdentity, peerIssued, queued, sourceRoot, branchRef, issueFor } =
     await prepareQueuedInitialSourceTaskSource(f);
+
   const target = presentSnapshot(host.readHostStateSnapshot(f.identity));
+
   const resourceRows = db
     .query<{ payload: string; digest: string }, [string, string]>(
       'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
     )
     .all(host.workspaceId, queued.request.operation_id);
+
   expect(resourceRows).toHaveLength(1);
   expect(JSON.parse(resourceRows[0]!.payload)).toMatchObject({
     ticket: { status_at_issue: 'queued' },
@@ -6841,6 +7528,7 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
     undefined,
     'initial Source continuation binding history is not continuous',
   );
+
   for (const variant of [
     {
       mutate: (value: Record<string, unknown>) => {
@@ -6904,12 +7592,15 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
     'row identity, checksum, or StateVersion differs',
   );
   expect(host.readHostStateSnapshot(f.identity)).toEqual(target);
+
   const reopened = openHostStateDatabase(
     f.root,
     path.relative(f.root, db.filename).split(path.sep).join(path.posix.sep),
     host.workspaceId,
   );
+
   let reopenFailure: { error: unknown } | undefined;
+
   try {
     expect(new HostStateStore(reopened, host.workspaceId).readHostStateSnapshot(f.identity)).toEqual(target);
   } catch (error) {
@@ -6925,10 +7616,12 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
       reopenFailure,
     );
   }
+
   const view = requiredValue(
     host.readInitialSourceContinuationLineageView(f.identity, 1),
     'Atomic initial Source lineage view',
   );
+
   const checkpoint = requiredValue(view.bindingCheckpoint, 'Host resource-history binding checkpoint');
   expect(checkpoint).toEqual({
     schema: 'InitialSourceBindingCheckpoint/v1',
@@ -6937,6 +7630,7 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
     work_version: target.workVersion,
     boundary_binding_digest: canonicalJsonDigest(view.receipt.successor_work.binding),
   });
+
   const validateCheckpoint = (candidate: typeof view.bindingCheckpoint) =>
     validateInitialSourceContinuationLineage(
       target.work,
@@ -6947,8 +7641,10 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
       view.runtimeCodeContinuations,
       candidate,
     );
+
   expect(validateCheckpoint(checkpoint)).toEqual(view.receipt);
   expect(() => validateCheckpoint(undefined)).toThrow();
+
   for (const invalid of [
     { ...checkpoint, continuation_id: 'foreign-continuation' },
     { ...checkpoint, request_digest: '0'.repeat(64) },
@@ -6960,12 +7656,14 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
     expect(() => validateCheckpoint(invalid)).toThrow('initial Source binding checkpoint is stale, foreign or corrupt');
   expect(host.readHostStateSnapshot(f.identity)).toEqual(target);
   expect(existsSync(sourceRoot)).toBe(false);
+
   const ticket = requiredValue(
     target.ledger.tickets.find(
       (entry) => entry.ticket_id === 'task-source-ticket:' + f.identity.work_id + ':1:' + queued.request.operation_id,
     ),
     'Same-Work queued ticket',
   );
+
   expect(ticket).toMatchObject({
     status: 'queued',
     claim_ids: [],
@@ -6976,15 +7674,19 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
   });
   expect(ticket.blocked_resources).toContain('branch:' + branchRef);
   const peer = presentSnapshot(host.readHostStateSnapshot(peerIdentity));
+
   const peerTicket = requiredValue(
     peer.ledger.tickets.find((entry) => entry.ticket_id === requiredLease(peer.work).ticket_id),
     'Active TaskSource peer ticket',
   );
+
   const peerClaim = requiredValue(
     peer.ledger.claims.find((entry) => entry.ticket_id === peerTicket.ticket_id && entry.status === 'active'),
     'Active TaskSource peer claim',
   );
+
   const peerJournal = host.readWorkSessionJournal(peerIdentity);
+
   const rows = () => ({
     resources: db
       .query('SELECT * FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?')
@@ -6996,7 +7698,9 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
       .query('SELECT * FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?')
       .get(host.workspaceId, peerIssued.request.operation_id),
   });
+
   const peerRows = rows();
+
   return {
     ticket,
     verifyUnsupportedBoundary: async () => {
@@ -7005,11 +7709,13 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
           .query('SELECT * FROM agent_host_task_source_resource_transition ORDER BY workspace_id,operation_id')
           .all(),
         schemaBefore = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
+
       const proposal = {
         suffix: '-after-report',
         branchRef: 'refs/heads/fixture-unqualified-after-report',
         sourceRoot: f.root + '-unqualified-after-report',
       };
+
       await expectRejection(
         issueFor(f.identity, f.sourceAuthorizationPath, proposal),
         'TaskSource resource extension continuation boundary is not qualified',
@@ -7056,11 +7762,13 @@ function admitDisjointInitialSourcePeers(
   const store = initialSourceHostStore(current);
   const peerPath = 'docs/PEER.md';
   writeFileSync(path.join(current.root, peerPath), 'Disjoint peer source\n');
+
   const peers = (includeQueuedPeer ? ['initial-peer-owner', 'initial-peer-waiter'] : ['initial-peer-owner']).map(
     (id) => {
       const peerInput = current.preparePeerAdmission(id, [peerPath]);
       const peerAdmission = presentSnapshot(admitLocalSessionWork(peerInput).host);
       const peerIdentity = { ...current.identity, work_id: id };
+
       const acquire = () =>
         acquireLocalSourceWriterLease({
           repositoryRoot: current.root,
@@ -7073,51 +7781,64 @@ function admitDisjointInitialSourcePeers(
           expectedWork: peerAdmission.workVersion,
           expectedLedger: peerAdmission.ledgerVersion,
         });
+
       if (id === 'initial-peer-owner') acquire();
       else expect(acquire).toThrow('queued behind an earlier exclusive resource');
       const peer = presentSnapshot(store.readHostStateSnapshot(peerIdentity));
+
       return { identity: peerIdentity, work: peer.work, version: peer.workVersion };
     },
   );
+
   const peerLedger = presentSnapshot(store.readHostStateSnapshot(current.identity)).ledger;
+
   const activePeer = requiredValue(
     peerLedger.tickets.find((ticket) => ticket.work_id === 'initial-peer-owner' && ticket.status === 'active'),
     'Disjoint active initial-source peer',
   );
+
   const queuedPeer = includeQueuedPeer
     ? requiredValue(
         peerLedger.tickets.find((ticket) => ticket.work_id === 'initial-peer-waiter' && ticket.status === 'queued'),
         'Disjoint queued initial-source peer',
       )
     : null;
+
   expect(activePeer.active_resources).toContain('file:' + peerPath);
+
   if (queuedPeer) expect(queuedPeer.exclusive_resources).toContain('file:' + peerPath);
   expect(activePeer.exclusive_resources.length).toBeGreaterThan(0);
   expect(
     peerLedger.claims.find((claim) => claim.ticket_id === activePeer.ticket_id && claim.status === 'active')?.resources,
   ).toEqual(activePeer.active_resources);
+
   const peerRows = () =>
     initialSourceHostDatabase(current)
       .query<HostStateSqlRow, []>(
         "SELECT workspace_id,kind,id,revision,payload,digest FROM agent_host_state WHERE kind='work' ORDER BY workspace_id,id",
       )
       .all();
+
   const originalPeerRows = peerRows().filter((row) =>
     peers.some((peer) => row.digest === peer.version.digest && row.revision === peer.version.revision),
   );
+
   expect(originalPeerRows).toHaveLength(peers.length);
   const peerIds = new Set(originalPeerRows.map((row) => row.id));
   const peerWorkIds = new Set(peers.map((peer) => peer.identity.work_id));
   const peerTickets = peerLedger.tickets.filter((ticket) => peerWorkIds.has(ticket.work_id));
   const peerClaims = peerLedger.claims.filter((claim) => peerWorkIds.has(claim.work_id));
+
   return {
     queuedTicket: queuedPeer,
     verifyUnchanged() {
       // These exact bytes/versions were validated by the public admission above.
       expect(peerRows().filter((row) => peerIds.has(row.id))).toEqual(originalPeerRows);
+
       const retainedLedger = presentSnapshot(
         initialSourceHostStore(current).readHostStateSnapshot(current.identity),
       ).ledger;
+
       expect(retainedLedger.tickets.filter((ticket) => peerWorkIds.has(ticket.work_id))).toEqual(peerTickets);
       expect(retainedLedger.claims.filter((claim) => peerWorkIds.has(claim.work_id))).toEqual(peerClaims);
       expect(readFileSync(path.join(current.root, peerPath), 'utf8')).toBe('Disjoint peer source\n');
@@ -7129,13 +7850,16 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
   await withReadonlyDispatchHostFixture(async (current, deadline) => {
     const { store, item, issueId, paused, journal, plan, db } = pauseReadonlyDispatchHostFixture(current);
     const persistedBefore = readFixtureHostRows(db);
+
     const repairRows = () =>
       db
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_readonly_dispatch_repair'")
         .get() === null
         ? []
         : db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair').all();
+
     expect(repairRows()).toEqual([]);
+
     for (const [denied, error] of [
       [
         { ...plan, work_version: { ...plan.work_version, revision: plan.work_version.revision + 1 } },
@@ -7162,6 +7886,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
       expect(readFixtureHostRows(db)).toEqual(persistedBefore);
       expect(repairRows()).toEqual([]);
     }
+
     expect(() => db.transaction(() => store.commitReadOnlyDispatchRepair(plan)).deferred()).toThrow(
       'nested read-only dispatch repair transaction forbidden',
     );
@@ -7172,6 +7897,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
     const rows = db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair');
     const originalRows = [{ generation: 1, payload: canonicalJson(plan), digest: plan.digest }];
     expect(rows.all()).toEqual(originalRows);
+
     for (const corrupted of [
       { column: 'payload', value: 'conflicting payload' },
       { column: 'digest', value: 'conflicting digest' },
@@ -7179,6 +7905,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
       { column: 'digest', value: new Uint8Array([0]) },
     ] as const) {
       let primaryFailure: { error: unknown } | undefined;
+
       try {
         expect(
           db.query(`UPDATE agent_host_readonly_dispatch_repair SET ${corrupted.column}=?`).run(corrupted.value).changes,
@@ -7207,6 +7934,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
         );
       }
     }
+
     expect(rows.all()).toEqual(originalRows);
     expect(plan).toMatchObject({ prior_outcome: 'unknown', replacement_generation: 1, status: 'prepared' });
     expect(plan.prior_issue_id).toBe(issueId);
@@ -7224,16 +7952,19 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
     expect(store.commitReadOnlyDispatchRepair(plan)).toEqual(plan);
     // Activate only the prepared replacement; the original issued UNKNOWN stays
     // in its immutable repair/activation history and is never reissued.
+
     const activation = ledger.activateReadOnlyReplacement(
       current.identity.work_id,
       1,
       journal.version,
       item.request.action_id,
     );
+
     expect(activation.dispatch.prior_issue_id).toBe(issueId);
     expect(activation.dispatch.issue_id).toBe(plan.replacement_issue_id);
     expect(activation.snapshot.state.items[0]).toEqual({ ...item, issue_id: plan.replacement_issue_id });
     expect(store.readHostStateSnapshot(current.identity)).toEqual(paused);
+
     const resumed = resumePausedLocalWork({
       store,
       ledger,
@@ -7246,11 +7977,14 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
       configDigest: paused.work.binding.config_digest,
       sourceDigest: paused.work.binding.work_source_revision,
     });
+
     expect(resumed.status).toBe('resumed');
     const active = presentSnapshot(store.readHostStateSnapshot(current.identity));
+
     const approvals = active.work.lifecycle.references.filter(
       (reference) => reference.kind === 'execution_approval' && reference.disposition === 'current',
     );
+
     expect(approvals).toHaveLength(1);
     expect(approvals[0]).toMatchObject({
       artifact_schema: 'LocalSourceWriteAuthorization/v1',
@@ -7260,6 +7994,7 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
     });
     const principal = 'fixture:readonly-runtime-rebind';
     // Host consistency proof only, not attestation of installed runtime bytes.
+
     const verifier: RuntimeCodeRebindVerifier = {
       principal,
       verify: (request) => ({
@@ -7272,6 +8007,7 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
         owner_no_call_pointer: request.ownerNoCallPointer!,
       }),
     };
+
     const checked = new HostStateStore(
       db,
       store.workspaceId,
@@ -7282,6 +8018,7 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
       current.root,
       verifier,
     );
+
     const rebind: RuntimeCodeRebindRequest = {
       identity: current.identity,
       attempt: 1,
@@ -7299,6 +8036,7 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
       successorManifestDigest: canonicalJsonDigest('fixture:readonly-runtime-successor-manifest'),
       ownerNoCallPointer: 'fixture:replacement-not-dispatched',
     };
+
     const activeRows = readFixtureHostRows(db);
     await expectRejection(
       checked.rebindRuntimeCode({ ...rebind, issueId: randomUUID() }),
@@ -7322,12 +8060,14 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
     expect(rebound.work.execution).toEqual(active.work.execution);
     expect(rebound.work.lease).toEqual(active.work.lease);
     expect(rebound.ledger).toEqual(active.ledger);
+
     const rebindRow = requiredValue(
       db
         .query<{ payload: string; digest: string }, []>('SELECT payload,digest FROM agent_host_runtime_code_rebind')
         .get(),
       'Readonly runtime rebind receipt',
     );
+
     const rebindReceipt = parseJsonRecord(rebindRow.payload);
     expect(canonicalJsonDigest(rebindReceipt)).toBe(rebindRow.digest);
     expect(rebindReceipt).toMatchObject({
@@ -7364,6 +8104,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
           console.info('Native synthesis correction Host fixture root: ' + root);
         },
       });
+
       fixture = current;
       const prepared = await prepareNativeUnnormalizedSynthesis(current);
       const host = initialSourceHostStore(current);
@@ -7397,6 +8138,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
       const paused = presentSnapshot(host.readHostStateSnapshot(current.identity));
       expect(paused.work.execution.status).toBe('suspended');
       expect(paused.work.lease).toBeNull();
+
       const body: Omit<SynthesisObservationCorrectionPlan, 'digest'> = {
         schema: 'VidaSynthesisObservationCorrectionPlan/v1',
         correction_id: 'fixture-native-synthesis-correction',
@@ -7423,6 +8165,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
       };
       // Controlled correction plan input over actual admitted predecessor bytes;
       // this Host unit case does not qualify the CLI's provenance-collision planner.
+
       const correction = { ...body, digest: canonicalJsonDigest(body) };
       const corrected = ledger.correctObservedSynthesis(correction);
       expect(corrected.state.items).toEqual([
@@ -7445,11 +8188,14 @@ test('native synthesis correction runtime rebind preserves admitted research and
         sourceDigest: body.source_digest,
       });
       const active = presentSnapshot(host.readHostStateSnapshot(current.identity));
+
       const approvals = active.work.lifecycle.references.filter(
         (reference) => reference.kind === 'execution_approval' && reference.disposition === 'current',
       );
+
       expect(approvals).toHaveLength(1);
       const principal = 'fixture:native-synthesis-runtime-rebind';
+
       const verifier: RuntimeCodeRebindVerifier = {
         principal,
         verify: (request) => ({
@@ -7463,7 +8209,9 @@ test('native synthesis correction runtime rebind preserves admitted research and
           synthesis_correction_digest: request.synthesisCorrection!.correctionDigest,
         }),
       };
+
       const db = initialSourceHostDatabase(current);
+
       const checked = new HostStateStore(
         db,
         host.workspaceId,
@@ -7474,6 +8222,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
         current.root,
         verifier,
       );
+
       const request: RuntimeCodeRebindRequest = {
         identity: current.identity,
         attempt: 1,
@@ -7495,6 +8244,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
           ownerCorrectionPointer: correctionPointer,
         },
       };
+
       const rowsBefore = readFixtureHostRows(db);
       await expectRejection(
         checked.rebindRuntimeCode({
@@ -7530,12 +8280,14 @@ test('native synthesis correction runtime rebind preserves admitted research and
         version: corrected.version,
       });
       expect(ledger.synthesisCorrection(current.identity.work_id, 1, body.action_id)).toEqual(correction);
+
       const row = requiredValue(
         db
           .query<{ payload: string; digest: string }, []>('SELECT payload,digest FROM agent_host_runtime_code_rebind')
           .get(),
         'Synthesis runtime rebind receipt',
       );
+
       const receipt = parseJsonRecord(row.payload);
       expect(canonicalJsonDigest(receipt)).toBe(row.digest);
       expect(receipt).toMatchObject({
@@ -7551,6 +8303,7 @@ test('native synthesis correction runtime rebind preserves admitted research and
     },
     async () => {
       if (fixture) await fixture.close();
+
       if (ownedRoot) {
         if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
         else console.error('Retained native synthesis correction Host fixture: ' + ownedRoot);
@@ -7574,10 +8327,12 @@ test(
           legacyTaskFrontier: true,
           beforeAdmission: async ({ database, store, config }) => {
             const projectIds = config.projects.map((project) => project.project_id).sort();
+
             const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
               ...maintenanceVerifier,
               projectIds,
             });
+
             const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
             await maintenance.releaseMaintenanceFence(receipt);
             expect(store.readMaintenanceFence()?.status).toBe('released');
@@ -7587,10 +8342,12 @@ test(
             console.info('Genuine legacy frontier Host fixture root: ' + root);
           },
         });
+
         f = current;
         const host = initialSourceHostStore(current);
         const admission = requiredValue(current.input, 'Genuine frontier admission');
         await bindControlledRuntimeInitialization(current.root, current.config, host);
+
         const prepared = await runSynthesisFixtureInProcess(
           {
             args: [],
@@ -7609,18 +8366,21 @@ test(
             source: current.originalSource,
           },
         );
+
         const readonlyPreparation = completeReadonlyFixtureHostPreparation(current);
         const peers = admitDisjointInitialSourcePeers(current);
         {
           const nativeBefore = initialSourceState(current);
           const db = initialSourceHostDatabase(current);
           const nativeRows = readFixtureHostRows(db);
+
           const project = loadProjectSetContext(
             current.root,
             current.config,
             current.identity.repository_id,
             current.identity.project_ids,
           );
+
           const request: TaskSourceBindingRequest = {
             schema: 'TaskSourceBindingRequest/v1',
             operation: 'inspect',
@@ -7641,9 +8401,11 @@ test(
             config_digest: runtimeConfigDigest(current.config),
             project_context_digest: project.project_context_digest,
           };
+
           const sourceAuthorizationDigest = createHash('sha256')
             .update(readFileSync(path.join(current.root, current.sourceAuthorizationPath)))
             .digest('hex');
+
           const verifyCurrent: Parameters<HostStateStore['prepareTaskSourceBindingOperation']>[0]['verifyCurrent'] = ({
             work,
             ledger,
@@ -7652,11 +8414,13 @@ test(
             expect(work).toEqual(nativeBefore.work);
             expect(ledger).toEqual(nativeBefore.ledger);
             expect(journal).toEqual(nativeBefore.journal);
+
             return {
               source_authorization_sha256: sourceAuthorizationDigest,
               source_scope_digest: work.binding.work_source_revision,
             };
           };
+
           const input = { request, identity: current.identity, verifyCurrent };
           const preparation = host.prepareTaskSourceBindingOperation(input);
           expect(preparation.status).toBe('prepared');
@@ -7665,18 +8429,22 @@ test(
           expect(host.inspectTaskSourceBindingOperation(input)).toEqual({ ...preparation, status: 'inspected' });
           expect(readFixtureHostRows(db)).toEqual(nativeRows);
         }
+
         const codeOrigin = presentSnapshot(host.readHostStateSnapshot(current.identity));
         const codeJournal = initialSourceJournal(current);
         const codePaths = [...runtimePackageCodePaths(current.config.runtime.bundle)].sort();
+
         const firstCodeRequest = {
           ...runtimeCodeFixtureRequest(current.identity, codeOrigin, codeJournal, 'current'),
           oldRuntimeCodePaths: codePaths,
           currentRuntimeCodePaths: codePaths,
         };
+
         const firstCode = host.commitQualifiedRuntimeCodeContinuation(
           firstCodeRequest,
           qualifiedRuntimeCodeEndpointFixture,
         );
+
         const betweenCodePreparation = completeReadonlyFixtureHostPreparation(current, 'fixture_readonly_between_code');
         const firstCodeState = presentSnapshot(host.readHostStateSnapshot(current.identity));
         expect(firstCode.prior_work).toEqual(codeOrigin.work);
@@ -7688,6 +8456,7 @@ test(
           firstCodeState.work,
           'qualified code terminal assignment history differs',
         );
+
         const priorWorkRefusals: readonly ((receipt: Record<string, unknown>) => void)[] = [
           (receipt) => {
             receipt.prior_work = null;
@@ -7700,10 +8469,12 @@ test(
           },
           (receipt) => {
             const prior = recordAt(receipt, 'prior_work');
+
             const attempt = requiredValue(
               arrayAt(recordAt(prior, 'execution'), 'assignment_attempts')[0],
               'Terminal attempt',
             );
+
             if (!isPlainRecord(attempt)) throw new Error('Terminal attempt fixture is malformed');
             attempt.status = 'uncertain';
             const request = recordAt(receipt, 'request');
@@ -7725,11 +8496,13 @@ test(
             receipt.request_digest = canonicalJsonDigest(request);
           },
         ];
+
         for (const mutate of priorWorkRefusals) {
           const changed = parseJsonRecord(canonicalJson(firstCode));
           mutate(changed);
           expect(() => validateQualifiedRuntimeCodeContinuationReceipt(changed)).toThrow('qualified prior Work');
         }
+
         const restoredCodeRequest = {
           ...runtimeCodeFixtureRequest(current.identity, firstCodeState, codeJournal, 'current'),
           oldRuntimeCodePaths: codePaths,
@@ -7744,10 +8517,12 @@ test(
           systemUpdateRef: '.agent/work/fixture-code/restored-install.json',
           systemUpdateOperationId: 'fixture-restored-runtime-code',
         };
+
         const restoredCode = host.commitQualifiedRuntimeCodeContinuation(
           restoredCodeRequest,
           qualifiedRuntimeCodeEndpointFixture,
         );
+
         expect(restoredCode.runtime_acceptance).toBe(false);
         expect(restoredCode.rights_granted).toBe(false);
         expect(initialSourceJournal(current)).toEqual(codeJournal);
@@ -7771,10 +8546,12 @@ test(
           expectedSessionJournal: { attempt: 1, version: prepared.version },
         });
         const before = presentSnapshot(host.readHostStateSnapshot(current.identity));
+
         const originalTicket = requiredValue(
           before.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id),
           'Genuine frontier Source ticket',
         );
+
         const queuedTicket = requiredValue(peers.queuedTicket, 'Genuine frontier queued peer ticket');
         expect(queuedTicket.sequence).toBeLessThan(originalTicket.sequence);
         expect(
@@ -7791,6 +8568,7 @@ test(
           observation: null,
         });
         const source = requiredValue(journal.state.source_scope, 'Genuine frontier Source');
+
         const engineBinding = {
           repositoryRoot: current.root,
           config: current.config,
@@ -7799,10 +8577,12 @@ test(
           workflowId: before.work.binding.workflow_id,
           runId: requiredValue(before.work.execution.run_id, 'Genuine frontier run'),
         };
+
         const engine = readRetainedUnissuedSessionEngineSnapshot(engineBinding, {
           work: before.work,
           journal: journal.state,
         });
+
         suspendLocalWork({
           store: host,
           identity: current.identity,
@@ -7840,18 +8620,21 @@ test(
         const authorizedSourceChanges = compareScopedSourceSnapshots(source, evolvedSource);
         expect(authorizedSourceChanges.map((change) => change.path)).toEqual([current.documents[1]]);
         expect(evolvedSource.digest).not.toBe(source.digest);
+
         const project = loadProjectSetContext(
           current.root,
           targetConfig,
           current.identity.repository_id,
           current.identity.project_ids,
         );
+
         const action = projectConfiguredFrontierContinuationAction({
           engine,
           journal: journal.state,
           targetConfigDigest,
           currentSourceScope: evolvedSource,
         });
+
         const requests = projectConfiguredPrewriterContinuationRequests({
           ...engineBinding,
           config: targetConfig,
@@ -7861,13 +8644,16 @@ test(
           currentSourceScope: evolvedSource,
           lifecycleRisk: paused.work.lifecycle.risk,
         });
+
         expect(requests.map((item) => item.role)).toEqual(['source-planner']);
+
         const seed = continuationRequestSeed({
           priorConfigDigest: paused.work.binding.config_digest,
           targetConfigDigest,
           projectIds: current.identity.project_ids,
           workspaceId: host.workspaceId,
         });
+
         const unsigned: DeliveredWorkContinuationRequest = {
           ...seed,
           identity: current.identity,
@@ -7886,13 +8672,16 @@ test(
           originalRequestPointer: 'fixture:planned-frontier-continuation',
         };
         // Only the external transition-verifier input is synthetic. Host/Journal/engine history is native.
+
         const request = { ...unsigned, sourceTransition: normalConfigEndpointProof(unsigned) };
         const principal = 'fixture:host-continuation-verifier';
         const db = initialSourceHostDatabase(current);
         let permitContinuation = false;
         let removeJournalOnVerify: SessionLedgerSqlRow | undefined;
+
         const verify = mock((candidate: DeliveredWorkContinuationRequest, _state: HostStateSnapshot) => {
           if (!permitContinuation) return null;
+
           if (removeJournalOnVerify) {
             const row = removeJournalOnVerify;
             removeJournalOnVerify = undefined;
@@ -7904,6 +8693,7 @@ test(
                 .run(row.workspace_id, row.work_id, row.attempt, row.revision, row.payload, row.digest).changes,
             ).toBe(1);
           }
+
           return {
             schema: 'VidaDeliveredWorkContinuationAuthorization/v1' as const,
             request_digest: canonicalJsonDigest(candidate),
@@ -7912,6 +8702,7 @@ test(
             action_digest: canonicalJsonDigest(candidate.action),
           };
         });
+
         const store = new HostStateStore(
           db,
           host.workspaceId,
@@ -7924,6 +8715,7 @@ test(
           undefined,
           { principal, verify },
         );
+
         const persistedBefore = readFixtureHostRows(db);
         await expectRejection(
           store.continueDeliveredWork({
@@ -7934,9 +8726,11 @@ test(
         );
         expect(verify).not.toHaveBeenCalled();
         expect(readFixtureHostRows(db)).toEqual(persistedBefore);
+
         const receiptTable = db.query(
           "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'",
         );
+
         const receiptTableBefore = receiptTable.all();
         const closedDeliveryRequest = { ...request, sourceTransition: seed.sourceTransition };
         expect(closedDeliveryRequest.sourceTransition.status).toBe('closed_config_transition_proven');
@@ -7949,6 +8743,7 @@ test(
         expect(readFixtureHostRows(db)).toEqual(persistedBefore);
         expect(receiptTable.all()).toEqual(receiptTableBefore);
         permitContinuation = true;
+
         const removedJournal = requiredValue(
           persistedBefore.journal.find(
             (row) =>
@@ -7956,13 +8751,16 @@ test(
           ),
           'Verifier race original Journal',
         );
+
         const journalRow = () =>
           db
             .query<SessionLedgerSqlRow, [string, string, number]>(
               'SELECT * FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
             )
             .get(removedJournal.workspace_id, removedJournal.work_id, removedJournal.attempt);
+
         let journalRaceFailure: { error: unknown } | undefined;
+
         try {
           removeJournalOnVerify = removedJournal;
           await expectRejection(
@@ -8008,6 +8806,7 @@ test(
             journalRaceFailure,
           );
         }
+
         const result = await store.continueDeliveredWork(request);
         expect(result.status).toBe('continued');
         expect(result.receipt.prior_work).toEqual(paused.work);
@@ -8039,18 +8838,23 @@ test(
           (changed) => {
             const prior = recordAt(changed, 'prior_work');
             const successor = recordAt(changed, 'successor_work');
+
             for (const work of [prior, successor]) {
               const reference = arrayAt(recordAt(work, 'lifecycle'), 'references').find(
                 (entry) => isPlainRecord(entry) && entry.kind === 'implementation_scope',
               );
+
               if (!isPlainRecord(reference)) throw new Error('Configured predecessor scope reference is missing');
               reference.artifact_schema = 'Evidence/v1';
+
               const intake = arrayAt(work, 'artifacts').find(
                 (entry) => isPlainRecord(entry) && entry.artifact_id === 'local-session-intake',
               );
+
               if (!isPlainRecord(intake)) throw new Error('Configured predecessor intake artifact is missing');
               intake.artifact_id = 'foreign-local-session-intake';
             }
+
             const priorDigest = canonicalJsonDigest(prior);
             recordAt(changed, 'prior_work_version').digest = priorDigest;
             const request = recordAt(changed, 'request');
@@ -8079,14 +8883,17 @@ test(
         });
         expect(result.snapshot.work?.lifecycle.phase).toBe('INTAKE');
         const codeViewRows = readFixtureHostRows(db);
+
         const codeView = requiredValue(
           store.readConfiguredFrontierRecoveryView(current.identity, 1),
           'Configured lineage after produced code history',
         );
+
         expect(codeView.runtimeCodeContinuations).toEqual([firstCode, restoredCode]);
         expect(canonicalJson(codeView.original)).toBe(canonicalJson(result.receipt));
         expect(codeView.recovery).toBeNull();
         expect(readFixtureHostRows(db)).toEqual(codeViewRows);
+
         const projected = projectRecoveryRuntimeCodeAncestor(
           requiredValue(result.snapshot.work, 'Configured code successor'),
           codeView.runtimeCodeContinuations,
@@ -8094,10 +8901,13 @@ test(
           null,
           codeView.original,
         );
+
         expect(projected.binding).toEqual(codeView.original.successor_binding);
+
         const reversedHistory = [
           ...requiredValue(codeView.runtimeCodeContinuations, 'Produced code history'),
         ].reverse();
+
         expect(() =>
           projectRecoveryRuntimeCodeAncestor(
             requiredValue(result.snapshot.work, 'Configured code successor'),
@@ -8132,20 +8942,24 @@ test(
         expect(retry.receipt).toEqual(result.receipt);
         expect(retry.action).toBeNull();
         expect(readFixtureHostRows(db)).toEqual(after);
+
         const lookup = requiredValue(
           store.readDeliveredWorkContinuation(current.identity, 1),
           'Native planned continuation lookup',
         );
+
         expect(lookup.items.map((item) => item.request)).toEqual([...requests]);
         expect(lookup.receipt).toEqual(result.receipt);
         expect(readFixtureHostRows(db)).toEqual(after);
         expect(verify).toHaveBeenCalledTimes(3);
         const continuationOwner = presentSnapshot(lookup.snapshot);
         const currentLedger = new MastraSessionLedger(db, host.workspaceId, targetConfig, current.root, store);
+
         const continuationJournal = requiredValue(
           currentLedger.resume(current.identity.work_id, 1),
           'Current configured continuation Journal',
         );
+
         expect(continuationJournal).toMatchObject(lookup.journal);
         withTemporaryFixtureHostState(
           db,
@@ -8198,11 +9012,14 @@ test(
         expect(store.readHostStateSnapshot(current.identity)).toEqual(result.snapshot);
         const reviewerStep = requiredValue(lookup.journal.state.step_id, 'Native continuation reviewer step');
         let reported = currentLedger.issueWave(current.identity.work_id, 1, lookup.journal.version);
+
         const issuedLookup = requiredValue(
           store.readDeliveredWorkContinuation(current.identity, 1),
           'Native continuation issued reviewers',
         );
+
         expect(issuedLookup.item_statuses).toEqual(requests.map(() => 'issued'));
+
         for (const item of reported.state.items) {
           const preparation = createPrewriterPreparationObservation(
             { request: item.request, issue_id: requiredValue(item.issue_id, 'Native continuation reviewer issue') },
@@ -8212,6 +9029,7 @@ test(
             },
             1,
           );
+
           const summary = JSON.stringify(preparation);
           reported = currentLedger.report(
             current.identity.work_id,
@@ -8231,21 +9049,27 @@ test(
             evolvedSource,
           );
         }
+
         const reportedLookup = requiredValue(
           store.readDeliveredWorkContinuation(current.identity, 1),
           'Native continuation completed reviewers',
         );
+
         expect(reportedLookup.action_status).toBe('reported');
         expect(reportedLookup.item_statuses).toEqual(requests.map(() => 'reported'));
         expect(reportedLookup.journal).toEqual({ state: reported.state, version: reported.version });
+
         const observations = reported.state.items.map((item) =>
           requiredValue(item.observation, 'Native reviewer result'),
         );
+
         const advanced = await continuationBridge.resume(reviewerStep, observations, evolvedSource);
+
         const advancedJournal = requiredValue(
           currentLedger.resume(current.identity.work_id, 1),
           'Native developer suffix',
         );
+
         expect(advanced.step_id).not.toBe(reviewerStep);
         expect(advanced.requests.map((item) => item.stage_id)).toEqual(['develop_task']);
         expect(advancedJournal.state.items.map((item) => item.request)).toEqual([...advanced.requests]);
@@ -8274,6 +9098,7 @@ test(
           },
           'Native continuation bridge cleanup',
         );
+
         if (ownedRoot) {
           if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
           else console.error('Retained genuine legacy frontier Host fixture: ' + ownedRoot);
@@ -8286,6 +9111,7 @@ test(
 );
 
 const initialSourceHostContinuationTimeoutMs = 20_000;
+
 test(
   'initial Source Host continuation uses genuine unissued engine state and persists one exact receipt',
   async () => {
@@ -8302,8 +9128,10 @@ test(
             console.info('Initial Source Host fixture root: ' + created);
           },
         });
+
         f = current;
         const preparedAt = performance.now();
+
         if (preparedAt >= deadline) throw new Error('Initial Source fixture exhausted its case deadline.');
         const store = initialSourceHostStore(current);
         expect(current.originalEngine?.step_id).toBe('wave-0');
@@ -8320,15 +9148,18 @@ test(
         expect(request.currentSourceScope).toEqual(source);
         expect(request.currentInitialRequest.stage_id).toBe('synthesize_task');
         expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
+
         const admissionSnapshot = requiredValue(
           before.work.artifacts.find((artifact) => artifact.artifact_id === 'admission-source-snapshot'),
           'Initial Source admission snapshot',
         );
+
         const extraSnapshot = {
           ...admissionSnapshot,
           artifact_id: 'fixture-secondary-admission-snapshot',
           path: '.agent/secondary-admission-snapshot.v1.json',
         };
+
         writeFileSync(
           path.join(current.root, extraSnapshot.path),
           readFileSync(path.join(current.root, admissionSnapshot.path)),
@@ -8350,6 +9181,7 @@ test(
                 nextLedger: { ...before.ledger, revision: before.ledger.revision + 1 },
               }),
             );
+
             expect(appended.work.artifacts).toEqual([...before.work.artifacts, extraSnapshot]);
           },
           () => {
@@ -8364,10 +9196,13 @@ test(
         expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
         withExpiredInitialSourceOwner(current, () => {
           let verifications = 0;
+
           const verifyCurrent: Parameters<HostStateStore['continueInitialSource']>[1] = (state) => {
             verifications += 1;
+
             return initialSourceProof(current, state);
           };
+
           const staleRequests = [
             {
               request: {
@@ -8395,6 +9230,7 @@ test(
               error: 'maintenance generation is stale or missing',
             },
           ];
+
           for (const denied of staleRequests) {
             expect(() => store.continueInitialSource(denied.request, verifyCurrent)).toThrow(denied.error);
             const persisted = readFixtureHostRows(fixtureDatabase);
@@ -8402,6 +9238,7 @@ test(
             expect(persisted.journal).toEqual(persistedBefore.journal);
             expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
           }
+
           expect(verifications).toBe(0);
           expect(() =>
             store.continueInitialSource(request, () => {
@@ -8416,12 +9253,15 @@ test(
           const beforeDocument = readFileSync(changedDocument);
           let freshnessChecks = 0;
           let freshnessFailure: { error: unknown } | undefined;
+
           try {
             expect(() =>
               store.continueInitialSource(request, (state) => {
                 freshnessChecks += 1;
+
                 if (freshnessChecks === 2)
                   writeFileSync(changedDocument, Buffer.concat([beforeDocument, Buffer.from('late fixture change\n')]));
+
                 return initialSourceProof(current, state);
               }),
             ).toThrow('Source, runtime package, permission or initial engine proof changed during Host CAS');
@@ -8434,12 +9274,14 @@ test(
               [
                 () => {
                   writeFileSync(changedDocument, beforeDocument);
+
                   return undefined;
                 },
               ],
               freshnessFailure,
             );
           }
+
           expect(readFileSync(changedDocument)).toEqual(beforeDocument);
           expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
           expect(initialSourceJournal(current)).toEqual(journalBefore);
@@ -8468,9 +9310,11 @@ test(
           expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toEqual(receipt);
           expect(verifications).toBe(2);
           const continuedRows = readFixtureHostRows(fixtureDatabase);
+
           const continuationRows = fixtureDatabase.query(
             'SELECT * FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? ORDER BY attempt',
           );
+
           const continuationBefore = continuationRows.all(store.workspaceId, current.identity.work_id);
           expect(continuationBefore).toHaveLength(1);
           withTemporaryFixtureReceipt(
@@ -8481,13 +9325,16 @@ test(
             (changed) => {
               const prior = recordAt(changed, 'prior_work'),
                 successor = recordAt(changed, 'successor_work');
+
               for (const work of [prior, successor]) {
                 const reference = arrayAt(recordAt(work, 'lifecycle'), 'references').find(
                   (entry) => isPlainRecord(entry) && entry.kind === 'implementation_scope',
                 );
+
                 if (!isPlainRecord(reference)) throw new Error('Native implementation scope reference is missing');
                 reference.artifact_schema = 'Evidence/v1';
               }
+
               const priorDigest = canonicalJsonDigest(prior);
               recordAt(changed, 'prior_work_version').digest = priorDigest;
               recordAt(recordAt(changed, 'request'), 'expectedWork').digest = priorDigest;
@@ -8553,6 +9400,7 @@ test(
       },
       async () => {
         if (f) await f.close();
+
         if (ownedRoot) {
           if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
           else console.error('Retained Initial Source fixture: ' + ownedRoot);
@@ -8560,6 +9408,7 @@ test(
       },
       'Initial Source Host fixture',
     );
+
     if (performance.now() >= deadline) throw new Error('Initial Source Host case exhausted its deadline.');
   },
   initialSourceHostContinuationTimeoutMs,
@@ -8581,26 +9430,34 @@ test(
             console.info('Synthetic legacy Source report fixture root: ' + created);
           },
         });
+
         fixture = f;
+
         if (performance.now() >= deadline) throw new Error('Legacy component setup exhausted its deadline');
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
         clockHeld = true;
         await prepareInitialSourceFrontier(f, 'writer');
+
         if (performance.now() >= deadline) throw new Error('Legacy component preparation exhausted its deadline');
         const issued = await issueInitialSourceFixtureWriter(f);
+
         if (performance.now() >= deadline) throw new Error('Legacy component issuance exhausted its deadline');
+
         const host = initialSourceHostStore(f),
           db = initialSourceHostDatabase(f),
           ledger = initialSourceHostLedger(f);
+
         const reservation = requiredValue(
           issued.journal.state.items[0]?.host_reservation,
           'actual fixture writer reservation',
         );
+
         const changedPath = f.documents[0];
         const changedFile = path.join(f.root, changedPath);
         writeFileSync(changedFile, readFileSync(changedFile, 'utf8') + 'fixture legacy Source outcome\n');
         const source = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
         const summary = 'Synthetic component Source outcome; no writer argv';
+
         const observation = parseSessionBridgeObservation({
           schema: 'VidaSessionObservation/v1',
           action_id: issued.writer.request.action_id,
@@ -8614,6 +9471,7 @@ test(
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: ['fixture://legacy-source-component'],
         });
+
         const result = host.completeWorkflowAttempt(reservation.receipt, observation);
         expect(result.attempt).toMatchObject({
           status: 'completed',
@@ -8624,6 +9482,7 @@ test(
         const nativeRows = readFixtureHostRows(db);
         const liveReportTime = Date.now();
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+
         try {
           expect(() => ledger.report(f.identity.work_id, 1, issued.journal.version, observation, source)).toThrow(
             'completed writer lease is stale or an effect remains uncertain',
@@ -8634,15 +9493,19 @@ test(
         } finally {
           setSystemTime(new Date(liveReportTime));
         }
+
         const priorRow = requiredValue(
           nativeRows.journal.find((row) => row.work_id === f.identity.work_id && row.attempt === 1),
           'legacy component Journal preimage',
         );
+
         const candidates: Parameters<HostStateStore['commitCompletedSourceReport']>[0][] = [];
         const stop = new Error('observed component atomic-report rollback');
         const nativeCommit = host.commitCompletedSourceReport.bind(host);
+
         const commitSpy = spyOn(host, 'commitCompletedSourceReport').mockImplementation((input) => {
           candidates.push(input);
+
           return nativeCommit({
             ...input,
             verifyCurrent: () => {
@@ -8651,14 +9514,18 @@ test(
             },
           });
         });
+
         let reportFailure: { error: unknown } | undefined;
+
         try {
           let observed: unknown;
+
           try {
             ledger.report(f.identity.work_id, 1, issued.journal.version, observation, source);
           } catch (error) {
             observed = error;
           }
+
           expect(observed).toBe(stop);
           expect(db.inTransaction).toBe(false);
           expect(readFixtureHostRows(db)).toEqual(nativeRows);
@@ -8676,11 +9543,14 @@ test(
             reportFailure,
           );
         }
+
         expect(candidates).toHaveLength(1);
         const candidate = firstOf(candidates, 'actual report-generated Journal candidate');
+
         const payload = canonicalJson(candidate.nextJournal),
           digest = canonicalJsonDigest(candidate.nextJournal);
         // Fixture-only LEGACY split input; the current atomic report above rolled back.
+
         expect(
           db
             .query(
@@ -8701,11 +9571,13 @@ test(
         const legacyJournal = initialSourceJournal(f);
         expect(legacyJournal.state).toEqual(candidate.nextJournal);
         expect(legacyJournal.version).toEqual({ revision: priorRow.revision + 1, digest });
+
         const reconcile = {
           identity: f.identity,
           nativeSessionHandle: requiredLease(before.work).thread_id,
           verifyCurrent: candidate.verifyCurrent,
         };
+
         const splitRows = readFixtureHostRows(db);
         expect(() =>
           host.reconcileCompletedSourceOwnership({
@@ -8716,6 +9588,7 @@ test(
         expect(readFixtureHostRows(db)).toEqual(splitRows);
         const acceptedSourceBytes = readFileSync(changedFile);
         let freshnessFailure: { error: unknown } | undefined;
+
         try {
           writeFileSync(changedFile, Buffer.concat([acceptedSourceBytes, Buffer.from('unreported fixture drift\n')]));
           expect(() => host.reconcileCompletedSourceOwnership(reconcile)).toThrow(
@@ -8737,6 +9610,7 @@ test(
             freshnessFailure,
           );
         }
+
         const after = presentSnapshot(host.reconcileCompletedSourceOwnership(reconcile));
         expect(after.workVersion.revision).toBe(before.workVersion.revision + 1);
         expect(after.work).toEqual({
@@ -8752,6 +9626,7 @@ test(
           blocked_resources: [],
           expires_at: null,
         });
+
         for (const claim of before.ledger.claims.filter(
           (claim) => claim.ticket_id === before.work.lease?.ticket_id && claim.status === 'active',
         )) {
@@ -8759,6 +9634,7 @@ test(
             after.ledger.claims.find((item) => item.claim_id === claim.claim_id),
             'released original Source claim',
           );
+
           expect(releasedClaim).toEqual({
             ...claim,
             status: 'released',
@@ -8766,10 +9642,12 @@ test(
           });
           expect(Date.parse(releasedClaim.renewed_at)).toBeGreaterThanOrEqual(Date.parse(claim.renewed_at));
         }
+
         const handoff = requiredValue(
           after.ledger.tickets.find((ticket) => ticket.ticket_id === after.work.lease?.ticket_id),
           'execution-only handoff ticket',
         );
+
         expect(handoff.status).toBe('active');
         expect(handoff.exclusive_resources).toEqual(['execution:' + f.identity.work_id]);
         expect(
@@ -8782,6 +9660,7 @@ test(
         expect(host.reconcileCompletedSourceOwnership(reconcile)).toEqual(after);
         expect(readFixtureHostRows(db)).toEqual(settledRows);
         expect(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents)).toEqual(source);
+
         if (performance.now() >= deadline) throw new Error('Legacy component body exhausted its deadline');
         completed = true;
       },
@@ -8795,10 +9674,12 @@ test(
           },
           'Legacy component clock restoration',
         );
+
         if (rootOwned) {
           if (completed && performance.now() < deadline) await rm(rootOwned, { recursive: true, force: true });
           else {
             console.error('Retained synthetic legacy Source report fixture: ' + rootOwned);
+
             if (completed) throw new Error('Legacy component cleanup exhausted its deadline');
           }
         }
@@ -8829,24 +9710,31 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               console.info('Completed Source report Host fixture root: ' + created);
             },
           });
+
           fixture = f;
           const admittedAt = performance.now();
+
           if (performance.now() >= deadline)
             throw new Error('Completed Source report fixture setup exhausted its deadline');
           setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
           clockHeld = true;
           const prepared = await prepareInitialSourceFrontier(f, packageBeforeimage ? 'readonly' : 'writer');
+
           return { f, prepared, admittedAt };
         };
+
         if (mode === 'frontier-history')
           packageBeforeimage = runtimePackageBeforeimageFixture(tmpdir(), 'vida-agent', (created) => {
             packageBeforeimageRoot = created;
             console.info('Host runtime beforeimage data: ' + created);
           });
+
         const { f, prepared, admittedAt } = packageBeforeimage
           ? await packageBeforeimage.bindBeforeimage(initialize)
           : await initialize();
+
         let frontierReceipt: ReturnType<HostStateStore['commitReadOnlyFrontierRuntimeCode']> | null = null;
+
         if (packageBeforeimage) {
           const request = { ...frontierCodeRequest(f), newRuntimeCodeDigest: packageBeforeimage.current.digest };
           expect(request.oldRuntimeCodeDigest).toBe(packageBeforeimage.before.digest);
@@ -8855,19 +9743,24 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           expect(frontierReceipt.current_runtime_code_digest).toBe(packageBeforeimage.current.digest);
           await advanceInitialSourcePrewriterFixture(f);
         }
+
         if (performance.now() >= deadline)
           throw new Error('Completed Source report fixture preparation exhausted its deadline');
         expect(prepared.receipt.status).toBe('initial_request_ready');
         expect(prepared.journal.state.items.every((item) => item.issue_id === null)).toBe(true);
         const preparedAt = performance.now();
+
         const peers =
           mode === 'next-wave' || mode === 'queued-ticket' || mode === 'frontier-history'
             ? undefined
             : admitDisjointInitialSourcePeers(f, mode === 'commit');
+
         const queuedSource = mode === 'queued-ticket' ? await prepareSameWorkQueuedTaskSource(f) : undefined;
+
         if (queuedSource) {
           const state = initialSourceState(f);
           const input = requiredValue(f.input, 'Admitted resource-history producer input');
+
           const producer = initialSourceHostLedger(f).beginSessionProducer({
             selection: input.selection,
             context: { ...input.context, scope_digest: state.work.binding.work_source_revision },
@@ -8877,23 +9770,30 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             phase: 'initialize',
             sourceScope: requiredValue(state.journal.source_scope, 'Resource-history producer Source scope'),
           });
+
           initialSourceHostStore(f).settleSessionProducer(producer, state.journalVersion);
           expect(initialSourceState(f)).toEqual(state);
           queuedSource.verifyPreserved();
         }
+
         const peersReadyAt = performance.now();
+
         const readonlyPreparation =
           mode === 'rollback' || mode === 'terminal-history' ? completeReadonlyFixtureHostPreparation(f) : undefined;
+
         if (readonlyPreparation)
           expect(initialSourceState(f).work.execution.assignment_attempts).toEqual([readonlyPreparation.attempt]);
         const issued = await issueInitialSourceFixtureWriter(f);
         const readyAt = performance.now();
+
         if (readyAt >= deadline) throw new Error('Completed Source report fixture reservation exhausted its deadline');
         const sourceBefore = issued.journal.state.source_scope;
+
         if (!sourceBefore) throw new Error('Native writer fixture has no Source snapshot');
         const host = initialSourceHostStore(f);
         const db = initialSourceHostDatabase(f);
         const before = initialSourceState(f);
+
         if (mode === 'commit') {
           const persistedBefore = readFixtureHostRows(db);
           const recoveryState = host.readCompletedSourceReportRecoveryState(f.identity, 1);
@@ -8908,6 +9808,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           expect(readFixtureHostRows(db)).toEqual(persistedBefore);
           expect(db.inTransaction).toBe(false);
         }
+
         expect(
           before.work.execution.assignment_attempts.find((attempt) => attempt.attempt_id === issued.hostAttemptId),
         ).toMatchObject({ status: 'started', result: null, result_digest: null });
@@ -8918,6 +9819,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
         writeFileSync(changedFile, readFileSync(changedFile, 'utf8') + 'fixture writer output\n');
         const sourceAfter = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
         const summary = 'Controlled Host fixture Source report';
+
         const observation = parseSessionBridgeObservation({
           schema: 'VidaSessionObservation/v1',
           action_id: issued.writer.request.action_id,
@@ -8931,8 +9833,10 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: ['fixture://host-source-report'],
         });
+
         const reportPath = path.join(f.root, '.agent/work', f.identity.work_id, 'host-source-report.json');
         writeFileSync(reportPath, JSON.stringify(observation) + '\n');
+
         const nativeRecovery = createCompletedSourceReportRecoveryFixture(
           {
             root: f.root,
@@ -8950,12 +9854,14 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           frontierReceipt,
           reportPath,
         );
+
         const controlledEndpoint = {
           currentRuntimeCodeDigest: canonicalJsonDigest({ fixture_only: true, endpoint: 'post-report-runtime' }),
           currentManifestDigest: canonicalJsonDigest({ fixture_only: true, manifest: 'post-report-runtime' }),
           nativeSelfAttestationDigest: canonicalJsonDigest({ fixture_only: true, attestation: 'post-report-runtime' }),
         };
         // Only the external new-runtime proof is controlled; Host creates its own transition history.
+
         const recovery: typeof nativeRecovery =
           mode === 'commit' || mode === 'terminal-history'
             ? {
@@ -8967,6 +9873,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                     currentManifestDigest: candidate.currentManifestDigest,
                     nativeSelfAttestationDigest: candidate.nativeSelfAttestationDigest,
                   }).toEqual(controlledEndpoint);
+
                   const verified = nativeRecovery.verifyCurrent(
                     {
                       ...candidate,
@@ -8976,6 +9883,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                     },
                     state,
                   );
+
                   return {
                     ...verified,
                     currentRuntime: {
@@ -8988,10 +9896,13 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 },
               }
             : nativeRecovery;
+
         if (mode !== 'commit') {
           setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+
           if (mode === 'rollback') {
             const persistedBefore = readFixtureHostRows(db);
+
             const journalRow = requiredValue(
               db
                 .query<RevisionPayloadDigestSqlRow, [string, string]>(
@@ -9000,6 +9911,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 .get(host.workspaceId, f.identity.work_id),
               'Report recovery original Journal row',
             );
+
             const malformed = {
               ...issued.journal.state,
               items: [],
@@ -9011,15 +9923,19 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 },
               ],
             };
+
             const historicalItem = requiredValue(
               issued.journal.state.completed.flatMap((wave) => wave.items)[0],
               'Actual prior readonly item for refused current-wave corruption',
             );
+
             expect(historicalItem.request.action_id).not.toBe(recovery.request.actionId);
+
             const differentChangedPath = requiredValue(
               f.documents.find((file) => file !== changedPath),
               'Different declared Source path for refusal',
             );
+
             for (const corrupt of [
               {
                 journal: malformed,
@@ -9057,17 +9973,21 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                   const corruptRows = readFixtureHostRows(db);
                   const schema = () => db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
                   const beforeSchema = schema();
+
                   const receiptRows = () =>
                     db
                       .query('SELECT name FROM sqlite_master WHERE name=?')
                       .get('agent_host_completed_source_report_recovery')
                       ? db.query('SELECT * FROM agent_host_completed_source_report_recovery').all()
                       : [];
+
                   const beforeReceipts = receiptRows();
+
                   const governance = () =>
                     db
                       .query('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
                       .all();
+
                   const beforeGovernance = governance();
                   let verifierCalls = 0;
                   expect(() =>
@@ -9080,6 +10000,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                       },
                       (...args) => {
                         verifierCalls += 1;
+
                         return recovery.verifyCurrent(...args);
                       },
                     ),
@@ -9094,10 +10015,12 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               );
               expect(readFixtureHostRows(db)).toEqual(persistedBefore);
             }
+
             db.exec(
               "CREATE TRIGGER fixture_recovery_journal_fault BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'fixture recovery Journal fault'); END",
             );
             let faultFailure: { error: unknown } | undefined;
+
             try {
               expect(() => host.commitCompletedSourceReportRecovery(recovery.request, recovery.verifyCurrent)).toThrow(
                 'fixture recovery Journal fault',
@@ -9112,6 +10035,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 [
                   () => {
                     db.exec('DROP TRIGGER fixture_recovery_journal_fault');
+
                     return undefined;
                   },
                 ],
@@ -9119,9 +10043,11 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               );
             }
           }
+
           const retried = host.commitCompletedSourceReportRecovery(recovery.request, recovery.verifyCurrent);
           expect(retried.status).toBe('completed_report_recovered');
           expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(retried);
+
           if (frontierReceipt) {
             expect(
               host.readInitialSourceFrontierCodeRebindReceipt(f.identity, 1, prepared.receipt.continuation_id),
@@ -9129,13 +10055,17 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             expect(retried.record.request.frontierReceiptId).toBe(frontierReceipt.original_receipt_id);
             expect(retried.record.request.frontierRequestDigest).toBe(frontierReceipt.record.request_digest);
           }
+
           const restored = initialSourceState(f);
+
           if (queuedSource) {
             const rowsBeforeLineageRead = readFixtureHostRows(db);
+
             const lineage = requiredValue(
               host.readInitialSourceContinuationLineageView(f.identity, 1),
               'Atomic completed-recovery Initial Source lineage view',
             );
+
             expect(lineage.receipt).toEqual(prepared.receipt);
             expect(lineage.completedSourceReportRecovery).toEqual(retried);
             expect(lineage.bindingCheckpoint).toEqual({
@@ -9160,13 +10090,16 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             await queuedSource.verifyUnsupportedBoundary();
             queuedSource.verifyPreserved();
           }
+
           expect(restored.workVersion).toEqual(retried.work_version);
           expect(restored.work.execution.assignment_attempts).toHaveLength(readonlyPreparation ? 2 : 1);
+
           if (readonlyPreparation) {
             const readonlyAttempt = readonlyPreparation.attempt;
             expect(readonlyAttempt.attempt_id).not.toBe(issued.hostAttemptId);
             expect(restored.work.execution.assignment_attempts[0]).toEqual(readonlyAttempt);
           }
+
           if (mode === 'terminal-history') {
             const readonlyAttempt = requiredValue(readonlyPreparation, 'completed readonly preparation').attempt;
             expect(retried.record.successor_work.binding.runtime_code_digest).not.toBe(
@@ -9175,9 +10108,11 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             expect(retried.record.prior_work.execution.assignment_attempts).toContainEqual(readonlyAttempt);
             expect(retried.record.successor_work.execution.assignment_attempts).toContainEqual(readonlyAttempt);
           }
+
           const recoveryReceiptRows = db.query(
             'SELECT * FROM agent_host_completed_source_report_recovery WHERE workspace_id=? AND work_id=? AND attempt=1',
           );
+
           const recoveryReceiptBefore = recoveryReceiptRows.all(host.workspaceId, f.identity.work_id);
           expect(recoveryReceiptBefore).toHaveLength(1);
           expect(
@@ -9187,6 +10122,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             result: observation,
             result_digest: canonicalJsonDigest(observation),
           });
+
           if (mode === 'terminal-history') {
             expectTerminalHostResultMutationDenied(
               db,
@@ -9199,6 +10135,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             expect(recoveryReceiptRows.all(host.workspaceId, f.identity.work_id)).toEqual(recoveryReceiptBefore);
             expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(retried);
           }
+
           if (mode === 'next-wave') {
             await requiredValue(f.bridge, 'Retained writer engine').resume(
               requiredValue(restored.journal.step_id, 'Accepted writer step'),
@@ -9222,10 +10159,12 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               exclusive_resources: ['execution:' + f.identity.work_id],
               active_resources: ['execution:' + f.identity.work_id],
             });
+
             const priorClaim = requiredValue(
               advanced.ledger.claims.find((claim) => claim.ticket_id === lease.ticket_id && claim.status === 'active'),
               'Next-wave expired claim',
             );
+
             expect(priorClaim).toMatchObject({
               resources: ['execution:' + f.identity.work_id],
               thread_id: lease.thread_id,
@@ -9240,6 +10179,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               ),
             ).toBe(false);
             setSystemTime(new Date(initialSourceExpiredOwnerTime(f, advanced)));
+
             const expiryRequest = {
               identity: f.identity,
               attempt: 1,
@@ -9253,12 +10193,14 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 expect(work).toEqual(advanced.work);
                 expect(journal).toEqual(advancedJournal.state);
                 expect(sourceRoot).toBe(f.root);
+
                 return {
                   runtimeCodeDigest: work.binding.runtime_code_digest,
                   authorityPointer: 'fixture:post-report-wave-expiry',
                 };
               },
             } satisfies Parameters<HostStateStore['recoverExpiredLocalLease']>[0];
+
             const rowsBeforeRecovery = readFixtureHostRows(db);
             expect(() =>
               host.recoverExpiredLocalLease({
@@ -9288,9 +10230,11 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               ...priorClaim,
               status: 'recovered',
             });
+
             const replacementClaims = recovered.ledger.claims.filter(
               (claim) => claim.ticket_id === renewedLease.ticket_id,
             );
+
             expect(replacementClaims).toHaveLength(1);
             expect(replacementClaims[0]).toMatchObject({
               status: 'active',
@@ -9344,8 +10288,10 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
           const receipt = host.commitCompletedSourceReportRecovery(recovery.request, recovery.verifyCurrent);
           const after = initialSourceState(f);
+
           const persistedRows = () => {
             const currentDb = initialSourceHostDatabase(f);
+
             return {
               ...readFixtureHostRows(currentDb),
               receipts: currentDb
@@ -9360,6 +10306,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 .all(),
             };
           };
+
           const retainedRows = persistedRows();
           expect(receipt).toMatchObject({
             status: 'completed_report_recovered',
@@ -9390,6 +10337,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 claim.resources.some((resource) => resource.startsWith('file:')),
             ),
           ).toBe(false);
+
           const journalPayload = requiredValue(
             db
               .query<{ payload: string }, [string, string]>(
@@ -9398,29 +10346,37 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               .get(host.workspaceId, f.identity.work_id),
             'recovered Journal payload',
           ).payload;
+
           const parses = spyOn(JSON, 'parse');
+
           try {
             expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(receipt);
             expect(parses.mock.calls.filter(([payload]) => payload === journalPayload)).toHaveLength(1);
           } finally {
             parses.mockRestore();
           }
+
           expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 2)).toBeNull();
+
           const initialHistory = db.query<{ payload: string; digest: string }, [string, string]>(
             'SELECT payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',
           );
+
           const originalHistory = requiredValue(
             initialHistory.get(host.workspaceId, f.identity.work_id),
             'Completed report initial continuation row',
           );
+
           let missingHistoryFailure: { error: unknown } | undefined;
           let historyRemoved = false;
+
           try {
             const removed = db
               .query(
                 'DELETE FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1 AND payload=? AND digest=?',
               )
               .run(host.workspaceId, f.identity.work_id, originalHistory.payload, originalHistory.digest);
+
             historyRemoved = removed.changes === 1;
             expect(removed.changes).toBe(1);
             expect(() => host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toThrow(
@@ -9453,6 +10409,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               missingHistoryFailure,
             );
           }
+
           expect(host.commitCompletedSourceReportRecovery(recovery.request, recovery.verifyCurrent)).toEqual(receipt);
           expect(persistedRows()).toEqual(retainedRows);
           expect(() =>
@@ -9477,6 +10434,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           const acceptedJournal = { state: reopenedState.journal, version: reopenedState.journalVersion };
           const expiredLease = requiredLease(after.work);
           setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+
           const expiredRequest = {
             identity: f.identity,
             attempt: 1,
@@ -9494,19 +10452,24 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               expect(work).toEqual(after.work);
               expect(journal).toEqual(acceptedJournal.state);
               expect(sourceRoot).toBe(f.root);
+
               return {
                 runtimeCodeDigest: work.binding.runtime_code_digest,
                 authorityPointer: 'fixture:accepted-report-expiry',
               };
             },
           } satisfies Parameters<HostStateStore['recoverExpiredLocalLease']>[0];
+
           const recoveryDb = initialSourceHostDatabase(f);
+
           const recoveryHistory = recoveryDb.query<{ payload: string; digest: string }, [string, string]>(
             'SELECT payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',
           );
+
           expect(recoveryHistory.get(reopened.workspaceId, f.identity.work_id)).toEqual(originalHistory);
           let missingDuringVerificationFailure: { error: unknown } | undefined;
           let missingDuringVerificationCalls = 0;
+
           try {
             expect(() =>
               reopened.recoverExpiredLocalLease({
@@ -9522,6 +10485,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                       .run(reopened.workspaceId, f.identity.work_id, originalHistory.payload, originalHistory.digest)
                       .changes,
                   ).toBe(1);
+
                   return result;
                 },
               }),
@@ -9559,6 +10523,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               missingDuringVerificationFailure,
             );
           }
+
           const recovered = presentSnapshot(reopened.recoverExpiredLocalLease(expiredRequest));
           const renewedLease = requiredLease(recovered.work);
           expect(renewedLease.ticket_id).not.toBe(expiredLease.ticket_id);
@@ -9573,19 +10538,23 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           expect(recovered.ledger.tickets.find((ticket) => ticket.ticket_id === renewedLease.ticket_id)?.status).toBe(
             'active',
           );
+
           const priorClaim = requiredValue(
             after.ledger.claims.find(
               (claim) => claim.ticket_id === expiredLease.ticket_id && claim.status === 'active',
             ),
             'Accepted-report expired claim',
           );
+
           expect(recovered.ledger.claims.find((claim) => claim.claim_id === priorClaim.claim_id)).toEqual({
             ...priorClaim,
             status: 'recovered',
           });
+
           const replacementClaims = recovered.ledger.claims.filter(
             (claim) => claim.ticket_id === renewedLease.ticket_id,
           );
+
           expect(replacementClaims).toHaveLength(1);
           expect(replacementClaims[0]).toMatchObject({
             status: 'active',
@@ -9610,16 +10579,19 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           const renewalBefore = initialSourceState(f);
           const renewalJournal = initialSourceJournal(f);
           const renewalOwner = requiredLease(renewalBefore.work);
+
           const renewalTicket = requiredValue(
             renewalBefore.ledger.tickets.find((ticket) => ticket.ticket_id === renewalOwner.ticket_id),
             'Accepted-report renewal ticket',
           );
+
           const completedWriter = requiredValue(
             renewalBefore.work.execution.assignment_attempts.find(
               (attempt) => attempt.attempt_id === issued.hostAttemptId,
             ),
             'Accepted-report completed writer',
           );
+
           expect(completedWriter).toMatchObject({
             status: 'completed',
             result: observation,
@@ -9637,6 +10609,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           ).toBeGreaterThan(renewalAt);
           setSystemTime(new Date(renewalAt));
           let renewalVerifierCalls = 0;
+
           const renewed = presentSnapshot(
             reopened.renewActiveLocalLease({
               identity: f.identity,
@@ -9655,6 +10628,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
               },
             }),
           );
+
           expect(renewalVerifierCalls).toBe(1);
           expect(renewed.work.revision).toBe(renewalBefore.work.revision + 1);
           expect(renewed.work.lifecycle.revision).toBe(renewalBefore.work.lifecycle.revision + 1);
@@ -9667,10 +10641,12 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             digest: renewalJournal.version.digest,
           });
           const renewedOwner = requiredLease(renewed.work);
+
           const renewedTicket = requiredValue(
             renewed.ledger.tickets.find((ticket) => ticket.ticket_id === renewedOwner.ticket_id),
             'Accepted-report renewed ticket',
           );
+
           expect(renewedOwner).toEqual(renewalOwner);
           expect(
             Date.parse(requiredValue(renewedTicket.expires_at, 'Accepted-report renewed ticket expiry')),
@@ -9683,22 +10659,27 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           const successorScope = parseJsonRecord(readFileSync(successorScopePath, 'utf8'));
           recordAt(successorScope, 'attribution').thread_id = predecessorOwner;
           writeFileSync(successorScopePath, canonicalJson(successorScope) + '\n');
+
           const successorAuthorizationPath = requiredValue(
             successorSeed.sourceAuthorizationPath,
             'successor Source authorization path',
           );
+
           const successorAuthorization = parseJsonRecord(
             readFileSync(path.join(f.root, successorAuthorizationPath), 'utf8'),
           );
+
           successorAuthorization.native_session_handle = predecessorOwner;
           writeFileSync(path.join(f.root, successorAuthorizationPath), canonicalJson(successorAuthorization) + '\n');
           const successorSeedForOwner = { ...successorSeed, store: reopened, nativeSessionHandle: predecessorOwner };
           const predecessorJournalBeforeAdmission = initialSourceJournal(f);
           const predecessorWorkBeforeAdmission = initialSourceState(f).work;
+
           const reservedItems = [
             ...predecessorJournalBeforeAdmission.state.items,
             ...predecessorJournalBeforeAdmission.state.completed.flatMap((wave) => wave.items),
           ].filter((item) => item.host_reservation !== undefined);
+
           expect(
             reservedItems.some((item) => item.host_reservation?.receipt.attempt.attempt_id === issued.hostAttemptId),
           ).toBe(true);
@@ -9713,6 +10694,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           expect(absorbed.work.execution.status).toBe('suspended');
           expect(absorbed.work.lease).toBeNull();
         }
+
         peers?.verifyUnchanged();
         console.info(
           JSON.stringify({
@@ -9726,6 +10708,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
             body_ms: performance.now() - readyAt,
           }),
         );
+
         if (performance.now() >= deadline)
           throw new Error('Completed Source report fixture body exhausted its deadline');
         completed = true;
@@ -9740,12 +10723,15 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
           },
           'Completed Source report fixture clock restoration',
         );
+
         if (rootOwned) {
           const withinDeadline = performance.now() < deadline;
+
           if (completed && withinDeadline && mode !== 'queued-ticket')
             await rm(rootOwned, { recursive: true, force: true });
           else {
             console.error('Retained completed Source report Host fixture: ' + rootOwned);
+
             if (completed && !withinDeadline)
               throw new Error('Completed Source report fixture cleanup exhausted its deadline');
           }
@@ -9753,6 +10739,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
       },
       'Completed Source report Host fixture',
     );
+
     if (packageBeforeimageRoot) await rm(packageBeforeimageRoot, { recursive: true, force: true });
   },
   nativeHostWorkflowCaseTimeoutMs,
@@ -9775,11 +10762,14 @@ test(
             console.info('Readonly frontier Host fixture root: ' + root);
           },
         });
+
         fixture = f;
+
         if (performance.now() >= deadline) throw new Error('Readonly frontier fixture setup exhausted its deadline');
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
         clockHeld = true;
         const prepared = await prepareInitialSourceFrontier(f, 'readonly');
+
         if (performance.now() >= deadline) throw new Error('Readonly frontier preparation exhausted its deadline');
         expect(prepared.journal.state.items).toHaveLength(1);
         expect(prepared.journal.state.items[0]).toMatchObject({
@@ -9833,10 +10823,13 @@ test(
         const verify = trustedHostFixtureVerifier(f, fixtureFrontierProof(request));
         const persistedBefore = readFixtureHostRows(db);
         let verifierCalls = 0;
+
         const checkedVerify: typeof verify = (candidate, state) => {
           verifierCalls++;
+
           return verify(candidate, state);
         };
+
         const journalRow = requiredValue(
           db
             .query<RevisionPayloadDigestSqlRow, [string, string]>(
@@ -9845,6 +10838,7 @@ test(
             .get(host.workspaceId, f.identity.work_id),
           'readonly frontier native Journal',
         );
+
         withFrontierJournalFixture(
           { db, workspaceId: host.workspaceId, identity: f.identity, root: f.root },
           journalRow,
@@ -9946,6 +10940,7 @@ test(
         console.info(
           JSON.stringify({ fixture: 'readonly-frontier-native-host', elapsed_ms: performance.now() - started }),
         );
+
         if (performance.now() >= deadline) throw new Error('Readonly frontier body exhausted its deadline');
         completed = true;
       },
@@ -9959,10 +10954,12 @@ test(
           },
           'Readonly frontier clock restoration',
         );
+
         if (rootOwned) {
           if (completed && performance.now() < deadline) await rm(rootOwned, { recursive: true, force: true });
           else {
             console.error('Retained readonly frontier Host fixture: ' + rootOwned);
+
             if (completed) throw new Error('Readonly frontier cleanup exhausted its deadline');
           }
         }
@@ -9983,6 +10980,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   journal.state.source_scope = clone(source);
   persistJournalFixture(journal);
   const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
+
   const request: Parameters<HostStateStore['commitQualifiedRuntimeCodeContinuation']>[0] = {
     schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
     identity: { ...identity, project_ids: [...identity.project_ids] },
@@ -10009,23 +11007,28 @@ test('native code-only continuation fences stale proofs and rolls back before ex
     systemUpdateOperationId: 'fixture-code-update',
     nativeSelfAttestationDigest: canonicalJsonDigest('fixture-self-attestation'),
   };
+
   const rows = readFixtureHostRows(database);
   const before = guarded.readHostStateSnapshot(identity);
   const planPath = path.join(root, '.agent/work/fixture-code/prepared-plan.json');
   mkdirSync(path.dirname(planPath), { recursive: true });
   writeFileSync(planPath, 'original prepared plan\n');
+
   const restorePlan = mock(() => {
     writeFileSync(planPath, 'original prepared plan\n');
   });
+
   const refreshValue = await guarded.withQualifiedRuntimeCodePlanRefresh(
     request,
     () => {
       expect(database.inTransaction).toBe(true);
       writeFileSync(planPath, 'refreshed prepared plan\n');
+
       return 'owned plan refreshed';
     },
     restorePlan,
   );
+
   expect(refreshValue).toBe('owned plan refreshed');
   expect(readFileSync(planPath, 'utf8')).toBe('refreshed prepared plan\n');
   expect(restorePlan).not.toHaveBeenCalled();
@@ -10048,16 +11051,21 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   expect(readFileSync(planPath, 'utf8')).toBe('refreshed prepared plan\n');
   expect(readFixtureHostRows(database)).toEqual(rows);
   expect(database.inTransaction).toBe(false);
+
   const unchanged = (action: () => unknown, message: string) => {
     expect(action).toThrow(message);
     expect(readFixtureHostRows(database)).toEqual(rows);
     expect(guarded.readQualifiedRuntimeCodeContinuations(identity, 1)).toEqual([]);
   };
+
   let proofCalls = 0;
+
   const verify: Parameters<HostStateStore['commitQualifiedRuntimeCodeContinuation']>[1] = (candidate) => {
     proofCalls++;
+
     return qualifiedRuntimeCodeEndpointFixture(candidate);
   };
+
   for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal'] as const)
     unchanged(
       () =>
@@ -10090,6 +11098,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   expect(proofCalls).toBe(0);
   const failure = new Error('controlled code endpoint observation failed');
   let observed: unknown;
+
   try {
     guarded.commitQualifiedRuntimeCodeContinuation(request, () => {
       throw failure;
@@ -10097,6 +11106,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   } catch (error) {
     observed = error;
   }
+
   expect(observed).toBe(failure);
   expect(readFixtureHostRows(database)).toEqual(rows);
   unchanged(
@@ -10111,12 +11121,14 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   const originalBytes = readFileSync(sourcePath);
   let primaryFailure: { error: unknown } | undefined;
   let freshnessCalls = 0;
+
   try {
     unchanged(
       () =>
         guarded.commitQualifiedRuntimeCodeContinuation(request, (candidate) => {
           freshnessCalls++;
           writeFileSync(sourcePath, 'changed between endpoint proof and final CAS\n');
+
           return qualifiedRuntimeCodeEndpointFixture(candidate);
         }),
       'qualified code adoption cannot absorb Source changes',
@@ -10135,10 +11147,12 @@ test('native code-only continuation fences stale proofs and rolls back before ex
       primaryFailure,
     );
   }
+
   database.exec(
     "CREATE TRIGGER reject_code_adoption BEFORE UPDATE ON agent_host_state BEGIN SELECT RAISE(ABORT,'controlled code adoption write failure'); END",
   );
   primaryFailure = undefined;
+
   try {
     unchanged(
       () => guarded.commitQualifiedRuntimeCodeContinuation(request, verify),
@@ -10162,6 +11176,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
       primaryFailure,
     );
   }
+
   expect(guarded.readHostStateSnapshot(identity)).toEqual(before);
   proofCalls = 0;
   const receipt = guarded.commitQualifiedRuntimeCodeContinuation(request, verify);
@@ -10223,6 +11238,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   expect(deniedAction).not.toHaveBeenCalled();
   expect(deniedRollback).not.toHaveBeenCalled();
   expect(readFixtureHostRows(database)).toEqual(afterRows);
+
   const nextPlanRequest = {
     ...request,
     expectedWork: requiredValue(after.workVersion, 'adopted Work version'),
@@ -10232,11 +11248,13 @@ test('native code-only continuation fences stale proofs and rolls back before ex
     oldManifestDigest: request.currentManifestDigest,
     oldInstallRef: request.currentInstallRef,
   };
+
   expect(
     await guarded.withQualifiedRuntimeCodePlanRefresh(
       nextPlanRequest,
       () => {
         writeFileSync(planPath, 'successor prepared plan\n');
+
         return 'successor plan refreshed';
       },
       deniedRollback,
@@ -10263,6 +11281,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   expect(readFixtureHostRows(database).journal).toEqual(rows.journal);
   expect(guarded.readQualifiedRuntimeCodeContinuations(identity, 1)).toEqual([receipt, nextReceipt]);
   const nextRows = readFixtureHostRows(database);
+
   for (const [retry, expected] of [
     [request, receipt],
     [nextPlanRequest, nextReceipt],
@@ -10274,8 +11293,10 @@ test('native code-only continuation fences stale proofs and rolls back before ex
     ).toEqual(expected);
     expect(readFixtureHostRows(database)).toEqual(nextRows);
   }
+
   expect(proofCalls).toBe(4);
   expect(guarded.readQualifiedRuntimeCodeContinuations(identity, 1)).toEqual([receipt, nextReceipt]);
+
   if (performance.now() >= deadline) throw new Error('Native code-only continuation exhausted its case deadline');
   preserveHostFixtureRoot = false;
 });
@@ -10291,6 +11312,7 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
     status: 'reserved',
     created_at: new Date().toISOString(),
   });
+
   expect(() => store.reserveOperation(operation.store_id, operation.operation_key, operation.request_digest)).toThrow(
     /protected/,
   );
@@ -10300,6 +11322,7 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
   expect(() => store.completeRecoveryReview({ operation }, { status: 'PASS' })).toThrow(/foreign/);
   expect(database.query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance').all()).toEqual([]);
 });
+
 test('native recovery review rechecks context and preserves its exact reservation through observed completion', () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';
@@ -10313,6 +11336,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
   journal.state.source_scope = clone(source);
   persistJournalFixture(journal);
   const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
+
   const binding: Parameters<HostStateStore['openRecoveryReview']>[0] = {
     identity,
     attempt: 1,
@@ -10327,22 +11351,29 @@ test('native recovery review rechecks context and preserves its exact reservatio
     source,
     context: { kind: 'local-consistency-unit-fixture' },
   };
+
   const rows = readFixtureHostRows(database);
+
   const governance = () =>
     database
       .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
       .all();
+
   let verifierCalls = 0;
   let rejectContext = false;
+
   const verifyContext = () => {
     verifierCalls++;
+
     if (rejectContext) throw new Error('controlled current review context changed');
   };
+
   const unchanged = (action: () => unknown, message: string, expectedGovernance = governance()) => {
     expect(action).toThrow(message);
     expect(readFixtureHostRows(database)).toEqual(rows);
     expect(governance()).toEqual(expectedGovernance);
   };
+
   for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal'] as const)
     unchanged(
       () =>
@@ -10360,6 +11391,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
       ),
     'maintenance generation is stale or missing',
   );
+
   for (const patch of [
     { attempt: 0 },
     { callerSession: '' },
@@ -10414,6 +11446,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
   const resumed = guarded.openRecoveryReview(binding, verifyContext, 'resume');
   expect(resumed.operation).toEqual(handle.operation);
   unchanged(() => guarded.beginRecoveryReview({ ...handle }), 'recovery handle is foreign');
+
   const observation = {
     action_id: handle.operation.operation_key,
     caller_session: binding.callerSession,
@@ -10425,6 +11458,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
       result: { reviewed: true },
     },
   };
+
   unchanged(
     () => guarded.completeRecoveryReview(handle, observation),
     'recovery action already possible or terminal; reissue forbidden',
@@ -10432,6 +11466,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
   const sourcePath = path.join(root, 'src/task.ts');
   const originalBytes = readFileSync(sourcePath);
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     writeFileSync(sourcePath, 'changed current review Source\n');
     unchanged(() => guarded.beginRecoveryReview(handle), 'recovery source scope changed');
@@ -10448,6 +11483,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
       primaryFailure,
     );
   }
+
   rejectContext = true;
   unchanged(() => guarded.beginRecoveryReview(handle), 'controlled current review context changed');
   rejectContext = false;
@@ -10462,6 +11498,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
     () => database.transaction(() => guarded.completeRecoveryReview(handle, observation)).deferred(),
     'nested recovery transaction forbidden',
   );
+
   for (const patch of [
     { action_id: 'foreign' },
     { status: 'UNKNOWN' },
@@ -10475,6 +11512,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
       () => guarded.completeRecoveryReview(handle, { ...observation, ...patch }),
       'recovery terminal observation differs',
     );
+
   for (const patch of [{ agent_id: '' }, { agent_id: 'x'.repeat(513) }, { tool_call_ref: ' ' }, { result: null }])
     unchanged(
       () =>
@@ -10511,12 +11549,15 @@ test('native recovery review rechecks context and preserves its exact reservatio
     governance().filter((row) => row.store_id === handle.operation.store_id && row.kind === 'operation'),
   ).toHaveLength(1);
   expect(hasUnresolvedFixtureOperations(database)).toBe(false);
+
   if (performance.now() >= deadline) throw new Error('Native recovery review exhausted its case deadline');
   preserveHostFixtureRoot = false;
 });
+
 test('Codex Desktop adapter contract binds identity, digests, opaque host capability and service closure', () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const deadline = performance.now() + 5_000;
+
   const contract = {
     schema: 'CodexDesktopAdapterContract/v1',
     issuer: 'codex-desktop',
@@ -10545,9 +11586,11 @@ test('Codex Desktop adapter contract binds identity, digests, opaque host capabi
       },
     },
   } satisfies ReturnType<typeof assertCodexDesktopAdapterContract>;
+
   expect(assertCodexDesktopAdapterContract(contract)).toBe(contract);
   const multipleProjects = { ...contract, project_ids: ['project-a', 'project-b'] };
   expect(assertCodexDesktopAdapterContract(multipleProjects)).toBe(multipleProjects);
+
   for (const projectIds of [null, 'project', [], ['project', 'project'], ['project-b', 'project-a']])
     expect(() => assertCodexDesktopAdapterContract({ ...contract, project_ids: projectIds })).toThrow(
       'Desktop adapter identity or digest binding invalid',
@@ -10563,9 +11606,11 @@ test('Codex Desktop adapter contract binds identity, digests, opaque host capabi
     assertCodexDesktopAdapterContract({ ...contract, services: { ...contract.services, cas_writer: null } }),
   ).toThrow(/service closure/);
   expect(contract.project_ids).toEqual(['project']);
+
   if (performance.now() >= deadline) throw new Error('Desktop adapter contract fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
 });
+
 test('trusted host composition rejects missing governance before loading project configuration', async () => {
   const launcher = createTestTrustedHostLauncherCapability({
     authentication: {
@@ -10585,10 +11630,12 @@ test('trusted host composition rejects missing governance before loading project
       casWriter: () => undefined,
     },
   });
+
   await Promise.resolve(
     expect(createTrustedHostComposition(launcher)).rejects.toThrow(/host governance capability is required/),
   );
 });
+
 function lifecycle(binding: WorkBinding, revision = 1): DeepMutable<LifecycleState> {
   return {
     schema: 'LifecycleState/v1',
@@ -10624,6 +11671,7 @@ function lifecycle(binding: WorkBinding, revision = 1): DeepMutable<LifecycleSta
     references: [],
   } satisfies DeepMutable<LifecycleState>;
 }
+
 function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWrite {
   const binding = {
     repository_id: 'project-repository',
@@ -10646,7 +11694,9 @@ function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWr
     schema_digest: 'f'.repeat(64),
     runtime_code_digest: '0'.repeat(64),
   } satisfies DeepMutable<WorkState>['binding'];
+
   const leaseExpiresAt = new Date(Date.now() + 3600_000).toISOString();
+
   const claim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-' + id,
@@ -10660,6 +11710,7 @@ function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWr
     created_at: new Date().toISOString(),
     renewed_at: new Date().toISOString(),
   } satisfies DeepMutable<CoordinationClaim>;
+
   const ticket = {
     schema: 'CoordinationTicket/v1',
     ticket_id: 'ticket-' + id,
@@ -10680,6 +11731,7 @@ function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWr
     blocked_resources: [],
     created_at: new Date().toISOString(),
   } satisfies DeepMutable<CoordinationTicket>;
+
   const value: MutableHostStateWrite = {
     expectedWork: null,
     expectedLedger: null,
@@ -10725,9 +11777,12 @@ function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWr
       retirements: [],
     },
   };
+
   const checkedLedger = validateCoordinationLedgerV1(value.nextLedger);
+
   if (!checkedLedger.ok) throw new Error('Host fixture CoordinationLedger is invalid');
   validateLifecycleAggregate(value.nextWork);
+
   return value;
 }
 
@@ -10739,9 +11794,11 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     await import('../../src/orchestration/inspect-local-session.ts');
     await import(`../../src/orchestration/inspect-local-session.ts?lazy=${randomUUID()}`);
     expect(compiledWorkSchemas).toEqual([]);
+
     const freshSchema = (await import(
       `../../src/contracts/work-state-schema.ts?lazy=${randomUUID()}`
     )) as typeof import('../../src/contracts/work-state-schema.ts');
+
     expect(compiledWorkSchemas).toEqual([]);
     const request = fixture();
     expect(expectReturned(() => freshSchema.validateWorkState(request.nextWork))).toBe(true);
@@ -10749,9 +11806,11 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     expect(expectReturned(() => freshSchema.validateWorkState(request.nextWork))).toBe(true);
     expect(compiledWorkSchemas).toHaveLength(1);
     // A qualified query creates a new module instance while Ajv's constructor remains shared.
+
     const fresh = (await import(
       `../../src/host-state.ts?lazy=${randomUUID()}`
     )) as typeof import('../../src/host-state.ts');
+
     expect(compiledWorkSchemas).toHaveLength(1);
 
     const freshStore = new fresh.HostStateStore(database, workspace);
@@ -10795,9 +11854,11 @@ function next(
 ): MutableHostStateWrite {
   const work = clone(snapshot.work),
     ledger = clone(snapshot.ledger);
+
   work.revision++;
   work.lifecycle.revision++;
   ledger.revision++;
+
   return {
     expectedWork: clone(snapshot.workVersion),
     expectedLedger: clone(snapshot.ledgerVersion),
@@ -10806,6 +11867,7 @@ function next(
     nextLedger: ledger,
   };
 }
+
 function currentConfigHostFixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWrite {
   const seed = fixture(id, resource);
   const configDigest = runtimeConfigDigest(loadRuntimeConfig(root));
@@ -10816,6 +11878,7 @@ function currentConfigHostFixture(id = 'work', resource = 'file:src/task.ts'): M
   seed.nextWork.binding.work_source_revision = sourceRevision;
   seed.nextWork.lifecycle.source_revision = sourceRevision;
   firstTicket(seed.nextLedger).source_revision = sourceRevision;
+
   return seed;
 }
 
@@ -10824,6 +11887,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
   const active = commitHostState(currentConfigHostFixture('work', 'file:src/one.ts'));
   const attempt = store.claimWorkflowAttempt(attemptRequest(active));
   let first = readPresentSnapshot(store, identity);
+
   const retainedRequest: TestJournalState['items'][number]['request'] = {
     schema: 'VidaSessionRequest/v1',
     run_id: 'run-work',
@@ -10837,8 +11901,10 @@ test('successor admission atomically releases predecessor rights and rejects cha
     scope_digest: first.work.binding.work_source_revision,
     bindings_manifest_ref: '3'.repeat(64),
   };
+
   const issueId = randomUUID();
   const summary = 'Retained cooperative readonly Journal report.';
+
   const retainedObservation = parseSessionBridgeObservation({
     schema: 'VidaSessionObservation/v1',
     action_id: retainedRequest.action_id,
@@ -10850,6 +11916,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: [],
   });
+
   const journal: TestJournalState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspace,
@@ -10867,6 +11934,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
       },
     ],
   };
+
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
@@ -10875,6 +11943,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
     .run(workspace, 'work', 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
   const incoming = includeExistingLedger(fixture('successor', 'file:src/two.ts'), first.ledger);
   const { expectedWork: _omittedExpectedWork, ...incomingState } = incoming;
+
   let request: Parameters<HostStateStore['admitSuccessorWork']>[0] = {
     ...incomingState,
     expectedLedger: first.ledgerVersion,
@@ -10896,6 +11965,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
       expect(current).toEqual(journal);
     },
   };
+
   expect(() => store.admitSuccessorWork(request)).toThrow(
     'predecessor authority or active source effect prevents absorption',
   );
@@ -10920,11 +11990,14 @@ test('successor admission atomically releases predecessor rights and rejects cha
     predecessors: request.predecessors.map((entry) => ({ ...entry, expectedWork: first.workVersion })),
   };
   const firstPredecessor = request.predecessors[0];
+
   if (!firstPredecessor) throw new Error('successor fixture predecessor missing');
+
   const bad = {
     ...request,
     predecessors: [{ ...firstPredecessor, expectedJournal: { revision: 2, digest: canonicalJsonDigest(journal) } }],
   };
+
   expect(() => Reflect.apply(store.admitSuccessorWork.bind(store), undefined, [bad])).toThrow(/journal CAS/);
   expect(store.readHostStateSnapshot(identity)).toEqual(first);
   expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();
@@ -10932,6 +12005,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
     "CREATE TEMP TRIGGER fixture_successor_ledger_failure BEFORE UPDATE ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT, 'fixture successor ledger failure'); END",
   );
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expect(() => store.admitSuccessorWork(request)).toThrow('fixture successor ledger failure');
     expect(database.inTransaction).toBe(false);
@@ -10952,10 +12026,12 @@ test('successor admission atomically releases predecessor rights and rejects cha
       primaryFailure,
     );
   }
+
   const admitted = presentSnapshot(store.admitSuccessorWork(request));
   const prior = presentSnapshot(store.readHostStateSnapshot(identity));
   const priorTransition = prior.work.request_transition;
   const admittedTransition = admitted.work.request_transition;
+
   if (!priorTransition || !admittedTransition) throw new Error('successor transition fixture is missing');
   expect(prior.work.lease).toBeNull();
   expect(prior.work.execution.status).toBe('suspended');
@@ -10967,6 +12043,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
   expect(priorTransition.successor_work_id).toBe('successor');
   expect(admittedTransition.predecessor_work_ids).toEqual(['work']);
   const releasedClaim = admitted.ledger.claims.find((claim) => claim.work_id === 'work');
+
   if (!releasedClaim) throw new Error('released predecessor claim fixture is missing');
   expect(releasedClaim.status).toBe('released');
   expect(store.admitSuccessorWork(request)).toEqual(admitted);
@@ -10996,11 +12073,13 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
   const inspection = store.repairRequestTransitionFields({ mode: 'inspect', operationId: 'fixture-repair' });
   expect(inspection.changed_work).toHaveLength(1);
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
+
   const plan = store.repairRequestTransitionFields({
     mode: 'plan',
     operationId: 'fixture-repair',
     actor: 'fixture-owner',
   });
+
   expect(plan.status).toBe('planned');
   expect(plan.bindings).toEqual({
     ledger_version: original.ledgerVersion,
@@ -11008,11 +12087,13 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
   });
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
   const cancelledRequest = { operationId: 'fixture-repair-cancel' };
+
   const cancelledPlan = store.repairRequestTransitionFields({
     ...cancelledRequest,
     mode: 'plan',
     actor: 'fixture-owner',
   });
+
   expect(cancelledPlan.status).toBe('planned');
   expect(readFixtureHostRows(database)).toEqual(retained);
   const cancelled = store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' });
@@ -11021,6 +12102,7 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
   expect(store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' })).toEqual(cancelled);
   expect(readFixtureHostRows(database)).toEqual(retained);
+
   const cancelledRow = requiredValue(
     database
       .query<{ payload: string; digest: string }, [string, string]>(
@@ -11029,17 +12111,23 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
       .get(store.workspaceId, cancelledRequest.operationId),
     'cancelled repair persisted postimage',
   );
+
   const changedRestore = parseJsonRecord(cancelledRow.payload);
   const changedWork = firstOf(arrayAt(changedRestore, 'restored'), 'restored Work beforeimage');
+
   if (!isPlainRecord(changedWork)) throw new Error('Restored Work is not a record.');
   changedWork.revision = original.work.revision + 1;
+
   const changedRestorePayload = canonicalJson(changedRestore),
     changedRestoreDigest = canonicalJsonDigest(changedRestore);
+
   const updateCancelled = database.query(
     'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?',
   );
+
   let restoreProbeFailure: { error: unknown } | undefined;
   let restoreProbeInstalled = false;
+
   try {
     restoreProbeInstalled =
       updateCancelled.run(
@@ -11079,6 +12167,7 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
       restoreProbeFailure,
     );
   }
+
   expect(store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' })).toEqual(cancelled);
   const plannedRows = database.query<PayloadSqlRow, []>('SELECT * FROM agent_host_work_state_repair').all();
   expect(
@@ -11142,20 +12231,24 @@ test.each(['applied', 'planned'] as const)(
     const started = store.claimWorkflowAttempt(attemptRequest());
     const completed = store.completeWorkflowAttempt(started, { terminal: 'observed Host fixture result' });
     const terminal = readPresentSnapshot(store, identity);
+
     const journal = completedRecoveryJournal(
       'work',
       requiredValue(terminal.work.execution.run_id, 'terminal repair run'),
       source,
     );
+
     const raw = parseJsonRecord(canonicalJson(terminal.work));
     const execution = recordAt(raw, 'execution');
     const attempts = arrayAt(execution, 'assignment_attempts');
     const attempt = firstOf(attempts, 'terminal repair attempt');
+
     if (!isPlainRecord(attempt)) throw new Error('Terminal repair attempt is not a record.');
     expect(Reflect.deleteProperty(attempt, 'correction_generation')).toBe(true);
     expect(Reflect.deleteProperty(attempt, 'correction_authorization')).toBe(true);
     raw.lease = null;
     execution.status = 'suspended';
+
     const releasedLedger: CoordinationLedger = {
       ...terminal.ledger,
       claims: terminal.ledger.claims.map((claim) => ({ ...claim, status: 'released' })),
@@ -11167,6 +12260,7 @@ test.each(['applied', 'planned'] as const)(
         expires_at: null,
       })),
     };
+
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(canonicalJson(raw), canonicalJsonDigest(raw));
@@ -11174,9 +12268,11 @@ test.each(['applied', 'planned'] as const)(
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
       .run(canonicalJson(releasedLedger), canonicalJsonDigest(releasedLedger));
     const retained = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+
     const retainedJournal = database
       .query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger')
       .all();
+
     expect(() => store.readHostStateSnapshot(identity)).toThrow('work record must match current WorkState/v1');
     const request = { operationId: 'terminal-generation-repair' };
     const inspected = store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
@@ -11188,15 +12284,19 @@ test.each(['applied', 'planned'] as const)(
     expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(
       retainedJournal,
     );
+
     const planned = store.repairCorrectionGeneration({
       ...request,
       mode: 'plan',
       actor: 'fixture:terminal-repair-owner',
     });
+
     expect(planned.status).toBe('planned');
+
     const plannedGovernance = database
       .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
       .all();
+
     expect(
       store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:terminal-repair-owner' }),
     ).toEqual(planned);
@@ -11216,6 +12316,7 @@ test.each(['applied', 'planned'] as const)(
     expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(
       retainedJournal,
     );
+
     if (mode === 'applied') {
       const applied = store.repairCorrectionGeneration({ ...request, mode: 'apply' });
       expect(applied.status).toBe('applied');
@@ -11227,6 +12328,7 @@ test.each(['applied', 'planned'] as const)(
       expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
       expect(store.repairCorrectionGeneration({ ...request, mode: 'resume' })).toEqual(applied);
     }
+
     const restored = store.repairCorrectionGeneration({ ...request, mode: 'restore' });
     expect(restored.status).toBe('restored');
     const after = readPresentSnapshot(store, identity);
@@ -11265,39 +12367,49 @@ test(
         const f = await createInitialSourceWorkFixture({
           onRoot: (created) => console.info('Unknown authority repair fixture root: ' + created),
         });
+
         fixture = f;
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
         clockHeld = true;
         await prepareInitialSourceFrontier(f, 'writer');
+
         if (performance.now() >= deadline) throw new Error('Unknown repair preparation exceeded its case deadline');
         const issued = await issueInitialSourceFixtureWriter(f);
+
         if (performance.now() >= deadline) throw new Error('Unknown repair reservation exceeded its case deadline');
         const host = initialSourceHostStore(f);
         let db = initialSourceHostDatabase(f);
+
         const governance = () =>
           db.query('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key').all();
+
         const history = () =>
           db
             .query<{ payload: string; digest: string }, [string, string]>(
               'SELECT payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',
             )
             .get(host.workspaceId, f.identity.work_id);
+
         const renewalBefore = readPresentSnapshot(host, f.identity);
         const renewalJournal = requiredValue(host.readWorkSessionJournal(f.identity), 'Renewal native Journal');
         const renewalRows = readFixtureHostRows(db);
         const renewalGovernance = governance();
         const renewalHistory = history();
+
         if (!renewalHistory) throw new Error('Renewal native initial Source history is missing');
         const renewalLease = requiredLease(renewalBefore.work);
+
         const renewalTicket = requiredValue(
           renewalBefore.ledger.tickets.find((ticket) => ticket.ticket_id === renewalLease.ticket_id),
           'original renewal owner ticket',
         );
+
         const priorExpiry = requiredValue(renewalTicket.expires_at, 'original renewal owner expiry');
         const renewalAt = Date.now() + 1000;
         expect(Date.parse(priorExpiry)).toBeGreaterThan(renewalAt);
         setSystemTime(new Date(renewalAt));
         let renewalProofs = 0;
+
         const renewed = presentSnapshot(
           host.renewActiveLocalLease({
             identity: f.identity,
@@ -11316,6 +12428,7 @@ test(
             },
           }),
         );
+
         expect(renewalProofs).toBe(1);
         expect(renewed.work).toEqual({
           ...renewalBefore.work,
@@ -11323,10 +12436,12 @@ test(
           lifecycle: { ...renewalBefore.work.lifecycle, revision: renewalBefore.work.lifecycle.revision + 1 },
         });
         expect(renewed.ledger.revision).toBe(renewalBefore.ledger.revision + 1);
+
         const renewedTicket = requiredValue(
           renewed.ledger.tickets.find((ticket) => ticket.ticket_id === renewalLease.ticket_id),
           'renewed original owner ticket',
         );
+
         const renewedExpiry = requiredValue(renewedTicket.expires_at, 'renewed original owner expiry');
         expect(Date.parse(renewedExpiry)).toBeGreaterThan(Date.now());
         expect(Date.parse(renewedExpiry)).toBeGreaterThan(Date.parse(priorExpiry));
@@ -11354,6 +12469,7 @@ test(
         expect(governance()).toEqual(renewalGovernance);
         expect(history()).toEqual(renewalHistory);
         expect(db.inTransaction).toBe(false);
+
         if (performance.now() >= deadline) throw new Error('Unknown repair renewal exceeded its case deadline');
         const peerPath = 'docs/PEER.md';
         writeFileSync(path.join(f.root, peerPath), 'Disjoint peer source\n');
@@ -11396,20 +12512,25 @@ test(
         expect(peerJournal.state.source_scope).toBeNull();
         expect(peerJournal.state.completed).toEqual([]);
         expect(peerJournal.state.items.map((item) => item.request)).toEqual([...peerEngine.requests]);
+
         for (const peerItem of peerJournal.state.items) {
           expect(peerItem.issue_id).toBeNull();
           expect(peerItem.observation).toBeNull();
           expect(peerItem.host_reservation).toBeUndefined();
         }
+
         await peerBridge.close();
         peerBridge = undefined;
+
         if (performance.now() >= deadline)
           throw new Error('Unknown repair peer preparation exceeded its case deadline');
         const before = readPresentSnapshot(host, f.identity);
         const journal = host.readWorkSessionJournal(f.identity);
+
         if (!journal) throw new Error('Unknown repair native Journal is missing');
         const item = journal.state.items[0];
         const reservation = item?.host_reservation;
+
         if (!item || !reservation?.authorization)
           throw new Error('Unknown repair protected native reservation is missing');
         expect(journal.state.items).toHaveLength(1);
@@ -11418,12 +12539,15 @@ test(
         expect(reservation.approvalAction).toBe('source.write');
         expect(reservation.authorization.approval?.status).toBe('commit_unknown');
         const approval = reservation.authorization.approval;
+
         if (!approval) throw new Error('Unknown repair native approval is missing');
+
         const approvalRow = db
           .query<PayloadSqlRow, [string, string, string]>(
             "SELECT payload FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='approval' AND record_key=?",
           )
           .get(host.workspaceId, approval.store_id, canonicalJsonDigest(approval.binding));
+
         if (!approvalRow) throw new Error('Unknown repair persisted approval is missing');
         expect(canonicalJson(parseJsonRecord(approvalRow.payload))).toBe(canonicalJson(approval));
         expect(reservation.receipt.attempt.attempt_id).toBe(issued.hostAttemptId);
@@ -11439,12 +12563,15 @@ test(
         ).toEqual(reservation.receipt.attempt);
         const legacyWork = parseJsonRecord(canonicalJson(before.work));
         const legacyJournal = parseJsonRecord(canonicalJson(journal.state));
+
         const legacyAttempts = arrayAt(recordAt(legacyWork, 'execution'), 'assignment_attempts').filter(
           (attempt) => isPlainRecord(attempt) && attempt.attempt_id === issued.hostAttemptId,
         );
+
         expect(legacyAttempts).toHaveLength(1);
         stripFixtureAssignmentAuthority(firstOf(legacyAttempts, 'unknown repair assignment'));
         const rawItem = firstOf(arrayAt(legacyJournal, 'items'), 'unknown repair Journal item');
+
         if (!isPlainRecord(rawItem)) throw new Error('Unknown repair Journal item is not a record');
         const rawReservation = recordAt(rawItem, 'host_reservation');
         stripFixtureAssignmentAuthority(recordAt(rawReservation, 'receipt').attempt);
@@ -11452,6 +12579,7 @@ test(
         const retainedGovernance = governance();
         expect(retainedGovernance.length).toBeGreaterThan(0);
         const retainedHistory = history();
+
         if (!retainedHistory) throw new Error('Unknown repair native initial Source history is missing');
         const request = { operationId: 'native-unknown-authority-repair' };
         expect(
@@ -11492,14 +12620,17 @@ test(
         ).toBe(1);
         const retained = readFixtureHostRows(db);
         const peerWorkPayload = canonicalJson(peerHost.work);
+
         const peerWorkRow = requiredValue(
           retained.host.find((row) => row.kind === 'work' && row.payload === peerWorkPayload),
           'disjoint peer native Work row',
         );
+
         const peerJournalRow = requiredValue(
           retained.journal.find((row) => row.work_id === peerIdentity.work_id && row.attempt === 1),
           'disjoint peer native Journal row',
         );
+
         const peerRows = () => ({
           work: db
             .query("SELECT * FROM agent_host_state WHERE workspace_id=? AND kind='work' AND id=?")
@@ -11508,6 +12639,7 @@ test(
             .query('SELECT * FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1')
             .get(host.workspaceId, peerIdentity.work_id),
         });
+
         const retainedPeerRows = { work: peerWorkRow, journal: peerJournalRow };
         expect(peerRows()).toEqual(retainedPeerRows);
         expect(governance()).toEqual(retainedGovernance);
@@ -11516,36 +12648,45 @@ test(
           'request transition cannot repair assignment authority',
         );
         expect(history()).toEqual(retainedHistory);
+
         const ledgerRow = requiredValue(
           retained.host.find((row) => row.kind === 'ledger'),
           'unknown repair ledger row',
         );
+
         const owner = requiredValue(
           before.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(before.work).ticket_id),
           'unknown repair owner ticket',
         );
+
         const peerOwner = requiredValue(
           before.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(peerHost.work).ticket_id),
           'disjoint peer owner ticket',
         );
+
         expect(peerOwner.status).toBe('active');
         expect(peerOwner.exclusive_resources.length).toBeGreaterThan(0);
         expect(peerOwner.exclusive_resources.some((resource) => owner.exclusive_resources.includes(resource))).toBe(
           false,
         );
+
         const ownedFile = requiredValue(
           owner.exclusive_resources.find((resource) => resource.startsWith('file:')),
           'unknown repair owned Source',
         );
+
         const disjoint = 'file:fixture-disjoint-repair.ts';
         expect(owner.exclusive_resources).not.toContain(disjoint);
+
         const retainedJournal = requiredValue(
           retained.journal.find((row) => row.work_id === f.identity.work_id && row.attempt === 1),
           'unknown repair Journal preimage',
         );
+
         const replaceJournal = db.query(
           'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
         );
+
         for (const variant of [
           { kind: 'receipt', message: 'receipt' },
           { kind: 'receipt-attempt', message: 'attempt' },
@@ -11556,21 +12697,27 @@ test(
           { kind: 'completed-wave', message: 'Mastra completed wave shape is invalid' },
         ]) {
           const changed = parseJsonRecord(retainedJournal.payload);
+
           if (variant.kind === 'items' || variant.kind === 'completed') changed[variant.kind] = null;
           else if (variant.kind === 'completed-wave') arrayAt(changed, 'completed').push(null);
           else {
             const changedItems = arrayAt(changed, 'items');
+
             if (variant.kind === 'item') changedItems[0] = null;
             else {
               const changedItem = firstOf(changedItems, 'unknown repair corrupted Journal item');
+
               if (!isPlainRecord(changedItem)) throw new Error('Unknown repair Journal item is not a record');
               const changedReservation = recordAt(changedItem, 'host_reservation');
+
               if (variant.kind === 'receipt-attempt') recordAt(changedReservation, 'receipt').attempt = null;
               else changedReservation[variant.kind] = null;
             }
           }
+
           const payload = canonicalJson(changed),
             digest = canonicalJsonDigest(changed);
+
           expect(
             replaceJournal.run(
               payload,
@@ -11582,6 +12729,7 @@ test(
             ).changes,
           ).toBe(1);
           let failure: { error: unknown } | undefined;
+
           try {
             expect(() => host.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(variant.message);
             expect(readFixtureHostRows(db)).toEqual({
@@ -11617,6 +12765,7 @@ test(
             );
           }
         }
+
         for (const variant of [
           { kind: 'earlier-disjoint', earlier: true, resource: disjoint, denied: false },
           { kind: 'earlier-overlap', earlier: true, resource: ownedFile, denied: true },
@@ -11639,15 +12788,19 @@ test(
             blocked_resources: [],
             created_at: new Date().toISOString(),
           };
+
           const controlled: CoordinationLedger = {
             ...before.ledger,
             next_sequence: before.ledger.next_sequence + 2,
             tickets: [...before.ledger.tickets.map((ticket) => ({ ...ticket, sequence: ticket.sequence + 1 })), waiter],
           };
+
           const validated = validateCoordinationLedgerV1(controlled, { currentTimeMs: Date.now() });
           expect(validated.ok).toBe(true);
+
           const payload = canonicalJson(controlled),
             digest = canonicalJsonDigest(controlled);
+
           expect(
             db
               .query(
@@ -11656,6 +12809,7 @@ test(
               .run(payload, digest, host.workspaceId, ledgerRow.revision, ledgerRow.digest).changes,
           ).toBe(1);
           let failure: { error: unknown } | undefined;
+
           try {
             if (variant.denied)
               expect(() => host.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
@@ -11666,6 +12820,7 @@ test(
               expect(inspected.changed_work).toHaveLength(1);
               expect(inspected.changed_journals).toBe(1);
             }
+
             expect(readFixtureHostRows(db)).toEqual({
               ...retained,
               host: retained.host.map((row) => (row.kind === 'ledger' ? { ...row, payload, digest } : row)),
@@ -11696,6 +12851,7 @@ test(
             );
           }
         }
+
         for (const kind of ['missing', 'changed'] as const) {
           if (kind === 'missing')
             db.query(
@@ -11708,6 +12864,7 @@ test(
               'UPDATE agent_host_initial_source_continuation SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
             ).run(canonicalJson(changed), canonicalJsonDigest(changed), host.workspaceId, f.identity.work_id);
           }
+
           try {
             expect(() => host.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow();
             expect(readFixtureHostRows(db)).toEqual(retained);
@@ -11720,8 +12877,10 @@ test(
               'INSERT OR REPLACE INTO agent_host_initial_source_continuation (workspace_id,work_id,attempt,payload,digest) VALUES(?,?,1,?,?)',
             ).run(host.workspaceId, f.identity.work_id, retainedHistory.payload, retainedHistory.digest);
           }
+
           expect(history()).toEqual(retainedHistory);
         }
+
         const inspected = host.repairCorrectionGeneration({ ...request, mode: 'inspect' });
         expect(inspected.changed_work).toHaveLength(1);
         expect(inspected.changed_journals).toBe(1);
@@ -11730,14 +12889,17 @@ test(
         const planned = host.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:unknown-repair' });
         expect(planned.status).toBe('planned');
         expect(readFixtureHostRows(db)).toEqual(retained);
+
         const repairRows = () =>
           db
             .query('SELECT * FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?')
             .all(host.workspaceId, request.operationId);
+
         const retainedRepair = repairRows();
         db.exec(
           "CREATE TEMP TRIGGER deny_unknown_repair_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled unknown repair journal failure'); END",
         );
+
         try {
           expect(() => host.repairCorrectionGeneration({ ...request, mode: 'apply' })).toThrow(
             'controlled unknown repair journal failure',
@@ -11749,6 +12911,7 @@ test(
         } finally {
           db.exec('DROP TRIGGER deny_unknown_repair_journal');
         }
+
         const applied = host.repairCorrectionGeneration({ ...request, mode: 'apply' });
         expect(applied.status).toBe('applied');
         expect(peerRows()).toEqual(retainedPeerRows);
@@ -11780,6 +12943,7 @@ test(
         expect(peerRows()).toEqual(retainedPeerRows);
         expect(reopened.readHostStateSnapshot(peerIdentity)).toEqual(peerHost);
         expect(reopened.readWorkSessionJournal(peerIdentity)).toEqual(peerJournal);
+
         if (performance.now() >= deadline) throw new Error('Unknown repair body exceeded its case deadline');
       },
       async () => {
@@ -11800,7 +12964,9 @@ test(
           },
           'Unknown authority repair clock restoration',
         );
+
         if (fixture) console.error('Expected UNKNOWN authority repair fixture retained: ' + fixture.root);
+
         if (performance.now() >= deadline) throw new Error('Unknown repair cleanup exceeded its case deadline');
       },
       'Unknown authority repair fixture',
@@ -11818,11 +12984,13 @@ test(
     const f = await createFailedFinalCorrectionFixture('failed', { preparationInputs: false });
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       if (performance.now() >= deadline)
         throw new Error('Host failed-final fixture preparation exceeded the case deadline.');
       const before = readPresentSnapshot(f.store, f.identity);
       const journal = f.store.readWorkSessionJournal(f.identity);
+
       if (!journal) throw new Error('Terminal repair journal is missing.');
       expect(before.work.execution.assignment_attempts.length).toBeGreaterThan(0);
       expect(
@@ -11833,9 +13001,11 @@ test(
       const legacyWork = parseJsonRecord(canonicalJson(before.work));
       const legacyJournal = parseJsonRecord(canonicalJson(journal.state));
       const execution = recordAt(legacyWork, 'execution');
+
       for (const attempt of arrayAt(execution, 'assignment_attempts')) stripFixtureAssignmentAuthority(attempt);
       legacyWork.lease = null;
       execution.status = 'suspended';
+
       const releasedLedger: CoordinationLedger = {
         ...before.ledger,
         claims: before.ledger.claims.map((claim) => ({ ...claim, status: 'released' })),
@@ -11847,21 +13017,28 @@ test(
           expires_at: null,
         })),
       };
+
       const items = [...arrayAt(legacyJournal, 'items')];
+
       for (const wave of arrayAt(legacyJournal, 'completed')) {
         if (!isPlainRecord(wave)) throw new Error('Terminal repair wave is not a record.');
         items.push(...arrayAt(wave, 'items'));
       }
+
       let reservations = 0;
+
       for (const item of items) {
         if (!isPlainRecord(item)) throw new Error('Terminal repair item is not a record.');
+
         if (!item.host_reservation) continue;
         const reservation = recordAt(item, 'host_reservation');
         stripFixtureAssignmentAuthority(recordAt(reservation, 'receipt').attempt);
+
         if (reservation.authorization)
           stripFixtureAssignmentAuthority(recordAt(recordAt(reservation, 'authorization'), 'receipt').attempt);
         reservations++;
       }
+
       expect(reservations).toBeGreaterThan(0);
       f.database
         .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
@@ -11873,12 +13050,15 @@ test(
         .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=?')
         .run(canonicalJson(legacyJournal), canonicalJsonDigest(legacyJournal), f.identity.work_id);
       const rows = () => f.database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+
       const journals = () =>
         f.database
           .query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger ORDER BY work_id,attempt')
           .all();
+
       const retainedRows = rows(),
         retainedJournals = journals();
+
       const request = { operationId: 'terminal-journal-generation-repair' };
       const inspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
       expect(inspection.changed_work).toHaveLength(1);
@@ -11887,37 +13067,47 @@ test(
       expect(journals()).toEqual(retainedJournals);
       const unboundJournal = parseJsonRecord(canonicalJson(legacyJournal));
       const unboundItems = [...arrayAt(unboundJournal, 'items')];
+
       for (const wave of arrayAt(unboundJournal, 'completed')) {
         if (!isPlainRecord(wave)) throw new Error('Terminal repair wave is not a record.');
         unboundItems.push(...arrayAt(wave, 'items'));
       }
+
       const reservedItem = unboundItems.find((item) => isPlainRecord(item) && item.host_reservation);
+
       if (!isPlainRecord(reservedItem)) throw new Error('Terminal repair reservation is missing.');
       recordAt(reservedItem, 'host_reservation').authorization = null;
+
       const retainedJournal = requiredValue(
         retainedJournals.find((row) => row.work_id === f.identity.work_id && row.attempt === journal.state.attempt),
         'terminal repair Journal row',
       );
+
       const replaceJournal = f.database.query<never, SQLQueryBindings[]>(
         'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND payload=? AND digest=?',
       );
+
       const governanceRows = () =>
         f.database
           .query<GovernanceSqlRow, []>(
             'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
           )
           .all();
+
       const retainedGovernance = governanceRows();
       const schema = f.database.query<SqliteMasterRow, []>('SELECT name,sql FROM sqlite_master ORDER BY name').all();
       const terminalAuthorizationJournal = parseJsonRecord(canonicalJson(legacyJournal));
       const terminalItems = [...arrayAt(terminalAuthorizationJournal, 'items')];
+
       for (const wave of arrayAt(terminalAuthorizationJournal, 'completed')) {
         if (!isPlainRecord(wave)) throw new Error('Terminal authorization wave is not a record.');
         terminalItems.push(...arrayAt(wave, 'items'));
       }
+
       const terminalItem = terminalItems.find((item) => {
         if (!isPlainRecord(item) || !item.host_reservation || !isPlainRecord(item.observation)) return false;
         const observation = item.observation;
+
         return (
           observation.status === 'reported_complete' &&
           before.work.execution.assignment_attempts.some(
@@ -11925,14 +13115,17 @@ test(
           )
         );
       });
+
       if (!isPlainRecord(terminalItem)) throw new Error('Genuine terminal reservation is missing.');
       const terminalObservation = recordAt(terminalItem, 'observation');
+
       const completedAttempt = requiredValue(
         before.work.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === terminalObservation.host_attempt_id,
         ),
         'Genuine completed Host attempt',
       );
+
       expect(completedAttempt.result).toEqual(terminalObservation);
       expect(completedAttempt.result_digest).toBe(canonicalJsonDigest(terminalObservation));
       const terminalReservation = recordAt(terminalItem, 'host_reservation');
@@ -11945,6 +13138,7 @@ test(
       stripFixtureAssignmentAuthority(legacyCompletedAttempt);
       recordAt(terminalReservation, 'receipt').attempt = legacyCompletedAttempt;
       terminalObservation.host_attempt_id = canonicalJsonDigest({ foreign_attempt: completedAttempt.attempt_id });
+
       for (const candidate of [
         unboundJournal,
         { ...unboundJournal, corrective_execution: { schema: 'InvalidFixtureExecution/v1' } },
@@ -11952,8 +13146,10 @@ test(
       ]) {
         const unboundPayload = canonicalJson(candidate),
           unboundDigest = canonicalJsonDigest(candidate);
+
         let unboundInstalled = false;
         let inspectionFailure: { error: unknown } | undefined;
+
         try {
           const installed = replaceJournal.run(
             unboundPayload,
@@ -11965,8 +13161,10 @@ test(
             retainedJournal.payload,
             retainedJournal.digest,
           );
+
           unboundInstalled = installed.changes === 1;
           expect(installed.changes).toBe(1);
+
           if (candidate === unboundJournal) {
             const unboundInspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
             expect(unboundInspection.status).toBe('repairable_current_v1');
@@ -11981,6 +13179,7 @@ test(
               'CorrectiveExecution/v1',
             );
           }
+
           expect(rows()).toEqual(retainedRows);
           expect(journals()).toEqual(
             retainedJournals.map((row) =>
@@ -12019,15 +13218,18 @@ test(
           );
         }
       }
+
       const planned = f.store.repairCorrectionGeneration({
         ...request,
         mode: 'plan',
         actor: 'fixture:terminal-journal-repair-owner',
       });
+
       expect(planned.status).toBe('planned');
       f.database.exec(
         "CREATE TEMP TRIGGER deny_generation_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled generation journal failure'); END",
       );
+
       try {
         expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'apply' })).toThrow(
           'controlled generation journal failure',
@@ -12037,6 +13239,7 @@ test(
       } finally {
         f.database.exec('DROP TRIGGER deny_generation_journal');
       }
+
       const applied = f.store.repairCorrectionGeneration({ ...request, mode: 'apply' });
       expect(applied.status).toBe('applied');
       const after = readPresentSnapshot(f.store, f.identity);
@@ -12074,20 +13277,27 @@ test(
 test('stored repair decoder rejects malformed changes, foreign identity and extra fields without Host mutation', () => {
   const original = commitHostState(fixture());
   store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-regression', actor: 'fixture-owner' });
+
   const query = database.query<{ payload: string; digest: string }, [string, string]>(
     'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
   );
+
   const row = query.get(workspace, 'decoder-regression');
+
   if (!row) throw Error('Frozen repair operation missing');
   const body: unknown = parseJsonRecord(row.payload);
+
   if (!isPlainRecord(body) || !Array.isArray(body.changes)) throw Error('Frozen repair changes missing');
   const changes: readonly unknown[] = body.changes;
   const first = changes[0];
+
   if (!isPlainRecord(first)) throw Error('Frozen repair change missing');
+
   const malformedBinding = {
     ...body,
     changes: [{ ...first, before: { ...recordAt(first, 'before'), binding: null } }],
   };
+
   const variants = [
     null,
     { ...body, changes: {} },
@@ -12097,6 +13307,7 @@ test('stored repair decoder rejects malformed changes, foreign identity and extr
     { ...body, changes: [{ ...first, identity: { ...identity, work_id: 'foreign' } }] },
     malformedBinding,
   ];
+
   for (const candidate of variants) {
     const payload = JSON.stringify(candidate);
     const digest = createHash('sha256').update(payload).digest('hex');
@@ -12116,17 +13327,23 @@ test('stored repair decoder rejects malformed changes, foreign identity and extr
 test('stored repair plan retry validates its transformation before returning a frozen plan', () => {
   const original = commitHostState(fixture());
   store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-retry', actor: 'fixture-owner' });
+
   const query = database.query<{ payload: string; digest: string }, [string, string]>(
     'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
   );
+
   const row = query.get(workspace, 'decoder-retry');
+
   if (!row) throw Error('Frozen repair operation missing');
   const candidate: unknown = parseJsonRecord(row.payload);
+
   if (!isPlainRecord(candidate) || !Array.isArray(candidate.changes)) throw Error('Frozen repair changes missing');
   const changes: readonly unknown[] = candidate.changes;
   const first = changes[0];
+
   if (!isPlainRecord(first) || !isPlainRecord(first.after) || !isPlainRecord(first.after.lifecycle))
     throw Error('Frozen repair afterimage missing');
+
   const changed = {
     ...candidate,
     changes: [
@@ -12139,8 +13356,10 @@ test('stored repair plan retry validates its transformation before returning a f
       },
     ],
   };
+
   const payload = JSON.stringify(changed),
     digest = createHash('sha256').update(payload).digest('hex');
+
   database
     .query<never, SQLQueryBindings[]>(
       'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=?',
@@ -12159,15 +13378,21 @@ test('restored repair plan retry rejects a changed restored list without canonic
   store.repairRequestTransitionFields({ mode: 'apply', operationId: 'decoder-restored' });
   store.repairRequestTransitionFields({ mode: 'restore', operationId: 'decoder-restored' });
   const before = readPresentSnapshot(store, identity);
+
   const query = database.query<{ payload: string; digest: string }, [string, string]>(
     'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
   );
+
   const row = query.get(workspace, 'decoder-restored');
+
   if (!row) throw Error('Restored operation missing');
   const body: unknown = parseJsonRecord(row.payload);
+
   if (!isPlainRecord(body)) throw Error('Restored operation malformed');
+
   const payload = JSON.stringify({ ...body, restored: [] }),
     digest = createHash('sha256').update(payload).digest('hex');
+
   database
     .query<never, SQLQueryBindings[]>(
       'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=?',
@@ -12200,10 +13425,12 @@ test('readonly canonical workspace inspection preserves populated governance and
     emptyCatalog,
   );
   const original = commitHostState(fixture());
+
   const ordinaryJournal = quiescentJournal(
     identity.work_id,
     requiredValue(original.work.execution.run_id, 'ordinary inspection run id'),
   );
+
   const ordinaryRows = readFixtureHostRows(database);
   const operation = reserveRequiredOperation(store, 'inspection', '1'.repeat(64), '2'.repeat(64));
   store.transitionOperation(operation, 'commit_unknown');
@@ -12223,6 +13450,7 @@ test('readonly canonical workspace inspection preserves populated governance and
   expect(database.query<SqliteMasterRow, []>('SELECT name,sql FROM sqlite_master ORDER BY name').all()).toEqual(schema);
   expect(database.query<SqliteJournalModeRow, []>('PRAGMA journal_mode').get()).toEqual(journalMode);
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
+
   const admissionSql = requiredValue(
     requiredValue(
       schema.find((row) => row.name === 'agent_host_admission_attempt'),
@@ -12230,20 +13458,25 @@ test('readonly canonical workspace inspection preserves populated governance and
     ).sql,
     'admission table SQL',
   );
+
   expect(
     database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_admission_attempt').get()?.count,
   ).toBe(0);
+
   if (schema.some((row) => row.name === 'agent_host_consumer_migration'))
     expect(database.query('SELECT * FROM agent_host_consumer_migration WHERE workspace_id=?').all(workspace)).toEqual(
       [],
     );
+
   const rows = () => ({
     host: database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all(),
     governance: governanceRows(),
   });
+
   const originalRows = rows();
   database.exec('DROP TABLE agent_host_admission_attempt');
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const variantBytes = await readFile(databasePath);
     const variantSchema = database.query<SqliteMasterRow, []>('SELECT name,sql FROM sqlite_master ORDER BY name').all();
@@ -12278,8 +13511,10 @@ test('readonly canonical workspace inspection preserves populated governance and
       primaryFailure,
     );
   }
+
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
   expect(() => inspectHostWorkspaceDatabase(root, 'missing.sqlite', workspace)).toThrow();
+
   if (performance.now() >= deadline)
     throw new Error('Readonly workspace inspection fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
@@ -12288,13 +13523,16 @@ test('readonly canonical workspace inspection preserves populated governance and
 test('fresh terminal ownership inspection does not create a journal or infer missing issued evidence is settled', () => {
   const initial = commitHostState(fixture());
   const initialLease = initial.work.lease;
+
   if (!initialLease) throw new Error('initial Host fixture lease is missing');
+
   const reconcile = () =>
     store.reconcileCompletedSourceOwnership({
       identity,
       nativeSessionHandle: initialLease.thread_id,
       verifyCurrent() {},
     });
+
   expect(store.readWorkSessionJournal(identity)).toBeNull();
   expect(reconcile()).toEqual(initial);
   expect(
@@ -12321,7 +13559,9 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   const deadline = performance.now() + 5_000;
   let state = commitHostState(currentConfigHostFixture());
   const stateLease = state.work.lease;
+
   if (!stateLease) throw new Error('live Host fixture lease is missing');
+
   const started = store.claimWorkflowAttempt({
     identity,
     expectedWork: state.workVersion,
@@ -12331,6 +13571,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
     requestDigest: '5'.repeat(64),
     lease: clone(stateLease),
   });
+
   state = readPresentSnapshot(store, identity);
   const peerIdentity = { ...identity, work_id: 'heartbeat-peer' };
   const peerSeed = includeExistingLedger(currentConfigHostFixture('heartbeat-peer', 'file:src/peer.ts'), state.ledger);
@@ -12340,6 +13581,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   const journal = issuedCurrentWorkflowJournal().journal;
   const journalBefore = store.readWorkSessionJournal(identity);
   const verifyCurrent = mock(() => {});
+
   const request: Parameters<HostStateStore['renewActiveLocalLease']>[0] = {
     identity,
     attempt: 1,
@@ -12351,6 +13593,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
     expectedMaintenanceGeneration: state.maintenanceGeneration,
     verifyCurrent,
   };
+
   const ledgerRow = requiredValue(
     database
       .query<RevisionPayloadDigestSqlRow, [string]>(
@@ -12359,9 +13602,11 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
       .get(workspace),
     'heartbeat ledger beforeimage',
   );
+
   const replaceLedger = database.query(
     "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND payload=? AND digest=?",
   );
+
   for (const [name, earlier, resource, reachesAuthority] of [
     ['earlier disjoint', true, 'file:src/other.ts', true],
     ['later overlap', false, 'file:src/task.ts', true],
@@ -12370,6 +13615,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
     const controlled = mutableCoordinationLedger(state.ledger);
     controlled.revision = ledgerRow.revision + 1;
     controlled.next_sequence += 2;
+
     for (const ticket of controlled.tickets) ticket.sequence++;
     const sourceTicket = firstTicket(controlled);
     controlled.tickets.push({
@@ -12386,8 +13632,10 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
       expires_at: null,
     });
     expect(validateCoordinationLedgerV1(controlled).ok).toBe(true);
+
     const payload = coordinationLedgerJson(controlled),
       digest = coordinationLedgerDigest(controlled);
+
     expect(
       replaceLedger.run(
         controlled.revision,
@@ -12400,12 +13648,15 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
       ).changes,
     ).toBe(1);
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       const before = readFixtureHostRows(database);
       const authorityDenial = new Error('fixture heartbeat current authority reached: ' + name);
+
       const verify = mock(() => {
         throw authorityDenial;
       });
+
       expect(() =>
         store.renewActiveLocalLease({
           ...request,
@@ -12441,6 +13692,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
       );
     }
   }
+
   expect(store.readHostStateSnapshot(identity)).toEqual(state);
   expect(() =>
     store.renewActiveLocalLease({
@@ -12470,23 +13722,28 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   expect(firstOf(renewed.work.execution.assignment_attempts, 'renewed assignment attempt').attempt_id).toBe(
     started.attempt.attempt_id,
   );
+
   const row = database
     .query<RevisionPayloadDigestSqlRow, [string]>(
       'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE work_id=?',
     )
     .get('work');
+
   if (!row) throw new Error('renewed session ledger row is missing');
   expect(row.revision).toBe(journal.version.revision + 1);
   expect(row.payload).toBe(canonicalJson(journal.state));
   expect(row.digest).toBe(journal.version.digest);
   const renewedJournal = store.readWorkSessionJournal(identity);
+
   const currentRequest = {
     ...request,
     expectedWork: renewed.workVersion,
     expectedLedger: renewed.ledgerVersion,
     expectedJournal: { revision: row.revision, digest: journal.version.digest },
   };
+
   expect(() => store.renewActiveLocalLease(request)).toThrow('state compare-and-swap conflict');
+
   for (const change of [{ nativeSessionHandle: 'foreign' }, { generation: request.generation + 1 }]) {
     expect(() => store.renewActiveLocalLease({ ...currentRequest, ...change })).toThrow(
       'lease renewal owner, fencing identity or live expiry differs',
@@ -12495,12 +13752,16 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
     expect(store.readWorkSessionJournal(identity)).toEqual(renewedJournal);
     expect(verifyCurrent).toHaveBeenCalledTimes(1);
   }
+
   const readClock = Date.now;
   const renewedLease = renewed.work.lease;
+
   if (!renewedLease) throw new Error('renewed Host fixture lease is missing');
   const renewedTicket = renewed.ledger.tickets.find((ticket) => ticket.ticket_id === renewedLease.ticket_id);
+
   if (!renewedTicket?.expires_at) throw new Error('renewed coordination ticket expiry is missing');
   const expiredClock = Date.parse(renewedTicket.expires_at) + 1;
+
   try {
     Date.now = () => expiredClock;
     expect(() => store.renewActiveLocalLease(currentRequest)).toThrow(/live expiry differs/);
@@ -12510,9 +13771,11 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   } finally {
     Date.now = readClock;
   }
+
   if (performance.now() >= deadline) throw new Error('Host heartbeat fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
 });
+
 function quiesceImportedState(
   states: DeepMutable<WorkState>[],
   ledger: DeepMutable<NonNullable<HostSnapshot['ledger']>>,
@@ -12521,7 +13784,9 @@ function quiesceImportedState(
     state.lease = null;
     state.execution.status = 'suspended';
   }
+
   for (const claim of ledger.claims) claim.status = 'released';
+
   for (const ticket of ledger.tickets) {
     ticket.status = 'released';
     ticket.active_resources = [];
@@ -12529,6 +13794,7 @@ function quiesceImportedState(
     ticket.expires_at = null;
   }
 }
+
 function includeExistingLedger(
   input: MutableHostStateWrite,
   existing: NonNullable<HostSnapshot['ledger']>,
@@ -12542,6 +13808,7 @@ function includeExistingLedger(
   input.nextLedger.next_sequence = existing.next_sequence + ownTickets.length;
   input.nextLedger.tickets = [...clone(existing.tickets), ...ownTickets];
   input.nextLedger.claims = [...clone(existing.claims), ...input.nextLedger.claims];
+
   for (const field of [
     'notices',
     'dispositions',
@@ -12552,8 +13819,10 @@ function includeExistingLedger(
     'retirements',
   ] as const)
     input.nextLedger[field] = [...clone(existing[field]), ...input.nextLedger[field]];
+
   return input;
 }
+
 function quiescentJournal(workId = 'work', runId = 'run-work'): TestJournal {
   const journal: TestJournal = {
     version: { revision: 1, digest: '9'.repeat(64) },
@@ -12570,9 +13839,12 @@ function quiescentJournal(workId = 'work', runId = 'run-work'): TestJournal {
       completed: [],
     },
   };
+
   persistJournalFixture(journal);
+
   return journal;
 }
+
 function persistJournalFixture(journal: TestJournal): void {
   journal.version.digest = canonicalJsonDigest(journal.state);
   database.exec(
@@ -12591,10 +13863,12 @@ function persistJournalFixture(journal: TestJournal): void {
       journal.version.digest,
     );
 }
+
 function issuedCurrentWorkflowJournal(workId = 'work', runId = 'run-work') {
   const config = loadRuntimeConfig(root);
   const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
   const context = { work_id: workId, attempt: 1, scope_digest: host.work.binding.work_source_revision };
+
   const selection = {
     team: 'default-development',
     kind: 'bug',
@@ -12603,9 +13877,12 @@ function issuedCurrentWorkflowJournal(workId = 'work', runId = 'run-work') {
     risk_flags: [],
     labels: [],
   } as const;
+
   const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, context);
+
   if (host.work.binding.workflow_id !== handoff.workflow_id)
     throw new Error('typed session fixture workflow differs from Host binding');
+
   const requests = handoff.actions.map((action) =>
     buildSessionBridgeRequest({
       runId,
@@ -12618,14 +13895,17 @@ function issuedCurrentWorkflowJournal(workId = 'work', runId = 'run-work') {
       priorResults: [],
     }),
   );
+
   const ledger = new MastraSessionLedger(database, workspace, config, root, store);
   const prepared = ledger.sync(workId, context.attempt, runId, handoff.actions[0]!.stage_id, requests);
+
   return { ledger, journal: ledger.issueWave(workId, context.attempt, prepared.version) };
 }
 
 function fixtureSourceScope(): NonNullable<MastraSessionLedgerSnapshot['state']['source_scope']> {
   mkdirSync(path.join(root, 'src'), { recursive: true });
   writeFileSync(path.join(root, 'src/task.ts'), 'typed host fixture source\n');
+
   return snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['src/task.ts']);
 }
 
@@ -12638,6 +13918,7 @@ function completedCurrentWorkflowJournal(
   const config = loadRuntimeConfig(root);
   const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
   const context = { work_id: workId, attempt: 1, scope_digest: sourceScope.digest };
+
   const handoff = prepareSessionWorkflowHandoffFromConfig(
     config,
     {
@@ -12650,9 +13931,12 @@ function completedCurrentWorkflowJournal(
     },
     context,
   );
+
   const action = requiredValue(handoff.actions[0], 'completed journal workflow action');
+
   if (host.work.binding.workflow_id !== handoff.workflow_id)
     throw new Error('completed session fixture workflow differs from Host binding');
+
   const request = buildSessionBridgeRequest({
     runId,
     workflowId: handoff.workflow_id,
@@ -12663,8 +13947,10 @@ function completedCurrentWorkflowJournal(
     configuredContext: null,
     priorResults: [],
   });
+
   const issueId = randomUUID();
   const summary = 'Observed completed legacy readonly fixture result.';
+
   const observation = parseSessionBridgeObservation({
     schema: 'VidaSessionObservation/v1',
     action_id: request.action_id,
@@ -12676,6 +13962,7 @@ function completedCurrentWorkflowJournal(
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: ['local://fixture/readonly-completion'],
   });
+
   const journal: TestJournal = {
     version: { revision: 1, digest: '0'.repeat(64) },
     resume_status: 'complete',
@@ -12691,7 +13978,9 @@ function completedCurrentWorkflowJournal(
       completed: [],
     },
   };
+
   persistJournalFixture(journal);
+
   return journal;
 }
 
@@ -12705,6 +13994,7 @@ function completedRecoveryJournal(
   const completed = clone(firstJournalItem(journal));
   const config = loadRuntimeConfig(root);
   const context = { work_id: workId, attempt: 1, scope_digest: sourceScope.digest };
+
   const handoff = prepareSessionWorkflowHandoffFromConfig(
     config,
     {
@@ -12717,7 +14007,9 @@ function completedRecoveryJournal(
     },
     context,
   );
+
   const predecessorAction = requiredValue(handoff.actions[0], 'recovery journal predecessor action');
+
   const nextAction: SessionAgentAction = {
     ...predecessorAction,
     action_id: canonicalJsonDigest({ workId, runId, stage: 'synthesize_task' }),
@@ -12735,7 +14027,9 @@ function completedRecoveryJournal(
     produces: ['ResearchSynthesis/v1', 'DevelopmentTaskPacket/v1'],
     prior_outcomes: [],
   };
+
   const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
+
   const request = buildSessionBridgeRequest({
     runId,
     workflowId: handoff.workflow_id,
@@ -12746,6 +14040,7 @@ function completedRecoveryJournal(
     configuredContext: null,
     priorResults: [requiredValue(completed.observation, 'completed recovery observation')],
   });
+
   journal.state.completed = [{ step_id: completed.request.stage_id, items: [completed] }];
   journal.state.items = [{ request, issue_id: null, observation: null }];
   journal.state.step_id = nextAction.stage_id;
@@ -12753,6 +14048,7 @@ function completedRecoveryJournal(
   journal.version.revision++;
   journal.version.digest = canonicalJsonDigest(journal.state);
   persistJournalFixture(journal);
+
   return journal;
 }
 
@@ -12780,8 +14076,10 @@ function ownerRecoveryPreviewJournal(): TestJournal {
       },
     },
   ];
+
   return journal;
 }
+
 class PreviewHostStateStore extends HostStateStore {
   readonly #snapshot: HostSnapshot;
 
@@ -12807,6 +14105,7 @@ function ownerRecoveryPreviewRequest(
     journal = ownerRecoveryPreviewJournal();
     persistJournalFixture(journal);
   }
+
   const request: Parameters<typeof suspendLocalWork>[0] = {
     store,
     identity: { ...identity },
@@ -12823,11 +14122,14 @@ function ownerRecoveryPreviewRequest(
       work_id: 'work',
     },
   };
+
   return request;
 }
+
 function ownerRecoveryPreviewExpired(callback: () => void): void {
   const originalNow = Date.now;
   Date.now = () => originalNow() + 7200_000;
+
   try {
     callback();
   } finally {
@@ -12865,6 +14167,7 @@ test('owner recovery preview: expired unissued owner releases once and admits a 
 
 test('owner recovery preview: expired issued, observed, reserved, activation and unknown journals stay unchanged', () => {
   const initial = commitHostState(fixture());
+
   const mutations: readonly ((journal: TestJournal) => void)[] = [
     (journal) => {
       firstJournalItem(journal).issue_id = 'original-unknown-issue';
@@ -12895,6 +14198,7 @@ test('owner recovery preview: expired issued, observed, reserved, activation and
     },
     (journal) => {
       const scope = journal.state.source_scope;
+
       if (!scope) throw new Error('preview source scope fixture is missing');
       scope.digest = 'drift';
     },
@@ -12905,6 +14209,7 @@ test('owner recovery preview: expired issued, observed, reserved, activation and
       firstJournalItem(journal).request.run_id = 'foreign-run';
     },
   ];
+
   for (const mutate of mutations) {
     const journal = ownerRecoveryPreviewJournal();
     mutate(journal);
@@ -12934,6 +14239,7 @@ test('owner recovery preview: current terminal actor does not turn original read
 test('owner recovery preview: expired owner rejects foreign identity and stale versions', () => {
   const initial = commitHostState(fixture());
   const request = ownerRecoveryPreviewRequest(initial);
+
   for (const changes of [
     { nativeSessionHandle: 'foreign' },
     { expectedWork: { ...initial.workVersion, revision: 0 } },
@@ -12992,16 +14298,19 @@ test('owner recovery preview: earlier FIFO blocker and foreign active claim stil
   firstClaim(older.nextLedger).status = 'recovered';
   const foreign = fixture('foreign');
   firstTicket(foreign.nextLedger).sequence = 3;
+
   for (const contender of [older, foreign]) {
     // Exercise read-side guards without manufacturing a competing claim in a live store.
     const host = clone(initial);
     firstTicket(host.ledger).sequence = 2;
     host.ledger.tickets.push(firstTicket(contender.nextLedger));
     host.ledger.claims.push(firstClaim(contender.nextLedger));
+
     const request: Parameters<typeof suspendLocalWork>[0] = {
       ...ownerRecoveryPreviewRequest(initial),
       store: new PreviewHostStateStore(host),
     };
+
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('same-thread lease'));
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
   }
@@ -13010,6 +14319,7 @@ test('owner recovery preview: earlier FIFO blocker and foreign active claim stil
 test('owner recovery preview: sealed, completed-phase or host-assigned owner is not unissued preparation', () => {
   const initial = commitHostState(fixture());
   // Read-only test double varies persisted evidence without mutating the scratch database.
+
   const alterations: readonly ((work: DeepMutable<WorkState>) => void)[] = [
     (work) => {
       work.lifecycle.phase = 'COMPLETE';
@@ -13027,13 +14337,16 @@ test('owner recovery preview: sealed, completed-phase or host-assigned owner is 
       work.lifecycle.assurance.delivery_cycle_id = 'prior-delivery';
     },
   ];
+
   for (const alter of alterations) {
     const host = clone(initial);
     alter(host.work);
+
     const request: Parameters<typeof suspendLocalWork>[0] = {
       ...ownerRecoveryPreviewRequest(initial),
       store: new PreviewHostStateStore(host),
     };
+
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('expired'));
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
   }
@@ -13074,6 +14387,7 @@ test('owner recovery preview: expired writer ticket releases behind settled comp
 
 test('owner recovery preview: expired writer ticket stays fenced by unsettled completed history', () => {
   const initial = commitHostState(fixture());
+
   const mutations: readonly ((journal: TestJournal) => void)[] = [
     (journal) => {
       const settled = clone(firstJournalItem(journal));
@@ -13100,6 +14414,7 @@ test('owner recovery preview: expired writer ticket stays fenced by unsettled co
       journal.state.completed = [{ step_id: 'wave-1', items: [] }];
     },
   ];
+
   for (const mutate of mutations) {
     const journal = ownerRecoveryPreviewJournal();
     mutate(journal);
@@ -13136,6 +14451,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   journal.version = { revision: 2, digest: '0'.repeat(64) };
   persistJournalFixture(journal);
   const withQueued = next(initial);
+
   const queuedTicket = {
     ...clone(firstTicket(withQueued.nextLedger)),
     ticket_id: 'writer-ticket-queued',
@@ -13146,6 +14462,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
     active_resources: [],
     blocked_resources: [...clone(firstTicket(withQueued.nextLedger)).exclusive_resources],
   };
+
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
@@ -13172,6 +14489,7 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   seed.nextWork.lifecycle.phase = 'TRACE';
   const initial = commitHostState(seed);
   const withQueued = next(initial);
+
   const queuedTicket = {
     ...clone(firstTicket(withQueued.nextLedger)),
     ticket_id: 'writer-ticket-queued',
@@ -13182,6 +14500,7 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
     active_resources: [],
     blocked_resources: [...clone(firstTicket(withQueued.nextLedger)).exclusive_resources],
   };
+
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
@@ -13195,49 +14514,60 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   expect(store.readHostStateSnapshot(identity)).toEqual(queuedState);
   const ambiguous = clone(queuedState);
   const queued = ambiguous.ledger.tickets.find((ticket) => ticket.ticket_id === 'writer-ticket-queued');
+
   if (!queued) throw new Error('queued writer ticket fixture is missing');
   queued.claim_ids = ['writer-claim-queued'];
   queued.active_resources = [...queued.exclusive_resources];
+
   const ambiguousRequest: Parameters<typeof suspendLocalWork>[0] = {
     ...ownerRecoveryPreviewRequest(queuedState),
     store: new PreviewHostStateStore(ambiguous),
   };
+
   ownerRecoveryPreviewExpired(() =>
     expect(() => suspendLocalWork(ambiguousRequest)).toThrow('ambiguous active effects'),
   );
   expect(store.readHostStateSnapshot(identity)).toEqual(queuedState);
 });
+
 function activeClaimFor(
   ledger: DeepMutable<CoordinationLedger>,
   ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
 ) {
   return ledger.claims.find((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active');
 }
+
 function setActiveLease(
   ledger: DeepMutable<CoordinationLedger>,
   expiresAt: string,
   ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
 ) {
   const claim = activeClaimFor(ledger, ticket);
+
   if (!claim) throw new Error('active fixture claim missing');
   claim.lease_expires_at = expiresAt;
   claim.renewed_at = new Date().toISOString();
   ticket.expires_at = expiresAt;
+
   return claim;
 }
+
 function revokeTicket(
   ledger: DeepMutable<CoordinationLedger>,
   ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
 ): void {
   const claim = activeClaimFor(ledger, ticket);
+
   if (claim) claim.status = 'recovered';
   ticket.status = 'read_only';
   ticket.active_resources = [];
   ticket.blocked_resources = [];
   ticket.expires_at = null;
 }
+
 function frozenContour(ledger: DeepMutable<CoordinationLedger>, id = 'contour-work') {
   const ticket = firstTicket(ledger);
+
   const contour = {
     schema: 'ReleaseContour/v1',
     contour_id: id,
@@ -13247,8 +14577,10 @@ function frozenContour(ledger: DeepMutable<CoordinationLedger>, id = 'contour-wo
     frozen: true,
     created_at: '2026-09-18T00:00:00.000Z',
   };
+
   return { ...contour, contour_digest: canonicalJsonDigest(contour) };
 }
+
 function artifact() {
   return {
     artifact_id: 'result',
@@ -13261,12 +14593,15 @@ function artifact() {
     ac_ids: ['AC-1'],
   };
 }
+
 function attemptRequest(
   state: PresentHostSnapshot = presentSnapshot(store.readHostStateSnapshot(identity)),
   assignmentIndex = 0,
 ): Parameters<HostStateStore['claimWorkflowAttempt']>[0] {
   const lease = state.work.lease;
+
   if (!lease) throw new Error('Host attempt fixture lease is missing');
+
   return {
     identity,
     expectedWork: state.workVersion,
@@ -13277,7 +14612,9 @@ function attemptRequest(
     lease: clone(lease),
   };
 }
+
 const decision = { schema: 'DecisionRecord/v1', path: '.agent/retry-decision.json', sha256: '3'.repeat(64) };
+
 function reconciliationRequest(
   receipt: WorkflowAttemptReceipt,
   outcome: 'completed' | 'no_effect' = 'completed',
@@ -13302,6 +14639,7 @@ function reconciliationRequest(
         : null,
   };
 }
+
 async function prepareLocalNoEffectRetryFixture({
   loseFinalAcknowledgement = false,
 }: { loseFinalAcknowledgement?: boolean } = {}) {
@@ -13319,18 +14657,22 @@ async function prepareLocalNoEffectRetryFixture({
 
   const verifier = createLocalSessionReconciliationVerifier(evidenceRoot);
   const calls = { compareAndSwapHostState: 0, reconcileWorkflowAttempt: 0, verify: 0 };
+
   const countedVerifier: WorkflowAttemptReconciliationVerifier = {
     principal: verifier.principal,
     verify: (request, state) => {
       calls.verify++;
+
       return verifier.verify(request, state);
     },
   };
+
   const hostStore = new HostStateStore(database, workspace, countedVerifier);
   const started = hostStore.claimWorkflowAttempt(attemptRequest(readPresentSnapshot(hostStore, identity)));
   const proofPath = '.agent/local-no-effect.json';
   const decisionPath = '.agent/local-no-effect-decision.json';
   const actionId = '7'.repeat(64);
+
   const proof = {
     schema: 'LocalSessionNoEffectEvidence/v1',
     work_id: identity.work_id,
@@ -13352,12 +14694,15 @@ async function prepareLocalNoEffectRetryFixture({
     inspected_at: new Date().toISOString(),
     finding: 'confirmed_not_invoked_and_quiescent',
   };
+
   const proofBytes = Buffer.from(JSON.stringify(proof));
+
   const providerEvidence = {
     schema: proof.schema,
     path: proofPath,
     sha256: createHash('sha256').update(proofBytes).digest('hex'),
   };
+
   const decision = {
     schema: 'WorkflowAttemptRecoveryDecision/v1',
     work_id: identity.work_id,
@@ -13378,10 +14723,13 @@ async function prepareLocalNoEffectRetryFixture({
     decided_at: proof.inspected_at,
     reason: 'The native session confirms the action was never issued and is quiescent.',
   };
+
   const writeJson = (relativePath: string, value: unknown) =>
     writeFileSync(path.join(evidenceRoot, relativePath), JSON.stringify(value));
+
   writeFileSync(path.join(evidenceRoot, proofPath), proofBytes);
   writeJson(decisionPath, decision);
+
   const journal: TestJournal = {
     version: { revision: 1, digest: '8'.repeat(64) },
     state: {
@@ -13419,6 +14767,7 @@ async function prepareLocalNoEffectRetryFixture({
     },
     resume_status: 'ready',
   };
+
   const input: Parameters<typeof reconcileUnissuedLocalSessionAction>[0] = {
     root: evidenceRoot,
     proofPath,
@@ -13427,6 +14776,7 @@ async function prepareLocalNoEffectRetryFixture({
     journal,
     configDigest: initial.nextWork.binding.config_digest,
   };
+
   let loseAcknowledgement = loseFinalAcknowledgement;
   const operationStore = hostStore;
   const compareAndSwapHostState = hostStore.compareAndSwapHostState.bind(hostStore);
@@ -13434,6 +14784,7 @@ async function prepareLocalNoEffectRetryFixture({
     calls.compareAndSwapHostState++;
     const saved = compareAndSwapHostState(request);
     const nextLease = request.nextWork.lease;
+
     if (
       loseAcknowledgement &&
       nextLease?.thread_id === proof.successor_session_handle &&
@@ -13442,13 +14793,17 @@ async function prepareLocalNoEffectRetryFixture({
       loseAcknowledgement = false;
       throw new Error('simulated lost retry-fence acknowledgement');
     }
+
     return saved;
   };
+
   const reconcileWorkflowAttempt = hostStore.reconcileWorkflowAttempt.bind(hostStore);
   operationStore.reconcileWorkflowAttempt = (request) => {
     calls.reconcileWorkflowAttempt++;
+
     return reconcileWorkflowAttempt(request);
   };
+
   return {
     calls,
     decision,
@@ -13465,27 +14820,34 @@ async function prepareLocalNoEffectRetryFixture({
   };
 }
 // Unit host verifier fixture, not a production provider attestation adapter.
+
 function verifyingStore(handle: Database, verify: WorkflowAttemptReconciliationVerifier['verify']): HostStateStore {
   return new HostStateStore(handle, workspace, { principal: 'runtime:test-verifier', verify });
 }
+
 function invokeMalformedReconciliationResponse(
   handle: Database,
   request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
   response: unknown,
 ): Promise<unknown> {
   const target: unknown = Reflect.apply(verifyingStore, undefined, [handle, () => response]);
+
   if (!(target instanceof HostStateStore)) throw new Error('malformed verifier fixture did not create a Host store');
+
   return Promise.resolve(Reflect.apply(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
 }
+
 function invokeMalformedReconciliationRequest(target: HostStateStore, request: unknown): Promise<unknown> {
   return Promise.resolve(Reflect.apply(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
 }
+
 function reconciliationAuthorization(
   request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
   state: HostSnapshot,
 ): WorkflowAttemptReconciliationAuthorization {
   return createWorkflowReconciliationAuthorization('runtime:test-verifier', request, state);
 }
+
 beforeAll(() => {
   configuredInstructionRoot = configuredTestContext().repositoryRoot;
   hostFixtureInputs = {
@@ -13498,6 +14860,7 @@ beforeAll(() => {
 beforeEach(async () => {
   preserveHostFixtureRoot = false;
   root = await mkdtemp(path.join(tmpdir(), 'host-state-'));
+
   try {
     writeFileSync(path.join(root, 'AGENTS.md'), hostFixtureInputs.instructions);
     writeFileSync(path.join(root, 'AGENT.sidecar.md'), hostFixtureInputs.sidecar);
@@ -13526,12 +14889,14 @@ beforeEach(async () => {
       ) + '\n',
     );
     writeFileSync(path.join(policyRoot, 'index.md'), '# Fixture documentation map\n');
+
     const runtimeTemplate = hostFixtureInputs.runtimeTemplate
       .replaceAll('{{REPOSITORY}}', identity.repository_id)
       .replaceAll('{{REPOSITORY_PREFIX}}', runtimeConfigPrefix(identity.repository_id))
       .replaceAll('{{PROJECT}}', firstOf(identity.project_ids, 'project identity'))
       .replaceAll('{{PRODUCT_PREFIX}}', runtimeConfigPrefix(firstOf(identity.project_ids, 'project identity')))
       .replaceAll('{{BUNDLE}}', 'vida-agent');
+
     writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), runtimeTemplate);
     // The configured development-lifecycle source is package-owned and is resolved through runtimePackageAccess.
     sourceLeaseConfig = loadRuntimeConfig(root);
@@ -13545,23 +14910,29 @@ beforeEach(async () => {
     throw error;
   }
 });
+
 afterEach(async () => {
   identity.integrations_digest = 'e'.repeat(64);
+
   for (const child of children.splice(0)) if (child.exitCode === null) child.kill();
+
   for (const handle of handles.splice(0)) {
     if (admittedHostDatabases.has(handle)) closeWorkspaceDatabaseWithAdmission(handle);
     else handle.close();
   }
+
   for (const fixtureRoot of producerRoots.splice(0)) {
     if (
       path.dirname(fixtureRoot) !== path.resolve(tmpdir()) ||
       !path.basename(fixtureRoot).startsWith('vida-producer-')
     )
       throw new Error('unsafe producer fixture cleanup');
+
     if (failedProducerRoots.delete(fixtureRoot)) {
       console.error('Failed producer fixture retained: ' + fixtureRoot);
       continue;
     }
+
     try {
       await rm(fixtureRoot, { recursive: true, force: true });
     } catch (error) {
@@ -13569,14 +14940,19 @@ afterEach(async () => {
       console.error('Closed producer fixture retained (OS EBUSY): ' + fixtureRoot);
     }
   }
+
   const relative = path.relative(path.resolve(tmpdir()), path.resolve(root));
+
   if (!relative.startsWith('host-state-') || relative.includes(path.sep)) throw new Error('unsafe scratch cleanup');
+
   if (preserveHostFixtureRoot) {
     const reason = typeof preserveHostFixtureRoot === 'string' ? preserveHostFixtureRoot : 'setup failed';
     preserveHostFixtureRoot = false;
     console.error(`Host fixture ${reason}; scratch root retained: ${root}`);
+
     return;
   }
+
   await rm(root, { recursive: true, force: true });
 });
 
@@ -13602,11 +14978,14 @@ async function producerFixture(name = 'producer'): Promise<{
   writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), 'Fixture source map');
   mkdirSync(path.join(repositoryRoot, 'docs/agent-instructions'), { recursive: true });
   writeFileSync(path.join(repositoryRoot, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
+
   const config = loadRuntimeConfig(repositoryRoot),
     workspace = deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
     databaseRelativePath = sessionHandoffDatabaseRelativePath(config);
+
   mkdirSync(path.dirname(path.join(repositoryRoot, databaseRelativePath)), { recursive: true });
   const initializationDatabase = openHostStateDatabase(repositoryRoot, databaseRelativePath, workspace);
+
   try {
     await bindControlledRuntimeInitialization(
       repositoryRoot,
@@ -13616,8 +14995,10 @@ async function producerFixture(name = 'producer'): Promise<{
   } finally {
     closeWorkspaceDatabaseWithAdmission(initializationDatabase);
   }
+
   const ledger = openConfiguredMastraSessionLedger(repositoryRoot);
   handles.push(ledger.sessionProducerBinding().database);
+
   const args: BridgeOpenArgs = {
     repositoryRoot,
     config,
@@ -13635,6 +15016,7 @@ async function producerFixture(name = 'producer'): Promise<{
     workflowId: 'task_execution',
     workspaceId: deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
   };
+
   const rows = (): ProducerOperationSqlRow[] =>
     ledger
       .sessionProducerBinding()
@@ -13642,7 +15024,9 @@ async function producerFixture(name = 'producer'): Promise<{
         "SELECT revision,payload FROM agent_host_governance WHERE store_id='vida-session-producers' AND kind='operation'",
       )
       .all();
+
   const { ledger: _ledger, workspaceId: _workspaceId, ...input } = args;
+
   return {
     args,
     input,
@@ -13674,12 +15058,14 @@ async function withProducerFixtureCustody<T>(
 ): Promise<T> {
   const rootsBefore = producerRoots.length;
   let f: Awaited<ReturnType<typeof producerFixture>>;
+
   try {
     f = await producerFixture(name);
   } catch (error) {
     for (const fixtureRoot of producerRoots.slice(rootsBefore)) failedProducerRoots.add(fixtureRoot);
     throw error;
   }
+
   try {
     return await body(f);
   } catch (error) {
@@ -13719,6 +15105,7 @@ function expectMechanicalProducerDenial(
 test('session producer requires the actual configured ledger before any engine effect', async () => {
   await withProducerFixtureCustody(async (f) => {
     const malformedPrototypeLedger = new Proxy({}, { getPrototypeOf: () => MastraSessionLedger.prototype });
+
     for (const ledger of [undefined, {}, malformedPrototypeLedger]) {
       await Promise.resolve(
         expect(
@@ -13728,11 +15115,13 @@ test('session producer requires the actual configured ledger before any engine e
       expect(existsSync(f.enginePath)).toBe(false);
       expect(f.rows()).toHaveLength(0);
     }
+
     for (const projectIds of [[], ['foreign'], ['project', 'project']]) {
       await Promise.resolve(expect(MastraSessionBridge.open({ ...f.args, projectIds })).rejects.toThrow());
       expect(existsSync(f.enginePath)).toBe(false);
       expect(f.rows()).toHaveLength(0);
     }
+
     expect(() => f.ledger.hostState.reserveOperation('vida-session-producers', 'forged', 'a'.repeat(64))).toThrow(
       /protected/,
     );
@@ -13758,6 +15147,7 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
     async () => {
       const f = await producerFixture(rootName);
       let bridge: MastraSessionBridge | undefined;
+
       try {
         const enginePath = sessionBridgeDatabasePath(f.args.repositoryRoot, f.args.config);
         expect(f.enginePath).toBe(enginePath);
@@ -13765,6 +15155,7 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
         const engine = await bridge.start();
         expect(existsSync(enginePath)).toBe(true);
         const physical = new Database(enginePath, { strict: true });
+
         try {
           expect(
             physical
@@ -13791,8 +15182,10 @@ test('session producer reuses the validated Journal only inside each acquisition
   let reads = 0;
   MastraSessionLedger.prototype.resume = function (...args) {
     if (this === f.ledger) reads += 1;
+
     return originalResume.apply(this, args);
   };
+
   try {
     const handle = f.ledger.hostState.beginSessionProducer(f.ledger, {
       ...f.input,
@@ -13803,6 +15196,7 @@ test('session producer reuses the validated Journal only inside each acquisition
       expectedJournal: null,
       maintenanceGeneration: 0,
     });
+
     const acquisitionReads = reads;
     reads = 0;
     f.ledger.hostState.settleSessionProducer(handle, null);
@@ -13820,15 +15214,19 @@ test('session producer mechanical no-work rejects an admitted lifecycle Work wit
   await withProducerFixtureCustody((f) => {
     const binding = f.ledger.sessionProducerBinding(),
       write = fixture('producer');
+
     write.nextWork.workspace_id = f.args.workspaceId;
     write.nextLedger.workspace_id = f.args.workspaceId;
     write.nextWork.binding.repository_id = 'other-repository';
     write.nextWork.binding.integrations_digest = 'f'.repeat(64);
+
     for (const ticket of write.nextLedger.tickets) {
       ticket.repository_id = write.nextWork.binding.repository_id;
       ticket.integrations_digest = write.nextWork.binding.integrations_digest;
     }
+
     binding.host.compareAndSwapHostState(write);
+
     const snapshot = binding.host.readHostStateSnapshot({
       repository_id: f.args.config.repository.repository_id,
       project_ids: f.args.projectIds,
@@ -13840,17 +15238,20 @@ test('session producer mechanical no-work rejects an admitted lifecycle Work wit
       ).integrations_digest,
       work_id: f.args.context.work_id,
     });
+
     const input = noWorkProducerInput(f, {
       expectedWork: snapshot.workVersion,
       expectedLedger: snapshot.ledgerVersion,
       maintenanceGeneration: snapshot.maintenanceGeneration,
     });
+
     expectMechanicalProducerDenial(f, input, /mechanical producer conflicts with admitted Work/);
   }, 'mechanical-work');
 });
 
 test('session producer acquisition rejects stale CAS, maintenance and selection without reservation', async () => {
   const f = await producerFixture();
+
   const input: ProducerInput = {
     ...f.input,
     phase: 'start',
@@ -13860,6 +15261,7 @@ test('session producer acquisition rejects stale CAS, maintenance and selection 
     expectedJournal: null,
     maintenanceGeneration: 0,
   };
+
   const changes: readonly Partial<ProducerInput>[] = [
     { expectedWork: { revision: 1, digest: 'a'.repeat(64) } },
     { expectedLedger: { revision: 1, digest: 'a'.repeat(64) } },
@@ -13868,11 +15270,13 @@ test('session producer acquisition rejects stale CAS, maintenance and selection 
     { selection: { ...input.selection, project: 'foreign' } },
     { workflowId: 'implementation_change' },
   ];
+
   for (const change of changes) {
     expect(() => f.ledger.hostState.beginSessionProducer(f.ledger, { ...input, ...change })).toThrow();
     expect(f.rows()).toHaveLength(0);
     expect(existsSync(f.enginePath)).toBe(false);
   }
+
   const yamlPath = path.join(f.args.repositoryRoot, 'agent-runtime.config.v1.yaml');
   const yaml = readFileSync(yamlPath, 'utf8');
   writeFileSync(yamlPath, yaml.replace('config_revision: 1', 'config_revision: 2'));
@@ -13913,8 +15317,10 @@ test(
           await Promise.resolve(expect(bridge.resume(firstStepId, [])).rejects.toThrow(/resume intent/));
           expect(f.rows()).toEqual(before);
           journal = f.ledger.issueWave('producer', 1, journal.version);
+
           for (const item of journal.state.items) {
             const issueId = item.issue_id;
+
             if (issueId === null) throw new Error('issued session journal item has no issue id');
             const summary = 'Actual local fixture observation';
             journal = f.ledger.report('producer', 1, journal.version, {
@@ -13929,9 +15335,11 @@ test(
               evidence_refs: ['local://fixture/observation'],
             });
           }
+
           const observations = journal.state.items.map((item) =>
             requiredValue(item.observation, 'reported session observation'),
           );
+
           await Promise.resolve(
             expect(
               bridge.resume(
@@ -13967,16 +15375,20 @@ test(
   async () => {
     const f = await producerFixture(),
       bridge = await MastraSessionBridge.open(f.args);
+
     await bridge.start();
     const journal = requiredSessionJournal(f.ledger);
+
     const handle = f.ledger.beginSessionProducer({
       ...f.input,
       phase: 'initialize',
       runId: sessionBridgeRunId(f.args.workspaceId, f.args.context, f.args.workflowId),
     });
+
     expect(() => f.ledger.hostState.assertSessionProducerCurrent({ ...handle })).toThrow(/foreign/);
     expect(() => f.ledger.issueWave('producer', 1, journal.version)).toThrow(/producer is pending or unknown/);
     const bound = f.ledger.sessionProducerBinding();
+
     const maintenance = new HostStateStore(
       bound.database,
       f.args.workspaceId,
@@ -13986,6 +15398,7 @@ test(
       maintenanceVerifier,
       f.args.repositoryRoot,
     );
+
     expect(() => maintenance.acquireMaintenanceFence(maintenanceBinding())).toThrow(/producer is pending or unknown/);
     expect(() => maintenance.reserveOperation('another-store', 'new-operation', 'a'.repeat(64))).toThrow(
       /producer is pending or unknown/,
@@ -14012,18 +15425,23 @@ test(
   async () => {
     const f = await producerFixture(),
       bridge = await MastraSessionBridge.open(f.args);
+
     try {
       const engine = await bridge.start(),
         before = f.rows();
+
       const persisted = new Database(f.enginePath, { strict: true });
+
       try {
         const original = persisted
           .query<MastraWorkflowSnapshotSqlRow, [string]>(
             'SELECT snapshot,json(snapshot) AS parsed FROM mastra_workflow_snapshot WHERE run_id=?',
           )
           .get(engine.run_id);
+
         if (!original) throw new Error('persisted Mastra workflow fixture is missing');
         const stepId = requiredValue(engine.step_id, 'persisted fixture step id');
+
         for (const executionPath of [[-1], [999], [0, 0]]) {
           const substituted = parseJsonRecord(original.parsed);
           setFixtureField(recordAt(substituted, 'suspendedPaths'), stepId, executionPath);
@@ -14036,6 +15454,7 @@ test(
           );
           expect(f.rows()).toEqual(before);
         }
+
         persisted
           .query<never, SQLQueryBindings[]>('UPDATE mastra_workflow_snapshot SET snapshot=? WHERE run_id=?')
           .run(original.snapshot, engine.run_id);
@@ -14058,19 +15477,23 @@ for (const completed of [false, true]) {
       withProducerFixtureCustody(async (f) => {
         const bridge = await MastraSessionBridge.open(f.args);
         const database = new Database(f.enginePath, { strict: true });
+
         const persisted = (runId: string) =>
           database
             .query<MastraWorkflowSnapshotSqlRow, [string]>(
               'SELECT snapshot,json(snapshot) AS parsed FROM mastra_workflow_snapshot WHERE run_id=?',
             )
             .get(runId);
+
         const replace = (runId: string, value: unknown) =>
           database
             .query<never, SQLQueryBindings[]>('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
             .run(JSON.stringify(value), runId);
+
         const resume = async (engine: Awaited<ReturnType<typeof bridge.start>>) => {
           let journal = requiredSessionJournal(f.ledger);
           journal = f.ledger.issueWave('producer', 1, journal.version);
+
           for (const item of journal.state.items) {
             const stage = requiredValue(
               requiredRuntimeWorkflow(f.args.config, 'task_execution').stages.find(
@@ -14078,8 +15501,10 @@ for (const completed of [false, true]) {
               ),
               'task execution stage fixture',
             );
+
             const kind = stage.kind;
             const issueId = requiredValue(item.issue_id, 'issued chain item id');
+
             const summary =
               kind === 'validate'
                 ? JSON.stringify({
@@ -14095,6 +15520,7 @@ for (const completed of [false, true]) {
                       evidence_refs: ['local://chain'],
                     })
                   : 'Actual chain fixture observation';
+
             journal = f.ledger.report('producer', 1, journal.version, {
               schema: 'VidaSessionObservation/v1',
               action_id: item.request.action_id,
@@ -14107,18 +15533,22 @@ for (const completed of [false, true]) {
               evidence_refs: ['local://chain'],
             });
           }
+
           return await bridge.resume(
             requiredValue(engine.step_id, 'chain engine step id'),
             journal.state.items.map((item) => requiredValue(item.observation, 'chain observation')),
           );
         };
+
         const rejects = async (
           engine: Awaited<ReturnType<typeof bridge.start>>,
           changes: readonly SnapshotMutation[],
         ) => {
           const original = persisted(engine.run_id);
+
           if (!original) throw new Error('persisted Mastra workflow fixture is missing');
           const rows = f.rows();
+
           try {
             for (const change of changes) {
               const value = parseJsonRecord(original.parsed);
@@ -14133,10 +15563,13 @@ for (const completed of [false, true]) {
               .query<never, SQLQueryBindings[]>('UPDATE mastra_workflow_snapshot SET snapshot=? WHERE run_id=?')
               .run(original.snapshot, engine.run_id);
           }
+
           expect(await bridge.snapshot()).toEqual(engine);
         };
+
         try {
           let engine = await resume(await bridge.start());
+
           if (!completed) {
             await rejects(engine, [
               (s) => {
@@ -14155,6 +15588,7 @@ for (const completed of [false, true]) {
               (s) => {
                 const output = recordAt(recordAt(recordAt(s, 'context'), 'wave-0'), 'output');
                 const first = arrayAt(output, 'observations')[0];
+
                 if (!isPlainRecord(first)) throw new Error('expected first persisted observation');
                 first.summary = 'Substituted output';
               },
@@ -14162,6 +15596,7 @@ for (const completed of [false, true]) {
                 const context = recordAt(s, 'context');
                 const output = recordAt(recordAt(context, 'wave-0'), 'output');
                 const first = arrayAt(output, 'observations')[0];
+
                 if (!isPlainRecord(first)) throw new Error('expected first persisted observation');
                 first.action_id = 'd'.repeat(64);
                 recordAt(context, 'wave-1').payload = structuredClone(output);
@@ -14197,6 +15632,7 @@ for (const completed of [false, true]) {
               (s) => {
                 const resumePayload = recordAt(recordAt(recordAt(s, 'context'), 'wave-0'), 'resumePayload');
                 const first = arrayAt(resumePayload, 'observations')[0];
+
                 if (!isPlainRecord(first)) throw new Error('expected first resumed observation');
                 first.agent_id = 'foreign';
               },
@@ -14247,6 +15683,7 @@ for (const phase of [
     async () => {
       const f = await producerFixture(phase),
         marker = path.join(f.args.repositoryRoot, 'producer-barrier');
+
       const script = path.join(f.args.repositoryRoot, 'producer-child.mjs');
       const source = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href);
       writeFileSync(
@@ -14299,20 +15736,24 @@ for (const phase of [
       throw new Error('Producer did not reach its actual barrier');
     `,
       );
+
       const child = spawn(process.execPath, ['--no-env-file', '--no-install', script], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+
       let stdout = '',
         stderr = '',
         terminal = false,
         exitStatus: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+
       child.stdout.on('data', (chunk) => {
         stdout += chunk;
       });
       child.stderr.on('data', (chunk) => {
         stderr += chunk;
       });
+
       const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         child.once('error', reject);
         child.once('exit', (code, signal) => {
@@ -14322,13 +15763,17 @@ for (const phase of [
           resolve(status);
         });
       });
+
       let caughtOutcome: unknown;
       let caughtFailure = false;
+
       try {
         const startedAt = Date.now(),
           deadline = startedAt + 12_000;
+
         while (!existsSync(marker) && !terminal && Date.now() < deadline)
           await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
         if (!existsSync(marker))
           throw new Error(
             'Session producer child missed its barrier before the 12s deadline: ' +
@@ -14340,9 +15785,12 @@ for (const phase of [
                 stderr_tail: stderr.slice(-4000),
               }),
           );
+
         if (phase === 'before-seed') expect(existsSync(f.enginePath)).toBe(false);
+
         if (phase === 'before-init') {
           const image = new Database(f.enginePath, { readonly: true });
+
           try {
             expect(image.query('PRAGMA integrity_check').values()).toEqual([['ok']]);
             expect(
@@ -14352,12 +15800,14 @@ for (const phase of [
             image.close(true);
           }
         }
+
         const retained = f.rows();
         expect(parseJsonRecord(retained.at(-1)?.payload ?? '').status).toBe('commit_unknown');
         await Promise.resolve(
           expect(MastraSessionBridge.open(f.args)).rejects.toThrow(/producer is pending or unknown/),
         );
         const journal = f.ledger.resume('producer', 1);
+
         if (
           phase === 'before-seed' ||
           phase === 'before-init' ||
@@ -14366,9 +15816,11 @@ for (const phase of [
         )
           expect(journal).toBeNull();
         else expect(journal).not.toBeNull();
+
         if (journal?.state.step_id)
           expect(() => f.ledger.issueWave('producer', 1, journal.version)).toThrow(/producer is pending or unknown/);
         const bound = f.ledger.sessionProducerBinding();
+
         const maintenance = new HostStateStore(
           bound.database,
           f.args.workspaceId,
@@ -14378,6 +15830,7 @@ for (const phase of [
           maintenanceVerifier,
           f.args.repositoryRoot,
         );
+
         expect(() => maintenance.acquireMaintenanceFence(maintenanceBinding())).toThrow(
           /producer is pending or unknown/,
         );
@@ -14393,10 +15846,12 @@ for (const phase of [
           ),
         );
         expect(f.rows()).toEqual(retained);
+
         if (phase === 'before-journal') {
           expect(existsSync(f.enginePath)).toBe(true);
           expect(restarted.resume('producer', 1)).toBeNull();
         }
+
         if (phase === 'before-settle') expect(requiredSessionJournal(restarted).state.step_id).toBe('wave-0');
         expect(() =>
           restarted.hostState.assertSessionProducerCurrent({
@@ -14411,11 +15866,14 @@ for (const phase of [
           child.kill();
           await exited;
         }
+
         if (!terminal) {
           producerRoots.splice(producerRoots.indexOf(f.args.repositoryRoot), 1);
         }
       }
+
       if (!terminal) throw new Error('Producer child outcome unknown; fixture retained: ' + f.args.repositoryRoot);
+
       if (caughtFailure) {
         failedProducerRoots.add(f.args.repositoryRoot);
         throw caughtOutcome;
@@ -14428,9 +15886,11 @@ for (const phase of [
 test('ten quiescent pre-delivery same-thread follow-ups release only their own claims', () => {
   commitHostState(fixture());
   let currentId = 'work';
+
   for (let index = 1; index <= 10; index++) {
     const currentIdentity = { ...identity, work_id: currentId };
     const prior = readPresentSnapshot(store, currentIdentity);
+
     const request: Parameters<typeof suspendLocalWork>[0] = {
       store,
       identity: currentIdentity,
@@ -14447,6 +15907,7 @@ test('ten quiescent pre-delivery same-thread follow-ups release only their own c
         work_id: currentId,
       },
     };
+
     const suspended = suspendPresent(request);
     expect(suspended.work.lifecycle.phase).toBe('INTAKE');
     expect(suspended.work.execution.status).toBe('suspended');
@@ -14458,6 +15919,7 @@ test('ten quiescent pre-delivery same-thread follow-ups release only their own c
     commitHostState(admission);
     currentId = nextId;
   }
+
   const latest = readPresentSnapshot(store, { ...identity, work_id: currentId });
   expect(latest.ledger.operations.filter((entry) => entry.kind === 'release')).toHaveLength(10);
   expect(latest.ledger.claims.filter((entry) => entry.status === 'active')).toHaveLength(1);
@@ -14465,6 +15927,7 @@ test('ten quiescent pre-delivery same-thread follow-ups release only their own c
 
 test('same-thread suspension denies foreign owner and uncertain native issue', () => {
   const initial = commitHostState(fixture());
+
   const request: Parameters<typeof suspendLocalWork>[0] = {
     store,
     identity: { ...identity },
@@ -14481,6 +15944,7 @@ test('same-thread suspension denies foreign owner and uncertain native issue', (
       work_id: identity.work_id,
     },
   };
+
   expect(() => suspendLocalWork(request)).toThrow(/same-thread lease/);
   const uncertain = quiescentJournal();
   uncertain.resume_status = 'issued_outcome_uncertain';
@@ -14523,6 +15987,7 @@ test.each([
     lstatSync: ((...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalFsExports.lstatSync, originalFsExports, args);
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
+
       if (actual === undefined || args[0] !== target || !bigint) return actual;
       // The opener's two bigint identity observations are the only such reads for
       // this unique target. Match the observable call contract, not Source lines.
@@ -14531,30 +15996,37 @@ test.each([
       const exact = Object.create(actual) as typeof actual;
       Reflect.set(exact, 'dev', 17n);
       Reflect.set(exact, 'ino', inode);
+
       return exact;
     }) as typeof nodeFs.lstatSync,
   }));
   let opened: Database | undefined;
   let failure: unknown;
+
   try {
     try {
       const freshHostState = (await import(
         `../../src/host-state.ts?identity=${randomUUID()}`
       )) as typeof import('../../src/host-state.ts');
+
       opened = freshHostState.openHostStateDatabase(root, relative, workspace);
     } catch (error) {
       failure = error;
     }
+
     if (opened) {
       admittedHostDatabases.add(opened);
       handles.push(opened);
     }
+
     expect(directIdentityReads).toBe(2);
+
     if (rejects) {
       expect(opened).toBeUndefined();
       expect(String(failure)).toContain('Host database identity changed during initialization');
     } else {
       expect(failure).toBeUndefined();
+
       if (!opened) throw new Error('Expected unchanged Host database identity to open');
       expect(opened.filename).toBe(target);
       expect(opened.query<{ value: number }, []>('SELECT 1 AS value').get()).toEqual({ value: 1 });
@@ -14571,8 +16043,10 @@ test.each([
 test('HostState database guard distinguishes adjacent synthetic large inode identities', () => {
   const originalLstat = nodeFs.lstatSync;
   let inode = 9_007_199_254_740_992n;
+
   const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
     const actual = Reflect.apply(originalLstat, nodeFs, args);
+
     if (actual === undefined || args[0] !== databasePath) return actual;
     // Keep this real fixture's file shape and synthesize adjacent inode values only at lstat.
     const exact = Object.create(actual) as typeof actual;
@@ -14580,8 +16054,10 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
     Reflect.set(exact, 'dev', bigint ? 17n : 17);
     Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
     Reflect.set(exact, 'nlink', bigint ? BigInt(actual.nlink) : Number(actual.nlink));
+
     return exact;
   }) as typeof nodeFs.lstatSync);
+
   try {
     const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
     expect(() => guarded.assertWorkspaceDatabasePath(root, 'authority.db')).not.toThrow();
@@ -14602,14 +16078,19 @@ test.each([
   await withProducerFixtureCustody(async (f) => {
     let engineInitialized = false;
     const initialize = Reflect.get(LibSQLStore.prototype, 'init') as typeof LibSQLStore.prototype.init;
+
     const initialization = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
       const engineWasPublished = existsSync(f.enginePath);
       await initialize.call(this);
+
       if (engineWasPublished) engineInitialized = true;
     });
+
     const originalLstat = nodeFs.lstatSync;
+
     const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalLstat, nodeFs, args);
+
       if (actual === undefined || args[0] !== f.enginePath) return actual;
       // Keep the seed and Bun client's observations stable. Substitute at the bridge's
       // identity check after initialization of the physical database.
@@ -14620,19 +16101,24 @@ test.each([
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
       Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
       Reflect.set(exact, 'nlink', bigint ? BigInt(actual.nlink) : Number(actual.nlink));
+
       return exact;
     }) as typeof nodeFs.lstatSync);
+
     let bridge: MastraSessionBridge | undefined;
     let openError: unknown;
+
     try {
       bridge = await MastraSessionBridge.open(f.args).then(
         (opened) => opened,
         (error: unknown) => {
           openError = error;
+
           return undefined;
         },
       );
       expect(engineInitialized).toBe(true);
+
       if (rejects) {
         expect(bridge).toBeUndefined();
         expect(openError).toBeInstanceOf(Error);
@@ -14644,6 +16130,7 @@ test.each([
         failedProducerRoots.add(f.args.repositoryRoot);
       } else {
         expect(openError).toBeUndefined();
+
         if (!bridge) throw new Error('Expected unchanged workflow storage identity to open');
         await bridge.close();
         bridge = undefined;
@@ -14662,6 +16149,7 @@ test.each([
 const operationKey = '6'.repeat(64);
 const requestDigest = '7'.repeat(64);
 const resultDigest = '8'.repeat(64);
+
 const approvalBinding = () => ({
   stage_id: 'review',
   approval_id: 'approval-1',
@@ -14669,24 +16157,30 @@ const approvalBinding = () => ({
   tenant: 'tenant',
   project: 'project',
 });
+
 const governanceRows = (): GovernanceSqlRow[] =>
   database.query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY store_id,kind,record_key').all();
+
 function protectedInvocation(initial: PresentHostSnapshot) {
   return workflowAssignmentFixture(initial);
 }
+
 function workflowAssignmentFixture(initial: PresentHostSnapshot): HostWorkflowAssignment {
   const config = sourceLeaseConfig;
   const workflow = requiredRuntimeWorkflow(config, initial.work.binding.workflow_id);
   const stage = firstOf(workflow.stages, 'workflow assignment stage');
   const assignment = firstOf(stage.assignments, 'workflow assignment');
+
   const operation = requiredValue(
     config.operations.registry.find((entry) => entry.id === 'executeConfiguredWorkflow'),
     'configured workflow execution operation',
   );
+
   const profile = requiredValue(config.agents.profiles[assignment.profile], 'workflow assignment profile');
   const roleInstruction = requiredValue(config.agents.role_instructions[assignment.role], 'workflow role instruction');
   const projectContext = loadProjectSetContext(root, config, identity.repository_id, identity.project_ids);
   const ticket = firstTicket(initial.ledger);
+
   const authentication: HostWorkflowAssignment['authentication'] = {
     schema: 'TrustedHostAuthentication/v1',
     repositoryRoot: root,
@@ -14697,6 +16191,7 @@ function workflowAssignmentFixture(initial: PresentHostSnapshot): HostWorkflowAs
     configRevision: config.config_revision,
     permittedOperations: ['workflow'],
   };
+
   const workItem: HostWorkflowAssignment['workItem'] = {
     schema: 'WorkItem/v1',
     id: initial.work.binding.provider_work_item_id,
@@ -14713,6 +16208,7 @@ function workflowAssignmentFixture(initial: PresentHostSnapshot): HostWorkflowAs
   // This is host component setup: the persisted binding supplies identity, workflow and project fields,
   // while title and description remain synthetic. It does not prove kernel work-item issuance or match
   // the fixture's deliberately fixed work_item_digest.
+
   return {
     operation,
     authentication,
@@ -14751,6 +16247,7 @@ function workflowAssignmentFixture(initial: PresentHostSnapshot): HostWorkflowAs
     input: {},
   };
 }
+
 function verifiedWorkflowApproval(
   request: Parameters<WorkflowAttemptApprovalVerifier['verify']>[0],
   approvalId = 'approval-protected-1',
@@ -14766,8 +16263,10 @@ function verifiedWorkflowApproval(
     approved_at: new Date(Date.now() - 1000).toISOString(),
     expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
+
   return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
 }
+
 function reopenStore() {
   closeWorkspaceDatabaseWithAdmission(database);
   handles.pop();
@@ -14797,6 +16296,7 @@ const maintenanceBinding = (): MaintenanceFenceBinding => ({
   closure_digest: '5'.repeat(64),
   bundle_digest: '4'.repeat(64),
 });
+
 const maintenanceVerifier: MaintenanceReleaseVerifier = {
   principal: 'fixture:maintenance-host',
   projectIds: ['project'],
@@ -14808,19 +16308,24 @@ const maintenanceVerifier: MaintenanceReleaseVerifier = {
     bundle_digest: fence.binding.bundle_digest,
   }),
 };
+
 const maintenanceStore = (handle = database) =>
   new HostStateStore(handle, workspace, undefined, undefined, undefined, maintenanceVerifier);
+
 const workingStore = (handle = database) =>
   new HostStateStore(handle, workspace, undefined, undefined, undefined, maintenanceVerifier, root);
 
 test('TaskSource projection repair feeds a public issued resource receipt from a reopened Host', async () => {
   const deadline = performance.now() + 5_000;
+
   const policy = mock(
     async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) =>
       trustedTaskSourcePolicyDecision(request),
   );
+
   const f = await createProjectedTaskSourceHostFixture({ policyVerifier: policy });
   let failure: { error: unknown } | undefined;
+
   try {
     expect(f.initial.maintenanceGeneration).toBeGreaterThan(0);
     expect(
@@ -14842,12 +16347,14 @@ test('TaskSource projection repair feeds a public issued resource receipt from a
     expect(issued.status).toBe('issued');
     expect(issued.command_argv).not.toBeNull();
     expect(policy).toHaveBeenCalledTimes(1);
+
     const receipts = () =>
       f.database
         .query<{ payload: string; digest: string }, [string, string]>(
           'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
         )
         .all(workspaceId, f.request.operation_id);
+
     const beforeReceipts = receipts();
     expect(beforeReceipts).toHaveLength(1);
     const receipt = parseJsonRecord(beforeReceipts[0]!.payload);
@@ -14907,6 +16414,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
   preserveHostFixtureRoot = 'case failed or timed out';
   const checked = maintenanceStore();
   // Storage-only legacy fixture: this row grants no admission and executes no Git action.
+
   const request: TaskSourceBindingRequest = {
     schema: 'TaskSourceBindingRequest/v1',
     operation: 'propose-create',
@@ -14929,6 +16437,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     config_digest: '4'.repeat(64),
     project_context_digest: '5'.repeat(64),
   };
+
   const operation = {
     schema: 'TaskSourceBindingOperation/v1',
     status: 'prepared',
@@ -14940,6 +16449,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     authority: { source_authorization_sha256: '6'.repeat(64), source_scope_digest: '7'.repeat(64) },
     created_at: new Date().toISOString(),
   };
+
   database.exec(
     'CREATE TABLE agent_host_task_source_binding_operation (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,request_id TEXT NOT NULL,request_digest TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id),UNIQUE(workspace_id,request_id))',
   );
@@ -14954,24 +16464,30 @@ test('TaskSource projection repair rolls back native faults and retries only its
       canonicalJson(operation),
       canonicalJsonDigest(operation),
     );
+
   const before = database
     .query<Record<string, SQLQueryBindings>, []>('SELECT * FROM agent_host_task_source_binding_operation')
     .all();
+
   expect(before).toHaveLength(1);
   const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
   const hostRows = () => database.query('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all();
+
   const journalStorage = () =>
     database.query("SELECT name,sql FROM sqlite_master WHERE name='agent_host_mastra_session_ledger'").all();
+
   const hostBefore = hostRows();
   const journalBefore = journalStorage();
   expect(journalBefore).toEqual([]);
   expect(() => checked.readHostStateSnapshot(identity)).toThrow('working access blocked by maintenance fence');
   expect(() => checked.readWorkSessionJournal(identity)).toThrow('working access blocked by maintenance fence');
+
   const columns = () =>
     database
       .query<{ name: string }, []>('PRAGMA table_info(agent_host_task_source_binding_operation)')
       .all()
       .map((column) => column.name);
+
   const assertRolledBack = () => {
     expect(database.inTransaction).toBe(false);
     expect(columns()).not.toContain('work_id');
@@ -14983,6 +16499,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     expect(journalStorage()).toEqual(journalBefore);
     expect(checked.readMaintenanceFence()).toEqual(receipt.fence);
   };
+
   expect(() => checked.repairTaskSourceBindingWorkProjection({ ...receipt, token: randomUUID() })).toThrow(
     'maintenance fence receipt stale or forged',
   );
@@ -15015,8 +16532,10 @@ test('TaskSource projection repair rolls back native faults and retries only its
   expect(() => checked.repairTaskSourceBindingWorkProjection(receipt)).toThrow('controlled projection backfill fault');
   assertRolledBack();
   database.exec('DROP TRIGGER projection_fault');
+
   if (performance.now() >= deadline) throw new Error('TaskSource projection denials exhausted the case deadline.');
   const repaired = checked.repairTaskSourceBindingWorkProjection(receipt);
+
   if (typeof repaired.identity_digest !== 'string' || typeof repaired.rows_digest !== 'string')
     throw new Error('Expected projection repair identity and rows digests.');
   expect(repaired).toMatchObject({
@@ -15030,6 +16549,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
   expect(database.query('SELECT * FROM agent_host_task_source_binding_operation').all()).toEqual(
     before.map((row) => ({ ...row, work_id: request.work_id })),
   );
+
   const repairRow = requiredValue(
     database
       .query<
@@ -15048,6 +16568,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
       .get(workspace, receipt.fence.binding.operation_id),
     'projection repair receipt',
   );
+
   expect(repairRow).toEqual({
     maintenance_generation: receipt.fence.generation,
     maintenance_revision: receipt.fence.revision,
@@ -15058,12 +16579,15 @@ test('TaskSource projection repair rolls back native faults and retries only its
   });
   expect(checked.repairTaskSourceBindingWorkProjection(receipt)).toEqual(repaired);
   const corruptDigest = '0'.repeat(64);
+
   const updateDigest = database.query(
     'UPDATE agent_host_task_source_projection_repair SET digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
   );
+
   expect(updateDigest.run(corruptDigest, workspace, receipt.fence.binding.operation_id, repairRow.digest).changes).toBe(
     1,
   );
+
   try {
     expect(() => checked.repairTaskSourceBindingWorkProjection(receipt)).toThrow(
       'task source projection repair retry differs or its afterimage changed',
@@ -15076,6 +16600,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
       updateDigest.run(repairRow.digest, workspace, receipt.fence.binding.operation_id, corruptDigest).changes,
     ).toBe(1);
   }
+
   expect(checked.repairTaskSourceBindingWorkProjection(receipt)).toEqual(repaired);
   expect(hostRows()).toEqual(hostBefore);
   expect(journalStorage()).toEqual(journalBefore);
@@ -15087,6 +16612,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     'maintenance fence receipt stale or forged',
   );
   expect(checked.readMaintenanceFence()).toEqual(released);
+
   if (performance.now() >= deadline) throw new Error('TaskSource projection fixture exhausted its case deadline.');
   preserveHostFixtureRoot = false;
 });
@@ -15119,15 +16645,19 @@ test.each([
             console.info('Consumer migration wrapper fixture root: ' + created);
           },
         });
+
         const config = loadRuntimeConfig(root);
         const workflowPath = sessionBridgeDatabasePath(root, config);
+
         if (mode !== 'absent-workflow') {
           mkdirSync(path.dirname(workflowPath), { recursive: true });
           // Controlled terminal JSON rows exercise the wrapper's classifier, not a real engine run.
           const workflow = new Database(workflowPath, { strict: true });
+
           try {
             workflow.exec('CREATE TABLE mastra_workflow_snapshot (snapshot TEXT NOT NULL)');
             const insert = workflow.query('INSERT INTO mastra_workflow_snapshot VALUES (?)');
+
             for (const status of mode === 'inflight-denial'
               ? ['running']
               : ['success', 'failed', 'suspended', 'canceled'])
@@ -15136,13 +16666,17 @@ test.each([
             workflow.close(true);
           }
         }
+
         const workflowBefore = mode === 'absent-workflow' ? null : readFileSync(workflowPath);
+
         const input = {
           repositoryRoot: root,
           operationId: 'fixture-native-migration',
           actor: 'fixture:host-migration',
         };
+
         let calls = 0;
+
         for (const denied of [{ operationId: 'invalid operation' }, { actor: '  ' }, { actor: 'fixture\nactor' }]) {
           const rejected = await rejectionReason(
             runConsumerMigrationState({ ...input, ...denied, mode: 'baseline' }, () => {
@@ -15150,71 +16684,90 @@ test.each([
               throw new Error('Invalid attribution reached the filesystem callback');
             }),
           );
+
           expect(() => {
             throw rejected;
           }).toThrow('consumer migration attribution invalid');
           expect(calls).toBe(0);
           expect(existsSync(path.join(root, config.control.work_root, 'session-handoff.v1.sqlite'))).toBe(false);
         }
+
         if (mode === 'absent-workflow') {
           const failure = new Error('fixture absent-workflow callback failure');
+
           const rejected = await rejectionReason(
             runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
               calls++;
               throw failure;
             }),
           );
+
           expect(rejected).toBe(failure);
           expect(calls).toBe(1);
+
           for (const suffix of ['', '-wal', '-shm']) expect(existsSync(workflowPath + suffix)).toBe(false);
         }
+
         if (mode === 'inflight-denial') {
           expectedInflight = true;
+
           const rejected = await rejectionReason(
             runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
               calls++;
               throw new Error('Inflight workflow reached the filesystem callback');
             }),
           );
+
           expect(() => {
             throw rejected;
           }).toThrow('consumer workflow run remains unknown or inflight');
           expect(calls).toBe(0);
           expect(readFileSync(workflowPath)).toEqual(requiredValue(workflowBefore, 'workflow byte preimage'));
+
           if (performance.now() >= deadline) throw new Error('Migration inflight denial exhausted its deadline');
           completed = true;
+
           return;
         }
+
         if (mode === 'callback-retry') {
           const failure = new Error('fixture native migration callback failure');
+
           const rejected = await rejectionReason(
             runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
               calls++;
               throw failure;
             }),
           );
+
           expect(rejected).toBe(failure);
           expect(calls).toBe(1);
           expect(readFileSync(workflowPath)).toEqual(requiredValue(workflowBefore, 'workflow byte preimage'));
         }
+
         if (mode === 'close-error' || mode === 'close-undefined' || mode === 'close-return') {
           const primary = mode === 'close-error' ? new Error('fixture migration body failure') : undefined;
           const closeFailure = new Error('fixture migration native close failure');
           const nativeClose: unknown = Reflect.get(Database.prototype, 'close');
+
           if (typeof nativeClose !== 'function') throw new Error('Native SQLite close method is missing.');
           const target = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
+
           const tripletBefore = ['', '-wal', '-shm'].map((suffix) =>
             existsSync(workflowPath + suffix) ? readFileSync(workflowPath + suffix) : null,
           );
+
           let closeCalls = 0;
           const retainedHandles = new Set<Database>();
           let restore = () => {};
           let rejected: unknown;
           let probeFailure: { error: unknown } | undefined;
+
           try {
             rejected = await rejectionReason(
               runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
                 calls++;
+
                 const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
                   this: Database,
                   ...args: Parameters<Database['close']>
@@ -15224,10 +16777,14 @@ test.each([
                     closeCalls++;
                     throw closeFailure;
                   }
+
                   Reflect.apply(nativeClose, this, args);
                 });
+
                 restore = () => closeSpy.mockRestore();
+
                 if (mode !== 'close-return') throw primary;
+
                 return 'observed metadata callback';
               }),
             );
@@ -15255,10 +16812,13 @@ test.each([
               probeFailure,
             );
           }
+
           expect(closeCalls).toBe(1);
           expect(calls).toBe(1);
           expect(rejected).toBeInstanceOf(AggregateError);
+
           if (!(rejected instanceof AggregateError)) throw new Error('Migration did not retain its close failure');
+
           if (mode === 'close-return') {
             expect(rejected.errors).toHaveLength(1);
             expect(rejected.errors[0]).toBe(closeFailure);
@@ -15267,16 +16827,19 @@ test.each([
             expect(rejected.errors[0]).toBe(primary);
             const cleanup: unknown = rejected.errors[1];
             expect(cleanup).toBeInstanceOf(AggregateError);
+
             if (!(cleanup instanceof AggregateError)) throw new Error('Migration close failure is missing');
             expect(cleanup.errors).toHaveLength(1);
             expect(cleanup.errors[0]).toBe(closeFailure);
           }
+
           expect(
             ['', '-wal', '-shm'].map((suffix) =>
               existsSync(workflowPath + suffix) ? readFileSync(workflowPath + suffix) : null,
             ),
           ).toEqual(tripletBefore);
         }
+
         if (
           mode === 'release-missing' ||
           mode === 'release-digest' ||
@@ -15285,13 +16848,17 @@ test.each([
         ) {
           const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
           const target = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
+
           const tripletBefore = ['', '-wal', '-shm'].map((suffix) =>
             existsSync(workflowPath + suffix) ? readFileSync(workflowPath + suffix) : null,
           );
+
           const nativeRelease: unknown = Reflect.get(HostStateStore.prototype, 'releaseMaintenanceFence');
+
           if (typeof nativeRelease !== 'function') throw new Error('Native maintenance release method is missing');
           let releaseCalls = 0;
           let releaseFailure: unknown;
+
           const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementation(
             async function (this: HostStateStore, receipt) {
               if (this.workspaceId !== workspaceId || receipt.fence.binding.operation_id !== input.operationId)
@@ -15304,6 +16871,7 @@ test.each([
               const peer = new Database(target, { strict: true });
               let restoreRow = () => {};
               let faultFailure: { error: unknown } | undefined;
+
               try {
                 const rows = peer.query<
                   { row_id: number; workspace_id: string; operation_id: string; payload: string; digest: string },
@@ -15311,8 +16879,10 @@ test.each([
                 >(
                   'SELECT rowid AS row_id,workspace_id,operation_id,payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
                 );
+
                 const original = requiredValue(rows.get(workspaceId, input.operationId), 'committed migration row');
                 const state = parseJsonRecord(original.payload);
+
                 const changedPayload =
                   mode === 'release-digest'
                     ? original.payload + ' '
@@ -15327,14 +16897,18 @@ test.each([
                       : mode === 'release-status'
                         ? canonicalJson({ ...state, status: 'fixture-unaccepted' })
                         : original.payload;
+
                 const changedDigest =
                   mode === 'release-binding' || mode === 'release-status'
                     ? createHash('sha256').update(changedPayload).digest('hex')
                     : original.digest;
+
                 const changedKey = mode === 'release-missing' ? input.operationId + '-hidden' : input.operationId;
+
                 const replace = peer.query(
                   'UPDATE agent_host_consumer_migration SET operation_id=?,payload=?,digest=? WHERE rowid=? AND workspace_id=? AND operation_id=? AND payload=? AND digest=?',
                 );
+
                 const changed = replace.run(
                   changedKey,
                   changedPayload,
@@ -15345,6 +16919,7 @@ test.each([
                   original.payload,
                   original.digest,
                 );
+
                 if (changed.changes === 1)
                   restoreRow = () => {
                     expect(
@@ -15361,6 +16936,7 @@ test.each([
                     ).toBe(1);
                     expect(rows.get(workspaceId, input.operationId)).toEqual(original);
                   };
+
                 expect(changed.changes).toBe(1);
                 expect(rows.get(workspaceId, input.operationId)).toEqual(
                   mode === 'release-missing' ? null : { ...original, payload: changedPayload, digest: changedDigest },
@@ -15389,14 +16965,18 @@ test.each([
               }
             },
           );
+
           let wrapperFailure: { error: unknown } | undefined;
+
           try {
             const rejected = await rejectionReason(
               runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
                 calls++;
+
                 return 'observed metadata callback';
               }),
             );
+
             expect(releaseCalls).toBe(1);
             expect(calls).toBe(1);
             expect(rejected).toBe(releaseFailure);
@@ -15413,8 +16993,10 @@ test.each([
               wrapperFailure,
             );
           }
+
           const reopened = openHostStateDatabase(root, sessionHandoffDatabaseRelativePath(config), workspaceId);
           let probeFailure: { error: unknown } | undefined;
+
           try {
             expect(new HostStateStore(reopened, workspaceId).readMaintenanceFence()).toMatchObject({
               status: 'held',
@@ -15433,38 +17015,48 @@ test.each([
               probeFailure,
             );
           }
+
           expect(
             ['', '-wal', '-shm'].map((suffix) =>
               existsSync(workflowPath + suffix) ? readFileSync(workflowPath + suffix) : null,
             ),
           ).toEqual(tripletBefore);
         }
+
         const run = async (phase: 'baseline' | 'restore', hasBackup: boolean) => {
           if (performance.now() >= deadline) throw new Error('Migration wrapper fixture exhausted its case deadline');
+
           const result = await runConsumerMigrationState({ ...input, mode: phase }, (files) => {
             calls++;
             expect(files.database_path).toBe(path.join(root, config.control.work_root, 'session-handoff.v1.sqlite'));
             expect(files.workflow_database_path).toBe(workflowPath);
+
             if (hasBackup) {
               expect(files.backup).toBeInstanceOf(Uint8Array);
               expect(Buffer.from(files.backup!).subarray(0, 16).toString()).toBe('SQLite format 3\0');
             } else expect(files.backup).toBeNull();
+
             return calls;
           });
+
           expect(result).toEqual({
             schema: 'ConsumerMigrationState/v1',
             operation_id: input.operationId,
             status: phase === 'baseline' ? 'baseline' : 'restored',
             result: calls,
           });
+
           if (mode === 'absent-workflow') {
             for (const suffix of ['', '-wal', '-shm']) expect(existsSync(workflowPath + suffix)).toBe(false);
           } else expect(readFileSync(workflowPath)).toEqual(requiredValue(workflowBefore, 'workflow byte preimage'));
         };
+
         await run('baseline', mode !== 'close-return' && !mode.startsWith('release-'));
         await run('baseline', false);
         await run('restore', false);
+
         if (mode === 'baseline-restore') await run('restore', false);
+
         if (performance.now() >= deadline)
           throw new Error('Migration wrapper fixture completion exhausted its deadline');
         completed = true;
@@ -15480,6 +17072,7 @@ test.each([
                 '): ' +
                 rootOwned,
             );
+
             if (performance.now() >= deadline)
               throw new Error('Migration wrapper fixture cleanup exhausted its deadline');
           }
@@ -15495,6 +17088,7 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
   const migration = maintenanceStore();
   const fence = migration.acquireMaintenanceFence(maintenanceBinding());
   migration.consumerMigrationState(fence, 'baseline', () => undefined);
+
   const original = requiredValue(
     database
       .query<{ payload: string; digest: string }, [string, string]>(
@@ -15503,8 +17097,10 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
       .get(workspace, fence.fence.binding.operation_id),
     'migration beforeimage row',
   );
+
   const plan = parseJsonRecord(original.payload);
   const before = parseJsonRecord(JSON.stringify(plan.before));
+
   const malformed = [
     null,
     [],
@@ -15514,15 +17110,19 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
     { ...before, agent_host_state: {} },
     { ...before, unexpected_table: [] },
   ];
+
   const replace = database.query<never, [string, string, string, string, string]>(
     'UPDATE agent_host_consumer_migration SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
   );
+
   let calls = 0;
+
   for (const invalid of malformed) {
     const payload = JSON.stringify({ ...plan, before: invalid });
     const digest = createHash('sha256').update(payload).digest('hex');
     expect(replace.run(payload, digest, workspace, fence.fence.binding.operation_id, original.digest).changes).toBe(1);
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       expect(() =>
         migration.consumerMigrationState(fence, 'restore', () => {
@@ -15555,6 +17155,7 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
       );
     }
   }
+
   expect(migration.consumerMigrationState(fence, 'restore', () => ++calls).status).toBe('restored');
   expect(calls).toBe(1);
   await migration.releaseMaintenanceFence(fence);
@@ -15573,18 +17174,22 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   includeExistingLedger(second, first.ledger);
   second.expectedLedger = first.ledgerVersion;
   commitHostState(second);
+
   const journal = completedRecoveryJournal(
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration retained run id'),
     prepared.source,
   );
+
   expect(journal.state.completed).toHaveLength(1);
   expect(firstOf(firstOf(journal.state.completed, 'retained wave').items, 'retained item').observation?.status).toBe(
     'reported_complete',
   );
+
   const journalRows = database.query<SessionLedgerSqlRow, []>(
     'SELECT workspace_id,work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger ORDER BY workspace_id,work_id,attempt',
   );
+
   const retainedJournal = journalRows.all();
   const before = store.readWorkspaceSnapshot();
   expect(before.work).toHaveLength(2);
@@ -15594,8 +17199,10 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   const competingHandle = new Database(databasePath, { strict: true });
   handles.push(competingHandle);
   const competing = new HostStateStore(competingHandle, workspace);
+
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
+
   expect(() => competing.recordAdmissionAttempt('held-fence', 1, { valid: 'fixture' })).toThrow(/maintenance fence/);
   expect(
     database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_admission_attempt').get()?.count,
@@ -15603,26 +17210,32 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   let callbacks = 0;
   let ledgerReads = 0;
   const originalReadStateRow = persistedRows.readWorkspaceStateSqlRow;
+
   const rowObserver = spyOn(persistedRows, 'readWorkspaceStateSqlRow').mockImplementation((...args) => {
     if (args[0] === database && args[1] === workspace && args[2] === 'ledger' && args[3] === 'shared') ledgerReads++;
+
     return originalReadStateRow(...args);
   });
+
   const baseline = (() => {
     try {
       return migration.consumerMigrationState(fence, 'baseline', () => {
         callbacks++;
         expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
+
         return 'files archived';
       });
     } finally {
       rowObserver.mockRestore();
     }
   })();
+
   expect(ledgerReads).toBe(1);
   expect(baseline.status).toBe('baseline');
   expect(migration.readWorkspaceSnapshot().work).toHaveLength(0);
   expect(migration.readWorkspaceSnapshot().ledger).toBeNull();
   expect(journalRows.all()).toEqual([]);
+
   const planRow = requiredValue(
     database
       .query<{ payload: string; digest: string }, [string, string]>(
@@ -15631,11 +17244,14 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
       .get(workspace, fence.fence.binding.operation_id),
     'populated migration beforeimage',
   );
+
   const plan = parseJsonRecord(planRow.payload);
   const beforeRows = parseJsonRecord(JSON.stringify(plan.before));
+
   if (!Array.isArray(beforeRows.agent_host_state)) throw new Error('migration fixture state rows missing');
   const stateRows: readonly unknown[] = beforeRows.agent_host_state;
   const originalStateRow = parseJsonRecord(JSON.stringify(firstOf(beforeRows.agent_host_state, 'migration state row')));
+
   const corruptBeforeimages = [
     {
       ...beforeRows,
@@ -15643,15 +17259,19 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
     },
     { ...beforeRows, agent_host_state: [...stateRows, originalStateRow] },
   ];
+
   for (const corruptBeforeimage of corruptBeforeimages) {
     const corruptPayload = JSON.stringify({ ...plan, before: corruptBeforeimage });
     const corruptDigest = createHash('sha256').update(corruptPayload).digest('hex');
+
     const restoringDigest = createHash('sha256')
       .update(JSON.stringify({ ...plan, before: corruptBeforeimage, status: 'restoring' }))
       .digest('hex');
+
     const replacePlan = database.query<never, [string, string, string, string, string, string]>(
       'UPDATE agent_host_consumer_migration SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest IN (?,?)',
     );
+
     expect(
       replacePlan.run(
         corruptPayload,
@@ -15664,6 +17284,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
     ).toBe(1);
     let corruptCallbacks = 0;
     let preflightFailure: { error: unknown } | undefined;
+
     try {
       expect(() =>
         migration.consumerMigrationState(fence, 'restore', () => {
@@ -15696,6 +17317,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
       );
     }
   }
+
   writeFileSync(consumerFile, 'deterministic initialization failure output');
   expect(() =>
     migration.consumerMigrationState(fence, 'restore', () => {
@@ -15710,23 +17332,29 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   );
   let restoreStateSnapshots = 0;
   const nativeQuery = database.query.bind(database);
+
   const observedRestoreQuery: typeof database.query = (sql) => {
     if (sql.includes(' FROM agent_host_state WHERE workspace_id=? ORDER BY rowid')) restoreStateSnapshots++;
+
     return nativeQuery(sql);
   };
+
   const restoreObserver = spyOn(database, 'query').mockImplementation(observedRestoreQuery);
+
   const restored = (() => {
     try {
       return migration.consumerMigrationState(fence, 'restore', () => {
         callbacks++;
         expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
         expect(readFileSync(consumerFile)).toEqual(originalBytes);
+
         return 'files restored';
       });
     } finally {
       restoreObserver.mockRestore();
     }
   })();
+
   expect(restoreStateSnapshots).toBe(4);
   expect(restored.status).toBe('restored');
   expect(journalRows.all()).toEqual(retainedJournal);
@@ -15741,6 +17369,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   );
   expect(callbacks).toBe(2);
   expect(readFileSync(consumerFile)).toEqual(originalBytes);
+
   if (performance.now() >= deadline) throw new Error('Host migration history fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
 });
@@ -15751,9 +17380,11 @@ test('consumer migration archives individually bounded governance rows beyond th
   const operation = reserveRequiredOperation(store, 'archive', '1'.repeat(64), '2'.repeat(64));
   store.transitionOperation(operation, 'commit_unknown');
   store.transitionOperation(operation, 'applied', '3'.repeat(64));
+
   const template = database
     .query<GovernanceSqlRow, []>("SELECT * FROM agent_host_governance WHERE kind='operation'")
     .get();
+
   if (!template) throw new Error('operation fixture row is missing');
   const basePayload = validateHostOperationReservation(parseJsonRecord(template.payload));
   const rowNodes = Object.keys(template).length + 1;
@@ -15765,7 +17396,9 @@ test('consumer migration archives individually bounded governance rows beyond th
         const key = createHash('sha256')
           .update('archive-operation-' + index)
           .digest('hex');
+
         const payload = { ...basePayload, operation_key: key };
+
         const digest = canonicalJsonDigest({
           workspace_id: workspace,
           store_id: template.store_id,
@@ -15774,34 +17407,43 @@ test('consumer migration archives individually bounded governance rows beyond th
           revision: template.revision,
           payload,
         });
+
         insert.run(workspace, template.store_id, template.kind, key, template.revision, canonicalJson(payload), digest);
       }
     })
     .immediate();
+
   const rows = database
     .query<GovernanceSqlRow, [string]>('SELECT * FROM agent_host_governance WHERE workspace_id=? ORDER BY rowid')
     .all(workspace);
+
   expect(rows).toHaveLength(rowCount);
   expect(() => canonicalJsonDigest(rows.slice(0, -1))).not.toThrow();
   expect(() => canonicalJsonDigest(rows)).toThrow(/node budget/);
+
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
+
   let governanceDecodes = 0;
   const originalDecodeRow = persistedRows.decodeWorkspaceSqlRow;
+
   const decoderObserver = spyOn(persistedRows, 'decodeWorkspaceSqlRow').mockImplementation(
     new Proxy(originalDecodeRow, {
       apply(target, receiver: unknown, args: unknown[]) {
         if (args[0] === 'agent_host_governance' && args[2] === workspace && args[3] === database) governanceDecodes++;
         const result: unknown = Reflect.apply(target, receiver, args);
+
         return result;
       },
     }),
   );
+
   try {
     expect(migration.consumerMigrationState(fence, 'baseline', () => undefined).status).toBe('baseline');
   } finally {
     decoderObserver.mockRestore();
   }
+
   expect(governanceDecodes).toBeGreaterThanOrEqual(rows.length);
   expect(governanceDecodes).toBeLessThanOrEqual(rows.length * 2);
   expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
@@ -15814,19 +17456,23 @@ test('consumer migration archives individually bounded governance rows beyond th
       .all(workspace),
   ).toEqual(rows);
   await migration.releaseMaintenanceFence(fence);
+
   if (performance.now() < deadline) preserveHostFixtureRoot = false;
 });
 
 test('consumer migration restore refuses a prepared admission even when no WorkState was created', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const deadline = performance.now() + 5_000;
+
   const migration = maintenanceStore(),
     binding = maintenanceBinding();
+
   const first = migration.acquireMaintenanceFence(binding);
   migration.consumerMigrationState(first, 'baseline', () => undefined);
   await migration.releaseMaintenanceFence(first);
   const request = { minimum_valid_identity: 'fixture' };
   migration.recordAdmissionAttempt('failed-before-work', 1, request);
+
   const rows = () => ({
     admissions: database
       .query('SELECT * FROM agent_host_admission_attempt ORDER BY workspace_id,generation,work_id,attempt')
@@ -15835,6 +17481,7 @@ test('consumer migration restore refuses a prepared admission even when no WorkS
     governance: governanceRows(),
     schema: database.query('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all(),
   });
+
   const beforeRetry = rows();
   expect(beforeRetry.admissions).toEqual([
     {
@@ -15860,6 +17507,7 @@ test('consumer migration restore refuses a prepared admission even when no WorkS
   ).toThrow(/new admission/);
   expect(called).toBe(false);
   expect(migration.readWorkspaceSnapshot().work).toHaveLength(0);
+
   if (performance.now() >= deadline) throw new Error('Admission retry fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
 });
@@ -15868,15 +17516,19 @@ test('consumer migration rejects issued unknown journals before baseline filesys
   const initial = currentConfigHostFixture();
   quiesceImportedState([initial.nextWork], initial.nextLedger);
   commitHostState(initial);
+
   const journal = issuedCurrentWorkflowJournal(
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration run id'),
   ).journal;
+
   expect(journal.state.items.length).toBeGreaterThan(0);
   expect(journal.state.items.every((item) => item.issue_id !== null && item.observation === null)).toBe(true);
   const before = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
+
   let called = false;
   expect(() =>
     migration.consumerMigrationState(fence, 'baseline', () => {
@@ -15893,14 +17545,17 @@ test('consumer migration rejects issued unknown journals before baseline filesys
 test('consumer migration rejects foreign canonical rows appearing after its baseline', () => {
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
+
   migration.consumerMigrationState(fence, 'baseline', () => undefined);
   const foreign = fixture('foreign').nextWork;
+
   const key = JSON.stringify([
     foreign.binding.repository_id,
     foreign.binding.project_ids,
     foreign.binding.integrations_digest,
     foreign.binding.lifecycle_work_id,
   ]);
+
   database
     .query<never, SQLQueryBindings[]>('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)')
     .run(workspace, 'work', key, foreign.revision, canonicalJson(foreign), canonicalJsonDigest(foreign));
@@ -15912,6 +17567,7 @@ test('consumer migration rejects foreign canonical rows appearing after its base
   ).toThrow(/new admission|changed canonical state/);
   expect(called).toBe(false);
   const storedRow = database.query<PayloadSqlRow, [string]>('SELECT payload FROM agent_host_state WHERE id=?').get(key);
+
   if (!storedRow) throw new Error('foreign host state row fixture is missing');
   expect(storedRow.payload).toBe(canonicalJson(foreign));
 });
@@ -15921,40 +17577,53 @@ describe('host-owned durable maintenance fence', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
     const binding = maintenanceBinding();
     let changeWorkDuringRelease = false;
+
     const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       verifyAcquisition: () => undefined,
       async verify(fence) {
         await Promise.resolve();
+
         if (changeWorkDuringRelease) seedQuiescentWork('late-foreign-work', ['foreign']);
+
         return maintenanceVerifier.verify(fence);
       },
     });
+
     const nativeQuery = database.query.bind(database);
     let scans = 0;
     let stateReads = 0;
     let historyCatalogReads = 0;
+
     const observedQuery: typeof database.query = (sql) => {
       if (sql === "SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'") scans++;
+
       if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
+
       if (
         sql.startsWith('SELECT name FROM sqlite_master ') &&
         sql.includes('agent_host_qualified_runtime_code_continuation')
       )
         historyCatalogReads++;
+
       return nativeQuery(sql);
     };
+
     const takeReads = () => {
       const result = { scans, stateReads, historyCatalogReads };
       scans = 0;
       stateReads = 0;
       historyCatalogReads = 0;
+
       return result;
     };
+
     const query = spyOn(database, 'query').mockImplementation(observedQuery);
+
     try {
       let seeded = 0;
       const observations = [];
+
       for (const workCount of [0, 1, 100]) {
         database
           .transaction(() => {
@@ -15976,6 +17645,7 @@ describe('host-owned durable maintenance fence', () => {
         expect(rows.all()).toEqual(before);
         observations.push({ workCount, planning, acquisition, replay, inspection, release });
       }
+
       const held = checked.acquireMaintenanceFence(binding);
       changeWorkDuringRelease = true;
       await Promise.resolve(
@@ -15985,6 +17655,7 @@ describe('host-owned durable maintenance fence', () => {
       expect(observations).toEqual(
         [0, 1, 100].map((workCount) => {
           const historyCatalogReads = workCount === 0 ? 0 : 1;
+
           return {
             workCount,
             planning: { scans: 1, stateReads: workCount + 1, historyCatalogReads },
@@ -15998,6 +17669,7 @@ describe('host-owned durable maintenance fence', () => {
     } finally {
       query.mockRestore();
     }
+
     preserveHostFixtureRoot = false;
   });
 
@@ -16037,6 +17709,7 @@ describe('host-owned durable maintenance fence', () => {
     const failure = new Error('fixture planning authority changed');
     let fail = false;
     let calls = 0;
+
     const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       verifyAcquisition: (observed, prior) => {
@@ -16044,9 +17717,11 @@ describe('host-owned durable maintenance fence', () => {
         expect(database.inTransaction).toBe(true);
         expect(observed).toEqual(binding);
         expect(prior).toBeNull();
+
         if (fail) throw failure;
       },
     });
+
     expect(checked.assertMaintenancePlanningAuthority(binding)).toBeUndefined();
     expect(calls).toBe(1);
     expect(checked.readMaintenanceFence()).toBeNull();
@@ -16117,13 +17792,16 @@ describe('host-owned durable maintenance fence', () => {
             console.info('Configured Host database fixture root: ' + created);
           },
         });
+
         const config = loadRuntimeConfig(configuredRoot);
+
         if (config.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
         const relative = config.control.work_root + '/session-handoff.v1.sqlite';
         mkdirSync(path.join(configuredRoot, config.control.work_root), { recursive: true });
         const configuredWorkspace = deriveWorkspaceId(config.repository.repository_id, configuredRoot);
         const opened = openHostStateDatabase(configuredRoot, relative, configuredWorkspace);
         handle = opened;
+
         const checked = new HostStateStore(
           opened,
           configuredWorkspace,
@@ -16133,9 +17811,11 @@ describe('host-owned durable maintenance fence', () => {
           maintenanceVerifier,
           configuredRoot,
         );
+
         const rows = opened.query<HostStateSqlRow, []>(
           'SELECT workspace_id,kind,id,revision,payload,digest FROM agent_host_state ORDER BY workspace_id,kind,id',
         );
+
         const before = rows.all();
         expect(checked.assertConfiguredDatabase(config)).toBeUndefined();
         const physical = nodeFs.lstatSync(opened.filename, { bigint: true });
@@ -16150,9 +17830,11 @@ describe('host-owned durable maintenance fence', () => {
         opened
           .query<never, [string, string]>('INSERT INTO vida_workspace_bootstrap VALUES(1,?,?)')
           .run(canonicalJson(sentinelBinding), canonicalJsonDigest(sentinelBinding));
+
         const sentinel = opened.query<{ payload: string; digest: string }, []>(
           'SELECT payload,digest FROM vida_workspace_bootstrap WHERE id=1',
         );
+
         const sentinelBefore = sentinel.get();
         expect(
           checked.assertWorkspaceDatabaseBootstrap(configuredRoot, relative, physicalIdentity, sentinelBinding),
@@ -16172,10 +17854,12 @@ describe('host-owned durable maintenance fence', () => {
           }),
         ).toThrow('Host bootstrap sentinel differs from the retained operation');
         expect(sentinel.get()).toEqual(sentinelBefore);
+
         const foreignConfig = {
           ...config,
           repository: { ...config.repository, repository_id: 'foreign-configured-repository' },
         };
+
         expect(() => checked.assertConfiguredDatabase(foreignConfig)).toThrow('configured Host workspace differs');
         const rootless = new HostStateStore(opened, configuredWorkspace);
         expect(() => rootless.assertConfiguredDatabase(config)).toThrow('configured Host repository required');
@@ -16188,15 +17872,18 @@ describe('host-owned durable maintenance fence', () => {
         expect(readFileSync(foreignFile)).toEqual(foreignBytes);
         expect(rows.all()).toEqual(before);
         expect(checked.readMaintenanceFence()).toBeNull();
+
         if (performance.now() >= deadline) throw new Error('Configured Host identity fixture exhausted its deadline');
         completed = true;
       },
       async () => {
         if (handle) closeWorkspaceDatabaseWithAdmission(handle);
+
         if (ownedRoot) {
           if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
           else {
             console.error('Retained configured Host database fixture: ' + ownedRoot);
+
             if (performance.now() >= deadline)
               throw new Error('Configured Host identity cleanup exhausted its deadline');
           }
@@ -16211,6 +17898,7 @@ describe('host-owned durable maintenance fence', () => {
     handles.push(competing);
     const other = maintenanceStore(competing);
     let observations = 0;
+
     const verifier = {
       ...maintenanceVerifier,
       verifyAcquisition: () => {
@@ -16220,6 +17908,7 @@ describe('host-owned durable maintenance fence', () => {
         throw Error('frozen global state changed');
       },
     };
+
     const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, verifier);
     expect(() => checked.acquireMaintenanceFenceWithRecordedToken(maintenanceBinding(), randomUUID())).toThrow(
       'frozen global state changed',
@@ -16238,6 +17927,7 @@ describe('host-owned durable maintenance fence', () => {
     expect(
       () => new HostStateStore(database, workspace, undefined, undefined, undefined, asynchronousVerifier),
     ).toThrow('verifier invalid');
+
     for (const invalidVerifier of [() => true, () => Promise.resolve(), () => Promise.reject(undefined)]) {
       const verifier = { ...maintenanceVerifier };
       setFixtureField(verifier, 'verifyAcquisition', invalidVerifier);
@@ -16247,6 +17937,7 @@ describe('host-owned durable maintenance fence', () => {
       );
       expect(checked.readMaintenanceFence()).toBeNull();
     }
+
     if (performance.now() >= deadline) throw new Error('Host maintenance verifier fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -16318,14 +18009,17 @@ describe('host-owned durable maintenance fence', () => {
       expect(() => checked.reserveOperation('operations', operationKey, requestDigest)).toThrow(
         /nested host state transaction forbidden/,
       );
+
       return current.workVersion;
     });
 
     expect(observed).toEqual(saved.workVersion);
     const terminal = { ...saved, maintenanceGeneration: receipt.fence.generation };
+
     const hostRows = database.query<HostStateSqlRow, []>(
       'SELECT workspace_id,kind,id,revision,payload,digest FROM agent_host_state ORDER BY workspace_id,kind,id',
     );
+
     const retainedRows = hostRows.all();
     expect(checked.readTerminalHostStateSnapshot(identity, receipt.fence)).toEqual(terminal);
     expect(() => checked.readHostStateSnapshot(identity)).toThrow('working access blocked by maintenance fence');
@@ -16353,6 +18047,7 @@ describe('host-owned durable maintenance fence', () => {
       'terminal maintenance snapshot drift',
     );
     expect(checked.readTerminalHostStateSnapshot(identity, checked.readMaintenanceFence())).toEqual(terminal);
+
     if (performance.now() >= deadline) throw new Error('Host terminal snapshot fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -16362,6 +18057,7 @@ describe('host-owned durable maintenance fence', () => {
     quiesceImportedState([seed.nextWork], seed.nextLedger);
     commitHostStateOn(checked, seed);
     const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
+
     const foreign = new HostStateStore(
       database,
       deriveWorkspaceId('foreign-maintenance-repository', root),
@@ -16388,9 +18084,11 @@ describe('host-owned durable maintenance fence', () => {
       );
     })();
     let asyncCallbackEntered = false;
+
     const asyncInspection = async () => {
       asyncCallbackEntered = true;
     };
+
     expect(() => checked.withMaintenanceInspection(receipt, asyncInspection)).toThrow(/must be synchronous/);
     expect(asyncCallbackEntered).toBe(false);
     expect(() =>
@@ -16400,6 +18098,7 @@ describe('host-owned durable maintenance fence', () => {
     await checked.releaseMaintenanceFence(receipt);
     expect(() => checked.withMaintenanceInspection(receipt, () => undefined)).toThrow(/stale or forged/);
   });
+
   const seedQuiescentWork = (
     id: string,
     projectIds: string[],
@@ -16455,15 +18154,18 @@ describe('host-owned durable maintenance fence', () => {
     handles.push(competing);
     const other = workingStore(competing);
     let rollbackCount = 0;
+
     const result = store.withWorkingMutation(
       root,
       0,
       () => {
         expect(() => other.acquireMaintenanceFence(maintenanceBinding())).toThrow(/locked|busy/i);
+
         return 'committed';
       },
       () => rollbackCount++,
     );
+
     expect(result).toBe('committed');
     expect(rollbackCount).toBe(0);
     expect(other.readMaintenanceFence()).toBeNull();
@@ -16497,6 +18199,7 @@ describe('host-owned durable maintenance fence', () => {
     store = workingStore();
     let effects = 0;
     let rollbacks = 0;
+
     const write = (generation: number) =>
       store.withWorkingMutation(
         root,
@@ -16504,6 +18207,7 @@ describe('host-owned durable maintenance fence', () => {
         () => ++effects,
         () => ++rollbacks,
       );
+
     expect(write(0)).toBe(1);
     const receipt = store.acquireMaintenanceFence(maintenanceBinding());
     expect(() => write(0)).toThrow(/working access blocked by maintenance fence/);
@@ -16524,6 +18228,7 @@ describe('host-owned durable maintenance fence', () => {
         0,
         () => {
           fileBytes = 'after';
+
           return Promise.resolve('invalid asynchronous effect');
         },
         () => {
@@ -16585,6 +18290,7 @@ describe('host-owned durable maintenance fence', () => {
         0,
         () => {
           fileBytes = 'after';
+
           return { then() {} };
         },
         () => {
@@ -16598,6 +18304,7 @@ describe('host-owned durable maintenance fence', () => {
   test('Bun can read the exact maintenance row across the process boundary', async () => {
     store = maintenanceStore();
     const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+
     const readWithBun = () =>
       new Promise<MaintenanceSqlRow>((resolve, reject) => {
         const code = `const { Database } = require('bun:sqlite');
@@ -16606,11 +18313,13 @@ describe('host-owned durable maintenance fence', () => {
             .get(process.env.VIDA_TEST_WORKSPACE_ID);
           console.log(JSON.stringify(row));
           db.close();`;
+
         const child = spawn(process.execPath, ['-e', code], {
           env: { ...process.env, VIDA_TEST_DB_PATH: databasePath, VIDA_TEST_WORKSPACE_ID: workspace },
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
+
         children.push(child);
         let output = '';
         let errors = '';
@@ -16621,6 +18330,7 @@ describe('host-owned durable maintenance fence', () => {
           exitCode === 0 ? resolve(parseMaintenanceRow(output)) : reject(new Error(errors || 'Bun fence read failed')),
         );
       });
+
     const held = await readWithBun();
     expect(held.revision).toBe(receipt.fence.revision);
     expect(held.digest).toBe(canonicalJsonDigest(parseJsonRecord(held.payload)));
@@ -16633,22 +18343,27 @@ describe('host-owned durable maintenance fence', () => {
 
   test('a Bun write transaction excludes concurrent fence acquisition', async () => {
     store = maintenanceStore();
+
     const code = `const { Database } = require('bun:sqlite');
       const db = new Database(process.env.VIDA_TEST_DB_PATH, { strict: true });
       db.exec('PRAGMA busy_timeout=1000; BEGIN IMMEDIATE');
       console.log('LOCKED');
       process.stdin.once('data', () => { db.exec('COMMIT'); db.close(); });`;
+
     const child = spawn(process.execPath, ['-e', code], {
       env: { ...process.env, VIDA_TEST_DB_PATH: databasePath },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+
     children.push(child);
     let output = '';
     let errors = '';
+
     const locked = new Promise<void>((resolve, reject) => {
       child.stdout.on('data', (data) => {
         output += data;
+
         if (output.includes('LOCKED')) resolve();
       });
       child.stderr.on('data', (data) => (errors += data));
@@ -16657,15 +18372,18 @@ describe('host-owned durable maintenance fence', () => {
         if (exitCode !== 0) reject(new Error(errors || 'Bun transaction failed'));
       });
     });
+
     await locked;
     expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow();
     expect(store.readMaintenanceFence()).toBeNull();
+
     const finished = new Promise<void>((resolve, reject) => {
       child.on('error', reject);
       child.on('close', (exitCode) =>
         exitCode === 0 ? resolve() : reject(new Error(errors || 'Bun transaction failed')),
       );
     });
+
     child.stdin.end('release\n');
     await finished;
     const receipt = store.acquireMaintenanceFence(maintenanceBinding());
@@ -16676,9 +18394,11 @@ describe('host-owned durable maintenance fence', () => {
   test('never imports authoritative state without a held maintenance receipt', () => {
     const seed = fixture();
     quiesceImportedState([seed.nextWork], seed.nextLedger);
+
     const binding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
       /held maintenance receipt required/,
     );
@@ -16699,9 +18419,11 @@ describe('host-owned durable maintenance fence', () => {
     seed.nextWork.binding.project_ids = ['foreign'];
     firstTicket(seed.nextLedger).project_ids = ['foreign'];
     firstTicket(seed.nextLedger).contour_keys[1] = 'project:tenant/foreign';
+
     const binding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     setFixtureField(firstOf(binding.work, 'reconciliation work binding'), 'identity', {
       ...identity,
       project_ids: ['foreign'],
@@ -16728,10 +18450,12 @@ describe('host-owned durable maintenance fence', () => {
     firstTicket(seed.nextLedger).active_resources = [];
     firstTicket(seed.nextLedger).expires_at = null;
     commitHostState(seed);
+
     const foreignAuthority = new HostStateStore(database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       projectIds: ['foreign'],
     });
+
     expect(() =>
       foreignAuthority.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: ['foreign'] }),
     ).toThrow(/excludes persisted project/);
@@ -16750,10 +18474,12 @@ describe('host-owned durable maintenance fence', () => {
     expect(store.readHostStateSnapshot(identity).work).toBeNull();
     const current = store.readHostStateSnapshot(identity);
     expect(current.maintenanceGeneration).toBe(1);
+
     const saved = commitHostState({
       ...fixture(),
       expectedMaintenanceGeneration: current.maintenanceGeneration,
     });
+
     expect(saved.maintenanceGeneration).toBe(1);
   });
 
@@ -16869,12 +18595,14 @@ describe('host-owned durable maintenance fence', () => {
     firstTicket(seed.nextLedger).active_resources = [];
     firstTicket(seed.nextLedger).expires_at = null;
     const binding = reconciliationBinding({ workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) } });
+
     for (const field of ['operation_id', 'manifest_digest', 'request_digest', 'bindings_digest', 'closure_digest']) {
       const changed = { ...binding, [field]: field === 'operation_id' ? 'different-operation' : '0'.repeat(64) };
       expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, changed, receipt)).toThrow(
         /maintenance fence does not bind reconciliation gate/,
       );
     }
+
     expect(database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count).toBe(0);
     const gate = store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
     expect(gate.status).toBe('open');
@@ -16889,17 +18617,21 @@ describe('host-owned durable maintenance fence', () => {
     const seed = fixture();
     quiesceImportedState([seed.nextWork], seed.nextLedger);
     seed.nextWork.execution.status = 'active';
+
     const activeBinding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, activeBinding, receipt)).toThrow(
       /imported active work requires a lease/,
     );
     expect(database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count).toBe(0);
     seed.nextWork.execution.status = 'suspended';
+
     const suspendedBinding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     expect(store.importReconciledHostState([seed.nextWork], seed.nextLedger, suspendedBinding, receipt).status).toBe(
       'open',
     );
@@ -16914,11 +18646,13 @@ describe('host-owned durable maintenance fence', () => {
     const fence = store.acquireMaintenanceFence(maintenanceBinding());
     const binding = reconciliationBinding(saved);
     const wrong = { ...binding, closure_digest: '0'.repeat(64) };
+
     for (const field of ['manifest_digest', 'bindings_digest', 'closure_digest']) {
       expect(() => store.openReconciliationGate({ ...binding, [field]: '0'.repeat(64) }, fence)).toThrow(
         /maintenance fence does not bind/,
       );
     }
+
     expect(store.readReconciliationGate()).toBeNull();
     expect(store.openReconciliationGate(binding, fence).status).toBe('open');
     expect(() => store.reserveReconciliationRestore(wrong, fence)).toThrow(/maintenance fence does not bind/);
@@ -16940,23 +18674,29 @@ describe('host-owned durable maintenance fence', () => {
       const seed = fixture();
       quiesceImportedState([seed.nextWork], seed.nextLedger);
       const held = status === 'held';
+
       const workVersion = held
         ? { revision: 1, digest: canonicalJsonDigest(seed.nextWork) }
         : commitHostState(seed).workVersion;
+
       const binding = reconciliationBinding({ workVersion });
       const acquired = status === 'absent' ? undefined : store.acquireMaintenanceFence(maintenanceBinding());
       const receipt = held ? acquired : undefined;
       const released = acquired && !held ? await store.releaseMaintenanceFence(acquired) : undefined;
       const generation = released?.generation;
+
       const refuse = () =>
         store.openReconciliationGate(binding, receipt && { ...receipt, token: randomUUID() }, generation ? 0 : 1);
+
       const fence = store.readMaintenanceFence();
+
       if (fence) {
         const update = database.query('UPDATE agent_host_maintenance SET digest=? WHERE workspace_id=?');
         update.run('0'.repeat(64), workspace);
         expect(refuse).toThrow('maintenance fence checksum or identity invalid');
         update.run(canonicalJsonDigest(fence), workspace);
       }
+
       expect(refuse).toThrow(
         held ? 'maintenance fence receipt stale or forged' : 'maintenance generation is stale or missing',
       );
@@ -16965,22 +18705,29 @@ describe('host-owned durable maintenance fence', () => {
 
       const nativeQuery = database.query.bind(database);
       let fenceReads = 0;
+
       const observedQuery: typeof database.query = (sql) => {
         if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
+
         return nativeQuery(sql);
       };
+
       const query = spyOn(database, 'query').mockImplementation(observedQuery);
+
       const readOnce = <T>(operation: () => T): T => {
         fenceReads = 0;
         const result = operation();
         expect(fenceReads).toBe(1);
+
         return result;
       };
+
       try {
         if (receipt) {
           const importState = () => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
           expect(readOnce(importState).status).toBe('open');
         }
+
         const open = () => store.openReconciliationGate(binding, receipt, generation);
         const gate = readOnce(open);
         expect(readOnce(open)).toEqual(gate);
@@ -16991,6 +18738,7 @@ describe('host-owned durable maintenance fence', () => {
       } finally {
         query.mockRestore();
       }
+
       expect(store.readMaintenanceFence()).toEqual(fence);
       preserveHostFixtureRoot = false;
     },
@@ -17005,9 +18753,11 @@ describe('host-owned reconciliation rollback gate', () => {
     seed.nextLedger.revision = 9;
     expect(() => commitHostState(seed)).toThrow(/advance exactly once/);
     quiesceImportedState([seed.nextWork], seed.nextLedger);
+
     const binding = reconciliationBinding({
       workVersion: { revision: 7, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     store = maintenanceStore();
     const fence = store.acquireMaintenanceFence(maintenanceBinding());
     const gate = store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, fence);
@@ -17064,6 +18814,7 @@ describe('host-owned reconciliation rollback gate', () => {
     quiesceImportedState([first.nextWork, second.nextWork], ledger);
     const firstIdentity = identity;
     const secondIdentity = { ...identity, work_id: 'other' };
+
     const migrationSource = {
       source_schema: 'WorkCheckpoint/v2',
       source_sha256: 'a'.repeat(64),
@@ -17071,6 +18822,7 @@ describe('host-owned reconciliation rollback gate', () => {
       source_revision: second.nextWork.binding.work_source_revision,
       original_run_id: null,
     } satisfies Parameters<typeof workMigrationId>[0];
+
     second.nextWork.execution.run_id = null;
     second.nextWork.migration = {
       schema: 'WorkMigrationLineage/v1',
@@ -17080,6 +18832,7 @@ describe('host-owned reconciliation rollback gate', () => {
       rebind_status: 'pending',
       rebind_receipt: null,
     };
+
     const binding = {
       ...reconciliationBinding({ workVersion: { revision: 7, digest: canonicalJsonDigest(first.nextWork) } }),
       work: [
@@ -17087,6 +18840,7 @@ describe('host-owned reconciliation rollback gate', () => {
         { identity: firstIdentity, version: { revision: 7, digest: canonicalJsonDigest(first.nextWork) } },
       ],
     };
+
     store = maintenanceStore();
     const fence = store.acquireMaintenanceFence(maintenanceBinding());
     const hostRows = database.query('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id');
@@ -17112,9 +18866,11 @@ describe('host-owned reconciliation rollback gate', () => {
     seed.nextWork.revision = 7;
     seed.nextWork.lifecycle.revision = 7;
     quiesceImportedState([seed.nextWork], seed.nextLedger);
+
     const binding = reconciliationBinding({
       workVersion: { revision: 7, digest: canonicalJsonDigest(seed.nextWork) },
     });
+
     database.exec(
       "CREATE TRIGGER deny_gate_import BEFORE INSERT ON agent_host_reconciliation BEGIN SELECT RAISE(ABORT, 'injected import failure'); END",
     );
@@ -17351,6 +19107,7 @@ describe('host SQLite governance persistence', () => {
     'rejects a forged reservation %s without changing persisted bytes',
     (field) => {
       const reserved = reserveRequiredOperation(store, 'operations', operationKey, requestDigest);
+
       const forged = {
         ...reserved,
         [field]: {
@@ -17360,6 +19117,7 @@ describe('host SQLite governance persistence', () => {
           revision: 2,
         }[field],
       };
+
       const rows = governanceRows();
       expect(() => store.transitionOperation(forged, 'commit_unknown')).toThrow(/fencing/);
       expect(governanceRows()).toEqual(rows);
@@ -17368,39 +19126,48 @@ describe('host SQLite governance persistence', () => {
   test('corrupt payload, row identity, revision or store identity fails closed', () => {
     store.reserveOperation('operations', operationKey, requestDigest);
     const original = requiredValue(governanceRows()[0], 'original governance row');
+
     const corruptions: readonly { column: string; value: SQLQueryBindings }[] = [
       { column: 'payload', value: '{}' },
       { column: 'revision', value: 8 },
       { column: 'digest', value: '0'.repeat(64) },
     ];
+
     for (const { column, value } of corruptions) {
       database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(value);
       const corruptRows = governanceRows();
+
       const corruptStores = database
         .query<GovernanceStoreSqlRow, []>('SELECT * FROM agent_host_governance_stores')
         .all();
+
       expect(() => store.inspectOperation('operations', operationKey)).toThrow();
       expect(governanceRows()).toEqual(corruptRows);
       expect(database.query<GovernanceStoreSqlRow, []>('SELECT * FROM agent_host_governance_stores').all()).toEqual(
         corruptStores,
       );
+
       const originalValues: Readonly<Record<string, SQLQueryBindings>> = {
         payload: original.payload,
         revision: original.revision,
         digest: original.digest,
       };
+
       const originalValue = requiredValue(originalValues[column], `original governance ${column}`);
       database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(originalValue);
     }
+
     database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('foreign');
     const foreignRows = governanceRows();
     expect(() => store.inspectOperation('foreign', operationKey)).toThrow(/row integrity/);
     expect(governanceRows()).toEqual(foreignRows);
     database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('operations');
     database.query<never, [string]>('UPDATE agent_host_governance_stores SET digest=?').run('0'.repeat(64));
+
     const corruptStoreRows = database
       .query<GovernanceStoreSqlRow, []>('SELECT * FROM agent_host_governance_stores')
       .all();
+
     const corruptGovernanceRows = governanceRows();
     expect(() => store.inspectOperation('operations', operationKey)).toThrow(/identity/);
     expect(governanceRows()).toEqual(corruptGovernanceRows);
@@ -17441,6 +19208,7 @@ describe('host SQLite governance persistence', () => {
   });
   test('approval commits its unknown marker before callback and never replays a successful or throwing callback', async () => {
     let calls = 0;
+
     const apply = async () => {
       calls++;
       expect(database.inTransaction).toBe(false);
@@ -17448,6 +19216,7 @@ describe('host SQLite governance persistence', () => {
         'commit_unknown',
       );
     };
+
     await store.consumeApproval('approvals', approvalBinding(), apply);
     expect(parseJsonRecord(governanceRows()[0]?.payload ?? '').status).toBe('applied');
     const generation = parseJsonRecord(governanceRows()[0]?.payload ?? '').store_generation;
@@ -17475,12 +19244,14 @@ describe('host SQLite governance persistence', () => {
   test('undefined approval callback rejection leaves durable UNKNOWN and cannot be retried', async () => {
     const binding = { ...approvalBinding(), approval_id: 'approval-undefined' };
     let calls = 0;
+
     const rejection = await rejectionReason(
       store.consumeApproval('approvals', binding, async () => {
         calls++;
         throw undefined;
       }),
     );
+
     expect(rejection).toBeUndefined();
     expect(calls).toBe(1);
 
@@ -17491,19 +19262,24 @@ describe('host SQLite governance persistence', () => {
           .find((row) => recordAt(row, 'binding').approval_id === binding.approval_id),
         'undefined outcome approval receipt',
       );
+
     expect(approvalRecord().status).toBe('commit_unknown');
     reopenStore();
     expect(approvalRecord().status).toBe('commit_unknown');
     const retainedRows = governanceRows();
+
     const retainedStores = database
       .query<GovernanceStoreSqlRow, []>('SELECT * FROM agent_host_governance_stores')
       .all();
+
     const retryFailure = await rejectionReason(
       store.consumeApproval('approvals', binding, async () => {
         calls++;
       }),
     );
+
     expect(retryFailure).toBeInstanceOf(Error);
+
     if (!(retryFailure instanceof Error)) throw new Error('UNKNOWN approval replay must return a typed denial.');
     expect(retryFailure.message).toBe('workflow approval receipt replay or commit unknown');
     expect(calls).toBe(1);
@@ -17542,12 +19318,14 @@ describe('host SQLite governance persistence', () => {
     const other = new HostStateStore(otherDb, workspace);
     let release!: () => void;
     let calls = 0;
+
     const pending = store.consumeApproval('approvals', approvalBinding(), async () => {
       calls++;
       await new Promise<void>((resolve) => {
         release = resolve;
       });
     });
+
     await Promise.resolve(
       expect(
         other.consumeApproval('approvals', approvalBinding(), async () => {
@@ -17572,6 +19350,7 @@ describe('host SQLite governance persistence', () => {
     store.transitionOperation = () => {
       throw new Error('replaced method');
     };
+
     await adapter.markCommitStarted(reservation);
     const other = new HostStateStore(database, workspace);
     expect(() =>
@@ -17608,12 +19387,14 @@ describe('host SQLite governance persistence', () => {
       configRevision: 1,
       permittedOperations: ['workflow'],
     };
+
     const services = {
       resolveIdentity: () => null,
       verifyApproval: () => null,
       runtimeRevision: () => ({}),
       casWriter: () => {},
     };
+
     expect(() =>
       invokeMalformedTrustedHostInput({
         authentication,
@@ -17621,12 +19402,14 @@ describe('host SQLite governance persistence', () => {
       }),
     ).toThrow(/share one host state owner/);
     expect(() => invokeMalformedTrustedHostInput({ authentication, services })).not.toThrow();
+
     const attemptsWithoutOwner = {
       claimWorkflowAssignment: store.claimWorkflowAssignment.bind(store),
       completeWorkflowAttempt: store.completeWorkflowAttempt.bind(store),
       markWorkflowAttemptUncertain: store.markWorkflowAttemptUncertain.bind(store),
       abortUnstartedWorkflowAttempt: store.abortUnstartedWorkflowAttempt.bind(store),
     };
+
     expect(() =>
       invokeMalformedTrustedHostInput({
         authentication,
@@ -17645,6 +19428,7 @@ describe('host SQLite governance persistence', () => {
       configRevision: 1,
       permittedOperations: ['workflow'],
     };
+
     const services = {
       governanceCapability: store.governanceCapability,
       resolveIdentity: () => null,
@@ -17652,6 +19436,7 @@ describe('host SQLite governance persistence', () => {
       runtimeRevision: () => ({}),
       casWriter: () => {},
     };
+
     for (const workflowAttempts of [null, 1, 'attempts']) {
       expect(() =>
         invokeMalformedTrustedHostInput({
@@ -17660,6 +19445,7 @@ describe('host SQLite governance persistence', () => {
         }),
       ).toThrow(/trusted attempt persistence service is invalid/);
     }
+
     const methods = {
       governanceCapability: store.governanceCapability,
       claimWorkflowAssignment: () => {},
@@ -17667,6 +19453,7 @@ describe('host SQLite governance persistence', () => {
       markWorkflowAttemptUncertain: () => {},
       abortUnstartedWorkflowAttempt: () => {},
     };
+
     for (const method of [
       'claimWorkflowAssignment',
       'completeWorkflowAttempt',
@@ -17682,12 +19469,14 @@ describe('host SQLite governance persistence', () => {
         }),
       ).toThrow(/trusted attempt persistence service is invalid/);
     }
+
     expect(() =>
       invokeMalformedTrustedHostInput({
         authentication,
         services: { ...services, workflowAttempts: { ...methods, reconciliationPrincipal: '' } },
       }),
     ).toThrow(/trusted reconciliation principal is required/);
+
     for (const service of [
       'resolveWorkExecutionContext',
       'dispatchWorkflowAssignment',
@@ -17701,6 +19490,7 @@ describe('host SQLite governance persistence', () => {
         }),
       ).toThrow(/invalid/);
     }
+
     for (const method of [
       'claimWorkflowAssignmentWithApproval',
       'beginWorkflowAttemptEffect',
@@ -17730,6 +19520,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     ['bug_fix', 'bug_fix', 'bug', 'azure', 'Bug'],
     ['task_execution', 'task_execution', 'task', 'azure', 'Task'],
   ];
+
   test.each(workflowCases)(
     'real Mastra + SQLite executes and resumes %s without repeated dispatch (fixture host identity)',
     async (workflowId, intent, kind, provider, providerType) => {
@@ -17740,6 +19531,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         ['schemas', 'instructions', 'TESTING.md'],
         'runtime',
       );
+
       const yaml = (
         await readFile(new URL('../../templates/agent-runtime.config.template.v1.yaml', import.meta.url), 'utf8')
       )
@@ -17751,6 +19543,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
           '{{PRODUCT_PREFIX}}',
           runtimeConfigPrefix(firstOf(identity.project_ids, 'workflow project identity')),
         );
+
       await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), yaml);
       const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
       await mkdir(path.join(root, 'docs/agent-instructions'), { recursive: true });
@@ -17785,6 +19578,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         identity.repository_id,
         identity.project_ids,
       ).integrations_digest;
+
       const workItem = {
         schema: 'WorkItem/v1',
         id: 'external-work',
@@ -17798,6 +19592,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         labels: [],
         risk_flags: [],
       };
+
       const initial = fixture();
       Object.assign(initial.nextWork.binding, {
         integrations_digest: identity.integrations_digest,
@@ -17810,8 +19605,10 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       initial.nextWork.lifecycle.config_binding.config_digest = initial.nextWork.binding.config_digest;
       initial.nextWork.execution.phase = requiredRuntimeWorkflow(config, workflowId).entry_stage;
       const original = commitHostState(initial);
+
       let dispatches = 0,
         validations = 0;
+
       const run = async (stateStore: HostStateStore) => {
         let workflowApprovalStoreId: string | undefined;
         stateStore = new HostStateStore(database, workspace, undefined, undefined, {
@@ -17828,9 +19625,11 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
               approved_at: new Date(Date.now() - 1000).toISOString(),
               expires_at: new Date(Date.now() + 60_000).toISOString(),
             };
+
             return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
           },
         });
+
         const workflowAttempts = {
           governanceCapability: stateStore.governanceCapability,
           claimWorkflowAssignment: stateStore.claimWorkflowAssignment.bind(stateStore),
@@ -17853,6 +19652,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         };
         // Identity, lifecycle permission and artifact validation are fixture services;
         // Mastra execution and every attempt admission/outcome use the actual store.
+
         const host = await createTrustedHostComposition(
           createTestTrustedHostLauncherCapability({
             authentication: {
@@ -17872,6 +19672,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
               resolveWorkExecutionContext: (request) => {
                 const state = readPresentSnapshot(stateStore, identity),
                   ticket = firstTicket(state.ledger);
+
                 return {
                   schema: 'WorkExecutionContext/v1',
                   binding: state.work.binding,
@@ -17899,6 +19700,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
                 expect(attempt.status).toBe('started');
                 const persisted = readPresentSnapshot(stateStore, identity).work.execution.assignment_attempts;
                 expect(persisted.find((entry) => entry.attempt_id === attempt.attempt_id)).toEqual(attempt);
+
                 return { role: invocation.assignment.role, stage: invocation.stage.id };
               },
               validateWorkflowAssignmentResult: (invocation, result) => {
@@ -17923,15 +19725,18 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
             },
           }),
         );
+
         const workflowHost = requiredValue(host.workflowHostCapability, 'workflow host capability');
         workflowApprovalStoreId = workflowHost.storeId;
         const approval = { ...approvalBinding(), approval_id: workflowId };
+
         if (dispatches === 0) {
           await workflowHost.consumeApproval(approval, async () => {
             const row = requiredValue(
               governanceRows().find((entry) => entry.kind === 'approval'),
               'approval row',
             );
+
             expect(parseJsonRecord(row.payload).status).toBe('commit_unknown');
           });
         } else {
@@ -17943,6 +19748,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
             ).rejects.toThrow(/replay/),
           );
         }
+
         const graph = createConfiguredMastra(
           root,
           {
@@ -17962,14 +19768,18 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
             ),
           },
         );
+
         return graph.dispatch(workItem.id);
       };
+
       const first = await run(store);
       expect(first.workflowId).toBe(workflowId);
       expect(first.failedAssignments).toEqual([]);
+
       const expected = requiredRuntimeWorkflow(config, workflowId).stages.flatMap((stage) =>
         stage.assignments.filter((assignment) => !assignment.risk_flags?.length),
       );
+
       expect(dispatches).toBe(expected.length);
       expect(validations).toBe(expected.length);
       const saved = readPresentSnapshot(store, identity);
@@ -18013,12 +19823,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const request = reconciliationRequest(started);
     const before = readPresentSnapshot(store, identity);
     await Promise.resolve(expect(store.reconcileWorkflowAttempt(request)).rejects.toThrow(/verifier required/));
+
     for (const response of [null, true, { accepted: true }]) {
       await Promise.resolve(
         expect(invokeMalformedReconciliationResponse(database, request, response)).rejects.toThrow(),
       );
       expect(store.readHostStateSnapshot(identity)).toEqual(before);
     }
+
     const verified = verifyingStore(database, reconciliationAuthorization);
     const completed = await verified.reconcileWorkflowAttempt(request);
     expect(requiredValue(completed.attempt.reconciliation, 'completed reconciliation receipt').attempt_id).toBe(
@@ -18038,29 +19850,37 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const started = store.claimWorkflowAttempt(attemptRequest());
     const request = reconciliationRequest(started);
     const verifierCalls = { count: 0 };
+
     const verified = verifyingStore(database, (input, state) => {
       verifierCalls.count++;
+
       return reconciliationAuthorization(input, state);
     });
+
     const completed = await verified.reconcileWorkflowAttempt(request);
     const beforeReplay = readPresentSnapshot(store, identity);
     reopenStore();
+
     const reopened = verifyingStore(database, () => {
       verifierCalls.count++;
       throw new Error('replay must not reverify');
     });
+
     expect(await reopened.reconcileWorkflowAttempt(request)).toEqual(completed);
     expect(reopened.readHostStateSnapshot(identity)).toEqual(beforeReplay);
     expect(verifierCalls.count).toBe(1);
+
     const changedInputs: readonly WorkflowAttemptReconciliationRequest[] = [
       { ...request, result: { recovered: 'changed' } },
       { ...request, providerEvidence: { ...request.providerEvidence, sha256: '9'.repeat(64) } },
       { ...request, retryLease: { ticket_id: 'ticket-work', thread_id: 'changed', generation: 2 } },
     ];
+
     for (const changed of changedInputs) {
       await Promise.resolve(expect(reopened.reconcileWorkflowAttempt(changed)).rejects.toThrow(/replay binding/));
       expect(reopened.readHostStateSnapshot(identity)).toEqual(beforeReplay);
     }
+
     expect(verifierCalls.count).toBe(1);
   });
 
@@ -18088,6 +19908,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const retryTemplate = protectedInvocation(beforeRetry);
     // Bind this component invocation to the actual retained attempt, rather than the config's first stage.
     // Both calls below must deny at the Host approval boundary without persisting a new attempt.
+
     const retryInvocation: HostWorkflowAssignment = {
       ...retryTemplate,
       stage: { ...retryTemplate.stage, id: started.attempt.stage_id },
@@ -18096,6 +19917,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         permit: { ...retryTemplate.workContext.permit, stage_id: started.attempt.stage_id },
       },
     };
+
     const approvalsBeforeRetry = governanceRows();
     await Promise.resolve(
       expect(
@@ -18153,6 +19975,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       'no_effect',
       'completed',
     ]);
+
     if (performance.now() >= deadline) throw new Error('Host no-effect retry fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -18173,13 +19996,16 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         /verifier required/,
       ),
     );
+
     const reopened = verifyingStore(database, () => {
       throw new Error('exact replay must not reverify');
     });
+
     expect(await reopened.reconcileWorkflowAttempt(request)).toEqual(reconciled);
     expect(reopened.readHostStateSnapshot(identity)).toEqual(persisted);
 
     const retryLease = requiredValue(request.retryLease, 'no-effect retry lease');
+
     const changedInputs: readonly WorkflowAttemptReconciliationRequest[] = [
       { ...request, decision: { ...decision, sha256: '9'.repeat(64) } },
       { ...request, providerEvidence: { ...request.providerEvidence, sha256: '9'.repeat(64) } },
@@ -18187,6 +20013,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       { ...request, expectedWork: { ...request.expectedWork, digest: '9'.repeat(64) } },
       { ...request, expectedLedger: { ...request.expectedLedger, digest: '9'.repeat(64) } },
     ];
+
     for (const changed of changedInputs) {
       await Promise.resolve(expect(reopened.reconcileWorkflowAttempt(changed)).rejects.toThrow(/replay binding/));
       expect(reopened.readHostStateSnapshot(identity)).toEqual(persisted);
@@ -18228,6 +20055,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       const readPersisted = prepared.hostStore.readHostStateSnapshot.bind(prepared.hostStore);
       const before = readPersisted(identity);
       const callsBefore = { ...prepared.calls };
+
       if (changed === 'proof') {
         prepared.writeJson(prepared.proofPath, {
           ...prepared.proof,
@@ -18255,6 +20083,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         prepared.operationStore.readHostStateSnapshot = (requestIdentity) => {
           const current = presentSnapshot(readCurrent(requestIdentity));
           const work = clone(current.work);
+
           return {
             ...current,
             work: {
@@ -18277,13 +20106,17 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     async (field) => {
       commitHostState(fixture());
       const started = store.claimWorkflowAttempt(attemptRequest());
+
       const request = reconciliationRequest(started),
         before = store.readHostStateSnapshot(identity);
+
       const verified = verifyingStore(database, (input, state) => {
         const authorization = reconciliationAuthorization(input, state);
         Reflect.set(authorization, field, '9'.repeat(64));
+
         return authorization;
       });
+
       await Promise.resolve(
         expect(verified.reconcileWorkflowAttempt(request)).rejects.toThrow(/differs from transition/),
       );
@@ -18298,10 +20131,12 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       const started = store.claimWorkflowAttempt(attemptRequest());
       const request = reconciliationRequest(started);
       let changed: HostSnapshot | undefined;
+
       const verified = verifyingStore(database, async (input, state) => {
         expect(Object.isFrozen(input)).toBe(true);
         expect(Object.isFrozen(state.work)).toBe(true);
         expect(database.inTransaction).toBe(false);
+
         if (kind === 'work') store.claimWorkflowAttempt(attemptRequest(undefined, 1));
         else {
           const foreign = fixture('other', 'file:src/other.ts');
@@ -18311,9 +20146,12 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
           includeExistingLedger(foreign, ledger);
           commitHostState(foreign);
         }
+
         changed = store.readHostStateSnapshot(identity) ?? undefined;
+
         return reconciliationAuthorization(input, state);
       });
+
       await Promise.resolve(expect(verified.reconcileWorkflowAttempt(request)).rejects.toThrow(/compare-and-swap/));
       expect(requiredValue(changed, 'changed host snapshot')).toEqual(store.readHostStateSnapshot(identity));
     },
@@ -18324,13 +20162,18 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     initial.nextWork.contracts.decisions.push(decision);
     commitHostState(initial);
     const started = store.claimWorkflowAttempt(attemptRequest());
+
     const request = reconciliationRequest(started, 'no_effect'),
       before = readPresentSnapshot(store, identity);
+
     let calls = 0;
+
     const verified = verifyingStore(database, (input, state) => {
       calls++;
+
       return reconciliationAuthorization(input, state);
     });
+
     const invalid: readonly unknown[] = [
       { ...request, decision: null },
       { ...request, retryLease: started.attempt.lease },
@@ -18338,6 +20181,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       { ...request, outcome: 'unknown' },
       { ...request, result: 'not-no-effect' },
     ];
+
     for (const input of invalid)
       await Promise.resolve(expect(invokeMalformedReconciliationRequest(verified, input)).rejects.toThrow());
     await Promise.resolve(
@@ -18352,8 +20196,10 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   test('competing reconciliation proofs commit once and a failed write leaves no authorization behind', async () => {
     commitHostState(fixture());
     const started = store.claimWorkflowAttempt(attemptRequest());
+
     const request = reconciliationRequest(started),
       before = readPresentSnapshot(store, identity);
+
     const verified = verifyingStore(database, reconciliationAuthorization);
     database.exec(
       "CREATE TRIGGER fail_resolution BEFORE UPDATE ON agent_host_state WHEN OLD.kind='work' BEGIN SELECT RAISE(ABORT, 'injected reconciliation failure'); END",
@@ -18366,13 +20212,16 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const otherDb = new Database(databasePath, { strict: true });
     handles.push(otherDb);
     const other = verifyingStore(otherDb, reconciliationAuthorization);
+
     const outcomes = await Promise.allSettled([
       verified.reconcileWorkflowAttempt(request),
       other.reconcileWorkflowAttempt(request),
     ]);
+
     expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
     const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
     const rejectionReason: unknown = requiredValue(rejected, 'rejected reconciliation outcome').reason;
+
     if (!(rejectionReason instanceof Error)) throw new Error('competing reconciliation did not reject with an Error');
     expect(rejectionReason.message).toMatch(/compare-and-swap/);
     expect(readPresentSnapshot(store, identity).workVersion.revision).toBe(before.workVersion.revision + 1);
@@ -18384,10 +20233,12 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     (status) => {
       commitHostState(fixture());
       const receipt = store.claimWorkflowAttempt(attemptRequest());
+
       const finish = (target: HostStateStore) =>
         status === 'completed'
           ? target.completeWorkflowAttempt(receipt, { answer: 'persisted' })
           : target.markWorkflowAttemptUncertain(receipt);
+
       const terminal = finish(store);
       const before = readPresentSnapshot(store, identity);
       const reopened = new Database(databasePath, { strict: true });
@@ -18396,6 +20247,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       expect(finish(other)).toEqual(terminal);
       expect(other.readHostStateSnapshot(identity)).toEqual(before);
       expect(() => other.completeWorkflowAttempt(receipt, { answer: 'different' })).toThrow(/completion binding/);
+
       if (status === 'completed')
         expect(() => other.markWorkflowAttemptUncertain(receipt)).toThrow(/completion binding/);
       expect(() => other.completeWorkflowAttempt(terminal, { answer: 'persisted' })).toThrow(/original start receipt/);
@@ -18424,7 +20276,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       principal: 'fixture:approver',
       verify: async (request) => {
         verifierCalls++;
+
         if (!allowed) return null;
+
         return verifiedWorkflowApproval(request);
       },
     });
@@ -18438,12 +20292,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
     expect(governanceRows()).toHaveLength(0);
     allowed = true;
+
     const authorized = await store.claimWorkflowAssignmentWithApproval(
       invocation,
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     expect(authorized.receipt.attempt.status).toBe('started');
     expect(requiredValue(authorized.approval, 'reserved workflow approval').status).toBe('reserved');
     expect(readPresentSnapshot(store, identity).work.execution.assignment_attempts).toHaveLength(1);
@@ -18454,12 +20310,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(completed.receipt.attempt.status).toBe('completed');
     expect(requiredValue(completed.approval, 'completed workflow approval').status).toBe('applied');
     allowed = false;
+
     const replay = await store.claimWorkflowAssignmentWithApproval(
       invocation,
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     expect(replay.receipt.attempt).toEqual(completed.receipt.attempt);
     expect(replay.approval).toBeNull();
     expect(verifierCalls).toBe(2);
@@ -18472,19 +20330,23 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
 
   test('reserved protected attempt can be aborted after restart, but provider-entry uncertainty cannot', async () => {
     let approvalId = 'approval-recovery-1';
+
     const verifier = {
       principal: 'fixture:approver',
       verify: async (request: Parameters<WorkflowAttemptApprovalVerifier['verify']>[0]) =>
         verifiedWorkflowApproval(request, approvalId),
     };
+
     store = new HostStateStore(database, workspace, undefined, undefined, verifier);
     const initial = commitHostState(fixture());
+
     const reserved = await store.claimWorkflowAssignmentWithApproval(
       protectedInvocation(initial),
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     const other = store.claimWorkflowAttempt(attemptRequest(readPresentSnapshot(store, identity), 1));
     reopenStore();
     expect(() => store.beginWorkflowAttemptEffect(reserved)).toThrow(/work version changed/);
@@ -18497,12 +20359,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(() => store.beginWorkflowAttemptEffect(reserved)).toThrow(/binding invalid/);
     approvalId = 'approval-recovery-2';
     store = new HostStateStore(database, workspace, undefined, undefined, verifier);
+
     const retry = await store.claimWorkflowAssignmentWithApproval(
       protectedInvocation(presentSnapshot(recovered)),
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     const entered = store.beginWorkflowAttemptEffect(retry);
     expect(requiredValue(entered.approval, 'commit-unknown workflow approval').status).toBe('commit_unknown');
     expect(() => store.abortUnstartedWorkflowAttempt(entered)).toThrow(/reservation receipt invalid/);
@@ -18545,20 +20409,24 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       principal: 'fixture:approver',
       verify: async (request) => {
         const receipt = verifiedWorkflowApproval(request);
+
         const { evidence_digest: _evidenceDigest, ...unsigned } = {
           ...receipt,
           expires_at: new Date(Date.now() + 800).toISOString(),
         };
+
         return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
       },
     });
     const initial = commitHostState(fixture());
+
     const reserved = await store.claimWorkflowAssignmentWithApproval(
       protectedInvocation(initial),
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     await new Promise<void>((resolve) => setTimeout(resolve, 900));
     expect(() => store.beginWorkflowAttemptEffect(reserved)).toThrow(/expired before provider entry/);
     const restored = store.abortUnstartedWorkflowAttempt(reserved);
@@ -18572,12 +20440,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         verifiedWorkflowApproval(request),
     });
     const initial = commitHostState(fixture());
+
     const reserved = await store.claimWorkflowAssignmentWithApproval(
       protectedInvocation(initial),
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     database.exec(
       "CREATE TRIGGER fail_provider_entry BEFORE UPDATE ON agent_host_governance WHEN OLD.kind='approval' BEGIN SELECT RAISE(ABORT, 'injected provider-entry failure'); END",
     );
@@ -18609,12 +20479,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
     expect(governanceRows()).toHaveLength(0);
     database.exec('DROP TRIGGER fail_protected_claim');
+
     const reserved = await store.claimWorkflowAssignmentWithApproval(
       invocation,
       '5'.repeat(64),
       'source.write',
       'approvals',
     );
+
     const entered = store.beginWorkflowAttemptEffect(reserved);
     database.exec(
       "CREATE TRIGGER fail_protected_completion BEFORE UPDATE ON agent_host_governance WHEN OLD.kind='approval' BEGIN SELECT RAISE(ABORT, 'injected protected completion failure'); END",
@@ -18639,16 +20511,20 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     let alter: (receipt: ReturnType<typeof verifiedWorkflowApproval>) => ReturnType<typeof verifiedWorkflowApproval> = (
       receipt,
     ) => receipt;
+
     store = new HostStateStore(database, workspace, undefined, undefined, {
       principal: 'fixture:approver',
       verify: async (request) => alter(verifiedWorkflowApproval(request)),
     });
     const initial = commitHostState(fixture());
     const invocation = protectedInvocation(initial);
+
     const resign = (receipt: ReturnType<typeof verifiedWorkflowApproval>) => {
       const { evidence_digest: _digest, ...unsigned } = receipt;
+
       return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
     };
+
     const changes: readonly ((
       receipt: ReturnType<typeof verifiedWorkflowApproval>,
     ) => ReturnType<typeof verifiedWorkflowApproval>)[] = [
@@ -18657,6 +20533,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       (receipt) => resign({ ...receipt, expires_at: new Date(Date.now() - 1000).toISOString() }),
       (receipt) => ({ ...receipt, evidence_digest: '0'.repeat(64) }),
     ];
+
     for (const change of changes) {
       alter = change;
       await Promise.resolve(
@@ -18738,11 +20615,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
     const input = fixture();
     const hostRows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+
     const catalog = database.query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>(
       'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name',
     );
+
     const before = hostRows.all();
     const catalogBefore = catalog.all();
+
     const invalidIdentities: readonly [WorkState, string][] = [
       [
         { ...input.nextWork, binding: { ...input.nextWork.binding, project_ids: ['zz-foreign', 'aa-foreign'] } },
@@ -18762,12 +20642,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         'request transition identity invalid',
       ],
     ];
+
     for (const [nextWork, reason] of invalidIdentities) {
       expect(() => commitHostState({ ...input, nextWork })).toThrow(reason);
       expect(hostRows.all()).toEqual(before);
       expect(catalog.all()).toEqual(catalogBefore);
       expect(database.inTransaction).toBe(false);
     }
+
     expect(Reflect.deleteProperty(input.nextWork.execution, 'assignment_attempts')).toBe(true);
     expect(() => commitHostState(input)).toThrow(/current WorkState/);
     const initial = commitHostState(fixture());
@@ -18793,6 +20675,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const started = store.claimWorkflowAssignment(protectedInvocation(initial), '5'.repeat(64));
     expect(started.attempt.status).toBe('started');
     const before = readPresentSnapshot(store, identity);
+
     const journalRows = () =>
       database
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
@@ -18803,6 +20686,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
             )
             .all()
         : null;
+
     const journal = journalRows();
     expect(() => store.readWorkSessionJournal(identity)).toThrow('journal missing for retained host effects');
     const approvals = governanceRows();
@@ -18824,6 +20708,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const first = store.claimWorkflowAttempt(attemptRequest());
     const second = store.claimWorkflowAttempt(attemptRequest(undefined, 1));
     const now = Date.now;
+
     try {
       Date.now = () => now() + 7200000;
       expect(() => store.claimWorkflowAttempt(attemptRequest(undefined, 2))).toThrow(/expired/);
@@ -18835,6 +20720,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     } finally {
       Date.now = now;
     }
+
     const revoke = next();
     revoke.nextWork.lease = null;
     const ticket = firstTicket(revoke.nextLedger);
@@ -18851,12 +20737,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     revokeTicket(terminalRevoke.nextLedger, firstTicket(terminalRevoke.nextLedger));
     commitHostState(terminalRevoke);
     const revokedSnapshot = readPresentSnapshot(store, identity);
+
     const replay = {
       ...attemptRequest(beforeRevocation, 1),
       expectedWork: revokedSnapshot.workVersion,
       expectedLedger: revokedSnapshot.ledgerVersion,
       lease: second.attempt.lease,
     };
+
     expect(store.claimWorkflowAttempt(replay).attempt).toEqual(revokedCompletion.attempt);
     expect(() => store.claimWorkflowAttempt({ ...replay, lease: { ...replay.lease, generation: 99 } })).toThrow(
       /completed replay lease binding/,
@@ -18876,6 +20764,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   test('imported migration run requires a trusted typed rebind before ordinary activation', async () => {
     const seed = fixture();
     const sourceSha256 = 'a'.repeat(64);
+
     const migration: WorkCheckpointMigrationLineage = {
       schema: 'WorkMigrationLineage/v1',
       source_schema: 'WorkCheckpoint/v2',
@@ -18894,11 +20783,13 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       rebind_status: 'pending',
       rebind_receipt: null,
     };
+
     seed.nextWork.migration = clone(migration);
     seed.nextWork.execution.status = 'suspended';
     seed.nextWork.execution.run_id = null;
     seed.nextWork.lease = null;
     const imported = commitHostState(seed);
+
     const request: Parameters<HostStateStore['rebindMigratedWork']>[0] = {
       identity,
       expectedWork: imported.workVersion,
@@ -18908,6 +20799,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       decisionPointer: 'WORK.md#typed-migration-decision',
       expectedMaintenanceGeneration: imported.maintenanceGeneration,
     };
+
     const promote = next(imported);
     promote.nextWork.execution.status = 'active';
     promote.nextWork.lease = { ticket_id: 'ticket-work', thread_id: 'thread', generation: 1 };
@@ -18917,6 +20809,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       expect(store.rebindMigratedWork(request)).rejects.toThrow(/trusted migration rebind verifier required/),
     );
     const principal = 'trusted:migration-host';
+
     const receipt: MigrationRebindAuthorization = {
       schema: 'MigrationRebind/v1',
       rebind_id: canonicalJsonDigest({
@@ -18932,7 +20825,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       source_sha256: sourceSha256,
       migration_id: migration.migration_id,
     };
+
     const verified = new HostStateStore(database, workspace, undefined, { principal, verify: () => receipt });
+
     for (const changed of [
       { ...request, sourceSha256: 'b'.repeat(64) },
       { ...request, migrationId: 'b'.repeat(64) },
@@ -18940,8 +20835,10 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       await Promise.resolve(expect(verified.rebindMigratedWork(changed)).rejects.toThrow(/source binding/));
       expect(store.readHostStateSnapshot(identity)).toEqual(imported);
     }
+
     const accepted = presentSnapshot(await verified.rebindMigratedWork(request));
     const acceptedMigration = accepted.work.migration;
+
     if (!acceptedMigration) throw new Error('accepted migration lineage is missing');
     const acceptedRunId = requiredValue(accepted.work.execution.run_id, 'rebound continuation run id');
     expect(acceptedRunId).toMatch(/^[0-9a-f-]{36}$/);
@@ -18963,6 +20860,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(store.readHostStateSnapshot(identity)).toEqual(accepted);
     const forged = next(accepted);
     const forgedMigration = forged.nextWork.migration;
+
     if (!forgedMigration?.rebind_receipt) throw new Error('accepted migration receipt fixture is missing');
     forgedMigration.rebind_receipt.decision_pointer = 'WORK.md#forged';
     forgedMigration.rebind_receipt.rebind_id = canonicalJsonDigest({
@@ -18976,12 +20874,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(store.readHostStateSnapshot(identity)).toEqual(accepted);
     const reopened = new Database(databasePath, { strict: true });
     handles.push(reopened);
+
     const replayStore = new HostStateStore(reopened, workspace, undefined, {
       principal,
       verify: () => {
         throw new Error('exact replay must not reverify');
       },
     });
+
     expect(await replayStore.rebindMigratedWork(request)).toEqual(accepted);
     await Promise.resolve(
       expect(
@@ -19034,6 +20934,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       const sourceSha256 = digestCharacter.repeat(64);
       seed.nextWork.lifecycle.phase = 'PLAN';
       seed.nextWork.lifecycle.change_kind = changeKind;
+
       const lifecycleReferences: MutableHostStateWrite['nextWork']['lifecycle']['references'] = [
         {
           schema: 'LifecycleArtifactReference/v1',
@@ -19087,6 +20988,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
           disposition: 'current',
         },
       ];
+
       seed.nextWork.lifecycle.references = lifecycleReferences;
       seed.nextWork.migration = clone({
         schema: 'WorkMigrationLineage/v1',
@@ -19151,6 +21053,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       original_run_id: null,
       continuation_run_id: null,
     };
+
     expect(workMigrationId({ ...lineage, original_run_id: 'original-run' })).not.toBe(workMigrationId(lineage));
     const seed = fixture();
     seed.nextWork.lease = null;
@@ -19170,6 +21073,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   test('accepts only a suspended ticket-sourced migration with no fabricated run, lease, or attempt', () => {
     const seed = fixture();
     const sourceSha256 = 'b'.repeat(64);
+
     const lineage: CoordinationTicketMigrationLineage = {
       schema: 'WorkMigrationLineage/v1',
       source_schema: 'CoordinationTicket/v1',
@@ -19196,6 +21100,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         exclusive_resources: ['file:agent-runtime-new/src/host-state.ts'],
       },
     };
+
     seed.nextWork.migration = clone(lineage);
     seed.nextWork.execution.status = 'suspended';
     seed.nextWork.execution.run_id = null;
@@ -19215,6 +21120,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     seed.nextWork.lease = null;
     seed.nextWork.execution.status = 'suspended';
     seed.nextWork.execution.run_id = null;
+
     const lineage: Pick<
       Extract<WorkCheckpointMigrationLineage, { source_schema: 'WorkCheckpoint/v2' }>,
       | 'schema'
@@ -19233,6 +21139,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       original_run_id: null,
       continuation_run_id: null,
     };
+
     seed.nextWork.migration = clone({
       ...lineage,
       migration_id: workMigrationId(lineage),
@@ -19240,6 +21147,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       rebind_receipt: null,
     });
     const imported = commitHostState(seed);
+
     const request: Parameters<HostStateStore['rebindMigratedWork']>[0] = {
       identity,
       expectedWork: imported.workVersion,
@@ -19248,7 +21156,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       migrationId: requiredMigration(seed.nextWork).migration_id,
       decisionPointer: 'WORK.md#typed-migration-decision',
     };
+
     const principal = 'trusted:migration-host';
+
     const authorization: MigrationRebindAuthorization = {
       schema: 'MigrationRebind/v1',
       rebind_id: canonicalJsonDigest({
@@ -19264,18 +21174,24 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       source_sha256: request.sourceSha256,
       migration_id: request.migrationId,
     };
+
     let competing: PresentHostSnapshot | undefined;
+
     const verified = new HostStateStore(database, workspace, undefined, {
       principal,
       verify: () => {
         competing = commitHostState(next(imported));
+
         return authorization;
       },
     });
+
     await Promise.resolve(expect(verified.rebindMigratedWork(request)).rejects.toThrow(/compare-and-swap|stale/));
+
     if (!competing) throw new Error('competing migration commit fixture is missing');
     expect(store.readHostStateSnapshot(identity)).toEqual(competing);
     const competingMigration = competing.work.migration;
+
     if (!competingMigration) throw new Error('competing migration lineage fixture is missing');
     expect(competingMigration.rebind_status).toBe('pending');
   });
@@ -19285,6 +21201,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     seed.nextWork.lease = null;
     seed.nextWork.execution.status = 'suspended';
     seed.nextWork.execution.run_id = null;
+
     const lineage: Pick<
       Extract<WorkCheckpointMigrationLineage, { source_schema: 'WorkCheckpoint/v2' }>,
       | 'schema'
@@ -19303,6 +21220,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       original_run_id: null,
       continuation_run_id: null,
     };
+
     seed.nextWork.migration = clone({
       ...lineage,
       migration_id: workMigrationId(lineage),
@@ -19311,6 +21229,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     });
     const imported = commitHostState(seed);
     const gate = store.openReconciliationGate(reconciliationBinding(imported));
+
     const request: Parameters<HostStateStore['rebindMigratedWork']>[0] = {
       identity,
       expectedWork: imported.workVersion,
@@ -19319,7 +21238,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       migrationId: requiredMigration(seed.nextWork).migration_id,
       decisionPointer: 'WORK.md#typed-migration-decision',
     };
+
     const principal = 'trusted:migration-host';
+
     const expectedReceipt: MigrationRebindAuthorization = {
       schema: 'MigrationRebind/v1',
       rebind_id: canonicalJsonDigest({
@@ -19335,11 +21256,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       source_sha256: request.sourceSha256,
       migration_id: request.migrationId,
     };
+
     const withMalformedAuthorizationField = (field: string, value: unknown): MigrationRebindAuthorization => {
       const malformed = { ...expectedReceipt };
       setFixtureField(malformed, field, value);
+
       return malformed;
     };
+
     const forgedReceipts: readonly (MigrationRebindAuthorization | null)[] = [
       null,
       { ...expectedReceipt, principal: 'forged' },
@@ -19351,20 +21275,25 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       withMalformedAuthorizationField('issued_run_id', 'caller-chosen-run'),
       withMalformedAuthorizationField('source_work_digest', '0'.repeat(64)),
     ];
+
     for (const forged of forgedReceipts) {
       const denied = new HostStateStore(database, workspace, undefined, { principal, verify: () => forged });
       await Promise.resolve(expect(denied.rebindMigratedWork(request)).rejects.toThrow(/authorization differs/));
       expect(store.readHostStateSnapshot(identity)).toEqual(imported);
       expect(store.readReconciliationGate()).toEqual(gate);
     }
+
     let verifyCalls = 0;
+
     const verified = new HostStateStore(database, workspace, undefined, {
       principal,
       verify: () => {
         verifyCalls++;
+
         return expectedReceipt;
       },
     });
+
     for (const stale of [
       { ...request, expectedWork: { ...request.expectedWork, digest: '0'.repeat(64) } },
       { ...request, expectedLedger: { ...request.expectedLedger, digest: '0'.repeat(64) } },
@@ -19373,6 +21302,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       expect(verifyCalls).toBe(0);
       expect(store.readHostStateSnapshot(identity)).toEqual(imported);
     }
+
     database.exec(
       "CREATE TRIGGER deny_migration_gate_close BEFORE UPDATE ON agent_host_reconciliation BEGIN SELECT RAISE(ABORT, 'injected migration gate failure'); END",
     );
@@ -19384,6 +21314,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     database.exec('DROP TRIGGER deny_migration_gate_close');
     const accepted = presentSnapshot(await verified.rebindMigratedWork(request));
     const acceptedMigration = accepted.work.migration;
+
     if (!acceptedMigration) throw new Error('accepted migration lineage is missing');
     expect(acceptedMigration.rebind_status).toBe('accepted');
     expect(requiredValue(store.readReconciliationGate(), 'accepted reconciliation gate').closed_work_version).toEqual(
@@ -19396,6 +21327,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     seed.nextWork.lease = null;
     seed.nextWork.execution.status = 'suspended';
     seed.nextWork.execution.run_id = null;
+
     const lineage: Pick<
       Extract<WorkCheckpointMigrationLineage, { source_schema: 'WorkCheckpoint/v2' }>,
       | 'schema'
@@ -19414,6 +21346,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       original_run_id: null,
       continuation_run_id: null,
     };
+
     seed.nextWork.migration = clone({
       ...lineage,
       migration_id: workMigrationId(lineage),
@@ -19422,6 +21355,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     });
     const imported = commitHostState(seed);
     store.openReconciliationGate(reconciliationBinding(imported));
+
     const request: Parameters<HostStateStore['rebindMigratedWork']>[0] = {
       identity,
       expectedWork: imported.workVersion,
@@ -19430,7 +21364,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       migrationId: requiredMigration(seed.nextWork).migration_id,
       decisionPointer: 'WORK.md#concurrent-rebind',
     };
+
     const principal = 'trusted:migration-host';
+
     const receipt: MigrationRebindAuthorization = {
       schema: 'MigrationRebind/v1',
       rebind_id: canonicalJsonDigest({
@@ -19446,19 +21382,25 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       source_sha256: request.sourceSha256,
       migration_id: request.migrationId,
     };
+
     const secondDatabase = new Database(databasePath, { strict: true });
     handles.push(secondDatabase);
     let entered = 0;
     let release!: () => void;
+
     const bothAuthorized = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     const verify = async () => {
       entered++;
+
       if (entered === 2) release();
       await bothAuthorized;
+
       return receipt;
     };
+
     const left = new HostStateStore(database, workspace, undefined, { principal, verify });
     const right = new HostStateStore(secondDatabase, workspace, undefined, { principal, verify });
     const results = await Promise.allSettled([left.rebindMigratedWork(request), right.rebindMigratedWork(request)]);
@@ -19467,6 +21409,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
     const accepted = readPresentSnapshot(store, identity);
     const acceptedMigration = accepted.work.migration;
+
     if (!acceptedMigration) throw new Error('accepted migration lineage is missing');
     expect(accepted.workVersion.revision).toBe(imported.workVersion.revision + 1);
     expect(acceptedMigration.rebind_receipt).toEqual({
@@ -19477,12 +21420,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(requiredValue(store.readReconciliationGate(), 'accepted reconciliation gate').closed_work_version).toEqual(
       accepted.workVersion,
     );
+
     const replay = new HostStateStore(database, workspace, undefined, {
       principal,
       verify: () => {
         throw new Error('replay must not authorize again');
       },
     });
+
     expect(await replay.rebindMigratedWork(request)).toEqual(accepted);
   });
 
@@ -19544,6 +21489,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const saved = commitHostState(append);
     const progressed = commitHostState(next(saved));
     expect(progressed.work.contracts.decisions).toEqual([decision]);
+
     for (const decisions of [[], [{ ...decision, sha256: '4'.repeat(64) }]]) {
       const invalid = next(progressed);
       invalid.nextWork.contracts.decisions = decisions;
@@ -19806,6 +21752,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       (data: MutableHostStateWrite) => {
         firstTicket(data.nextLedger).thread_id = 'other';
         const lease = data.nextWork.lease;
+
         if (!lease) throw new Error('fixture lease is missing');
         lease.thread_id = 'other';
       },
@@ -20086,6 +22033,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(firstTicket(retired.ledger).status).toBe('read_only');
     expect(() => commitHostState(valid)).toThrow('state compare-and-swap conflict');
     expect(store.readHostStateSnapshot(identity)).toEqual(retired);
+
     if (performance.now() >= deadline) throw new Error('Host ticket retirement fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -20102,6 +22050,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(() => commitHostState(incomplete)).toThrow(/complete current ownership/);
 
     const bypass = fixture();
+
     const laterTicket = {
       ...clone(firstTicket(bypass.nextLedger)),
       ticket_id: 'ticket-later-generation',
@@ -20109,12 +22058,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       sequence: 2,
       claim_ids: ['claim-later-generation'],
     };
+
     const laterClaim = {
       ...clone(firstClaim(bypass.nextLedger)),
       claim_id: 'claim-later-generation',
       ticket_id: laterTicket.ticket_id,
       generation: 2,
     };
+
     Object.assign(firstTicket(bypass.nextLedger), {
       status: 'queued',
       active_resources: [],
@@ -20205,6 +22156,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const acknowledgementNotice = atIndex(acknowledge.nextLedger.notices, 0, 'acknowledged notice');
     acknowledgementNotice.status = 'acknowledged';
     const acknowledgements = acknowledgementNotice.acknowledgements;
+
     if (!Array.isArray(acknowledgements)) throw new Error('acknowledgement list fixture is missing');
     acknowledgements.push({
       actor: 'principal-other',
@@ -20258,6 +22210,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     firstClaim(release.nextLedger).resources = ['file:src/task.ts'];
     setFixtureField(requiredLease(release.nextWork), 'generation', 2);
     expect(firstTicket(commitHostStateOn(partialStore, release).ledger).active_resources).toEqual(['file:src/task.ts']);
+
     if (performance.now() >= deadline) throw new Error('Host notice resolution fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -20424,6 +22377,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     ledger.tickets.push({ ...clone(firstTicket(second.nextLedger)), sequence: 2 });
     ledger.claims.push(...clone(second.nextLedger.claims));
     quiesceImportedState([first.nextWork, second.nextWork], ledger);
+
     const binding = {
       ...reconciliationBinding({ workVersion: { revision: 7, digest: canonicalJsonDigest(first.nextWork) } }),
       work: [
@@ -20434,6 +22388,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         { identity, version: { revision: 7, digest: canonicalJsonDigest(first.nextWork) } },
       ],
     };
+
     store = maintenanceStore();
     const fence = store.acquireMaintenanceFence(maintenanceBinding());
     store.importReconciledHostState([first.nextWork, second.nextWork], ledger, binding, fence);
@@ -20467,12 +22422,14 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     (decision) => {
       preserveHostFixtureRoot = 'case failed or timed out';
       const deadline = performance.now() + 5_000;
+
       const rows = () => ({
         host: database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all(),
         journalSchema: database
           .query<SqliteNameRow, []>("SELECT name FROM sqlite_master WHERE name='agent_host_mastra_session_ledger'")
           .all(),
       });
+
       const initial = commitHostState(fixture());
       const ready = next(initial);
       ready.nextWork.lease = null;
@@ -20501,6 +22458,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       freeze.nextLedger.contours.push(contour);
       freeze.nextLedger.open_generation++;
       const frozen = commitHostState(freeze);
+
       const batch = {
         schema: 'ReleaseBatch/v1',
         batch_id: 'batch-work',
@@ -20515,6 +22473,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         status: 'ready_for_user_testing',
         created_at: '2026-09-18T00:02:00.000Z',
       };
+
       const withoutAssurance = next(frozen);
       withoutAssurance.nextLedger.batches.push(batch);
       expect(() => commitHostState(withoutAssurance)).toThrow(/requires contour assurance/);
@@ -20594,6 +22553,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       expect(rows()).toEqual(decidedRows);
       expect(governanceRows()).toEqual(governanceBefore);
       expect(store.readHostStateSnapshot(identity)).toEqual(decided);
+
       if (performance.now() >= deadline) throw new Error('Host batch decision fixture exceeded its case deadline');
       preserveHostFixtureRoot = false;
     },
@@ -20601,9 +22561,11 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
 
   test('persists canonical bytes for the same canonical state digest', () => {
     const saved = commitHostState(fixture());
+
     const rows = database
       .query<Pick<HostStateSqlRow, 'kind' | 'payload'>, []>('SELECT kind, payload FROM agent_host_state ORDER BY kind')
       .all();
+
     expect(rows).toEqual([
       { kind: 'ledger', payload: canonicalJson(saved.ledger) },
       { kind: 'work', payload: canonicalJson(saved.work) },
@@ -20718,11 +22680,13 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     (field: 'payload' | 'digest' | 'revision') => {
       commitHostState(fixture());
       const value = field === 'revision' ? 99 : 'tampered';
+
       const sql = {
         payload: "UPDATE agent_host_state SET payload=? WHERE kind='work'",
         digest: "UPDATE agent_host_state SET digest=? WHERE kind='work'",
         revision: "UPDATE agent_host_state SET revision=? WHERE kind='work'",
       }[field];
+
       database.query<never, [SQLQueryBindings]>(sql).run(value);
       expect(() => store.readHostStateSnapshot(identity)).toThrow();
     },
@@ -20744,26 +22708,32 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const memory = new Database(':memory:');
     handles.push(memory);
     let rejected: unknown;
+
     try {
       new HostStateStore(memory, workspace);
     } catch (error) {
       rejected = error;
     }
+
     if (!(rejected instanceof Error)) throw new Error('memory-backed host database was not rejected with an Error');
     expect(Reflect.get(rejected, 'code')).toBe('GAP-HOST-STATE-001');
     expect(rejected.message).toMatch(/file-backed/);
     const beforeWorkspace = store.readWorkspaceSnapshot();
     expect(beforeWorkspace.work).toEqual([]);
     expect(beforeWorkspace.ledger).toBeNull();
+
     for (const integerMode of ['number', 'bigint'] as const) {
       const bytesBefore = readFileSync(databasePath);
+
       const readonlyHandle = new Database(databasePath, {
         readonly: true,
         strict: true,
         safeIntegers: integerMode === 'bigint',
       });
+
       handles.push(readonlyHandle);
       let primaryFailure: { error: unknown } | undefined;
+
       try {
         const inspected = new HostStateStore(
           readonlyHandle,
@@ -20778,6 +22748,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
           undefined,
           true,
         );
+
         const schema = database.query<SqliteMasterRow, []>('SELECT name,sql FROM sqlite_master ORDER BY name');
         const schemaBefore = schema.all();
         const before = store.readHostStateSnapshot(identity);
@@ -20808,6 +22779,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         );
       }
     }
+
     const empty = new Database(path.join(root, 'read-only-empty.sqlite'), { create: true, strict: true });
     handles.push(empty);
     expect(
@@ -20838,6 +22810,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
       expect(() => store.readHostStateSnapshot(identity)).toThrow(/nested/);
       expect(() => commitHostState(fixture())).toThrow(/nested/);
     })();
+
     if (performance.now() >= deadline) throw new Error('Host readonly database fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
@@ -20846,58 +22819,74 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     'two independent Bun processes race on %s: exactly one commits',
     async (raceKind) => {
       const saved = commitHostState(fixture());
+
       const reservation =
         raceKind === 'governance-transition' ? store.reserveOperation('race', operationKey, requestDigest) : null;
+
       const moduleUrl = new URL('../../src/host-state.ts', import.meta.url).href;
+
       const racers: {
         child: import('node:child_process').ChildProcessWithoutNullStreams;
         ready: Promise<void>;
         done: Promise<string>;
       }[] = [];
+
       for (const number of [1, 2]) {
         const input = next(saved);
         input.nextWork.execution.phase = 'racer-' + number;
+
         const action =
           raceKind === 'work-and-ledger'
             ? `store.compareAndSwapHostState(${JSON.stringify(input)})`
             : raceKind === 'governance-reserve'
               ? `if (!store.reserveOperation('race',${JSON.stringify(operationKey)},${JSON.stringify(requestDigest)})) throw new Error('compare-and-swap conflict')`
               : `store.transitionOperation(${JSON.stringify(reservation)},${JSON.stringify(number === 1 ? 'commit_unknown' : 'aborted')})`;
+
         const code = `import { HostStateStore, openHostStateDatabase } from ${JSON.stringify(moduleUrl)};
         const db=openHostStateDatabase(${JSON.stringify(root)},${JSON.stringify(path.relative(root, databasePath))},${JSON.stringify(workspace)});
         const store=new HostStateStore(db,${JSON.stringify(workspace)}); console.log('READY');
         process.stdin.once('data',()=>{try {${action};console.log('COMMITTED');}
         catch(error){console.log(/compare-and-swap|state conflict/.test(error.message)?'CONFLICT':'ERROR:'+error.message);}finally{db.close();process.exit(0);}});`;
+
         const child = spawn(process.execPath, ['--eval', code], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         children.push(child);
+
         let output = '',
           errors = '';
+
         let readyResolve!: () => void;
+
         const ready = new Promise<void>((resolve) => {
           readyResolve = resolve;
         });
+
         child.stdout.on('data', (data) => {
           output += data;
+
           if (output.includes('READY')) readyResolve();
         });
         child.stderr.on('data', (data) => {
           errors += data;
         });
+
         const done = new Promise<string>((resolve, reject) => {
           child.on('error', reject);
           child.on('close', (code) =>
             code === 0 ? resolve(output) : reject(new Error(errors || 'race process failed')),
           );
         });
+
         const racer = { child, ready, done };
         racers.push(racer);
         await racer.ready;
       }
+
       for (const racer of racers) racer.child.stdin.end('go\n');
       const results = await Promise.all(racers.map((racer) => racer.done));
       expect(results.filter((result) => result.includes('COMMITTED'))).toHaveLength(1);
       expect(results.filter((result) => result.includes('CONFLICT'))).toHaveLength(1);
       expect(readPresentSnapshot(store, identity).work.revision).toBe(raceKind === 'work-and-ledger' ? 2 : 1);
+
       if (raceKind !== 'work-and-ledger') expect(governanceRows()).toHaveLength(1);
     },
     15000,
@@ -20919,6 +22908,7 @@ function markFixtureDelivered(
   };
   lifecycle.assurance.review_generation = 1;
   lifecycle.assurance.delivery_cycle_id = `delivery-${work.binding.lifecycle_work_id}`;
+
   const reference = (
     kind: LifecycleArtifact['kind'],
     id: string,
@@ -20942,6 +22932,7 @@ function markFixtureDelivered(
       disposition: 'current',
       ...extra,
     });
+
   const requiredKinds: readonly LifecycleArtifact['kind'][] = [
     'source_plan',
     'acceptance_manifest',
@@ -20950,6 +22941,7 @@ function markFixtureDelivered(
     'implementation_policy',
     'change_impact_pre',
   ];
+
   lifecycle.references = [
     ...requiredKinds.map((kind) => reference(kind, kind)),
     reference('execution_approval', 'approval', { decision: 'approved' }),
@@ -20968,6 +22960,7 @@ function markFixtureDelivered(
       delivery_cycle_id: lifecycle.assurance.delivery_cycle_id,
     }),
   ];
+
   for (let index = 1; index <= 3; index++) {
     lifecycle.references.push(
       reference('review_receipt', `review-${index}`, {
@@ -20984,24 +22977,29 @@ function markFixtureDelivered(
       }),
     );
   }
+
   return input;
 }
+
 async function clearContextFor(workId: string) {
   const write = async (relative: string, content: string | Uint8Array) => {
     const file = path.join(root, relative);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   };
+
   if (!(await Bun.file(path.join(root, 'agent-runtime.config.v1.yaml')).exists())) {
     await mkdir(path.join(root, '.git'));
     await write('AGENTS.md', '# Fixture\n');
     await write('AGENT.sidecar.md', '# Fixture\n');
+
     const config = (await readFile(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8'))
       .replaceAll('{{REPOSITORY}}', 'project-repository')
       .replaceAll('{{REPOSITORY_PREFIX}}', 'PROJECTREPOSITORY')
       .replaceAll('{{PRODUCT_PREFIX}}', 'PROJECT')
       .replaceAll('{{PROJECT}}', 'project')
       .replaceAll('{{BUNDLE}}', 'vida-agent');
+
     await write('agent-runtime.config.v1.yaml', config);
     await write(
       'vida-agent/schemas/documentation-policy.v1.schema.json',
@@ -21030,12 +23028,14 @@ async function clearContextFor(workId: string) {
       }) + '\n',
     );
   }
+
   const context = {
     repository_root: root,
     repository_id: 'project-repository',
     project_id: 'project',
     work_id: workId,
   };
+
   await write(
     `.agent/work/${workId}/scope.json`,
     JSON.stringify({
@@ -21049,17 +23049,22 @@ async function clearContextFor(workId: string) {
   await executeDocumentationClearOperation(input, 'baseline');
   const closeout = await executeDocumentationClearOperation(input, 'closeout');
   const record = parseJsonRecord(await readFile(path.join(root, closeout.path), 'utf8'));
+
   if (typeof record.clear_id !== 'string') throw new Error('documentation CLEAR record has no clear_id');
+
   return { context, closeout: { ...closeout, clear_id: record.clear_id } };
 }
+
 test('ten quiescent same-thread follow-ups release only their prior exact claim without Runtime acceptance', async () => {
   let clear = await clearContextFor('work');
   commitHostState(markFixtureDelivered(fixture(), clear.closeout));
   let currentId = 'work';
+
   for (let index = 1; index <= 10; index++) {
     const currentIdentity = { ...identity, work_id: currentId };
     const prior = readPresentSnapshot(store, currentIdentity);
     const journal = quiescentJournal(currentId, `run-${currentId}`);
+
     const request: Parameters<typeof suspendLocalWork>[0] = {
       store,
       identity: currentIdentity,
@@ -21071,6 +23076,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
       requestIntent: 'next_work',
       documentationContext: clear.context,
     };
+
     const suspended = suspendPresent(request);
     expect(suspended.work.execution.status).toBe('suspended');
     expect(suspended.work.lifecycle.phase).toBe('DELIVERY');
@@ -21089,6 +23095,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
     commitHostState(admission);
     currentId = nextId;
   }
+
   const latest = readPresentSnapshot(store, { ...identity, work_id: currentId });
   expect(latest.ledger.operations.filter((entry) => entry.kind === 'release')).toHaveLength(10);
   expect(latest.ledger.claims.filter((entry) => entry.status === 'active')).toHaveLength(1);
@@ -21105,6 +23112,7 @@ test('completed readonly owner release closes an expired exact lease without pha
   const initial = commitHostState(seed);
   await Bun.sleep(180);
   const journal = completedCurrentWorkflowJournal(prepared.source);
+
   const request: Parameters<typeof suspendLocalWork>[0] = {
     store,
     identity: { ...identity },
@@ -21121,6 +23129,7 @@ test('completed readonly owner release closes an expired exact lease without pha
       work_id: identity.work_id,
     },
   };
+
   expect(() => suspendLocalWork(request)).toThrow('expired');
   const released = presentSnapshot(suspendCompletedReadOnlyWork(request));
   expect(released.work.lease).toBeNull();
@@ -21142,6 +23151,7 @@ test('completed readonly owner release denies missing, reserved, failed and fore
   const prepared = await writerFixture();
   const initial = commitHostState(prepared.seed);
   const journal = completedCurrentWorkflowJournal(prepared.source);
+
   const request: Parameters<typeof suspendLocalWork>[0] = {
     store,
     identity: { ...identity },
@@ -21158,6 +23168,7 @@ test('completed readonly owner release denies missing, reserved, failed and fore
       work_id: identity.work_id,
     },
   };
+
   for (const change of [
     { observation: null },
     { observation: { status: 'reported_failed' } },
@@ -21170,6 +23181,7 @@ test('completed readonly owner release denies missing, reserved, failed and fore
     );
     expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
   }
+
   expect(() => suspendCompletedReadOnlyWork({ ...request, nativeSessionHandle: 'foreign-thread' })).toThrow(
     'same-thread lease',
   );
@@ -21183,6 +23195,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   firstClaim(prepared.seed.nextLedger).resources = ['file:src/task.ts'];
   const initial = commitHostState(prepared.seed);
   const journal = clone(completedCurrentWorkflowJournal(prepared.source));
+
   const request: Parameters<typeof suspendCompletedReadOnlyWork>[0] = {
     store,
     identity: { ...identity },
@@ -21199,6 +23212,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
       work_id: identity.work_id,
     },
   };
+
   expect(() =>
     suspendCompletedReadOnlyWork({ ...request, expectedWork: { ...initial.workVersion, revision: 0 } }),
   ).toThrow('compare-and-swap');
@@ -21237,9 +23251,12 @@ function resourceFreeFixture(id = 'work', resource = 'file:src/task.ts') {
   ticket.active_resources = resources;
   firstClaim(seed.nextLedger).resources = resources;
   seed.nextWork.binding.allowed_resources.push(...resources);
+
   return seed;
 }
+
 let sourceLeaseConfig: ReturnType<typeof loadRuntimeConfig>;
+
 async function writerFixture(
   id = 'work',
   resource = 'file:src/task.ts',
@@ -21255,8 +23272,10 @@ async function writerFixture(
   seed.nextWork.lifecycle.source_revision = source.digest;
   seed.nextWork.lifecycle.config_binding.config_digest = seed.nextWork.binding.config_digest;
   firstTicket(seed.nextLedger).source_revision = source.digest;
+
   return { seed, source };
 }
+
 function writerAcquire(host: PresentHostSnapshot) {
   return presentSnapshot(
     acquireLocalSourceWriterLease({
@@ -21275,6 +23294,7 @@ function writerAcquire(host: PresentHostSnapshot) {
     }),
   );
 }
+
 test('lazy ownership: execution-only intake admits and configured writer acquires exact claims', async () => {
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
@@ -21294,6 +23314,7 @@ test('lazy ownership: execution-only intake admits and configured writer acquire
   ).toEqual(['execution:work', 'file:src/task.ts']);
   expect(writerAcquire(active).workVersion).toEqual(active.workVersion);
 });
+
 test('lazy ownership: source drift and readonly assignment cannot acquire a writer claim', async () => {
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
@@ -21314,6 +23335,7 @@ test('lazy ownership: source drift and readonly assignment cannot acquire a writ
   expect(() => writerAcquire(initial)).toThrow('declared source changed');
   expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
 });
+
 test('lazy ownership: same-file writers queue FIFO while disjoint project writer proceeds', async () => {
   const first = writerAcquire(commitHostState((await writerFixture()).seed));
   const secondSeed = (await writerFixture('second')).seed;
@@ -21340,6 +23362,7 @@ test('lazy ownership: same-file writers queue FIFO while disjoint project writer
     ).resources,
   ).toEqual(['execution:disjoint', 'file:src/disjoint.ts']);
 });
+
 test('contour resources: disjoint same-project handoff freezes independently', () => {
   const first = commitHostState(fixture());
   const secondSeed = includeExistingLedger(fixture('other', 'file:src/other.ts'), first.ledger);
@@ -21356,9 +23379,11 @@ test('contour resources: disjoint same-project handoff freezes independently', (
   expect(atIndex(frozen.ledger.contours, 0, 'frozen contour').work_ids).toEqual(['work']);
   expect(atIndex(frozen.ledger.tickets, 1, 'active frozen contour ticket').status).toBe('active');
 });
+
 test('contour resources: explicit shared resource and three queued file aliases preserve FIFO component', () => {
   const first = commitHostState(fixture());
   let current = first;
+
   for (const id of ['second', 'third']) {
     const seed = fixture(id, 'file:src/task.ts');
     seed.nextWork.lease = null;
@@ -21373,6 +23398,7 @@ test('contour resources: explicit shared resource and three queued file aliases 
     seed.expectedLedger = current.ledgerVersion;
     current = commitHostState(seed);
   }
+
   const ready = next(readPresentSnapshot(store, identity));
   ready.nextWork.lease = null;
   firstTicket(ready.nextLedger).status = 'ready_for_handoff';
@@ -21393,11 +23419,13 @@ async function unknownReadonlyFixture(
 }> {
   const prepared = await writerFixture('work', 'file:src/task.ts', config);
   const seed = resourceFree ? prepared.seed : fixture();
+
   if (!resourceFree) {
     seed.nextWork.binding = prepared.seed.nextWork.binding;
     seed.nextWork.lifecycle = prepared.seed.nextWork.lifecycle;
     firstTicket(seed.nextLedger).source_revision = prepared.source.digest;
   }
+
   const initial = commitHostState(seed);
   const journal = ownerRecoveryPreviewJournal();
   journal.resume_status = 'issued_outcome_uncertain';
@@ -21411,6 +23439,7 @@ async function unknownReadonlyFixture(
   firstJournalItem(journal).request.scope_digest = prepared.source.digest;
   journal.version = { revision: 1, digest: canonicalJsonDigest(journal.state) };
   persistJournalFixture(journal);
+
   return { initial, journal, request: { ...ownerRecoveryPreviewRequest(initial, journal), config } };
 }
 
@@ -21428,6 +23457,7 @@ test.each(['reported_complete', 'reported_failed'])(
       .run(2, canonicalJson(journal.state), journal.version.digest);
     const stale = clone(journal);
     const observed = firstJournalItem(journal).observation;
+
     if (!observed) throw new Error('terminal observation fixture is missing');
     observed.summary = 'Concurrent terminal evidence';
     database
@@ -21438,6 +23468,7 @@ test.each(['reported_complete', 'reported_failed'])(
     const beforeRow = database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
     const suspendRequest = { ...request, journal: stale };
     Reflect.deleteProperty(suspendRequest, 'config');
+
     if (status === 'reported_complete')
       expect(() => suspendCompletedReadOnlyWork(suspendRequest)).toThrow('session journal CAS changed');
     else expect(() => suspendLocalWork(suspendRequest)).toThrow('session journal CAS changed');
@@ -21447,6 +23478,7 @@ test.each(['reported_complete', 'reported_failed'])(
     );
   },
 );
+
 test('issued readonly release: expired exact owner retires claims and preserves unknown journal bytes', async () => {
   const { initial, journal, request } = await unknownReadonlyFixture();
   const row = database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
@@ -21466,6 +23498,7 @@ test('issued readonly release: expired exact owner retires claims and preserves 
     expect(suspendLocalWork(request).workVersion).toEqual(released.workVersion);
   });
 });
+
 test('issued readonly release: execution-only owner releases without file ownership', async () => {
   const { request } = await unknownReadonlyFixture(true);
   const released = suspendPresent(request);
@@ -21473,9 +23506,12 @@ test('issued readonly release: execution-only owner releases without file owners
   expect(released.work.lease).toBeNull();
   expect(firstOf(released.ledger.operations, 'release operation').resources).toEqual(['execution:work']);
 });
+
 test('issued readonly release: stale journal CAS, reservation, second unknown and foreign thread deny without writes', async () => {
   const { initial, journal, request } = await unknownReadonlyFixture();
+
   type OwnerRecoveryRequest = Parameters<typeof suspendLocalWork>[0] & { journal: TestJournal };
+
   const modifications: readonly ((value: OwnerRecoveryRequest) => void)[] = [
     (value: OwnerRecoveryRequest) => {
       setFixtureField(value.journal.version, 'digest', 'f'.repeat(64));
@@ -21493,6 +23529,7 @@ test('issued readonly release: stale journal CAS, reservation, second unknown an
       setFixtureField(firstJournalItem(value.journal), 'research_normalization', {});
     },
   ];
+
   for (const modify of modifications) {
     const candidate = { ...request, journal: clone(journal) };
     modify(candidate);
@@ -21500,6 +23537,7 @@ test('issued readonly release: stale journal CAS, reservation, second unknown an
     expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
   }
 });
+
 test('issued readonly release: configured source-writing or egress rights remain blocked', async () => {
   const { initial, journal, request } = await unknownReadonlyFixture();
   const writingJournal = clone(journal);
@@ -21511,6 +23549,7 @@ test('issued readonly release: configured source-writing or egress rights remain
   );
   const wrongConfig = cloneRuntimeConfig(sourceLeaseConfig);
   const mapperProfile = wrongConfig.agents.profiles['codebase-mapper'];
+
   if (!mapperProfile) throw new Error('canonical codebase-mapper profile is missing');
   Reflect.set(mapperProfile, 'egress_policy', 'official_docs');
   ownerRecoveryPreviewExpired(() =>
@@ -21518,6 +23557,7 @@ test('issued readonly release: configured source-writing or egress rights remain
   );
   expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
 });
+
 test('issued readonly release: source drift does not block relinquishment or accept stale evidence', async () => {
   const { initial, request } = await unknownReadonlyFixture();
   await writeFile(path.join(root, 'src/task.ts'), 'changed accepted source');
@@ -21526,6 +23566,7 @@ test('issued readonly release: source drift does not block relinquishment or acc
   expect(released.work.binding).toEqual(initial.work.binding);
   expect(firstJournalItem(request.journal).observation).toBeNull();
   const sourceScope = request.journal.state.source_scope;
+
   if (!sourceScope) throw new Error('owner recovery source scope fixture is missing');
   expect(sourceScope.digest).toBe(initial.work.binding.work_source_revision);
 });
@@ -21545,16 +23586,19 @@ test('issued readonly release: later queued waiter survives owner relinquishment
   seed.expectedLedger = initial.ledgerVersion;
   const queued = commitHostState(seed);
   const before = readPresentSnapshot(store, identity);
+
   const released = suspendPresent({
     ...request,
     expectedWork: before.workVersion,
     expectedLedger: before.ledgerVersion,
   });
+
   expect(released.ledger.tickets.find((item) => item.work_id === 'later')).toEqual(
     queued.ledger.tickets.find((item) => item.work_id === 'later'),
   );
   expect(released.work.lease).toBeNull();
 });
+
 test('contour resources: explicitly claimed shared nonfile resource keeps joined handoff', () => {
   const firstSeed = fixture();
   firstSeed.nextWork.binding.allowed_resources.push('service:exclusive-report');
@@ -21596,22 +23640,27 @@ test('lazy ownership: queued writer activates after owner release without changi
   const second = commitHostState(seed);
   expect(() => writerAcquire(second)).toThrow('queued');
   const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+
   const queuedTicket = requiredValue(
     queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
     'queued second writer ticket',
   );
+
   const firstCurrent = readPresentSnapshot(store, identity);
   suspendLocalWork(ownerRecoveryPreviewRequest(firstCurrent, quiescentJournal()));
   const current = readPresentSnapshot(store, { ...identity, work_id: 'second' });
   const active = writerAcquire(current);
+
   const activated = requiredValue(
     active.ledger.tickets.find((ticket) => ticket.ticket_id === queuedTicket.ticket_id),
     'activated writer ticket',
   );
+
   expect(activated.sequence).toBe(queuedTicket.sequence);
   expect(activated.status).toBe('active');
   expect(activated.exclusive_resources).toEqual(queuedTicket.exclusive_resources);
 });
+
 test('lazy ownership: suspending queued B releases its writer intent so C acquires after A releases', async () => {
   const first = writerAcquire(commitHostState((await writerFixture()).seed));
   const seed = (await writerFixture('second')).seed;
@@ -21620,10 +23669,12 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
   const second = commitHostState(seed);
   expect(() => writerAcquire(second)).toThrow(/queued/);
   const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+
   const intent = requiredValue(
     queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
     'queued writer intent',
   );
+
   const request = ownerRecoveryPreviewRequest(queued, quiescentJournal('second', 'run-second'));
   setFixtureField(request.identity, 'work_id', 'second');
   setFixtureField(request.documentationContext, 'work_id', 'second');
@@ -21662,6 +23713,7 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
   const { initial, journal, request } = await unknownReadonlyFixture(true);
   const suspended = suspendPresent(request);
   const fakeLedger = { resume: () => journal };
+
   const resumed: unknown = await Reflect.apply(resumePausedLocalWork, undefined, [
     {
       store,
@@ -21676,7 +23728,9 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
       sourceDigest: initial.work.binding.work_source_revision,
     },
   ]);
+
   const host = readPresentSnapshot(store, identity);
+
   if (!isPlainRecord(resumed)) throw new Error('paused resume result fixture is malformed');
   expect(resumed.status).toBe('resumed');
   expect(
@@ -21699,11 +23753,14 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
 test('issued readonly release: completed official-docs predecessor does not block pending no-egress owner', async () => {
   const config = cloneRuntimeConfig(sourceLeaseConfig);
   const webProfile = config.agents.profiles['web-researcher'];
+
   if (!webProfile) throw new Error('canonical web-researcher profile is missing');
   Reflect.set(config.agents.profiles, 'web', structuredClone(webProfile));
+
   const docsStage = structuredClone(
     firstOf(requiredRuntimeWorkflow(config, 'information_research_light').stages, 'research stage'),
   );
+
   Reflect.set(docsStage, 'id', 'research_docs');
   Reflect.apply(Array.prototype.push, requiredRuntimeWorkflow(config, 'bug_fix').stages, [docsStage]);
   const { initial, journal, request } = await unknownReadonlyFixture(false, config);
@@ -21732,6 +23789,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   const failed = clone(journal);
   const completedStep = atIndex(failed.state.completed, 0, 'completed docs step');
   const completedItem = atIndex(completedStep.items, 0, 'completed docs item');
+
   if (!isPlainRecord(completedItem.observation)) throw new Error('completed docs observation fixture is missing');
   setFixtureField(completedItem.observation, 'status', 'reported_failed');
   setFixtureField(failed.version, 'digest', canonicalJsonDigest(failed.state));
@@ -21755,8 +23813,10 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   const deadline = performance.now() + 5_000;
   const prepared = await writerFixture();
   const seed = prepared.seed;
+
   const digestA = 'a'.repeat(64),
     digestB = 'b'.repeat(64);
+
   seed.nextWork.binding.runtime_source_revision = digestA;
   seed.nextWork.binding.runtime_code_digest = digestA;
   seed.nextWork.lifecycle.config_binding.runtime_code_digest = digestA;
@@ -21770,27 +23830,33 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   includeExistingLedger(seed, waiter.ledger);
   seed.expectedLedger = waiter.ledgerVersion;
   const initial = commitHostState(seed);
+
   const journal = completedRecoveryJournal(
     identity.work_id,
     requiredValue(initial.work.execution.run_id, 'recovery run id'),
     prepared.source,
   );
+
   const ownerTicket = requiredValue(
     initial.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(initial.work).ticket_id),
     'recovery owner ticket',
   );
+
   const peerTicket = requiredValue(
     initial.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(peer.work).ticket_id),
     'peer writer ticket',
   );
+
   const peerClaim = requiredValue(
     initial.ledger.claims.find((claim) => claim.ticket_id === peerTicket.ticket_id && claim.status === 'active'),
     'peer writer claim',
   );
+
   const waiterTicket = requiredValue(
     initial.ledger.tickets.find((ticket) => ticket.work_id === 'recovery-waiter' && ticket.status === 'queued'),
     'persisted FIFO waiter',
   );
+
   expect(peerTicket).toMatchObject({
     status: 'active',
     active_resources: ['execution:recovery-peer', 'file:src/task.ts'],
@@ -21809,6 +23875,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   const journalBytes = canonicalJson(journal.state);
   const journalDigest = journal.version.digest;
   const rows = readFixtureHostRows(database);
+
   const request = {
     identity,
     attempt: 1,
@@ -21820,17 +23887,21 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
     expectedMaintenanceGeneration: initial.maintenanceGeneration,
     verifyCurrent: () => ({ runtimeCodeDigest: digestB, authorityPointer: 'user:verified-current-bundle' }),
   } satisfies Parameters<typeof store.recoverExpiredLocalLease>[0];
+
   const unchanged = () => {
     expect(readFixtureHostRows(database)).toEqual(rows);
   };
+
   expect(() => store.recoverExpiredLocalLease(request)).toThrow(
     'expired lease recovery owner, fencing identity or live expiry differs',
   );
   unchanged();
   const now = Date.now;
   let recovered!: PresentHostSnapshot;
+
   try {
     Date.now = () => Date.parse(requiredValue(ownerTicket.expires_at, 'recovery ticket expiry')) + 1;
+
     for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal'] as const) {
       expect(() =>
         store.recoverExpiredLocalLease({
@@ -21842,6 +23913,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       );
       unchanged();
     }
+
     expect(() => store.recoverExpiredLocalLease({ ...request, nativeSessionHandle: 'foreign-thread' })).toThrow(
       'expired lease recovery owner, fencing identity or live expiry differs',
     );
@@ -21856,6 +23928,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
     unchanged();
     const proofError = new Error('controlled expired recovery proof');
     let observed: unknown;
+
     try {
       store.recoverExpiredLocalLease({
         ...request,
@@ -21866,8 +23939,10 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
     } catch (error) {
       observed = error;
     }
+
     expect(observed).toBe(proofError);
     unchanged();
+
     for (const authorityPointer of ['', 'bad\u0000authority', 'x'.repeat(513)]) {
       expect(() =>
         store.recoverExpiredLocalLease({
@@ -21877,6 +23952,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       ).toThrow('expired recovery authority reference invalid');
       unchanged();
     }
+
     expect(() =>
       store.recoverExpiredLocalLease({
         ...request,
@@ -21899,6 +23975,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       "CREATE TRIGGER reject_expired_recovery_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled expired recovery Journal write'); END",
     );
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       expect(() => store.recoverExpiredLocalLease(request)).toThrow('controlled expired recovery Journal write');
       unchanged();
@@ -21916,6 +23993,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
         primaryFailure,
       );
     }
+
     recovered = presentSnapshot(store.recoverExpiredLocalLease(request));
     expect(recovered.workVersion).toEqual({
       revision: initial.workVersion.revision + 1,
@@ -21940,10 +24018,12 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       config_binding: { ...initial.work.lifecycle.config_binding, runtime_code_digest: digestB },
     });
     expect(requiredLease(recovered.work).ticket_id).not.toBe(requiredLease(initial.work).ticket_id);
+
     const retired = requiredValue(
       recovered.ledger.tickets.find((ticket) => ticket.ticket_id === ownerTicket.ticket_id),
       'retired owner ticket',
     );
+
     expect(retired).toEqual({
       ...ownerTicket,
       status: 'read_only',
@@ -21951,28 +24031,34 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       blocked_resources: [],
       expires_at: null,
     });
+
     const oldClaim = requiredValue(
       initial.ledger.claims.find((claim) => claim.ticket_id === ownerTicket.ticket_id),
       'previous owner claim',
     );
+
     expect(recovered.ledger.claims.find((claim) => claim.claim_id === oldClaim.claim_id)).toEqual({
       ...oldClaim,
       status: 'recovered',
     });
+
     const successor = requiredValue(
       recovered.ledger.tickets.find((ticket) => ticket.ticket_id === requiredLease(recovered.work).ticket_id),
       'recovered owner ticket',
     );
+
     const claim = requiredValue(
       recovered.ledger.claims.find((value) => value.ticket_id === successor.ticket_id && value.status === 'active'),
       'recovered owner claim',
     );
+
     expect(successor.active_resources).toEqual(ownerTicket.active_resources);
     expect(successor.exclusive_resources).toEqual(ownerTicket.exclusive_resources);
     expect(claim.resources).toEqual(oldClaim.resources);
     expect(successor.claim_ids).toEqual([claim.claim_id]);
     expect(claim.lease_expires_at).toBe(requiredValue(successor.expires_at, 'successor expiry'));
     expect(Date.parse(requiredValue(successor.expires_at, 'successor expiry'))).toBeGreaterThan(Date.now());
+
     for (const workId of ['recovery-peer', 'recovery-waiter']) {
       expect(recovered.ledger.tickets.filter((ticket) => ticket.work_id === workId)).toEqual(
         initial.ledger.tickets.filter((ticket) => ticket.work_id === workId),
@@ -21981,6 +24067,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
         initial.ledger.claims.filter((claim) => claim.work_id === workId),
       );
     }
+
     expect(recovered.ledger.rebinds.at(-1)).toMatchObject({
       previous_ticket_id: ownerTicket.ticket_id,
       ticket_id: successor.ticket_id,
@@ -21991,12 +24078,14 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
       from_ledger_revision: initial.ledger.revision,
       to_ledger_revision: recovered.ledger.revision,
     });
+
     const stored = requiredValue(
       database
         .query<RevisionPayloadDigestSqlRow, []>('SELECT revision,payload,digest FROM agent_host_mastra_session_ledger')
         .get(),
       'recovered session ledger row',
     );
+
     expect(stored.payload).toBe(journalBytes);
     expect(stored.digest).toBe(journalDigest);
     expect(stored.revision).toBe(journal.version.revision + 1);
@@ -22056,6 +24145,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   } finally {
     Date.now = now;
   }
+
   if (performance.now() >= deadline) throw new Error('Host expired recovery fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
 });
@@ -22071,6 +24161,7 @@ async function seedExpiredIssuedSourceReportFixture() {
   writeFileSync(changedFile, readFileSync(changedFile, 'utf8') + 'fixture expired-lease writer output\n');
   const sourceAfter = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
   const summary = 'Retained expired-lease Source report';
+
   const observation = parseSessionBridgeObservation({
     schema: 'VidaSessionObservation/v1',
     action_id: issued.writer.request.action_id,
@@ -22084,8 +24175,10 @@ async function seedExpiredIssuedSourceReportFixture() {
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: ['fixture://expired-lease-source-report'],
   });
+
   const state = initialSourceState(f);
   const lease = requiredLease(state.work);
+
   const inspectionRequest = {
     schema: 'ExpiredIssuedSourceReportRecoveryRequest/v1' as const,
     identity: f.identity,
@@ -22099,6 +24192,7 @@ async function seedExpiredIssuedSourceReportFixture() {
     sourceScope: sourceAfter,
     decisionPointer: 'fixture:expired-issued-source-report-recovery',
   };
+
   return { f, host, issued, changedPath, sourceAfter, observation, state, lease, inspectionRequest };
 }
 
@@ -22126,6 +24220,7 @@ test(
         expect(inspection.changed_paths).toEqual([changedPath]);
         expect(inspection.source_write_rights).toBe(false);
         expect(inspection.runtime_acceptance).toBe(false);
+
         const request = {
           ...inspectionRequest,
           expectedWork: inspection.expected_work,
@@ -22133,33 +24228,42 @@ test(
           expectedJournal: inspection.expected_journal,
           expectedMaintenanceGeneration: inspection.expected_maintenance_generation,
         };
+
         let proofs = 0,
           readsBeforeProof = 0;
+
         const queries = spyOn(db, 'query');
+
         const verifyCurrent = () => {
           if (proofs++ === 0)
             readsBeforeProof = queries.mock.calls.filter(([sql]) =>
               sql.endsWith(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'),
             ).length;
+
           return { fixture: 'expired-issued-report-proof' };
         };
+
         let result: ReturnType<typeof host.commitExpiredIssuedSourceReport>;
+
         try {
           result = host.commitExpiredIssuedSourceReport(request, verifyCurrent);
         } finally {
           queries.mockRestore();
         }
+
         expect(readsBeforeProof).toBe(4);
         expect(proofs).toBeGreaterThanOrEqual(2);
         expect(result.journalVersion.revision).toBe(inspection.expected_journal.revision + 1);
         expect(result.work?.lease?.ticket_id.startsWith('execution-ticket-')).toBe(true);
         expect(result.work?.execution.status).toBe('active');
+
         const completedAttempt = requiredValue(
           result.work?.execution.assignment_attempts.find(
             (attempt) => attempt.attempt_id === seeded.issued.hostAttemptId,
           ),
           'recovered writer attempt',
         );
+
         expect(completedAttempt).toMatchObject({
           status: 'completed',
           result: observation,
@@ -22167,10 +24271,12 @@ test(
         });
         const journal = requiredValue(host.readWorkSessionJournal(f.identity), 'recovered Journal');
         expect(journal.state.completed).toEqual(issuedJournal.state.completed);
+
         const recoveredItem = requiredValue(
           journal.state.items.find((item) => item.request.action_id === seeded.issued.writer.request.action_id),
           'recovered Journal item',
         );
+
         expect(recoveredItem.observation).toEqual(markedObservation);
         expect(journal.state.source_scope?.digest).toBe(sourceAfter.digest);
         expect(result.ledger?.tickets.find((ticket) => ticket.ticket_id === writerTicketId)).toMatchObject({
@@ -22183,10 +24289,12 @@ test(
             (claim) => claim.status === 'active' && claim.resources.some((resource) => resource.startsWith('file:')),
           ),
         ).toEqual([]);
+
         const executionTicket = requiredValue(
           result.ledger?.tickets.find((ticket) => ticket.ticket_id === result.work?.lease?.ticket_id),
           'execution-only successor ticket',
         );
+
         expect(executionTicket.status).toBe('active');
         expect(executionTicket.exclusive_resources).toEqual(['execution:' + f.identity.work_id]);
         expect(db.inTransaction).toBe(false);
@@ -22202,6 +24310,7 @@ test(
         expect(proofs).toBe(commitProofs);
         expect(host.readWorkSessionJournal(f.identity)).toEqual(journal);
         expect(host.readHostStateSnapshot(f.identity).workVersion).toEqual(result.workVersion);
+
         if (performance.now() >= deadline)
           throw new Error('Expired issued Source report recovery exhausted its deadline');
       },
@@ -22235,6 +24344,7 @@ test(
         clockHeld = true;
         const { f, host, observation, state, inspectionRequest } = seeded;
         const db = initialSourceHostDatabase(f);
+
         const applyVersions = {
           expectedWork: state.workVersion!,
           expectedLedger: state.ledgerVersion!,
@@ -22242,6 +24352,7 @@ test(
           expectedMaintenanceGeneration: state.maintenanceGeneration,
         };
         // The writer lease is still live at this frozen instant: recovery must not fire.
+
         expect(() =>
           host.commitExpiredIssuedSourceReport({ ...inspectionRequest, ...applyVersions }, () => ({})),
         ).toThrow(/single expired same-owner claim/);
@@ -22255,10 +24366,12 @@ test(
           ),
         ).toThrow(/report body differs/);
         // A retained artifact that is not a completed report is denied.
+
         const incompleteReport = parseSessionBridgeObservation({
           ...observation,
           status: 'reported_failed',
         });
+
         expect(() =>
           host.commitExpiredIssuedSourceReport(
             { ...inspectionRequest, observation: incompleteReport, ...applyVersions },
@@ -22266,10 +24379,12 @@ test(
           ),
         ).toThrow(/report body differs/);
         // A report whose changed paths do not match the scoped Source diff is denied.
+
         const wrongPaths = parseSessionBridgeObservation({
           ...observation,
           changed_paths: [f.documents[1]],
         });
+
         expect(() =>
           host.commitExpiredIssuedSourceReport(
             { ...inspectionRequest, observation: wrongPaths, ...applyVersions },
@@ -22278,6 +24393,7 @@ test(
         ).toThrow(/source-scope diff differs/);
         // Foreign resource conflicts deny recovery. First a schema-valid earlier
         // queued foreign owner overlapping the writer's exclusive resources.
+
         const ledgerRow = requiredValue(
           db
             .query<RevisionPayloadDigestSqlRow, [string]>(
@@ -22286,13 +24402,16 @@ test(
             .get(host.workspaceId),
           'expired recovery ledger beforeimage',
         );
+
         const writerTicket = requiredValue(
           state.ledger.tickets.find((ticket) => ticket.ticket_id === seeded.lease.ticket_id),
           'expired writer ticket',
         );
+
         const replaceLedger = db.query(
           "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND payload=? AND digest=?",
         );
+
         const swapLedger = (ledger: CoordinationLedger) => {
           const payload = coordinationLedgerJson(ledger);
           const digest = coordinationLedgerDigest(ledger);
@@ -22307,8 +24426,10 @@ test(
               ledgerRow.digest,
             ).changes,
           ).toBe(1);
+
           return { payload, digest, revision: ledger.revision };
         };
+
         const restoreLedger = (installed: { payload: string; digest: string; revision: number }): undefined => {
           expect(
             replaceLedger.run(
@@ -22322,12 +24443,15 @@ test(
             ).changes,
           ).toBe(1);
         };
+
         const queuedForeign = mutableCoordinationLedger(state.ledger);
         queuedForeign.revision += 1;
         queuedForeign.next_sequence += 1;
+
         for (const ticket of queuedForeign.tickets) ticket.sequence += 1;
         const usedSequences = new Set(queuedForeign.tickets.map((ticket) => ticket.sequence));
         let foreignSequence = 1;
+
         while (usedSequences.has(foreignSequence)) foreignSequence += 1;
         queuedForeign.tickets.push({
           ...writerTicket,
@@ -22346,6 +24470,7 @@ test(
         });
         const installedQueued = swapLedger(queuedForeign);
         let primaryFailure: { error: unknown } | undefined;
+
         try {
           expect(() =>
             host.commitExpiredIssuedSourceReport({ ...inspectionRequest, ...applyVersions }, () => ({})),
@@ -22359,10 +24484,12 @@ test(
         }
         // A foreign active claim overlapping the writer resources is denied even
         // though such a ledger cannot validate; the store fails closed before CAS.
+
         const writerClaim = requiredValue(
           state.ledger.claims.find((claim) => claim.ticket_id === writerTicket.ticket_id && claim.status === 'active'),
           'expired writer claim',
         );
+
         const foreignExpiry = new Date(Date.now() + 3600_000).toISOString();
         const conflicting = mutableCoordinationLedger(state.ledger);
         conflicting.revision += 1;
@@ -22407,6 +24534,7 @@ test(
         ).toBe(1);
         const installedConflict = { payload: conflictPayload, digest: conflictDigest, revision: conflicting.revision };
         primaryFailure = undefined;
+
         try {
           expect(() =>
             host.commitExpiredIssuedSourceReport({ ...inspectionRequest, ...applyVersions }, () => ({})),
@@ -22417,6 +24545,7 @@ test(
         } finally {
           completeOwnedCleanup([() => restoreLedger(installedConflict)], primaryFailure);
         }
+
         if (performance.now() >= deadline)
           throw new Error('Expired issued Source report recovery denials exhausted their deadline');
       },
@@ -22450,6 +24579,7 @@ test(
         clockHeld = true;
         const { f, host, observation, state, inspectionRequest } = seeded;
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+
         const applyVersions = {
           expectedWork: state.workVersion!,
           expectedLedger: state.ledgerVersion!,
@@ -22458,17 +24588,20 @@ test(
         };
         // Caller-shaped report bytes alone are not provenance: the original Host
         // attempt must already retain the unmarked natively observed outcome.
+
         expect(() =>
           host.commitExpiredIssuedSourceReport({ ...inspectionRequest, ...applyVersions }, () => ({})),
         ).toThrow(/retained reservation report outcome/);
         const issuedJournal = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
         const reservation = requiredValue(issuedJournal.state.items[0]?.host_reservation, 'issued writer reservation');
+
         const forged = {
           ...observation,
           summary: 'forged caller report',
           output_digest: canonicalJsonDigest('forged caller report'),
           recovery_reason: 'expired_lease_completed_report' as const,
         };
+
         host.completeWorkflowAttempt(reservation.authorization?.receipt ?? reservation.receipt, forged);
         const retained = host.readHostStateSnapshot(f.identity);
         const retainedJournal = requiredValue(host.readWorkSessionJournal(f.identity), 'retained Journal');
@@ -22484,6 +24617,7 @@ test(
             () => ({}),
           ),
         ).toThrow(/retained reservation report outcome/);
+
         if (performance.now() >= deadline)
           throw new Error('Expired issued Source report provenance denials exhausted their deadline');
       },
@@ -22518,6 +24652,7 @@ test(
         const { f, host, observation, state, inspectionRequest } = seeded;
         const db = initialSourceHostDatabase(f);
         setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+
         const journalRow = requiredValue(
           db
             .query<RevisionPayloadDigestSqlRow, [string, string, number]>(
@@ -22526,24 +24661,29 @@ test(
             .get(host.workspaceId, f.identity.work_id, 1),
           'recovery Journal row',
         );
+
         const journalState = JSON.parse(journalRow.payload) as {
           items: Record<string, unknown>[];
           completed: { items: Record<string, unknown>[] }[];
         };
+
         const writerItem = requiredValue(
           journalState.items.find(
             (entry) => (entry.request as { action_id: string }).action_id === seeded.issued.writer.request.action_id,
           ),
           'recovery Journal writer item',
         );
+
         const siblingActionId = canonicalJsonDigest({ fixture: 'expired-issued-sibling' });
         const siblingIssueId = randomUUID();
         const { host_reservation: _droppedReservation, ...unreservedWriter } = writerItem;
+
         const siblingObservation = parseSessionBridgeObservation({
           ...observation,
           action_id: siblingActionId,
           issue_id: siblingIssueId,
         });
+
         const installJournal = (mutate: (journal: typeof journalState) => void) => {
           const journal = JSON.parse(journalRow.payload) as typeof journalState;
           mutate(journal);
@@ -22566,8 +24706,10 @@ test(
                 journalRow.digest,
               ).changes,
           ).toBe(1);
+
           return { revision: journalRow.revision + 1, digest };
         };
+
         const commitWithJournal = (journalVersion: { revision: number; digest: string }) =>
           host.commitExpiredIssuedSourceReport(
             {
@@ -22581,6 +24723,7 @@ test(
           );
         // A settled sibling reusing the writer's tool_call_ref is a replay outside
         // the configured read-only slot batch and must be denied.
+
         const replayVersion = installJournal((journal) => {
           journal.completed = [
             ...journal.completed,
@@ -22600,6 +24743,7 @@ test(
             },
           ] as typeof journal.completed;
         });
+
         expect(() => commitWithJournal(replayVersion)).toThrow(/replayed outside an allowed read-only slot batch/);
         // Restore, then install a current-wave sibling whose Host reservation
         // does not match a completed Host attempt outcome.
@@ -22618,6 +24762,7 @@ test(
               replayVersion.revision,
             ).changes,
         ).toBe(1);
+
         const siblingVersion = installJournal((journal) => {
           journal.items = [
             ...journal.items,
@@ -22632,7 +24777,9 @@ test(
             },
           ];
         });
+
         expect(() => commitWithJournal(siblingVersion)).toThrow(/unresolved or ambiguous siblings/);
+
         if (performance.now() >= deadline)
           throw new Error('Expired issued Source report sibling denials exhausted their deadline');
       },
@@ -22675,6 +24822,7 @@ test(
             null,
           ),
         ).toThrow(/recovery marker/);
+
         if (performance.now() >= deadline)
           throw new Error('Ordinary report recovery-marker denial exhausted its deadline');
       },

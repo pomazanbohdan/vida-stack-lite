@@ -14,14 +14,19 @@ import {
 } from '../config/storage-read-admission.js';
 
 type Entry = { path: string; bytes: string; sha256: string; size: number };
+
 type RecordValue = Record<string, unknown>;
+
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
 const assert = (condition: unknown, message: string): void => {
   if (!condition) throw new Error(`documentation policy transition: ${message}`);
 };
+
 const Constructor = Ajv2020 as unknown as new (options: object) => {
   compile(schema: object): (value: unknown) => boolean;
 };
+
 const validEvent = new Constructor({
   strict: true,
   allErrors: true,
@@ -30,6 +35,7 @@ const validEvent = new Constructor({
 
 export function documentationPolicyTransitionPath(workId: string): string {
   assert(/^[a-z0-9][a-z0-9._-]{0,127}$/u.test(workId), 'work identity invalid');
+
   return `.agent/work/${workId}/documentation-policy-transition.v1.json`;
 }
 
@@ -38,8 +44,10 @@ export function validatePolicyMapAddition(beforeBytes: string, afterBytes: strin
   const before = JSON.parse(beforeBytes) as RecordValue;
   const after = JSON.parse(afterBytes) as RecordValue;
   assert(Array.isArray(before.map_paths) && Array.isArray(after.map_paths), 'map paths missing');
+
   const oldMaps = before.map_paths as string[],
     newMaps = after.map_paths as string[];
+
   assert(
     new Set(newMaps).size === newMaps.length && oldMaps.every((file) => newMaps.includes(file)),
     'map removal or duplicate',
@@ -53,6 +61,7 @@ export function validatePolicyMapAddition(beforeBytes: string, afterBytes: strin
     added.length > 0 && newMaps.filter((file) => oldMaps.includes(file)).join('\n') === oldMaps.join('\n'),
     'empty addition or existing map order changed',
   );
+
   return added;
 }
 
@@ -63,6 +72,7 @@ export function parseDocumentationPolicyTransition(bytes: Uint8Array): RecordVal
 export function documentationPolicyTransitionFence(plan: RecordValue): RecordValue {
   const { fence_binding: _binding, ...body } = plan;
   const digest = canonicalJsonDigest(body);
+
   return {
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: plan.project_ids,
@@ -93,6 +103,7 @@ export function documentationPolicyTransitionPreimages(
 ): Entry[] {
   const access = requireSafeRepositoryAccess(input.repository_root);
   const file = documentationPolicyTransitionPath(input.work_id);
+
   if (!access.fileExists(file, 'policy transition dependency')) return [];
   const operation = parseDocumentationPolicyTransition(access.readBytes(file, 'policy transition dependency'));
   const plan = operation.plan as RecordValue;
@@ -120,6 +131,7 @@ export function documentationPolicyTransitionPreimages(
     canonicalJsonDigest(entries.map((entry) => entry.path)) === canonicalJsonDigest(added),
     'added map inventory differs',
   );
+
   for (const entry of entries)
     assert(
       input.scope_paths.includes(entry.path) &&
@@ -142,9 +154,11 @@ export function documentationPolicyTransitionPreimages(
   const baselineBytes = access.readBytes(String(plan.baseline_path), 'immutable transition baseline');
   assert(sha(baselineBytes) === plan.baseline_file_digest, 'baseline bytes changed');
   const beforeEntries = [...(baseline.documents as { path: string; sha256: string }[]), ...entries];
+
   const changed = beforeEntries.filter(
     (entry) => sha(access.readBytes(entry.path, 'current governed document')) !== entry.sha256,
   );
+
   const events = operation.events as { path: string; bytes: string }[];
   assert(
     changed.length > 0 &&
@@ -152,6 +166,7 @@ export function documentationPolicyTransitionPreimages(
         canonicalJsonDigest(changed.map((entry) => entry.path).sort()),
     'actual changed document/event set differs',
   );
+
   for (const entry of events) {
     const event = JSON.parse(entry.bytes) as RecordValue;
     const before = beforeEntries.find((document) => document.path === entry.path);
@@ -173,11 +188,13 @@ export function documentationPolicyTransitionPreimages(
       'actual transition event binding differs',
     );
   }
+
   assert(
     access.readText(String(plan.changelog_path), 'actual transition lineage') ===
       String(plan.changelog_preimage) + events.map((entry) => entry.bytes).join(''),
     'transition event publication differs',
   );
+
   if (operation.phase === 'applied') {
     const reference = operation.closeout as RecordValue | null;
     assert(
@@ -212,11 +229,13 @@ export function documentationPolicyTransitionPreimages(
   access.readBytes(databasePath, 'existing transition fence database');
   const workspaceId = deriveWorkspaceId(input.repository_id, input.repository_root);
   const db = openAdmittedWorkspaceDatabase(input.repository_root, databasePath, workspaceId, true);
+
   try {
     const row = db.query('SELECT payload,digest FROM agent_host_maintenance WHERE workspace_id=?').get(workspaceId) as {
       payload: string;
       digest: string;
     } | null;
+
     assert(row, 'maintenance fence missing');
     const fence = JSON.parse(row!.payload) as RecordValue;
     assert(
@@ -231,5 +250,6 @@ export function documentationPolicyTransitionPreimages(
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);
   }
+
   return entries;
 }

@@ -40,6 +40,7 @@ export function buildAdmittedImplementationResult(input: {
   );
   validateWorkSessionBinding(work, ledger.state, repositoryRoot);
   const scopePaths = work.lifecycle.scope.allowed_paths;
+
   const source = input.sourceStore
     ? snapshotAdmittedTaskSources({
         store: input.sourceStore,
@@ -49,6 +50,7 @@ export function buildAdmittedImplementationResult(input: {
         attempt: ledger.state.attempt,
       })
     : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), scopePaths);
+
   requireResult(
     ledger.state.source_scope?.digest === source.digest,
     'current source differs from the last recorded scope snapshot',
@@ -62,6 +64,7 @@ export function buildAdmittedImplementationResult(input: {
     'retained writer is outside this read-only correction',
   );
   const observedLedger = retainedWriter?.journal ?? ledger;
+
   const developers = retainedWriter
     ? [retainedWriter.item]
     : ledger.state.completed
@@ -71,10 +74,12 @@ export function buildAdmittedImplementationResult(input: {
             (stage) => stage.id === item.request.stage_id && stage.kind === 'develop',
           ),
         );
+
   requireResult(developers.length === 1, 'one completed developer assignment is required');
   const item = developers[0]!;
   const observation = item.observation;
   const reservation = item.host_reservation;
+
   const actions = sessionActionsForWave(
     config,
     { team: packet.team_id, ...packet.work_item },
@@ -84,6 +89,7 @@ export function buildAdmittedImplementationResult(input: {
     [],
     observedLedger.state.corrective_execution ?? undefined,
   );
+
   requireResult(
     actions.some(
       (action) =>
@@ -120,6 +126,7 @@ export function buildAdmittedImplementationResult(input: {
       changedPaths.every((entry) => packet.owned_paths.includes(entry)),
     'observed changed paths exceed packet ownership',
   );
+
   return buildImplementationResult(packet, {
     result_id:
       'implementation-' +

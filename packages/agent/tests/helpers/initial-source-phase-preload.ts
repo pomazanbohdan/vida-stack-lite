@@ -33,6 +33,7 @@ function observeScope<T>(
 
 function observeRuntime<T>(phase: InitialSourcePhase, operation: () => T): T {
   const scope = runtimeScope.getStore();
+
   return scope === undefined
     ? operation()
     : initialSourcePhases.measure(phase, scope.root, scope.workId, null, operation);

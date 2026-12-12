@@ -7,6 +7,7 @@ import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subpr
 
 test('bounded subprocess forwards only the accepted stderr prefix when explicitly enabled', async () => {
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+
   for (const [enabled, limit] of [
     [true, 8],
     [false, 8],
@@ -22,9 +23,11 @@ test('bounded subprocess forwards only the accepted stderr prefix when explicitl
         error: result.stderrForwardingError, termination: result.terminationRequestConfirmed,
       }));
     `;
+
     const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
       timeoutMs: 2500,
     });
+
     assert.equal(result.exitCode, 0, subprocessFailure('stderr forwarding fixture', result));
     assert.equal(result.timedOut, false);
     assert.equal(result.stderr.toString(), enabled ? '0123456789'.slice(0, limit) : '');
@@ -41,6 +44,7 @@ test('bounded subprocess forwards only the accepted stderr prefix when explicitl
 
 test('bounded subprocess preserves forwarding failure and requests termination of its owned child', async () => {
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+
   const program = `
     import { closeSync } from 'node:fs';
     import { runBoundedSubprocess } from ${JSON.stringify(helper)};
@@ -55,9 +59,11 @@ test('bounded subprocess preserves forwarding failure and requests termination o
       termination: result.terminationRequestConfirmed, terminationError: result.terminationError,
     }));
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
     timeoutMs: 2500,
   });
+
   assert.equal(result.exitCode, 0, subprocessFailure('failed stderr forwarding fixture', result));
   assert.equal(result.timedOut, false);
   const observed: unknown = JSON.parse(result.stdout.toString());
@@ -73,6 +79,7 @@ test('bounded subprocess preserves forwarding failure and requests termination o
 
 test('bounded subprocess retains its deadline when the diagnostic stderr sink stops draining', async () => {
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+
   const blockedSink = `
     import { runBoundedSubprocess } from ${JSON.stringify(helper)};
     const result = await runBoundedSubprocess(${JSON.stringify(process.execPath)}, ['-e', "process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 'p'));"], {
@@ -83,6 +90,7 @@ test('bounded subprocess retains its deadline when the diagnostic stderr sink st
       captured: result.stderr.byteLength > 8192,
     }));
   `;
+
   const program = `
     import { spawn } from 'node:child_process';
     const child = spawn(process.execPath, ['--no-env-file', '--no-install', '-e', ${JSON.stringify(blockedSink)}], {
@@ -100,9 +108,11 @@ test('bounded subprocess retains its deadline when the diagnostic stderr sink st
     clearTimeout(bound);
     process.stdout.write(JSON.stringify({ returned: !timedOut, result: output ? JSON.parse(output) : null }));
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
     timeoutMs: 2500,
   });
+
   assert.equal(result.exitCode, 0, subprocessFailure('stalled stderr sink fixture', result));
   assert.equal(result.timedOut, false);
   const observed: unknown = JSON.parse(result.stdout.toString());
@@ -111,6 +121,7 @@ test('bounded subprocess retains its deadline when the diagnostic stderr sink st
 
 test('bounded subprocess distinguishes unobserved child close from simulated Windows taskkill results at its deadline', async () => {
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+
   for (const confirmed of [false, true]) {
     const program = `
       import { mock } from 'bun:test';
@@ -158,9 +169,11 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
         unobservedRequest: result.terminationError?.includes('not observed') === true, childStarted,
       }));
     `;
+
     const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
       timeoutMs: 1500,
     });
+
     assert.equal(result.timedOut, false, subprocessFailure('simulated Windows terminal deadline', result));
     assert.equal(result.exitCode, 0);
     const observed: unknown = JSON.parse(result.stdout.toString());
@@ -179,8 +192,10 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
 });
 
 const roots: string[] = [];
+
 test('bounded subprocess retains a live-child error until its bounded terminal observation', async () => {
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+
   const program = `
     import { mock } from 'bun:test';
     import * as actualProcess from 'node:child_process';
@@ -196,9 +211,11 @@ test('bounded subprocess retains a live-child error until its bounded terminal o
     process.stdout.write(JSON.stringify({ timedOut: result.timedOut, closeObserved: result.closeObserved,
       status: result.exitCode, error: result.childError, requested: result.terminationRequestConfirmed }));
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
     timeoutMs: 1500,
   });
+
   assert.equal(result.exitCode, 0, subprocessFailure('live-child error fixture', result));
   assert.equal(result.timedOut, false);
   const observed: unknown = JSON.parse(result.stdout.toString());
@@ -210,6 +227,7 @@ test('bounded subprocess retains a live-child error until its bounded terminal o
     requested: true,
   });
 });
+
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -220,6 +238,7 @@ test.each([0, 1, 64 * 1024])('bounded subprocess preserves complete %i-byte outp
     process.stdout.write(value);
     process.stderr.write(value);
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['-e', program], { timeoutMs: 5000 });
   assert.equal(result.exitCode, 0);
   assert.equal(result.closeObserved, true);
@@ -241,6 +260,7 @@ test('bounded subprocess records bytes discarded after an exact output-limit bou
       process.stderr.write('discarded');
     }, 100);
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['-e', program], { timeoutMs: 5000 });
   assert.equal(result.exitCode, 0);
   assert.equal(result.signal, null);
@@ -257,9 +277,11 @@ test('bounded subprocess terminates the full child tree and returns actionable t
   const marker = path.join(root, 'grandchild-survived.txt');
   const naturalExitMs = 1000;
   const grandchild = `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), ${naturalExitMs}); process.stdout.write('grandchild-started\\n')`;
+
   const parent = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(
     grandchild,
   )}], { stdio: 'inherit' }); setInterval(() => {}, 1000);`;
+
   const result = await runBoundedSubprocess(process.execPath, ['-e', parent], { timeoutMs: 300 });
   assert.equal(result.timedOut, true);
   assert.equal(result.terminationRequestConfirmed, true);
@@ -277,6 +299,7 @@ test.skipIf(process.platform === 'win32')(
     roots.push(root);
     const marker = path.join(root, 'grandchild-finished.txt');
     const naturalExitMs = 1200;
+
     const grandchild = `
       const fs = require('node:fs');
       setTimeout(() => {
@@ -285,6 +308,7 @@ test.skipIf(process.platform === 'win32')(
       }, ${naturalExitMs});
       process.stdout.write('grandchild-started\\n');
     `;
+
     const parent = `
       const child = require('node:child_process').spawn(
         process.execPath,
@@ -294,6 +318,7 @@ test.skipIf(process.platform === 'win32')(
       child.unref();
       process.exit(0);
     `;
+
     const timeoutMs = 300;
     const startedAt = Date.now();
     const result = await runBoundedSubprocess(process.execPath, ['-e', parent], { timeoutMs });
@@ -315,16 +340,19 @@ test('bounded subprocess preserves configured large stdout and independently cap
   const stdoutLimitBytes = stdoutBytes + 1;
   const stderrBytes = 257;
   const stderrLimitBytes = 19;
+
   const program = `
     process.stdout.write(Buffer.alloc(${stdoutBytes}, 'o'));
     process.stdout.write('\\n');
     process.stderr.write(Buffer.alloc(${stderrBytes}, 'e'));
   `;
+
   const result = await runBoundedSubprocess(process.execPath, ['-e', program], {
     timeoutMs: 5000,
     stdoutLimitBytes,
     stderrLimitBytes,
   });
+
   assert.equal(result.exitCode, 0);
   assert.equal(result.signal, null);
   assert.equal(result.timedOut, false);
@@ -341,11 +369,13 @@ test.skipIf(process.platform === 'win32')(
     roots.push(root);
     const marker = path.join(root, 'descendant-finished.txt');
     const naturalExitMs = 1000;
+
     const grandchild = `
       setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'finished'), ${naturalExitMs});
       setTimeout(() => process.stdout.write('overflow beyond eight bytes'), 100);
       process.stderr.write('descendant-started\\n');
     `;
+
     const parent = `
       const child = require('node:child_process').spawn(
         process.execPath,
@@ -355,6 +385,7 @@ test.skipIf(process.platform === 'win32')(
       child.unref();
       process.exit(0);
     `;
+
     const result = await runBoundedSubprocess(process.execPath, ['-e', parent], {
       timeoutMs: 1800,
       stdoutLimitBytes: 8,
@@ -374,6 +405,7 @@ test.skipIf(process.platform === 'win32')(
 test('bounded subprocess rejects invalid per-stream limits before any spawn', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-subprocess-invalid-limit-'));
   roots.push(root);
+
   const invalidLimits = [
     ['stdoutLimitBytes', -1],
     ['stdoutLimitBytes', 1.5],
@@ -386,6 +418,7 @@ test('bounded subprocess rejects invalid per-stream limits before any spawn', as
     ['stderrLimitBytes', Number.POSITIVE_INFINITY],
     ['stderrLimitBytes', Number.MAX_SAFE_INTEGER + 1],
   ] as const;
+
   for (const [index, [option, value]] of invalidLimits.entries()) {
     const marker = path.join(root, `spawned-${index}.txt`);
     const program = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'spawned')`;
@@ -410,6 +443,7 @@ test('bounded subprocess retains no output under explicit zero-byte budgets', as
       stderrLimitBytes: 0,
     },
   );
+
   assert.equal(result.exitCode, 0);
   assert.equal(result.timedOut, false);
   assert.equal(result.stdout.byteLength, 0);
@@ -423,17 +457,22 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const grandchild =
       "setTimeout(() => process.stdout.write('descendant-finished'), 600); process.stdout.write('descendant-started\\n')";
+
     const parent = `
       const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'pipe', 'inherit'] });
       child.stdout.once('data', (bytes) => { process.stdout.write(bytes); process.exit(0); });
       child.unref();
     `;
+
     const originalKill = process.kill.bind(process);
+
     const kill = spyOn(process, 'kill').mockImplementation((...args: Parameters<typeof process.kill>) => {
       if (args[0] < 0 && args[1] === 'SIGKILL')
         throw Object.assign(new Error('group signal denied'), { code: 'EPERM' });
+
       return originalKill(...args);
     });
+
     try {
       const result = await runBoundedSubprocess(process.execPath, ['-e', parent], { timeoutMs: 150 });
       assert.equal(result.timedOut, true);

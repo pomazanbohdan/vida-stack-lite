@@ -11,6 +11,7 @@ import { instrumentSource } from '../../tooling/bun-coverage-evidence.ts';
 
 const scope = fsSafeApplicabilityReview;
 const packageRoot = path.resolve(import.meta.dirname, '../..');
+
 let captured:
   | {
       review: Record<string, unknown>;
@@ -32,12 +33,16 @@ export function crapApplicabilityFixture() {
         maxBuffer: 32 * 1024 * 1024,
       },
     );
+
     if (plan.error || plan.signal || plan.status !== 0) throw new Error('Missing immutable unit review subject.');
     const value: unknown = JSON.parse(plan.stdout);
+
     if (typeof value !== 'object' || value === null) throw new Error('Invalid unit review subject.');
     const review: unknown = Reflect.get(value, scope.key);
+
     if (typeof review !== 'object' || review === null) throw new Error('Missing unit review scope.');
     const original: unknown = Reflect.get(review, 'original_baseline');
+
     if (typeof original !== 'object' || original === null) throw new Error('Missing unit original scope.');
     const file = path.join(packageRoot, scope.source);
     captured = {
@@ -46,8 +51,11 @@ export function crapApplicabilityFixture() {
       sourceMap: instrumentSource(file, readFileSync(file, 'utf8')).fileCoverage,
     };
   }
+
   const sourceMap = structuredClone(captured.sourceMap);
+
   for (const key of Object.keys(sourceMap.s)) sourceMap.s[key] = 1;
+
   const input: Parameters<typeof proveFsSafeCrapApplicability>[0] = {
     reviewKey: scope.key,
     contour: scope.contour,
@@ -61,6 +69,7 @@ export function crapApplicabilityFixture() {
       .toJSON(),
     sourceMap,
   };
+
   return { review: structuredClone(captured.review), original: structuredClone(captured.original), input };
 }
 
@@ -68,6 +77,7 @@ export function crapApplicabilityFixture() {
 export function crapApplicabilityReceiptFixture() {
   const tests = [{ path: 'tests/fs-safe-attestation.test.ts', sha256: 'a'.repeat(64) }];
   const sources = [{ path: scope.source, sha256: scope.source_sha256 }];
+
   return {
     schema: 'VidaScopedCrapApplicabilityNA/v1',
     status: 'reviewed-not-applicable',

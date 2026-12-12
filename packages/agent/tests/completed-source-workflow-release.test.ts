@@ -27,14 +27,17 @@ function completedFixture(includeExecutionResource = false) {
   const historical = historicalFixture('settled_writer_failed_validators', { includeExecutionResource });
   const { f, request, state } = historical;
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
+
   const validators = state.items.map((item) => {
     if (!item.observation) throw new Error('Fixture validator observation missing');
+
     const summary = JSON.stringify({
       schema: 'VidaValidatorVerdict/v1',
       verdict: 'pass',
       findings: [],
       evidence_refs: item.observation.evidence_refs,
     });
+
     return {
       ...item,
       observation: {
@@ -45,13 +48,18 @@ function completedFixture(includeExecutionResource = false) {
       },
     };
   });
+
   const base = validators[0];
+
   if (!base) throw new Error('Fixture validator request missing');
+
   const terminal = (stage: string, role: string, wave: number, body: object): MastraLedgerItem => {
     const action_id = canonicalJsonDigest({ fixture_only: true, run: state.run_id, stage, wave });
     const sessionRequest = { ...base.request, action_id, stage_id: stage, role, wave_index: wave, assignment_index: 0 };
+
     const issue_id = randomUUID(),
       summary = JSON.stringify(body);
+
     return {
       request: sessionRequest,
       issue_id,
@@ -68,11 +76,13 @@ function completedFixture(includeExecutionResource = false) {
       },
     };
   };
+
   const tester = terminal('test_task', 'tester', 3, {
     schema: 'VidaTesterVerdict/v1',
     status: 'pass',
     evidence_refs: ['local://fixture/terminal'],
   });
+
   const delivery = terminal('prepare_delivery', 'delivery-agent', 4, {
     schema: 'VidaDeliveryProposal/v1',
     created: [],
@@ -84,6 +94,7 @@ function completedFixture(includeExecutionResource = false) {
     post_deployment_checks: ['Fixture proposal only; no delivery'],
     evidence_refs: ['local://fixture/terminal'],
   });
+
   const complete: MastraSessionLedgerState = {
     ...state,
     step_id: null,
@@ -95,6 +106,7 @@ function completedFixture(includeExecutionResource = false) {
       { step_id: 'wave-4', items: [delivery] },
     ],
   };
+
   withDatabase(f, (database) => {
     database
       .query(
@@ -102,6 +114,7 @@ function completedFixture(includeExecutionResource = false) {
       )
       .run(JSON.stringify(complete) + '\n', canonicalJsonDigest(complete), f.workspace, request.identity.work_id);
   });
+
   return { f, identity: request.identity, config: parseRuntimeConfigYaml(f.oldYaml) };
 }
 
@@ -110,8 +123,10 @@ function currentInput(
   store: HostStateStore,
 ): CompletedSourceWorkflowSuspensionInput {
   const current = store.readWorkSessionSnapshot(subject.identity, 1);
+
   if (!current.host.work || !current.host.workVersion || !current.host.ledgerVersion || !current.journal)
     throw new Error('Fixture Host or journal missing');
+
   return {
     store,
     identity: subject.identity,
@@ -134,14 +149,18 @@ function currentInput(
 
 function completedOwnerCliFixture(expired: boolean) {
   const { f, identity, config } = completedFixture(true);
+
   const snapshot = () =>
     withDatabase(f, (db) => new HostStateStore(db, f.workspace).readWorkSessionSnapshot(identity, 1));
+
   const { host } = snapshot();
   const work = host.work;
   const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work?.lease?.ticket_id);
+
   if (!work || !host.ledger || !ticket?.expires_at) throw Error('Expected the completed fixture execution lease');
   const resources = [`execution:${identity.work_id}`];
   const expiry = expired ? new Date(Date.now() - 60_000).toISOString() : ticket.expires_at;
+
   const ledger = {
     ...host.ledger,
     tickets: host.ledger.tickets.map((entry) =>
@@ -165,12 +184,14 @@ function completedOwnerCliFixture(expired: boolean) {
         : entry,
     ),
   };
+
   withDatabase(f, (db) => {
     db.query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'").run(
       JSON.stringify(ledger),
       canonicalJsonDigest(ledger),
     );
   });
+
   const request = {
     schema: 'TerminalOwnerReleaseRequest/v1',
     kind: 'completed_source_workflow',
@@ -179,10 +200,12 @@ function completedOwnerCliFixture(expired: boolean) {
     userRequestPointer: 'fixture:expired-completed-source-owner',
     requestIntent: 'next_work',
   };
+
   const authored = JSON.stringify(withAgentProfileChange(config, 'executor', { model: 'gpt-6.1-terra' })) + '\n';
   f.put('agent-runtime.config.v1.yaml', authored);
   const writeRequest = (value: unknown) => f.put('completed-owner-release.json', JSON.stringify(value) + '\n');
   writeRequest(request);
+
   const args = (mode: 'inspect' | 'apply', owner = 'fixture-thread') => [
     '--release-terminal-owner',
     'true',
@@ -197,6 +220,7 @@ function completedOwnerCliFixture(expired: boolean) {
     '--request',
     'completed-owner-release.json',
   ];
+
   return { f, identity, config, snapshot, args, writeRequest };
 }
 
@@ -263,14 +287,18 @@ test('expired successful Source ownership releases exactly once without acceptin
   withDatabase(subject.f, (database) => {
     const store = new HostStateStore(database, subject.f.workspace),
       input = currentInput(subject, store);
+
     const before = store.readWorkSessionSnapshot(subject.identity, 1);
+
     const expiry = before.host.ledger?.tickets.find(
       (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
     )?.expires_at;
+
     if (!expiry) throw new Error('Fixture lease expiry missing');
     const now = Date.now;
     const standaloneHostRead = spyOn(store, 'readHostStateSnapshot');
     Date.now = () => Date.parse(expiry) + 1;
+
     try {
       expect(() => suspendLocalWork(input)).toThrow(/expired/);
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(before);
@@ -300,6 +328,7 @@ test('Source release refuses substituted journal, stale CAS and generation uncha
   withDatabase(subject.f, (database) => {
     const store = new HostStateStore(database, subject.f.workspace),
       input = currentInput(subject, store);
+
     const before = store.readWorkSessionSnapshot(subject.identity, 1);
     expect(() =>
       suspendCompletedSourceWorkflowWork({
@@ -333,17 +362,22 @@ test.each(['failed', 'unknown', 'duplicate', 'missing-delivery'] as const)(
     withDatabase(subject.f, (database) => {
       const store = new HostStateStore(database, subject.f.workspace),
         input = currentInput(subject, store);
+
       const completed = input.journal.state.completed.map((wave) => ({
         ...wave,
         items: wave.items.map((item) => {
           if (item.request.role !== 'tester' || !item.observation) return item;
+
           if (kind === 'unknown') return { ...item, observation: null };
+
           if (kind !== 'failed') return item;
+
           const summary = JSON.stringify({
             schema: 'VidaTesterVerdict/v1',
             status: 'fail',
             evidence_refs: item.observation.evidence_refs,
           });
+
           return {
             ...item,
             observation: {
@@ -355,6 +389,7 @@ test.each(['failed', 'unknown', 'duplicate', 'missing-delivery'] as const)(
           };
         }),
       }));
+
       const state: MastraSessionLedgerState = {
         ...input.journal.state,
         completed:
@@ -364,6 +399,7 @@ test.each(['failed', 'unknown', 'duplicate', 'missing-delivery'] as const)(
               ? [...completed, completed[completed.length - 1]!]
               : completed,
       };
+
       const version = { revision: input.journal.version.revision + 1, digest: canonicalJsonDigest(state) };
       database
         .query(
@@ -390,14 +426,17 @@ function declinedDeliveryFixture() {
   const historical = historicalFixture('settled_writer_failed_validators');
   const { f, request, state } = historical;
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
+
   const validators = state.items.map((item) => {
     if (!item.observation) throw new Error('Fixture validator observation missing');
+
     const summary = JSON.stringify({
       schema: 'VidaValidatorVerdict/v1',
       verdict: 'pass',
       findings: [],
       evidence_refs: item.observation.evidence_refs,
     });
+
     return {
       ...item,
       observation: {
@@ -408,8 +447,11 @@ function declinedDeliveryFixture() {
       },
     };
   });
+
   const base = validators[0];
+
   if (!base) throw new Error('Fixture validator request missing');
+
   const terminal = (
     stage: string,
     role: string,
@@ -418,6 +460,7 @@ function declinedDeliveryFixture() {
     status: 'reported_complete' | 'reported_failed' = 'reported_complete',
   ): MastraLedgerItem => {
     const action_id = canonicalJsonDigest({ fixture_only: true, run: state.run_id, stage, wave });
+
     const sessionRequest = {
       ...base.request,
       action_id,
@@ -426,8 +469,10 @@ function declinedDeliveryFixture() {
       wave_index: wave,
       assignment_index: 0,
     };
+
     const issue_id = randomUUID(),
       summary = JSON.stringify(body);
+
     return {
       request: sessionRequest,
       issue_id,
@@ -444,11 +489,13 @@ function declinedDeliveryFixture() {
       },
     };
   };
+
   const tester = terminal('test_task', 'tester', 3, {
     schema: 'VidaTesterVerdict/v1',
     status: 'pass',
     evidence_refs: ['local://fixture/terminal'],
   });
+
   const delivery = terminal(
     'prepare_delivery',
     'delivery-agent',
@@ -460,6 +507,7 @@ function declinedDeliveryFixture() {
     },
     'reported_failed',
   );
+
   const declined: MastraSessionLedgerState = {
     ...state,
     step_id: 'wave-5',
@@ -471,6 +519,7 @@ function declinedDeliveryFixture() {
       { step_id: 'wave-4', items: [] },
     ],
   };
+
   withDatabase(f, (database) => {
     database
       .query(
@@ -478,6 +527,7 @@ function declinedDeliveryFixture() {
       )
       .run(JSON.stringify(declined) + '\n', canonicalJsonDigest(declined), f.workspace, request.identity.work_id);
   });
+
   return { f, identity: request.identity, config: parseRuntimeConfigYaml(f.oldYaml) };
 }
 
@@ -486,8 +536,10 @@ function deliveryInput(
   store: HostStateStore,
 ): Parameters<typeof suspendLocalWork>[0] {
   const current = store.readWorkSessionSnapshot(subject.identity, 1);
+
   if (!current.host.work || !current.host.workVersion || !current.host.ledgerVersion || !current.journal)
     throw new Error('Fixture Host or journal missing');
+
   return {
     store,
     identity: subject.identity,
@@ -512,15 +564,19 @@ test('expired declined-delivery owner releases through continuation without acce
   withDatabase(subject.f, (database) => {
     const store = new HostStateStore(database, subject.f.workspace),
       input = deliveryInput(subject, store);
+
     const before = store.readWorkSessionSnapshot(subject.identity, 1);
+
     const expiry = before.host.ledger?.tickets.find(
       (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
     )?.expires_at;
+
     if (!expiry) throw new Error('Fixture lease expiry missing');
     expect(before.journal?.state.source_scope?.digest).not.toBe(before.host.work?.binding.work_source_revision);
     const now = Date.now;
     const standaloneHostRead = spyOn(store, 'readHostStateSnapshot');
     Date.now = () => Date.parse(expiry) + 1;
+
     try {
       const result = suspendLocalWork(input);
       expect(standaloneHostRead).not.toHaveBeenCalled();
@@ -546,12 +602,15 @@ test('live declined-delivery lease still suspends through ordinary continuation'
     const store = new HostStateStore(database, subject.f.workspace),
       input = deliveryInput(subject, store),
       before = store.readWorkSessionSnapshot(subject.identity, 1);
+
     const expiry = before.host.ledger?.tickets.find(
       (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
     )?.expires_at;
+
     if (!expiry) throw new Error('Fixture lease expiry missing');
     const now = Date.now;
     Date.now = () => Date.parse(expiry) - 1;
+
     try {
       const result = suspendLocalWork(input);
       expect(result.work?.lease).toBeNull();
@@ -570,21 +629,27 @@ test('declined-delivery release refuses a journal revision advanced before commi
     const store = new HostStateStore(database, subject.f.workspace),
       input = deliveryInput(subject, store),
       before = store.readWorkSessionSnapshot(subject.identity, 1);
+
     const expiry = before.host.ledger?.tickets.find(
       (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
     )?.expires_at;
+
     if (!expiry || !before.journal) throw new Error('Fixture owner or journal missing');
     const apply = store.compareAndSwapHostState.bind(store);
+
     const commit = spyOn(store, 'compareAndSwapHostState').mockImplementationOnce((change) => {
       database
         .query(
           'UPDATE agent_host_mastra_session_ledger SET revision=revision+1 WHERE workspace_id=? AND work_id=? AND attempt=1',
         )
         .run(subject.f.workspace, subject.identity.work_id);
+
       return apply(change);
     });
+
     const now = Date.now;
     Date.now = () => Date.parse(expiry) + 1;
+
     try {
       expect(() => suspendLocalWork(input)).toThrow('session journal CAS changed');
       const after = store.readWorkSessionSnapshot(subject.identity, 1);
@@ -607,23 +672,30 @@ test.each(['unissued-sibling', 'foreign-scope', 'stale-cas'] as const)(
     withDatabase(subject.f, (database) => {
       const store = new HostStateStore(database, subject.f.workspace),
         input = deliveryInput(subject, store);
+
       const before = store.readWorkSessionSnapshot(subject.identity, 1);
+
       const expiry = before.host.ledger?.tickets.find(
         (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
       )?.expires_at;
+
       if (!expiry) throw new Error('Fixture lease expiry missing');
       const now = Date.now;
       Date.now = () => Date.parse(expiry) + 1;
+
       try {
         let changed = input;
+
         if (kind === 'stale-cas')
           changed = {
             ...input,
             expectedWork: { ...input.expectedWork, revision: input.expectedWork.revision + 1 },
           };
+
         if (kind === 'unissued-sibling' || kind === 'foreign-scope') {
           const initialState = input.journal.state;
           const delivery = initialState.items[0]!;
+
           const items =
             kind === 'unissued-sibling'
               ? [
@@ -643,11 +715,14 @@ test.each(['unissued-sibling', 'foreign-scope', 'stale-cas'] as const)(
                   },
                 ]
               : [{ ...delivery, request: { ...delivery.request, scope_digest: 'f'.repeat(64) } }];
+
           const state: MastraSessionLedgerState = { ...initialState, items };
+
           const version = {
             revision: input.journal.version.revision + 1,
             digest: canonicalJsonDigest(state),
           };
+
           database
             .query(
               'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
@@ -661,6 +736,7 @@ test.each(['unissued-sibling', 'foreign-scope', 'stale-cas'] as const)(
             );
           changed = { ...input, journal: { state, version, resume_status: 'blocked' } };
         }
+
         expect(() => suspendLocalWork(changed)).toThrow();
         const after = store.readWorkSessionSnapshot(subject.identity, 1);
         expect(after.host.work?.lease?.ticket_id).toBe(before.host.work?.lease?.ticket_id);

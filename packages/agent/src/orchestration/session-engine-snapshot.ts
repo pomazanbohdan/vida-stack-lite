@@ -56,6 +56,7 @@ interface UntrustedMastraStep {
   readonly suspendPayload?: { readonly requests?: readonly unknown[] };
   readonly resumePayload?: { readonly observations?: readonly unknown[] };
 }
+
 interface UntrustedMastraSnapshot {
   readonly runId: unknown;
   readonly status: SessionBridgeSnapshot['status'];
@@ -63,25 +64,33 @@ interface UntrustedMastraSnapshot {
   readonly context: Record<string, unknown>;
   readonly suspendedPaths: Record<string, unknown>;
 }
+
 function unknownRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
 function unknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
+
 function normalizeCorrectiveExecution(value: unknown): CorrectiveExecution {
   assertCanonicalJsonValue(value, '$.correctiveExecution');
   const detached = Object.assign(Object.create(null) as Record<string, unknown>, value);
+
   if (unknownRecord(detached.authorization))
     detached.authorization = Object.assign(Object.create(null) as Record<string, unknown>, detached.authorization);
+
   return correctiveExecutionSchema.parse(detached);
 }
+
 function arrayShape(value: unknown): boolean {
   return Array.isArray(value);
 }
+
 function snapshotStatus(value: unknown): value is SessionBridgeSnapshot['status'] {
   return ['success', 'failed', 'canceled', 'suspended', 'unknown'].some((status) => status === value);
 }
+
 function decodeMastraSnapshot(text: string): UntrustedMastraSnapshot {
   const value: unknown = JSON.parse(text);
   requireEngine(
@@ -92,6 +101,7 @@ function decodeMastraSnapshot(text: string): UntrustedMastraSnapshot {
     value.suspendedPaths === undefined || unknownRecord(value.suspendedPaths),
     'persisted suspension map is invalid',
   );
+
   return {
     runId: value.runId,
     status: value.status,
@@ -100,9 +110,11 @@ function decodeMastraSnapshot(text: string): UntrustedMastraSnapshot {
     suspendedPaths: value.suspendedPaths ?? {},
   };
 }
+
 function decodeMastraStep(value: unknown): UntrustedMastraStep | undefined {
   if (value === undefined) return undefined;
   requireEngine(unknownRecord(value), 'persisted step is not an object');
+
   for (const [key, member] of [
     ['suspendPayload', 'requests'],
     ['resumePayload', 'observations'],
@@ -113,6 +125,7 @@ function decodeMastraStep(value: unknown): UntrustedMastraStep | undefined {
       'persisted step report or request container is invalid',
     );
   }
+
   return value as UntrustedMastraStep;
 }
 
@@ -141,14 +154,17 @@ export function assertUnpreparedSessionEngineAbsent(input: {
   const { repositoryRoot, config, hostDatabase, workspaceId, work, attempt } = input;
   const workId = work.binding.lifecycle_work_id;
   requireEngine(Number.isSafeInteger(attempt) && attempt > 0, 'preparation attempt invalid');
+
   const historyTable = hostDatabase
     .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_corrective_recovery'")
     .get();
+
   const history = historyTable
     ? hostDatabase
         .query('SELECT 1 FROM agent_host_corrective_recovery WHERE workspace_id=? AND work_id=? LIMIT 1')
         .get(workspaceId, workId)
     : null;
+
   requireEngine(
     !history && work.lifecycle.assurance.correction_count === 0,
     'corrected preparation is outside recovery scope',
@@ -160,6 +176,7 @@ export function assertUnpreparedSessionEngineAbsent(input: {
   const database = openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true);
   const before = workspaceDatabaseFileIdentity(database);
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     requireEngine(
       database
@@ -174,11 +191,13 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       'preparation engine schema missing',
     );
     // ponytail: refuse histories above 256 rows/8 MiB; use a paged owner census if healthy history reaches this ceiling.
+
     const count = database
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
       .get() as { count: number; bytes: number };
+
     requireEngine(
       Number.isSafeInteger(count.count) && count.count >= 0 && count.count <= 256,
       'preparation engine census exceeds bound',
@@ -187,6 +206,7 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       Number.isSafeInteger(count.bytes) && count.bytes >= 0 && count.bytes <= 8 * 1024 * 1024,
       'preparation engine census bytes exceed bound',
     );
+
     const decoded = database
       .query(
         'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
@@ -194,11 +214,13 @@ export function assertUnpreparedSessionEngineAbsent(input: {
           'FROM mastra_workflow_snapshot',
       )
       .get() as { invalid: number; bytes: number };
+
     requireEngine(decoded.invalid === 0, 'preparation engine snapshot encoding invalid');
     requireEngine(
       Number.isSafeInteger(decoded.bytes) && decoded.bytes >= 0 && decoded.bytes <= 8 * 1024 * 1024,
       'preparation engine decoded census bytes exceed bound',
     );
+
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
       .all() as {
@@ -206,12 +228,16 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       run_id: string;
       snapshot: string;
     }[];
+
     let bytes = 0;
+
     for (const row of rows) {
       bytes += Buffer.byteLength(row.snapshot);
       requireEngine(bytes <= 8 * 1024 * 1024, 'preparation engine census bytes exceed bound');
+
       const persisted = decodeMastraSnapshot(row.snapshot),
         state = parseSessionBridgeRunState(persisted.context?.input);
+
       requireEngine(
         persisted.runId === row.run_id &&
           ['success', 'failed', 'canceled', 'suspended'].includes(persisted.status) &&
@@ -279,6 +305,7 @@ function hasExactKeys(value: unknown, expected: string): boolean {
 function validRetainedSourceScope(value: unknown): value is NonNullable<MastraSessionLedgerState['source_scope']> {
   if (!hasExactKeys(value, 'digest,entries,schema')) return false;
   const scope = value as NonNullable<MastraSessionLedgerState['source_scope']>;
+
   return (
     scope.schema === 'ScopedSourceSnapshot/v1' &&
     /^[a-f0-9]{64}$/.test(scope.digest) &&
@@ -347,6 +374,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     oldConfigDigest = work.binding.config_digest,
     oldRunId = journal.run_id,
     oldWorkflowId = work.binding.workflow_id;
+
   requireEngine(
     work.schema === 'WorkState/v1' &&
       journal.schema === 'MastraSessionLedger/v1' &&
@@ -382,12 +410,14 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     intakeRefs = work.artifacts.filter(
       (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
     );
+
   requireEngine(intakeRefs.length === 1, 'retained unissued original intake is missing or ambiguous');
   const intakeBytes = access.readBytes(intakeRefs[0]!.path, 'retained unissued original intake');
   requireEngine(
     intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRefs[0]!.sha256,
     'retained unissued original intake changed',
   );
+
   const intake = JSON.parse(intakeBytes.toString('utf8')) as {
       schema?: unknown;
       risk?: unknown;
@@ -402,6 +432,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       };
     },
     item = intake.work_item;
+
   requireEngine(
     intake.schema === 'VidaLocalSessionIntake/v1' &&
       intake.risk === work.lifecycle.risk &&
@@ -416,6 +447,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       canonicalJsonDigest(item) === work.binding.work_item_digest,
     'retained unissued original selection source differs',
   );
+
   const oldSelection: WorkItemSelection = {
     team: work.binding.team_id,
     kind: item.canonical_kind as WorkItemSelection['kind'],
@@ -424,6 +456,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     risk_flags: item.risk_flags as string[],
     labels: item.labels as string[],
   };
+
   requireEngine(isDeepStrictEqual(binding.selection, oldSelection), 'retained unissued original selection differs');
 
   const stepMatch = /^wave-(\d+)$/.exec(journal.step_id);
@@ -431,9 +464,11 @@ export function readRetainedUnissuedSessionEngineSnapshot(
   const frontierWaveIndex = Number(stepMatch[1]);
   requireEngine(Number.isSafeInteger(frontierWaveIndex), 'retained unissued developer step index is invalid');
   const previousWaveIndexes: number[] = [];
+
   for (const [position, wave] of journal.completed.entries()) {
     const match = /^wave-(\d+)$/.exec(wave.step_id),
       index = match ? Number(match[1]) : Number.NaN;
+
     requireEngine(
       match &&
         Number.isSafeInteger(index) &&
@@ -443,6 +478,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     );
     previousWaveIndexes.push(index);
   }
+
   requireEngine(
     journal.items.every(
       (entry) =>
@@ -463,6 +499,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
   const database = openAdmittedWorkspaceDatabase(binding.repositoryRoot, relative, workspaceId, true);
   const before = workspaceDatabaseFileIdentity(database);
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     requireEngine(
       database
@@ -476,11 +513,13 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
       'retained unissued snapshot table is missing or malformed',
     );
+
     const stored = database
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
       .get() as { count: number; bytes: number };
+
     requireEngine(
       Number.isSafeInteger(stored.count) && stored.count >= 0 && stored.count <= 256,
       'retained unissued engine census exceeds bound',
@@ -489,6 +528,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       Number.isSafeInteger(stored.bytes) && stored.bytes >= 0 && stored.bytes <= 8 * 1024 * 1024,
       'retained unissued engine census bytes exceed bound',
     );
+
     const decoded = database
       .query(
         'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
@@ -496,14 +536,17 @@ export function readRetainedUnissuedSessionEngineSnapshot(
           'FROM mastra_workflow_snapshot',
       )
       .get() as { invalid: number; bytes: number };
+
     requireEngine(decoded.invalid === 0, 'retained unissued engine snapshot encoding invalid');
     requireEngine(
       Number.isSafeInteger(decoded.bytes) && decoded.bytes >= 0 && decoded.bytes <= 8 * 1024 * 1024,
       'retained unissued engine decoded census exceeds bound',
     );
+
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
       .all(oldRunId) as { workflow_name: string; run_id: string; snapshot: string }[];
+
     requireEngine(
       rows.length === 1 && rows[0]!.workflow_name === oldWorkflowId && rows[0]!.run_id === oldRunId,
       'retained unissued engine identity is missing or ambiguous',
@@ -519,6 +562,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
         !arrayShape(persisted.context),
       'retained original run is not a suspended snapshot',
     );
+
     const parsePriorState = (value: unknown) => {
       const state = parseSessionBridgeRunState(value);
       requireEngine(
@@ -535,8 +579,10 @@ export function readRetainedUnissuedSessionEngineSnapshot(
           new Set(state.observations.map((observation) => observation.action_id)).size === state.observations.length,
         'retained unissued run context differs',
       );
+
       return state;
     };
+
     const input = parsePriorState(persisted.context.input);
     requireEngine(input.observations.length === 0, 'retained unissued initial observations are not empty');
     const waveIds = Object.keys(persisted.context).filter((key) => key.startsWith('wave-'));
@@ -550,6 +596,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     );
     let state = input;
     const expectedActionIds = new Set<string>();
+
     const verifyRequests = (
       candidates: readonly unknown[],
       waveIndex: number,
@@ -586,13 +633,17 @@ export function readRetainedUnissuedSessionEngineSnapshot(
         );
         requireEngine(!expectedActionIds.has(parsed.action_id), 'retained unissued action identity is duplicated');
         expectedActionIds.add(parsed.action_id);
+
         return parsed;
       });
+
       return requests;
     };
+
     for (const wave of journal.completed) {
       const waveIndex = Number(wave.step_id.slice(5)),
         row = decodeMastraStep(persisted.context[wave.step_id]);
+
       requireEngine(
         row?.status === 'success' &&
           arrayShape(wave.items) &&
@@ -600,6 +651,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
           isDeepStrictEqual(parsePriorState(row.payload), state),
         'retained unissued completed wave or input differs',
       );
+
       const requests = verifyRequests(
           wave.items.map((entry: MastraSessionLedgerState['completed'][number]['items'][number]) => entry.request),
           waveIndex,
@@ -607,12 +659,14 @@ export function readRetainedUnissuedSessionEngineSnapshot(
           false,
         ),
         persistedRequests = row.suspendPayload?.requests;
+
       requireEngine(
         persistedRequests === undefined ||
           (arrayShape(persistedRequests) &&
             isDeepStrictEqual(persistedRequests.map(parseSessionBridgeRequest), requests)),
         'retained unissued completed request bodies differ from Journal',
       );
+
       const observations = wave.items.map((entry: MastraSessionLedgerState['completed'][number]['items'][number]) => {
         requireEngine(
           entry.issue_id !== null &&
@@ -630,21 +684,26 @@ export function readRetainedUnissuedSessionEngineSnapshot(
             observation.output_digest === canonicalJsonDigest(observation.summary),
           'retained unissued completed observation differs from Journal',
         );
+
         return observation;
       });
+
       requireEngine(
         unknownArray(row.resumePayload?.observations) &&
           isDeepStrictEqual(row.resumePayload.observations.map(parseSessionBridgeObservation), observations),
         'retained unissued completed resume bodies differ from Journal',
       );
+
       const output = parsePriorState(row.output),
         expectedOutput = { ...state, observations: [...state.observations, ...observations] };
+
       requireEngine(
         observations.length === wave.items.length && isDeepStrictEqual(output, expectedOutput),
         'retained unissued completed output differs from Journal',
       );
       state = output;
     }
+
     const frontier = decodeMastraStep(persisted.context[journal.step_id]),
       waveIndex = frontierWaveIndex,
       requests = verifyRequests(
@@ -655,6 +714,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       ),
       persistedRequests = frontier?.suspendPayload?.requests,
       paths = persisted.suspendedPaths;
+
     requireEngine(
       frontier?.status === 'suspended' &&
         isDeepStrictEqual(parsePriorState(frontier.payload), state) &&
@@ -689,6 +749,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       ),
       'retained unissued observation count differs from Journal prefix',
     );
+
     return {
       run_id: oldRunId,
       status: 'suspended',
@@ -735,13 +796,16 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       /^[a-f0-9]{64}$/.test(receipt.frontier_snapshot.snapshot_sha256),
     'configured continuation receipt identity or integrity binding differs',
   );
+
   const effective = effectiveConfiguredFrontier({
     original: receipt,
     recovery,
     ...(runtimeCodeContinuations === undefined ? {} : { runtimeCodeContinuations }),
   });
+
   const request = receipt.request;
   requireEngine(request.action.kind === 'configured_frontier', 'configured continuation action differs');
+
   const action = request.action,
     priorWork = receipt.prior_work,
     priorJournal = receipt.prior_journal,
@@ -751,6 +815,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     boundaryStep = 'wave-' + boundaryWave,
     currentScope = effective.currentSourceScope,
     currentConfigDigest = runtimeConfigDigest(binding.config);
+
   requireEngine(
     typeof oldRunId === 'string' &&
       oldRunId.length > 0 &&
@@ -772,6 +837,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       priorJournal.completed.length === boundaryWave,
     'configured continuation Host, run or graph binding differs',
   );
+
   const priorBinding: SessionEngineBinding = {
     ...binding,
     context: { work_id: request.identity.work_id, attempt: receipt.attempt, scope_digest: priorScope.digest },
@@ -779,14 +845,17 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     runId: oldRunId,
     lifecycleRisk: priorWork.lifecycle.risk,
   };
+
   const beforeImageBytes = Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64');
   requireEngine(
     beforeImageBytes.toString('base64') === receipt.frontier_snapshot.snapshot_bytes_base64 &&
       createHash('sha256').update(beforeImageBytes).digest('hex') === receipt.frontier_snapshot.snapshot_sha256,
     'configured continuation immutable beforeimage encoding or digest differs',
   );
+
   const beforeImageText = beforeImageBytes.toString('utf8'),
     beforeImageValue = JSON.parse(beforeImageText) as Record<string, unknown>;
+
   requireEngine(
     canonicalJson(beforeImageValue) === beforeImageText &&
       hasExactKeys(beforeImageValue, 'observations,requests,run_id,status,step_id') &&
@@ -797,6 +866,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       unknownArray(beforeImageValue.observations),
     'configured continuation immutable beforeimage is not a normalized suspended snapshot',
   );
+
   const normalizedBeforeImage: SessionBridgeSnapshot = {
     run_id: oldRunId,
     status: 'suspended',
@@ -804,6 +874,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     requests: beforeImageValue.requests.map((entry) => {
       const parsed = parseSessionBridgeRequest(entry);
       requireEngine(isDeepStrictEqual(parsed, entry), 'configured continuation beforeimage request is not canonical');
+
       return parsed;
     }),
     observations: beforeImageValue.observations.map((entry) => {
@@ -812,9 +883,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         isDeepStrictEqual(parsed, entry),
         'configured continuation beforeimage observation is not canonical',
       );
+
       return parsed;
     }),
   };
+
   requireEngine(
     isDeepStrictEqual(normalizedBeforeImage, beforeImageValue) &&
       canonicalJsonDigest(normalizedBeforeImage) === action.engine_snapshot_digest,
@@ -823,6 +896,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
 
   const access = requireSafeRepositoryAccess(binding.repositoryRoot),
     relative = sessionBridgeDatabaseRelativePath(binding.config);
+
   requireEngine(
     access.fileExists(relative, 'configured continuation engine'),
     'configured continuation engine unavailable',
@@ -833,6 +907,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   const before = workspaceDatabaseFileIdentity(database);
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
   let persisted: UntrustedMastraSnapshot;
+
   try {
     requireEngine(
       database
@@ -846,11 +921,13 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
       'configured continuation snapshot table is missing or malformed',
     );
+
     const census = database
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
       .get() as { count: number; bytes: number };
+
     requireEngine(
       Number.isSafeInteger(census.count) &&
         census.count >= 0 &&
@@ -860,6 +937,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         census.bytes <= 8 * 1024 * 1024,
       'configured continuation engine census exceeds bound',
     );
+
     const decoded = database
       .query(
         'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
@@ -867,6 +945,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
           'FROM mastra_workflow_snapshot',
       )
       .get() as { invalid: number; bytes: number };
+
     requireEngine(
       decoded.invalid === 0 &&
         Number.isSafeInteger(decoded.bytes) &&
@@ -874,9 +953,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         decoded.bytes <= 8 * 1024 * 1024,
       'configured continuation engine snapshot encoding or census differs',
     );
+
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
       .all(oldRunId) as { workflow_name: string; run_id: string; snapshot: string }[];
+
     requireEngine(
       rows.length === 1 &&
         rows[0]!.workflow_name === action.workflow_id &&
@@ -909,17 +990,21 @@ export function readConfiguredContinuationSessionEngineSnapshot(
 
   const beforeStep = decodeMastraStep(persisted.context[boundaryStep]);
   requireEngine(beforeStep, 'configured continuation boundary step is missing');
+
   if (beforeStep.status === 'suspended') {
     const retained = readRetainedUnissuedSessionEngineSnapshot(priorBinding, {
       work: priorWork,
       journal: priorJournal,
     });
+
     requireEngine(
       isDeepStrictEqual(retained, normalizedBeforeImage),
       'configured continuation actual prewriter boundary differs from its immutable beforeimage',
     );
   }
+
   const context: SessionHandoffContext = { ...binding.context, scope_digest: currentScope.digest };
+
   const currentRequests = projectConfiguredPrewriterContinuationRequests({
     repositoryRoot: binding.repositoryRoot,
     config: binding.config,
@@ -931,14 +1016,17 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     currentSourceScope: currentScope,
     lifecycleRisk: priorWork.lifecycle.risk,
   });
+
   requireEngine(
     (recovery?.successor_journal ?? receipt.successor_journal).step_id === boundaryStep &&
       effective.requests.length === currentRequests.length &&
       currentRequests.every((entry, index) => isDeepStrictEqual(entry, effective.requests[index])),
     'configured continuation receipt current prewriter requests differ',
   );
+
   if (beforeStep.status === 'suspended') {
     requireEngine(persisted.status === 'suspended', 'configured continuation suspended beforewriter graph differs');
+
     return {
       run_id: oldRunId,
       status: 'suspended',
@@ -947,12 +1035,14 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       observations: normalizedBeforeImage.observations,
     };
   }
+
   requireEngine(
     beforeStep.status === 'success' && persisted.status !== 'failed' && persisted.status !== 'canceled',
     'configured continuation current prewriter wave is partial or failed',
   );
 
   type RunState = ReturnType<typeof parseSessionBridgeRunState>;
+
   const parseOldState = (value: unknown): RunState => {
     const state = parseSessionBridgeRunState(value);
     requireEngine(
@@ -969,8 +1059,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         new Set(state.observations.map((observation) => observation.action_id)).size === state.observations.length,
       'configured continuation original input or prefix state differs',
     );
+
     return state;
   };
+
   const parseCurrentState = (value: unknown): RunState => {
     const state = parseSessionBridgeRunState(value);
     requireEngine(
@@ -987,8 +1079,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         new Set(state.observations.map((observation) => observation.action_id)).size === state.observations.length,
       'configured continuation current state differs',
     );
+
     return state;
   };
+
   const parseRequests = (
     values: unknown,
     expected: readonly SessionBridgeRequest[],
@@ -997,21 +1091,29 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   ) => {
     if (completed && values === undefined) return;
     requireEngine(unknownArray(values), message);
+
     const parsed = values.map((entry) => {
       const value = parseSessionBridgeRequest(entry);
       requireEngine(isDeepStrictEqual(value, entry), message);
+
       return value;
     });
+
     requireEngine(isDeepStrictEqual(parsed, expected), message);
+
     return parsed;
   };
+
   const parseCompleteObservations = (values: unknown, expected: readonly SessionBridgeRequest[], message: string) => {
     requireEngine(unknownArray(values) && values.length === expected.length, message);
+
     const parsed = values.map((entry) => {
       const value = parseSessionBridgeObservation(entry);
       requireEngine(isDeepStrictEqual(value, entry), message);
+
       return value;
     });
+
     const expectedIds = new Set(expected.map((entry) => entry.action_id));
     requireEngine(
       new Set(parsed.map((entry) => entry.action_id)).size === expected.length &&
@@ -1023,6 +1125,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         ),
       message,
     );
+
     return parsed;
   };
 
@@ -1033,14 +1136,17 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   );
   let oldState = originalInput;
   const originalActionIds = new Set<string>();
+
   for (const [position, wave] of priorJournal.completed.entries()) {
     const waveIndex = position,
       waveStep = 'wave-' + waveIndex,
       row = decodeMastraStep(persisted.context[waveStep]);
+
     requireEngine(
       wave.step_id === waveStep && row?.status === 'success' && isDeepStrictEqual(parseOldState(row.payload), oldState),
       'configured continuation original successful prefix differs',
     );
+
     const expected = wave.items.map((item) => {
       const parsed = parseSessionBridgeRequest(item.request);
       requireEngine(
@@ -1066,8 +1172,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         'configured continuation original prefix request binding differs',
       );
       originalActionIds.add(parsed.action_id);
+
       return parsed;
     });
+
     parseRequests(
       row.suspendPayload?.requests,
       expected,
@@ -1086,6 +1194,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       ),
       'configured continuation original prefix contains unresolved actions',
     );
+
     const observations = wave.items.map((item) => {
       const parsed = parseSessionBridgeObservation(item.observation);
       requireEngine(
@@ -1096,17 +1205,22 @@ export function readConfiguredContinuationSessionEngineSnapshot(
           parsed.output_digest === canonicalJsonDigest(parsed.summary),
         'configured continuation original prefix observation differs',
       );
+
       return parsed;
     });
+
     requireEngine(
       isDeepStrictEqual(row.resumePayload?.observations?.map(parseSessionBridgeObservation), observations),
       'configured continuation original prefix resume reports differ',
     );
+
     const output = parseOldState(row.output),
       expectedOutput: RunState = { ...oldState, observations: [...oldState.observations, ...observations] };
+
     requireEngine(isDeepStrictEqual(output, expectedOutput), 'configured continuation original prefix output differs');
     oldState = output;
   }
+
   requireEngine(
     isDeepStrictEqual(parseOldState(beforeStep.payload), oldState),
     'configured continuation prewriter input differs from the original prefix',
@@ -1117,6 +1231,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     'configured continuation current prewriter requests differ',
     true,
   );
+
   const boundaryObservations = parseCompleteObservations(
       beforeStep.resumePayload?.observations,
       currentRequests,
@@ -1129,6 +1244,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       observations: [...oldState.observations, ...boundaryObservations],
     },
     currentBoundaryOutput = parseCurrentState(beforeStep.output);
+
   requireEngine(
     isDeepStrictEqual(currentBoundaryOutput, expectedBoundaryOutput),
     'configured continuation current prewriter output or context binding differs',
@@ -1142,15 +1258,18 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     ),
     executedWaves = actionProjector.executableWaveIndices(),
     currentExecuted = executedWaves.filter((index) => index > boundaryWave);
+
   requireEngine(
     currentExecuted.length > 0 &&
       currentExecuted[0] === boundaryWave + 1 &&
       actionProjector.waveHasStageKind(currentExecuted[0]!, 'develop'),
     'configured continuation current developer suffix is missing',
   );
+
   const expectedCurrentRequests = (waveIndex: number, state: RunState): SessionBridgeRequest[] => {
     const actions = actionProjector.actionsForWave(context, waveIndex, []);
     requireEngine(actions.length > 0, 'configured continuation current suffix wave has no assignments');
+
     return actions.map((currentAction) =>
       buildSessionBridgeRequest({
         runId: oldRunId,
@@ -1170,19 +1289,23 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       }),
     );
   };
+
   const waveIds = Object.keys(persisted.context).filter((key) => key.startsWith('wave-'));
   requireEngine(
     waveIds.every((key) => /^wave-(0|[1-9][0-9]*)$/.test(key)),
     'configured continuation wave identity is malformed',
   );
   const presentIndexes = waveIds.map((key) => Number(key.slice(5))).sort((left, right) => left - right);
+
   const suffixRows = currentExecuted.map((index) => ({
     index,
     row: decodeMastraStep(persisted.context['wave-' + index]),
   }));
+
   let state = currentBoundaryOutput,
     frontier: { readonly index: number; readonly requests: readonly SessionBridgeRequest[] } | null = null,
     processedSuffix = 0;
+
   for (const { index, row } of suffixRows) {
     if (!row) break;
     requireEngine(
@@ -1190,6 +1313,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       'configured continuation current suffix input chain differs',
     );
     const expected = expectedCurrentRequests(index, state);
+
     if (row.status === 'suspended') {
       requireEngine(
         persisted.status === 'suspended' &&
@@ -1203,6 +1327,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       processedSuffix++;
       break;
     }
+
     requireEngine(row.status === 'success', 'configured continuation current suffix contains a failed step');
     parseRequests(
       row.suspendPayload?.requests,
@@ -1210,6 +1335,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       'configured continuation current suffix requests differ',
       true,
     );
+
     const observations = parseCompleteObservations(
         row.resumePayload?.observations,
         expected,
@@ -1217,22 +1343,27 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       ),
       output = parseCurrentState(row.output),
       expectedOutput: RunState = { ...state, observations: [...state.observations, ...observations] };
+
     requireEngine(isDeepStrictEqual(output, expectedOutput), 'configured continuation current suffix output differs');
     state = output;
     processedSuffix++;
   }
+
   const expectedIndexes = [
     ...priorJournal.completed.map((_, index) => index),
     boundaryWave,
     ...suffixRows.slice(0, processedSuffix).map(({ index }) => index),
   ];
+
   requireEngine(
     isDeepStrictEqual(presentIndexes, expectedIndexes),
     'configured continuation current graph wave sequence differs',
   );
+
   if (frontier) {
     const pathIndex = executedWaves.findIndex((index) => index === frontier!.index),
       paths = persisted.suspendedPaths;
+
     requireEngine(
       pathIndex >= 0 &&
         paths &&
@@ -1244,6 +1375,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         isDeepStrictEqual(paths['wave-' + frontier.index], [pathIndex]),
       'configured continuation current suspended path differs',
     );
+
     return {
       run_id: oldRunId,
       status: 'suspended',
@@ -1252,6 +1384,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       observations: state.observations,
     };
   }
+
   requireEngine(
     persisted.status === 'success' &&
       processedSuffix === suffixRows.length &&
@@ -1259,6 +1392,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       isDeepStrictEqual(persisted.suspendedPaths ?? {}, {}),
     'configured continuation terminal current graph result differs',
   );
+
   return {
     run_id: oldRunId,
     status: 'success',
@@ -1288,6 +1422,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
 ): SessionBridgeSnapshot {
   const journal = journalSnapshot.state;
   const work = hostSnapshot.work;
+
   const receipt = validateInitialSourceContinuationReceipt(value),
     request = receipt.request,
     prior = receipt.prior_work,
@@ -1301,6 +1436,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       attempt: request.attempt,
       scope_digest: currentScope.digest,
     };
+
   requireEngine(
     request.identity.work_id === binding.context.work_id &&
       request.attempt === binding.context.attempt &&
@@ -1322,6 +1458,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       journalSource !== null,
     'initial-source receipt, current binding or journal differs',
   );
+
   if (work || frontierCodeRebind || completedSourceReportRecovery || journalSource.digest !== currentScope.digest) {
     requireEngine(work, 'evolved initial-source Journal requires trusted current Host Work');
     validateInitialSourceContinuationLineage(
@@ -1334,6 +1471,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       hostSnapshot.initialSourceBindingCheckpoints?.find((value) => value.continuation_id === receipt.continuation_id),
     );
   }
+
   if (completedSourceReportRecovery) {
     validateCompletedSourceReportRecoveryCurrentWorkJoin(
       hostSnapshot,
@@ -1343,8 +1481,10 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       completedSourceReportRecovery,
     );
   }
+
   const originalItem = priorJournal.items[0],
     originalRequest = parseSessionBridgeRequest(originalItem?.request);
+
   requireEngine(
     originalItem &&
       priorJournal.step_id === 'wave-0' &&
@@ -1370,6 +1510,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       currentRequest.corrective_execution === undefined,
     'initial-source receipt does not retain the original wave-0 request',
   );
+
   const actions = sessionActionsForWave(
       binding.config,
       binding.selection,
@@ -1381,7 +1522,9 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       prior.lifecycle.risk,
     ),
     action = actions[0];
+
   requireEngine(actions.length === 1 && action, 'current initial wave no longer has one readonly assignment');
+
   const expectedCurrentRequest = buildSessionBridgeRequest({
     runId: binding.runId,
     workflowId: binding.workflowId,
@@ -1398,10 +1541,12 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
     ),
     priorResults: [],
   });
+
   requireEngine(
     isDeepStrictEqual(currentRequest, expectedCurrentRequest) && currentRequest.action_id !== originalRequest.action_id,
     'receipt current initial request differs from current configured behavior',
   );
+
   const firstCompleted = journal.completed[0],
     currentInitialItem =
       firstCompleted?.step_id === 'wave-0'
@@ -1409,6 +1554,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
         : journal.step_id === 'wave-0'
           ? journal.items[0]
           : undefined;
+
   requireEngine(currentInitialItem, 'current initial wave-0 journal item is missing');
   requireEngine(
     isDeepStrictEqual(parseSessionBridgeRequest(currentInitialItem.request), currentRequest) &&
@@ -1424,6 +1570,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
               canonicalJsonDigest(currentInitialItem.observation.summary))),
     'current initial request is not the retained wave-0 journal item',
   );
+
   if (firstCompleted) {
     requireEngine(
       firstCompleted.step_id === 'wave-0' &&
@@ -1441,11 +1588,14 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       'initial-source current frontier is not the retained wave-0 request',
     );
   }
+
   const snapshot = readSessionEngineSnapshotInternal(binding, { receipt, journal });
   requireEngine(snapshot, 'initial-source retained engine snapshot is missing');
+
   const completedObservations = journal.completed.flatMap((wave) =>
     wave.items.map((item) => parseSessionBridgeObservation(item.observation)),
   );
+
   if (journal.step_id === null) {
     requireEngine(
       journal.items.length === 0 &&
@@ -1469,10 +1619,12 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
         .map(([index]) => index),
       currentWaveIndex = currentWave ? Number(currentWave[1]) : -1,
       currentPosition = plannedWaves.indexOf(currentWaveIndex);
+
     requireEngine(
       currentPosition >= 0 && currentWave && 'wave-' + Number(currentWave[1]) === journal.step_id,
       'initial-source journal step is not in the current workflow',
     );
+
     if (snapshot.step_id === journal.step_id) {
       requireEngine(
         snapshot.status === 'suspended' &&
@@ -1502,6 +1654,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
         nextWaveIndex = plannedWaves[currentPosition + 1],
         expectedStepId = nextWaveIndex === undefined ? null : 'wave-' + nextWaveIndex,
         expectedStatus = expectedStepId === null ? 'success' : 'suspended';
+
       requireEngine(
         currentWaveComplete &&
           snapshot.step_id === expectedStepId &&
@@ -1511,6 +1664,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
       );
     }
   }
+
   return snapshot;
 }
 
@@ -1526,22 +1680,27 @@ function readSessionEngineSnapshotInternal(
   const { repositoryRoot, config, selection, context, workflowId, runId } = binding;
   const relative = sessionBridgeDatabaseRelativePath(config);
   const access = requireSafeRepositoryAccess(repositoryRoot);
+
   if (!access.fileExists(relative, 'persisted session engine')) {
     return null;
   }
+
   const target = path.join(repositoryRoot, relative);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const database = openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true);
   const before = workspaceDatabaseFileIdentity(database);
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     requireEngine(
       database.query("SELECT name FROM sqlite_master WHERE name='mastra_workflow_snapshot' AND type='table'").get(),
       'snapshot table is missing',
     );
+
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
       .all(runId) as { workflow_name: string; run_id: string; snapshot: string }[];
+
     if (rows.length === 0) return null;
     requireEngine(rows.length === 1 && rows[0]!.workflow_name === workflowId, 'run identity is ambiguous or foreign');
     const persisted = decodeMastraSnapshot(rows[0]!.snapshot);
@@ -1549,6 +1708,7 @@ function readSessionEngineSnapshotInternal(
       persisted && persisted.runId === runId && persisted.context && !arrayShape(persisted.context),
       'snapshot identity is invalid',
     );
+
     const parseState = (value: unknown) => {
       const state = parseSessionBridgeRunState(value);
       requireEngine(
@@ -1561,13 +1721,17 @@ function readSessionEngineSnapshotInternal(
           isDeepStrictEqual(state.selection, selection),
         'run context differs',
       );
+
       return state;
     };
+
     const parseInitialInput = (value: unknown) => {
       requireEngine(initial, 'initial-source input lacks its Host receipt');
+
       const state = parseSessionBridgeRunState(value),
         receipt = initial.receipt,
         priorScope = receipt.prior_journal.source_scope;
+
       requireEngine(
         isDeepStrictEqual(state, value) &&
           state.work_id === receipt.request.identity.work_id &&
@@ -1579,9 +1743,12 @@ function readSessionEngineSnapshotInternal(
           state.observations.length === 0,
         'retained initial-source input differs from its receipt',
       );
+
       return state;
     };
+
     const input = initial ? parseInitialInput(persisted.context.input) : parseState(persisted.context.input);
+
     if (initial) {
       const receipt = initial.receipt,
         request = receipt.request,
@@ -1594,6 +1761,7 @@ function readSessionEngineSnapshotInternal(
           observations: [],
         },
         originalStep = decodeMastraStep(persisted.context['wave-0']);
+
       requireEngine(
         receipt.request.priorEngineSnapshot &&
           isDeepStrictEqual(receipt.request.priorEngineSnapshot, beforeimage) &&
@@ -1603,6 +1771,7 @@ function readSessionEngineSnapshotInternal(
           originalRequest.wave_index === 0,
         'actual initial-source input or old wave-0 request differs from the frozen beforeimage',
       );
+
       if (originalStep.status === 'suspended') {
         requireEngine(
           persisted.status === 'suspended' &&
@@ -1620,6 +1789,7 @@ function readSessionEngineSnapshotInternal(
           ...initial.journal.completed.flatMap((wave) => wave.items),
           ...initial.journal.items,
         ].filter((item) => item.request.action_id === request.currentInitialRequest.action_id);
+
         requireEngine(
           originalStep.status === 'success' && currentInitialItems.length === 1,
           'successful initial-source wave-0 step has no unique Host item',
@@ -1631,8 +1801,10 @@ function readSessionEngineSnapshotInternal(
             currentInitialItem.observation !== null,
           'successful initial-source wave-0 step lacks its current issued Host result',
         );
+
         const observation = parseSessionBridgeObservation(currentInitialItem.observation),
           resumeValues = originalStep.resumePayload?.observations;
+
         requireEngine(
           isDeepStrictEqual(observation, { ...currentInitialItem.observation }) &&
             observation.issue_id === currentInitialItem.issue_id &&
@@ -1652,16 +1824,20 @@ function readSessionEngineSnapshotInternal(
         );
       }
     }
+
     requireEngine(input.observations.length === 0, 'initial observations are not empty');
+
     const suspended = Object.entries(persisted.context).filter(
       ([key, step]) => /^wave-\d+$/.test(key) && (step as { status?: string })?.status === 'suspended',
     );
+
     const terminal = ['success', 'failed', 'canceled'].includes(persisted.status);
     requireEngine(
       terminal ? suspended.length === 0 : persisted.status === 'suspended' && suspended.length === 1,
       'frontier is unknown or inconsistent',
     );
     const step = suspended[0];
+
     const frontier = step?.[1] as
       | {
           status?: unknown;
@@ -1671,9 +1847,12 @@ function readSessionEngineSnapshotInternal(
           output?: unknown;
         }
       | undefined;
+
     const initialBoundarySuspended = !!initial && step?.[0] === 'wave-0' && frontier?.status === 'suspended';
+
     const stateValue =
       persisted.status === 'success' ? persisted.result : (frontier?.payload ?? persisted.context.input);
+
     const state = initialBoundarySuspended ? parseInitialInput(stateValue) : parseState(stateValue);
     requireEngine(
       state.observations.every(
@@ -1683,6 +1862,7 @@ function readSessionEngineSnapshotInternal(
     );
     const persistedRequests = frontier?.suspendPayload?.requests?.map(parseSessionBridgeRequest) ?? [];
     const requests = initialBoundarySuspended ? [initial!.receipt.request.currentInitialRequest] : persistedRequests;
+
     if (initialBoundarySuspended) {
       const originalRequest = parseSessionBridgeRequest(initial!.receipt.prior_journal.items[0]?.request);
       requireEngine(
@@ -1692,6 +1872,7 @@ function readSessionEngineSnapshotInternal(
         'initial-source persisted request is not the frozen original wave-0 boundary',
       );
     }
+
     requireEngine(terminal ? requests.length === 0 : requests.length > 0, 'suspended requests are missing');
     requireEngine(
       requests.every(
@@ -1715,12 +1896,14 @@ function readSessionEngineSnapshotInternal(
             Number.isSafeInteger(suspendedIndexes[0]),
       'suspended path differs',
     );
+
     const correction =
         binding.correctiveExecution === undefined
           ? undefined
           : normalizeCorrectiveExecution(binding.correctiveExecution),
       actionProjector = createSessionActionProjector(config, selection, workflowId, binding.lifecycleRisk),
       executedWaves = actionProjector.executableWaveIndices(correction?.stage_ids);
+
     const waveIds = Object.keys(persisted.context).filter((key) => key.startsWith('wave-'));
     const presentWaves = executedWaves.slice(0, waveIds.length);
     requireEngine(
@@ -1729,13 +1912,17 @@ function readSessionEngineSnapshotInternal(
     );
     let prior = input;
     let incomplete: string | null = null;
+
     for (const [position, waveIndex] of presentWaves.entries()) {
       const id = 'wave-' + waveIndex;
       const recorded = decodeMastraStep(persisted.context[id]);
       requireEngine(recorded, 'recorded wave is missing');
+
       const recordedInput =
         initial && waveIndex === 0 ? parseInitialInput(recorded.payload) : parseState(recorded.payload);
+
       requireEngine(isDeepStrictEqual(recordedInput, prior), 'wave payload chain differs');
+
       if (recorded.status !== 'success') {
         requireEngine(
           position === presentWaves.length - 1 && recorded.status === persisted.status,
@@ -1744,6 +1931,7 @@ function readSessionEngineSnapshotInternal(
         incomplete = id;
         continue;
       }
+
       const output = parseState(recorded.output);
       const appended = output.observations.slice(prior.observations.length);
       const actions = actionProjector.actionsForWave(context, waveIndex, [], correction);
@@ -1762,6 +1950,7 @@ function readSessionEngineSnapshotInternal(
       );
       prior = output;
     }
+
     requireEngine(
       persisted.status === 'success'
         ? incomplete === null && waveIds.length === executedWaves.length && isDeepStrictEqual(state, prior)
@@ -1770,6 +1959,7 @@ function readSessionEngineSnapshotInternal(
           : incomplete !== null || waveIds.length === 0,
       'terminal result or execution frontier differs',
     );
+
     if (step) {
       const waveIndex = Number(step[0].slice(5));
       const executionIndex = executedWaves.findIndex((index) => index === waveIndex);
@@ -1782,6 +1972,7 @@ function readSessionEngineSnapshotInternal(
         actions.length === requests.length &&
           actions.every((action, index) => {
             const request = requests[index]!;
+
             return (
               request.wave_index === waveIndex &&
               request.action_id === action.action_id &&
@@ -1806,6 +1997,7 @@ function readSessionEngineSnapshotInternal(
         'configured frontier requests differ',
       );
     }
+
     return {
       run_id: runId,
       status: persisted.status,

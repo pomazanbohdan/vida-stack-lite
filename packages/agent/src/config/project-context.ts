@@ -16,6 +16,7 @@ import type { ProductDefinition, ProductModelDefinition } from './product-model.
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 
 export const pathProfileGap = 'GAP-RTNEW-PATH-PROFILE-001' as const;
+
 export class PathProfileError extends Error {
   readonly code = pathProfileGap;
   constructor(message: string) {
@@ -23,11 +24,14 @@ export class PathProfileError extends Error {
     this.name = 'PathProfileError';
   }
 }
+
 export type PathProfileLayer = 'root-config' | 'tenant-config' | 'project-config' | 'trusted-override';
+
 export interface PathProfileProvenance {
   readonly layer: PathProfileLayer;
   readonly pointer: string;
 }
+
 export interface ResolvedPathProfile {
   readonly schema: 'ResolvedPathProfile/v1';
   readonly repository_root: string;
@@ -42,6 +46,7 @@ export interface ResolvedPathProfile {
   readonly provenance: Readonly<Record<PathProfileKey, PathProfileProvenance>>;
   readonly digest: string;
 }
+
 export interface ProjectPathBindings {
   readonly schema: 'ProjectPathBindings/v1';
   readonly repository_root: string;
@@ -59,6 +64,7 @@ export interface ProjectPathBindings {
     readonly source_pointer: string;
   }[];
 }
+
 export interface ProjectContext {
   readonly schema: 'ProjectContext/v1';
   readonly source: 'runtime-config';
@@ -77,6 +83,7 @@ export interface ProjectContext {
   readonly project_context_digest: string;
   readonly path_bindings_digest: string;
 }
+
 export interface ProjectContextProjectBinding {
   readonly schema: 'ProjectContextProjectBinding/v1';
   readonly project_id: string;
@@ -90,6 +97,7 @@ export interface ProjectContextProjectBinding {
   readonly path_profile: ResolvedPathProfile;
   readonly path_bindings: ProjectPathBindings;
 }
+
 interface ProjectIntegrationBinding {
   readonly schema: 'ProjectIntegrationBinding/v1';
   readonly project_id: string;
@@ -99,12 +107,14 @@ interface ProjectIntegrationBinding {
   readonly namespace: string;
   readonly digest: string;
 }
+
 export interface PathProfileResolutionOptions {
   readonly processing_scope?: ProcessingScope;
   readonly repository_id?: string;
   readonly project_id?: string;
   readonly trusted_override?: TrustedPathProfileOverride | undefined;
 }
+
 export interface ProjectSetContextOptions {
   readonly trusted_overrides?: Readonly<Record<string, TrustedPathProfileOverride | undefined>>;
 }
@@ -143,18 +153,25 @@ const HARD_LINK_CHECK_KINDS = new Set(['file', 'file-parent']);
 const TRUSTED_PROJECT_CONTEXTS = new WeakSet<object>();
 const TRUSTED_PATH_PROFILE_OVERRIDES = new WeakSet<object>();
 const TRUSTED_PATH_PROFILES = new WeakSet<object>();
+
 type AncestorState = { readonly current: string };
+
 type SelectedProject = { readonly repositoryId?: string; readonly projectId?: string };
+
 const noop = (): void => undefined;
+
 function all(...conditions: readonly boolean[]): boolean {
   return conditions.every(Boolean);
 }
+
 function any(...conditions: readonly boolean[]): boolean {
   return conditions.some(Boolean);
 }
+
 function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T {
   return condition ? whenTrue() : whenFalse();
 }
+
 function invalidPathSegment(segment: string): boolean {
   return [
     !segment,
@@ -184,6 +201,7 @@ function normalizeProjectRoot(value: string | undefined, label: string): string 
       normalized.split('/').every((segment) => !invalidPathSegment(segment) && !/\p{Cc}/u.test(segment)),
     label + ' contains an unsafe path segment',
   );
+
   return normalized;
 }
 
@@ -205,6 +223,7 @@ function normalizeRepositoryPath(value: string): string {
         ),
     'repository path contains an unsafe path segment',
   );
+
   return normalized;
 }
 
@@ -218,6 +237,7 @@ export function resolveProjectPathMembership(
   const platform: 'win32' | 'posix' = options.platform ?? (process.platform === 'win32' ? 'win32' : 'posix');
   const fold = (value: string): string => (platform === 'win32' ? value.toLowerCase() : value);
   const ids = new Set<string>();
+
   const candidates = projects.map((project) => {
     enforce(
       typeof project.project_id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(project.project_id),
@@ -231,6 +251,7 @@ export function resolveProjectPathMembership(
     );
     const root = normalizeProjectRoot(project.project_root ?? project.path_overrides?.project_root, 'project root');
     const productPaths = (project.product_paths ?? []).map((entry) => normalizeProjectRoot(entry, 'product path'));
+
     return {
       project_id: project.project_id,
       project_root: root,
@@ -238,15 +259,20 @@ export function resolveProjectPathMembership(
       product_paths: productPaths,
     };
   });
+
   const target = normalizeRepositoryPath(repositoryPath);
   const hasProductPaths = candidates.some((candidate) => candidate.product_paths.length > 0);
+
   if (hasProductPaths) {
     const matches = candidates.filter((candidate) => {
       const paths = [candidate.project_root, ...candidate.product_paths];
+
       return paths.some((value) => repositoryPathMatches(target, value, platform));
     });
+
     if (matches.length === 0)
       return Object.freeze({ project_ids: Object.freeze([]), project_root: null, specificity: -1 });
+
     const specificity = Math.max(
       ...matches.flatMap((candidate) =>
         [candidate.project_root, ...candidate.product_paths]
@@ -254,23 +280,28 @@ export function resolveProjectPathMembership(
           .map((value) => (value === '.' ? 0 : value.split('/').length)),
       ),
     );
+
     const roots = new Set(matches.map((candidate) => candidate.project_root));
+
     return Object.freeze({
       project_ids: Object.freeze(matches.map((candidate) => candidate.project_id).sort()),
       project_root: roots.size === 1 ? matches[0]!.project_root : null,
       specificity,
     });
   }
+
   const matches = candidates.filter(
     (candidate) =>
       candidate.project_root === '.' ||
       fold(target) === fold(candidate.project_root) ||
       fold(target).startsWith(fold(candidate.project_root) + '/'),
   );
+
   if (matches.length === 0)
     return Object.freeze({ project_ids: Object.freeze([]), project_root: null, specificity: -1 });
   const deepest = Math.max(...matches.map((candidate) => candidate.specificity));
   const selected = matches.filter((candidate) => candidate.specificity === deepest);
+
   return Object.freeze({
     project_ids: Object.freeze(selected.map((candidate) => candidate.project_id).sort()),
     project_root: selected[0]!.project_root,
@@ -281,13 +312,17 @@ export function resolveProjectPathMembership(
 function repositoryPathMatches(target: string, configured: string, platform: 'win32' | 'posix'): boolean {
   const fold = (value: string): string => (platform === 'win32' ? value.toLowerCase() : value);
   const normalized = normalizeProjectRoot(configured, 'product path');
+
   if (normalized === '.' || normalized === '') return true;
+
   if (!/[?*]/.test(normalized))
     return fold(target) === fold(normalized) || fold(target).startsWith(fold(normalized) + '/');
   let expression = '^';
+
   for (let index = 0; index < normalized.length; index++) {
     const character = normalized[index]!;
     const next = normalized[index + 1];
+
     if (character === '*' && next === '*') {
       if (normalized[index + 2] === '/') {
         expression += '(?:[^/]+/)*';
@@ -300,6 +335,7 @@ function repositoryPathMatches(target: string, configured: string, platform: 'wi
     else if (character === '?') expression += '[^/]';
     else expression += character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
   }
+
   return new RegExp(expression + '$').test(fold(target));
 }
 
@@ -315,6 +351,7 @@ export function projectMayScopeRepositoryPath(
     projects.some((project) => project.project_id === projectId),
     'selected project is not configured',
   );
+
   return membership.project_ids.length === 0 || membership.project_ids.includes(projectId);
 }
 
@@ -331,16 +368,21 @@ export function resolveSelectedProjectForRepositoryPath(
     ids.every((projectId) => projects.some((project) => project.project_id === projectId)),
     'selected project is not configured',
   );
+
   const candidates =
     membership.project_ids.length === 0 ? ids : ids.filter((projectId) => membership.project_ids.includes(projectId));
+
   enforce(candidates.length > 0, 'repository path is outside the selected projects');
   enforce(candidates.length === 1, 'repository path has ambiguous selected project membership');
   const selectedProject = projects.find((project) => project.project_id === candidates[0]);
+
   if (!selectedProject) failPath('selected project is not configured');
+
   const projectRoot = normalizeProjectRoot(
     selectedProject.project_root ?? selectedProject.path_overrides?.project_root,
     'project root',
   );
+
   return Object.freeze({
     project_id: candidates[0]!,
     project_root: projectRoot,
@@ -357,11 +399,14 @@ export function resolveProjectForRepositoryPath(
   const membership = resolveProjectPathMembership(projects, repositoryPath, options);
   enforce(membership.project_ids.length > 0, 'repository path is not covered by a configured project');
   const selectedProjectId = options.selected_project_id;
+
   const candidates =
     selectedProjectId === undefined
       ? membership.project_ids
       : membership.project_ids.filter((projectId) => projectId === selectedProjectId);
+
   enforce(candidates.length === 1, 'repository path has ambiguous project roots at equal specificity');
+
   return Object.freeze({
     project_id: candidates[0]!,
     project_root: membership.project_root!,
@@ -372,29 +417,38 @@ export function resolveProjectForRepositoryPath(
 /** Canonical project membership for task and maintenance bindings. */
 export function normalizeProjectIds(projectIds: readonly string[]): readonly string[] {
   enforce(Array.isArray(projectIds) && projectIds.length > 0, 'project ids must be non-empty');
+
   const values = projectIds.map((id) => {
     enforce(typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id), 'project id is invalid');
+
     return id;
   });
+
   return Object.freeze([...new Set(values)].sort());
 }
+
 function enforce(condition: boolean, message: string): void {
   choose(condition, noop, () => failPath(message));
 }
+
 function issueTrustedPathProfileOverride(input: TrustedPathProfileOverride): TrustedPathProfileOverride {
   const issuedOverride = freezeJsonValue(input) as TrustedPathProfileOverride;
   TRUSTED_PATH_PROFILE_OVERRIDES.add(issuedOverride as object);
+
   return issuedOverride;
 }
 
 /** @internal Test-only capability issuer; never re-export from the package root. */
 export function issueTestTrustedPathProfileOverride(input: unknown): TrustedPathProfileOverride {
   enforce(objectLike(input), 'trusted path override must be an object');
+
   return issueTrustedPathProfileOverride(input as TrustedPathProfileOverride);
 }
+
 function objectLike(value: unknown): value is object {
   return all(typeof value === 'object', value !== null, !Array.isArray(value));
 }
+
 function issued(value: unknown, registry: WeakSet<object>): boolean {
   return registry.has(value as object);
 }
@@ -404,6 +458,7 @@ export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
   enforce(path.isAbsolute(repositoryRoot), 'trusted repository root must be absolute');
   const resolved = path.resolve(repositoryRoot);
   enforce(resolved === repositoryRoot, 'trusted repository root must be canonical');
+
   return resolved;
 }
 
@@ -422,17 +477,20 @@ function normalizeRelativePath(value: unknown, label: string): string {
     label + ' contains an unsafe path segment',
   );
   enforce(!parts.some((part) => invalidPathSegment(part)), label + ' contains an unsafe path segment');
+
   return normalized;
 }
 
 function containedPath(repositoryRoot: string, relative: string): string {
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
+
   return path.resolve(root, relative);
 }
 
 function inspectAncestor(state: AncestorState, segment: string, target: string, label: string): AncestorState {
   const current = path.join(state.current, segment);
   const stat = lstatSync(current, { throwIfNoEntry: false });
+
   return choose<AncestorState>(
     stat === undefined,
     () => ({ current }),
@@ -441,6 +499,7 @@ function inspectAncestor(state: AncestorState, segment: string, target: string, 
         all(!stat!.isSymbolicLink(), any(current === target, stat!.isDirectory())),
         label + ' contains a reparse or non-directory ancestor',
       );
+
       return { current };
     },
   );
@@ -460,6 +519,7 @@ function expectedType(key: PathProfileKey): 'directory' | 'file' | 'file-parent'
     key === 'documentation_map_path',
     key === 'documentation_index_path',
   );
+
   return choose(
     key === 'wiki_path',
     () => 'file-parent' as const,
@@ -491,6 +551,7 @@ function validatePresentTarget(
     ),
   );
   enforce(!HARD_LINK_CHECK_KINDS.has(kind) || !(stat.nlink > 1n), label + ' must not be hard-linked');
+
   return { resolved: target, identity: String(stat.dev) + ':' + String(stat.ino) };
 }
 
@@ -504,6 +565,7 @@ function validatePathTarget(
   const target = containedPath(repositoryRoot, relative);
   assertNoReparseAncestors(repositoryRoot, target, label);
   const stat = lstatSync(target, { throwIfNoEntry: false, bigint: true });
+
   return choose<{ readonly resolved: string; readonly identity: string | null }>(
     stat === undefined,
     () =>
@@ -519,11 +581,14 @@ function validatePathTarget(
 function currentConfig(repositoryRoot: string, supplied: AgentRuntimeConfig): AgentRuntimeConfig {
   const current = loadRuntimeConfig(repositoryRoot);
   enforce(runtimeConfigDigest(current) === runtimeConfigDigest(supplied), 'runtime config snapshot is stale or forged');
+
   return current;
 }
+
 function projectCatalogDigest(config: AgentRuntimeConfig): string {
   return canonicalJsonDigest(config.projects);
 }
+
 function pathConfigurationHash(config: AgentRuntimeConfig): string {
   return canonicalJsonDigest({
     schema: 'PathProfileConfig/v1',
@@ -533,8 +598,10 @@ function pathConfigurationHash(config: AgentRuntimeConfig): string {
     projects: config.projects,
   });
 }
+
 function identity(value: unknown, label: string): string {
   enforce(all(typeof value === 'string', /^[a-z0-9][a-z0-9-]{0,63}$/.test(value as string)), label + ' is invalid');
+
   return value as string;
 }
 
@@ -549,6 +616,7 @@ function assignPath(
   values[key] = normalizeRelativePath(value, pointer);
   provenance[key] = { layer, pointer };
 }
+
 function applyOverrides(
   values: Record<PathProfileKey, string>,
   provenance: Record<PathProfileKey, PathProfileProvenance>,
@@ -571,6 +639,7 @@ function applyOverrides(
     assignPath(values, provenance, key as PathProfileKey, value, layer, pointer + '.' + key);
   });
 }
+
 function applyTrustedOverride(
   values: Record<PathProfileKey, string>,
   provenance: Record<PathProfileKey, PathProfileProvenance>,
@@ -587,6 +656,7 @@ function applyTrustedOverride(
     applyOverrides(values, provenance, trusted.paths, 'trusted-override', '$trusted_override.paths');
   });
 }
+
 function applyProjectFields(
   values: Record<PathProfileKey, string>,
   provenance: Record<PathProfileKey, PathProfileProvenance>,
@@ -629,8 +699,10 @@ function applyProjectFields(
 function configuredProject(config: AgentRuntimeConfig, repositoryId: string, projectId: string) {
   const project = config.projects.find((entry) => entry.project_id === projectId);
   enforce(project !== undefined, 'project identity is not configured: ' + repositoryId + '/' + projectId);
+
   return project!;
 }
+
 function selectProject(
   config: AgentRuntimeConfig,
   processingScope: ProcessingScope,
@@ -649,11 +721,13 @@ function selectProject(
       );
       const project = configuredProject(config, repositoryId, projectId);
       applyProjectFields(values, provenance, project, 'project-config', '$.projects[' + projectId + ']');
+
       return { repositoryId, projectId };
     },
     () => ({}),
   );
 }
+
 function scopeId(
   config: AgentRuntimeConfig,
   processingScope: ProcessingScope,
@@ -661,10 +735,12 @@ function scopeId(
   projectId?: string,
 ): string {
   const repositoryScope = 'repository:' + config.config_id;
+
   return [repositoryScope, 'repository:' + repositoryId + '/project:' + projectId][
     Number(processingScope === 'selected_project')
   ]!;
 }
+
 function profileDigest(
   repositoryRoot: string,
   repositoryMode: RepositoryMode,
@@ -689,6 +765,7 @@ function profileDigest(
     provenance,
   });
 }
+
 function buildBindings(profile: ResolvedPathProfile): ProjectPathBindings {
   const paths = PATH_KEYS.map((key) => ({
     kind: key,
@@ -698,6 +775,7 @@ function buildBindings(profile: ResolvedPathProfile): ProjectPathBindings {
     source: profile.provenance[key].layer,
     source_pointer: profile.provenance[key].pointer,
   }));
+
   return freezeJsonValue({
     schema: 'ProjectPathBindings/v1' as const,
     repository_root: profile.repository_root,
@@ -717,6 +795,7 @@ export function resolvePathProfile(
 ): ResolvedPathProfile {
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
   const config = currentConfig(root, suppliedConfig);
+
   return resolvePathProfileFromCurrentConfig(root, config, options);
 }
 
@@ -730,6 +809,7 @@ function resolvePathProfileFromCurrentConfig(
     () => config.paths.processing_scope,
     () => options.processing_scope!,
   );
+
   enforce(['whole_repository', 'selected_project'].includes(processingScope), 'processing_scope is invalid');
   enforce(
     any(
@@ -754,12 +834,14 @@ function resolvePathProfileFromCurrentConfig(
       key === 'documentation_map_path',
       key === 'documentation_index_path',
     );
+
     const checked = validatePathTarget(root, values[key], expectedType(key), required, 'path ' + key);
     resolved[key] = checked.resolved;
     identities[key] = checked.identity;
   });
   const registryHash = [null, projectCatalogDigest(config)][Number(config.paths.repository_mode === 'monorepo')]!;
   const pathConfigHash = pathConfigurationHash(config);
+
   const digest = profileDigest(
     root,
     config.paths.repository_mode,
@@ -771,6 +853,7 @@ function resolvePathProfileFromCurrentConfig(
     identities,
     provenance,
   );
+
   const profile = freezeJsonValue({
     schema: 'ResolvedPathProfile/v1' as const,
     repository_root: root,
@@ -785,14 +868,18 @@ function resolvePathProfileFromCurrentConfig(
     provenance,
     digest,
   });
+
   TRUSTED_PATH_PROFILES.add(profile);
+
   return profile;
 }
+
 function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolutionOptions {
   const base = choose<PathProfileResolutionOptions>(
     profile.processing_scope === 'selected_project',
     () => {
       const [repositoryPart, projectId] = profile.scope_id.split('/project:') as [string, string];
+
       return {
         processing_scope: profile.processing_scope,
         repository_id: repositoryPart.replace(/^repository:/, ''),
@@ -801,6 +888,7 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
     },
     () => ({ processing_scope: 'whole_repository' as const }),
   );
+
   const trustedPaths = {} as PathProfileOverride;
   PATH_KEYS.filter(
     (key): key is Exclude<PathProfileKey, 'repository_root'> =>
@@ -808,6 +896,7 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
   ).forEach((key) => {
     trustedPaths[key] = profile.paths[key];
   });
+
   return choose(
     Object.keys(trustedPaths).length === 0,
     () => base,
@@ -821,6 +910,7 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
     }),
   );
 }
+
 export function validateResolvedPathProfile(input: unknown, trustedRepositoryRoot: string): ResolvedPathProfile {
   enforce(issued(input, TRUSTED_PATH_PROFILES), 'resolved path profile must be issued by resolvePathProfile');
   const profile = input as ResolvedPathProfile;
@@ -829,6 +919,7 @@ export function validateResolvedPathProfile(input: unknown, trustedRepositoryRoo
   const config = loadRuntimeConfig(root);
   validateResolvedPathProfileAgainstConfig(profile, root, config);
   assertCurrentConfigSnapshot(root, config, 'runtime config changed during path profile validation');
+
   return profile;
 }
 
@@ -843,14 +934,18 @@ function validateResolvedPathProfileAgainstConfig(
   enforce(profile.path_config_hash === pathConfigurationHash(config), 'resolved path profile config is stale');
   const expected = resolvePathProfileFromCurrentConfig(root, config, selectedProfileOptions(profile));
   enforce(expected.digest === profile.digest, 'resolved path profile is stale or forged');
+
   return profile;
 }
+
 function assertCurrentConfigSnapshot(root: string, config: AgentRuntimeConfig, message: string): void {
   enforce(runtimeConfigDigest(loadRuntimeConfig(root)) === runtimeConfigDigest(config), message);
 }
+
 function integrationBinding(config: AgentRuntimeConfig, projectId: string): ProjectIntegrationBinding {
   const provider = config.integrations.providers.find((entry) => entry.project_id === projectId);
   enforce(provider !== undefined, 'project integration binding is not configured: ' + projectId);
+
   return freezeJsonValue({
     schema: 'ProjectIntegrationBinding/v1' as const,
     project_id: projectId,
@@ -880,6 +975,7 @@ function projectContextDigest(
     path_bindings_digest: pathBindingsDigest,
     product_model: productModel,
   };
+
   return canonicalJsonDigest(binding);
 }
 
@@ -898,6 +994,7 @@ export function loadProjectSetContext(
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
   const config = currentConfig(root, suppliedConfig);
   const ids = prepareProjectSetContext(config, repositoryId, projectIds, options);
+
   const profiles = ids.map((projectId) =>
     resolvePathProfileFromCurrentConfig(root, config, {
       processing_scope: 'selected_project',
@@ -908,8 +1005,10 @@ export function loadProjectSetContext(
         : { trusted_override: options.trusted_overrides[projectId] }),
     }),
   );
+
   const context = buildProjectSetContext(config, repositoryId, ids, profiles);
   assertCurrentConfigSnapshot(root, config, 'project context configuration changed during construction');
+
   return context;
 }
 
@@ -927,6 +1026,7 @@ function prepareProjectSetContext(
     overrideKeys.length === 0 || canonicalJsonDigest(overrideKeys) === canonicalJsonDigest(ids),
     'trusted project overrides must bind exactly the selected project set',
   );
+
   return ids;
 }
 
@@ -938,11 +1038,13 @@ function buildProjectSetContext(
 ): ProjectContext {
   const productModel = productModelForRuntimeConfig(config);
   const productById = new Map(productModel.projects.map((product) => [product.project_id, product]));
+
   const project_bindings = ids.map((projectId, index) => {
     const project = configuredProject(config, repositoryId, projectId);
     const integration_binding = integrationBinding(config, projectId);
     const profile = profiles[index];
     enforce(profile !== undefined, 'project context path profile is unavailable: ' + projectId);
+
     return freezeJsonValue({
       schema: 'ProjectContextProjectBinding/v1' as const,
       project_id: projectId,
@@ -957,12 +1059,14 @@ function buildProjectSetContext(
       path_bindings: buildBindings(profile!),
     });
   });
+
   const integration_bindings = project_bindings.map((binding) => binding.integration_binding);
   const path_profiles = project_bindings.map((binding) => binding.path_profile);
   const path_bindings = project_bindings.map((binding) => binding.path_bindings);
   const integrations_digest = canonicalJsonDigest(integration_bindings);
   const path_bindings_digest = canonicalJsonDigest(path_bindings.map((binding) => binding.digest));
   const registryHash = projectCatalogDigest(config);
+
   const context = freezeJsonValue({
     schema: 'ProjectContext/v1' as const,
     source: 'runtime-config' as const,
@@ -987,7 +1091,9 @@ function buildProjectSetContext(
       productModel,
     ),
   });
+
   TRUSTED_PROJECT_CONTEXTS.add(context);
+
   return context;
 }
 
@@ -1022,17 +1128,20 @@ export function productDefinitionPaths(product: ProductDefinition): readonly str
     product.work_items.storage_root,
   ]);
 }
+
 export function validateProjectContextBinding(value: unknown, trustedRepositoryRoot: string): ProjectContext {
   const context = issuedProjectContext(value);
   const root = requireAbsoluteRepositoryRoot(trustedRepositoryRoot);
   const config = loadRuntimeConfig(root);
   validateProjectContextBindingAgainstConfig(context, root, config);
   assertCurrentConfigSnapshot(root, config, 'runtime config changed during project context validation');
+
   return context;
 }
 
 function issuedProjectContext(value: unknown): ProjectContext {
   enforce(issued(value, TRUSTED_PROJECT_CONTEXTS), 'project context must be issued by loadProjectSetContext');
+
   return value as ProjectContext;
 }
 
@@ -1056,14 +1165,17 @@ function validateProjectContextBindingAgainstConfig(
   enforce(context.path_profiles.length === context.project_ids.length, 'project context path profiles are incomplete');
   enforce(context.path_bindings.length === context.project_ids.length, 'project context path bindings are incomplete');
   const profiles: ResolvedPathProfile[] = [];
+
   for (const projectId of context.project_ids) {
     const binding = projectBindingFor(context, projectId);
     enforce(binding !== null, 'project context project binding is unavailable: ' + projectId);
     enforce(binding!.integration_binding.project_id === projectId, 'project context integration membership is invalid');
     profiles.push(validateResolvedPathProfileAgainstConfig(binding!.path_profile, root, config));
   }
+
   return profiles;
 }
+
 export function validateProjectContext(value: unknown, trustedRepositoryRoot: string): ProjectContext {
   const context = issuedProjectContext(value);
   const root = requireAbsoluteRepositoryRoot(trustedRepositoryRoot);
@@ -1075,5 +1187,6 @@ export function validateProjectContext(value: unknown, trustedRepositoryRoot: st
   enforce(context.path_bindings_digest === expected.path_bindings_digest, 'project context paths are stale');
   enforce(context.project_context_digest === expected.project_context_digest, 'project context binding is stale');
   assertCurrentConfigSnapshot(root, config, 'project context configuration changed during validation');
+
   return context;
 }

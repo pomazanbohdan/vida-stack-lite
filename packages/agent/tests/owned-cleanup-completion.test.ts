@@ -6,11 +6,13 @@ test('preserves the primary failure and attempts every cleanup when custody is u
   const secondary = new Error('descriptor close failed');
   const calls: string[] = [];
   let result: unknown;
+
   try {
     completeOwnedCleanup(
       [
         () => {
           calls.push('publication');
+
           return 'identity-mismatch';
         },
         () => {
@@ -23,7 +25,9 @@ test('preserves the primary failure and attempts every cleanup when custody is u
   } catch (error) {
     result = error;
   }
+
   expect(result).toBeInstanceOf(AggregateError);
+
   if (!(result instanceof AggregateError)) throw new Error('Expected cleanup aggregate');
   expect(result.errors).toHaveLength(3);
   expect(result.errors[0]).toBe(primary);
@@ -42,6 +46,7 @@ test('retains thrown undefined with close and diagnostic failures while attempti
   const diagnostic = new Error('diagnostic retention failed');
   const calls: string[] = [];
   let caught = false;
+
   try {
     completeOwnedCleanup(
       [
@@ -59,9 +64,11 @@ test('retains thrown undefined with close and diagnostic failures while attempti
   } catch (error) {
     caught = true;
     expect(error).toBeInstanceOf(AggregateError);
+
     if (!(error instanceof AggregateError)) throw error;
     expect(error.errors).toEqual([undefined, close, diagnostic]);
   }
+
   expect(caught).toBe(true);
   expect(calls).toEqual(['close', 'diagnostic']);
 });

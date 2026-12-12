@@ -38,9 +38,12 @@ export async function withLocalWorkItemFixtureCase<TResult>(
   } = {},
 ): Promise<TResult> {
   const timeout = options.timeout_ms ?? 5_000;
+
   if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error('local work item case timeout must be positive');
+
   if (activeCase) throw new Error('local work item fixture cases cannot overlap');
   const monotonicNow = options.monotonic_now ?? (() => performance.now());
+
   const custody: FixtureCase = {
     roots: new Set(),
     retained: new Set(),
@@ -49,21 +52,27 @@ export async function withLocalWorkItemFixtureCase<TResult>(
     instrument: options.instrument ?? false,
     sequence: 0,
   };
+
   activeCase = custody;
   let bodyFailed = false;
   let bodyError: unknown;
   let value: TResult | undefined;
+
   try {
     value = await body();
   } catch (error) {
     bodyFailed = true;
     bodyError = error;
   }
+
   const timeAfterBody = custody.monotonicNow();
+
   const lateAfterBody =
     !Number.isFinite(custody.deadline) || !Number.isFinite(timeAfterBody) || timeAfterBody >= custody.deadline;
+
   let cleanupError: unknown;
   let cleanupFailed = false;
+
   try {
     await cleanupTrackedFixtureRoots(custody.roots, custody.retained);
   } catch (error) {
@@ -72,15 +81,22 @@ export async function withLocalWorkItemFixtureCase<TResult>(
   } finally {
     activeCase = undefined;
   }
+
   const timeAfterCleanup = custody.monotonicNow();
+
   const lateAfterCleanup =
     !Number.isFinite(custody.deadline) || !Number.isFinite(timeAfterCleanup) || timeAfterCleanup >= custody.deadline;
+
   if (bodyFailed && cleanupFailed)
     throw new AggregateError([bodyError, cleanupError], 'LocalWorkItem test and fixture cleanup both failed');
+
   if (bodyFailed) throw bodyError;
+
   if (cleanupFailed) throw cleanupError;
+
   if (lateAfterBody || lateAfterCleanup)
     throw new Error('LocalWorkItem fixture case exceeded its monotonic deadline; root retained');
+
   return value as TResult;
 }
 
@@ -96,6 +112,7 @@ export function localWorkItemTest(
 function errorShape(error: unknown): NonNullable<BoundaryEvent['error']> {
   if (!(error instanceof Error)) return { name: typeof error, message: String(error) };
   const coded = error as NodeJS.ErrnoException;
+
   return {
     name: error.name,
     ...(coded.code ? { code: coded.code } : {}),
@@ -109,9 +126,11 @@ function beginBoundary(root: string, method: string, args: readonly unknown[]) {
   const label = typeof args[1] === 'string' ? args[1] : '(no-label)';
   const resolvedTarget = target === '(no-target)' ? target : path.resolve(root, ...target.split('/'));
   const sequence = (activeCase?.sequence ?? 0) + 1;
+
   if (activeCase) activeCase.sequence = sequence;
   const started = performance.now();
   const startedAt = new Date().toISOString();
+
   const startedEvent = {
     sequence,
     phase: 'start',
@@ -121,7 +140,9 @@ function beginBoundary(root: string, method: string, args: readonly unknown[]) {
     label,
     started_at: startedAt,
   };
+
   process.stderr.write(`[local-work-item-boundary] ${JSON.stringify(startedEvent)}\n`);
+
   const finish = (result: 'ok' | 'error', error?: unknown): void => {
     const event: BoundaryEvent = {
       method,
@@ -133,16 +154,20 @@ function beginBoundary(root: string, method: string, args: readonly unknown[]) {
       result,
       ...(result === 'error' ? { error: errorShape(error) } : {}),
     };
+
     process.stderr.write(`[local-work-item-boundary] ${JSON.stringify({ sequence, phase: 'end', ...event })}\n`);
   };
+
   return { finish };
 }
 
 function recordSync<T>(root: string, method: string, args: readonly unknown[], invoke: () => T): T {
   const { finish } = beginBoundary(root, method, args);
+
   try {
     const result = invoke();
     finish('ok');
+
     return result;
   } catch (error) {
     finish('error', error);
@@ -157,9 +182,11 @@ async function recordAsync<T>(
   invoke: () => Promise<T>,
 ): Promise<T> {
   const { finish } = beginBoundary(root, method, args);
+
   try {
     const result = await invoke();
     finish('ok');
+
     return result;
   } catch (error) {
     finish('error', error);
@@ -204,6 +231,7 @@ function instrumentAccess(root: string, access: SafeRepositoryAccess): SafeRepos
         }
       : {}),
   };
+
   return Object.freeze(wrapped);
 }
 
@@ -221,6 +249,7 @@ export async function createLocalWorkItemFixture(
   process.stderr.write(
     `[local-work-item-fixture] ${JSON.stringify({ root, custody: 'retained', platform: process.platform, cwd: process.cwd() })}\n`,
   );
+
   const product: ProductDefinition = {
     project_id: 'demo',
     title: 'Demo',
@@ -236,12 +265,15 @@ export async function createLocalWorkItemFixture(
     },
     work_items: { storage_root: 'work', enabled_types: ['PBI', 'BUG', 'TASK'], hierarchy: policy },
   };
+
   const nativeAccess = requireSafeRepositoryAccess(root);
   const access = (options.instrument ?? activeCase.instrument) ? instrumentAccess(root, nativeAccess) : nativeAccess;
+
   const binding: LocalWorkItemBinding = {
     access,
     repository: { repository_id: 'repo', prefix: 'REPO' },
     product,
   };
+
   return { root, binding };
 }

@@ -63,6 +63,7 @@ function readSourceExecutionContext(input: {
   readonly canonicalHostRoot: string;
 }): SourceExecutionContextV1 {
   const binding = input.store.readCurrentTaskSourceBinding(input.identity, input.threadId, input.attempt);
+
   return Object.freeze({
     schema: 'SourceExecutionContext/v1',
     canonical_host_root: input.canonicalHostRoot,
@@ -109,6 +110,7 @@ export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, dat
     'canonical Host database path is invalid',
   );
   let stats;
+
   try {
     stats = lstatSync(databasePath);
   } catch (error) {
@@ -119,6 +121,7 @@ export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, dat
       );
     throw error;
   }
+
   requireOperation(stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1, 'canonical Host database is unsafe');
   requireOperation(
     realpathSync.native(databasePath) === databasePath && databasePath.startsWith(repositoryRoot + path.sep),
@@ -140,11 +143,13 @@ function readRequest(repositoryRoot: string, relativePath: string): TaskSourceBi
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(relativePath, 'task source binding request');
   requireOperation(bytes.length <= 65536, 'task source binding request exceeds the bounded size');
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     requireOperation(false, 'task source binding request is not valid JSON');
   }
+
   return validateTaskSourceBindingRequest(value);
 }
 
@@ -168,11 +173,13 @@ function readReport(
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(relativePath, 'task source report');
   requireOperation(bytes.length <= 65536, 'task source report exceeds the bounded size');
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     requireOperation(false, 'task source report envelope is not valid JSON');
   }
+
   requireOperation(
     value !== null &&
       typeof value === 'object' &&
@@ -180,6 +187,7 @@ function readReport(
       Object.keys(value).sort().join(',') === 'expected_action_state_version,report',
     'task source report envelope fields are invalid',
   );
+
   return value as {
     readonly expected_action_state_version: StateVersion;
     readonly report: import('./task-source-binding.js').TaskSourceBindingReport;
@@ -222,15 +230,18 @@ function currentSourceAuthority(
       Array.isArray(sourceScope.entries),
     'task source request has no valid current durable Host source scope',
   );
+
   try {
     compareScopedSourceSnapshots(sourceScope as ScopedSourceSnapshot, sourceScope as ScopedSourceSnapshot);
   } catch {
     requireOperation(false, 'task source current durable Host source scope integrity differs');
   }
+
   const allowedPaths = new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]);
   requireOperation(
     sourceScope.entries.every((entry) => {
       const relative = (entry as { path?: unknown })?.path;
+
       return (
         typeof relative === 'string' &&
         !relative.includes('\\') &&
@@ -244,21 +255,25 @@ function currentSourceAuthority(
     }),
     'task source journal scope exceeds the current Work scope',
   );
+
   const approval = work.lifecycle.references.filter(
     (reference) =>
       reference.kind === 'execution_approval' &&
       reference.disposition === 'current' &&
       reference.decision === 'approved',
   );
+
   requireOperation(approval.length === 1, 'task source operation requires one current scoped human authorization');
   const reference = approval[0]!;
   const { authorization, sha256 } = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
+
   const authorizationSourceRevision = acceptedSourceAuthorizationRevision(
     work,
     journal,
     reference,
     initialContinuation,
   );
+
   requireOperation(
     reference.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
       reference.scope_id === work.binding.scope_id &&
@@ -273,6 +288,7 @@ function currentSourceAuthority(
     !(successorReceipt && (initialContinuation || configuredFrontier)),
     'task source operation authorization continuation is ambiguous',
   );
+
   const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
     receipt: successorReceipt,
     identity,
@@ -282,6 +298,7 @@ function currentSourceAuthority(
     currentConfigDigest: request.config_digest,
     correctionAuthorized: hasFreshCorrectiveGeneration(work, journal, successorReceipt),
   });
+
   requireOperation(
     validDigest(reference.sha256) &&
       sha256 === reference.sha256 &&
@@ -299,12 +316,14 @@ function currentSourceAuthority(
         canonicalJsonDigest(implementationPaths) &&
       authorization.stage_ids.every((stageId) => {
         const stage = config.workflows[authorization.workflow_id]?.stages.find((item) => item.id === stageId);
+
         return stage?.assignments.some(
           (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
         );
       }),
     'task source operation local authorization differs from current Work scope',
   );
+
   return { source_authorization_sha256: sha256, source_scope_digest: work.binding.work_source_revision };
 }
 
@@ -326,13 +345,16 @@ export async function executeTaskSourceBindingOperation(input: {
       path.resolve(input.repositoryRoot) === input.repositoryRoot,
     'task source operation CLI input is invalid',
   );
+
   const root = input.repositoryRoot,
     config = loadRuntimeConfig(root),
     request = readRequest(root, input.requestPath);
+
   requireOperation(
     request.canonical_host_root === root,
     'task source request canonical Host root differs from --project-root',
   );
+
   const project = loadProjectSetContext(root, config, request.repository_id, request.project_ids),
     identity: WorkIdentity = {
       repository_id: project.repository_id,
@@ -341,9 +363,12 @@ export async function executeTaskSourceBindingOperation(input: {
       work_id: request.work_id,
     },
     databasePath = sessionHandoffDatabasePath(root, config);
+
   assertExistingTaskSourceHostDatabase(root, databasePath);
+
   if (input.mode === 'issue') {
     const ledger = openConfiguredMastraSessionLedger(root);
+
     return withWorkspaceDatabaseCloseAsync(
       ledger,
       () => ledger.hostState.issueTaskSourceBindingOperation({ request, identity }),
@@ -351,7 +376,9 @@ export async function executeTaskSourceBindingOperation(input: {
       'Task source issue and owned ledger close both failed',
     );
   }
+
   const configuredValidator = configuredHostPreOpenValidator(root, config);
+
   const database = openHostStateDatabase(
     root,
     sessionHandoffDatabaseRelativePath(config),
@@ -359,9 +386,11 @@ export async function executeTaskSourceBindingOperation(input: {
     () => {
       configuredValidator();
       validateProjectContext(project, root);
+
       return undefined;
     },
   );
+
   return withWorkspaceDatabaseClose(
     database,
     () => {
@@ -384,11 +413,13 @@ export async function executeTaskSourceBindingOperation(input: {
         }) => {
           const currentConfig = loadRuntimeConfig(root),
             currentProject = loadProjectSetContext(root, currentConfig, request.repository_id, request.project_ids);
+
           requireOperation(
             runtimeConfigDigest(currentConfig) === request.config_digest &&
               currentProject.project_context_digest === request.project_context_digest,
             'task source configuration or ProjectContext changed during preparation',
           );
+
           return currentSourceAuthority(
             root,
             request,
@@ -401,10 +432,13 @@ export async function executeTaskSourceBindingOperation(input: {
             configuredFrontier,
           );
         };
+
       if (input.mode === 'prepare')
         return store.prepareTaskSourceBindingOperation({ request, identity, verifyCurrent });
+
       if (input.mode === 'inspect') {
         const operation = store.inspectTaskSourceBindingOperation({ request, identity, verifyCurrent });
+
         return Object.freeze({
           ...operation,
           source_execution_context: readSourceExecutionContext({
@@ -416,8 +450,10 @@ export async function executeTaskSourceBindingOperation(input: {
           }),
         });
       }
+
       if (input.mode === 'recover') return store.inspectTaskSourceBindingAction({ request, identity, verifyCurrent });
       const report = readReport(root, input.reportPath!);
+
       return store.reportTaskSourceBindingOperation({
         request,
         identity,

@@ -25,9 +25,13 @@ const { repositoryRoot: root, config } = configuredTestContext();
 const owned = ['packages/agent/TESTING.md'];
 const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), owned);
 const configuredTeam = config.teams['default-development'];
+
 if (!configuredTeam) throw new Error('Test configuration requires default-development');
+
 const project = configuredTeam.allowed_projects[0];
+
 if (!project) throw new Error('Configured development team has no allowed project.');
+
 const selection = {
   team: 'default-development',
   kind: 'feature',
@@ -36,7 +40,9 @@ const selection = {
   risk_flags: [],
   labels: [],
 } satisfies WorkItemSelection;
+
 const workId = 'observed-tester-report-contract';
+
 const packet = buildDevelopmentTaskPacket(config, {
   packet_id: 'observed-tester-packet',
   work_item_id: workId,
@@ -71,6 +77,7 @@ const packet = buildDevelopmentTaskPacket(config, {
   source_revision: source.digest,
   lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
 });
+
 const implementationResult = buildImplementationResult(packet, {
   result_id: 'observed-tester-implementation',
   packet_id: packet.packet_id,
@@ -79,9 +86,12 @@ const implementationResult = buildImplementationResult(packet, {
   changed_paths: [],
   test_refs: [],
 });
+
 const workflow = compileDevelopmentWorkflow(config, selection.team, 'implementation_change', []);
 const waveIndex = workflow.waves.findIndex((wave) => wave.some((stage) => stage.kind === 'test'));
+
 if (waveIndex < 0) throw new Error('Configured workflow has no tester stage.');
+
 const action = sessionActionsForWave(
   config,
   selection,
@@ -90,11 +100,13 @@ const action = sessionActionsForWave(
   waveIndex,
   [],
 ).find((candidate) => candidate.stage_kind === 'test');
+
 if (!action) throw new Error('Configured tester action is unavailable.');
 
 const issueId = randomUUID();
 const evidenceRefs = ['packages/agent/TESTING.md#candidate-check'];
 const summary = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'pass', evidence_refs: evidenceRefs });
+
 const observation = {
   schema: 'VidaSessionObservation/v1',
   action_id: action.action_id,
@@ -106,6 +118,7 @@ const observation = {
   output_digest: canonicalJsonDigest(summary),
   evidence_refs: evidenceRefs,
 } satisfies SessionBridgeObservation;
+
 const request = {
   schema: 'VidaSessionRequest/v1',
   run_id: 'observed-tester-run',
@@ -119,6 +132,7 @@ const request = {
   scope_digest: source.digest,
   bindings_manifest_ref: 'b'.repeat(64),
 } satisfies SessionBridgeRequest;
+
 const journal = {
   version: { revision: 1, digest: 'e'.repeat(64) },
   state: {
@@ -134,12 +148,14 @@ const journal = {
   },
   resume_status: 'complete',
 } satisfies MastraSessionLedgerSnapshot;
+
 const authority: DeliveryEvidenceAuthority = {
   issueValidationReceipt: () => {
     throw new Error('Observed tester fixture does not issue validator receipts.');
   },
   issueTestReceipt: (input: TestReceiptInput): TestReceipt => ({ schema: 'TestReceipt/v1', ...input }),
 };
+
 const receiptInput = {
   repositoryRoot: root,
   config,
@@ -229,6 +245,7 @@ function hostSnapshot(
     },
     artifacts: [],
   } satisfies WorkState;
+
   return {
     work,
     ledger: null,
@@ -257,12 +274,14 @@ test('caller-supplied evidence classification claims are rejected', () => {
     classification: 'trusted_test_execution',
     test_execution_verified: true,
   };
+
   expect(() => issueObservedTestReceipt(forgedInput)).toThrow(/classification is runtime-derived/);
 });
 
 test('the full delivery caller uses Host-bound Source and still rejects drift and unknown fields', () => {
   const host = hostSnapshot(config, selection, request.run_id);
   let sourceCalls = 0;
+
   const sourceStore: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'> = {
     snapshotCurrentTaskSourceSources(identity, owner, paths, attempt) {
       sourceCalls++;
@@ -270,9 +289,11 @@ test('the full delivery caller uses Host-bound Source and still rejects drift an
       expect(owner).toBe('delivery-caller');
       expect(paths).toEqual(packet.owned_paths);
       expect(attempt).toBe(journal.state.attempt);
+
       return snapshotDeclaredSources(requireSafeRepositoryAccess(root), paths);
     },
   };
+
   const fullCaller = { ...receiptInput, host, sourceStore };
   const result = issueObservedTestReceipt(fullCaller);
   expect(sourceCalls).toBe(1);
@@ -281,9 +302,11 @@ test('the full delivery caller uses Host-bound Source and still rejects drift an
   const unexpectedCaller = { ...fullCaller, unexpected: true };
   expect(() => issueObservedTestReceipt(unexpectedCaller)).toThrow(/caller fields are closed/);
   expect(sourceCalls).toBe(1);
+
   const driftedSourceStore: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'> = {
     snapshotCurrentTaskSourceSources: (_identity, _owner, _paths, _attempt) => ({ ...source, digest: 'd'.repeat(64) }),
   };
+
   expect(() => issueObservedTestReceipt({ ...fullCaller, sourceStore: driftedSourceStore })).toThrow(
     /source or work changed/,
   );

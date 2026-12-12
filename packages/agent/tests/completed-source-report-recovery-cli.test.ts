@@ -38,6 +38,7 @@ const cases: ReadonlyArray<{ name: string; args: string[]; cause: string }> = [
 test('completed Source report recovery rejects invalid CLI ingress before filesystem or recovery effects', () => {
   for (const { name, args, cause } of cases) {
     let message: string | undefined;
+
     try {
       recoverCompletedSourceReport(args);
     } catch (error) {

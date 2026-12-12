@@ -15,9 +15,11 @@ test.each(['runtime', 'context'] as const)(
   'admission normalizes a caller runtime subset into one immutable canonical intake without changing raw input: %s',
   (reader) => {
     const f = fixture(false, true);
+
     try {
       const input = f.prepare('canonical', 'user:canonical');
       input.intakePath = '.agent/work/canonical/raw-intake.json';
+
       const rawIntake = {
         schema: 'VidaLocalSessionIntake/v1',
         work_item: input.workItem,
@@ -29,14 +31,18 @@ test.each(['runtime', 'context'] as const)(
         risk: input.risk,
         change_kind: input.changeKind,
       };
+
       const raw = JSON.stringify(rawIntake);
       writeFileSync(path.join(f.root, input.intakePath), raw);
       const result = f.admit(input);
+
       if (result.host.work === null) throw new Error('Admitted fixture has no Host work');
       const reference = result.host.work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+
       if (reference === undefined) throw new Error('Canonical intake artifact is missing');
       expect(reference.path).not.toBe(input.intakePath);
       const normalized: unknown = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8'));
+
       if (normalized === null || typeof normalized !== 'object' || !('runtime_code_paths' in normalized))
         throw new Error('Canonical intake inventory is missing');
       expect(normalized.runtime_code_paths).toEqual(runtimePackageCodePaths(f.config.runtime.bundle));
@@ -48,6 +54,7 @@ test.each(['runtime', 'context'] as const)(
         path.join(f.root, input.intakePath),
         JSON.stringify({ ...rawIntake, runtime_code_paths: ['vida-agent/bin/scope.ts'] }),
       );
+
       const work = result.host.work,
         identity = {
           repository_id: work.binding.repository_id,
@@ -55,6 +62,7 @@ test.each(['runtime', 'context'] as const)(
           integrations_digest: work.binding.integrations_digest,
           work_id: 'canonical',
         };
+
       if (reader === 'runtime') {
         expect(assertAdmittedRuntimeWithSingleSnapshot(f.root, f.store, identity).native_session_handle).toBe(
           input.nativeSessionHandle,
@@ -65,8 +73,10 @@ test.each(['runtime', 'context'] as const)(
         expect(data.workItem).toEqual(input.workItem);
         expect(Object.hasOwn(data, 'composition')).toBe(false);
       }
+
       const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml'),
         originalConfig = readFileSync(configPath, 'utf8');
+
       writeFileSync(configPath, originalConfig.replace(/config_revision: \d+/, 'config_revision: 2'));
       expect(() => readAdmittedSessionExecutionContext(f.root, f.store, 'sample', 'canonical')).toThrow(
         'configuration or project differs',
@@ -85,6 +95,7 @@ test.each(['runtime', 'context'] as const)(
 
 test('admitted runtime guard denies a stale-inventory intake with no successor or continuation join', () => {
   const f = fixture(false, true);
+
   try {
     const input = f.prepare('stale-inventory', 'user:stale-inventory');
     input.intakePath = '.agent/work/stale-inventory/raw-intake.json';
@@ -103,7 +114,9 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
       }),
     );
     const result = f.admit(input);
+
     if (result.host.work === null) throw new Error('Admitted fixture has no Host work');
+
     const work = result.host.work,
       identity = {
         repository_id: work.binding.repository_id,
@@ -112,26 +125,33 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
         work_id: 'stale-inventory',
       },
       reference = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+
     if (reference === undefined) throw new Error('Canonical intake artifact is missing');
     // Prior-bundle inventory: live inventory minus the successor module.
     // Only the artifact SHA is refreshed; no join record exists.
+
     const intake = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8')) as {
       runtime_code_paths: string[];
     };
+
     const stale = intake.runtime_code_paths.filter(
       (entry) => entry !== 'vida-agent/src/orchestration/historical-corrective-rebind.ts',
     );
+
     expect(stale.length).toBe(intake.runtime_code_paths.length - 1);
     const bytes = Buffer.from(JSON.stringify({ ...intake, runtime_code_paths: stale }));
     writeFileSync(path.join(f.root, reference.path), bytes);
+
     const row = f.database
       .query(
         "SELECT payload FROM agent_host_state WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
       )
       .get('stale-inventory') as { payload: string };
+
     const stored = JSON.parse(row.payload) as {
       artifacts: { artifact_id: string; sha256: string }[];
     };
+
     for (const artifact of stored.artifacts)
       if (artifact.artifact_id === 'local-session-intake')
         artifact.sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -150,10 +170,12 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
 
 test('admission rejects a canonical intake that normalization expands beyond the reader limit', () => {
   const f = fixture(false, true);
+
   try {
     const input = f.prepare('oversized-canonical', 'user:oversized-canonical');
     input.intakePath = '.agent/work/oversized-canonical/raw-intake.json';
     input.workItem = { ...input.workItem, description: 'x'.repeat(30000) };
+
     const raw = JSON.stringify({
       schema: 'VidaLocalSessionIntake/v1',
       work_item: input.workItem,
@@ -165,6 +187,7 @@ test('admission rejects a canonical intake that normalization expands beyond the
       risk: input.risk,
       change_kind: input.changeKind,
     });
+
     expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(32768);
     writeFileSync(path.join(f.root, input.intakePath), raw);
     expect(() => f.admit(input)).toThrow(/canonical local session intake exceeds/);

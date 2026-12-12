@@ -131,11 +131,13 @@ const synthesis = (
 
 test('qualified citations bind local aliases to exact sorted predecessor results', () => {
   const refs = [reference('a-b', '1'.repeat(64)), reference('a.b', '2'.repeat(64)), reference('a_b', '3'.repeat(64))];
+
   const results = [
     result('a_b', refs[2]!.digest, [source('business', 'current.md#L215', 'current claim')]),
     result('a-b', refs[0]!.digest, [source('business', 'current.md#L197', 'prior claim')]),
     result('a.b', refs[1]!.digest, [source('sys:form', 'form.js#L2', 'form claim')]),
   ];
+
   const catalog = expectReturned(() => qualifiedResearchSourceCatalog(refs, results));
   expect(Array.isArray(catalog)).toBe(true);
   expect(catalog.map((entry) => entry.key)).toEqual(['r0:business', 'r1:sys:form', 'r2:business']);
@@ -160,6 +162,7 @@ test('qualified citations bind local aliases to exact sorted predecessor results
     result_digest: refs[1]!.digest,
     source: source('sys:form', 'form.js#L2', 'form claim'),
   });
+
   for (const invalid of ['business', 'r9:business', 'r01:business', 'r1:business'])
     expect(() => resolveQualifiedResearchSource(catalog, invalid)).toThrow();
   expect(() => resolveQualifiedResearchSource([...catalog, catalog[0]!], 'r0:business')).toThrow(
@@ -188,9 +191,11 @@ test('explicit repair qualifies only legacy citations with one exact provenance'
     result('research-b', '2'.repeat(64), [source('system', 'spec.js#L2', 'system claim')]),
     result('research-c', '3'.repeat(64), [source('registry', 'registry.js', 'registry claim')]),
   ];
+
   const refs = results.map(({ result_id, digest }) => reference(result_id, digest));
   const catalog = expectReturned(() => qualifiedResearchSourceCatalog(refs, results));
   expect(Array.isArray(catalog)).toBe(true);
+
   const old = {
     digest: '0'.repeat(64),
     result_refs: refs,
@@ -199,6 +204,7 @@ test('explicit repair qualifies only legacy citations with one exact provenance'
     options: [{ evidence_refs: ['registry'] }],
     recommendation: { evidence_refs: ['system'] },
   };
+
   const original = structuredClone(old);
   const repaired = expectReturned(() => qualifyLegacySynthesisRecord(old, catalog));
   expect(typeof repaired.digest).toBe('string');
@@ -213,19 +219,23 @@ test('explicit repair qualifies only legacy citations with one exact provenance'
   const { digest, ...qualifiedBody } = repaired;
   expect(digest).toBe(canonicalJsonDigest(qualifiedBody));
   expect(old).toEqual(original);
+
   const conflict = expectReturned(() =>
     qualifiedResearchSourceCatalog(refs, [
       ...results.slice(0, 2),
       result('research-c', refs[2]!.digest, [source('business', 'requirements.md#L215', 'new claim')]),
     ]),
   );
+
   expect(Array.isArray(conflict)).toBe(true);
   expect(() => qualifyLegacySynthesisRecord(old, conflict)).toThrow('conflicting provenance');
   expect(old).toEqual(original);
+
   const unresolved = {
     ...old,
     findings: [{ source_refs: ['unrecorded-source'] }],
   };
+
   const unresolvedOriginal = structuredClone(unresolved);
   expect(() => qualifyLegacySynthesisRecord(unresolved, catalog)).toThrow('legacy citation has no predecessor source');
   expect(unresolved).toEqual(unresolvedOriginal);
@@ -245,7 +255,9 @@ test('three colliding predecessor aliases require exact qualified citations befo
       source('system', 'spec.js', 'current system'),
     ]),
   ];
+
   const refs = results.map(({ result_id, digest }) => reference(result_id, digest));
+
   const value = {
     ...synthesis(refs, { required: false, source_count: 0, minimum_sources: 0, status: 'not_required' }),
     findings: [
@@ -274,6 +286,7 @@ test('three colliding predecessor aliases require exact qualified citations befo
       evidence_refs: ['r2:business'],
     },
   } satisfies ResearchSynthesis;
+
   const catalog = expectReturned(() => qualifiedResearchSourceCatalog(refs, results));
   expect(Array.isArray(catalog)).toBe(true);
   expect(catalog.map(({ key }) => key)).toEqual([
@@ -285,31 +298,39 @@ test('three colliding predecessor aliases require exact qualified citations befo
   ]);
   expect(() => validateSynthesisReferencesForResults(value, results)).not.toThrow();
   expect(() => validateSynthesisExternalValidationForResults(value, results)).not.toThrow();
+
   const unqualified = {
     ...value,
     findings: [{ ...value.findings[0]!, source_refs: ['business'] }],
   } satisfies ResearchSynthesis;
+
   expect(() => validateSynthesisReferencesForResults(unqualified, results)).toThrow('unknown or unqualified');
+
   try {
     validateSynthesisReferencesForResults(unqualified, results);
     throw new Error('unqualified reference unexpectedly accepted');
   } catch (error: unknown) {
     expect(error).toBeInstanceOf(Error);
+
     if (!(error instanceof Error) || !('code' in error)) throw error;
     expect(error.code).toBe('GAP-RESEARCH-REFERENCE-001');
   }
+
   const unknown = {
     ...value,
     findings: [{ ...value.findings[0]!, source_refs: ['r9:business'] }],
   } satisfies ResearchSynthesis;
+
   expect(() => validateSynthesisReferencesForResults(unknown, results)).toThrow('unknown or unqualified');
   const unsorted = { ...value, result_refs: [...refs].reverse() } satisfies ResearchSynthesis;
   expect(() => validateSynthesisReferencesForResults(unsorted, results)).toThrow('catalog is invalid');
+
   const summary = JSON.stringify({
     ...value,
     schema: 'VidaSynthesisObservationOutput/v1',
     statement: 'x'.repeat(2200),
   });
+
   expect(summary.length).toBeLessThan(4096);
 });
 
@@ -318,6 +339,7 @@ test('synthesis issues a sorted catalog bound to each exact predecessor digest',
     result('z-result', '2'.repeat(64), [source('local', 'z.md#L1', 'later predecessor')]),
     result('a-result', '1'.repeat(64), [source('local', 'a.md#L1', 'earlier predecessor')]),
   ];
+
   const catalog = synthesisSourceCatalog(predecessors);
   expect(catalog.result_refs).toEqual([
     { result_id: 'a-result', digest: '1'.repeat(64) },
@@ -350,8 +372,10 @@ test('shared official citations retain qualified aliases and count unique extern
       independence_group: 'group-b',
     },
   ];
+
   const results = [result('one', '1'.repeat(64), sources), result('two', '2'.repeat(64), sources)];
   const references = results.map((entry) => reference(entry.result_id, entry.digest));
+
   const value = {
     ...synthesis(references, {
       required: true,
@@ -370,6 +394,7 @@ test('shared official citations retain qualified aliases and count unique extern
       },
     ],
   } satisfies ResearchSynthesis;
+
   const catalog = expectReturned(() => qualifiedResearchSourceCatalog(references, results));
   expect(Array.isArray(catalog)).toBe(true);
   expect(catalog.map((entry) => entry.key)).toEqual([
@@ -380,6 +405,7 @@ test('shared official citations retain qualified aliases and count unique extern
   ]);
   expect(() => validateSynthesisReferencesForResults(value, results)).not.toThrow();
   expect(() => validateSynthesisExternalValidationForResults(value, results)).not.toThrow();
+
   const inflatedCount = {
     ...value,
     completeness: {
@@ -387,16 +413,21 @@ test('shared official citations retain qualified aliases and count unique extern
       external_validation: { ...value.completeness.external_validation, source_count: 4 },
     },
   } satisfies ResearchSynthesis;
+
   expect(() => validateSynthesisExternalValidationForResults(inflatedCount, results)).toThrow('source_count');
+
   const conflicting = [
     results[0]!,
     result('two', '2'.repeat(64), [{ ...sources[0]!, independence_group: 'inflated-group' }, sources[1]!]),
   ];
+
   expect(() => validateSynthesisExternalValidationForResults(value, conflicting)).toThrow('conflicting independence');
+
   const oneGroup = results.map((entry) => ({
     ...entry,
     source_refs: entry.source_refs.map((researchSource) => ({ ...researchSource, independence_group: 'one-group' })),
   }));
+
   expect(() => validateSynthesisExternalValidationForResults(value, oneGroup)).toThrow('independent source groups');
   expect(() =>
     validateSynthesisReferencesForResults(value, [

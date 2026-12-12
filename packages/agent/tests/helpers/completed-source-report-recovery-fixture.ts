@@ -46,22 +46,30 @@ export interface CompletedSourceReportRecoveryFixture {
 function record(value: unknown): string {
   return JSON.stringify(value) + '\n';
 }
+
 function sha256(bytes: string | Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
+
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new Error(label + ' must be an object');
+
   return value;
 }
+
 function readJsonFixture(filePath: string): unknown {
   return JSON.parse(readFileSync(filePath, 'utf8'));
 }
+
 function requireArray(value: unknown, label: string): readonly unknown[] {
   if (!Array.isArray(value)) throw new Error(label + ' must be an array');
+
   return value;
 }
+
 function requireString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(label + ' must be a string');
+
   return value;
 }
 
@@ -91,10 +99,13 @@ export function createCompletedSourceReportRecoveryFixture(
     sourceDiffRef = workDirectory + '/completed-source-diff.fixture.json',
     commandReceiptRef = workDirectory + '/completed-source-command.fixture.json',
     reportRef = path.relative(f.root, reportPath).split(path.sep).join('/');
+
   if (!initialReceipt || !pending?.host_reservation || !journalBefore.state.source_scope)
     throw new Error('Completed Source report fixture lacks its original receipt, reservation or Journal scope');
+
   if (journalBefore.state.source_scope.digest !== sourceBefore.digest)
     throw new Error('Completed Source report fixture original Journal scope changed');
+
   const sourceDiff = [...compareScopedSourceSnapshots(sourceBefore, sourceAfter)].sort((left, right) =>
       left.path.localeCompare(right.path),
     ),
@@ -107,8 +118,10 @@ export function createCompletedSourceReportRecoveryFixture(
         item.request.action_id === observation.action_id ? { ...item, observation } : item,
       ),
     };
+
   if (pending.issue_id !== writer.issue_id || writerAttemptId !== pending.host_reservation.receipt.attempt.attempt_id)
     throw new Error('Completed Source report fixture writer IDs differ');
+
   if (canonicalJsonDigest(reportSourcePaths) !== canonicalJsonDigest(changedPaths))
     throw new Error('Completed Source report fixture changed paths differ from the exact report');
 
@@ -144,6 +157,7 @@ export function createCompletedSourceReportRecoveryFixture(
         prior_code_paths: currentRuntimeCodePaths,
       }),
     oldInstallRef = frontierReceipt?.record.request.systemUpdateRef ?? 'fixture://host-only/prior-install-marker';
+
   if (!frontierReceipt && before.work.binding.runtime_code_digest !== currentRuntime.digest)
     throw new Error('Expiry-only fixture must retain the actual current runtime code binding');
   // The callback proves only Host field binding against real fixture Source and
@@ -201,6 +215,7 @@ export function createCompletedSourceReportRecoveryFixture(
       terminalCallerObservationRef: reportRef,
       terminalCommandReceiptRef: commandReceiptRef,
     };
+
   writeFileSync(
     path.join(f.root, commandReceiptRef),
     record({
@@ -219,6 +234,7 @@ export function createCompletedSourceReportRecoveryFixture(
   const verifyCurrent: CompletedSourceReportRecoveryVerifyCurrent = (candidate, state) => {
     const initial = state.initialReceipt,
       frontier = state.frontierReceipt;
+
     if (
       !initial ||
       initial.continuation_id !== candidate.initialContinuationId ||
@@ -239,8 +255,10 @@ export function createCompletedSourceReportRecoveryFixture(
       initial.request.nativeSessionHandle !== candidate.nativeSessionHandle
     )
       throw new Error('fixture endpoint callback: initial/frontier receipt or original owner changed');
+
     const sourceReservation = recoveryJournalItem(state.journal.state, candidate.actionId)?.host_reservation,
       sourceAuthorizationRef = initial.request.sourceAuthorizationReference;
+
     if (
       !sourceReservation ||
       canonicalJsonDigest(sourceReservation) !== candidate.sourceReservationDigest ||
@@ -252,6 +270,7 @@ export function createCompletedSourceReportRecoveryFixture(
         candidate.reportDigest
     )
       throw new Error('fixture endpoint callback: original Source reservation or permission changed');
+
     const sourceNow = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents),
       recordedSource = requireRecord(
         readJsonFixture(path.join(f.root, candidate.sourceSnapshotRef)),
@@ -269,6 +288,7 @@ export function createCompletedSourceReportRecoveryFixture(
         readJsonFixture(path.join(f.root, candidate.terminalCommandReceiptRef)),
         'terminal command receipt',
       );
+
     if (
       sourceNow.digest !== candidate.evolvedJournalSourceScopeDigest ||
       canonicalJsonDigest(recordedSource) !== canonicalJsonDigest(sourceNow) ||
@@ -296,6 +316,7 @@ export function createCompletedSourceReportRecoveryFixture(
       f.config.runtime.bundle,
       candidate.currentRuntimeCodePaths,
     );
+
     if (
       currentRuntime.digest !== candidate.currentRuntimeCodeDigest ||
       candidate.currentManifestDigest !==
@@ -373,5 +394,6 @@ export function createCompletedSourceReportRecoveryFixture(
       nativeSelfAttestationDigest: candidate.nativeSelfAttestationDigest,
     };
   };
+
   return { request, reportPath, verifyCurrent };
 }

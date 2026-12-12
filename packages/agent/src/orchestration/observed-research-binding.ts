@@ -22,6 +22,7 @@ export function currentObservedResearchBinding(input: {
   const work = host.work;
   const lease = work?.lease;
   const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
   const claim = host.ledger?.claims.find(
     (entry) =>
       entry.ticket_id === lease?.ticket_id &&
@@ -30,6 +31,7 @@ export function currentObservedResearchBinding(input: {
       entry.generation === lease.generation &&
       entry.status === 'active',
   );
+
   requireBinding(
     journal &&
       item?.issue_id &&
@@ -50,6 +52,7 @@ export function currentObservedResearchBinding(input: {
       item.request.scope_digest === journal.state.source_scope.digest,
     'issued action, admitted state or lease is stale',
   );
+
   const source = snapshotAdmittedTaskSources({
     store: input.ledger.hostState,
     host,
@@ -57,10 +60,12 @@ export function currentObservedResearchBinding(input: {
     paths: journal.state.source_scope.entries.map((entry) => entry.path),
     attempt: input.attempt,
   });
+
   requireBinding(
     source.digest === journal.state.source_scope.digest,
     'declared source changed before research evidence use',
   );
+
   return {
     work_id: input.workId,
     attempt: input.attempt,

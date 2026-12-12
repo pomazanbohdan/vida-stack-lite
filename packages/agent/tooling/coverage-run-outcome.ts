@@ -1,13 +1,16 @@
 import type { CoverageProducerGroup, CoverageProducerOutcome } from './run-bun-coverage.ts';
 
 type CoverageRunOutcomeStatus = 'BLOCKED' | 'FAIL' | 'UNKNOWN' | 'PASS';
+
 type CoverageRunPhase = 'preflight' | 'prepared' | 'execution' | 'report' | 'quality' | 'complete';
+
 type CoverageRunInputProofs = {
   source: boolean | null;
   tests: boolean | null;
   configuration: boolean | null;
   hashes: boolean | null;
 };
+
 export type CoveragePhaseProducerObservation = {
   phase: 'typecheck' | 'quality';
   launch_attempted: true;
@@ -21,6 +24,7 @@ export type CoveragePhaseProducerObservation = {
   reservationSafeToRelease: boolean;
   unknown: boolean;
 };
+
 type CoverageRunErrorDiagnostic = {
   kind: string;
   name: string | null;
@@ -83,8 +87,10 @@ export type CoverageRunOutcome = {
 
 function errorText(error: unknown, key: 'name' | 'message' | 'code'): string | null {
   if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return null;
+
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, key);
+
     return descriptor && 'value' in descriptor && typeof descriptor.value === 'string'
       ? descriptor.value.slice(0, 256)
       : null;
@@ -95,17 +101,24 @@ function errorText(error: unknown, key: 'name' | 'message' | 'code'): string | n
 
 function ownedErrorCauses(error: unknown): unknown[] {
   if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return [];
+
   try {
     const errors = Object.getOwnPropertyDescriptor(error, 'errors');
+
     if (errors && 'value' in errors && Array.isArray(errors.value)) {
       const children: unknown[] = [];
+
       for (let index = 0; index < 4; index++) {
         const child = Object.getOwnPropertyDescriptor(errors.value, String(index));
+
         if (child && 'value' in child) children.push(child.value);
       }
+
       return children;
     }
+
     const cause = Object.getOwnPropertyDescriptor(error, 'cause');
+
     return cause && 'value' in cause ? [cause.value] : [];
   } catch {
     return [];
@@ -115,6 +128,7 @@ function ownedErrorCauses(error: unknown): unknown[] {
 function errorDiagnostic(error: unknown, depth = 0): CoverageRunErrorDiagnostic {
   const kind = error === null ? 'null' : typeof error;
   const causes = depth < 2 ? ownedErrorCauses(error).map((cause) => errorDiagnostic(cause, depth + 1)) : [];
+
   return {
     kind,
     name: errorText(error, 'name'),
@@ -145,6 +159,7 @@ function producersSucceeded(group: CoverageProducerGroup | undefined, expected: 
   if (!Number.isSafeInteger(expected) || expected <= 0 || !group || group.outcomes.length !== expected) return false;
   const shardIds = new Set<string>();
   const producerPids = new Set<number>();
+
   for (const outcome of group.outcomes) {
     if (
       observedCoverageProducerExit(outcome) !== 0 ||
@@ -155,6 +170,7 @@ function producersSucceeded(group: CoverageProducerGroup | undefined, expected: 
     shardIds.add(outcome.shard_id);
     producerPids.add(outcome.producer_pid!);
   }
+
   return true;
 }
 
@@ -189,17 +205,29 @@ function isPreExecutionBlock(input: CoverageRunOutcomeInput): boolean {
 function outcomeStatus(input: CoverageRunOutcomeInput, executionComplete: boolean): CoverageRunOutcomeStatus {
   const outcomes = input.producer_group?.outcomes ?? [];
   const phaseProducers = input.phase_producer_observations ?? [];
+
   if (hasKnownProducerFailure(outcomes)) return 'FAIL';
+
   if (hasKnownPhaseProducerFailure(phaseProducers)) return 'FAIL';
+
   if (hasUnknownProducer(outcomes)) return 'UNKNOWN';
+
   if (hasUnknownPhaseProducer(phaseProducers)) return 'UNKNOWN';
+
   if (input.quality_complete && input.quality_passed === false) return 'FAIL';
+
   if (input.report_rejected === true) return 'FAIL';
+
   if (input.report_validated === false) return 'FAIL';
+
   if (Object.hasOwn(input, 'original_error')) return isPreExecutionBlock(input) ? 'BLOCKED' : 'UNKNOWN';
+
   if (completionPassed(input, executionComplete)) return 'PASS';
+
   if (isPreExecutionBlock(input)) return 'BLOCKED';
+
   if (input.expected_producer_count !== outcomes.length || !executionComplete) return 'UNKNOWN';
+
   return 'BLOCKED';
 }
 
@@ -210,6 +238,7 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
   const producerSuccess = producersSucceeded(input.producer_group, input.expected_producer_count);
   const executionComplete = input.execution_complete === true && producerSuccess;
   const status = outcomeStatus(input, executionComplete);
+
   const result: CoverageRunOutcome = {
     schema: 'VidaBunCoverageOperationOutcome/v1',
     run_id: input.run_id,
@@ -254,8 +283,11 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
     quality_passed: input.quality_passed,
     original_error_diagnostic: Object.hasOwn(input, 'original_error') ? errorDiagnostic(input.original_error) : null,
   };
+
   if (Object.hasOwn(input, 'original_error'))
     Object.defineProperty(result, 'original_error', { value: input.original_error, enumerable: false });
+
   return result;
 }
+
 import type { CoverageTestCases } from './coverage-test-cases.ts';

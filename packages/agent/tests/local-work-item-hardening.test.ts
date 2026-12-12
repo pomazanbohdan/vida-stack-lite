@@ -12,6 +12,7 @@ import { createLocalWorkItem, inspectLocalWorkItemStore, reparentLocalWorkItem }
 import { createLocalWorkItemFixture, localWorkItemTest } from './helpers/local-work-item-fixture.js';
 
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+
 const schemaDocument = z
   .looseObject({
     $schema: z.literal('https://json-schema.org/draft/2020-12/schema'),
@@ -21,10 +22,14 @@ const schemaDocument = z
     }),
   })
   .parse(JSON.parse(readFileSync(new URL('../schemas/local-work-item.v1.schema.json', import.meta.url), 'utf8')));
+
 const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
 const uuidSchema = z.string().uuid();
+
 ajv.addFormat('uuid', { type: 'string', validate: (value: string) => uuidSchema.safeParse(value).success });
+
 const validateFrontmatter = ajv.compile(schemaDocument);
+
 const counterSchema = z.strictObject({
   schema: z.literal('LocalWorkItemCounter/v1'),
   owner_digest: z.string(),
@@ -33,19 +38,23 @@ const counterSchema = z.strictObject({
 
 async function createOwnedFixture(operationId: string, title = 'Owned item') {
   const fixture = await createLocalWorkItemFixture();
+
   const outcome = await createLocalWorkItem(fixture.binding, {
     operation_id: operationId,
     type_code: 'TASK',
     title,
     description: 'Preserved **body**.\n',
   });
+
   if (outcome.status !== 'applied') throw new Error(`setup returned ${outcome.status}`);
+
   return { ...fixture, item: outcome.item };
 }
 
 test('LocalWorkItem JSON schema follows the runtime catalog', () => {
   expect(schemaDocument.properties.canonical_kind.enum).toEqual(WORK_ITEM_TYPES.map((item) => item.kind));
   expect(schemaDocument.properties.type_code.enum).toEqual(WORK_ITEM_TYPES.map((item) => item.code));
+
   for (const item of WORK_ITEM_TYPES) {
     const frontmatter = {
       type: 'Work Item',
@@ -64,6 +73,7 @@ test('LocalWorkItem JSON schema follows the runtime catalog', () => {
       title: 'Schema example',
       provider_refs: {},
     };
+
     expect(validateFrontmatter(frontmatter)).toBe(true);
     expect(validateFrontmatter({ ...frontmatter, description: 'belongs in the body' })).toBe(false);
     expect(validateFrontmatter({ ...frontmatter, number: 0 })).toBe(false);
@@ -90,6 +100,7 @@ localWorkItemTest(
     expect(access.readText(target, 'unchanged malformed counter')).toBe(malformed);
     const rewound = JSON.stringify({ ...counter, next_number: fixture.item.number }) + '\n';
     await access.replaceAtomicAsync(target, digest(malformed), rewound, 'controlled counter rewind');
+
     const authoritativePaths = [
       'work/.local-work-item-owner.v1.json',
       target,
@@ -97,15 +108,18 @@ localWorkItemTest(
       `work/items/${fixture.item.internal_id}.md`,
       'work/.local-work-item-operations/hardening-counter.json',
     ];
+
     const beforeCreate = authoritativePaths.map((entry) => access.readText(entry, 'rewound counter preimage'));
     const recordNames = access.listFiles('work/items', 'record allocation preimage');
     const operationNames = access.listFiles('work/.local-work-item-operations', 'operation allocation preimage');
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     const allocation = await createLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-rewound-create',
       type_code: 'PBI',
       title: 'Must not reuse the TASK number',
     });
+
     expect(inspection.status).toBe('needs_reconciliation');
     expect(allocation.status).toBe('rejected');
     expect(authoritativePaths.map((entry) => access.readText(entry, 'rewound counter unchanged'))).toEqual(
@@ -129,11 +143,14 @@ localWorkItemTest(
     expect(access.fileExists(indexPath, 'index preimage')).toBe(true);
     const source = path.resolve(fixture.root, 'work/items');
     const retained = path.resolve(fixture.root, 'work/items.retained');
+
     for (const target of [source, retained]) {
       const relative = path.relative(fixture.root, target);
+
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
         throw new Error('fixture move escaped root');
     }
+
     await rename(source, retained);
     const emptyIndex = '# Local work items\n\n_No work items._\n';
     await writeFile(path.join(fixture.root, indexPath), emptyIndex);
@@ -142,11 +159,13 @@ localWorkItemTest(
     const counterBefore = access.readText(counterPath, 'missing items counter preimage');
     const operationsBefore = access.listFiles(operations, 'missing items operation preimage');
     expect((await inspectLocalWorkItemStore(fixture.binding)).status).toBe('needs_reconciliation');
+
     const refused = await createLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-missing-items-create',
       type_code: 'TASK',
       title: 'Must not reserve a number while the owned directory is missing',
     });
+
     expect(refused.status).toBe('rejected');
     expect(access.fileExists('work/items', 'missing owned item directory')).toBe(false);
     expect(access.readText(counterPath, 'unchanged missing items counter')).toBe(counterBefore);
@@ -167,6 +186,7 @@ localWorkItemTest(
     const operations = 'work/.local-work-item-operations';
     const retained = 'work/retained-operation.json';
     await rename(path.join(root, operations, 'hardening-lost-history.json'), path.join(root, retained));
+
     const targets = [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',
@@ -174,14 +194,17 @@ localWorkItemTest(
       `work/items/${item.internal_id}.md`,
       retained,
     ];
+
     const before = targets.map((target) => readFileSync(path.join(root, target)));
 
     const inspection = await inspectLocalWorkItemStore(binding);
+
     const creation = await createLocalWorkItem(binding, {
       operation_id: 'hardening-create-after-history-loss',
       type_code: 'TASK',
       title: 'Refuse a new operation with missing history',
     });
+
     expect({ inspection: inspection.status, creation: creation.status }).toEqual({
       inspection: 'needs_reconciliation',
       creation: 'needs_reconciliation',
@@ -199,15 +222,18 @@ localWorkItemTest(
     const { root, binding } = await createLocalWorkItemFixture();
     const request = { operation_id: 'partially-lost-create', type_code: 'TASK', title: 'Original item' };
     const first = await createLocalWorkItem(binding, request);
+
     const second = await createLocalWorkItem(binding, {
       operation_id: 'retained-create',
       type_code: 'TASK',
       title: 'Another item',
     });
+
     if (first.status !== 'applied' || second.status !== 'applied') throw new Error('Expected two completed creates');
     const operations = 'work/.local-work-item-operations';
     const retained = 'work/retained-create.json';
     await rename(path.join(root, operations, 'partially-lost-create.json'), path.join(root, retained));
+
     const targets = [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',
@@ -217,6 +243,7 @@ localWorkItemTest(
       retained,
       `${operations}/retained-create.json`,
     ];
+
     const before = targets.map((target) => readFileSync(path.join(root, target)));
     const inspection = await inspectLocalWorkItemStore(binding);
     const retry = await createLocalWorkItem(binding, request);
@@ -242,6 +269,7 @@ localWorkItemTest(
     expect(fixture.item.title).toBe(title);
     const raw = access.readText(`work/items/${fixture.item.internal_id}.md`, 'actual persisted frontmatter');
     const delimiter = raw.indexOf('\n---\n', 4);
+
     if (delimiter < 0) throw new Error('record body delimiter missing');
     const frontmatter: unknown = parseYaml(raw.slice(4, delimiter));
     expect(validateFrontmatter(frontmatter)).toBe(true);
@@ -267,12 +295,15 @@ localWorkItemTest(
   'native reparents an existing child to root',
   async () => {
     const fixture = await createLocalWorkItemFixture();
+
     const parent = await createLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-parent',
       type_code: 'PBI',
       title: 'Parent',
     });
+
     if (parent.status !== 'applied') throw new Error(`parent setup returned ${parent.status}`);
+
     const child = await createLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-child',
       type_code: 'TASK',
@@ -280,14 +311,18 @@ localWorkItemTest(
       parent_id: parent.item.internal_id,
       description: 'Kept body',
     });
+
     if (child.status !== 'applied') throw new Error(`child setup returned ${child.status}`);
+
     const detached = await reparentLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-detach',
       internal_id: child.item.internal_id,
       expected_revision: child.item.revision,
       parent_id: null,
     });
+
     expect(detached.status).toBe('applied');
+
     if (detached.status !== 'applied') throw new Error('root reparent did not apply');
     expect(detached.item).toMatchObject({
       internal_id: child.item.internal_id,
@@ -298,6 +333,7 @@ localWorkItemTest(
       description: 'Kept body',
     });
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     if (inspection.status !== 'ready') throw new Error('detached store is not ready');
     expect(inspection.items.find((item) => item.internal_id === child.item.internal_id)?.parent_id).toBeNull();
     expect(
@@ -317,6 +353,7 @@ localWorkItemTest(
     const fixture = await createOwnedFixture('hardening-owned-data');
     const access = fixture.binding.access;
     await writeFile(path.join(fixture.root, 'work/items/foreign.txt'), 'Retained foreign data\n', { flag: 'wx' });
+
     const targets = [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',
@@ -324,12 +361,15 @@ localWorkItemTest(
       `work/items/${fixture.item.internal_id}.md`,
       'work/items/foreign.txt',
     ];
+
     const before = targets.map((target) => access.readText(target, 'owned-state before refusal'));
+
     const result = await createLocalWorkItem(fixture.binding, {
       operation_id: 'hardening-foreign-refusal',
       type_code: 'TASK',
       title: 'Refused',
     });
+
     expect(result.status).toBe('rejected');
     expect((await inspectLocalWorkItemStore(fixture.binding)).status).toBe('needs_reconciliation');
     expect(targets.map((target) => access.readText(target, 'owned-state after refusal'))).toEqual(before);
@@ -344,17 +384,21 @@ localWorkItemTest(
   'native preserves a foreign root index without adoption',
   async () => {
     const fixture = await createLocalWorkItemFixture();
+
     const binding = {
       ...fixture.binding,
       product: { ...fixture.binding.product, work_items: { ...fixture.binding.product.work_items, storage_root: '.' } },
     };
+
     const foreignIndex = '# Existing project index\n\n[Product](docs/index.md)\n';
     await binding.access.writeExclusiveAtomicAsync('index.md', foreignIndex, 'controlled foreign project index');
+
     const result = await createLocalWorkItem(binding, {
       operation_id: 'hardening-root-index',
       type_code: 'TASK',
       title: 'Refused',
     });
+
     expect(result.status).toBe('needs_reconciliation');
     expect((await inspectLocalWorkItemStore(binding)).status).toBe('needs_reconciliation');
     expect(binding.access.readText('index.md', 'preserved project index')).toBe(foreignIndex);

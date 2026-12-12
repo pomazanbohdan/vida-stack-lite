@@ -12,21 +12,26 @@ export async function cleanupTrackedFixtureRoots(
 
   const roots = [...activeRoots];
   const eligibleRoots = roots.filter((root) => !retainedRoots.has(root));
+
   const outcomes = await Promise.allSettled(
     eligibleRoots.map((root) => Promise.resolve().then(() => removeRoot(root, { recursive: true, force: true }))),
   );
 
   const errors: unknown[] = [];
   const failedRoots: string[] = [];
+
   for (let index = 0; index < eligibleRoots.length; index += 1) {
     const root = eligibleRoots[index];
     const outcome = outcomes[index];
+
     if (root === undefined || outcome === undefined) continue;
+
     if (outcome.status === 'rejected') {
       retainedRoots.add(root);
       failedRoots.push(root);
       errors.push(outcome.reason);
     }
+
     activeRoots.delete(root);
   }
 

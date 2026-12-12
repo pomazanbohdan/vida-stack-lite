@@ -22,6 +22,7 @@ test('canonical wire bytes preserve Unicode ordering, number boundaries, and rej
 test('upgraded native provider preserves exclusive creation, CAS failure, lock ownership, and atomic publication', async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-dependency-qualification-')));
   let verified = false;
+
   try {
     expect(safeRepositoryProviderAvailable).toBe(true);
     const access = detectSafeRepositoryAccess(root);
@@ -42,6 +43,7 @@ test('upgraded native provider preserves exclusive creation, CAS failure, lock o
       await rejects(access.withExclusiveLockAsync('state.json', 'contender', async () => undefined));
     });
     expect(await access.withExclusiveLockAsync('state.json', 'reacquire', async () => 'held')).toBe('held');
+
     if (process.platform === 'win32') {
       await access.replaceAtomicAsync('state.json', sha256('before'), 'after', 'matching CAS');
     } else {
@@ -49,6 +51,7 @@ test('upgraded native provider preserves exclusive creation, CAS failure, lock o
       expect(receipt.status).toBe('applied');
       expect(receipt.result_hash).toBe(sha256('after'));
     }
+
     expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('after');
     verified = true;
   } finally {

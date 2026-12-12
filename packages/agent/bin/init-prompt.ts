@@ -44,6 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function preservesExplicitValues(existing: unknown, completed: unknown): boolean {
   if (existing === undefined) return true;
+
   if (Array.isArray(existing)) {
     return (
       Array.isArray(completed) &&
@@ -51,6 +52,7 @@ function preservesExplicitValues(existing: unknown, completed: unknown): boolean
       existing.every((value, index) => preservesExplicitValues(value, completed[index]))
     );
   }
+
   if (isRecord(existing)) {
     return (
       isRecord(completed) &&
@@ -59,12 +61,14 @@ function preservesExplicitValues(existing: unknown, completed: unknown): boolean
       )
     );
   }
+
   return Object.is(existing, completed);
 }
 
 function missingForField(field: SetupPromptRequest['field'], missing: readonly string[]): string[] {
   if (field === 'model') return missing.filter((pointer) => pointer === '/model' || pointer.startsWith('/model/'));
   const pointer = `/${field}`;
+
   return missing.includes(pointer) ? [pointer] : [];
 }
 
@@ -81,6 +85,7 @@ function promptRequest(
       ...(draft.model === undefined ? {} : { currentValue: structuredClone(draft.model) }),
     };
   }
+
   if (field === 'projectRoot') {
     return {
       field,
@@ -88,6 +93,7 @@ function promptRequest(
       ...(draft.projectRoot === undefined ? {} : { currentValue: draft.projectRoot }),
     };
   }
+
   return {
     field,
     pointer: '/reconcile',
@@ -100,18 +106,26 @@ export async function resolveSetupInput(
   port?: SetupPromptPort,
 ): Promise<ResolveSetupInputResult> {
   let validation = validateSetupInput(draft);
+
   if (validation.status === 'ready') return validation;
+
   if (validation.status === 'refused') return validation;
+
   if (!port?.interactive) return { status: 'input_required', missing: validation.pointers };
 
   const current = { ...draft };
+
   for (const field of ['projectRoot', 'model', 'reconcile'] as const) {
     validation = validateSetupInput(current);
+
     if (validation.status === 'ready') return validation;
+
     if (validation.status === 'refused') return validation;
+
     if (missingForField(field, validation.pointers).length === 0) continue;
 
     let response: unknown;
+
     try {
       response = await port.prompt(promptRequest(field, current, validation.pointers));
     } catch (error) {
@@ -121,6 +135,7 @@ export async function resolveSetupInput(
         issues: [{ pointer: `/${field}`, message: error instanceof Error ? error.message : 'prompt failed' }],
       };
     }
+
     if (!isRecord(response) || (response.kind !== 'value' && response.kind !== 'cancelled')) {
       return {
         status: 'refused',
@@ -128,7 +143,9 @@ export async function resolveSetupInput(
         issues: [{ pointer: `/${field}`, message: 'prompt returned an invalid response' }],
       };
     }
+
     if (response.kind === 'cancelled') return { status: 'cancelled' };
+
     if (!Object.hasOwn(response, 'value')) {
       return {
         status: 'refused',
@@ -144,11 +161,15 @@ export async function resolveSetupInput(
         issues: [{ pointer: '/model', message: 'prompt completion changed an explicit model value' }],
       };
     }
+
     current[field] = response.value;
   }
 
   validation = validateSetupInput(current);
+
   if (validation.status === 'ready') return validation;
+
   if (validation.status === 'refused') return validation;
+
   return { status: 'input_required', missing: validation.pointers };
 }

@@ -19,6 +19,7 @@ const temporaryRoots: string[] = [];
 test('scoped lower-bound proof preserves ceilings without admitting historical measurements', () => {
   const original = [{ identity: 'original', complexity: 3 }];
   const current = [{ identity: 'current', complexity: 2, coverage: 1, crap: 2 }];
+
   const budget = [
     {
       identity: 'original',
@@ -29,16 +30,20 @@ test('scoped lower-bound proof preserves ceilings without admitting historical m
       rationale: 'Frozen synthetic unit correspondence',
     },
   ];
+
   const [row] = scopedCrapFunctionProof(original, current, budget);
   expect(row).toMatchObject({ original_source_complexity: 3, conservative_crap_ceiling: 3, complexity: 2, crap: 2 });
   expect(row).not.toHaveProperty('baseline_coverage');
   expect(row).not.toHaveProperty('baseline_crap');
+
   for (const change of [{ coverage: 0 }, { crap: 3 }, { complexity: 4, crap: 4 }])
     expect(() => scopedCrapFunctionProof(original, [{ ...current[0]!, ...change }], budget)).toThrow(
       /uncovered, malformed or exceeds/,
     );
+
   for (const change of [{ baseline_complexity: 4 }, { max_complexity: 4 }, { max_crap: 2 }])
     expect(() => scopedCrapFunctionProof(original, current, [{ ...budget[0]!, ...change }])).toThrow(/ceilings/);
+
   for (const rows of [[], [...budget, ...budget], [{ ...budget[0]!, current_identity: 'missing' }]])
     expect(() => scopedCrapFunctionProof(original, current, rows)).toThrow();
   expect(() => scopedCrapFunctionProof([...original, ...original], current, [...budget, ...budget])).toThrow(
@@ -62,6 +67,7 @@ test('scoped v1 producer builds the same serialized report without mutating its 
       },
     ],
   );
+
   const inputs: CoverageInputs = {
     sources: [],
     source_fingerprint: 'a'.repeat(64),
@@ -74,6 +80,7 @@ test('scoped v1 producer builds the same serialized report without mutating its 
     module_inputs: [],
     input_bytes: {},
   };
+
   const input = {
     contour: 'sample',
     baselineRef: 'baseline',
@@ -86,7 +93,9 @@ test('scoped v1 producer builds the same serialized report without mutating its 
     functions,
     validation: { report: { run_id: 'run', manifest_sha256: 'f'.repeat(64) }, report_sha256: '1'.repeat(64), inputs },
   };
+
   const before = structuredClone(input);
+
   const expected = {
     schema: 'VidaScopedCrapBudgetReport/v1',
     status: 'scoped-proof-pass',
@@ -115,6 +124,7 @@ test('scoped v1 producer builds the same serialized report without mutating its 
     limits:
       'Local conservative CRAP proof only; complete closure separately requires exact coverage and assertion-confirmed mutation. The partial lineage is not an executable global plan. Historical coverage/CRAP are not admitted.',
   };
+
   expect(JSON.stringify(buildScopedCrapBudgetReportV1(input), null, 2) + '\n').toBe(
     JSON.stringify(expected, null, 2) + '\n',
   );
@@ -134,6 +144,7 @@ test('final quality rejects a perfect selected mutation pilot even with matching
     module_inputs: [],
     input_bytes: {},
   };
+
   const summary = {
     schema: 'CandidateMutationReport/v4',
     qualification_scope: 'full',
@@ -157,7 +168,9 @@ test('final quality rejects a perfect selected mutation pilot even with matching
     non_killed: [],
     unknown_mutants: [],
   };
+
   expect(() => assertMutationSummary(summary, inputs)).not.toThrow();
+
   for (const mutant_map of [
     undefined,
     null,
@@ -166,6 +179,7 @@ test('final quality rejects a perfect selected mutation pilot even with matching
     { ...summary.mutant_map, file: '../global-mutant-map.json' },
   ])
     expect(() => assertMutationSummary({ ...summary, mutant_map }, inputs)).toThrow('global mutant map binding');
+
   for (const status of ['pass', 'pilot-pass'])
     expect(() =>
       assertMutationSummary(
@@ -178,28 +192,33 @@ test('final quality rejects a perfect selected mutation pilot even with matching
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'final-quality-plan-prerequisite-'));
   temporaryRoots.push(root);
+
   return root;
 }
 
 afterEach(() => {
   if (originalBudgetPlan === undefined) delete process.env.VIDA_CRAP_BUDGET_PLAN;
   else process.env.VIDA_CRAP_BUDGET_PLAN = originalBudgetPlan;
+
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 test('CRAP prerequisite denies an explicit non-executable partial-plan marker', () => {
   const root = path.resolve(packageRoot, '../..');
+
   const partialPlanMarker = {
     schema: 'VidaReviewedFunctionLineagePartial/v1',
     status: 'SOURCE_LINEAGE_ONLY_NON_EXECUTABLE_NOT_EXHAUSTIVE',
     baseline_ref: 'b549951',
   };
   // This synthetic marker exercises rejection only; it is not genuine baseline evidence.
+
   expect(() => assertCrapPlanPrerequisites(partialPlanMarker, root)).toThrow(/schema or published baseline ref/u);
 });
 
 test('CRAP prerequisite accepts a nonempty disposition shape with no actual removal roles', () => {
   const root = path.resolve(packageRoot, '../..');
+
   const shapeOnlyPlan = {
     schema: 'VidaCrapBudgetPlan/v1',
     baseline_ref: 'b549951',
@@ -212,11 +231,13 @@ test('CRAP prerequisite accepts a nonempty disposition shape with no actual remo
     removed_sources: [],
   };
   // This is only a prerequisite shape check; it is not valid baseline evidence or an accepted complete plan.
+
   expect(() => assertCrapPlanPrerequisites(shapeOnlyPlan, root)).not.toThrow();
 });
 
 test('CRAP prerequisite rejects evidence paths that normalize to the repository parent', () => {
   const root = path.resolve(packageRoot, '../..');
+
   const shapeOnlyPlan = {
     schema: 'VidaCrapBudgetPlan/v1',
     baseline_ref: 'b549951',
@@ -228,12 +249,14 @@ test('CRAP prerequisite rejects evidence paths that normalize to the repository 
     new_sources: [],
     removed_sources: [],
   };
+
   expect(() => assertCrapPlanPrerequisites(shapeOnlyPlan, root)).toThrow(/inside the Source repository/u);
 });
 
 test('final quality budget preflight rejects malformed, incomplete, non-exhaustive, non-executable, and wrong-baseline plans', async () => {
   const root = fixtureRoot();
   const planPath = path.join(root, 'plan.json');
+
   const plan = {
     schema: 'VidaCrapBudgetPlan/v1',
     baseline_ref: 'b549951',
@@ -245,6 +268,7 @@ test('final quality budget preflight rejects malformed, incomplete, non-exhausti
     new_sources: [],
     removed_sources: [],
   };
+
   const cases: { name: string; bytes: string }[] = [
     { name: 'malformed JSON', bytes: '{' },
     {

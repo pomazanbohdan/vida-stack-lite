@@ -18,6 +18,7 @@ const current = new Map([
   ['alpha', 'old'],
   ['beta', 'other'],
 ]);
+
 const desired = [
   { id: 'alpha', root: 'new' },
   { id: 'beta', root: 'other' },
@@ -34,6 +35,7 @@ test('binds explicit stable identity and roots', () => {
 
 test('candidate inventory preserves files and rejects a nonempty destination and hard links', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-move-inventory-')));
+
   try {
     await mkdir(path.join(root, 'old', 'nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
@@ -56,6 +58,7 @@ test.skipIf(process.platform !== 'win32')(
   'legacy move remains synchronous, byte retaining and requires an empty destination',
   () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-move-inventory-')));
+
     try {
       mkdirSync(path.join(root, 'source'));
       writeFileSync(path.join(root, 'source', 'file'), 'contents');
@@ -80,8 +83,10 @@ test('rejects root, metadata, overlaps and unselected identities', () => {
       { id: 'alpha', root: newRoot },
       { id: 'beta', root: 'other' },
     ];
+
     expect(() => parseConsumerProjectMoves([`alpha=old:${newRoot}`], current, next)).toThrow();
   }
+
   expect(() => parseConsumerProjectMoves(['missing=old:new'], current, desired)).toThrow();
 });
 
@@ -89,14 +94,17 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 function parsePolicy(text: string) {
   const value: unknown = JSON.parse(text);
+
   return validateDocumentationPolicy(value, 'docs/agent-instructions/documentation-policy.v1.json');
 }
 
 async function parseReceipt(text: string) {
   const value: unknown = JSON.parse(text);
   const schema = await readFile(path.join(packageRoot, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
+
   return validateRuntimeInitializationReceipt(value, schema);
 }
+
 async function relocationFixture() {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-plan-')));
   await mkdir(path.join(root, 'old', 'nested'), { recursive: true });
@@ -105,36 +113,44 @@ async function relocationFixture() {
   await initializeProjectFromBundle(initial, packageRoot);
   await writeFile(path.join(root, 'old/nested/sentinel.txt'), 'private-sentinel');
   const desired = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
+
   return { root, desired };
 }
 
 async function tree(root: string, part = ''): Promise<string[]> {
   const result: string[] = [];
+
   for (const entry of (await readdir(path.join(root, part), { withFileTypes: true })).sort((a, b) =>
     a.name.localeCompare(b.name),
   )) {
     const relative = part ? `${part}/${entry.name}` : entry.name;
     result.push(relative);
+
     if (entry.isDirectory()) result.push(...(await tree(root, relative)));
     else result.push((await readFile(path.join(root, relative))).toString('base64'));
   }
+
   return result;
 }
 
 test('read-only plan rebases typed paths and policy while redacting inventory', async () => {
   const { root, desired } = await relocationFixture();
+
   try {
     await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     const policyPath = path.join(root, 'docs/agent-instructions/documentation-policy.v1.json');
+
     const policy = {
       ...parsePolicy(await readFile(policyPath, 'utf8')),
       canonical_roots: ['old/nested'],
       map_paths: ['old/nested/sentinel.txt'],
     };
+
     await writeFile(policyPath, JSON.stringify(policy));
     const before = await tree(root);
     const capture = captureConsumerConfiguration(desired);
     const target = parseRuntimeConfigYaml(capture.targetConfig);
+
     if (target.schema !== 'AgentRuntimeConfig/v1') throw new Error('Expected the legacy relocation fixture');
     expect(target.projects[0]?.project_id).toBe('alpha');
     expect(target.projects[0]?.project_root).toBe('new');
@@ -154,13 +170,16 @@ test('read-only plan rebases typed paths and policy while redacting inventory', 
 
 test('pending receipt planning preserves provenance and binds target config', async () => {
   const { root, desired } = await relocationFixture();
+
   try {
     const before = await readFile(path.join(root, '.agent/runtime-initialization.v1.json'));
     const previous = await parseReceipt(before.toString('utf8'));
     const workspace = deriveWorkspaceId(desired.repository, root);
+
     const derived = await withExclusiveInitConfigAdmission(root, workspace, ({ assertActive }) =>
       derivePendingConfigurationReceipt(desired, captureConsumerConfiguration(desired), assertActive),
     );
+
     const receipt = await parseReceipt(derived.targetReceipt);
     expect(receipt.created_at).toBe(previous.created_at);
     expect(receipt.provenance).toBe(previous.provenance);
@@ -173,6 +192,7 @@ test('pending receipt planning preserves provenance and binds target config', as
 
 test('derived pending receipt binds the projected policy bytes', async () => {
   const { root, desired } = await relocationFixture();
+
   try {
     const policyPath = path.join(root, 'docs/agent-instructions/documentation-policy.v1.json');
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
@@ -180,23 +200,28 @@ test('derived pending receipt binds the projected policy bytes', async () => {
     const policyBytes = Buffer.from(JSON.stringify(policy));
     await writeFile(policyPath, policyBytes);
     const original = await parseReceipt(await readFile(receiptPath, 'utf8'));
+
     const amended = {
       ...original,
       templates: original.templates.map((entry, index) =>
         index === 3 ? { ...entry, output_sha256: createHash('sha256').update(policyBytes).digest('hex') } : entry,
       ),
     };
+
     await writeFile(receiptPath, JSON.stringify(amended) + '\n');
     const workspace = deriveWorkspaceId(desired.repository, root);
+
     const { targetPolicy, targetReceipt } = await withExclusiveInitConfigAdmission(
       root,
       workspace,
       async ({ assertActive }) => {
         const capture = captureConsumerConfiguration(desired);
         const { targetReceipt } = await derivePendingConfigurationReceipt(desired, capture, assertActive);
+
         return { targetPolicy: capture.targetPolicy, targetReceipt };
       },
     );
+
     const receipt = await parseReceipt(targetReceipt);
     expect(receipt.templates[3]?.output_sha256).toBe(createHash('sha256').update(targetPolicy).digest('hex'));
     expect(receipt.created_at).toBe(original.created_at);
@@ -207,6 +232,7 @@ test('derived pending receipt binds the projected policy bytes', async () => {
 
 test('missing move, foreign destination and same-byte replacement change or deny plan', async () => {
   const { root, desired } = await relocationFixture();
+
   try {
     await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     expect(() => captureConsumerConfiguration({ ...desired, projectMoves: [] })).toThrow(/explicit move/i);

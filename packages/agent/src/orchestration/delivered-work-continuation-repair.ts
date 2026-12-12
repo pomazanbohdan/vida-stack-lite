@@ -48,8 +48,10 @@ export function deliveredWorkContinuationRecord(receipt: DeliveredWorkContinuati
   digest: string;
 } {
   const payload = serializeDeliveredWorkContinuationReceipt(receipt);
+
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
+
 interface FrontierRepairCurrent {
   readonly work: WorkState;
   readonly work_version: StateVersion;
@@ -58,6 +60,7 @@ interface FrontierRepairCurrent {
   readonly journal: MastraSessionLedgerState;
   readonly journal_version: StateVersion;
 }
+
 export interface FrontierValidationInput {
   readonly receipt: ConfiguredFrontierReceipt;
   readonly current?: FrontierRepairCurrent;
@@ -66,16 +69,20 @@ export interface FrontierValidationInput {
     'engine' | 'journal' | 'currentSourceScope'
   >;
 }
+
 function required(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('vida repair delivered-work-continuation: ' + message);
 }
+
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const digestPattern = /^[a-f0-9]{64}$/;
+
 const exactKeys = (value: unknown, keys: readonly string[]) =>
   value !== null &&
   typeof value === 'object' &&
   !Array.isArray(value) &&
   Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
+
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
 
 /** Immutable receipt structure only. Full wave derivation and live dependencies are checked separately. */
@@ -131,9 +138,11 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       digestPattern.test(receipt.frontier_snapshot.snapshot_sha256),
     'future configured-frontier receipt or immutable snapshot is malformed',
   );
+
   const request = validateDeliveredWorkContinuationRequest(receipt.request),
     action = request.action,
     proofBinding = deliveredContinuationProofBinding(request.sourceTransition);
+
   required(action.kind === 'configured_frontier', 'repair-only frontier validator received a historical action');
   required(
     proofBinding.maintenance_generation === undefined ||
@@ -186,6 +195,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       ['low', 'medium', 'high'].includes(receipt.prior_work.lifecycle.risk),
     'future configured-frontier original configuration, scope or lifecycle risk differs',
   );
+
   const projected = projectConfiguredFrontierContinuationAction({
       engine: snapshot,
       journal: receipt.prior_journal,
@@ -196,6 +206,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       (wave: MastraSessionLedgerState['completed'][number]) => wave.items.map((item) => item.observation),
     ),
     expectedRequests = receipt.successor_journal.items.map((item) => parseSessionBridgeRequest(item.request));
+
   required(
     expectedRequests.length > 0 &&
       expectedRequests.length <= 2 &&
@@ -285,6 +296,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       ),
     'future configured-frontier snapshot, prefix or prior CAS differs',
   );
+
   const priorWork = receipt.prior_work,
     priorLedger = receipt.prior_ledger,
     owner = validateConfiguredFrontierOwnerRelease({
@@ -326,6 +338,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
         created_at: claims[0]!.created_at,
         renewed_at: claims[0]!.renewed_at,
       };
+
   const normalizedSuccessorLedger: CoordinationLedger = {
     ...ledger,
     revision: priorLedger.revision,
@@ -333,6 +346,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
     tickets: ledger.tickets.filter((entry) => entry.ticket_id !== ticket?.ticket_id),
     claims: ledger.claims.filter((entry) => entry.claim_id !== claims[0]?.claim_id),
   };
+
   const expectedBinding = {
     ...priorWork.binding,
     config_digest: request.targetConfigDigest,
@@ -341,6 +355,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
     runtime_code_digest: request.targetRuntimeCodeDigest,
     schema_digest: request.targetSchemaDigest,
   };
+
   const expectedWork = {
     ...priorWork,
     revision: priorWork.revision + 1,
@@ -360,6 +375,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       },
     },
   };
+
   required(
     same(work, expectedWork) && same(receipt.successor_binding, expectedBinding),
     'configured-frontier successor Work differs from the permitted original-work projection',
@@ -409,6 +425,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       ),
     'future configured-frontier owner or FIFO beforeimage differs',
   );
+
   return { branch: 'configured_frontier' as const, snapshot_sha256: receipt.frontier_snapshot.snapshot_sha256 };
 }
 
@@ -417,9 +434,11 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
   const structure = validateConfiguredFrontierReceiptStructure(input);
   const { receipt, current } = input;
   required(input.prewriterBinding, 'trusted current prewriter binding is required for live repair');
+
   const snapshot = JSON.parse(
     Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8'),
   ) as SessionBridgeSnapshot;
+
   const expectedRequests = projectConfiguredPrewriterContinuationRequests({
     ...input.prewriterBinding,
     engine: snapshot,
@@ -427,6 +446,7 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
     currentSourceScope: receipt.request.currentSourceScope,
     lifecycleRisk: receipt.prior_work.lifecycle.risk,
   });
+
   required(
     input.prewriterBinding.workflowId === receipt.request.action.workflow_id &&
       expectedRequests.every((entry) => entry.config_digest === receipt.request.targetConfigDigest) &&
@@ -458,6 +478,7 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
     Date.parse(ticket.expires_at) > now && claims.every((claim) => Date.parse(claim.lease_expires_at) > now),
     'future configured-frontier current repair lease expired',
   );
+
   return structure;
 }
 

@@ -5,19 +5,24 @@ import path from 'node:path';
 
 const root = process.argv[2];
 const race = process.argv[3];
+
 if (!root || (race !== 'rename' && race !== 'inplace' && race !== 'ancestor' && race !== 'root'))
   throw new Error('Invalid capture race');
+
 const actualFs = Object.freeze({ ...fs });
 const sourceDirectory = race === 'ancestor' ? path.join(root, 'nested') : root;
 const source = path.join(sourceDirectory, 'module.ts');
 let mutationApplied = false;
+
 await mock.module('node:fs', () => ({
   ...actualFs,
   readSync(...args: Parameters<typeof fs.readSync>): number {
     const fd = args[0];
     const count = Reflect.apply(actualFs.readSync, actualFs, args) as number;
+
     if (count > 0 && !mutationApplied && actualFs.realpathSync('/proc/self/fd/' + fd) === source) {
       mutationApplied = true;
+
       if (race === 'rename') {
         actualFs.renameSync(source, path.join(root, 'renamed-original.ts'));
         actualFs.writeFileSync(source, Buffer.alloc(256 * 1024, 0x42));
@@ -34,15 +39,19 @@ await mock.module('node:fs', () => ({
         actualFs.writeFileSync(source, Buffer.alloc(256 * 1024, 0x42));
       }
     }
+
     return count;
   },
 }));
 
 const accessModule = await import('../../src/config/safe-repository-access.ts');
 const access = accessModule.requireSafeRepositoryAccess(root);
+
 if (typeof access.readVerifiedCaptureBytes !== 'function') throw new Error('Verified capture capability missing');
+
 let denied = false;
 let denialMessage: string | null = null;
+
 try {
   access.readVerifiedCaptureBytes(
     race === 'ancestor' ? 'nested/module.ts' : 'module.ts',
@@ -52,8 +61,11 @@ try {
   denied = true;
   denialMessage = error instanceof Error ? error.message : String(error);
 }
+
 if (!mutationApplied) throw new Error('The real capture read did not reach the controlled readSync interposition');
+
 if (!denied || !denialMessage) throw new Error('Drifting capture was unexpectedly admitted');
+
 process.stdout.write(
   JSON.stringify({
     schema: 'VerifiedCaptureRace/v1',

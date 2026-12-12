@@ -13,6 +13,7 @@ import {
 import path from 'node:path';
 
 const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -27,6 +28,7 @@ export function createPreparedReadCapture(
   const maxBytes = 4 * 1024 * 1024;
   const maxOperations = 4096;
   const targets = new Map<string, string>();
+
   type Stream = {
     id: string;
     fd: number;
@@ -41,6 +43,7 @@ export function createPreparedReadCapture(
     complete: boolean;
     payload_ids: string[];
   };
+
   const streams = new Map<number, Stream>();
   const boundedReads = new Set<number>();
   const completed: Array<Record<string, unknown>> = [];
@@ -55,8 +58,10 @@ export function createPreparedReadCapture(
   const originalClose = closeSync;
   const originalReadFile = readFileSync;
   const originalFstat = fstatSync;
+
   const identityOf = (stat: BigIntStats) => {
     if (!stat.isFile() || stat.nlink !== 1n) throw new Error('Prepared input is not a regular single-link file.');
+
     return {
       dev: String(stat.dev),
       ino: String(stat.ino),
@@ -67,16 +72,21 @@ export function createPreparedReadCapture(
       ctime: String(stat.ctimeNs),
     };
   };
+
   const identity = (fd: number) => identityOf(originalFstat(fd, { bigint: true }));
   const pathIdentity = (file: string) => identityOf(statSync(file, { bigint: true }));
+
   if (!path.isAbsolute(rootPath) || (intakePath !== undefined && !path.isAbsolute(intakePath)))
     throw new Error('Prepared observer requires its validated absolute root and any explicit intake.');
+
   const charge = (value: unknown, operations = 0) => {
     if (reserve && !reserve(operations, Buffer.byteLength(JSON.stringify(value))))
       throw new Error('Shared CLI consumption bound exceeded.');
   };
+
   const add = (file: string, role: string) => {
     const relative = path.relative(rootPath, file);
+
     if (
       !relative ||
       relative === '..' ||
@@ -86,12 +96,16 @@ export function createPreparedReadCapture(
     )
       throw new Error('Prepared input path is not canonical within its project root.');
     const previous = targets.get(file);
+
     if (previous !== undefined && previous !== role) throw new Error('Prepared input roles alias the same file.');
     targets.set(file, role);
   };
+
   add(path.join(rootPath, 'agent-runtime.config.v1.yaml'), 'runtime-config');
   add(path.join(rootPath, '.agent', 'runtime-initialization.v1.json'), 'runtime-initialization');
+
   if (intakePath !== undefined) add(intakePath, 'intake');
+
   for (const target of seed) {
     if (
       typeof target.path !== 'string' ||
@@ -101,32 +115,42 @@ export function createPreparedReadCapture(
       throw new Error('Prepared input target metadata is invalid.');
     add(target.path, target.role);
   }
+
   const derived = new Set<string>();
+
   const derive = (role: string, bytes: Buffer, hash: string) => {
     const key = role + ':' + hash;
+
     if (derived.has(key) || (role !== 'intake' && role !== 'scope')) return;
     const value: unknown = JSON.parse(bytes.toString('utf8'));
+
     if (!isRecord(value)) throw new Error('Prepared path input is not an object.');
+
     if (role === 'intake') {
       for (const [field, nextRole] of [
         ['scope_path', 'scope'],
         ['acceptance_path', 'acceptance'],
       ] as const) {
         const relative = value[field];
+
         if (typeof relative !== 'string' || path.isAbsolute(relative))
           throw new Error('Prepared intake path is invalid.');
         add(path.resolve(rootPath, relative), nextRole);
       }
     } else {
       const paths = value.implementation_paths;
+
       if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== 'string' || path.isAbsolute(paths[0]))
         throw new Error('Prepared scope does not select one relative source.');
       add(path.resolve(rootPath, paths[0]), 'selected-source');
     }
+
     derived.add(key);
   };
+
   const isRootBoundDescriptorPath = (requestedPath: string, canonical: string, flags: unknown) => {
     const match = /^\/proc\/self\/fd\/([1-9]\d*)\/([^/]+)$/u.exec(requestedPath);
+
     if (
       process.platform !== 'linux' ||
       !match ||
@@ -136,6 +160,7 @@ export function createPreparedReadCapture(
     )
       return false;
     const parentFd = Number(match[1]);
+
     try {
       return (
         originalFstat(parentFd).isDirectory() && realpathSync(`/proc/self/fd/${parentFd}`) === path.dirname(canonical)
@@ -144,23 +169,32 @@ export function createPreparedReadCapture(
       return false;
     }
   };
+
   const observeOpenedFile = (requestedPath: string, fd: number, flags?: unknown) => {
     const absolute = path.resolve(requestedPath);
     const requestedRole = targets.get(absolute);
     let canonical: string;
+
     try {
       canonical = realpathSync(absolute);
     } catch {
       if (requestedRole) issues.push('Prepared input open observation failed.');
+
       return;
     }
+
     const canonicalRole = targets.get(canonical);
+
     if (!requestedRole && !canonicalRole) return;
+
     if (absolute !== canonical && !isRootBoundDescriptorPath(absolute, canonical, flags)) {
       issues.push('Prepared input open path is not canonical.');
+
       return;
     }
+
     if (!canonicalRole) return;
+
     try {
       if (nextStream >= maxOperations || streams.has(fd))
         throw new Error('Prepared open bound or descriptor identity failed.');
@@ -182,22 +216,29 @@ export function createPreparedReadCapture(
       issues.push('Prepared input open observation failed.');
     }
   };
+
   const wrappedOpen = function (this: unknown, ...call: unknown[]): number {
     const fd = Reflect.apply(originalOpen, this, call) as number;
+
     if (typeof call[0] === 'string') observeOpenedFile(call[0], fd, call[1]);
+
     return fd;
   };
+
   const wrappedRead = function (this: unknown, ...call: unknown[]): number {
     const stream = streams.get(Number(call[0]));
     let count: number;
+
     try {
       count = Reflect.apply(originalRead, this, call) as number;
     } catch (error) {
       if (stream) issues.push('Prepared native read failed.');
       throw error;
     }
+
     if (!stream || boundedReads.has(Number(call[0]))) return count;
     stream.reads++;
+
     try {
       if (operations.length >= maxOperations || stream.eof)
         throw new Error('Prepared read bound or EOF ordering failed.');
@@ -205,6 +246,7 @@ export function createPreparedReadCapture(
       const offset = call[2];
       const requested = call[3];
       const position = call[4] == null ? stream.next : call[4];
+
       if (
         !Buffer.isBuffer(buffer) ||
         !Number.isSafeInteger(offset) ||
@@ -220,8 +262,10 @@ export function createPreparedReadCapture(
         throw new Error('Prepared native read shape is unsupported.');
       const bytes = Buffer.from(buffer.subarray(Number(offset), Number(offset) + count));
       let payloadId: string | null = null;
+
       if (count > 0) {
         let payload = [...payloads.values()].find((value) => value.path === stream.path && value.raw.equals(bytes));
+
         if (!payload) {
           if (payloadBytes + count > maxBytes) throw new Error('Prepared unique-byte bound exceeded.');
           payload = {
@@ -235,12 +279,14 @@ export function createPreparedReadCapture(
           payloads.set(payload.id, payload);
           payloadBytes += count;
         }
+
         payloadId = payload.id;
         stream.payload_ids.push(payloadId);
         stream.length += count;
         stream.next += count;
       } else {
         stream.eof = true;
+
         if (
           !stream.complete ||
           String(stream.length) !== stream.identity.size ||
@@ -250,6 +296,7 @@ export function createPreparedReadCapture(
         const chunks = stream.payload_ids.map((id) => payloads.get(id)!.raw);
         const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
         const hash = chunks.length === 1 ? payloads.get(stream.payload_ids[0]!)!.sha256 : digest(bytes);
+
         const completion = {
           id: stream.id,
           fd: stream.fd,
@@ -262,10 +309,12 @@ export function createPreparedReadCapture(
           payload_ids: [...stream.payload_ids],
           complete: true,
         };
+
         charge(completion);
         completed.push(completion);
         derive(stream.role, bytes, hash);
       }
+
       const operation = {
         sequence: operations.length + 1,
         stream_id: stream.id,
@@ -281,52 +330,68 @@ export function createPreparedReadCapture(
         eof: count === 0,
         payload_id: payloadId,
       };
+
       charge(operation, 1);
       operations.push(operation);
     } catch {
       stream.complete = false;
       issues.push('Prepared read observation failed.');
     }
+
     return count;
   };
+
   const wrappedClose = function (this: unknown, ...call: unknown[]): unknown {
     const stream = streams.get(Number(call[0]));
+
     if (stream && stream.reads > 0 && (!stream.eof || !stream.complete))
       issues.push('Prepared consumed input closed without a complete stream.');
     const result: unknown = Reflect.apply(originalClose, this, call);
+
     if (stream?.reads === 0)
       unreadOpens.push({ id: stream.id, fd: stream.fd, role: stream.role, path: stream.path, closed: true });
     streams.delete(Number(call[0]));
+
     return result;
   };
+
   const readFileOptions = (value: unknown): { supported: boolean; encoding?: 'utf8' } => {
     if (value === undefined) return { supported: true };
+
     if (typeof value === 'string')
       return ['utf8', 'utf-8'].includes(value.toLowerCase())
         ? { supported: true, encoding: 'utf8' }
         : { supported: false };
+
     if (!isRecord(value)) return { supported: false };
+
     try {
       const names = Object.keys(value);
       const encoding = Reflect.get(value, 'encoding');
       const flag = Reflect.get(value, 'flag');
+
       const supported =
         names.every((name) => name === 'encoding' || name === 'flag') &&
         (flag === undefined || flag === 'r') &&
         (encoding === undefined ||
           encoding === null ||
           (typeof encoding === 'string' && ['utf8', 'utf-8'].includes(encoding.toLowerCase())));
+
       if (supported && typeof encoding === 'string') return { supported: true, encoding: 'utf8' };
+
       return { supported };
     } catch {
       return { supported: false };
     }
   };
+
   const wrapBoundedDescriptorRead =
     (readBounded: (fd: number, maxBytes: number) => Buffer): ((fd: number, maxBytes: number) => Buffer) =>
     (fd, maxReadBytes) => {
       const stream = streams.get(fd);
+
       if (!stream) return readBounded(fd, maxReadBytes);
+
       if (
         !Number.isSafeInteger(maxReadBytes) ||
         maxReadBytes < 0 ||
@@ -337,11 +402,13 @@ export function createPreparedReadCapture(
       ) {
         stream.complete = false;
         issues.push('Prepared bounded descriptor read did not start at the observed file offset.');
+
         return readBounded(fd, maxReadBytes);
       }
 
       let bytes: Buffer;
       boundedReads.add(fd);
+
       try {
         bytes = readBounded(fd, maxReadBytes);
       } catch (error) {
@@ -363,6 +430,7 @@ export function createPreparedReadCapture(
         )
           throw new Error('Prepared bounded descriptor read result or identity is incomplete.');
         const payload = [...payloads.values()].find((value) => value.path === stream.path && value.raw.equals(bytes));
+
         const retained = payload ?? {
           id: 'p' + payloads.size,
           path: stream.path,
@@ -370,18 +438,21 @@ export function createPreparedReadCapture(
           bytes: bytes.toString('base64'),
           raw: Buffer.from(bytes),
         };
+
         if (!payload) {
           if (payloadBytes + bytes.length > maxBytes) throw new Error('Prepared unique-byte bound exceeded.');
           charge({ id: retained.id, path: retained.path, sha256: retained.sha256, bytes: retained.bytes });
           payloads.set(retained.id, retained);
           payloadBytes += bytes.length;
         }
+
         stream.read_method = 'readFileDescriptorBoundedSync';
         stream.reads++;
         stream.length = bytes.length;
         stream.next = bytes.length;
         stream.eof = true;
         stream.payload_ids.push(retained.id);
+
         const completion = {
           id: stream.id,
           fd: stream.fd,
@@ -394,8 +465,10 @@ export function createPreparedReadCapture(
           payload_ids: [...stream.payload_ids],
           complete: true,
         };
+
         charge(completion);
         completed.push(completion);
+
         const operation = {
           sequence: operations.length + 1,
           stream_id: stream.id,
@@ -412,39 +485,47 @@ export function createPreparedReadCapture(
           complete_result: true,
           payload_id: retained.id,
         };
+
         charge(operation, 1);
         operations.push(operation);
         derive(stream.role, bytes, retained.sha256);
+
         return bytes;
       } catch {
         stream.complete = false;
         issues.push('Prepared bounded descriptor read result or identity is incomplete.');
+
         return bytes;
       }
     };
+
   const wrappedReadFile = function (this: unknown, ...call: unknown[]): unknown {
     let file = '';
     let role: string | undefined;
     let stream = typeof call[0] === 'number' ? streams.get(call[0]) : undefined;
     let witnessFd: number | undefined;
     const { supported: supportedOptions, encoding } = readFileOptions(call[1]);
+
     try {
       if (typeof call[0] === 'string') {
         file = path.resolve(call[0]);
         role = targets.get(file);
         const canonical = realpathSync(file);
+
         if (!role && targets.has(canonical)) {
           issues.push('Prepared readFileSync path is not canonical.');
         } else if (role && !supportedOptions) {
           issues.push('Prepared readFileSync options are unsupported.');
           role = undefined;
         }
+
         if (role) {
           if (canonical !== file || !supportedOptions || nextStream >= maxOperations)
             throw new Error('Prepared readFileSync path or stream identity is invalid.');
           const beforeIdentity = pathIdentity(file);
           witnessFd = originalOpen(file, 'r');
           const witnessIdentity = identity(witnessFd);
+
           if (JSON.stringify(beforeIdentity) !== JSON.stringify(witnessIdentity))
             throw new Error('Prepared readFileSync path changed while its witness was opened.');
           stream = {
@@ -470,16 +551,22 @@ export function createPreparedReadCapture(
         } catch {
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }
+
         witnessFd = undefined;
       }
+
       if (role !== undefined) issues.push('Prepared readFileSync input identity could not be observed.');
     }
+
     const capturedStream = stream && supportedOptions ? stream : undefined;
+
     if (stream && !supportedOptions) {
       stream.complete = false;
       issues.push('Prepared readFileSync options are unsupported.');
     }
+
     let result: unknown;
+
     try {
       result = capturedStream
         ? Reflect.apply(originalReadFile, this, [capturedStream.fd])
@@ -489,6 +576,7 @@ export function createPreparedReadCapture(
         capturedStream.complete = false;
         issues.push('Prepared readFileSync failed before its bytes were observed.');
       }
+
       if (witnessFd !== undefined) {
         try {
           Reflect.apply(originalClose, this, [witnessFd]);
@@ -496,8 +584,10 @@ export function createPreparedReadCapture(
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }
       }
+
       throw error;
     }
+
     if (!capturedStream) {
       if (witnessFd !== undefined) {
         try {
@@ -506,15 +596,20 @@ export function createPreparedReadCapture(
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }
       }
+
       return result;
     }
+
     const output = capturedStream && Buffer.isBuffer(result) && encoding ? result.toString(encoding) : result;
+
     try {
       if (capturedStream.reads > 0 || capturedStream.eof || operations.length >= maxOperations)
         throw new Error('Prepared readFileSync stream was already consumed or exceeded its bound.');
+
       if (!Buffer.isBuffer(result)) throw new Error('Prepared readFileSync did not return exact input bytes.');
       const bytes = Buffer.from(result);
       const finalIdentity = identity(capturedStream.fd);
+
       if (
         JSON.stringify(finalIdentity) !== JSON.stringify(capturedStream.identity) ||
         JSON.stringify(pathIdentity(capturedStream.path)) !== JSON.stringify(capturedStream.identity) ||
@@ -522,9 +617,11 @@ export function createPreparedReadCapture(
         (witnessFd !== undefined && realpathSync(file) !== file)
       )
         throw new Error('Prepared readFileSync input changed or was not read in full.');
+
       let payload = [...payloads.values()].find(
         (value) => value.path === capturedStream.path && value.raw.equals(bytes),
       );
+
       if (!payload) {
         if (payloadBytes + bytes.length > maxBytes) throw new Error('Prepared unique-byte bound exceeded.');
         payload = {
@@ -538,12 +635,14 @@ export function createPreparedReadCapture(
         payloads.set(payload.id, payload);
         payloadBytes += bytes.length;
       }
+
       capturedStream.read_method = 'readFileSync';
       capturedStream.reads++;
       capturedStream.length = bytes.length;
       capturedStream.next = bytes.length;
       capturedStream.eof = true;
       capturedStream.payload_ids.push(payload.id);
+
       const completion = {
         id: capturedStream.id,
         fd: capturedStream.fd,
@@ -556,9 +655,11 @@ export function createPreparedReadCapture(
         payload_ids: [...capturedStream.payload_ids],
         complete: true,
       };
+
       charge(completion);
       completed.push(completion);
       derive(capturedStream.role, bytes, payload.sha256);
+
       const operation = {
         sequence: operations.length + 1,
         stream_id: capturedStream.id,
@@ -574,8 +675,10 @@ export function createPreparedReadCapture(
         eof: true,
         payload_id: payload.id,
       };
+
       charge(operation, 1);
       operations.push(operation);
+
       if (witnessFd !== undefined) streams.set(witnessFd, capturedStream);
     } catch {
       capturedStream.complete = false;
@@ -589,20 +692,25 @@ export function createPreparedReadCapture(
         }
       }
     }
+
     return output;
   };
+
   return {
     apis: { openSync: wrappedOpen, readSync: wrappedRead, closeSync: wrappedClose, readFileSync: wrappedReadFile },
     observeRootFileOpen: observeOpenedFile,
     wrapBoundedDescriptorRead,
     finish: () => {
       const roles = requiredRoles;
+
       for (const role of roles)
         if (!completed.some((row) => row.role === role)) issues.push('Prepared input was not consumed: ' + role);
+
       for (const stream of streams.values()) {
         if (stream.reads > 0) issues.push('Prepared consumed descriptor remained open.');
         else unreadOpens.push({ id: stream.id, fd: stream.fd, role: stream.role, path: stream.path, closed: false });
       }
+
       return {
         complete: issues.length === 0,
         issues,

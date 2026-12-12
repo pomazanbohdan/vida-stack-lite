@@ -24,7 +24,9 @@ type RecoveryBase = {
   readonly attempt: number;
   readonly nativeSessionHandle: string;
 };
+
 type InspectRecoveryRequest = RecoveryBase & { readonly mode: 'inspect' };
+
 type ApplyRecoveryRequest = RecoveryBase & {
   readonly mode: 'apply';
   readonly expectedWork: StateVersion;
@@ -32,20 +34,25 @@ type ApplyRecoveryRequest = RecoveryBase & {
   readonly expectedJournal: StateVersion;
   readonly expectedMaintenanceGeneration: number;
 };
+
 type RecoveryRequest = InspectRecoveryRequest | ApplyRecoveryRequest;
 
 function requireRecovery(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(`failed prewriter owner recovery: ${message}`);
 }
+
 function same(left: unknown, right: unknown): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
+
 function keys(value: Record<string, unknown>): string {
   return Object.keys(value).sort().join(',');
 }
+
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
+
 function isWorkIdentity(value: unknown): value is WorkIdentity {
   return (
     isPlainRecord(value) &&
@@ -57,6 +64,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
     typeof value.work_id === 'string'
   );
 }
+
 function isStateVersion(value: unknown): value is StateVersion {
   return (
     isPlainRecord(value) &&
@@ -66,9 +74,11 @@ function isStateVersion(value: unknown): value is StateVersion {
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
+
 function hasRecoveryEnvelopeShape(value: unknown, expectedKeys: string): value is Record<string, unknown> {
   return isPlainRecord(value) && keys(value) === expectedKeys;
 }
+
 function hasRecoveryBaseFields(value: Record<string, unknown>): value is Record<string, unknown> & RecoveryBase {
   return (
     value.schema === 'FailedPrewriterOwnerRecoveryRequest/v1' &&
@@ -80,10 +90,12 @@ function hasRecoveryBaseFields(value: Record<string, unknown>): value is Record<
     value.nativeSessionHandle.length <= 256
   );
 }
+
 type ApplyVersions = Pick<
   ApplyRecoveryRequest,
   'expectedWork' | 'expectedLedger' | 'expectedJournal' | 'expectedMaintenanceGeneration'
 >;
+
 function hasRecoveryApplyVersions(value: Record<string, unknown>): value is Record<string, unknown> & ApplyVersions {
   return (
     isStateVersion(value.expectedWork) &&
@@ -93,23 +105,28 @@ function hasRecoveryApplyVersions(value: Record<string, unknown>): value is Reco
     Number(value.expectedMaintenanceGeneration) >= 0
   );
 }
+
 function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): RecoveryRequest {
   const expectedKeys =
     mode === 'inspect'
       ? 'attempt,identity,nativeSessionHandle,schema'
       : 'attempt,expectedJournal,expectedLedger,expectedMaintenanceGeneration,expectedWork,identity,nativeSessionHandle,schema';
+
   requireRecovery(
     hasRecoveryEnvelopeShape(value, expectedKeys) && hasRecoveryBaseFields(value),
     'request shape or owner invalid',
   );
+
   const base: RecoveryBase = {
     schema: value.schema,
     identity: value.identity,
     attempt: value.attempt,
     nativeSessionHandle: value.nativeSessionHandle,
   };
+
   if (mode === 'inspect') return { ...base, mode: 'inspect' };
   requireRecovery(hasRecoveryApplyVersions(value), 'expected Host and Journal versions invalid');
+
   return {
     ...base,
     mode: 'apply',
@@ -119,6 +136,7 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
     expectedMaintenanceGeneration: value.expectedMaintenanceGeneration,
   };
 }
+
 function retainedSourceApproval(work: WorkState, intake: unknown) {
   const approval = work.lifecycle.references.find(
     (item) =>
@@ -127,20 +145,25 @@ function retainedSourceApproval(work: WorkState, intake: unknown) {
       item.decision === 'approved' &&
       item.artifact_schema === 'LocalSourceWriteAuthorization/v1',
   );
+
   requireRecovery(
     approval !== undefined && isPlainRecord(intake) && approval.path === intake.source_authorization_path,
     'retained human Source authority differs from the protected intake',
   );
+
   return approval;
 }
+
 function recoveryRequestEnvelope<T extends RecoveryRequest>(request: T): Omit<T, 'mode'> {
   const { mode: _mode, ...envelope } = request;
+
   return envelope;
 }
 
 export function recoverFailedPrewriterOwner(args: readonly string[]) {
   requireRecovery(args.length === 6, 'mode, root and request are required');
   const values = new Map<string, string>();
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
@@ -150,6 +173,7 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
     );
     values.set(key, value);
   }
+
   requireRecovery(
     [...values.keys()].sort(compareText).join(',') === '--mode,--project-root,--request',
     'argument set invalid',
@@ -180,8 +204,10 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
   const file = sessionHandoffDatabasePath(root, config);
   assertCliWorkspaceDatabaseFile(access, file);
   const database = openCliWorkspaceDatabase(root, file, workspaceId, request.mode === 'inspect');
+
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
+
     const verifyCurrent = (
       work: WorkState,
       journal: MastraSessionLedgerState,
@@ -218,6 +244,7 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
       );
       requireRecovery(access.readBytes(requestPath, 'recovery request stability').equals(bytes), 'request changed');
     };
+
     if (request.mode === 'inspect') {
       const captured = store.readWorkSessionSnapshot(request.identity, request.attempt);
       const host = captured.host;
@@ -236,6 +263,7 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
         now: Date.now(),
       });
       verifyCurrent(host.work, journal.state, configured.original);
+
       return {
         status: 'failed_prewriter_owner_recovery_ready',
         request: {
@@ -249,7 +277,9 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
         runtime_accepted: false,
       };
     }
+
     const result = store.recoverFailedPrewriterOwner({ ...recoveryRequestEnvelope(request), verifyCurrent });
+
     return {
       status: 'failed_prewriter_owner_recovered',
       work_version: result.workVersion,

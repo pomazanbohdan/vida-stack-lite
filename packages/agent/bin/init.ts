@@ -14,12 +14,16 @@ import {
 import type { SetupPromptPort } from './init-prompt.ts';
 
 type InitializationRequest = Parameters<typeof initializeProjectFromBundle>[0];
+
 interface InitIo {
   log(message: string): unknown;
   error(message: unknown): unknown;
 }
+
 type InitExit = Pick<NodeJS.Process, 'exitCode'>;
+
 type InitDelegate = (args: string[]) => number;
+
 type InitInitializer = (request: InitializationRequest) => unknown;
 
 const isBunRuntime = typeof Bun !== 'undefined';
@@ -34,7 +38,9 @@ export async function initializeProject(
 function legacyInitializationRequest(values: InitOptions): InitializationRequest {
   const projectRoot = requiredInitOption(values['--project-root']);
   const repository = requiredInitOption(values['--repository']);
+
   if (!values.projects.length) throw new Error('Projects must be a non-empty explicit project mapping set');
+
   return {
     projectRoot,
     repository,
@@ -45,6 +51,7 @@ function legacyInitializationRequest(values: InitOptions): InitializationRequest
 
 function requiredInitOption(value: unknown): string {
   if (typeof value !== 'string') throw new Error(initUsage);
+
   return value;
 }
 
@@ -82,14 +89,17 @@ function setupFile(values: InitOptions): string | undefined {
   if (values['--product-model'] !== undefined && values['--input'] !== undefined) {
     throw new SetupInputError('explicit_value_changed', '/input', 'Choose either --product-model or --input.');
   }
+
   return values['--product-model'] ?? values['--input'];
 }
 
 async function runBunCli({ args, io, exit, initialize, setupPort }: RunBunCliOptions): Promise<void> {
   try {
     const values = parseInitArguments(args);
+
     if (!values) throw new Error(initUsage);
     const file = setupFile(values);
+
     if (values['--repository'] !== undefined || values.projects.length) {
       if (file !== undefined)
         throw new SetupInputError(
@@ -98,18 +108,24 @@ async function runBunCli({ args, io, exit, initialize, setupPort }: RunBunCliOpt
           'Do not mix legacy repository/project flags with a model input file.',
         );
       io.log(JSON.stringify(await initialize(legacyInitializationRequest(values))));
+
       return;
     }
+
     const draft = mergeSetupInput(file === undefined ? {} : readSetupInput(file), {
       projectRoot: values['--project-root'],
       reconcile: values.reconcileExisting,
     });
+
     const resolved = await resolveCliSetup(draft, setupPort);
+
     if (resolved.status !== 'ready') {
       io.log(JSON.stringify(resolved));
       exit.exitCode = setupExitCode(resolved) ?? 1;
+
       return;
     }
+
     io.log(JSON.stringify(await initialize(initializationRequestForSetup(resolved.input))));
   } catch (error: unknown) {
     if (error instanceof SetupInputError) {
@@ -141,14 +157,19 @@ export async function main({
   setupPort,
 }: InitMainOptions = {}): Promise<void> {
   if (!isMain) return;
+
   if (args[0] === '--help') {
     await printHelp(args, io, 'init');
+
     return;
   }
+
   if (!bunRuntime) {
     await runNodeCli({ args, io, exit, delegate });
+
     return;
   }
+
   await runBunCli({ args, io, exit, initialize, setupPort });
 }
 

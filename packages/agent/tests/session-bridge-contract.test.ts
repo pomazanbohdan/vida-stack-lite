@@ -14,6 +14,7 @@ import * as contextReader from '../src/orchestration/configured-context.js';
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-session-contract-'));
+
   try {
     writeFileSync(
       path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -29,6 +30,7 @@ function fixture() {
     mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
     writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
     const config = loadRuntimeConfig(root);
+
     const selection: WorkItemSelection = {
       team: 'default-development',
       kind: 'task',
@@ -37,10 +39,13 @@ function fixture() {
       risk_flags: [],
       labels: [],
     };
+
     const context = { work_id: 'contract-fixture', attempt: 2, scope_digest: 'b'.repeat(64) };
     const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, context);
     const firstAction = handoff.actions[0];
+
     if (!firstAction) throw new Error('maintained fixture has no first action');
+
     return {
       root,
       config,
@@ -63,6 +68,7 @@ test('pure request builder preserves v1 fields and the known bindings digest wit
   expect(Object.hasOwn(contracts, 'buildSessionBridgeRequest')).toBe(true);
   const item = fixture();
   let passed = false;
+
   try {
     const request = contracts.buildSessionBridgeRequest({
       runId: 'fixture-run',
@@ -74,6 +80,7 @@ test('pure request builder preserves v1 fields and the known bindings digest wit
       configuredContext: null,
       priorResults: [],
     });
+
     expect(request).toEqual({
       schema: 'VidaSessionRequest/v1',
       run_id: 'fixture-run',
@@ -99,6 +106,7 @@ test('pure request builder preserves v1 fields and the known bindings digest wit
 test('request builder binds selected local context and corrective execution into the public request', () => {
   const item = fixture();
   let passed = false;
+
   try {
     const configuredContext = {
       schema: 'ConfiguredContext/v1' as const,
@@ -130,6 +138,7 @@ test('request builder binds selected local context and corrective execution into
         },
       ],
     };
+
     const correctiveExecution = {
       schema: 'CorrectiveExecution/v1' as const,
       base_run_id: 'original-run',
@@ -142,6 +151,7 @@ test('request builder binds selected local context and corrective execution into
         sha256: 'f'.repeat(64),
       },
     };
+
     const priorResult = {
       schema: 'VidaSessionObservation/v1' as const,
       action_id: '1'.repeat(64),
@@ -153,6 +163,7 @@ test('request builder binds selected local context and corrective execution into
       output_digest: '2'.repeat(64),
       evidence_refs: [],
     };
+
     const request = contracts.buildSessionBridgeRequest({
       runId: 'corrective-run',
       workflowId: 'task_execution',
@@ -164,6 +175,7 @@ test('request builder binds selected local context and corrective execution into
       priorResults: [priorResult],
       correctiveExecution,
     });
+
     expect(request).toMatchObject({
       configured_context_digest: configuredContext.digest,
       configured_context_files: [{ path: 'docs/context.md', sha256: 'e'.repeat(64) }],
@@ -198,6 +210,7 @@ test('request builder binds selected local context and corrective execution into
 
 test('contract-owned run state parser retains v1 unknown-key behavior and denies invalid attempts', () => {
   expect(Object.hasOwn(contracts, 'parseSessionBridgeRunState')).toBe(true);
+
   const state = {
     work_id: 'work',
     attempt: 1,
@@ -208,10 +221,12 @@ test('contract-owned run state parser retains v1 unknown-key behavior and denies
     observations: [],
     extra: 'not persisted',
   };
+
   const { extra: _extra, ...expected } = state;
   const parsed: unknown = contracts.parseSessionBridgeRunState(state);
   expect(parsed).toEqual(expected);
   expect(bridge.parseSessionBridgeRunState).toBe(contracts.parseSessionBridgeRunState);
+
   for (const attempt of [0, -1, 0.5, NaN, Infinity]) {
     expect(() => contracts.parseSessionBridgeRunState({ ...state, attempt })).toThrow();
   }
@@ -221,10 +236,12 @@ test('stage context reader preserves missing-stage denial and the no-context res
   expect(Object.hasOwn(contextReader, 'configuredContextForStage')).toBe(true);
   const item = fixture();
   let passed = false;
+
   try {
     const noContextStage = item.config.workflows.task_execution?.stages.find(
       (stage) => (stage.context_source_ids?.length ?? 0) + (stage.context_skill_refs?.length ?? 0) === 0,
     );
+
     if (!noContextStage) throw new Error('maintained fixture has no stage without selected context');
     expect(
       contextReader.configuredContextForStage(
@@ -249,13 +266,16 @@ test('stage context reader preserves missing-stage denial and the no-context res
 test('stage context reader resolves an explicitly selected package resource', () => {
   const item = fixture();
   let passed = false;
+
   try {
     const configuredStage = Object.entries(item.config.workflows).flatMap(([workflowId, workflow]) =>
       workflow.stages
         .filter((stage) => (stage.context_source_ids?.length ?? 0) + (stage.context_skill_refs?.length ?? 0) > 0)
         .map((stage) => ({ workflowId, stage })),
     )[0];
+
     if (!configuredStage) throw new Error('maintained fixture has no stage with selected context');
+
     const configured = contextReader.configuredContextForStage(
       item.root,
       item.config,
@@ -263,6 +283,7 @@ test('stage context reader resolves an explicitly selected package resource', ()
       configuredStage.stage.id,
       item.context,
     );
+
     expect(configured?.work_id).toBe(item.context.work_id);
     expect(configured?.attempt).toBe(item.context.attempt);
     expect(configured?.entries.length).toBeGreaterThan(0);
@@ -279,6 +300,7 @@ test('cold HostState and pure bridge contracts load without resolving the engine
   const packageRoot = path.resolve(import.meta.dirname, '..');
   const hostStateUrl = pathToFileURL(path.join(packageRoot, 'src/host-state.ts')).href;
   const contractUrl = pathToFileURL(path.join(packageRoot, 'src/orchestration/mastra-session-bridge-contract.ts')).href;
+
   const source = `
     import { Database } from 'bun:sqlite';
     const denied = [];
@@ -377,9 +399,12 @@ test('cold HostState and pure bridge contracts load without resolving the engine
     if (result && typeof result === 'object') result.databaseClosed = databaseClosed;
     process.stdout.write(JSON.stringify(result));
   `;
+
   let retain = true;
+
   try {
     const budget = executionBudget(4_750, 250);
+
     const raw = boundedSpawnSync(
       spawnSync,
       process.execPath,
@@ -395,6 +420,7 @@ test('cold HostState and pure bridge contracts load without resolving the engine
       },
       'cold HostState contract import',
     );
+
     const child = requireTerminalCommand(raw, 'cold HostState contract import');
     expect(child.status, String(child.stdout) + String(child.stderr)).toBe(0);
     expect(typeof child.stdout).toBe('string');

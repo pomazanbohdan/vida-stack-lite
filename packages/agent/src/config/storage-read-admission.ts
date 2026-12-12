@@ -26,11 +26,13 @@ import {
 } from './workspace-database-raw.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
+
 const gateRelative = '.vida/' + STORAGE_ADMISSION_GATE_FILE;
 const gateLabel = 'project storage admission';
 const sqliteSidecars = ['-wal', '-shm', '-journal'] as const;
 const gateSchema = 'VidaStorageAdmission/v1';
 const busyTimeoutMs = 250;
+
 const gateSql =
   'CREATE TABLE storage_admission_meta (' +
   'id INTEGER PRIMARY KEY CHECK(id=1),schema TEXT NOT NULL,workspace_id TEXT NOT NULL)';
@@ -41,7 +43,9 @@ function assertSupportedArguments(root: string, workspaceId: string, readonly?: 
     'repository root must be canonical',
   );
   requireAdmission(/^[a-f0-9]{64}$/u.test(workspaceId), 'workspace digest is invalid');
+
   if (readonly !== undefined) requireAdmission(typeof readonly === 'boolean', 'readonly option is invalid');
+
   if (safeIntegers !== undefined) requireAdmission(typeof safeIntegers === 'boolean', 'safe integer option is invalid');
 }
 
@@ -51,6 +55,7 @@ function requireAdmission(value: unknown, message: string): asserts value {
 
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
   const observation = repositoryReadOnlyObservation(access);
+
   for (const suffix of sqliteSidecars)
     requireAdmission(!observation.fileExists(gateRelative + suffix, gateLabel), 'gate sidecar is present: ' + suffix);
 }
@@ -68,7 +73,9 @@ function gateIdentity(
   const parent = access.directoryIdentity('.vida', gateLabel);
   const stat = lstatSync(path.join(root, gateRelative), { bigint: true });
   requireAdmission(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n, 'gate must be a private regular file');
+
   if (checkSidecars) assertNoGateSidecars(access);
+
   return { parent, dev: stat.dev, ino: stat.ino, size: stat.size };
 }
 
@@ -90,19 +97,22 @@ function assertGateIdentity(
 
 function openGate(root: string, readonly: boolean): Database {
   const database = openUnadmittedWorkspaceDatabase(root, gateRelative, readonly, true);
+
   try {
     requireAdmission(
       database.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get()?.journal_mode === 'delete',
       'gate must use SQLite DELETE journal mode',
     );
     database.exec('PRAGMA busy_timeout=' + busyTimeoutMs);
+
     return database;
   } catch (error) {
     try {
       closeNativeWorkspaceDatabase(database);
     } catch (closeError) {
-      throw new AggregateError([error, closeError], 'gate validation and close failed');
+      throw new AggregateError([error, closeError], 'gate validation and close failed', { cause: closeError });
     }
+
     throw error;
   }
 }
@@ -113,6 +123,7 @@ function assertGateRow(database: Database, workspaceId: string): void {
       'SELECT schema,workspace_id FROM storage_admission_meta WHERE id=1',
     )
     .get();
+
   requireAdmission(row?.schema === gateSchema && row.workspace_id === workspaceId, 'gate identity differs');
   const count = database.query<{ n: number | bigint }, []>('SELECT COUNT(*) AS n FROM storage_admission_meta').get()?.n;
   requireAdmission(count !== undefined && BigInt(count) === 1n, 'gate identity table is not closed');
@@ -124,6 +135,7 @@ function assertClosedGateSchema(database: Database): void {
       "SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name",
     )
     .all();
+
   requireAdmission(
     objects.length === 1 &&
       objects[0]?.type === 'table' &&
@@ -140,6 +152,7 @@ function createGateFileIfMissing(access: ReturnType<typeof requireSafeRepository
       access.writeExclusive(gateRelative, '', gateLabel);
     } catch (error) {
       const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
       if (code !== 'EEXIST') throw error;
     }
   }
@@ -171,8 +184,10 @@ function initializeGateTransaction(
 ): void {
   const objects = () =>
     database.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").all();
+
   if (objects().length !== 0) return;
   database.exec('BEGIN EXCLUSIVE');
+
   try {
     if (objects().length === 0) initializeEmptyGate(database, workspaceId, root, expected);
     assertGateRow(database, workspaceId);
@@ -180,6 +195,7 @@ function initializeGateTransaction(
     database.exec('COMMIT');
   } catch (error) {
     const errors = [error];
+
     if (database.inTransaction) {
       try {
         database.exec('ROLLBACK');
@@ -187,7 +203,8 @@ function initializeGateTransaction(
         errors.push(rollbackError);
       }
     }
-    if (errors.length > 1) throw new AggregateError(errors, 'gate initialization rollback failed');
+
+    if (errors.length > 1) throw new AggregateError(errors, 'gate initialization rollback failed', { cause: error });
     throw error;
   }
 }
@@ -201,6 +218,7 @@ function ensureGate(root: string, workspaceId: string): void {
   const before = gateIdentity(root);
   const database = openGate(root, false);
   const errors: unknown[] = [];
+
   try {
     initializeGateTransaction(database, workspaceId, root, before);
     assertGateRow(database, workspaceId);
@@ -209,12 +227,15 @@ function ensureGate(root: string, workspaceId: string): void {
   } catch (error) {
     errors.push(error);
   }
+
   try {
     closeNativeWorkspaceDatabase(database);
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'gate initialization and cleanup failed');
   assertNoGateSidecars(access);
 }
@@ -223,9 +244,11 @@ function ensureGate(root: string, workspaceId: string): void {
 export function assertOnlyStorageAdmissionGate(root: string, workspaceId: string): void {
   assertSupportedArguments(root, workspaceId);
   const access = requireSafeRepositoryAccess(root);
+
   if (!access.fileExists('.vida', gateLabel)) return;
   access.assertDirectory('.vida', gateLabel);
   const entries = [...access.listFiles('.vida', gateLabel)].sort();
+
   if (entries.length === 0) return;
   requireAdmission(
     entries.length === 1 && entries[0] === gateRelative.slice('.vida/'.length),
@@ -234,6 +257,7 @@ export function assertOnlyStorageAdmissionGate(root: string, workspaceId: string
   const identity = gateIdentity(root);
   const database = openGate(root, true);
   const errors: unknown[] = [];
+
   try {
     assertGateRow(database, workspaceId);
     assertClosedGateSchema(database);
@@ -241,12 +265,15 @@ export function assertOnlyStorageAdmissionGate(root: string, workspaceId: string
   } catch (error) {
     errors.push(error);
   }
+
   try {
     closeNativeWorkspaceDatabase(database);
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'gate inspection and close failed');
   assertNoGateSidecars(access);
 }
@@ -256,6 +283,7 @@ export interface StorageReadAdmission {
   /** Private lease release used only by the package's exact connection close owner. */
   close(): void;
 }
+
 interface AdmissionState {
   readonly root: string;
   readonly workspaceId: string;
@@ -269,6 +297,7 @@ interface AdmissionState {
   closing: boolean;
   readonly retryGateClose: (database: Database) => void;
 }
+
 const admissionStates = new WeakMap<object, AdmissionState>();
 const databaseAdmissions = new WeakMap<Database, AdmissionState>();
 
@@ -276,11 +305,13 @@ function releaseAdmission(state: AdmissionState): void {
   if (!state.live) return;
   state.closing = true;
   const errors: unknown[] = [];
+
   try {
     if (state.gateDatabase.inTransaction) state.gateDatabase.exec('ROLLBACK');
   } catch (error) {
     errors.push(error);
   }
+
   try {
     state.gateDatabase.close(true);
     forgetWorkspaceDatabaseClose(state.gateDatabase);
@@ -291,14 +322,18 @@ function releaseAdmission(state: AdmissionState): void {
     else retainFailedWorkspaceDatabaseClose(state.sourceDatabase, closeWorkspaceDatabaseWithAdmission);
     errors.push(error);
   }
+
   if (state.live) throw new AggregateError(errors, 'storage admission remains in cleanup custody');
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'storage admission release failed');
 }
 
 function leaseState(admission: StorageReadAdmission): AdmissionState {
   const state = admissionStates.get(admission);
   requireAdmission(state !== undefined && state.live && !state.closing, 'storage admission is invalid or expired');
+
   return state;
 }
 
@@ -319,6 +354,7 @@ function acquireStorageReadAdmissionForGate(
 ): StorageReadAdmission {
   assertSupportedArguments(root, workspaceId);
   assertWorkspaceDatabaseRelativePath(relative);
+
   if (mode === 'initialize') {
     retryPendingWorkspaceDatabaseCloses();
     ensureGate(root, workspaceId);
@@ -326,24 +362,29 @@ function acquireStorageReadAdmissionForGate(
     const observation = repositoryReadOnlyObservation(requireSafeRepositoryAccess(root));
     requireAdmission(observation.fileExists(gateRelative, gateLabel), 'existing storage gate is unavailable');
   }
+
   const identity = gateIdentity(root);
   requireAdmission(identity.size > 0n, 'existing storage gate is empty');
   const database = openGate(root, true);
+
   try {
     database.exec('BEGIN DEFERRED');
     assertGateRow(database, workspaceId); // SELECT takes the SHARED OS lock in DELETE mode
     assertClosedGateSchema(database);
     assertGateIdentity(root, identity);
     let state!: AdmissionState;
+
     const lease: StorageReadAdmission = Object.freeze({
       schema: 'VidaStorageReadAdmission/v1' as const,
       close(): void {
         const current = admissionStates.get(lease);
+
         if (!current) return;
         requireAdmission(current.sourceDatabase === null || current.sourceClosed, 'source database is still open');
         releaseAdmission(current);
       },
     });
+
     state = {
       root,
       workspaceId,
@@ -358,13 +399,15 @@ function acquireStorageReadAdmissionForGate(
       retryGateClose: () => releaseAdmission(state),
     };
     admissionStates.set(lease, state);
+
     return lease;
   } catch (error) {
     try {
       closeNativeWorkspaceDatabase(database);
     } catch (closeError) {
-      throw new AggregateError([error, closeError], 'admission open and close failed');
+      throw new AggregateError([error, closeError], 'admission open and close failed', { cause: closeError });
     }
+
     throw error;
   }
 }
@@ -382,6 +425,7 @@ export function withWorkspaceDatabaseReadAdmission<T>(
   observe: () => T,
 ): T {
   const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, 'existing');
+
   return withWorkspaceDatabaseClose(
     admission,
     () => {
@@ -389,6 +433,7 @@ export function withWorkspaceDatabaseReadAdmission<T>(
       assertLeaseOwner(admission, root, relative, workspaceId);
       const result = observe();
       assertLeaseOwner(admission, root, relative, workspaceId);
+
       return result;
     },
     (lease) => lease.close(),
@@ -417,11 +462,15 @@ function bindWorkspaceStorageAdmission(
 /** Every separately opened file DB closes its exact connection before its hidden gate lease. */
 export function closeWorkspaceDatabaseWithAdmission(database: Database): void {
   const state = databaseAdmissions.get(database);
+
   if (!state) {
     closeNativeWorkspaceDatabase(database);
+
     return;
   }
+
   state.closing = true;
+
   try {
     if (!state.sourceClosed) {
       database.close(true);
@@ -429,8 +478,11 @@ export function closeWorkspaceDatabaseWithAdmission(database: Database): void {
     }
   } catch (error) {
     retainFailedWorkspaceDatabaseClose(database, closeWorkspaceDatabaseWithAdmission);
-    throw new AggregateError([error], 'source database close failed; admission remains held for retry');
+    throw new AggregateError([error], 'source database close failed; admission remains held for retry', {
+      cause: error,
+    });
   }
+
   try {
     releaseAdmission(state);
     databaseAdmissions.delete(database);
@@ -441,6 +493,7 @@ export function closeWorkspaceDatabaseWithAdmission(database: Database): void {
       databaseAdmissions.delete(database);
       forgetWorkspaceDatabaseClose(database);
     }
+
     throw error;
   }
 }
@@ -456,22 +509,30 @@ export function observeMissingWorkspaceDatabase(
   assertWorkspaceDatabaseRelativePath(relative);
   const access = requireSafeRepositoryAccess(root);
   const observation = repositoryReadOnlyObservation(access);
+
   if (observation.fileExists(relative, 'workspace database inspection')) return false;
+
   const observe = () => {
     validate();
+
     if (observation.fileExists(relative, 'workspace database inspection')) return false;
+
     for (const suffix of sqliteSidecars)
       requireAdmission(
         !observation.fileExists(relative + suffix, 'workspace database sidecar inspection'),
         'workspace database is absent with retained sidecar: ' + suffix,
       );
+
     return true;
   };
+
   const observeWithGate = () => withWorkspaceDatabaseReadAdmission(root, workspaceId, relative, observe);
+
   if (observation.fileExists(gateRelative, gateLabel)) return observeWithGate();
   assertNoGateSidecars(access);
   assertConsumerCleanInitializationInactive(observation);
   const missing = observe();
+
   return observation.fileExists(gateRelative, gateLabel) ? observeWithGate() : missing;
 }
 
@@ -487,6 +548,7 @@ export function openAdmittedWorkspaceDatabase(
 ): Database {
   assertSupportedArguments(root, workspaceId, readonly, safeIntegers);
   assertWorkspaceDatabaseRelativePath(relative);
+
   return openDatabaseWithStorageAdmission(
     root,
     workspaceId,
@@ -509,6 +571,7 @@ export function openExistingWorkspaceDatabaseWithAdmission(
   assertWorkspaceDatabaseRelativePath(relative);
   const state = leaseState(admission);
   assertSupportedArguments(root, state.workspaceId, readonly, safeIntegers);
+
   return openAndBindWorkspaceDatabase(root, relative, state.workspaceId, admission, (capture) =>
     openUnadmittedWorkspaceDatabase(root, relative, readonly, safeIntegers, capture),
   );
@@ -527,8 +590,10 @@ export function openDatabaseWithStorageAdmission<T extends Database>(
   assertWorkspaceDatabaseRelativePath(relative);
   requireAdmission(typeof open === 'function', 'database opener callback is required');
   const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, admissionMode);
+
   try {
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(requireSafeRepositoryAccess(root)));
+
     if (validateBeforeOpen !== undefined) {
       requireAdmission(typeof validateBeforeOpen === 'function', 'pre-open validation must be a function');
       const validation: unknown = validateBeforeOpen();
@@ -538,16 +603,21 @@ export function openDatabaseWithStorageAdmission<T extends Database>(
         'pre-open validation must be synchronous',
       );
     }
+
     return openAndBindWorkspaceDatabase(root, relative, workspaceId, admission, open);
   } catch (error) {
     const state = admissionStates.get(admission);
+
     if (state?.sourceDatabase === null && !state.closing) {
       try {
         admission.close();
       } catch (closeError) {
-        throw new AggregateError([error, closeError], 'workspace admission validation and close failed');
+        throw new AggregateError([error, closeError], 'workspace admission validation and close failed', {
+          cause: closeError,
+        });
       }
     }
+
     throw error;
   }
 }
@@ -565,24 +635,31 @@ function openAndBindWorkspaceDatabase<T extends Database>(
   assertLeaseOwner(admission, root, relative, workspaceId);
   requireAdmission(leaseState(admission).sourceDatabase === null, 'admission already owns a database');
   let database: T | undefined;
+
   try {
     validateBeforeOpen();
+
     const capture = (opened: T) => {
       database = opened;
       bindWorkspaceStorageAdmission(opened, admission, root, relative, workspaceId);
     };
+
     const returned = open(capture);
+
     if (!database) capture(returned);
     requireAdmission(database === returned, 'database opener returned a different connection');
     validateAfterOpen?.();
+
     return returned;
   } catch (error) {
     const cleanupErrors: unknown[] = [];
+
     if (database && !databaseAdmissions.has(database)) {
       const state = leaseState(admission);
       state.sourceDatabase = database;
       databaseAdmissions.set(database, state);
     }
+
     if (database) {
       try {
         closeWorkspaceDatabaseWithAdmission(database);
@@ -596,7 +673,9 @@ function openAndBindWorkspaceDatabase<T extends Database>(
         cleanupErrors.push(closeError);
       }
     }
-    if (cleanupErrors.length > 0) throw new AggregateError([error, ...cleanupErrors], 'workspace open cleanup failed');
+
+    if (cleanupErrors.length > 0)
+      throw new AggregateError([error, ...cleanupErrors], 'workspace open cleanup failed', { cause: error });
     throw error;
   }
 }
@@ -611,11 +690,13 @@ function assertExactCleanInitializationIntent(
   const currentBytes = access.readBytes(CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH, 'clean initialization intent');
   requireAdmission(currentBytes.equals(Buffer.from(expectedBytes)), 'clean initialization pending bytes changed');
   let current: unknown;
+
   try {
     current = JSON.parse(currentBytes.toString('utf8'));
   } catch {
     throw new Error('Project storage admission: pending clean initialization intent is invalid');
   }
+
   requireAdmission(
     current !== null && typeof current === 'object' && !Array.isArray(current),
     'pending clean initialization intent is invalid',
@@ -646,6 +727,7 @@ export function openExistingWorkspaceDatabaseWithCleanInitializationIntent(
   assertSupportedArguments(root, state.workspaceId, false, false);
   const expectedBytes = Buffer.from(pendingBytes);
   const validate = () => assertExactCleanInitializationIntent(root, state.workspaceId, operationId, expectedBytes);
+
   return openAndBindWorkspaceDatabase(
     root,
     relative,
@@ -664,10 +746,12 @@ export interface ExclusiveStorageSourceOwner {
 
 function includesExclusiveCloseError(value: unknown, target: unknown, seen = new Set<unknown>()): boolean {
   if (value === target) return true;
+
   try {
     if (!(value instanceof AggregateError) || seen.has(value)) return false;
     seen.add(value);
     const errors: unknown = Object.getOwnPropertyDescriptor(value, 'errors')?.value;
+
     return Array.isArray(errors) && errors.some((error: unknown) => includesExclusiveCloseError(error, target, seen));
   } catch {
     // Opaque thrown values must never replace the original body/cleanup evidence.
@@ -677,6 +761,7 @@ function includesExclusiveCloseError(value: unknown, target: unknown, seen = new
 
 function closeExclusiveStorageGate(database: Database): void {
   const errors: unknown[] = [];
+
   if (database.inTransaction) {
     try {
       database.exec('ROLLBACK');
@@ -684,12 +769,15 @@ function closeExclusiveStorageGate(database: Database): void {
       errors.push(error);
     }
   }
+
   try {
     closeNativeWorkspaceDatabase(database);
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'exclusive gate rollback and close failed');
 }
 
@@ -699,17 +787,22 @@ function exclusiveStorageSourceOwner(gate: Database, assertActive: () => void) {
   let finishing = false;
   let gateReleaseAttempted = false;
   const allClosed = () => [...sources.values()].every((source) => source.closed);
+
   function releaseGate(): void {
     if (gateReleaseAttempted) return;
     gateReleaseAttempted = true;
     closeExclusiveStorageGate(gate);
   }
+
   function closeSource(database: Database): void {
     const source = sources.get(database);
     requireAdmission(source !== undefined, 'source close belongs to another exclusive owner');
+
     if (source.closed) return;
+
     if (source.attempted) throw source.error;
     source.attempted = true;
+
     try {
       closeNativeWorkspaceDatabase(database, retrySourceThenGate);
       source.closed = true;
@@ -718,18 +811,22 @@ function exclusiveStorageSourceOwner(gate: Database, assertActive: () => void) {
       throw error;
     }
   }
+
   function retrySourceThenGate(database: Database): void {
     const source = sources.get(database);
     requireAdmission(source !== undefined, 'pending source belongs to another exclusive owner');
     source.attempted = false;
     closeSource(database);
+
     if (finishing && allClosed()) releaseGate();
   }
+
   return {
     captureSource(this: void, database: Database): void {
       requireAdmission(database instanceof Database, 'exclusive source database is invalid');
       requireAdmission(database !== gate && !sources.has(database), 'exclusive source was already captured');
       sources.set(database, { closed: false, attempted: false });
+
       try {
         assertActive();
       } catch (error) {
@@ -737,9 +834,12 @@ function exclusiveStorageSourceOwner(gate: Database, assertActive: () => void) {
           try {
             closeSource(database);
           } catch (closeError) {
-            throw new AggregateError([error, closeError], 'expired source capture and close failed');
+            throw new AggregateError([error, closeError], 'expired source capture and close failed', {
+              cause: closeError,
+            });
           }
         }
+
         throw error;
       }
     },
@@ -747,19 +847,23 @@ function exclusiveStorageSourceOwner(gate: Database, assertActive: () => void) {
     finish(primaryErrors: readonly unknown[]): unknown[] {
       finishing = true;
       const errors: unknown[] = [];
+
       for (const [database, source] of sources) {
         if (source.closed) continue;
+
         if (source.attempted) {
           if (!primaryErrors.some((error) => includesExclusiveCloseError(error, source.error)))
             errors.push(source.error);
           continue;
         }
+
         try {
           closeSource(database);
         } catch (error) {
           errors.push(error);
         }
       }
+
       if (allClosed()) {
         try {
           releaseGate();
@@ -767,6 +871,7 @@ function exclusiveStorageSourceOwner(gate: Database, assertActive: () => void) {
           errors.push(error);
         }
       }
+
       return errors;
     },
   };
@@ -791,11 +896,14 @@ const withExclusiveStorageAdmissionOwner = async <T, A>(
   const errors: unknown[] = [];
   let result: T | undefined;
   let live = false;
+
   const assertActive = () => {
     requireAdmission(live && database.inTransaction, 'exclusive admission capability expired');
     assertGateIdentity(root, identity);
   };
+
   const sourceOwner = exclusiveStorageSourceOwner(database, assertActive);
+
   try {
     // BUSY / LOCKED here is a safe drain failure. No source inspection or image creation starts.
     database.exec('BEGIN EXCLUSIVE');
@@ -803,30 +911,39 @@ const withExclusiveStorageAdmissionOwner = async <T, A>(
     assertGateRow(database, workspaceId);
     assertClosedGateSchema(database);
     assertGateIdentity(root, identity);
+
     const owner = verifyHeldOwner(
       Object.freeze({ captureSource: sourceOwner.captureSource, closeSource: sourceOwner.closeSource }),
     );
+
     const proof = Object.freeze({
       owner,
       assertActive,
       captureSource: sourceOwner.captureSource,
       closeSource: sourceOwner.closeSource,
     });
+
     proof.assertActive();
     result = await operation(proof);
   } catch (error) {
     errors.push(error);
   }
+
   live = false;
   errors.push(...sourceOwner.finish(errors));
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'exclusive storage operation and cleanup failed');
+
   return result as T;
 };
 
 export type InitConfigAdmissionProof = { readonly assertActive: () => void };
+
 export type JoinedInitConfigAdmissionProof<TFence> = InitConfigAdmissionProof &
   ExclusiveStorageSourceOwner & { readonly fence: TFence };
+
 const initConfigProofs = new WeakMap<InitConfigAdmissionProof, { root: string; workspaceId: string }>();
 
 /** Check object identity, binding, and the still-held native gate. */
@@ -866,16 +983,20 @@ export async function withCleanInitializationReceiptLocks<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   const deadline = Date.now() + 5_000;
+
   const acquire = async <R>(target: string, action: () => Promise<R>): Promise<R> => {
     let entered = false;
+
     try {
       return await access.withExclusiveLockAsync(target, purpose, async () => {
         entered = true;
         assertInitConfigAdmission(proof, root, workspaceId);
+
         return action();
       });
     } catch (error) {
       const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
       if (
         entered ||
         (!(error instanceof SafeRepositoryLockContentionError) && code !== 'file_lock_timeout' && code !== 'EEXIST') ||
@@ -885,9 +1006,11 @@ export async function withCleanInitializationReceiptLocks<T>(
       assertInitConfigAdmission(proof, root, workspaceId);
       await Bun.sleep(25);
       assertInitConfigAdmission(proof, root, workspaceId);
+
       return acquire(target, action);
     }
   };
+
   return acquire(RUNTIME_INITIALIZATION_PATH, () => acquire(PROJECT_INITIALIZATION_PATH, operation));
 }
 
@@ -903,6 +1026,7 @@ export async function withCleanInitializationPublicationLocks<T>(
   access.assertDirectory('.agent', 'clean initialization namespace');
   const observation = repositoryReadOnlyObservation(access);
   assertConsumerCleanInitializationInactive(observation);
+
   return withCleanInitializationReceiptLocks(
     proof,
     root,
@@ -912,6 +1036,7 @@ export async function withCleanInitializationPublicationLocks<T>(
     async () => {
       assertConsumerCleanInitializationInactive(observation);
       assertInitConfigAdmission(proof, root, workspaceId);
+
       return publish();
     },
   );
@@ -937,6 +1062,7 @@ export async function withCleanInitializationEffectLocks<T, TOperation extends C
   assertInitConfigAdmission(proof, root, workspaceId);
   const access = requireSafeRepositoryAccess(root);
   access.assertDirectory('.agent', 'clean initialization namespace');
+
   return withCleanInitializationReceiptLocks(
     proof,
     root,
@@ -955,6 +1081,7 @@ export async function withCleanInitializationEffectLocks<T, TOperation extends C
         'clean initialization pending operation binding mismatch',
       );
       assertInitConfigAdmission(proof, root, workspaceId);
+
       return effect(operation);
     },
   );
@@ -973,6 +1100,7 @@ export function withExclusiveInitConfigAdmission<T>(
     async ({ assertActive, captureSource, closeSource }) => {
       const proof = Object.freeze({ assertActive });
       initConfigProofs.set(proof, { root, workspaceId });
+
       try {
         return await operation(proof, Object.freeze({ captureSource, closeSource }));
       } finally {
@@ -996,9 +1124,12 @@ export function withExclusiveStorageInitConfigAdmission<T, TFence>(
       closeSource: owner.closeSource,
       fence: owner.owner,
     });
+
     initConfigProofs.set(proof, { root, workspaceId });
+
     try {
       assertInitConfigAdmission(proof, root, workspaceId);
+
       return await operation(proof);
     } finally {
       initConfigProofs.delete(proof);

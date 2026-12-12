@@ -29,9 +29,11 @@ type Fixture = {
 
 const roots: string[] = [];
 const windowsOnlyTest = process.platform === 'win32' ? test : test.skip;
+
 function fixture(): Fixture {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'runtime-exclusive-')));
   roots.push(root);
+
   return { root, access: requireSafeRepositoryAccess(root) };
 }
 
@@ -44,10 +46,12 @@ test('exclusive creation preserves collisions and arbitrates competing creators'
   expect(access.attested).toBe(true);
   const creator: ExclusiveRepositoryCreation = await access.prepareExclusiveCreation();
   await creator.ensureDirectory('nested/data', 'nested data');
+
   const results = await Promise.allSettled([
     creator.writeExclusive('nested/data/value.txt', 'one', 'value'),
     creator.writeExclusive('nested/data/value.txt', 'two', 'value'),
   ]);
+
   expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
   const value = readFileSync(path.join(root, 'nested/data/value.txt'), 'utf8');
   expect(['one', 'two']).toContain(value);
@@ -80,9 +84,11 @@ test('unsafe ancestors, outside targets and non-directory parents cannot receive
   const outside = fixture().root;
   symlinkSync(outside, path.join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   writeFileSync(path.join(root, 'parent-file'), 'preserve');
+
   for (const target of ['../escape.txt', '.git/config', 'linked/escape.txt', 'parent-file/value.txt']) {
     await Promise.resolve(expect(creator.writeExclusive(target, 'unsafe', 'unsafe target')).rejects.toThrow());
   }
+
   await Promise.resolve(expect(creator.ensureDirectory('linked/new', 'unsafe directory')).rejects.toThrow());
   expect(readdirSync(outside)).toEqual([]);
   expect(readFileSync(path.join(root, 'parent-file'), 'utf8')).toBe('preserve');
@@ -94,6 +100,7 @@ test('disabled live native capability fails before output even after provider cr
   const creator = await access.prepareExclusiveCreation();
   const prior = process.env.FS_SAFE_NATIVE_MODE;
   process.env.FS_SAFE_NATIVE_MODE = 'off';
+
   try {
     await Promise.resolve(expect(access.prepareExclusiveCreation()).rejects.toThrow(/native provider/));
     await Promise.resolve(expect(creator.ensureDirectory('new', 'new directory')).rejects.toThrow(/native provider/));
@@ -125,22 +132,28 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
   access.writeExclusive('operation.json', payload, 'operation');
   let enter: () => void = () => undefined;
   let release: () => void = () => undefined;
+
   const enteredPromise = new Promise<void>((resolve) => {
     enter = resolve;
   });
+
   const releasePromise = new Promise<void>((resolve) => {
     release = resolve;
   });
+
   const holder = access.withExclusiveLockAsync('operation.json', 'operation', async () => {
     enter();
     await releasePromise;
     const expected = createHash('sha256').update(payload).digest('hex');
     await access.replaceAtomicAsync('operation.json', expected, '{"phase":"complete"}', 'operation');
   });
+
   await enteredPromise;
+
   try {
     expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe(payload);
     expect(existsSync(path.join(root, 'operation.json.lock'))).toBe(true);
+
     for (const caller of process.platform === 'win32' ? [access, contender] : [contender]) {
       await Promise.resolve(
         expect(
@@ -152,6 +165,7 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
         ),
       );
     }
+
     if (process.platform === 'linux') {
       const child = spawnSync(
         process.execPath,
@@ -171,6 +185,7 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
         ],
         { cwd: process.cwd(), encoding: 'utf8', timeout: 10_000 },
       );
+
       expect(child.error).toBeUndefined();
       expect(child.status, child.stderr).toBe(0);
     }
@@ -178,6 +193,7 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
     release();
     await holder;
   }
+
   expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe('{"phase":"complete"}');
   expect(existsSync(path.join(root, 'operation.json.lock'))).toBe(false);
   await Promise.resolve(
@@ -237,11 +253,13 @@ test('Linux resource locks recover only dead stale sidecars and preserve unsafe 
   expect(readFileSync(sentinel, 'utf8')).toBe('preserve');
   rmSync(sidecar);
   symlinkSync(outside, path.join(root, 'linked'), 'dir');
+
   for (const target of ['../escape', '.git', '.git/config', 'linked/escape']) {
     await Promise.resolve(
       expect(access.withExclusiveLockAsync(target, 'unsafe resource', async () => undefined)).rejects.toThrow(),
     );
   }
+
   expect(readdirSync(outside)).toEqual(['sentinel']);
   expect(readFileSync(path.join(root, 'operation.json'))).toEqual(payload);
 });
@@ -249,6 +267,7 @@ test('Linux resource locks recover only dead stale sidecars and preserve unsafe 
 test('Linux resource locks preserve legal long UTF-8 basenames through release and reacquisition', async () => {
   if (process.platform !== 'linux') return;
   const { root, access } = fixture();
+
   for (const name of ['x'.repeat(194), 'x'.repeat(195), 'x'.repeat(239), 'x'.repeat(255), 'я'.repeat(127)]) {
     writeFileSync(path.join(root, name), 'preserved');
     await Promise.resolve(

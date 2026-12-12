@@ -72,6 +72,7 @@ import {
 } from '../helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
+
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -79,6 +80,7 @@ const digestOf = (value: string) => createHash('sha256').update(value).digest('h
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Expected a fixture result object');
+
   return value as Record<string, unknown>;
 }
 
@@ -86,8 +88,10 @@ function withProfileModel(config: AgentRuntimeConfig, model: string): AgentRunti
   const clone = JSON.parse(JSON.stringify(config)) as MutableFixture<AgentRuntimeConfig>;
   const profiles = Object.values(clone.agents.profiles) as { model: string }[];
   const profile = profiles[0];
+
   if (!profile) throw new Error('Fixture config has no agent profile');
   profile.model = model;
+
   return clone;
 }
 
@@ -98,7 +102,9 @@ function livePlanes(config: AgentRuntimeConfig) {
     schemaEntry = snapshot.entries.find(
       (entry) => entry.path === config.runtime.bundle + '/schemas/agent-runtime-config.v1.schema.json',
     );
+
   if (!schemaEntry?.exists) throw new Error('Live schema entry missing');
+
   return { codeDigest: snapshot.digest, schemaDigest: schemaEntry.sha256, codePaths, entries: snapshot.entries };
 }
 
@@ -120,16 +126,22 @@ function mutateIntakeToStaleInventory(input: {
   readonly identity: WorkIdentity;
 }): number {
   const row = workRowById(input.database, input.identity.work_id);
+
   if (!row) throw new Error('Stale-intake fixture work row missing');
+
   const work = JSON.parse(row.payload) as MutableFixture<WorkState>,
     ref = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+
   if (!ref) throw new Error('Stale-intake fixture intake ref missing');
+
   const intake = JSON.parse(readFileSync(path.join(input.root, ref.path), 'utf8')) as {
     runtime_code_paths: string[];
   };
+
   const stale = intake.runtime_code_paths.filter(
     (entry) => entry !== 'vida-agent/src/orchestration/historical-corrective-rebind.ts',
   );
+
   if (stale.length === intake.runtime_code_paths.length) throw new Error('Stale-intake fixture inventory unchanged');
   const bytes = Buffer.from(JSON.stringify({ ...intake, runtime_code_paths: stale }));
   writeFileSync(path.join(input.root, ref.path), bytes);
@@ -139,6 +151,7 @@ function mutateIntakeToStaleInventory(input: {
       "UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
     )
     .run(canonicalJson(work), canonicalJsonDigest(work), input.identity.work_id);
+
   return stale.length;
 }
 
@@ -153,7 +166,9 @@ function insertDerivedImplementationPolicyRef(input: {
   readonly identity: WorkIdentity;
 }): string {
   const row = workRowById(input.database, input.identity.work_id);
+
   if (!row) throw new Error('Derived-ref fixture work row missing');
+
   const work = JSON.parse(row.payload) as MutableFixture<WorkState>,
     recordId = 'prewriter-' + randomUUID(),
     recordPath = `.agent/work/${input.identity.work_id}/preparations/implementation-policy-${recordId}.v1.json`,
@@ -180,6 +195,7 @@ function insertDerivedImplementationPolicyRef(input: {
         gaps: [],
       }),
     );
+
   mkdirSync(path.join(input.root, path.dirname(recordPath)), { recursive: true });
   writeFileSync(path.join(input.root, recordPath), bytes);
   work.revision += 1;
@@ -212,6 +228,7 @@ function insertDerivedImplementationPolicyRef(input: {
       "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
     )
     .run(work.revision, canonicalJson(work), canonicalJsonDigest(work), input.identity.work_id);
+
   return recordId;
 }
 
@@ -227,6 +244,7 @@ function setHostFence(database: Database, workspaceId: string, fence: Record<str
 
 function successorStore(database: Database, workspaceId: string, root: string): HostStateStore {
   const verifier = createHistoricalCorrectiveSuccessorVerifier(root);
+
   const store = new HostStateStore(
     database,
     workspaceId,
@@ -241,6 +259,7 @@ function successorStore(database: Database, workspaceId: string, root: string): 
     false,
     verifier,
   );
+
   return store;
 }
 
@@ -346,9 +365,11 @@ function historicalTransitionProof(input: {
         schema_sha256: initializationSchemaDigest,
       }),
     );
+
   mkdirSync(path.join(input.root, directory), { recursive: true });
   writeFileSync(path.join(input.root, operationPath), operationBytes);
   writeFileSync(path.join(input.root, receiptPath), receiptBytes);
+
   const transition = {
     schema: 'RuntimeConfigDeliveryTransition/v1' as const,
     operation_path: operationPath,
@@ -374,6 +395,7 @@ function historicalTransitionProof(input: {
     native_self_attestation_digest: digestOf('attestation:' + operationId),
     runtime_accepted: false as const,
   };
+
   return {
     status: 'closed_config_transition_proven',
     operation_id: operationId,
@@ -394,6 +416,7 @@ function parentManifestDigestFor(config: AgentRuntimeConfig): string {
       bytes: entry.bytes ?? 1,
       sha256: digestOf('parent:' + entry.path),
     }));
+
   return snapshotRuntimeManifestSources({ schema: 'VidaStandaloneBuild/v1', inputs }, bundle, [...live.codePaths])
     .digest;
 }
@@ -510,6 +533,7 @@ function historicalRebindProof(input: {
         },
       }),
     );
+
   mkdirSync(path.join(input.root, directory), { recursive: true });
   writeFileSync(path.join(input.root, operationPath), operationBytes);
   writeFileSync(path.join(input.root, receiptPath), receiptBytes);
@@ -517,6 +541,7 @@ function historicalRebindProof(input: {
   writeFileSync(path.join(input.root, successorManifestRef), successorBytes);
   writeFileSync(path.join(input.root, systemUpdateRef), systemUpdateBytes);
   writeFileSync(path.join(input.root, sourceCorrectionRef), sourceCorrectionBytes);
+
   const transition = {
     schema: 'ConfiguredRuntimeEndpointTransition/v1' as const,
     workspace_id: input.workspaceId,
@@ -547,6 +572,7 @@ function historicalRebindProof(input: {
     original_intake_sha256: input.intakeRef.sha256,
     runtime_accepted: false as const,
   };
+
   return {
     status: 'closed_config_rebind_proven',
     operation_id: operationId,
@@ -563,6 +589,7 @@ function rawRows(database: Database) {
   const successorTable = database
     .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_historical_corrective_successor'")
     .get();
+
   return {
     host: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
     journal: database.query('SELECT * FROM agent_host_mastra_session_ledger ORDER BY work_id,attempt').all(),
@@ -578,9 +605,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
   let clockHeld = false;
+
   try {
     const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work0 = initial.host.work;
+
     if (
       !work0?.lease ||
       !initial.host.ledger ||
@@ -591,6 +620,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       throw new Error('Fixture owner missing');
     expect(work0.lifecycle.assurance.correction_count).toBe(0);
     expect(initial.journal.state.corrective_execution ?? null).toBeNull();
+
     let configB = withProfileModel(f.config, 'fixture-model-b'),
       targetConfigDigest = runtimeConfigDigest(configB),
       proof = historicalTransitionProof({
@@ -608,8 +638,10 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       successorRequest = (overrides: Record<string, unknown> = {}) => {
         const snap = f.store.readHostStateSnapshot(f.identity),
           journal = f.store.readWorkSessionJournal(f.identity);
+
         if (!snap.workVersion || !snap.ledgerVersion || !journal || snap.maintenanceGeneration === undefined)
           throw new Error('Successor fixture versions missing');
+
         return {
           identity: f.identity,
           attempt: 1,
@@ -626,6 +658,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
         };
       };
     // Live lease: no released entry yet → denied at successor, no CAS write.
+
     const beforeLive = rawRows(f.database);
     expect(() => f.store.commitHistoricalCorrectiveSuccessor(successorRequest() as never)).toThrow(
       /still holds a live lease/,
@@ -634,6 +667,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
 
     // Supported A-side entry release (existing owner): ordinary failed-tester disposal.
     const ticket = initial.host.ledger.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+
     if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
     writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
     const requestPath = path.join(f.root, 'terminal-release.json');
@@ -648,6 +682,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
         requestIntent: 'next_work',
       }),
     );
+
     const releaseArgs = (mode: string) => [
       '--release-terminal-owner',
       'true',
@@ -662,6 +697,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       '--request',
       'terminal-release.json',
     ];
+
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     clockHeld = true;
     const inspected = record(await run(releaseArgs('inspect')));
@@ -742,6 +778,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       expect(rawRows(f.database)).toEqual(before);
     };
     // Unproven baseline.
+
     deniedSuccessor(
       successorRequest({
         sourceTransition: { ...proof, baseline_config_digest: digestOf('foreign-baseline') },
@@ -766,9 +803,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     // Completed original writer missing for a new B-closure develop writer.
     const configExtraWriter = JSON.parse(JSON.stringify(configB)) as MutableFixture<AgentRuntimeConfig>;
     const workflowEW = configExtraWriter.workflows[releasedWork.binding.workflow_id]!;
+
     const developClone = structuredClone(
       workflowEW.stages.find((stage) => stage.id === 'develop_task')!,
     ) as MutableFixture<(typeof workflowEW.stages)[number]>;
+
     developClone.id = 'develop_extra';
     workflowEW.stages = [...workflowEW.stages, developClone];
     const validateStage = workflowEW.stages.find((stage) => stage.id === 'validate_focused')!;
@@ -776,9 +815,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     deniedSuccessor(successorRequest({ config: configExtraWriter }), /completed original writer/);
     // Assignment-index role instability in B.
     const configRoleSwap = JSON.parse(JSON.stringify(configB)) as MutableFixture<AgentRuntimeConfig>;
+
     const validateSwap = configRoleSwap.workflows[releasedWork.binding.workflow_id]!.stages.find(
       (stage) => stage.id === 'validate_focused',
     )!;
+
     validateSwap.assignments = validateSwap.assignments.map((assignment, index) =>
       index === 0 ? { ...assignment, role: 'foreign-role' } : assignment,
     );
@@ -790,9 +831,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     deniedSuccessor(successorRequest(), /Source differs/);
     writeFileSync(scopePath, scopeBytes);
     // UNKNOWN journal item (issued, unobserved) → unsettled deny.
+
     const journalRow = f.database
       .query('SELECT payload,digest,revision FROM agent_host_mastra_session_ledger WHERE work_id=? AND attempt=1')
       .get(f.identity.work_id) as { payload: string; digest: string; revision: number };
+
     const tamperedJournal = JSON.parse(journalRow.payload) as MutableFixture<MastraSessionLedgerState>;
     tamperedJournal.items = tamperedJournal.items.map((item) => ({ ...item, observation: null }));
     f.database
@@ -832,15 +875,18 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     const goodOperationBytes = readFileSync(operationPath);
     const receiptAbsPath = path.join(f.root, proof.transition.receipt_path);
     const goodReceiptBytes = readFileSync(receiptAbsPath);
+
     const retargetedProof = (mutate: (transition: Record<string, unknown>) => void): Record<string, unknown> => {
       const copy = record(JSON.parse(JSON.stringify(proof)));
       const transition = record(copy.transition);
       mutate(transition);
       copy.transition_digest = canonicalJsonDigest(transition);
+
       return copy;
     };
     // B-1 pinpoint: delivery record carrying the wrong-formula (plan-only)
     // digest denies in the verifier's owner-formula digest check.
+
     const wrongFormula = record(JSON.parse(goodOperationBytes.toString('utf8')));
     wrongFormula.plan_digest = canonicalJsonDigest(wrongFormula.plan);
     const wrongFormulaBytes = Buffer.from(json(wrongFormula));
@@ -901,9 +947,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
     // Host fence equals the proof fence, but its binding is not
     // fenceBinding(plan, plan_digest): the full A1 fence join denies.
+
     const fenceBindingTamperedProof = retargetedProof((transition) => {
       record(record(transition.fence).binding).closure_digest = digestOf('foreign-closure');
     });
+
     setHostFence(f.database, f.store.workspaceId, record(record(fenceBindingTamperedProof.transition).fence));
     deniedSuccessor(
       successorRequest({ sourceTransition: fenceBindingTamperedProof }),
@@ -943,6 +991,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     // A verifier returning a foreign authorization is denied by the Host
     // comparison before any CAS write.
     const rowsBeforeStub = rawRows(f.database);
+
     const stubStore = new HostStateStore(
       f.database,
       f.store.workspaceId,
@@ -965,6 +1014,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
         }),
       },
     );
+
     expect(() => stubStore.commitHistoricalCorrectiveSuccessor(successorRequest() as never)).toThrow(
       /trusted transition authorization differs/,
     );
@@ -979,18 +1029,22 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
     // Retained assignment-index profile instability in B.
     const configProfileSwap = JSON.parse(JSON.stringify(configB)) as MutableFixture<AgentRuntimeConfig>;
+
     const validateProfile = configProfileSwap.workflows[releasedWork.binding.workflow_id]!.stages.find(
       (stage) => stage.id === 'validate_focused',
     )!;
+
     validateProfile.assignments = validateProfile.assignments.map((assignment, index) =>
       index === 0 ? { ...assignment, profile: 'foreign-profile' } : assignment,
     );
     deniedSuccessor(successorRequest({ config: configProfileSwap }), /assignment-index profile differs/);
     // UNKNOWN Host assignment attempt blocks (any UNKNOWN).
+
     const workRow = f.database.query("SELECT payload,digest FROM agent_host_state WHERE kind='work'").get() as {
       payload: string;
       digest: string;
     };
+
     const tamperedWork = JSON.parse(workRow.payload) as MutableFixture<WorkState>;
     tamperedWork.execution.assignment_attempts = tamperedWork.execution.assignment_attempts.map((attempt, index) =>
       index === 0 ? { ...attempt, status: 'started' as const, result: null, result_digest: null } : attempt,
@@ -1004,13 +1058,17 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       .run(workRow.payload, workRow.digest);
     // Frozen bookkeeping UNKNOWN: a completed-wave item with a host
     // reservation but no observation remains an unverified issued effect.
+
     const journalRow2 = f.database
       .query('SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE work_id=? AND attempt=1')
       .get(f.identity.work_id) as { payload: string; digest: string };
+
     const tamperedJournal2 = JSON.parse(journalRow2.payload) as MutableFixture<MastraSessionLedgerState>;
+
     const bookkeepingItem = tamperedJournal2.completed
       .flatMap((wave) => wave.items)
       .find((item) => item.host_reservation !== undefined);
+
     if (!bookkeepingItem) throw new Error('Fixture bookkeeping item missing');
     bookkeepingItem.observation = null;
     f.database
@@ -1058,6 +1116,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       work: successorWork,
       attempt: 1,
     });
+
     const prepared = prepareLifecycleForCorrection({
       root: f.root,
       config: configB,
@@ -1066,10 +1125,13 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       journal: successorJournal!,
       preparationPath,
     });
+
     expect(prepared.work?.binding.config_digest).toBe(targetConfigDigest);
     expect(prepared.work?.lifecycle.phase).toBe('VERIFY');
     const newTicket = prepared.ledger?.tickets.find((entry) => entry.ticket_id === successorWork.lease!.ticket_id);
+
     if (!newTicket?.expires_at) throw new Error('Reacquired ticket expiry missing');
+
     const issued = () =>
       f.store.authorizeCorrectiveExecution({
         identity: f.identity,
@@ -1083,6 +1145,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       });
     // Post-commit race: lease expiry between successor and authorize leaves the
     // successor-bound Work fenced, with no generation consumed.
+
     setSystemTime(new Date(Date.parse(newTicket.expires_at) + 1000));
     expect(issued).toThrow(/corrective lease is not live/);
     expect(f.store.readHostStateSnapshot(f.identity).work?.binding.config_digest).toBe(targetConfigDigest);
@@ -1090,9 +1153,11 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     const execution = issued();
     expect(execution.correction_generation).toBe(1);
+
     const authority = JSON.parse(
       readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
     ) as { config_digest: string };
+
     expect(authority.config_digest).toBe(targetConfigDigest);
     expect(ledgerB.resume(f.identity.work_id, 1)?.state.corrective_execution).toEqual(execution);
     completed = true;
@@ -1109,23 +1174,29 @@ function correctiveSettledFixture(
 ) {
   const subject = historicalFixture('settled_writer_failed_validators'),
     { f, state, request: oldRequest } = subject;
+
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   // Seeded contract digests are canonicalJsonDigest('fixture-binding'); the
   // exact canonical bytes satisfy prepare's scope/acceptance contract reads.
   f.put('.agent/scope.json', canonicalJson('fixture-binding'));
   f.put('.agent/acceptance.json', canonicalJson('fixture-binding'));
+
   const config = loadRuntimeConfig(f.root),
     identity = oldRequest.identity;
+
   const current = withDatabase(f, (database) =>
     new HostStateStore(database, f.workspace).readWorkSessionSnapshot(identity, 1),
   );
+
   const work = current.host.work;
   const originalSource = state.completed.flatMap((wave) => wave.items).find((item) => item.host_reservation);
+
   if (!work?.execution.run_id || !current.journal || !originalSource?.host_reservation || !originalSource.observation)
     throw new Error('Fixture completed Source result is missing');
   // Seeded binding planes are fixture constants; rebind the cooperative work
   // (binding, attempt identities, reservations) to the executing bundle so
   // the trusted verifier's live-plane tie holds end to end.
+
   const liveCooperative = livePlanes(config),
     priorPlanes = priorPlanesFor?.(config) ?? {
       codeDigest: liveCooperative.codeDigest,
@@ -1146,6 +1217,7 @@ function correctiveSettledFixture(
         stage_id: attempt.stage_id,
         assignment_index: attempt.assignment_index,
       });
+
       const assignment_id =
         attempt.correction_generation === 0
           ? base
@@ -1154,6 +1226,7 @@ function correctiveSettledFixture(
               correction_generation: attempt.correction_generation,
               correction_authorization: attempt.correction_authorization,
             });
+
       const slot = canonicalJson({ stage_id: attempt.stage_id, assignment_index: attempt.assignment_index }),
         previous_attempt_id = latestBySlot.get(slot) ?? null,
         attempt_id = canonicalJsonDigest({
@@ -1162,7 +1235,9 @@ function correctiveSettledFixture(
           lease: attempt.lease,
           previous_attempt_id,
         });
+
       latestBySlot.set(slot, attempt_id);
+
       return { ...attempt, assignment_id, attempt_id, previous_attempt_id };
     }),
     sourceIndex = work.execution.assignment_attempts.findIndex(
@@ -1172,13 +1247,17 @@ function correctiveSettledFixture(
       sourceIndex >= 0
         ? reboundAttempts[sourceIndex]!.attempt_id
         : (originalSource.observation!.host_attempt_id as string);
+
   const rebindReservation = (reservation: unknown, attemptId: string) => {
       const cloned = structuredClone(reservation) as MutableFixture<{
         invocation: { attempt?: { attempt_id: string } };
         receipt: { attempt: { attempt_id: string } };
       }>;
+
       if (cloned.invocation?.attempt) cloned.invocation.attempt.attempt_id = attemptId;
+
       if (cloned.receipt?.attempt) cloned.receipt.attempt.attempt_id = attemptId;
+
       return cloned;
     },
     reservationAttemptId = (reservation: unknown): string | undefined => {
@@ -1186,14 +1265,18 @@ function correctiveSettledFixture(
         invocation?: { attempt?: { attempt_id?: string } };
         receipt?: { attempt?: { attempt_id?: string } };
       }>;
+
       return value.invocation?.attempt?.attempt_id ?? value.receipt?.attempt?.attempt_id;
     };
+
   state.completed = state.completed.map((wave) => ({
     ...wave,
     items: wave.items.map((item) => {
       const reservation = item.host_reservation;
+
       if (!reservation || reservationAttemptId(reservation) !== originalSource.observation!.host_attempt_id)
         return item;
+
       return {
         ...item,
         host_reservation: rebindReservation(reservation, reboundSourceAttemptId) as typeof reservation,
@@ -1204,15 +1287,19 @@ function correctiveSettledFixture(
       };
     }),
   }));
+
   const seededReboundWork: WorkState = {
     ...work,
     binding: reboundBinding,
     execution: { ...work.execution, assignment_attempts: reboundAttempts },
   };
+
   const stageIds =
     mode === 'readonly' ? ['validate_focused', 'test_task'] : ['develop_task', 'validate_focused', 'test_task'];
+
   const engineId = randomUUID(),
     authorizationPath = '.agent/work/' + identity.work_id + '/correction-1-authorization.json';
+
   const authority = {
     schema: 'CorrectiveAssignmentAuthorization/v1',
     work_id: identity.work_id,
@@ -1236,8 +1323,10 @@ function correctiveSettledFixture(
     ledger_version: current.host.ledgerVersion,
     journal_version: current.journal.version,
   };
+
   const authorityBytes = Buffer.from(json(authority));
   f.put(authorizationPath, authorityBytes);
+
   const execution = {
     schema: 'CorrectiveExecution/v1' as const,
     base_run_id: work.execution.run_id,
@@ -1250,7 +1339,9 @@ function correctiveSettledFixture(
       sha256: sha(authorityBytes),
     },
   };
+
   const context = { work_id: identity.work_id, attempt: 1, scope_digest: work.binding.work_source_revision };
+
   const selection = {
     team: work.binding.team_id,
     kind: 'task' as const,
@@ -1259,6 +1350,7 @@ function correctiveSettledFixture(
     risk_flags: [],
     labels: [],
   };
+
   let prior = parseSessionBridgeRunState({
     ...context,
     workflow_id: work.binding.workflow_id,
@@ -1266,12 +1358,16 @@ function correctiveSettledFixture(
     selection,
     observations: [],
   });
+
   const engineContext: Record<string, unknown> = { input: prior },
     completed: Array<MastraSessionLedgerState['completed'][number]> = [];
+
   const projector = createSessionActionProjector(config, selection, work.binding.workflow_id, work.lifecycle.risk);
   const waves = projector.executableWaveIndices(stageIds);
+
   let failedItems: MastraLedgerItem[] = [],
     sourceObservation = originalSource.observation;
+
   if (mode !== 'inert') {
     for (const wave of waves) {
       const items = projector.actionsForWave(context, wave, [], execution).map((action) => {
@@ -1286,8 +1382,10 @@ function correctiveSettledFixture(
           priorResults: prior.observations,
           correctiveExecution: execution,
         });
+
         const issue_id = randomUUID(),
           failed = action.stage_kind === 'test';
+
         const body =
           action.stage_kind === 'validate'
             ? {
@@ -1297,12 +1395,15 @@ function correctiveSettledFixture(
                 evidence_refs: ['local://fixture/code'],
               }
             : { schema: 'VidaTesterVerdict/v1', status: 'fail', evidence_refs: ['local://fixture/test'] };
+
         const summary = action.stage_kind === 'develop' ? originalSource.observation!.summary : json(body);
+
         const {
           host_attempt_id: _staleHostAttemptId,
           changed_paths,
           ...readonlyObservation
         } = originalSource.observation!;
+
         const observation = {
           ...readonlyObservation,
           action_id: request.action_id,
@@ -1314,7 +1415,9 @@ function correctiveSettledFixture(
             action.stage_kind === 'develop' ? originalSource.observation!.evidence_refs : body.evidence_refs,
           ...(action.stage_kind === 'develop' ? { host_attempt_id: reboundSourceAttemptId, changed_paths } : {}),
         };
+
         if (action.stage_kind === 'develop') sourceObservation = observation;
+
         return {
           request,
           issue_id,
@@ -1329,7 +1432,9 @@ function correctiveSettledFixture(
             : {}),
         };
       });
+
       const id = 'wave-' + wave;
+
       if (wave === waves.at(-1)) {
         failedItems = items;
         engineContext[id] = {
@@ -1345,6 +1450,7 @@ function correctiveSettledFixture(
             ...items.flatMap((item) => (item.observation ? [item.observation] : [])),
           ],
         };
+
         engineContext[id] = {
           status: 'success',
           payload: prior,
@@ -1356,11 +1462,14 @@ function correctiveSettledFixture(
       }
     }
   }
+
   const executionApprovalPath = `.agent/work/${identity.work_id}/execution-approval.json`,
     executionApprovalBytes = Buffer.from(
       json({ schema: 'FixtureExecutionApproval/v1', work_id: identity.work_id, decision: 'approved' }),
     );
+
   f.put(executionApprovalPath, executionApprovalBytes);
+
   const recoveryPath = `.agent/work/${identity.work_id}/correction-1-recovery.json`,
     recovery = {
       schema: 'CorrectiveExecutionRecovery/v1',
@@ -1371,7 +1480,9 @@ function correctiveSettledFixture(
       original_journal: { version: current.journal.version, state: current.journal!.state },
     },
     recoveryBytes = Buffer.from(json(recovery));
+
   f.put(recoveryPath, recoveryBytes);
+
   const nextWork: WorkState = {
     ...work,
     revision: work.revision + 1,
@@ -1451,7 +1562,9 @@ function correctiveSettledFixture(
       ],
     },
   };
+
   const step = mode === 'inert' ? null : 'wave-' + waves.at(-1);
+
   const journal: MastraSessionLedgerState = {
     ...state,
     run_id: engineId,
@@ -1460,6 +1573,7 @@ function correctiveSettledFixture(
     items: failedItems,
     completed,
   };
+
   withDatabase(f, (database) => {
     database
       .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE kind='work'")
@@ -1468,8 +1582,10 @@ function correctiveSettledFixture(
       .query('UPDATE agent_host_mastra_session_ledger SET revision=revision+1,payload=?,digest=?')
       .run(json(journal), canonicalJsonDigest(journal));
   });
+
   if (mode !== 'inert') {
     const native = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), { strict: true });
+
     try {
       native.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))').run(
         work.binding.workflow_id,
@@ -1485,6 +1601,7 @@ function correctiveSettledFixture(
       native.close();
     }
   }
+
   return { f, identity, config, selection, context, execution, recoveryPath };
 }
 
@@ -1492,12 +1609,15 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
   const subject = correctiveSettledFixture('write');
   const { f } = subject;
   const database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+
   try {
     const store = successorStore(database, f.workspace, f.root);
     const before = store.readWorkSessionSnapshot(subject.identity, 1);
+
     const workBefore = before.host.work!,
       lease = workBefore.lease!,
       claim = before.host.ledger!.claims.find((item) => item.ticket_id === lease.ticket_id)!;
+
     const engineSnapshot = readSessionEngineSnapshot({
       repositoryRoot: f.root,
       config: subject.config,
@@ -1508,7 +1628,9 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       correctiveExecution: subject.execution,
       lifecycleRisk: workBefore.lifecycle.risk,
     });
+
     if (!engineSnapshot) throw new Error('Corrective engine is missing');
+
     const input: TerminalOwnerSuspensionInput = {
       store,
       identity: subject.identity,
@@ -1532,6 +1654,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         work_id: subject.identity.work_id,
       },
     };
+
     suspendTerminalOwnerWork(
       input,
       canonicalJsonDigest({ fixture: 'a2-corrective-disposal', work: subject.identity.work_id }),
@@ -1543,6 +1666,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
     // Deliver B into the fixture root (as the proven transition did), then
     // load it: the session ledger's fresh-config guard binds reads to B.
     f.put('agent-runtime.config.v1.yaml', f.target);
+
     const configB = loadRuntimeConfig(f.root),
       targetConfigDigest = runtimeConfigDigest(configB),
       proof = historicalTransitionProof({
@@ -1557,12 +1681,14 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         targetConfigDigest,
         baselineYaml: f.oldYaml,
       });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(database, store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
     // Archived-journal negative (M-3): tamper one archived (recovery-1)
     // item's retained role while live items stay clean, so only the archived
     // audit entry can deny. The stored work's recovery reference SHA is
     // updated to the tampered archive so the audit parses it.
+
     const archiveDenyPath = path.join(f.root, subject.recoveryPath),
       archiveDenyBytes = readFileSync(archiveDenyPath),
       tamperedArchive = JSON.parse(archiveDenyBytes.toString('utf8')) as MutableFixture<{
@@ -1572,24 +1698,29 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         ...tamperedArchive.original_journal.state.completed.flatMap((wave) => wave.items),
         ...tamperedArchive.original_journal.state.items,
       ][0];
+
     if (!archivedItem) throw new Error('Archived fixture item missing');
     archivedItem.request.role = 'foreign-archived-role';
     const tamperedArchiveBytes = Buffer.from(json(tamperedArchive));
     writeFileSync(archiveDenyPath, tamperedArchiveBytes);
+
     const workRowBeforeDeny = database.query("SELECT payload,digest FROM agent_host_state WHERE kind='work'").get() as {
         payload: string;
         digest: string;
       },
       tamperedWorkRow = JSON.parse(workRowBeforeDeny.payload) as MutableFixture<WorkState>;
+
     tamperedWorkRow.lifecycle.references = tamperedWorkRow.lifecycle.references.map((ref) =>
       ref.kind === 'recovery' && ref.record_id === 'recovery-1' ? { ...ref, sha256: sha(tamperedArchiveBytes) } : ref,
     );
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(canonicalJson(tamperedWorkRow), canonicalJsonDigest(tamperedWorkRow));
+
     const rowsBeforeArchivedDeny = rawRows(database),
       denySnap = store.readHostStateSnapshot(subject.identity),
       denyJournal = store.readWorkSessionJournal(subject.identity)!;
+
     expect(() =>
       store.commitHistoricalCorrectiveSuccessor({
         identity: subject.identity,
@@ -1610,8 +1741,10 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(workRowBeforeDeny.payload, workRowBeforeDeny.digest);
+
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
+
     const committed = store.commitHistoricalCorrectiveSuccessor({
       identity: subject.identity,
       attempt: 1,
@@ -1625,6 +1758,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       targetSchemaDigest: released.host.work!.binding.schema_digest,
       sourceTransition: proof,
     });
+
     expect(committed.status).toBe('committed');
     expect(committed.snapshot.work?.binding.config_digest).toBe(targetConfigDigest);
     expect(committed.snapshot.work?.lifecycle.assurance.correction_count).toBe(1);
@@ -1642,11 +1776,13 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         correction_generation: 99,
       }),
     ).toThrow();
+
     const resumed = {
       version: journalSnap.version,
       state: journalSnap.state,
       resume_status: 'blocked' as const,
     };
+
     expect(resumed.state.corrective_execution?.correction_generation).toBe(1);
     expect(resumed.state).toEqual(journalSnap.state);
 
@@ -1663,14 +1799,18 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         successorBinding: lineage.successorBinding,
       }),
     ).toThrow(/corrective authority contract differs/);
+
     const recoveryAbs = path.join(f.root, subject.recoveryPath),
       recoveryBytes = readFileSync(recoveryAbs);
+
     const tamperedRecovery = JSON.parse(recoveryBytes.toString('utf8')) as {
       original_work: WorkState;
     };
+
     tamperedRecovery.original_work.binding.config_digest = digestOf('foreign-archive');
     const tamperedBytes = Buffer.from(json(tamperedRecovery));
     writeFileSync(recoveryAbs, tamperedBytes);
+
     const tamperedWork: WorkState = {
       ...successorWork,
       lifecycle: {
@@ -1680,6 +1820,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         ),
       },
     };
+
     expect(() => readCorrectivePacketJournals(f.root, tamperedWork, resumed!, undefined, undefined, lineage)).toThrow(
       /corrective recovery work or Journal binding differs/,
     );
@@ -1691,7 +1832,9 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       work: successorWork,
       attempt: 1,
     });
+
     const journalB = { ...resumed, version: store.readWorkSessionJournal(subject.identity)!.version };
+
     const prepared = prepareLifecycleForCorrection({
       root: f.root,
       config: configB,
@@ -1700,8 +1843,10 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       journal: journalB,
       preparationPath,
     });
+
     expect(prepared.work?.lifecycle.phase).toBe('VERIFY');
     const recovery1Before = readFileSync(recoveryAbs);
+
     const second = store.authorizeCorrectiveExecution({
       identity: subject.identity,
       attempt: 1,
@@ -1712,13 +1857,16 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       userInstructionRef: 'fixture:a2-second-correction',
       config: configB,
     });
+
     expect(second.correction_generation).toBe(2);
+
     const authority2 = JSON.parse(
       readFileSync(
         path.join(f.root, '.agent/work', subject.identity.work_id, 'correction-2-authorization.json'),
         'utf8',
       ),
     ) as { config_digest: string };
+
     expect(authority2.config_digest).toBe(targetConfigDigest);
     expect(readFileSync(recoveryAbs)).toEqual(recovery1Before);
     expect(ledgerB.resume(subject.identity.work_id, 1)?.state.corrective_execution).toEqual(second);
@@ -1742,15 +1890,18 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
       handle: 'fixture-thread',
     },
   ] as const;
+
   for (const entry of cases) {
     const subject = entry.build(),
       { f } = subject,
       database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+
     try {
       const store = successorStore(database, f.workspace, f.root),
         snap = store.readHostStateSnapshot(subject.identity),
         journal = store.readWorkSessionJournal(subject.identity)!,
         configB = withProfileModel(subject.config, 'fixture-model-b');
+
       const before = rawRows(database);
       expect(() =>
         store.commitHistoricalCorrectiveSuccessor({
@@ -1784,15 +1935,19 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
     }
   }
   // Validator-FAIL generation-0 (seeded base journal, no failed tester frontier).
+
   const subject = historicalFixture('settled_writer_failed_validators');
   subject.f.put('agent-runtime.config.v1.yaml', subject.f.oldYaml);
+
   const configA = loadRuntimeConfig(subject.f.root),
     database = new Database(path.join(subject.f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+
   try {
     const store = successorStore(database, subject.f.workspace, subject.f.root),
       snap = store.readHostStateSnapshot(subject.request.identity),
       journal = store.readWorkSessionJournal(subject.request.identity)!,
       configB = withProfileModel(configA, 'fixture-model-b');
+
     const before = rawRows(database);
     expect(() =>
       store.commitHistoricalCorrectiveSuccessor({
@@ -1826,12 +1981,15 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
   }
   // S-F partly issued: a settled write generation whose current journal item
   // was issued but never observed remains fenced at the successor transaction.
+
   const partly = correctiveSettledFixture('write'),
     partlyDb = new Database(path.join(partly.f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+
   try {
     const partlyJournalRow = partlyDb
       .query('SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE work_id=? AND attempt=1')
       .get(partly.identity.work_id) as { payload: string; digest: string };
+
     const partlyJournal = JSON.parse(partlyJournalRow.payload) as MutableFixture<MastraSessionLedgerState>;
     partlyJournal.items = partlyJournal.items.map((item, index) =>
       index === 0 ? { ...item, observation: null } : item,
@@ -1839,10 +1997,12 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
     partlyDb
       .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=? AND attempt=1')
       .run(canonicalJson(partlyJournal), canonicalJsonDigest(partlyJournal), partly.identity.work_id);
+
     const partlyStore = successorStore(partlyDb, partly.f.workspace, partly.f.root),
       partlySnap = partlyStore.readHostStateSnapshot(partly.identity),
       partlyJournalSnap = partlyStore.readWorkSessionJournal(partly.identity)!,
       partlyConfigB = withProfileModel(partly.config, 'fixture-model-b');
+
     const partlyBefore = rawRows(partlyDb);
     expect(() =>
       partlyStore.commitHistoricalCorrectiveSuccessor({
@@ -1872,6 +2032,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
     ).toThrow(/unfinished issued effects/);
     expect(rawRows(partlyDb)).toEqual(partlyBefore);
     // A store constructed without the trusted verifier cannot commit at all.
+
     const bareStore = new HostStateStore(
       partlyDb,
       partly.f.workspace,
@@ -1881,6 +2042,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
       undefined,
       partly.f.root,
     );
+
     expect(() =>
       bareStore.commitHistoricalCorrectiveSuccessor({
         identity: partly.identity,
@@ -1919,9 +2081,11 @@ function releaseCooperativeWrite(subject: ReturnType<typeof correctiveSettledFix
   const database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
   const store = successorStore(database, f.workspace, f.root);
   const before = store.readWorkSessionSnapshot(subject.identity, 1);
+
   const workBefore = before.host.work!,
     lease = workBefore.lease!,
     claim = before.host.ledger!.claims.find((item) => item.ticket_id === lease.ticket_id)!;
+
   const engineSnapshot = readSessionEngineSnapshot({
     repositoryRoot: f.root,
     config: subject.config,
@@ -1932,7 +2096,9 @@ function releaseCooperativeWrite(subject: ReturnType<typeof correctiveSettledFix
     correctiveExecution: subject.execution,
     lifecycleRisk: workBefore.lifecycle.risk,
   });
+
   if (!engineSnapshot) throw new Error('Corrective engine is missing');
+
   const input: TerminalOwnerSuspensionInput = {
     store,
     identity: subject.identity,
@@ -1956,10 +2122,12 @@ function releaseCooperativeWrite(subject: ReturnType<typeof correctiveSettledFix
       work_id: subject.identity.work_id,
     },
   };
+
   suspendTerminalOwnerWork(
     input,
     canonicalJsonDigest({ fixture: 'a2-cooperative-release', work: subject.identity.work_id }),
   );
+
   return { database, store };
 }
 
@@ -1967,10 +2135,12 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
   let clockHeld = false;
+
   try {
     const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work0 = initial.host.work!;
     const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+
     if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
     writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
     const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
@@ -1986,6 +2156,7 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
         requestIntent: 'next_work',
       }),
     );
+
     const releaseArgs = (mode: string) => [
       '--release-terminal-owner',
       'true',
@@ -2000,6 +2171,7 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
       '--request',
       'terminal-release.json',
     ];
+
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     clockHeld = true;
     const inspected = record(await run(releaseArgs('inspect')));
@@ -2016,6 +2188,7 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
     const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
     initialization.config_digest = targetConfigDigest;
     writeFileSync(initializationPath, json(initialization));
+
     const live = livePlanes(configB),
       proof = historicalTransitionProof({
         root: f.root,
@@ -2029,8 +2202,10 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
         targetConfigDigest,
         baselineYaml,
       });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const predictedWork: WorkState = {
       ...releasedWork,
       binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
@@ -2047,11 +2222,13 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
         },
       },
     };
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: f.root,
       work: predictedWork,
       attempt: 1,
     });
+
     const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
     writeFileSync(
       planPath,
@@ -2070,6 +2247,7 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
         },
       }),
     );
+
     const correctArgs = (revision: string, digest: string) => [
       '--project-root',
       f.root,
@@ -2102,6 +2280,7 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
     ];
     // Caller expected-version mismatch against PRE-successor state denies
     // before the successor commits (no blind retry hiding real conflicts).
+
     const rowsBeforeStale = rawRows(f.database);
     await assert.rejects(
       run(correctArgs(String(released.journal!.version.revision), digestOf('stale-digest'))),
@@ -2110,9 +2289,11 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
     expect(rawRows(f.database)).toEqual(rowsBeforeStale);
     // Happy path: one --correct invocation commits the successor (journal
     // revision +1) and completes prepare+authorize under B.
+
     const result = record(
       await run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
     );
+
     expect(result.status).toBe('correction_authorized');
     const successorWork = f.store.readHostStateSnapshot(f.identity).work!;
     expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
@@ -2123,9 +2304,11 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
     // Successor bumps revision +1 (content unchanged); authorize adds its own +1.
     expect(journalAfter.version.revision).toBe(released.journal!.version.revision + 2);
     expect(journalAfter.state.corrective_execution?.correction_generation).toBe(1);
+
     const authority = JSON.parse(
       readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
     ) as { config_digest: string };
+
     expect(authority.config_digest).toBe(targetConfigDigest);
     completed = true;
   } finally {
@@ -2138,6 +2321,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
   let clockHeld = false;
+
   try {
     const live = livePlanes(f.config);
     // Masked-case regression: protected intake carries the prior bundle
@@ -2151,6 +2335,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
     const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work0 = initial.host.work!;
     const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+
     if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
     writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
     const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
@@ -2166,6 +2351,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
         requestIntent: 'next_work',
       }),
     );
+
     const releaseArgs = (mode: string) => [
       '--release-terminal-owner',
       'true',
@@ -2180,6 +2366,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
       '--request',
       'terminal-release.json',
     ];
+
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     clockHeld = true;
     const inspected = record(await run(releaseArgs('inspect')));
@@ -2196,6 +2383,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
     const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
     initialization.config_digest = targetConfigDigest;
     writeFileSync(initializationPath, json(initialization));
+
     const proof = historicalTransitionProof({
       root: f.root,
       workId: f.identity.work_id,
@@ -2208,8 +2396,10 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
       targetConfigDigest,
       baselineYaml,
     });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const predictedWork: WorkState = {
       ...releasedWork,
       binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
@@ -2226,12 +2416,15 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
         },
       },
     };
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: f.root,
       work: predictedWork,
       attempt: 1,
     });
+
     const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
+
     const writePlan = (stageIds: string[]) =>
       writeFileSync(
         planPath,
@@ -2250,6 +2443,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
           },
         }),
       );
+
     const correctArgs = (revision: string, digest: string) => [
       '--project-root',
       f.root,
@@ -2283,6 +2477,7 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
     // First invocation commits the successor (journal +1) and reaches
     // authorize under B — denied there on stage selection, proving the
     // stale-inventory guard joined via the successor receipt.
+
     writePlan(['develop_task']);
     await assert.rejects(
       run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
@@ -2295,16 +2490,20 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
     // Re-entry in one --correct invocation with the stale pre-successor
     // journal version: no double successor, refreshed lineage, authorize.
     writePlan(['develop_task', 'validate_focused', 'test_task']);
+
     const result = record(
       await run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
     );
+
     expect(result.status).toBe('correction_authorized');
     expect(f.store.readHostStateSnapshot(f.identity).work?.binding.config_digest).toBe(targetConfigDigest);
     expect(f.store.readHostStateSnapshot(f.identity).work?.lifecycle.assurance.correction_count).toBe(1);
     expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(released.journal!.version.revision + 2);
+
     const authority = JSON.parse(
       readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
     ) as { config_digest: string };
+
     expect(authority.config_digest).toBe(targetConfigDigest);
     completed = true;
   } finally {
@@ -2330,8 +2529,10 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
   let clockHeld = false;
+
   try {
     const live = livePlanes(f.config);
+
     if (staleInventory) {
       const staleCount = mutateIntakeToStaleInventory({ root: f.root, database: f.database, identity: f.identity });
       expect(staleCount).toBe(live.codePaths.length - 1);
@@ -2339,9 +2540,11 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         /admitted runtime inventory differs/,
       );
     }
+
     const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work0 = initial.host.work!;
     const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+
     if (!ticket?.expires_at) throw new Error('Packet-join fixture ticket expiry missing');
     writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
     const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
@@ -2357,6 +2560,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         requestIntent: 'next_work',
       }),
     );
+
     const releaseArgs = (mode: string) => [
       '--release-terminal-owner',
       'true',
@@ -2371,6 +2575,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       '--request',
       'terminal-release.json',
     ];
+
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     clockHeld = true;
     const inspected = record(await run(releaseArgs('inspect')));
@@ -2387,6 +2592,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
     initialization.config_digest = targetConfigDigest;
     writeFileSync(initializationPath, json(initialization));
+
     const proof = historicalTransitionProof({
       root: f.root,
       workId: f.identity.work_id,
@@ -2399,8 +2605,10 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       targetConfigDigest,
       baselineYaml,
     });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const predictedWork: WorkState = {
       ...releasedWork,
       binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
@@ -2417,11 +2625,13 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         },
       },
     };
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: f.root,
       work: predictedWork,
       attempt: 1,
     });
+
     const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
     writeFileSync(
       planPath,
@@ -2440,6 +2650,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         },
       }),
     );
+
     const baseArgs = [
       '--project-root',
       f.root,
@@ -2464,6 +2675,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       '--workflow',
       'task_execution',
     ];
+
     const correctResult = record(
       await run([
         ...baseArgs,
@@ -2475,10 +2687,12 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         released.journal!.version.digest,
       ]),
     );
+
     expect(correctResult.status).toBe('correction_authorized');
     const successorWork = f.store.readHostStateSnapshot(f.identity).work!;
     expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
     const receipt = f.store.readHistoricalCorrectiveSuccessor(f.identity, 1);
+
     if (!receipt) throw new Error('Packet-join successor receipt missing after authorize');
     // The recovery-1 planning prerequisite carries configuration A.
     const planningJournal = f.store.readWorkSessionJournal(f.identity)!;
@@ -2488,6 +2702,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     const workItem = assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity).work_item as Parameters<
       typeof buildAdmittedDevelopmentPacket
     >[0]['workItem'];
+
     const selection: Parameters<typeof buildAdmittedDevelopmentPacket>[0]['selection'] = {
       team: successorWork.binding.team_id,
       kind: workItem.canonical_kind as Parameters<typeof buildAdmittedDevelopmentPacket>[0]['selection']['kind'],
@@ -2496,6 +2711,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       risk_flags: workItem.risk_flags,
       labels: workItem.labels,
     };
+
     const packetStore = (
       successor: HistoricalCorrectiveSuccessorReceipt | null,
       configured: unknown = null,
@@ -2511,6 +2727,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       readCompletedSourceReportRecoveryReceipt: () => null,
       readQualifiedRuntimeCodeContinuations: () => [],
     });
+
     const packetLedger = new MastraSessionLedger(
       f.database,
       f.store.workspaceId,
@@ -2518,6 +2735,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       f.root,
       f.store,
     );
+
     const packetInput = (
       successor: HistoricalCorrectiveSuccessorReceipt | null,
       configured?: unknown,
@@ -2531,11 +2749,14 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       selection,
       configuredContext: null,
     });
+
     const packet = buildAdmittedDevelopmentPacket(packetInput(receipt));
     expect(packet.implementation_constraints.some((entry) => entry.startsWith('Observed task synthesis '))).toBe(true);
+
     const cloneReceipt = (): MutableFixture<HistoricalCorrectiveSuccessorReceipt> =>
       JSON.parse(JSON.stringify(receipt)) as MutableFixture<HistoricalCorrectiveSuccessorReceipt>;
     // Absent receipt: no join, the same A items are denied by the predicate.
+
     expect(() => buildAdmittedDevelopmentPacket(packetInput(null))).toThrow(
       /prior research or synthesis has an unobserved, failed or mismatched action/,
     );
@@ -2570,12 +2791,14 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     const authorizationRef = successorWork.lifecycle.references.find(
       (ref) => ref.kind === 'execution_approval' && ref.disposition === 'current',
     );
+
     if (!authorizationRef) throw new Error('Packet-join execution_approval reference missing');
     const authorization = readLocalSourceWriteAuthorization(f.root, authorizationRef.path).authorization;
     expect(authorization.config_digest).toBe(receipt.prior_config_digest);
     expect(authorization.config_digest).not.toBe(successorWork.binding.config_digest);
     const correctionAuthorized = hasFreshCorrectiveGeneration(successorWork, planningJournal.state, receipt);
     expect(correctionAuthorized).toBe(true);
+
     const authorizationMatches = (
       successor: HistoricalCorrectiveSuccessorReceipt | null,
       authorized: boolean = correctionAuthorized,
@@ -2590,6 +2813,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         currentConfigDigest: successorWork.binding.config_digest,
         correctionAuthorized: authorized,
       });
+
     expect(authorizationMatches(receipt)).toBe(true);
     expect(authorizationMatches(null)).toBe(false);
     expect(authorizationMatches(receipt, false)).toBe(false);
@@ -2622,6 +2846,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         configDigest: receipt.prior_config_digest,
         correctionAuthorized: authorized,
       });
+
     expect(preparationMatches(receipt)).toBe(true);
     expect(preparationMatches(null)).toBe(false);
     expect(preparationMatches(receipt, false)).toBe(false);
@@ -2643,20 +2868,24 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     expect(authorizationMatches(settledReceipt, true)).toBe(false);
     expect(preparationMatches(settledReceipt, true)).toBe(false);
     const ledgerSnapshot = packetLedger.currentSnapshot(f.identity.work_id)!;
+
     const planningState = readCorrectivePacketJournals(
       f.root,
       successorWork,
       ledgerSnapshot,
       loadRuntimeConfig(f.root).workflows[successorWork.binding.workflow_id],
     ).planning;
+
     const genuineEvidence = sourcePreparationJournalEvidence(ledgerSnapshot, successorWork, planningState, receipt);
     expect([...genuineEvidence.keys()].some((key) => key.includes(`/${planningState.run_id}/`))).toBe(true);
+
     const settledEvidence = sourcePreparationJournalEvidence(
       ledgerSnapshot,
       successorWork,
       planningState,
       settledReceipt,
     );
+
     expect([...settledEvidence.keys()].some((key) => key.includes(`/${planningState.run_id}/`))).toBe(false);
 
     // EXECUTE-phase recovery fence (the sd237 gen-2 shape): the
@@ -2686,6 +2915,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     // receipt, and the writer item is issued.
     const resumed = record(await run(baseArgs));
     const resumedVersion = record(resumed.state_version);
+
     const issued = record(
       await run([
         ...baseArgs,
@@ -2697,6 +2927,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
         String(resumedVersion.digest),
       ]),
     );
+
     expect(typeof issued.status).toBe('string');
     const issuedJournal = f.store.readWorkSessionJournal(f.identity)!;
     const writerItem = issuedJournal.state.items.find((item) => item.request.stage_id === 'develop_task');
@@ -2722,12 +2953,14 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
   let clockHeld = false;
+
   try {
     const derivedRecordId = insertDerivedImplementationPolicyRef({
       root: f.root,
       database: f.database,
       identity: f.identity,
     });
+
     const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work0 = initial.host.work!;
     expect(work0.lifecycle.phase).toBe('PLAN');
@@ -2737,6 +2970,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
         .map((ref) => ref.record_id),
     ).toEqual([derivedRecordId]);
     const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+
     if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
     writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
     const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
@@ -2752,6 +2986,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
         requestIntent: 'next_work',
       }),
     );
+
     const releaseArgs = (mode: string) => [
       '--release-terminal-owner',
       'true',
@@ -2766,6 +3001,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
       '--request',
       'terminal-release.json',
     ];
+
     setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
     clockHeld = true;
     const inspected = record(await run(releaseArgs('inspect')));
@@ -2777,6 +3013,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
     const targetConfigDigest = runtimeConfigDigest(configB);
     writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), stringifyYaml(configB));
     configB = loadRuntimeConfig(f.root);
+
     const proof = historicalTransitionProof({
       root: f.root,
       workId: f.identity.work_id,
@@ -2789,13 +3026,17 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
       targetConfigDigest,
       baselineYaml,
     });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const successorRequest = () => {
       const snap = f.store.readHostStateSnapshot(f.identity),
         journal = f.store.readWorkSessionJournal(f.identity);
+
       if (!snap.workVersion || !snap.ledgerVersion || !journal || snap.maintenanceGeneration === undefined)
         throw new Error('Successor fixture versions missing');
+
       return {
         identity: f.identity,
         attempt: 1,
@@ -2810,6 +3051,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
         sourceTransition: proof,
       };
     };
+
     const committed = f.store.commitHistoricalCorrectiveSuccessor(successorRequest() as never);
     expect(committed.status).toBe('committed');
     const successorWork = committed.snapshot.work!;
@@ -2825,11 +3067,13 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
     expect(reentered.snapshot.workVersion).toEqual(committed.snapshot.workVersion);
     const ledgerB = new MastraSessionLedger(f.database, f.store.workspaceId, configB, f.root, f.store);
     const successorJournal = ledgerB.resume(f.identity.work_id, 1)!;
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: f.root,
       work: successorWork,
       attempt: 1,
     });
+
     const prepared = prepareLifecycleForCorrection({
       root: f.root,
       config: configB,
@@ -2838,12 +3082,14 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
       journal: successorJournal,
       preparationPath,
     });
+
     expect(prepared.work?.lifecycle.phase).toBe('VERIFY');
     const policyRefs = prepared.work!.lifecycle.references.filter((ref) => ref.kind === 'implementation_policy');
     expect(policyRefs.filter((ref) => ref.disposition === 'current').map((ref) => ref.record_id)).toEqual([
       'implementation_policy',
     ]);
     expect(policyRefs.find((ref) => ref.record_id === derivedRecordId)?.disposition).toBe('retired');
+
     const execution = f.store.authorizeCorrectiveExecution({
       identity: f.identity,
       attempt: 1,
@@ -2854,6 +3100,7 @@ test('A2 PLAN supersede: successor-joined prepare retires A-derived implementati
       userInstructionRef: 'fixture:a2-plan-supersede',
       config: configB,
     });
+
     expect(execution.correction_generation).toBe(1);
     completed = true;
   } finally {
@@ -2867,13 +3114,17 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
     codeDigest: digestOf('sk-prior-code'),
     schemaDigest: digestOf('sk-prior-schema'),
   }));
+
   const { database, store } = releaseCooperativeWrite(subject);
+
   try {
     const released = store.readWorkSessionSnapshot(subject.identity, 1);
     expect(released.host.work?.lifecycle.assurance.correction_count).toBe(1);
+
     const config = loadRuntimeConfig(subject.f.root),
       live = livePlanes(config),
       targetConfigDigest = runtimeConfigDigest(config);
+
     const proof = historicalTransitionProof({
       root: subject.f.root,
       workId: subject.identity.work_id,
@@ -2886,12 +3137,16 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
       targetConfigDigest,
       baselineYaml: subject.f.oldYaml,
     });
+
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(database, store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
+
     expect(snap.work!.binding.config_digest).toBe(targetConfigDigest);
     expect(snap.work!.binding.schema_digest).toBe(digestOf('sk-prior-schema'));
+
     const committed = store.commitHistoricalCorrectiveSuccessor({
       identity: subject.identity,
       attempt: 1,
@@ -2905,6 +3160,7 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
       targetSchemaDigest: live.schemaDigest,
       sourceTransition: proof,
     });
+
     expect(committed.status).toBe('committed');
     const successorWork = committed.snapshot.work!;
     expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
@@ -2916,16 +3172,19 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
       runtime_code_digest: live.codeDigest,
     });
     expect(successorWork.lifecycle.assurance.correction_count).toBe(1);
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: subject.f.root,
       work: successorWork,
       attempt: 1,
     });
+
     const journalB = {
       version: store.readWorkSessionJournal(subject.identity)!.version,
       state: journalSnap.state,
       resume_status: 'blocked' as const,
     };
+
     const prepared = prepareLifecycleForCorrection({
       root: subject.f.root,
       config,
@@ -2934,6 +3193,7 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
       journal: journalB,
       preparationPath,
     });
+
     const second = store.authorizeCorrectiveExecution({
       identity: subject.identity,
       attempt: 1,
@@ -2944,6 +3204,7 @@ test('A2 S-K schema/code-only: successor moves code+schema planes under unchange
       userInstructionRef: 'fixture:a2-sk-correction',
       config,
     });
+
     expect(second.correction_generation).toBe(2);
   } finally {
     database.close();
@@ -2955,16 +3216,20 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
     codeDigest: parentManifestDigestFor(config),
     schemaDigest: digestOf('rebind-prior-schema'),
   }));
+
   const { database, store } = releaseCooperativeWrite(subject);
+
   try {
     const released = store.readWorkSessionSnapshot(subject.identity, 1);
     const releasedWork = released.host.work!;
     subject.f.put('agent-runtime.config.v1.yaml', stringifyYaml(withProfileModel(subject.config, 'fixture-model-b')));
+
     const configB = loadRuntimeConfig(subject.f.root),
       live = livePlanes(configB),
       targetConfigDigest = runtimeConfigDigest(configB);
     // Recreate the intake record with the executing bundle's exact paths:
     // the seeded intake predates the current bundle inventory naming.
+
     const intakePath = `.agent/work/${subject.identity.work_id}/local-session-intake.v1.json`,
       intakeBytes = Buffer.from(
         json({
@@ -2974,11 +3239,15 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
           runtime_code_paths: [...live.codePaths],
         }),
       );
+
     subject.f.put(intakePath, intakeBytes);
+
     const intakeRow = database.query("SELECT payload FROM agent_host_state WHERE kind='work'").get() as {
       payload: string;
     };
+
     const workRow = JSON.parse(intakeRow.payload) as MutableFixture<WorkState>;
+
     const intakeArtifact = {
       artifact_id: 'local-session-intake',
       schema: 'VidaLocalSessionIntake/v1',
@@ -2989,6 +3258,7 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       scope_id: workRow.binding.scope_id,
       ac_ids: workRow.binding.ac_ids,
     };
+
     workRow.artifacts = [
       ...workRow.artifacts.filter((artifact) => artifact.artifact_id !== 'local-session-intake'),
       intakeArtifact,
@@ -2996,8 +3266,10 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(canonicalJson(workRow), canonicalJsonDigest(workRow));
+
     const intakeRef = { path: intakePath, sha256: sha(intakeBytes) },
       intakePaths: readonly string[] = live.codePaths;
+
     const proof = historicalRebindProof({
       root: subject.f.root,
       workspaceId: store.workspaceId,
@@ -3011,9 +3283,11 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       intakePaths,
       intakeRef,
     });
+
     if (proof.status !== 'closed_config_rebind_proven') throw new Error('Fixture proof shape missing');
     // Host retained released fence (A1 reader join): binding is exactly
     // fenceBinding(retained plan, plan_digest) for the rebind operation.
+
     const rebindOperation = record(
         JSON.parse(readFileSync(path.join(subject.f.root, proof.transition.operation_path), 'utf8')),
       ),
@@ -3026,10 +3300,13 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
         binding: ownerFenceBinding(record(rebindOperation.plan), rebindOperation.plan_digest as string),
         token_digest: digestOf('rebind-fence-token'),
       };
+
     setHostFence(database, store.workspaceId, rebindFence as unknown as Record<string, unknown>);
+
     const rebindRequest = () => {
         const freshSnap = store.readHostStateSnapshot(subject.identity),
           freshJournal = store.readWorkSessionJournal(subject.identity)!;
+
         return {
           identity: subject.identity,
           attempt: 1,
@@ -3051,6 +3328,7 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       };
     // Rebind-branch fence negative: Host fence binding closure differs from
     // fenceBinding(plan, plan_digest) — the verifier denies in-branch.
+
     setHostFence(database, store.workspaceId, {
       ...rebindFence,
       binding: { ...rebindFence.binding, closure_digest: digestOf('foreign-rebind-closure') },
@@ -3062,16 +3340,20 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
     setHostFence(database, store.workspaceId, rebindFence as unknown as Record<string, unknown>);
     // Rebind-branch manifest negative: successor manifest bytes tampered
     // after proof issuance no longer match the retained digest.
+
     const successorAbsPath = path.join(subject.f.root, proof.transition.successor_manifest_ref),
       successorGoodBytes = readFileSync(successorAbsPath);
+
     writeFileSync(successorAbsPath, Buffer.concat([successorGoodBytes, Buffer.from(' ')]));
     deniedRebind(
       rebindRequest(),
       /trusted transition proof does not rebuild \(transition successor manifest record differs/,
     );
     writeFileSync(successorAbsPath, successorGoodBytes);
+
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
+
     const committed = store.commitHistoricalCorrectiveSuccessor({
       identity: subject.identity,
       attempt: 1,
@@ -3085,6 +3367,7 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       targetSchemaDigest: live.schemaDigest,
       sourceTransition: proof,
     });
+
     expect(committed.status).toBe('committed');
     const successorWork = committed.snapshot.work!;
     expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
@@ -3096,16 +3379,19 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       runtime_code_digest: live.codeDigest,
     });
     expect(successorWork.lifecycle.assurance.correction_count).toBe(1);
+
     const { preparationPath } = await writeFailedFinalPreparationInputs({
       root: subject.f.root,
       work: successorWork,
       attempt: 1,
     });
+
     const journalB = {
       version: store.readWorkSessionJournal(subject.identity)!.version,
       state: journalSnap.state,
       resume_status: 'blocked' as const,
     };
+
     const prepared = prepareLifecycleForCorrection({
       root: subject.f.root,
       config: configB,
@@ -3114,6 +3400,7 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       journal: journalB,
       preparationPath,
     });
+
     const second = store.authorizeCorrectiveExecution({
       identity: subject.identity,
       attempt: 1,
@@ -3124,6 +3411,7 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       userInstructionRef: 'fixture:a2-rebind-correction',
       config: configB,
     });
+
     expect(second.correction_generation).toBe(2);
   } finally {
     database.close();
@@ -3150,6 +3438,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
   // not used here: its retained-custody synchronous lock is unavailable on
   // Windows (the same pre-existing failure hits the retained tests in
   // runtime-config-rebind.test.ts on this platform).
+
   const proof = {
     status: 'closed_config_transition_proven' as const,
     operation_id: 'retained-source-transition',
@@ -3160,6 +3449,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
     runtime_accepted: false as const,
     writes_host_state: false as const,
   };
+
   const config = loadRuntimeConfig(f.root),
     live = livePlanes(config),
     verifier = createHistoricalCorrectiveSuccessorVerifier(f.root),
@@ -3181,6 +3471,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
       maintenanceGeneration: proof.transition.fence.generation,
     } as unknown as HostStateSnapshot,
     hostFence = proof.transition.fence as unknown as MaintenanceFence;
+
   const buildRequest = (sourceTransition: DeliveredContinuationProof) =>
     validateHistoricalCorrectiveSuccessorRequest({
       identity: {
@@ -3201,6 +3492,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
       sourceTransition,
     });
   // Positive control: the genuine owner-produced proof verifies.
+
   const authorization = verifier.verify(buildRequest(genuineProof), snapshot, hostFence);
   expect(authorization).not.toBeNull();
   expect(authorization?.schema).toBe('HistoricalCorrectiveSuccessorAuthorization/v1');
@@ -3214,9 +3506,11 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
       const transition = record(copy.transition);
       mutate(transition);
       copy.transition_digest = canonicalJsonDigest(transition);
+
       return copy as unknown as DeliveredContinuationProof;
     };
   // Wrong-formula negative: same genuine plan, plan-only digest.
+
   const wrongFormula = record(JSON.parse(genuineOperationBytes.toString('utf8')));
   expect(wrongFormula.schema).toBe('SourceDeliveryConfigRebindOperation/v1');
   wrongFormula.plan_digest = canonicalJsonDigest(wrongFormula.plan);

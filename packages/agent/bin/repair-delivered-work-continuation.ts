@@ -19,22 +19,30 @@ import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw
 function required(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`vida repair delivered-work-continuation: ${message}`);
 }
+
 const digestPattern = /^[a-f0-9]{64}$/;
 const same = (a: unknown, b: unknown): boolean => canonicalJsonDigest(a) === canonicalJsonDigest(b);
+
 type CliValues = Readonly<Record<string, string>>;
+
 function value(values: CliValues, key: string): string {
   const found = values[key];
   required(typeof found === 'string', `missing ${key}`);
+
   return found;
 }
+
 function expectedRepairOptions(values: CliValues): string[] {
   const expected = reconcileExpectedOptions('delivered-work-continuation', value(values, '--mode'), values);
   required(expected, 'repair mode has no declared option set');
+
   return expected;
 }
+
 function isValidPlanningAttribution(values: CliValues): boolean {
   const actor = value(values, '--actor');
   const timestamp = value(values, '--timestamp');
+
   return (
     actor.trim().length > 0 &&
     timestamp.trim().length > 0 &&
@@ -44,8 +52,10 @@ function isValidPlanningAttribution(values: CliValues): boolean {
     rfc3339TimestampMilliseconds(timestamp) !== null
   );
 }
+
 function isValidPlanningIdentity(values: CliValues): boolean {
   const projectIds = value(values, '--projects').split(',');
+
   return (
     value(values, '--work-id').length > 0 &&
     /^[1-9][0-9]*$/.test(value(values, '--attempt')) &&
@@ -55,15 +65,18 @@ function isValidPlanningIdentity(values: CliValues): boolean {
     new Set(projectIds).size === projectIds.length
   );
 }
+
 function validatePlanningArgs(values: CliValues): void {
   required(
     isValidPlanningAttribution(values) && isValidPlanningIdentity(values),
     'inspect/plan identity or attribution missing',
   );
 }
+
 function parse(args: readonly string[]): CliValues {
   const values: Record<string, string> = {};
   required(args.length % 2 === 0, 'repair arguments must be paired');
+
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
     const argument = args[i + 1];
@@ -77,6 +90,7 @@ function parse(args: readonly string[]): CliValues {
     );
     values[key] = argument;
   }
+
   const mode = value(values, '--mode');
   required(
     value(values, '--kind') === 'delivered-work-continuation' &&
@@ -87,15 +101,21 @@ function parse(args: readonly string[]): CliValues {
     'mode, project root or repair id invalid',
   );
   required(same(Object.keys(values).sort(), expectedRepairOptions(values).sort()), 'missing or unexpected arguments');
+
   if (mode === 'inspect' || mode === 'plan') validatePlanningArgs(values);
+
   return values;
 }
+
 const maxPlanBytes = 64 * 1024 * 1024;
+
 function safeIdentity(file: string, label: string): { dev: number; ino: number } {
   const info = lstatSync(file);
   required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, `${label} must be a single-link regular file`);
+
   return { dev: info.dev, ino: info.ino };
 }
+
 function readPlan(access: SafeRepositoryAccess, root: string, repairId: string): unknown {
   const relative = `.agent/work/${repairId}/repair-plan.v1.json`;
   const file = path.join(root, relative);
@@ -119,8 +139,10 @@ function readPlan(access: SafeRepositoryAccess, root: string, repairId: string):
   );
   const plan: unknown = JSON.parse(bytes.toString('utf8'));
   required(bytes.equals(Buffer.from(`${JSON.stringify(plan, null, 2)}\n`)), 'repair plan bytes are not canonical');
+
   return plan;
 }
+
 function writePlan(access: SafeRepositoryAccess, repairId: string, plan: unknown): void {
   const relative = `.agent/work/${repairId}/repair-plan.v1.json`;
   const bytes = Buffer.from(`${JSON.stringify(plan, null, 2)}\n`);
@@ -128,17 +150,22 @@ function writePlan(access: SafeRepositoryAccess, repairId: string, plan: unknown
   access.ensureDirectory(`.agent/work/${repairId}`, 'delivered-work continuation repair work root');
   access.writeExclusive(relative, bytes.toString('utf8'), 'delivered-work continuation repair plan');
 }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
 type RepairBranch = 'historical_terminal_review' | 'configured_frontier';
+
 function requirePlanBranch(branch: unknown): RepairBranch {
   required(
     branch === 'historical_terminal_review' || branch === 'configured_frontier',
     'repair plan branch is unsupported',
   );
+
   return branch;
 }
+
 function validatePlan(planValue: unknown, workspaceId: string): Record<string, unknown> & { branch: RepairBranch } {
   required(isRecord(planValue), 'repair plan must be an object');
   const plan = planValue;
@@ -152,8 +179,10 @@ function validatePlan(planValue: unknown, workspaceId: string): Record<string, u
   required(isRecord(inspection), 'repair plan belongs to another workspace');
   required(inspection.workspace_id === workspaceId, 'repair plan belongs to another workspace');
   const branch = requirePlanBranch(plan.branch);
+
   return { ...plan, branch };
 }
+
 type DeliveredWorkContinuationRepairResult =
   | { status: 'repairable_current_v1'; repair_id: string; plan_digest: string; branch: RepairBranch }
   | { status: 'planned'; repair_id: string; plan_digest: string; branch: RepairBranch }
@@ -164,6 +193,7 @@ export {
   validateConfiguredFrontierRepairReceipt,
   assertApplicableRepairBranch,
 } from '../src/orchestration/delivered-work-continuation-repair.ts';
+
 import { assertApplicableRepairBranch } from '../src/orchestration/delivered-work-continuation-repair.ts';
 
 export async function runDeliveredWorkContinuationRepair(
@@ -185,9 +215,11 @@ export async function runDeliveredWorkContinuationRepair(
   const databaseIdentity = safeIdentity(databasePath, 'configured Host database');
   const mode = value(values, '--mode');
   const readonly = ['inspect', 'plan'].includes(mode);
+
   const database = readonly
     ? openCliWorkspaceDatabase(root, databasePath, workspaceId, true)
     : openCliHostStateDatabase(root, databasePath, workspaceId);
+
   return withWorkspaceDatabaseClose(
     database,
     () => {
@@ -204,9 +236,11 @@ export async function runDeliveredWorkContinuationRepair(
         undefined,
         readonly,
       );
+
       if (readonly) {
         const projectIds = value(values, '--projects').split(',').sort();
         const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds);
+
         const inspection = store.inspectDeliveredWorkContinuationRepair(
           {
             repository_id: config.repository.repository_id,
@@ -217,7 +251,9 @@ export async function runDeliveredWorkContinuationRepair(
           Number(value(values, '--attempt')),
           value(values, '--action-id'),
         );
+
         const branch = repairBranchFromInspectionPayload(inspection.row.payload);
+
         const planBody = {
           schema: 'DeliveredWorkContinuationIntegrityRepairPlan/v1',
           branch,
@@ -226,6 +262,7 @@ export async function runDeliveredWorkContinuationRepair(
           timestamp: value(values, '--timestamp'),
           inspection,
         };
+
         if (mode === 'inspect')
           return {
             status: 'repairable_current_v1',
@@ -235,11 +272,15 @@ export async function runDeliveredWorkContinuationRepair(
           };
         const plan = { ...planBody, digest: canonicalJsonDigest(planBody) };
         writePlan(access, repairId, plan);
+
         return { status: 'planned', repair_id: repairId, plan_digest: plan.digest, branch: plan.branch };
       }
+
       const plan = validatePlan(readPlan(access, root, repairId), workspaceId);
       assertApplicableRepairBranch(plan.branch);
+
       if (mode === 'apply') store.reserveDeliveredWorkContinuationRepair(plan);
+
       return store.applyDeliveredWorkContinuationRepair(plan);
     },
     (closedDatabase) => {
@@ -253,11 +294,13 @@ export async function runDeliveredWorkContinuationRepair(
     'Delivered work continuation repair and admitted database close failed',
   );
 }
+
 function repairBranchFromInspectionPayload(payload: string): RepairBranch {
   const receipt: unknown = JSON.parse(payload);
   required(
     isRecord(receipt) && isRecord(receipt.request) && isRecord(receipt.request.action),
     'repair receipt action is malformed',
   );
+
   return requirePlanBranch(receipt.request.action.kind);
 }

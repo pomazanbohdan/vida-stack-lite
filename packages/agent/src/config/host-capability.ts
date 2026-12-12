@@ -11,6 +11,7 @@ import {
  * operation. This is an observation of the running Node host, not a config
  * switch and not a substitute for DEV/UAT evidence.
  */
+
 export interface NativeNoFollowCapability {
   readonly schema: 'NativeNoFollowCapability/v1';
   readonly platform: NodeJS.Platform;
@@ -47,6 +48,7 @@ function canonicalRepositoryRoot(repositoryRoot: string): string {
   reject([!isAbsolute], 'native no-follow capability requires an absolute repository root');
   const resolved = path.resolve(repositoryRoot);
   reject([resolved !== repositoryRoot], 'native no-follow capability requires a canonical repository root');
+
   return resolved;
 }
 
@@ -66,6 +68,7 @@ const linuxCapability: NativeNoFollowCapability = Object.freeze({
 
 function windowsCapability(access: SafeRepositoryAccess): NativeNoFollowCapability {
   const { filesystem = 'unknown', residual_risks } = access;
+
   return {
     schema: 'NativeNoFollowCapability/v1',
     platform: process.platform,
@@ -85,11 +88,14 @@ function windowsCapability(access: SafeRepositoryAccess): NativeNoFollowCapabili
 
 export function detectNativeNoFollowCapability(repositoryRoot: string): NativeNoFollowCapability | null {
   const access = detectSafeRepositoryAccess(canonicalRepositoryRoot(repositoryRoot));
+
   const capabilities: Readonly<Record<string, NativeNoFollowCapability>> = {
     'linux-proc-fd': linuxCapability,
     'fs-safe-windows': windowsCapability(access),
   };
+
   const capability = capabilities[access.provider];
+
   return [capability, null].find((value) => value !== undefined)!;
 }
 
@@ -99,5 +105,6 @@ export function requireNativeNoFollowCapability(repositoryRoot: string): NativeN
     [!capability || !capability.attested],
     'native no-follow host capability is unavailable; persistent path operations fail closed',
   );
+
   return capability!;
 }

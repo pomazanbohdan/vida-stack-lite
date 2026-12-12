@@ -11,9 +11,11 @@ test('policy mode contracts reject missing planning inputs and substituted repla
   const beforeBaseline = readFileSync(path.join(f.root, baseline.path));
   const beforeEvents = readFileSync(path.join(f.root, f.oldPolicy.changelog_path));
   const beforeSelector = readFileSync(path.join(f.root, '.agent/active-runtime-selector.v1.json'));
+
   const beforeFiles = readdirSync(f.root, { recursive: true, encoding: 'utf8' }).sort((left, right) =>
     left.localeCompare(right),
   );
+
   for (const mode of ['inspect', 'plan']) {
     for (const key of ['--actor', '--instruction-ref', '--baseline', '--timestamp', '--target-policy']) {
       const values = args(mode);
@@ -21,6 +23,7 @@ test('policy mode contracts reject missing planning inputs and substituted repla
       await Promise.resolve(expect(runReconcileArtifacts(values)).rejects.toThrow('mode, root or arguments invalid'));
     }
   }
+
   for (const mode of ['apply', 'resume', 'restore']) {
     for (const pair of [
       ['--actor', 'substituted-owner'],
@@ -36,6 +39,7 @@ test('policy mode contracts reject missing planning inputs and substituted repla
       );
     }
   }
+
   expect(readFileSync(database)).toEqual(beforeDatabase);
   expect(readFileSync(path.join(f.root, baseline.path))).toEqual(beforeBaseline);
   expect(readFileSync(path.join(f.root, f.policyPath), 'utf8')).toBe(f.json(f.oldPolicy));

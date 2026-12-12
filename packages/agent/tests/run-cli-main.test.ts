@@ -5,12 +5,14 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { inspectDevelopmentController } from '../bin/development-controller.ts';
 import { main } from '../bin/run.ts';
+
 const controllerRoots = new Set<string>();
 const controllerUnavailable = 'Development controller root is unavailable.';
 
 function controllerRootFixture(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-development-controller-'));
   controllerRoots.add(root);
+
   return root;
 }
 
@@ -20,24 +22,30 @@ afterEach(() => {
     expect(path.basename(root).startsWith('vida-development-controller-')).toBe(true);
     rmSync(root, { recursive: true, force: true });
   }
+
   controllerRoots.clear();
 });
 
 async function controllerInspectionFailure(controllerRoot: string): Promise<NodeJS.ErrnoException> {
   let failure: unknown;
+
   try {
     await inspectDevelopmentController({ controllerRoot });
   } catch (error) {
     failure = error;
   }
+
   expect(failure).toBeInstanceOf(Error);
+
   if (!(failure instanceof Error)) throw new Error('Expected controller inspection to fail with an Error.');
+
   return failure;
 }
 
 function io() {
   const logs: string[] = [];
   const errors: string[] = [];
+
   return {
     logs,
     errors,
@@ -53,6 +61,7 @@ type RunExecutor = (args: string[]) => unknown;
 async function invokeMain(args: string[] = [], execute?: RunExecutor) {
   const output = io();
   const exit: { exitCode?: number } = {};
+
   const options: {
     isMain: boolean;
     args: string[];
@@ -60,8 +69,10 @@ async function invokeMain(args: string[] = [], execute?: RunExecutor) {
     exit: { exitCode?: number };
     execute?: RunExecutor;
   } = { isMain: true, args, io: output.value, exit };
+
   if (execute) options.execute = execute;
   await main(options);
+
   return { output, exit };
 }
 
@@ -74,6 +85,7 @@ describe('development controller root diagnostics', () => {
     const failure = await controllerInspectionFailure(root);
     expect(failure.message).toBe(controllerUnavailable);
     expect(failure.cause).toBeInstanceOf(Error);
+
     if (!(failure.cause instanceof Error)) throw new Error('Expected ENOENT to be retained as an Error cause.');
     expect('code' in failure.cause ? failure.cause.code : undefined).toBe('ENOENT');
     expect(existsSync(root)).toBe(false);
@@ -90,6 +102,7 @@ describe('development controller root diagnostics', () => {
     const failure = await controllerInspectionFailure(root);
     expect(failure.message).toBe(controllerUnavailable);
     expect(failure.cause).toBeInstanceOf(Error);
+
     if (!(failure.cause instanceof Error)) throw new Error('Expected ENOENT to be retained as an Error cause.');
     expect('code' in failure.cause ? failure.cause.code : undefined).toBe('ENOENT');
   });
@@ -144,11 +157,13 @@ describe('development controller root diagnostics', () => {
     const parent = controllerRootFixture();
     const root = path.join(parent, 'absent-cli-root');
     const entrypoint = path.resolve(import.meta.dirname, '../bin/development-controller.ts');
+
     const result = spawnSync(
       process.execPath,
       ['--no-env-file', '--no-install', entrypoint, 'inspect', '--controller-root', root],
       { cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8' },
     );
+
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.signal).toBeNull();
@@ -200,9 +215,11 @@ describe('vida-agent run CLI main', () => {
 
   test('maps known failures to public error output', async () => {
     const failure = Object.assign(new Error('private details'), { code: 'GAP-VIDA-RUN-CLI-001' });
+
     const { output, exit } = await invokeMain([], async () => {
       throw failure;
     });
+
     expect(output.errors).toEqual([
       JSON.stringify({
         schema: 'VidaAgentRunResult/v1',
@@ -236,14 +253,17 @@ describe('vida-agent run CLI main', () => {
       ['GAP-VIDA-RUN-CLI-003', 'Repository and project must be valid lowercase identifiers.'],
       ['GAP-VIDA-RUN-CLI-004', 'The project root is unavailable or is not a canonical directory.'],
     ] as const;
+
     for (const [code, publicMessage] of cliContracts) {
       const failure = Object.assign(
         new Error('ownership lease expired; CAS revision changed; runtime source changed'),
         { code },
       );
+
       const { output, exit } = await invokeMain([], async () => {
         throw failure;
       });
+
       expect(output.errors).toEqual([
         JSON.stringify({
           schema: 'VidaAgentRunResult/v1',
@@ -277,11 +297,14 @@ describe('vida-agent run CLI main', () => {
           'Phase: source validation. Reason: bound source changed. Next action: Inspect the work and use the supported current-source continuation or recovery operation.',
       },
     ];
+
     for (const control of controls) {
       const failure = Object.assign(new Error(control.message), control.code ? { code: control.code } : {});
+
       const { output, exit } = await invokeMain([], async () => {
         throw failure;
       });
+
       expect(output.errors).toEqual([
         JSON.stringify({
           schema: 'VidaAgentRunResult/v1',
@@ -299,6 +322,7 @@ describe('vida-agent run CLI main', () => {
     const { output, exit } = await invokeMain([], async () => {
       throw new Error('private details');
     });
+
     expect(output.errors).toEqual([
       JSON.stringify({
         schema: 'VidaAgentRunResult/v1',

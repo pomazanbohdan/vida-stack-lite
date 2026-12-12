@@ -41,6 +41,7 @@ export function readAdmittedSessionIntake(
 ): { work_item: unknown; runtime_code_paths: string[]; native_session_handle: string } {
   const work = store.readHostStateSnapshot(identity).work;
   requireExecution(work, 'admitted local session work is unavailable');
+
   return readAdmittedSessionIntakeForWork(repositoryRoot, work);
 }
 
@@ -50,20 +51,24 @@ export function readAdmittedSessionIntakeForWork(
   work: WorkState,
 ): { work_item: unknown; runtime_code_paths: string[]; native_session_handle: string } {
   const access = requireSafeRepositoryAccess(repositoryRoot);
+
   const intakeRef = work.artifacts.find(
     (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
   );
+
   requireExecution(intakeRef, 'admitted local session intake reference is missing');
   const intakeBytes = access.readBytes(intakeRef.path, 'local session intake');
   requireExecution(
     intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRef.sha256,
     'admitted local session intake changed',
   );
+
   const intake = JSON.parse(intakeBytes.toString('utf8')) as {
     work_item: unknown;
     runtime_code_paths: string[];
     native_session_handle: string;
   };
+
   requireExecution(
     canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest &&
       typeof intake.native_session_handle === 'string' &&
@@ -81,6 +86,7 @@ export function readAdmittedSessionIntakeForWork(
         canonicalJsonDigest([...new Set(intake.runtime_code_paths)].sort()),
     'admitted local session intake identity or protected runtime path inventory differs',
   );
+
   return intake;
 }
 
@@ -105,16 +111,20 @@ export function assertAdmittedRuntimeCodeCurrent(
   // joins the unchanged protected intake (inventory A) to the successor
   // binding (inventory B) for corrective frontiers, which cannot obtain a
   // configured-frontier continuation receipt. It is a third exclusive join.
+
   const historicalSuccessor = journal
     ? (store.readHistoricalCorrectiveSuccessor?.(identity, journal.attempt) ?? null)
     : null;
+
   requireExecution(
     !(initialReceipt && configuredContinuation) && !(historicalSuccessor && (initialReceipt || configuredContinuation)),
     'multiple Host runtime continuation records are ambiguous',
   );
   let initialEndpoint: { digest: string; paths: readonly string[] } | undefined;
+
   if (initialReceipt) {
     const completedRecovery = initialView?.completedSourceReportRecovery ?? null;
+
     const receipt = validateInitialSourceContinuationLineage(
       work,
       initialReceipt,
@@ -124,6 +134,7 @@ export function assertAdmittedRuntimeCodeCurrent(
       initialView?.runtimeCodeContinuations,
       initialView?.bindingCheckpoint,
     );
+
     if (completedRecovery) {
       validateCompletedSourceReportRecoveryCurrentWorkJoin(
         host,
@@ -133,14 +144,18 @@ export function assertAdmittedRuntimeCodeCurrent(
         completedRecovery,
       );
     }
+
     const adoptedCode = initialView?.runtimeCodeContinuations?.at(-1)?.request;
+
     const expectedCurrentCode =
       adoptedCode?.currentRuntimeCodeDigest ??
       completedRecovery?.record.request.currentRuntimeCodeDigest ??
       initialView?.frontierCodeRebind?.current_runtime_code_digest ??
       receipt.request.currentRuntimeCodeDigest;
+
     const expectedCurrentPaths =
       adoptedCode?.currentRuntimeCodePaths ?? completedRecovery?.record.request.currentRuntimeCodePaths ?? currentPaths;
+
     initialEndpoint = { digest: expectedCurrentCode, paths: expectedCurrentPaths };
   } else if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(currentPaths)) {
     if (historicalSuccessor && !configuredContinuation) {
@@ -163,6 +178,7 @@ export function assertAdmittedRuntimeCodeCurrent(
       // The stored receipt joins A intake to B binding on every plane; the
       // final digest check below binds the live bundle snapshot to the same
       // successor code digest, so post-successor bundle drift still denies.
+
       requireExecution(
         journal !== null &&
           receipt.attempt === journal.attempt &&
@@ -194,6 +210,7 @@ export function assertAdmittedRuntimeCodeCurrent(
       );
       validateConfiguredFrontierReceiptStructure({ receipt });
       const recovery = configuredContinuation?.recovery ?? null;
+
       const request = receipt.request,
         transition = recovery?.request.sourceTransition.transition ?? request.sourceTransition.transition,
         intakeRef = work.artifacts.find(
@@ -209,6 +226,7 @@ export function assertAdmittedRuntimeCodeCurrent(
             ),
           )
           .digest('hex');
+
       requireExecution(
         intakeRef &&
           'original_intake_ref' in transition &&
@@ -236,7 +254,9 @@ export function assertAdmittedRuntimeCodeCurrent(
       );
     }
   }
+
   const current = snapshotRuntimePackageSources(packageAccess, config.runtime.bundle, currentPaths);
+
   if (initialEndpoint) {
     requireExecution(
       current.digest === work.binding.runtime_code_digest &&
@@ -245,7 +265,9 @@ export function assertAdmittedRuntimeCodeCurrent(
       'initial Source continuation does not bind the canonical runtime inventory and protected intake paths',
     );
   }
+
   requireExecution(current.digest === work.binding.runtime_code_digest, 'admitted runtime code changed');
+
   return { work_item: intake.work_item, native_session_handle: intake.native_session_handle };
 }
 
@@ -268,24 +290,28 @@ function readSessionExecutionContext(
 ) {
   const config = loadRuntimeConfig(repositoryRoot);
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [projectId]);
+
   const identity: WorkIdentity = {
     repository_id: project.repository_id,
     project_ids: project.project_ids,
     integrations_digest: project.integrations_digest,
     work_id: workId,
   };
+
   const state = store.readHostStateSnapshot(identity);
   const work = state.work;
   requireExecution(
     work?.lease && work.execution.status === 'active',
     'admitted local session work or lease is unavailable',
   );
+
   const currentProjectContext = loadProjectSetContext(
     repositoryRoot,
     config,
     work.binding.repository_id,
     work.binding.project_ids,
   );
+
   requireExecution(
     work.binding.config_digest === runtimeConfigDigest(config) &&
       work.binding.repository_id === config.repository.repository_id &&
@@ -294,6 +320,7 @@ function readSessionExecutionContext(
     'admitted local session configuration or project differs',
   );
   const taskSourceBinding = reportBinding ?? store.readCurrentTaskSourceBinding(identity, work.lease.thread_id);
+
   const sourceFileRoot = resolveTaskSourceFileRoot({
     canonicalHostRoot: repositoryRoot,
     binding: taskSourceBinding,
@@ -304,19 +331,23 @@ function readSessionExecutionContext(
     projectContextDigest: currentProjectContext.project_context_digest,
     sourceScopeDigest: work.binding.work_source_revision,
   });
+
   requireLiveLocalSessionAdmission({ repositoryRoot, identity, store, nativeSessionHandle: work.lease.thread_id });
   const intake = assertAdmittedRuntimeCodeCurrent(repositoryRoot, store, identity);
+
   const successorBound = work.execution.assignment_attempts.some(
     (attempt) =>
       attempt.status === 'no_effect' &&
       attempt.lease.thread_id === intake.native_session_handle &&
       canonicalJsonDigest(attempt.reconciliation?.retry_lease) === canonicalJsonDigest(work.lease),
   );
+
   requireExecution(
     canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest &&
       (intake.native_session_handle === work.lease.thread_id || successorBound),
     'admitted local session work item or thread differs',
   );
+
   return { identity, workItem: intake.work_item, work, sourceFileRoot };
 }
 
@@ -346,9 +377,11 @@ export async function completeAdmittedTaskSourceWriterReport(
     reservation.receipt.identity.work_id,
     { report, captured },
   );
+
   const prior = store
     .readHostStateSnapshot(identity)
     .work?.execution.assignment_attempts.find((item) => item.attempt_id === report.observation.host_attempt_id);
+
   if (prior?.status === 'started') {
     const capability = composition.workflowExecutionCapability;
     requireExecution(capability, 'admitted local session workflow capability is unavailable');
@@ -375,10 +408,13 @@ async function openSessionExecution(
     workId,
     writerReport?.captured.binding,
   );
+
   const runtimeSource = () => {
     assertAdmittedRuntimeCodeCurrent(repositoryRoot, store, identity);
+
     return { sourceRevision: work.binding.runtime_code_digest, currentRevision: 1 };
   };
+
   const composition = await createTrustedLocalSessionComposition({
     repositoryRoot,
     repositoryId: work.binding.repository_id,
@@ -389,6 +425,7 @@ async function openSessionExecution(
       governanceCapability: store.governanceCapability,
       resolveWorkflowWorkItem: (requestedId) => {
         requireExecution(requestedId === workId, 'local session requested foreign work');
+
         return workItem;
       },
       resolveWorkExecutionContext: (request, current) => {
@@ -400,6 +437,7 @@ async function openSessionExecution(
           current.work && leased && ticket && ticket.expires_at,
           'local session lease or ticket is unavailable',
         );
+
         return {
           schema: 'WorkExecutionContext/v1' as const,
           binding: current.work.binding,
@@ -439,6 +477,7 @@ async function openSessionExecution(
             (result as { status?: unknown }).status === 'reported_complete',
           'native session result is not a successful observation',
         );
+
         if (writerReport) {
           const fresh = store.readTaskSourceWriterReport(identity, writerReport.report);
           requireExecution(
@@ -452,9 +491,11 @@ async function openSessionExecution(
       },
     },
   });
+
   requireExecution(
     composition.workflowExecutionCapability !== null,
     'admitted local session workflow capability is unavailable',
   );
+
   return { composition, workItem, identity, sourceFileRoot };
 }

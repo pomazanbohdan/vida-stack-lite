@@ -21,10 +21,14 @@ export function moduleDirectoryAnchorCalls(
 ): ReadonlySet<NewExpression> {
   const found = new Set<NewExpression>();
   const anchor = anchors.get(file);
+
   if (!anchor) return found;
   const facts = moduleDeclarationFacts(tree, sharedFacts);
+
   if (facts.valueBindings.has('URL')) return found;
+
   if (!hasExactValueImportBinding(facts, 'node:url', 'fileURLToPath', 'fileURLToPath')) return found;
+
   for (const init of facts.constIdentifierInitializers.get(anchor[0]) ?? []) {
     if (
       init?.type !== 'CallExpression' ||
@@ -33,7 +37,9 @@ export function moduleDirectoryAnchorCalls(
     )
       continue;
     const url = moduleUrlResourceShape(init.arguments[0]);
+
     if (url?.specifier === anchor[1]) found.add(url.node);
   }
+
   return found;
 }

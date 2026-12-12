@@ -9,6 +9,7 @@ import {
   type ReadOnlyDispatchRepairPlan,
 } from '../src/orchestration/read-only-dispatch-repair.ts';
 import { createCliHostStateStore } from './workspace-database-cli.ts';
+
 export { isActivationEvidence } from '../src/orchestration/read-only-dispatch-repair.ts';
 
 /** One coherent Host-owned snapshot; no rights or effects are granted by planning. */
@@ -21,6 +22,7 @@ export function planReadOnlyDispatchRepair(
     input.config.repository.repository_id,
     input.projectIds,
   );
+
   const store = createCliHostStateStore(
     input.database,
     input.workspaceId,
@@ -30,6 +32,7 @@ export function planReadOnlyDispatchRepair(
     undefined,
     input.repositoryRoot,
   );
+
   const snapshot = store.readWorkSessionSnapshot(
     {
       repository_id: project.repository_id,
@@ -39,6 +42,7 @@ export function planReadOnlyDispatchRepair(
     },
     input.attempt,
   );
+
   return buildReadOnlyDispatchRepairPlan({ ...input, snapshot, projectContext: project });
 }
 
@@ -57,6 +61,7 @@ export function applyReadOnlyDispatchRepair({
       plan.digest === canonicalJsonDigest((({ digest: _digest, ...body }) => body)(plan)),
     'repair plan digest or current configuration invalid',
   );
+
   const store = createCliHostStateStore(
     database,
     plan.workspace_id,
@@ -66,5 +71,6 @@ export function applyReadOnlyDispatchRepair({
     undefined,
     current.repositoryRoot,
   );
+
   return store.commitReadOnlyDispatchRepair(plan);
 }

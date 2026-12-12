@@ -14,7 +14,9 @@ type RebindReader = Pick<SafeRepositoryObservation, 'repository_root' | 'readTex
 const AjvConstructor = Ajv2020 as unknown as new (options: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 export type ProjectConfigurationInputTexts = Readonly<{ project: string; agents: string; flows: string }>;
+
 interface ProjectConfigurationInputSet {
   readonly schema: 'ProjectConfigurationInputSet/v1';
   readonly input_digest: string;
@@ -23,6 +25,7 @@ interface ProjectConfigurationInputSet {
   readonly agents: { readonly path: string; readonly text: string; readonly sha256: string };
   readonly flows: { readonly path: string; readonly text: string; readonly sha256: string };
 }
+
 interface ConfigRebindOperation {
   readonly schema: 'ConfigRebindOperation/v1';
   readonly revision: number;
@@ -53,17 +56,21 @@ const validateOperation = new AjvConstructor({ strict: true, allErrors: false })
 function assertProjectRebind(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
+
 function projectInputTexts(value: ProjectConfigurationInputSet): ProjectConfigurationInputTexts {
   return { project: value.project.text, agents: value.agents.text, flows: value.flows.text };
 }
 
 function validateInputSet(value: ProjectConfigurationInputSet): void {
   const expected = { project: '.vida/project.yaml', agents: '.vida/agents.yaml', flows: '.vida/flows.yaml' } as const;
+
   for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
     const item = value[key];
+
     if (item.path !== expected[key] || new Bun.CryptoHasher('sha256').update(item.text).digest('hex') !== item.sha256)
       throw new Error('Project configuration rebind input bytes differ from their frozen binding.');
   }
+
   if (projectConfigurationInputDigest(projectInputTexts(value)) !== value.input_digest)
     throw new Error('Project configuration rebind input digest differs.');
 }
@@ -72,6 +79,7 @@ function readOperation(access: RebindReader, config: AgentRuntimeConfig, operati
   const value: unknown = JSON.parse(
     access.readText(projectConfigurationRebindPath(operationId), 'completed project configuration rebind'),
   );
+
   assertProjectRebind(validateOperation(value), 'Project configuration rebind operation is invalid.');
   const operation = value as ConfigRebindOperation;
   assertProjectRebind(operation.schema === 'ConfigRebindOperation/v1', 'Project configuration rebind schema differs.');
@@ -101,6 +109,7 @@ function readOperation(access: RebindReader, config: AgentRuntimeConfig, operati
     canonicalJsonDigest(operation.plan) === operation.plan_digest,
     'Project configuration rebind plan digest differs.',
   );
+
   return operation;
 }
 
@@ -130,8 +139,10 @@ export function assertCurrentProjectConfigurationBinding(
       canonicalJsonDigest(config) === receipt.config_digest,
       'Activated project config bytes differ.',
     );
+
     return;
   }
+
   const operation = readOperation(access, config, receipt.configuration_rebind_id);
   const baseline = operation.plan.baseline_inputs;
   const target = operation.plan.target_inputs;

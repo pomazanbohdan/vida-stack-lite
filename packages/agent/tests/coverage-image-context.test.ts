@@ -18,10 +18,12 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 
 const roots: string[] = [];
 const runId = '11111111-1111-4111-8111-111111111111';
+
 const environment = {
   VIDA_QUALITY_IMAGE_MANIFEST: '/image/.quality-image.json',
   AGENT_RUNTIME_TEST_REPOSITORY_ROOT: '/live-source',
 };
+
 function inputs() {
   const bytes = Object.fromEntries(
     repositoryTestContextFiles.map((file) => [
@@ -29,11 +31,13 @@ function inputs() {
       Buffer.from(`captured ${file}\n`),
     ]),
   );
+
   return {
     input_bytes: bytes,
     tool_inputs: Object.entries(bytes).map(([file, value]) => ({ path: file, sha256: sha256(value) })),
   };
 }
+
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
@@ -44,6 +48,7 @@ test('image caller context supports native CAS reads and stays bound to captured
   const captured = inputs();
   const binding = coverageImageTestContext(root, runId, true, captured, environment);
   expect(binding).not.toBeNull();
+
   if (binding === null) throw new Error('missing context');
   const next = coverageImageTestContext(root, '22222222-2222-4222-8222-222222222222', true, captured, environment);
   expect(next?.root).not.toBe(binding.root);
@@ -79,6 +84,7 @@ test('image context accounts for known empty test-output directories and rejects
   const captured = inputs();
   const binding = coverageImageTestContext(root, runId, false, captured, environment);
   await prepareCoverageImageTestContext(binding, captured);
+
   if (binding === null) throw new Error('missing context');
 
   await mkdir(path.join(binding.root, '.planning/agent-flow'), { recursive: true });

@@ -59,9 +59,11 @@ export async function withConfiguredFrontierHostFixture(
   let fixture: Awaited<ReturnType<typeof continuationFixture>> | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   const retain = () => {
     if (ownedRoot) retainContinuationFixtureRoot(ownedRoot);
   };
+
   try {
     const setup = configuredFrontierRepairHostRoot(
       proofKind,
@@ -71,6 +73,7 @@ export async function withConfiguredFrontierHostFixture(
       },
       mode,
     );
+
     const databasePath = path.join(setup.root, setup.config.control.work_root, 'session-handoff.v1.sqlite');
     mkdirSync(path.dirname(databasePath), { recursive: true });
     fixture = await continuationFixture({
@@ -81,8 +84,10 @@ export async function withConfiguredFrontierHostFixture(
       repositoryRoot: setup.root,
       identity: setup.input.receipt.request.identity,
     });
+
     if (performance.now() >= deadline) throw new Error('Configured frontier setup exhausted its case deadline.');
     await action(fixture, setup, deadline);
+
     if (performance.now() >= deadline) throw new Error('Configured frontier body exhausted its case deadline.');
     completed = true;
   } catch (error) {
@@ -108,6 +113,7 @@ export async function withConfiguredFrontierHostFixture(
         () => {
           if (!completed || performance.now() >= deadline) retain();
           cleanupContinuationFixtures();
+
           if (performance.now() >= deadline)
             throw new Error('Configured frontier cleanup exhausted its case deadline.');
         },
@@ -130,9 +136,11 @@ type MutableCoordinationTicket = {
   active_resources: string[];
   blocked_resources: string[];
 };
+
 export type MutableCoordinationClaim = {
   -readonly [Key in keyof Omit<CoordinationClaim, 'resources'>]: CoordinationClaim[Key];
 } & { resources: string[] };
+
 export type MutableCoordinationLedger = Omit<
   CoordinationLedger,
   'revision' | 'next_sequence' | 'tickets' | 'claims' | 'operations'
@@ -143,6 +151,7 @@ export type MutableCoordinationLedger = Omit<
   claims: MutableCoordinationClaim[];
   operations: Record<string, unknown>[];
 };
+
 type PrewriterConfiguredFrontierFixture = Omit<
   ReturnType<typeof configuredFrontierRepairFixture>,
   'prewriterBinding'
@@ -169,8 +178,10 @@ export function mutableCoordinationLedger(ledger: CoordinationLedger): MutableCo
 export function mutableFrontierFixture(fixture: PrewriterConfiguredFrontierFixture) {
   const priorLedger = mutableCoordinationLedger(fixture.receipt.prior_ledger),
     successorLedger = mutableCoordinationLedger(fixture.receipt.successor_ledger);
+
   if (fixture.receipt.prior_ledger.operations === fixture.receipt.successor_ledger.operations)
     successorLedger.operations = priorLedger.operations;
+
   return {
     ...fixture,
     receipt: {
@@ -185,10 +196,12 @@ export function mutableFrontierFixture(fixture: PrewriterConfiguredFrontierFixtu
 
 export function normalConfigEndpointProof(request: DeliveredWorkContinuationRequest): ClosedConfigRebindProof {
   const originalTransition = request.sourceTransition.transition;
+
   const workspaceId =
     originalTransition.schema === 'RuntimeConfigDeliveryTransition/v1'
       ? originalTransition.fence.workspace_id
       : originalTransition.workspace_id;
+
   const transition: ConfiguredRuntimeEndpointTransition = {
     schema: 'ConfiguredRuntimeEndpointTransition/v1',
     workspace_id: workspaceId,
@@ -219,6 +232,7 @@ export function normalConfigEndpointProof(request: DeliveredWorkContinuationRequ
     native_self_attestation_digest: 'a'.repeat(64),
     runtime_accepted: false,
   };
+
   return {
     status: 'closed_config_rebind_proven',
     operation_id: 'config-only',
@@ -250,6 +264,7 @@ export function useNormalConfigEndpointProof(input: { receipt: ConfiguredFrontie
       transition_digest: request.sourceTransition.transition_digest,
     }),
   };
+
   return input;
 }
 
@@ -262,22 +277,29 @@ export function bindConfiguredFrontierCurrentRuntimeEndpoint(
 ) {
   const { root, config, intakePath } = options;
   const access = runtimePackageAccess();
+
   const currentCode = snapshotRuntimePackageSources(
     access,
     config.runtime.bundle,
     runtimePackageCodePaths(config.runtime.bundle, access),
   );
+
   const schemaDigest = createHash('sha256')
     .update(readRuntimePackageResourceBytes(access, 'schemas/agent-runtime-config.v1.schema.json', 'fixture schema'))
     .digest('hex');
+
   const original = input.receipt;
+
   const intakeRef = original.prior_work.artifacts.find(
     (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
   );
+
   if (!intakeRef) throw new Error('Original local-session intake artifact is missing');
   const originalProof = original.request.sourceTransition;
+
   if (originalProof.status !== 'closed_config_rebind_proven')
     throw new Error('Configured frontier fixture did not provide a closed config rebind proof');
+
   const transition = {
     ...originalProof.transition,
     target_runtime_code_digest: currentCode.digest,
@@ -285,17 +307,20 @@ export function bindConfiguredFrontierCurrentRuntimeEndpoint(
     original_intake_ref: intakePath,
     original_intake_sha256: intakeRef.sha256,
   };
+
   const sourceTransition = {
     ...originalProof,
     transition,
     transition_digest: canonicalJsonDigest(transition),
   };
+
   const project = loadProjectSetContext(
     root,
     config,
     config.repository.repository_id,
     original.request.identity.project_ids,
   );
+
   const request = {
     ...original.request,
     targetRuntimeCodeDigest: currentCode.digest,
@@ -303,12 +328,14 @@ export function bindConfiguredFrontierCurrentRuntimeEndpoint(
     targetProjectContextDigest: project.project_context_digest,
     sourceTransition,
   };
+
   const successorBinding = {
     ...original.successor_binding,
     runtime_source_revision: currentCode.digest,
     runtime_code_digest: currentCode.digest,
     schema_digest: schemaDigest,
   };
+
   const successorWork = {
     ...original.successor_work,
     binding: successorBinding,
@@ -321,6 +348,7 @@ export function bindConfiguredFrontierCurrentRuntimeEndpoint(
       },
     },
   };
+
   const workVersion = { revision: successorWork.revision, digest: canonicalJsonDigest(successorWork) };
   input.receipt = {
     ...original,
@@ -341,6 +369,7 @@ export function bindConfiguredFrontierCurrentRuntimeEndpoint(
       transition_digest: sourceTransition.transition_digest,
     }),
   };
+
   return { access, request, sourceTransition, transition };
 }
 
@@ -353,11 +382,14 @@ export function withFrontierJournalFixture(
   const payload = canonicalJson(journal),
     digest = canonicalJsonDigest(journal),
     revision = before.revision + 1;
+
   const update = f.db.query(
     'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=? AND payload=?',
   );
+
   let replaced = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     replaced =
       update.run(
@@ -370,6 +402,7 @@ export function withFrontierJournalFixture(
         before.digest,
         before.payload,
       ).changes === 1;
+
     if (!replaced) throw new Error('Configured frontier Journal fixture beforeimage changed.');
     action({ revision, digest });
   } catch (error) {
@@ -381,6 +414,7 @@ export function withFrontierJournalFixture(
       [
         () => {
           if (!replaced) return;
+
           try {
             const restored = update.run(
               before.revision,
@@ -392,6 +426,7 @@ export function withFrontierJournalFixture(
               digest,
               payload,
             );
+
             if (restored.changes !== 1) throw new Error('Configured frontier Journal fixture restoration changed.');
           } catch (error) {
             retainContinuationFixtureRoot(f.root);
@@ -410,6 +445,7 @@ export function seedFrontierHostFixture(
   staleDigest = false,
 ) {
   const { receipt } = input;
+
   const stateRows: readonly (
     | readonly ['work', WorkState, StateVersion]
     | readonly ['ledger', CoordinationLedger, StateVersion]
@@ -417,6 +453,7 @@ export function seedFrontierHostFixture(
     ['work', receipt.successor_work, receipt.work_version],
     ['ledger', receipt.successor_ledger, receipt.ledger_version],
   ];
+
   for (const [kind, state, version] of stateRows)
     f.db
       .query('UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=?')
@@ -458,6 +495,7 @@ export function configuredFrontierRepairHostRoot(
   trackContinuationFixtureRoot(root);
   onRoot?.(root);
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
+
   const template = readFileSync(
     path.join(runtimeRoot, 'packages', 'agent', 'templates', 'agent-runtime.config.template.v1.yaml'),
     'utf8',
@@ -467,14 +505,18 @@ export function configuredFrontierRepairHostRoot(
     .replaceAll('{{PROJECT}}', 'agent')
     .replaceAll('{{PRODUCT_PREFIX}}', 'AGENT')
     .replaceAll('{{BUNDLE}}', 'vida-agent');
+
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), template);
   writeFileSync(path.join(root, 'AGENTS.md'), 'Fixture policy\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture map\n');
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}');
+
   const config = loadRuntimeConfig(root),
     workspaceId = deriveWorkspaceId('vida-agent', root),
     sourcePath = 'packages/agent/src/work.ts';
+
   let currentSourceScope: ReturnType<typeof snapshotDeclaredSources> | undefined;
+
   if (mode === 'unmatched-prewriter-report') {
     if (proofKind !== 'normal') throw new Error('Unmatched prewriter report fixtures require the normal endpoint.');
     const sourceFile = path.join(root, sourcePath);
@@ -482,6 +524,7 @@ export function configuredFrontierRepairHostRoot(
     writeFileSync(sourceFile, 'configured frontier current source\n');
     currentSourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(root), [sourcePath]);
   }
+
   const input = mutableFrontierFixture(
     configuredFrontierRepairFixture(
       true,
@@ -492,6 +535,7 @@ export function configuredFrontierRepairHostRoot(
       currentSourceScope,
     ),
   );
+
   const item = {
     schema: 'WorkItem/v1',
     id: input.receipt.request.identity.work_id,
@@ -505,6 +549,7 @@ export function configuredFrontierRepairHostRoot(
     risk_flags: ['high'],
     labels: [],
   };
+
   const intake = {
     schema: 'VidaLocalSessionIntake/v1',
     native_session_handle: input.receipt.request.nativeSessionHandle,
@@ -514,10 +559,13 @@ export function configuredFrontierRepairHostRoot(
     change_kind: 'fix',
     work_item: item,
   };
+
   const intakePath = '.agent/work/work-1/local-session-intake.v1.json',
     bytes = Buffer.from(canonicalJson(intake));
+
   mkdirSync(path.dirname(path.join(root, intakePath)), { recursive: true });
   writeFileSync(path.join(root, intakePath), bytes);
+
   const prior = {
     ...input.receipt.prior_work,
     binding: { ...input.receipt.prior_work.binding, work_item_digest: canonicalJsonDigest(item) },
@@ -534,11 +582,13 @@ export function configuredFrontierRepairHostRoot(
       },
     ],
   };
+
   const successor = {
     ...input.receipt.successor_work,
     binding: { ...input.receipt.successor_work.binding, work_item_digest: canonicalJsonDigest(item) },
     artifacts: prior.artifacts,
   };
+
   const priorVersion = { revision: prior.revision, digest: canonicalJsonDigest(prior) };
   const successorVersion = { revision: successor.revision, digest: canonicalJsonDigest(successor) };
   const request = { ...input.receipt.request, expectedWork: priorVersion };
@@ -554,6 +604,7 @@ export function configuredFrontierRepairHostRoot(
     authorization: { ...input.receipt.authorization, request_digest: canonicalJsonDigest(request) },
   };
   input.current = { ...input.current, work: successor, work_version: successorVersion };
+
   if (mode === 'unmatched-prewriter-report') {
     bindFrontierContractArtifacts(root, input);
     input.current = {
@@ -562,7 +613,9 @@ export function configuredFrontierRepairHostRoot(
       work_version: input.receipt.work_version,
     };
   }
+
   if (proofKind === 'normal') useNormalConfigEndpointProof(input);
+
   return { root, config, workspaceId, input, intakePath };
 }
 
@@ -574,6 +627,7 @@ export function bindFrontierContractReferences(input: { receipt: ConfiguredFront
     ['implementation_scope', input.receipt.prior_work.contracts.scope],
     ['acceptance_manifest', input.receipt.prior_work.contracts.acceptance],
   ];
+
   const references: WorkState['lifecycle']['references'] = referencePairs.map(([kind, ref]) => ({
     schema: 'LifecycleArtifactReference/v1',
     kind,
@@ -591,11 +645,14 @@ export function bindFrontierContractReferences(input: { receipt: ConfiguredFront
     decision: 'approved',
     disposition: 'current',
   }));
+
   const priorWork = { ...input.receipt.prior_work, lifecycle: { ...input.receipt.prior_work.lifecycle, references } };
+
   const successorWork = {
     ...input.receipt.successor_work,
     lifecycle: { ...input.receipt.successor_work.lifecycle, references },
   };
+
   const priorVersion = { revision: priorWork.revision, digest: canonicalJsonDigest(priorWork) };
   const originalRequest = { ...input.receipt.request, expectedWork: priorVersion };
   input.receipt = {
@@ -616,6 +673,7 @@ function bindFrontierContractArtifacts(root: string, input: { receipt: Configure
   const allowedPaths = [...priorWork.lifecycle.scope.allowed_paths];
   const acIds = [...priorWork.binding.ac_ids];
   const sourceRevision = priorWork.binding.work_source_revision;
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: priorWork.binding.scope_id,
@@ -638,6 +696,7 @@ function bindFrontierContractArtifacts(root: string, input: { receipt: Configure
     owner: 'fixture',
     created_at: new Date().toISOString(),
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: `${scope.scope_id}-acceptance`,
@@ -653,26 +712,31 @@ function bindFrontierContractArtifacts(root: string, input: { receipt: Configure
       evidence: ['fixture-only'],
     })),
   };
+
   if (!acceptance.source) throw new Error('Configured frontier has no scope path for its acceptance fixture');
   const scopeBytes = Buffer.from(canonicalJson(scope));
   const acceptanceBytes = Buffer.from(canonicalJson(acceptance));
   const scopeDigest = createHash('sha256').update(scopeBytes).digest('hex');
   const acceptanceDigest = createHash('sha256').update(acceptanceBytes).digest('hex');
+
   const contracts: WorkState['contracts'] = {
     ...priorWork.contracts,
     scope: { ...priorWork.contracts.scope, sha256: scopeDigest },
     acceptance: { ...priorWork.contracts.acceptance, sha256: acceptanceDigest },
   };
+
   const priorBinding = {
     ...priorWork.binding,
     scope_contract_digest: scopeDigest,
     acceptance_manifest_digest: acceptanceDigest,
   };
+
   const successorBinding = {
     ...receipt.successor_binding,
     scope_contract_digest: scopeDigest,
     acceptance_manifest_digest: acceptanceDigest,
   };
+
   const nextPriorWork = { ...priorWork, binding: priorBinding, contracts };
   const nextSuccessorWork = { ...receipt.successor_work, binding: successorBinding, contracts };
   const priorWorkVersion = { revision: nextPriorWork.revision, digest: canonicalJsonDigest(nextPriorWork) };
@@ -706,6 +770,7 @@ export function failedFrontierJournalFixture(
     ...journal,
     items: journal.items.map((item) => {
       const issue_id = randomUUID();
+
       return {
         ...item,
         issue_id,

@@ -27,8 +27,10 @@ export function openExistingWorkspaceDatabase(
   safeIntegers = false,
 ): Database {
   assertWorkspaceDatabaseRelativePath(relative);
+
   if (typeof readonly !== 'boolean' || typeof safeIntegers !== 'boolean')
     throw new Error('Workspace database: explicit boolean open options required');
+
   return openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, readonly, safeIntegers);
 }
 
@@ -47,10 +49,12 @@ function u32(bytes: Buffer, offset: number, littleEndian = nativeLittleEndian): 
 function walChecksum(bytes: Buffer, littleEndian: boolean): [number, number] {
   let first = 0;
   let second = 0;
+
   for (let offset = 0; offset < bytes.length; offset += 8) {
     first = (first + u32(bytes, offset, littleEndian) + second) >>> 0;
     second = (second + u32(bytes, offset + 4, littleEndian) + first) >>> 0;
   }
+
   return [first, second];
 }
 
@@ -59,6 +63,7 @@ type WalCommit = { frames: number; identity: Buffer };
 function walCommit(prefix: Buffer | null): WalCommit | null {
   if (prefix === null) return null;
   requireSnapshot(prefix.length === indexPrefixLength, 'WAL index prefix length differs');
+
   if (prefix.every((byte) => byte === 0)) return null;
   requireSnapshot(prefix.subarray(0, 48).equals(prefix.subarray(48)), 'WAL index headers disagree');
   requireSnapshot(
@@ -68,6 +73,7 @@ function walCommit(prefix: Buffer | null): WalCommit | null {
   const [first, second] = walChecksum(prefix.subarray(0, 40), nativeLittleEndian);
   requireSnapshot(first === u32(prefix, 40) && second === u32(prefix, 44), 'WAL index checksum differs');
   const frames = u32(prefix, 16);
+
   if (frames !== 0) {
     const encodedPageSize = nativeLittleEndian ? prefix.readUInt16LE(14) : prefix.readUInt16BE(14);
     const pageSize = encodedPageSize === 1 ? 65536 : encodedPageSize;
@@ -78,12 +84,14 @@ function walCommit(prefix: Buffer | null): WalCommit | null {
   }
   // Scratch recovery has its own change counter. The committed extent, page
   // shape, checksum, and salt must still describe the captured WAL.
+
   return { frames, identity: prefix.subarray(13, 40) };
 }
 
 function requireRecoveredCommit(original: WalCommit | null, recovered: WalCommit | null): void {
   if (original === null) return;
   requireSnapshot((recovered?.frames ?? 0) === original.frames, 'WAL recovery differs from committed endpoint');
+
   if (original.frames !== 0) {
     requireSnapshot(recovered && recovered.identity.equals(original.identity), 'WAL recovery commit identity differs');
   }
@@ -95,6 +103,7 @@ function requireUnindexedWalTail(location: string, size: number, recoveredFrames
   const commitPrefixBytes = 16;
   requireSnapshot(size >= walHeaderBytes, 'unindexed WAL header is incomplete');
   const fd = openSync(location + '-wal', 'r');
+
   return withWorkspaceDatabaseClose(
     fd,
     () => {
@@ -125,6 +134,7 @@ function requireUnindexedWalTail(location: string, size: number, recoveredFrames
       const prefix = Buffer.alloc(commitPrefixBytes);
       // SQLite recovery stops at the first invalid frame. Earlier-generation
       // frames can survive reset and are excluded by their salt.
+
       for (let offset = firstUnrecovered; offset + 8 <= size; offset += frameBytes) {
         const length = Math.min(prefix.length, size - offset);
         requireSnapshot(readSync(fd, prefix, 0, length, offset) === length, 'unindexed WAL frame prefix is incomplete');
@@ -141,6 +151,7 @@ function requireUnindexedWalTail(location: string, size: number, recoveredFrames
 
 function sameMember(first: VerifiedFileObservation | null, next: VerifiedFileObservation | null): boolean {
   if (first === null || next === null) return first === next;
+
   return first.version === next.version && first.size === next.size && first.sha256 === next.sha256;
 }
 
@@ -164,6 +175,7 @@ function sameSnapshot(first: SnapshotEvidence, next: SnapshotEvidence): boolean 
 
 function writeChunk(fd: number, bytes: Buffer): void {
   let offset = 0;
+
   while (offset < bytes.length) {
     const written = writeSync(fd, bytes, offset, bytes.length - offset, null);
     requireSnapshot(written > 0, 'scratch SQLite copy write was incomplete');
@@ -186,12 +198,14 @@ function createObserver(root: string, relative: string) {
   function identity(target: string): string {
     const stat = lstatSync(path.join(access.repository_root, target), { bigint: true });
     requireSnapshot(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n, 'unsafe original SQLite member');
+
     return [stat.dev, stat.ino, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
   }
 
   function member(target: string, destination?: string): VerifiedFileObservation {
     if (!destination) return capture!(target, label);
     const fd = openSync(destination, 'wx', 0o600);
+
     return withWorkspaceDatabaseClose(
       fd,
       () => capture!(target, label, (chunk) => writeChunk(fd, chunk)),
@@ -203,6 +217,7 @@ function createObserver(root: string, relative: string) {
   function rollbackJournal(): VerifiedFileObservation | null {
     if (!observation.fileExists(journalPath, label)) return null;
     const journal = member(journalPath);
+
     if (journal.size === 0) return journal;
     requireSnapshot(journal.size >= 28, 'rollback journal header is incomplete');
     const header = prefix!(journalPath, label, 28);
@@ -211,6 +226,7 @@ function createObserver(root: string, relative: string) {
       header.every((byte) => byte === 0),
       'rollback journal remains active or unknown',
     );
+
     return journal;
   }
 
@@ -219,17 +235,20 @@ function createObserver(root: string, relative: string) {
     const indexIdentity = identity(shmPath);
     const index = prefix!(shmPath, label, indexPrefixLength);
     requireSnapshot(identity(shmPath) === indexIdentity, 'WAL index identity changed');
+
     return { index, indexIdentity };
   }
 
   function requireMember(target: string, expected: string | null): void {
     requireSnapshot(observation.fileExists(target, label) === (expected !== null), 'SQLite member presence changed');
+
     if (expected !== null) requireSnapshot(identity(target) === expected, 'SQLite member identity changed');
   }
 
   return {
     capture(destination?: string): SnapshotEvidence {
       let evidence: SnapshotEvidence;
+
       if (destination) {
         const rollback = rollbackJournal();
         const main = member(relative, destination);
@@ -240,11 +259,13 @@ function createObserver(root: string, relative: string) {
         const wal = observation.fileExists(walPath, label) ? member(walPath) : null;
         evidence = { main: member(relative), wal, rollback: rollbackJournal(), ...seenIndex };
       }
+
       requireSnapshot(access.directoryIdentity(parentRelative, label) === parent, 'SQLite parent changed');
       requireMember(relative, evidence.main.version);
       requireMember(walPath, evidence.wal?.version ?? null);
       requireMember(shmPath, evidence.indexIdentity);
       requireMember(journalPath, evidence.rollback?.version ?? null);
+
       return evidence;
     },
   };
@@ -252,8 +273,10 @@ function createObserver(root: string, relative: string) {
 
 function recoveredCommit(location: string): WalCommit | null {
   const index = location + '-shm';
+
   if (!lstatSync(index, { throwIfNoEntry: false })) return null;
   const fd = openSync(index, 'r');
+
   return withWorkspaceDatabaseClose(
     fd,
     () => {
@@ -262,6 +285,7 @@ function recoveredCommit(location: string): WalCommit | null {
         readSync(fd, prefix, 0, prefix.length, 0) === prefix.length,
         'recovered WAL index prefix is incomplete',
       );
+
       return walCommit(prefix);
     },
     closeSync,
@@ -271,6 +295,7 @@ function recoveredCommit(location: string): WalCommit | null {
 
 function removeScratch(directory: string): void {
   const base = path.join(directory, 'snapshot.sqlite');
+
   for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(base + suffix, { force: true });
   rmdirSync(directory);
 }
@@ -285,6 +310,7 @@ export function inspectWorkspaceDatabaseSnapshot<T>(
   return withWorkspaceDatabaseReadAdmission(root, workspaceId, relative, () => {
     const observer = createObserver(root, relative);
     const scratch = mkdtempSync(path.join(tmpdir(), 'vida-host-inspection-'));
+
     return withWorkspaceDatabaseClose(
       scratch,
       () => {
@@ -293,6 +319,7 @@ export function inspectWorkspaceDatabaseSnapshot<T>(
         const committed = walCommit(first.index);
         requireSnapshot(sameSnapshot(first, observer.capture()), 'SQLite image changed before projection');
         const copy = new Database(location, { create: false, readonly: true, readwrite: false, strict: true });
+
         return withWorkspaceDatabaseClose(
           copy,
           () => {
@@ -304,15 +331,19 @@ export function inspectWorkspaceDatabaseSnapshot<T>(
                   'SQLite integrity check failed',
                 );
                 const recovered = recoveredCommit(location);
+
                 if (committed === null && first.wal && first.wal.size > 0) {
                   requireUnindexedWalTail(location, first.wal.size, recovered?.frames ?? 0);
                 } else {
                   requireRecoveredCommit(committed, recovered);
                 }
+
                 return inspect(copy);
               })
               .deferred();
+
             requireSnapshot(sameSnapshot(first, observer.capture()), 'SQLite image changed during projection');
+
             return result;
           },
           closeNativeWorkspaceDatabase,

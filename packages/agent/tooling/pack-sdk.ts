@@ -53,32 +53,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`${label} must be a JSON object`);
+
   return value;
 }
 
 function stringProperty(value: Record<string, unknown>, key: string, label: string): string {
   const property = value[key];
+
   if (typeof property !== 'string') throw new Error(`${label}.${key} must be a string`);
+
   return property;
 }
 
 function stringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
   const result: string[] = [];
+
   for (const entry of value) {
     if (typeof entry !== 'string') throw new Error(`${label} entries must be strings`);
     result.push(entry);
   }
+
   return result;
 }
 
 function stringRecord(value: unknown, label: string): Record<string, string> {
   const input = record(value, label);
   const result: Record<string, string> = {};
+
   for (const [key, entry] of Object.entries(input)) {
     if (typeof entry !== 'string') throw new Error(`${label}.${key} must be a string`);
     result[key] = entry;
   }
+
   return result;
 }
 
@@ -88,6 +95,7 @@ function packageManifest(text: string, label: string): PackageManifest {
   const files = stringArray(value.files, `${label}.files`);
   const scripts = record(value.scripts, `${label}.scripts`);
   const engines = record(value.engines, `${label}.engines`);
+
   return {
     ...value,
     name: stringProperty(value, 'name', label),
@@ -112,11 +120,13 @@ function isTarModule(value: unknown): value is TarModule {
 
 function firstPathSegment(relative: string): string {
   const separator = relative.indexOf('/');
+
   return separator < 0 ? relative : relative.slice(0, separator);
 }
 
 function loadTarModule(value: unknown): TarModule {
   if (!isTarModule(value)) throw new Error('npm tar package does not expose its public list command');
+
   return value;
 }
 
@@ -156,6 +166,7 @@ async function verifySdkArchive(input: {
   });
   await verifyArchiveCompression(archiveBytes);
   assert.equal(observed.size, listed.size);
+
   return listed;
 }
 
@@ -169,7 +180,9 @@ function assertSameExistingArchive(archive: string, identity: OwnedDirectoryIden
 
 function firstBunPackEntry(entries: BunPackEntry[]): BunPackEntry {
   const entry = entries[0];
+
   if (entry === undefined) throw new Error('Bun pack returned no metadata entry');
+
   return entry;
 }
 
@@ -178,7 +191,9 @@ function sdkPackArguments(args: string[]): { root: string; destination: string }
     throw new Error('Usage: pack-sdk.ts --verify | --pack --root ABS --destination ABS');
   const root = args[2];
   const destination = args[4];
+
   if (root === undefined || destination === undefined) throw new Error('SDK pack paths are missing');
+
   return { root, destination };
 }
 
@@ -186,6 +201,7 @@ function absoluteRoot(root: string): string {
   assert.ok(typeof root === 'string' && path.isAbsolute(root), 'SDK package root must be absolute');
   const identity = lstatSync(root);
   assert.ok(identity.isDirectory() && !identity.isSymbolicLink(), 'SDK package root must be a real directory');
+
   return root;
 }
 
@@ -201,6 +217,7 @@ function npmEngineMajor(specification: string): number {
   );
   const major = Number(specification.slice(0, specification.indexOf('.')));
   assert.ok(Number.isSafeInteger(major), 'package manifest.engines.npm major must be a safe integer');
+
   return major;
 }
 
@@ -219,6 +236,7 @@ export function sdkCompatibilityManifest(input: { root: string }): { value: Pack
   assert.equal(value.name, 'vida-agent');
   npmEngineMajor(value.engines.npm);
   nodeEngineVersion(value.engines.node);
+
   const verifierFiles = [
     'tooling/pack-sdk.ts',
     'tooling/bun-pack-metadata.ts',
@@ -227,20 +245,29 @@ export function sdkCompatibilityManifest(input: { root: string }): { value: Pack
     'tooling/maintained-source-inventory.ts',
     'tooling/preflight.ts',
   ];
+
   const verifierFileSet = new Set(verifierFiles);
   value.files = value.files.filter((entry) => {
     if (entry === 'bun.lock') return false;
+
     if (entry === 'bin/standalone-resources.ts') return true;
+
     if (/standalone|release-notes|release-publish/.test(entry)) return false;
+
     if (entry === 'TESTING.md' || entry === 'tsconfig.json' || entry === '.oxfmtrc.json') return false;
+
     if (['oxlint.config.json', 'stryker.config.ts'].includes(entry)) return false;
+
     if (firstPathSegment(entry) === 'tests') return false;
+
     if (entry.startsWith('tooling/')) return verifierFileSet.has(entry);
+
     return true;
   });
   delete value.bin;
   value.files = [...new Set([...value.files, ...verifierFiles])];
   value.scripts = { prepack: 'bun bin/bun.ts tooling/pack-sdk.ts --verify' };
+
   return { value, bytes: Buffer.from(JSON.stringify(value, null, 2) + '\n') };
 }
 
@@ -253,6 +280,7 @@ function run(command: string, args: string[], root: string, env: NodeJS.ProcessE
     timeout: 180_000,
     maxBuffer: 32 * 1024 * 1024,
   });
+
   assert.equal(result.error, undefined, `SDK package command could not start: ${result.error?.message}`);
   assert.equal(result.signal, null, `SDK package command interrupted: ${result.signal}`);
   assert.equal(
@@ -260,11 +288,13 @@ function run(command: string, args: string[], root: string, env: NodeJS.ProcessE
     0,
     `SDK package command failed: ${command} ${args.join(' ')}\n${result.stderr}\n${result.stdout}`,
   );
+
   return result.stdout;
 }
 
 function tools(root: string): { bun: string; env: NodeJS.ProcessEnv } {
   const bun = resolvePinnedBun({ root });
+
   return { bun, env: pinnedEnvironment(bun, process.env, root) };
 }
 
@@ -276,19 +306,24 @@ function regular(root: string, relative: string): Buffer {
   const file = path.join(root, relative);
   const parts = relative.split(/[\\/]/).filter((part) => part !== '.');
   let current = root;
+
   for (let i = 0; i < parts.length - 1; i++) {
     current = path.join(current, parts[i]!);
     assert.ok(!lstatSync(current).isSymbolicLink(), `SDK payload link forbidden: ${relative}`);
   }
+
   const leaf = lstatSync(file);
+
   if (parts.length > 0) assert.ok(!leaf.isSymbolicLink(), `SDK payload link forbidden: ${relative}`);
   assert.ok(leaf.isFile(), `SDK payload file missing: ${relative}`);
+
   return readFileSync(file);
 }
 
 /** Test-only emitted inputs must never enter verification or packaging for delivery. */
 export function assertSdkDeliveryReceipt(root: string): void {
   const file = path.join(root, 'dist/sdk-formation.json');
+
   if (!lstatSync(file, { throwIfNoEntry: false })) return;
   const value: unknown = JSON.parse(regular(root, 'dist/sdk-formation.json').toString('utf8'));
   assert.ok(
@@ -307,22 +342,30 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
   checkManifest(root, pin);
   assertRuntimePackageExports(root);
   const unreadFiles = new Set(runtimeExecutableInventory(root, 'dist'));
+
   for (const entry of manifest.files) {
     if (entry.startsWith('!') || entry.startsWith('dist/standalone/')) continue;
+
     if (!entry.includes('*')) unreadFiles.add(entry);
   }
+
   function readRequiredFile(relative: string): Buffer {
     const bytes = regular(root, relative);
     unreadFiles.delete(relative);
+
     return bytes;
   }
+
   const targets = (value: unknown): string[] =>
     typeof value === 'string' ? [value] : isRecord(value) ? Object.values(value).flatMap(targets) : [];
+
   const exported = targets(manifest.exports);
   assert.equal(manifest.bin, undefined, 'SDK libraries must not register public CLI commands');
+
   for (const relative of new Set([...exported, manifest.main, manifest.types]))
     assert.ok(readRequiredFile(relative).length > 0, `SDK public target is empty: ${relative}`);
   const declarations = new Set<string>();
+
   function verifyDeclaration(relative: string): void {
     if (declarations.has(relative)) return;
     declarations.add(relative);
@@ -331,19 +374,26 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
       !/export\s+(?:declare\s+)?function\s+(?:createTest\w*|\w*ForTests)\b/.test(text),
       'SDK declaration exposes a test issuer',
     );
+
     for (const match of text.matchAll(/(?:from\s*|import\s*\()['"](\.[^'"]+)['"]/g)) {
       const specifier = match[1];
+
       if (specifier === undefined) throw new Error('SDK declaration import path is missing');
+
       const target = path.posix.normalize(
         path.posix.join(path.posix.dirname(relative), specifier.replace(/\.js$/, '.d.ts')),
       );
+
       verifyDeclaration(target);
     }
   }
+
   for (const relative of exported.filter((entry) => entry.endsWith('.d.ts')))
     verifyDeclaration(relative.replace(/^\.\//, ''));
+
   for (const directory of ['schemas', 'templates', 'instructions'])
     assert.ok(readdirSync(path.join(root, directory)).length > 0, `SDK resource directory is empty: ${directory}`);
+
   for (const file of [
     'AGENTS.template.md',
     'AGENT.sidecar.template.md',
@@ -351,6 +401,7 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
     'documentation-policy.template.v1.json',
   ])
     assert.ok(readRequiredFile('templates/' + file).length > 0, `SDK template is empty: ${file}`);
+
   for (const file of readdirSync(path.join(root, 'schemas')).filter((entry) => entry.endsWith('.json')))
     assert.deepEqual(
       readRequiredFile('dist/schemas/' + file),
@@ -360,8 +411,10 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
   const rootLockExists = lstatSync(path.join(root, 'bun.lock'), { throwIfNoEntry: false }) !== undefined;
   const lockRelative = rootLockExists ? 'bun.lock' : 'dist/portable/bun.lock';
   const lockBytes = readRequiredFile(lockRelative);
+
   if (rootLockExists)
     assert.deepEqual(readRequiredFile('dist/portable/bun.lock'), lockBytes, 'SDK portable frozen lock differs');
+
   for (const relative of unreadFiles) regular(root, relative);
   assertCandidatePreflight(root);
   run(
@@ -397,6 +450,7 @@ async function packSdkCompatibilityOperation(input: {
   const finalName = `vida-agent-${manifest.value.version}.tgz`;
   const finalArchive = path.join(destination, finalName);
   const existingArchive = lstatSync(finalArchive, { bigint: true, throwIfNoEntry: false });
+
   if (existingArchive !== undefined)
     assert.ok(
       existingArchive.isFile() && !existingArchive.isSymbolicLink(),
@@ -410,12 +464,14 @@ async function packSdkCompatibilityOperation(input: {
   let publication: string | undefined;
   let publicationIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     mkdirSync(archiveDirectory);
     cpSync(root, stage, {
       recursive: true,
       filter(source) {
         const relative = path.relative(root, source).replaceAll('\\', '/');
+
         if (
           excluded.has(firstPathSegment(relative)) ||
           relative === 'dist/standalone' ||
@@ -423,6 +479,7 @@ async function packSdkCompatibilityOperation(input: {
         )
           return false;
         assert.ok(!lstatSync(source).isSymbolicLink(), `SDK staging link forbidden: ${relative}`);
+
         return true;
       },
     });
@@ -433,21 +490,25 @@ async function packSdkCompatibilityOperation(input: {
       process.platform === 'win32' ? 'junction' : 'dir',
     );
     const env = pinnedEnvironment(pinnedBun, rootEnv, stage);
+
     if (process.platform !== 'win32' && path.basename(pinnedBun) !== 'bun') {
       const launcherDirectory = path.join(temporary, 'bun-bin');
       mkdirSync(launcherDirectory);
       symlinkSync(pinnedBun, path.join(launcherDirectory, 'bun'));
       env.PATH = `${launcherDirectory}${path.delimiter}${env.PATH ?? ''}`;
     }
+
     const expected = path.join(archiveDirectory, finalName);
     run(pinnedBun, ['pm', 'pack', '--filename', expected], stage, env);
     const verifiedArchive = readBunArchive(expected);
+
     const metadata = await readBunPackBytes({
       bytes: verifiedArchive,
       name: manifest.value.name,
       version: manifest.value.version,
       filename: finalName,
     });
+
     assert.equal(metadata.length, 1);
     const entry = firstBunPackEntry(metadata);
     assert.equal(entry.name, manifest.value.name);
@@ -462,6 +523,7 @@ async function packSdkCompatibilityOperation(input: {
     const tar = loadTarModule(tarValue);
     await verifySdkArchive({ archiveBytes: verifiedArchive, root, manifestBytes: manifest.bytes, entry, tar });
     assert.ok(listed.has('dist/src/index.js') && listed.has('dist/src/trusted-host.d.ts'));
+
     if (existingArchive !== undefined) {
       const existingIdentity: OwnedDirectoryIdentity = { dev: existingArchive.dev, ino: existingArchive.ino };
       assert.deepEqual(
@@ -480,8 +542,10 @@ async function packSdkCompatibilityOperation(input: {
         'SDK destination directory was replaced',
       );
       const integrity = 'sha512-' + createHash('sha512').update(existingBytes).digest('base64');
+
       return { archive: finalArchive, metadata: [{ ...entry, integrity }], manifest };
     }
+
     assert.deepEqual(
       ownedDirectoryIdentity(destination),
       destinationIdentity,
@@ -513,6 +577,7 @@ async function packSdkCompatibilityOperation(input: {
       destinationIdentity,
       'SDK destination directory was replaced',
     );
+
     return { archive: finalArchive, metadata, manifest };
   } catch (error: unknown) {
     primaryFailure = { error };
@@ -527,6 +592,7 @@ async function packSdkCompatibilityOperation(input: {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+
   if (args.length === 1 && args[0] === '--verify') {
     await verifySdkPackage({ root: path.resolve(import.meta.dirname, '..') });
   } else {

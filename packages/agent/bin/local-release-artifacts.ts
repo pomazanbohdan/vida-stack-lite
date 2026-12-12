@@ -37,7 +37,9 @@ type ReleaseStatus =
   | 'installing'
   | 'successful'
   | 'failed';
+
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
+
 export type InstallBasis =
   | {
       schema: 'VidaReleaseInstallBasis/v1';
@@ -55,6 +57,7 @@ export type InstallBasis =
       formation_digest: string;
       digest: string;
     };
+
 export type ReleaseState = Record<string, unknown> & {
   schema: 'VidaLocalReleaseState/v1';
   operation_id: string;
@@ -62,16 +65,25 @@ export type ReleaseState = Record<string, unknown> & {
   status: ReleaseStatus;
   install_basis?: InstallBasis;
 };
+
 type ReleasePackFile = Record<string, unknown> & { path: string; size: number };
+
 type ReleasePackEntry = Record<string, unknown> & { filename: string; files: ReleasePackFile[] };
+
 type SourceIdentity = readonly [number, number, number, number, number];
+
 type ReleaseSourceInput = { path: string; sha256: string };
+
 type SourceDirectoryIdentity = { path: string; identity: SourceIdentity };
+
 export type SourceObservation =
   | (ReleaseSourceInput & { identity: SourceIdentity; kind?: never })
   | (SourceDirectoryIdentity & { kind: 'directory' });
+
 type SourceNodeMarker = { path: string };
+
 type RepairSourcePass = object & { readonly __repairSourcePass: never };
+
 type RepairSourceState = {
   root: string | null;
   rootInput: string | null;
@@ -80,19 +92,24 @@ type RepairSourceState = {
   nodePaths: Map<string, string | SourceNodeMarker>;
   paths: Map<string, { entries: ReleaseSourceInput[]; observations: SourceObservation[] }>;
 };
+
 type ReleaseSourceBinding = {
   source_binding: string;
   entries: ReleaseSourceInput[];
   observations?: SourceObservation[];
 };
+
 const committedSourceBrand = Symbol('committed release Source');
+
 export type BoundCommittedReleaseSource = Readonly<{
   [committedSourceBrand]: true;
   sourceRoot: string;
   matchesSource(): boolean;
   readBinding(): Readonly<{ source_binding: string; entries: readonly Readonly<ReleaseSourceInput>[] }>;
 }>;
+
 const committedReleaseEvidenceBrand = Symbol('committed release evidence');
+
 export type CommittedReleaseEvidence = Readonly<{
   [committedReleaseEvidenceBrand]: true;
   repositoryRoot: string;
@@ -100,7 +117,9 @@ export type CommittedReleaseEvidence = Readonly<{
   linuxInstallerSha256: string | undefined;
   readManifest(): Buffer;
 }>;
+
 type PackedMetadataEntry = { files: Array<{ path: unknown }> };
+
 type ArchiveMetadataEntry = {
   name: unknown;
   version: unknown;
@@ -108,23 +127,30 @@ type ArchiveMetadataEntry = {
   integrity: unknown;
   files: Array<{ path: unknown }>;
 };
+
 type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').DatabaseSync;
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
 export const releaseJSON = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
+
 export const releaseDigest = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
   createHash('sha256').update(bytes).digest('hex');
+
 export function parseReleaseVersion(value: unknown): { major: number; minor: number; patch: number } | null {
   const match = typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
+
   if (!match) return null;
   const major = Number(match[1]);
   const minor = Number(match[2]);
   const patch = Number(match[3]);
+
   return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
 }
+
 export const requireRelease: ReleaseAssertion = (value, message) => {
   if (!value) throw Error('Local release: ' + message);
 };
+
 export const releaseRootDefault = fileURLToPath(new URL('../../../', import.meta.url));
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,8 +171,10 @@ export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
     'release pack metadata invalid',
   );
   const files = entry.files.map(parseReleasePackFile);
+
   return [{ ...entry, filename: entry.filename, files }];
 }
+
 function parseReleasePackFile(value: unknown): ReleasePackFile {
   requireRelease(
     isRecord(value) &&
@@ -156,6 +184,7 @@ function parseReleasePackFile(value: unknown): ReleasePackFile {
       value.size >= 0,
     'release pack file metadata invalid',
   );
+
   return { ...value, path: value.path, size: value.size };
 }
 
@@ -171,12 +200,16 @@ function sameReleaseFileImage(left: Stats, right: Stats | undefined): boolean {
     right.isFile()
   );
 }
+
 function finiteReleaseIdentityNumber(value: unknown): number {
   requireRelease(typeof value === 'number' && Number.isFinite(value), 'release file identity number invalid');
+
   return value;
 }
+
 export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');
+
   return [
     finiteReleaseIdentityNumber(value[0]),
     finiteReleaseIdentityNumber(value[1]),
@@ -185,40 +218,52 @@ export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
     finiteReleaseIdentityNumber(value[4]),
   ];
 }
+
 export function parseReleaseSourceObservation(value: unknown): SourceObservation {
   requireRelease(isRecord(value), 'release Source observation invalid');
   const observedPath = releaseRelative(value.path);
   const identity = parseReleaseFileIdentity(value.identity);
+
   if (value.kind === 'directory') {
     requireRelease(
       Object.keys(value).sort().join() === ['path', 'identity', 'kind'].sort().join(),
       'release Source directory fields differ',
     );
+
     return { path: observedPath, kind: 'directory', identity };
   }
+
   requireRelease(
     Object.keys(value).sort().join() === ['path', 'identity', 'sha256'].sort().join() &&
       typeof value.sha256 === 'string' &&
       /^[a-f0-9]{64}$/.test(value.sha256),
     'release Source file fields differ',
   );
+
   return { path: observedPath, sha256: value.sha256, identity };
 }
+
 function readBoundedReleaseDescriptor(descriptor: number, size: number): Buffer {
   const buffer = Buffer.alloc(size + 1);
   let length = 0;
+
   while (length < buffer.length) {
     const count = readSync(descriptor, buffer, length, buffer.length - length, null);
+
     if (count === 0) break;
     length += count;
   }
+
   requireRelease(length === size, 'release file changed during read');
+
   return buffer.subarray(0, length);
 }
 /** One descriptor-owned, bounded byte image. Operation-specific authorization stays with the caller.
  */
+
 export function readReleaseBytes(root: string, relative: string, limit = 8 * 1024 * 1024): Buffer {
   const file = releasePath(root, relative);
+
   return readReleaseFileBytes(file, limit, () => observeReleasePath(root, relative).stat);
 }
 
@@ -227,13 +272,16 @@ export function captureReleaseEntry(root: string, relative: string) {
   const current = () => observeReleasePath(root, relative);
   const { file, stat } = current();
   requireRelease(stat, 'path missing');
+
   return {
     stat,
     read(limit: number): Buffer {
       const exactIdentity =
         Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
+
       const bytes = readReleaseFileBytes(exactIdentity ? file : current().file, limit, () => current().stat, stat);
       requireRelease(sameReleaseFileImage(stat, current().stat), 'repair input changed during read');
+
       return bytes;
     },
   };
@@ -250,6 +298,7 @@ function readReleaseFileBytes(
     'release read byte bound invalid',
   );
   const descriptor = openSync(file, fileConstants.O_RDONLY | (fileConstants.O_NOFOLLOW ?? 0));
+
   return withWorkspaceDatabaseClose(
     descriptor,
     () => {
@@ -264,6 +313,7 @@ function readReleaseFileBytes(
         sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, currentStat()),
         'release file changed during read',
       );
+
       return bytes;
     },
     closeSync,
@@ -291,6 +341,7 @@ export function releaseRelative(value: unknown): string {
         ),
     'invalid relative path',
   );
+
   return value;
 }
 
@@ -307,18 +358,22 @@ function observeReleasePath(root: string, relative: string, allowMissing = false
   requireRelease(!lstatSync(root).isSymbolicLink(), 'linked root');
   let current = base;
   let stat: Stats | undefined;
+
   for (const part of releaseRelative(relative).split('/')) {
     current = path.join(current, part);
     stat = lstatSync(current, { throwIfNoEntry: false });
+
     if (!stat) {
       requireRelease(allowMissing, 'path missing');
       continue;
     }
+
     requireRelease(
       !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)),
       'linked or non-regular path',
     );
   }
+
   return { file: current, stat };
 }
 
@@ -328,21 +383,26 @@ export function releaseDirectory(root: string, relative: string): string {
     'root must be a real directory',
   );
   let current = realpathSync(root);
+
   for (const part of releaseRelative(relative).split('/')) {
     current = path.join(current, part);
+
     if (!existsSync(current)) mkdirSync(current);
     requireRelease(lstatSync(current).isDirectory() && !lstatSync(current).isSymbolicLink(), 'linked directory');
   }
+
   return current;
 }
 
 export function releaseJournalFile(root: string, operation: string): string {
   requireRelease(releaseIdPattern.test(operation), 'operation invalid');
+
   return releasePath(root, '.agent/work/agent-local-release/' + operation + '/release.json', true);
 }
 
 export function parseReleaseState(value: unknown): ReleaseState {
   requireRelease(isReleaseState(value), 'current state invalid');
+
   return value;
 }
 
@@ -366,6 +426,7 @@ function isReleaseState(value: unknown): value is ReleaseState {
     'completed_at',
     'error',
   ]);
+
   return (
     isRecord(value) &&
     value.schema === 'VidaLocalReleaseState/v1' &&
@@ -388,8 +449,10 @@ export function isInstallBasis(value: unknown, operation: string): value is Inst
     (value.mode !== 'ordinary' && value.mode !== 'publication')
   )
     return false;
+
   const fields =
     value.mode === 'ordinary' ? ['admission_sha256', 'candidate_sha256'] : ['intent_sha256', 'formation_digest'];
+
   if (
     !qualificationKeys(value, ['schema', 'mode', 'operation_id', ...fields, 'digest']) ||
     !fields.every((field) => qualificationHash(value[field])) ||
@@ -397,6 +460,7 @@ export function isInstallBasis(value: unknown, operation: string): value is Inst
   )
     return false;
   const { digest, ...body } = value;
+
   return digest === releaseDigest(releaseJSON(body));
 }
 
@@ -418,8 +482,10 @@ function isReleaseStatus(value: unknown): value is ReleaseStatus {
 export function decodeReleaseStateBytes(bytes: Uint8Array): ReleaseState {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(text);
+
   return parseReleaseState(value);
 }
+
 export function releaseState(file: string): ReleaseState {
   return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file)));
 }
@@ -439,6 +505,7 @@ export function saveReleaseState(file: string, value: unknown): void {
       'install basis changed; preserve UNKNOWN',
     );
   }
+
   const temporary = file + '.' + randomUUID() + '.tmp';
   const descriptor = openSync(temporary, 'wx', 0o600);
   withWorkspaceDatabaseClose(
@@ -455,17 +522,21 @@ export function saveReleaseState(file: string, value: unknown): void {
 
 function sqlite(file: string, timeout: number): SqliteConnection {
   const require = createRequire(import.meta.url);
+
   if (process.versions.bun) {
     const loaded: unknown = require('bun:sqlite');
     requireRelease(isBunSqliteModule(loaded), 'Bun SQLite module unavailable');
     const { Database } = loaded;
     const connection = new Database(file, { create: true, strict: true });
     connection.exec('PRAGMA busy_timeout=' + timeout);
+
     return connection;
   }
+
   const loaded: unknown = require('node:sqlite');
   requireRelease(isNodeSqliteModule(loaded), 'Node SQLite module unavailable');
   const { DatabaseSync } = loaded;
+
   return new DatabaseSync(file, { timeout });
 }
 
@@ -484,14 +555,18 @@ function isSqliteBusy(error: unknown): boolean {
     (('errcode' in error && error.errcode === 5) || ('code' in error && error.code === 'SQLITE_BUSY'))
   );
 }
+
 function openMutex(root: string, relative: string, timeout: number, busyIsNull = false): SqliteConnection | null {
   releaseDirectory(root, path.posix.dirname(relative));
   const connection = sqlite(releasePath(root, relative, true), timeout);
+
   try {
     connection.exec('BEGIN IMMEDIATE');
+
     return connection;
   } catch (error) {
     connection.close();
+
     if (busyIsNull && isSqliteBusy(error)) return null;
     throw error;
   }
@@ -499,14 +574,17 @@ function openMutex(root: string, relative: string, timeout: number, busyIsNull =
 
 export function operationMutex(root: string, operation: string): SqliteConnection | null {
   requireRelease(releaseIdPattern.test(operation), 'operation invalid');
+
   return openMutex(root, '.agent/work/agent-local-release/' + operation + '/worker.sqlite', 0, true);
 }
 
 export function admissionMutex(root: string, allowPreparation = false): SqliteConnection {
   const connection = openMutex(root, '.agent/work/agent-local-release/admission.sqlite', 1000);
   requireRelease(connection, 'admission mutex unavailable');
+
   try {
     if (!allowPreparation) assertPreparationSettled(root);
+
     return connection;
   } catch (error) {
     connection.close();
@@ -529,14 +607,17 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
     typeof value.then === 'function'
   );
 }
+
 export async function withReleaseAdmission<T>(root: string, action: () => T, allowPreparation = false): Promise<T> {
   const connection = admissionMutex(root, allowPreparation);
   let open = true;
+
   try {
     const result = action();
     requireRelease(!isThenable(result), 'admission action must be synchronous and bounded');
     connection.exec('COMMIT');
     open = false;
+
     return result;
   } finally {
     try {
@@ -554,11 +635,13 @@ export async function withReleaseRepairLocks<T>(
   action: () => T | Promise<T>,
 ): Promise<T> {
   const admission = admissionMutex(root);
+
   return withWorkspaceDatabaseCloseAsync(
     admission,
     async () => {
       const worker = operationMutex(root, operation);
       requireRelease(worker, 'operation busy');
+
       return withWorkspaceDatabaseCloseAsync(
         worker,
         action,
@@ -580,18 +663,25 @@ function isPackedMetadata(value: unknown): value is [PackedMetadataEntry] {
     value[0].files.every((file) => isRecord(file) && 'path' in file)
   );
 }
+
 function isArchiveMetadata(value: unknown): value is [ArchiveMetadataEntry] {
   if (!isUnknownArray(value) || value.length !== 1) return false;
   const entry = value[0];
+
   if (!isRecord(entry)) return false;
+
   if (!['name', 'version', 'filename', 'integrity', 'files'].every((key) => key in entry)) return false;
+
   if (!isUnknownArray(entry.files)) return false;
+
   return entry.files.every((file) => isRecord(file) && 'path' in file);
 }
+
 export function packedDistribution(metadata: unknown): 'native' | 'npm' {
   requireRelease(isPackedMetadata(metadata), 'exact metadata missing');
   const paths = metadata[0].files.map((file) => releaseRelative(file.path));
   requireRelease(new Set(paths).size === paths.length, 'ambiguous file set');
+
   return paths.some((file) => file.startsWith('dist/standalone/')) ? 'native' : 'npm';
 }
 
@@ -622,12 +712,14 @@ export function readSelectedTarball(
       item.files.length > 0,
     'archive identity differs',
   );
+
   for (const file of item.files) releaseRelative(file.path);
   requireRelease(path.isAbsolute(folder), 'absolute root required');
   const relative = path.relative(root, path.join(folder, item.filename)).split(path.sep).join('/');
   const file = releasePath(root, relative);
   const bytes = readReleaseFileBytes(file, limit, () => observeReleasePath(root, relative).stat);
   assertReleaseArchiveIntegrity(metadata, bytes);
+
   return { path: file, bytes };
 }
 
@@ -639,36 +731,47 @@ const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
 const scratch = new Set(['.tmp', '.agent', 'packages/agent/.tmp', 'packages/agent/.agent', 'packages/codex/.tmp']);
 /**
  */
+
 const repairSourcePasses = new WeakMap<RepairSourcePass, RepairSourceState>();
 const repairSourceNodeLimit = 8192;
 const sourceIdentity = (info: Stats): SourceIdentity => [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs];
+
 function registerRepairSourceNode(state: RepairSourceState, relative: string, file: string, stat: Stats): void {
   releaseRelative(relative);
   requireRelease(!stat.isSymbolicLink(), 'linked source');
   requireRelease(stat.isFile() ? stat.nlink === 1 : stat.isDirectory(), 'source is not regular');
+
   const physicalKey =
     Number.isFinite(stat.ino) && stat.ino !== 0
       ? JSON.stringify([stat.dev, stat.ino])
       : process.platform === 'win32'
         ? path.resolve(file).toLowerCase()
         : path.resolve(file);
+
   const previous = state.nodePaths.get(relative);
+
   if (previous !== undefined) {
     if (previous === physicalKey) return;
     requireRelease(typeof previous === 'object', 'Source changed during scan');
     state.physicalNodes.delete(previous);
+
     if (!state.physicalNodes.has(physicalKey)) state.physicalNodes.add(physicalKey);
     state.nodePaths.set(relative, physicalKey);
+
     return;
   }
+
   if (state.physicalNodes.has(physicalKey)) {
     state.nodePaths.set(relative, physicalKey);
+
     return;
   }
+
   requireRelease(state.physicalNodes.size < repairSourceNodeLimit, 'Source enumeration exceeds bounded inventory');
   state.physicalNodes.add(physicalKey);
   state.nodePaths.set(relative, physicalKey);
 }
+
 function verifySourceDirectories(directories: readonly SourceDirectoryIdentity[]): void {
   for (const expected of directories) {
     const current = lstatSync(expected.path);
@@ -679,6 +782,7 @@ function verifySourceDirectories(directories: readonly SourceDirectoryIdentity[]
     );
   }
 }
+
 export function createRepairSourcePass(): RepairSourcePass {
   // Mirrors local-release-artifacts.ts: the phantom brands this frozen empty WeakMap key.
   const pass = Object.freeze({}) as RepairSourcePass;
@@ -690,13 +794,17 @@ export function createRepairSourcePass(): RepairSourcePass {
     nodePaths: new Map(),
     paths: new Map(),
   });
+
   return pass;
 }
+
 export function registerRepairSourcePath(pass: RepairSourcePass, relative: string): void {
   const state = repairSourcePasses.get(pass);
   requireRelease(state, 'invalid repair Source enumeration pass');
+
   const normalized = releaseRelative(relative),
     key = path.posix.normalize(normalized);
+
   if (state.nodePaths.has(key)) return;
   requireRelease(
     state.physicalNodes.size < repairSourceNodeLimit,
@@ -706,6 +814,7 @@ export function registerRepairSourcePath(pass: RepairSourcePass, relative: strin
   state.physicalNodes.add(marker);
   state.nodePaths.set(key, marker);
 }
+
 function releaseSourceInputsForRepair(
   root: string,
   relative: string,
@@ -716,8 +825,10 @@ function releaseSourceInputsForRepair(
 ): ReleaseSourceInput[] {
   const state = repairSourcePasses.get(pass);
   requireRelease(state, 'invalid repair Source enumeration pass');
+
   const inputRoot = path.resolve(root),
     key = releaseRelative(relative);
+
   if (!state.root) {
     const physicalRoot = realpathSync(root);
     const rootStat = lstatSync(physicalRoot);
@@ -726,64 +837,89 @@ function releaseSourceInputsForRepair(
     state.rootInput = inputRoot;
     state.rootIdentity = sourceIdentity(rootStat);
   }
+
   requireRelease(state.rootInput === inputRoot, 'repair Source enumeration root changed');
   requireRelease(state.rootIdentity !== null, 'repair Source root identity is missing');
+
   const physicalRoot = state.root,
     rootIdentity = state.rootIdentity;
+
   const cached = state.paths.get(key);
+
   if (cached) {
     if (observations && cached.observations) observations.push(...cached.observations);
+
     return cached.entries.slice();
   }
+
   const file = suppliedStat ? path.join(physicalRoot, ...key.split('/')) : releasePath(root, key),
     stat = suppliedStat ?? lstatSync(file),
     identity = sourceIdentity;
+
   const ancestors =
     suppliedAncestors ??
     (() => {
       const result = [{ path: physicalRoot, identity: rootIdentity }];
       let current = physicalRoot;
+
       for (const part of key.split('/').slice(0, -1)) {
         current = path.join(current, part);
         const info = lstatSync(current);
         requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked source');
         result.push({ path: current, identity: identity(info) });
       }
+
       return result;
     })();
+
   if (stat.isDirectory() && scratch.has(relative)) {
     state.paths.set(key, { entries: [], observations: [] });
+
     return [];
   }
+
   registerRepairSourceNode(state, key, file, stat);
+
   if (stat.isFile()) {
     verifySourceDirectories(ancestors);
     requireRelease(stat.nlink === 1, 'linked or non-regular path');
+
     const before = identity(stat),
       sha256 = releaseDigest(readFileSync(file));
+
     requireRelease(releaseJSON(before) === releaseJSON(identity(lstatSync(file))), 'Source changed during read');
     verifySourceDirectories(ancestors);
+
     const entry = { path: relative, sha256 },
       observed = { path: relative, sha256, identity: before },
       result = { entries: [entry], observations: [observed] };
+
     state.paths.set(key, result);
     observations?.push(observed);
+
     return [entry];
   }
+
   requireRelease(stat.isDirectory(), 'source is not regular');
   const directoryChain = [...ancestors, { path: file, identity: identity(stat) }];
   verifySourceDirectories(directoryChain);
   const directory = opendirSync(file);
   const children: { name: string; child: string; info: Stats }[] = [];
+
   try {
     while (true) {
       const entry = directory.readSync();
+
       if (!entry) break;
+
       const name = entry.name,
         child = key + '/' + name;
+
       const childFile = path.join(physicalRoot, ...child.split('/')),
         info = lstatSync(childFile);
+
       requireRelease(!info.isSymbolicLink(), 'linked source');
+
       if (info.isDirectory() && (excluded.has(name) || scratch.has(child))) continue;
       registerRepairSourceNode(state, child, childFile, info);
       children.push({ name, child, info });
@@ -791,12 +927,15 @@ function releaseSourceInputsForRepair(
   } finally {
     directory.closeSync();
   }
+
   verifySourceDirectories(directoryChain);
   children.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
   const localObservations: SourceObservation[] = [];
+
   const result = children.flatMap(({ child, info }) =>
     releaseSourceInputsForRepair(root, child, localObservations, pass, info, directoryChain),
   );
+
   const before = identity(stat);
   const observed: SourceObservation = { path: relative, kind: 'directory', identity: before };
   verifySourceDirectories(directoryChain);
@@ -807,8 +946,10 @@ function releaseSourceInputsForRepair(
   localObservations.push(observed);
   state.paths.set(key, { entries: result, observations: localObservations });
   observations?.push(...localObservations);
+
   return result.slice();
 }
+
 export function releaseSourceInputs(
   root: string,
   relative: string,
@@ -840,41 +981,52 @@ export function releaseSourceInputs(
     excludeDirectory: boolean,
   ): ReleaseSourceInput[] {
     assertRoot();
+
     for (const parent of parentPaths) {
       const info = lstatSync(parent, { throwIfNoEntry: false });
       requireRelease(info, 'path missing');
       requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked or non-regular path');
     }
+
     const stat = lstatSync(file, { throwIfNoEntry: false });
     requireRelease(stat, 'path missing');
     requireRelease(!stat.isSymbolicLink(), 'linked source');
+
     if (stat.isDirectory() && (excludeDirectory || scratch.has(name))) return [];
     releaseRelative(name);
+
     if (stat.isFile()) {
       requireRelease(stat.nlink === 1, 'linked or non-regular path');
       const before = sourceIdentity(stat);
       const sha256 = releaseDigest(readFileSync(file));
       requireRelease(sameReleaseFileImage(stat, lstatSync(file)), 'Source changed during read');
       observations?.push({ path: name, sha256, identity: before });
+
       return [{ path: name, sha256 }];
     }
+
     requireRelease(stat.isDirectory(), 'source is not regular');
     const parents = [...parentPaths, file];
+
     const result = readdirSync(file)
       .sort()
       .flatMap((child) => scan(name + '/' + child, parents, path.join(file, child), excluded.has(child)));
+
     if (observations) {
       const before = sourceIdentity(stat);
       verifySourceDirectories([{ path: file, identity: before }]);
       observations.push({ path: name, kind: 'directory', identity: before });
     }
+
     return result;
   }
+
   const parts = releaseRelative(relative).split('/');
   const parentPaths = parts.slice(0, -1).map((_, index) => path.join(base, ...parts.slice(0, index + 1)));
   const result = scan(relative, parentPaths, path.join(base, ...parts), false);
   assertRoot();
   requireRelease(realpathSync(root) === base, 'Source root changed during scan');
+
   return result;
 }
 
@@ -900,9 +1052,11 @@ export function releaseSourceBinding(
   repairPass?: RepairSourcePass,
 ): ReleaseSourceBinding {
   const observations: SourceObservation[] | undefined = withObservations ? [] : undefined;
+
   const entries = releaseSourceRoots.flatMap(({ path: relative }) =>
     releaseSourceInputs(root, relative, observations, repairPass),
   );
+
   return { source_binding: releaseDigest(JSON.stringify(entries)), entries, ...(observations ? { observations } : {}) };
 }
 
@@ -912,10 +1066,12 @@ const committedSourceEntryLimit = 65536;
 
 function committedGitEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
+
   for (const [key, value] of Object.entries(process.env)) if (!/^GIT_/i.test(key)) env[key] = value;
   env.GIT_NO_LAZY_FETCH = '1';
   env.GIT_NO_REPLACE_OBJECTS = '1';
   env.GIT_OPTIONAL_LOCKS = '0';
+
   return env;
 }
 
@@ -928,7 +1084,9 @@ function committedGit(root: string, args: readonly string[], input?: Buffer, max
     timeout: 60000,
     maxBuffer: maxBuffer ?? 32 * 1024 * 1024,
   });
+
   requireRelease(!result.error && result.signal === null && result.status === 0, 'committed Source Git reader failed');
+
   return Buffer.from(result.stdout);
 }
 
@@ -939,6 +1097,7 @@ export function assertCommittedReleaseAncestry(root: string, predecessor: string
     committedSourceSha.test(predecessor) && committedSourceSha.test(successor),
     'committed release ancestry requires exact commit SHAs',
   );
+
   try {
     committedGit(root, ['merge-base', '--is-ancestor', predecessor, successor]);
   } catch {
@@ -948,12 +1107,16 @@ export function assertCommittedReleaseAncestry(root: string, predecessor: string
 
 function committedSourceEntries(root: string, commit: string, linuxInstaller: boolean): CommittedSourceEntry[] {
   const paths: string[] = releaseSourceRoots.map((source) => source.path);
+
   if (linuxInstaller) paths.push('install/install.sh');
+
   const listing = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
     committedGit(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...paths], undefined, 64 * 1024 * 1024),
   );
+
   const entries: CommittedSourceEntry[] = [];
   const spellings = new Map<string, string>();
+
   for (const record of listing.split('\0')) {
     if (!record) continue;
     const tab = record.indexOf('\t');
@@ -970,6 +1133,7 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
     );
     const parts = releaseRelative(file).split('/');
     let prefix = '';
+
     for (const part of parts) {
       prefix = prefix ? `${prefix}/${part}` : part;
       const key = prefix.toUpperCase();
@@ -977,9 +1141,12 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
       requireRelease(spelling === undefined || spelling === prefix, 'committed Source path has a case alias');
       spellings.set(key, prefix);
     }
+
     entries.push({ path: file, mode: metadata[0] as '100644' | '100755', oid: metadata[2] });
   }
+
   requireRelease(entries.length <= committedSourceEntryLimit, 'committed Source inventory exceeds its bound');
+
   return entries;
 }
 
@@ -990,9 +1157,12 @@ function committedSourceBlobs(root: string, oids: readonly string[]): Map<string
     Buffer.from(oids.map((oid) => oid + '\n').join('')),
     committedSourceByteLimit + 16 * 1024 * 1024,
   );
+
   const blobs = new Map<string, Buffer>();
+
   let offset = 0,
     total = 0;
+
   for (const oid of oids) {
     const end = stream.indexOf(10, offset);
     requireRelease(end >= offset, 'committed Source blob header is absent');
@@ -1017,7 +1187,9 @@ function committedSourceBlobs(root: string, oids: readonly string[]): Map<string
     blobs.set(oid, Buffer.from(stream.subarray(offset, offset + size)));
     offset += size + 1;
   }
+
   requireRelease(offset === stream.length, 'committed Source stream has extra data');
+
   return blobs;
 }
 
@@ -1030,21 +1202,26 @@ type MaterializedSourcePath = {
 
 function captureMaterializedSourcePaths(root: string): MaterializedSourcePath[] {
   const members: MaterializedSourcePath[] = [];
+
   function visit(file: string, relative: string): void {
     const stat = lstatSync(file, { bigint: true });
     requireRelease(
       !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1n)),
       'committed Source materialization contains an unsafe path',
     );
+
     if (stat.isDirectory()) {
       const children = readdirSync(file).sort();
       members.push({ file, relative, stat, children });
+
       for (const child of children) visit(path.join(file, child), relative ? relative + '/' + child : child);
     } else {
       members.push({ file, relative, stat });
     }
   }
+
   visit(root, '');
+
   return members;
 }
 
@@ -1070,12 +1247,15 @@ function matchesMaterializedSourceFile(member: MaterializedSourcePath, sha256: s
     member.file,
     fileConstants.O_RDONLY | (fileConstants.O_NOFOLLOW ?? 0) | (fileConstants.O_NONBLOCK ?? 0),
   );
+
   const sameDescriptor = () => sameMaterializedSourceIdentity(member.stat, fstatSync(descriptor, { bigint: true }));
+
   return withWorkspaceDatabaseClose(
     descriptor,
     () => {
       if (!sameDescriptor()) return false;
       const bytes = readBoundedReleaseDescriptor(descriptor, Number(member.stat.size));
+
       return releaseDigest(bytes) === sha256 && sameDescriptor() && matchesMaterializedSourcePath(member);
     },
     closeSync,
@@ -1089,31 +1269,39 @@ function matchesMaterializedSourcePaths(
 ): boolean {
   for (const member of members) {
     const hash = hashes.get(member.relative);
+
     if (hash !== undefined) {
       if (!matchesMaterializedSourceFile(member, hash)) return false;
     } else {
       if (!matchesMaterializedSourcePath(member)) return false;
       const children = member.children;
+
       if (!children) continue;
       const actual = readdirSync(member.file).sort();
+
       if (actual.length !== children.length || actual.some((name, index) => name !== children[index])) return false;
     }
   }
+
   return members.every((member) => !member.children || matchesMaterializedSourcePath(member));
 }
 
 function committedSourceDirectories(hashes: ReadonlyMap<string, string>): Map<string, Set<string>> {
   const directories = new Map<string, Set<string>>();
+
   for (const file of hashes.keys()) {
     let directory = '';
+
     for (const name of file.split('/')) {
       requireRelease(!hashes.has(directory), 'committed Source file/directory collision');
       let names = directories.get(directory);
+
       if (!names) directories.set(directory, (names = new Set()));
       names.add(name);
       directory = directory ? directory + '/' + name : name;
     }
   }
+
   return directories;
 }
 
@@ -1122,22 +1310,31 @@ function committedInventoryBinding(
   hashes: ReadonlyMap<string, string>,
 ): ReleaseSourceBinding {
   const entries: ReleaseSourceInput[] = [];
+
   function append(relative: string): void {
     const sha256 = hashes.get(relative);
+
     if (sha256 !== undefined) {
       entries.push({ path: relative, sha256 });
+
       return;
     }
+
     const children = directories.get(relative);
     requireRelease(children, 'path missing');
+
     if (scratch.has(relative)) return;
+
     for (const name of [...children].sort()) {
       const child = relative + '/' + name;
+
       if (excluded.has(name) && directories.has(child)) continue;
       append(child);
     }
   }
+
   for (const { path: relative } of releaseSourceRoots) append(relative);
+
   return { source_binding: releaseDigest(JSON.stringify(entries)), entries };
 }
 
@@ -1150,17 +1347,22 @@ function bindMaterializedSource(
   const members = captureMaterializedSourcePaths(workspace.dir);
   const root = members[0]?.stat;
   const owner = workspace.exactIdentity;
+
   if (!root?.isDirectory() || !owner || root.dev !== owner.dev || root.ino !== owner.ino) return null;
 
   const files = new Map<string, string>();
   const sizes = new Map<string, bigint>();
+
   for (const entry of entries) {
     const bytes = blobs.get(entry.oid);
+
     if (!bytes) return null;
     files.set(entry.path, releaseDigest(bytes));
     sizes.set(entry.path, BigInt(bytes.length));
   }
+
   const directories = committedSourceDirectories(files);
+
   if (
     members.length !== files.size + directories.size ||
     members.some((member) =>
@@ -1171,15 +1373,18 @@ function bindMaterializedSource(
 
   const binding = committedInventoryBinding(directories, files);
   const matchesSource = () => matchesMaterializedSourcePaths(members, files);
+
   if (binding.source_binding !== expected || !matchesSource()) return null;
   const sourceEntries = Object.freeze(binding.entries.map((entry) => Object.freeze(entry)));
   const snapshot = Object.freeze({ source_binding: binding.source_binding, entries: sourceEntries });
+
   return Object.freeze({
     [committedSourceBrand]: true as const,
     sourceRoot: workspace.dir,
     matchesSource,
     readBinding() {
       requireRelease(matchesSource(), 'committed Source changed');
+
       return snapshot;
     },
   });
@@ -1193,6 +1398,7 @@ function readCommittedReleaseTree(root: string, commit: string, linuxInstaller: 
     'committed Source root must be a real directory',
   );
   const base = realpathSync(root);
+
   const [top, resolved, ...extra] = committedGit(base, [
     'rev-parse',
     '--show-toplevel',
@@ -1202,6 +1408,7 @@ function readCommittedReleaseTree(root: string, commit: string, linuxInstaller: 
     .toString('utf8')
     .trimEnd()
     .split(/\r?\n/);
+
   requireRelease(
     typeof top === 'string' && path.isAbsolute(top) && extra.length === 0,
     'committed Source repository root differs',
@@ -1218,6 +1425,7 @@ function readCommittedReleaseTree(root: string, commit: string, linuxInstaller: 
     'committed Source has duplicate paths',
   );
   const blobs = committedSourceBlobs(base, [...new Set(entries.map((entry) => entry.oid))]);
+
   return { repositoryRoot: base, entries, blobs };
 }
 
@@ -1234,13 +1442,16 @@ export function readCommittedReleaseEvidence(
   } = {},
 ): CommittedReleaseEvidence {
   const { repositoryRoot, entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
+
   const hashes = new Map(
     entries.map((entry) => {
       const bytes = blobs.get(entry.oid);
       requireRelease(bytes, 'committed Source blob is missing');
+
       return [entry.path, releaseDigest(bytes)];
     }),
   );
+
   const { source_binding } = committedInventoryBinding(committedSourceDirectories(hashes), hashes);
   requireRelease(
     expectedSourceBinding === undefined || source_binding === expectedSourceBinding,
@@ -1251,6 +1462,7 @@ export function readCommittedReleaseEvidence(
   requireRelease(manifest && manifest.length <= 8 * 1024 * 1024, 'committed package manifest is missing or oversized');
   const installerEntry = entries.find((entry) => entry.path === 'install/install.sh');
   const installer = installerEntry && blobs.get(installerEntry.oid);
+
   return Object.freeze({
     [committedReleaseEvidenceBrand]: true as const,
     repositoryRoot,
@@ -1279,6 +1491,7 @@ export function materializeCommittedReleaseSource(
   const { entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
   const workspace = ownedTempWorkspace('vida-committed-source-');
   const temporary = workspace.dir;
+
   const release = () => {
     const status = workspace.cleanup();
     requireRelease(
@@ -1286,6 +1499,7 @@ export function materializeCommittedReleaseSource(
       'committed Source cleanup ownership UNKNOWN: ' + temporary,
     );
   };
+
   try {
     for (const entry of entries) {
       const file = path.join(temporary, ...entry.path.split('/'));
@@ -1294,11 +1508,14 @@ export function materializeCommittedReleaseSource(
       requireRelease(bytes !== undefined, 'committed Source blob is missing');
       writeFileSync(file, bytes, { flag: 'wx', mode: entry.mode === '100755' ? 0o755 : 0o644 });
     }
+
     const boundSource =
       expectedSourceBinding === undefined
         ? undefined
         : bindMaterializedSource(workspace, expectedSourceBinding, entries, blobs);
+
     requireRelease(expectedSourceBinding === undefined || boundSource, 'native pair committed Source differs');
+
     return {
       sourceRoot: temporary,
       matchesSource: boundSource?.matchesSource,
@@ -1317,6 +1534,7 @@ export function materializeCommittedReleaseSource(
 
 export function withCommittedReleaseSource<T>(root: string, commit: string, action: (sourceRoot: string) => T): T {
   const materialized = materializeCommittedReleaseSource(root, commit);
+
   return withWorkspaceDatabaseClose(
     materialized,
     () => action(materialized.sourceRoot),
@@ -1327,19 +1545,24 @@ export function withCommittedReleaseSource<T>(root: string, commit: string, acti
 
 export function retargetStateRelative(operation: string): string {
   requireRelease(releaseIdPattern.test(operation), 'operation invalid');
+
   return '.agent/work/agent-local-release/' + operation + '/retarget/state.json';
 }
 
 export function assertReleaseRetargetSettled(root: string, operation: string): void {
   const file = releasePath(root, retargetStateRelative(operation), true);
   const planFile = releasePath(root, '.agent/work/agent-local-release/' + operation + '/retarget/plan.json', true);
+
   if (!existsSync(file)) {
     requireRelease(!existsSync(planFile), 'retarget repair missing phase');
+
     return;
   }
+
   const state: unknown = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(readReleaseBytes(root, retargetStateRelative(operation))),
   );
+
   requireRelease(isRecord(state), 'retarget state must be an object');
   const { digest, ...body } = state;
   requireRelease(
@@ -1351,11 +1574,13 @@ export function assertReleaseRetargetSettled(root: string, operation: string): v
       digest === releaseDigest(releaseJSON(body)),
     'retarget repair active or invalid',
   );
+
   const plan: unknown = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(
       readReleaseBytes(root, '.agent/work/agent-local-release/' + operation + '/retarget/plan.json'),
     ),
   );
+
   requireRelease(isRecord(plan) && isRecord(plan.release_after), 'retarget plan afterimage must be an object');
   const { digest: planDigest, ...planBody } = plan;
   requireRelease(
@@ -1394,6 +1619,7 @@ export type PublicationQualificationRow = {
   candidate_sha256: string;
   installer_sha256: string;
 };
+
 export type PublicationQualification = {
   schema: 'VidaPublicationQualification/v1';
   operation_id: string;
@@ -1421,21 +1647,27 @@ export type PublicationQualification = {
   producers: PublicationQualificationRow[];
   digest: string;
 };
+
 function qualificationKeys(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
   return isRecord(value) && releaseJSON(Object.keys(value).sort()) === releaseJSON([...fields].sort());
 }
+
 function qualificationHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
+
 function qualificationNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
+
 function qualificationProviderId(value: unknown): value is string {
   return typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
 }
+
 function qualificationFields(value: unknown, expected: Record<string, unknown>): value is Record<string, unknown> {
   return isRecord(value) && Object.entries(expected).every(([key, expectedValue]) => value[key] === expectedValue);
 }
+
 function qualificationRun(
   value: unknown,
   runId: string,
@@ -1458,6 +1690,7 @@ function qualificationRun(
     qualificationFields(value.head_repository, { id: 1340911900 })
   );
 }
+
 function qualificationJob(
   value: unknown,
   id: number,
@@ -1474,6 +1707,7 @@ function qualificationJob(
     conclusion: 'success',
   });
 }
+
 function qualificationArtifact(
   value: unknown,
   id: number,
@@ -1492,6 +1726,7 @@ function qualificationArtifact(
     })
   );
 }
+
 function qualificationRow(value: unknown): value is PublicationQualificationRow {
   if (
     !qualificationKeys(value, [
@@ -1513,6 +1748,7 @@ function qualificationRow(value: unknown): value is PublicationQualificationRow 
     ])
   )
     return false;
+
   return (
     (value.target === 'bun-linux-x64' || value.target === 'bun-windows-x64') &&
     qualificationHash(value.request_id) &&
@@ -1532,6 +1768,7 @@ function qualificationRow(value: unknown): value is PublicationQualificationRow 
     ].every((key) => qualificationHash(value[key]))
   );
 }
+
 function qualificationDirectory(
   root: string,
   relative: string,
@@ -1549,16 +1786,21 @@ function qualificationDirectory(
     'qualification custody inventory differs',
   );
 }
+
 function qualificationClaimAsset(assets: unknown[], file: string, bytes: number, sha256: string): boolean {
   const matches = assets.filter((asset) => isRecord(asset) && asset.file === file);
+
   return matches.length === 1 && isRecord(matches[0]) && matches[0].bytes === bytes && matches[0].sha256 === sha256;
 }
+
 function qualificationJobStep(job: Record<string, unknown>, name: string): boolean {
   if (!isUnknownArray(job.steps) || typeof job.started_at !== 'string' || typeof job.completed_at !== 'string')
     return false;
   const matches = job.steps.filter((step: unknown) => isRecord(step) && step.name === name);
+
   if (matches.length !== 1 || !isRecord(matches[0])) return false;
   const step = matches[0];
+
   if (
     !qualificationFields(step, { status: 'completed', conclusion: 'success' }) ||
     !qualificationNumber(step.number) ||
@@ -1566,10 +1808,13 @@ function qualificationJobStep(job: Record<string, unknown>, name: string): boole
     typeof step.completed_at !== 'string'
   )
     return false;
+
   const start = Date.parse(job.started_at),
     end = Date.parse(job.completed_at);
+
   const stepStart = Date.parse(step.started_at),
     stepEnd = Date.parse(step.completed_at);
+
   return (
     [start, end, stepStart, stepEnd].every(Number.isFinite) &&
     start <= stepStart &&
@@ -1577,6 +1822,7 @@ function qualificationJobStep(job: Record<string, unknown>, name: string): boole
     stepEnd <= end
   );
 }
+
 function qualificationArtifactInterval(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
   if (
     typeof job.started_at !== 'string' ||
@@ -1584,15 +1830,19 @@ function qualificationArtifactInterval(job: Record<string, unknown>, artifact: R
     typeof artifact.created_at !== 'string'
   )
     return false;
+
   const start = Date.parse(job.started_at),
     end = Date.parse(job.completed_at),
     created = Date.parse(artifact.created_at);
+
   return [start, end, created].every(Number.isFinite) && start <= created && created <= end;
 }
+
 function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
   if (!isUnknownArray(job.steps) || typeof artifact.created_at !== 'string') return false;
   const publish = job.steps.find((step: unknown) => isRecord(step) && step.name === 'publish-release');
   const upload = job.steps.find((step: unknown) => isRecord(step) && step.name === 'upload-publication-receipt');
+
   if (
     !isRecord(publish) ||
     !isRecord(upload) ||
@@ -1602,12 +1852,14 @@ function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Rec
     typeof upload.started_at !== 'string'
   )
     return false;
+
   return (
     publish.number < upload.number &&
     Date.parse(publish.completed_at) <= Date.parse(upload.started_at) &&
     Date.parse(publish.completed_at) <= Date.parse(artifact.created_at)
   );
 }
+
 function qualificationValue(value: unknown): value is PublicationQualification {
   if (
     !qualificationKeys(value, [
@@ -1641,6 +1893,7 @@ function qualificationValue(value: unknown): value is PublicationQualification {
   )
     return false;
   const pub = value.publication;
+
   return (
     value.schema === 'VidaPublicationQualification/v1' &&
     typeof value.operation_id === 'string' &&
@@ -1670,6 +1923,7 @@ function qualificationValue(value: unknown): value is PublicationQualification {
   );
 }
 /** Read the final marker and its retained pair; missing or changed bytes fail closed. */
+
 export function readPublicationQualification(
   root: string,
   operation: string,
@@ -1682,12 +1936,15 @@ export function readPublicationQualification(
   );
   const base = `.agent/work/agent-local-release/${operation}/publication-qualification/${runId}-${attempt}`;
   const captured: Array<{ relative: string; sha256: string; limit: number }> = [];
+
   const readBoundHashed = (relative: string, limit = 8 * 1024 * 1024) => {
     const result = readReleaseBytes(root, relative, limit);
     const sha256 = releaseDigest(result);
     captured.push({ relative, sha256, limit });
+
     return { bytes: result, sha256 };
   };
+
   const readBound = (relative: string, limit?: number): Buffer => readBoundHashed(relative, limit).bytes;
   const bytes = readBound(`${base}/qualification.json`);
   const value: unknown = JSON.parse(bytes.toString('utf8'));
@@ -1704,6 +1961,7 @@ export function readPublicationQualification(
     'publication qualification identity differs',
   );
   const pub = value.publication;
+
   const checkInventory = () => {
     qualificationDirectory(
       root,
@@ -1721,6 +1979,7 @@ export function readPublicationQualification(
       ],
       ['linux', 'windows'],
     );
+
     for (const target of ['linux', 'windows']) {
       qualificationDirectory(root, `${base}/${target}`, [
         `vida-agent-${value.version}.tgz`,
@@ -1733,10 +1992,13 @@ export function readPublicationQualification(
       ]);
     }
   };
+
   checkInventory();
+
   const journal = parseReleaseState(
     JSON.parse(readBound(`.agent/work/agent-local-release/${operation}/release.json`).toString('utf8')),
   );
+
   requireRelease(
     journal.operation_id === operation &&
       journal.version === value.version &&
@@ -1798,9 +2060,11 @@ export function readPublicationQualification(
   const { digest: intentDigest, ...intentBody } = intent;
   const { sha256: beforeJournalHash } = readBoundHashed(`${base}/before-journal.json`);
   requireRelease(intent.initial_journal_sha256 === beforeJournalHash, 'qualification beforeimage differs');
+
   const { bytes: selectionBytes, sha256: selectionHash } = readBoundHashed(
     `.agent/work/agent-local-release/${operation}/native-pair.json`,
   );
+
   const selection: unknown = JSON.parse(selectionBytes.toString('utf8'));
   requireRelease(
     typeof intentDigest === 'string' &&
@@ -1890,6 +2154,7 @@ export function readPublicationQualification(
   requireRelease(formationDigest === releaseDigest(releaseJSON(formationBody)), 'publication formation digest differs');
   requireRelease(claim.assets.length === 9, 'publication asset inventory differs');
   const proofCandidates: Array<Record<string, unknown>> = [];
+
   for (const [index, row] of value.producers.entries()) {
     const expectedTarget = index === 0 ? 'bun-linux-x64' : 'bun-windows-x64';
     const formed = formation.targets[index];
@@ -1934,15 +2199,19 @@ export function readPublicationQualification(
     );
     const { request_id: requestId, ...requestBody } = request;
     requireRelease(requestId === releaseDigest(releaseJSON(requestBody)), 'producer request digest differs');
+
     const { bytes: result, sha256: resultHash } = readBoundHashed(
       `.agent/work/agent-local-release/${operation}/ci/${row.request_id}/result.json`,
     );
+
     const resultValue: unknown = JSON.parse(result.toString('utf8'));
     const dir = `${base}/${index === 0 ? 'linux' : 'windows'}`;
+
     const { bytes: archive, sha256: archiveHash } = readBoundHashed(
       `${dir}/vida-agent-${value.version}.tgz`,
       240 * 1024 * 1024,
     );
+
     const { bytes: provider, sha256: providerHash } = readBoundHashed(`${dir}/provider.json`);
     const { bytes: manifest, sha256: manifestHash } = readBoundHashed(`${dir}/manifest.json`);
     const { bytes: nativeResult, sha256: nativeResultHash } = readBoundHashed(`${dir}/native-result.json`, 1024 * 1024);
@@ -2078,9 +2347,11 @@ export function readPublicationQualification(
       'retained producer manifest identity differs',
     );
     const suffix = index === 0 ? 'linux-x64' : 'windows-x64';
+
     const sums = Buffer.from(
       `${row.manifest_sha256}  vida-agent-${row.target}.manifest.json\n${manifestValue.asset.sha256}  ${manifestValue.asset.file}\n`,
     );
+
     requireRelease(
       qualificationClaimAsset(
         claim.assets,
@@ -2118,6 +2389,7 @@ export function readPublicationQualification(
       },
     });
   }
+
   const provenance = Buffer.from(
     releaseJSON({
       schema: 'VidaGitHubProducerProof/v1',
@@ -2128,6 +2400,7 @@ export function readPublicationQualification(
       candidates: proofCandidates,
     }) + '\n',
   );
+
   requireRelease(
     qualificationClaimAsset(claim.assets, 'publication-provenance.json', provenance.length, releaseDigest(provenance)),
     'retained publication provenance differs',
@@ -2140,6 +2413,7 @@ export function readPublicationQualification(
     'publication qualification changed during read',
   );
   checkInventory();
+
   return value;
 }
 
@@ -2164,5 +2438,6 @@ export function readUniquePublicationQualification(root: string, operation: stri
   );
   const qualification = readPublicationQualification(root, operation, match[1], Number(match[2]));
   qualificationDirectory(root, parent, [], [entry.name]);
+
   return qualification;
 }

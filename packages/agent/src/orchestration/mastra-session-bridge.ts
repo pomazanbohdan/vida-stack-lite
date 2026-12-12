@@ -7,7 +7,9 @@ import {
   sessionBridgeDatabasePath,
   sessionBridgeDatabaseRelativePath,
 } from '../config/project-paths.js';
+
 export { sessionBridgeDatabasePath } from '../config/project-paths.js';
+
 import { createStep, createWorkflow } from '@mastra/core/workflows';
 import { Mastra } from '@mastra/core/mastra';
 import { LibSQLStore } from '@mastra/libsql';
@@ -27,7 +29,9 @@ import {
 } from './initial-source-continuation.js';
 import type { WorkflowLifecycleRisk } from './workflow-plan.js';
 import { configuredContextForStage } from './configured-context.js';
+
 export { configuredContextForStage } from './configured-context.js';
+
 import { parseObservedValidatorVerdict } from './observed-validation.js';
 import { parseObservedTesterVerdict } from './observed-testing.js';
 import { createSessionActionProjector, type SessionHandoffContext } from './session-handoff.js';
@@ -57,6 +61,7 @@ import {
   requireBridge,
 } from './mastra-session-bridge-contract.js';
 import type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
+
 export {
   sessionBridgeRunId,
   parseSessionBridgeObservation,
@@ -64,6 +69,7 @@ export {
   parseSessionBridgeRunState,
   buildSessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
+
 export type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
 
 const suspendSchema = z.object({ requests: z.array(requestSchema).min(1) });
@@ -88,6 +94,7 @@ interface InitialSourceContinuationKey {
 function workflowDatabaseIdentity(file: string): string {
   const stat = lstatSync(file, { bigint: true });
   requireBridge(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n, 'Mastra database path is unsafe');
+
   return `${stat.dev}:${stat.ino}`;
 }
 
@@ -96,6 +103,7 @@ async function prepareWorkflowStorageSeed(): Promise<Buffer> {
   let client: ReturnType<typeof createInMemoryBunSqliteClient> | undefined;
   let store: LibSQLStore | undefined;
   let image: Buffer;
+
   try {
     client = createInMemoryBunSqliteClient(memory);
     store = new LibSQLStore({ id: 'vida-workflow-state', client });
@@ -108,11 +116,14 @@ async function prepareWorkflowStorageSeed(): Promise<Buffer> {
       else if (client) await client.close();
       else memory.close(true);
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Mastra seed preparation and close failed');
+      throw new AggregateError([error, cleanup], 'Mastra seed preparation and close failed', { cause: cleanup });
     }
+
     throw error;
   }
+
   await store.close();
+
   return image;
 }
 
@@ -126,10 +137,12 @@ async function initializeWorkflowStorage(
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const relative = sessionBridgeDatabaseRelativePath(config);
   const admission = acquireStorageReadAdmission(repositoryRoot, workspaceId, relative);
+
   try {
     access.ensureDirectory(config.control.work_root, 'Mastra workflow storage root');
     const databasePath = sessionBridgeDatabasePath(repositoryRoot, config);
     let seedIdentity: string | undefined;
+
     if (!access.fileExists(relative, 'Mastra workflow database')) {
       requireBridge(
         relative !== PROJECT_WORKSPACE_DATABASE_PATH,
@@ -138,6 +151,7 @@ async function initializeWorkflowStorage(
       const image = await prepareWorkflowStorageSeed();
       requireBridge(image.length > 0 && image.length <= 8 * 1024 * 1024, 'workflow schema seed exceeds bound');
       const digest = createHash('sha256').update(image).digest('hex');
+
       for (const suffix of ['-journal', '-wal', '-shm'])
         requireBridge(!access.fileExists(relative + suffix, 'workflow seed sidecars'), 'workflow seed sidecar exists');
       assertProducer();
@@ -150,11 +164,13 @@ async function initializeWorkflowStorage(
         'workflow seed publication disagrees with prepared bytes',
       );
     }
+
     assertProducer();
     const before = workflowDatabaseIdentity(databasePath);
     requireBridge(seedIdentity === undefined || seedIdentity === before, 'Mastra database seed was substituted');
     const client = openBunSqliteClient(repositoryRoot, relative, workspaceId, admission);
     let storage: LibSQLStore | undefined;
+
     try {
       storage = new LibSQLStore({ id: 'vida-workflow-state', client });
       assertProducer();
@@ -164,22 +180,29 @@ async function initializeWorkflowStorage(
         workflowDatabaseIdentity(databasePath) === before,
         'Mastra database was substituted during initialization',
       );
+
       return storage;
     } catch (error) {
       try {
         if (storage) await storage.close();
         else await client.close();
       } catch (cleanup) {
-        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed');
+        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed', {
+          cause: cleanup,
+        });
       }
+
       throw error;
     }
   } catch (error) {
     try {
       admission.close();
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Mastra admission and initialization cleanup failed');
+      throw new AggregateError([error, cleanup], 'Mastra admission and initialization cleanup failed', {
+        cause: cleanup,
+      });
     }
+
     throw error;
   }
 }
@@ -256,6 +279,7 @@ export class MastraSessionBridge {
     const workflowId = args.workflowId;
     const workspaceId = args.workspaceId;
     const ledger = args.ledger;
+
     const {
       selection,
       context,
@@ -273,6 +297,7 @@ export class MastraSessionBridge {
       initialSourceContinuation: args.initialSourceContinuation,
       projectIds: args.projectIds,
     });
+
     requireBridge(ledger instanceof MastraSessionLedger, 'Actual configured producer ledger is required');
     const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
     requireBridge(
@@ -284,6 +309,7 @@ export class MastraSessionBridge {
     const correctiveExecution = suppliedCorrection ? correctiveExecutionSchema.parse(suppliedCorrection) : undefined;
     let currentIdentity: WorkIdentity | undefined;
     let initialReceipt: InitialSourceContinuationReceipt | null = null;
+
     if (configuredFrontier) {
       requireBridge(!initialSourceContinuation, 'configured and initial-source receipts cannot share one run');
     } else {
@@ -294,6 +320,7 @@ export class MastraSessionBridge {
         integrations_digest: currentProject.integrations_digest,
         work_id: context.work_id,
       };
+
       if (initialSourceContinuation) {
         requireBridge(
           initialSourceContinuation.attempt === context.attempt &&
@@ -301,12 +328,15 @@ export class MastraSessionBridge {
           'initial-source continuation identity differs from current ProjectContext',
         );
       }
+
       initialReceipt = ledger.readInitialSourceContinuationReceipt(currentIdentity, context.attempt);
       requireBridge(!initialSourceContinuation || initialReceipt, 'initial-source Host receipt is missing');
       requireBridge(!initialReceipt || !correctiveExecution, 'initial-source continuation cannot use a corrective run');
     }
+
     const baseRunId = sessionBridgeRunId(workspaceId, context, workflowId);
     requireBridge(!correctiveExecution || correctiveExecution.base_run_id === baseRunId, 'corrective base run differs');
+
     if (initialReceipt) {
       requireBridge(currentIdentity, 'initial-source ProjectContext identity is missing');
       const validated = validateInitialSourceContinuationReceipt(initialReceipt);
@@ -317,9 +347,11 @@ export class MastraSessionBridge {
         'initial-source Host receipt differs from the current producer identity',
       );
     }
+
     let configuredReceipt: ConfiguredFrontierReceipt | undefined;
     let configuredRecovery: FailedPrewriterRecoveryReceipt | null = null;
     let runId = correctiveExecution?.engine_run_id ?? initialReceipt?.prior_work.execution.run_id ?? baseRunId;
+
     if (configuredFrontier) {
       requireBridge(!correctiveExecution, 'configured frontier cannot use a corrective run');
       const { identity, attempt } = configuredFrontier;
@@ -337,11 +369,13 @@ export class MastraSessionBridge {
       requireBridge(stored.request.action.kind === 'configured_frontier', 'configured-frontier receipt kind differs');
       configuredRecovery = ledger.hostState.readFailedPrewriterRecoveryReceipt(identity, attempt);
       const runtimeCodeContinuations = ledger.hostState.readQualifiedRuntimeCodeContinuations(identity, attempt);
+
       const effective = effectiveConfiguredFrontier({
         original: stored as ConfiguredFrontierReceipt,
         recovery: configuredRecovery,
         runtimeCodeContinuations,
       });
+
       requireBridge(
         stored.request.action.kind === 'configured_frontier' &&
           stored.attempt === attempt &&
@@ -368,6 +402,7 @@ export class MastraSessionBridge {
         'configured-frontier current Work differs from the stored receipt',
       );
       configuredReceipt = stored as ConfiguredFrontierReceipt;
+
       const binding: SessionEngineBinding = {
         repositoryRoot,
         config,
@@ -377,27 +412,33 @@ export class MastraSessionBridge {
         runId,
         ...(lifecycleRisk === undefined ? {} : { lifecycleRisk }),
       };
+
       const preflight = readConfiguredContinuationSessionEngineSnapshot(
         binding,
         configuredReceipt,
         configuredRecovery,
         runtimeCodeContinuations,
       );
+
       requireBridge(
         preflight.status === 'suspended',
         'configured-frontier run has no resumable current graph frontier',
       );
     }
+
     const effectiveLifecycleRisk =
       configuredReceipt?.prior_work.lifecycle.risk ?? initialReceipt?.prior_work.lifecycle.risk ?? lifecycleRisk;
+
     const actionProjector = createSessionActionProjector(config, selection, workflowId, effectiveLifecycleRisk);
     const configDigest = runtimeConfigDigest(config);
+
     const workflow = createWorkflow({
       id: workflowId,
       inputSchema: runStateSchema,
       outputSchema: runStateSchema,
       description: 'Configured VIDA session workflow with durable agent handoff.',
     });
+
     for (const waveIndex of actionProjector.executableWaveIndices(correctiveExecution?.stage_ids)) {
       workflow.then(
         createStep({
@@ -448,6 +489,7 @@ export class MastraSessionBridge {
                 isDeepStrictEqual(resumeData.observations, [parseSessionBridgeObservation(initialItem.observation)]),
               retainedInputResume =
                 !!resumeData && (configuredBoundaryInput || (initialBoundaryInput && initialResumeMatches));
+
             requireBridge(
               inputData.config_digest === configDigest || retainedInputResume,
               'Mastra configuration changed during attempt',
@@ -458,6 +500,7 @@ export class MastraSessionBridge {
             );
             const actions = actionProjector.actionsForWave(context, waveIndex, [], correctiveExecution);
             requireBridge(actions.length > 0, 'Mastra wave has no executable assignments');
+
             const requests = actions.map((action) =>
               buildSessionBridgeRequest({
                 runId,
@@ -477,6 +520,7 @@ export class MastraSessionBridge {
                 ...(correctiveExecution ? { correctiveExecution } : {}),
               }),
             );
+
             if (!resumeData) return await suspend({ requests });
             const expected = new Set(requests.map((request) => request.action_id));
             requireBridge(resumeData.observations.length === expected.size, 'Mastra wave observation count differs');
@@ -489,6 +533,7 @@ export class MastraSessionBridge {
               resumeData.observations.every((entry) => entry.output_digest === canonicalJsonDigest(entry.summary)),
               'Mastra wave observation digest differs',
             );
+
             for (const action of actions.filter(
               (entry) => entry.stage_kind === 'validate' && entry.produces.includes('ValidationReceipt/v1'),
             )) {
@@ -496,15 +541,18 @@ export class MastraSessionBridge {
               requireBridge(observed, 'Mastra validator observation is missing');
               parseObservedValidatorVerdict(observed);
             }
+
             for (const action of actions.filter((entry) => entry.stage_kind === 'test')) {
               const observed = resumeData.observations.find((entry) => entry.action_id === action.action_id);
               requireBridge(observed, 'Mastra tester observation is missing');
               parseObservedTesterVerdict(observed);
             }
+
             requireBridge(
               resumeData.observations.every((entry) => entry.status === 'reported_complete'),
               'Mastra wave contains a failed agent result',
             );
+
             return {
               ...inputData,
               config_digest: configDigest,
@@ -515,10 +563,13 @@ export class MastraSessionBridge {
         }),
       );
     }
+
     workflow.commit();
+
     if (initialReceipt) {
       const currentJournal = ledger.resume(context.work_id, context.attempt);
       requireBridge(currentJournal, 'initial-source Host receipt has no current Journal');
+
       const binding: SessionEngineBinding = {
         repositoryRoot,
         config,
@@ -528,18 +579,22 @@ export class MastraSessionBridge {
         runId,
         ...(lifecycleRisk === undefined ? {} : { lifecycleRisk }),
       };
+
       requireBridge(currentIdentity, 'initial-source current ProjectContext identity is missing');
       const currentHost = ledger.hostState.readHostStateSnapshot(currentIdentity);
       requireBridge(currentHost.work, 'initial-source current Host Work is missing');
+
       const frontierCodeRebind = ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
         currentIdentity,
         context.attempt,
         initialReceipt.continuation_id,
       );
+
       const completedSourceReportRecovery = ledger.hostState.readCompletedSourceReportRecoveryReceipt(
         currentIdentity,
         context.attempt,
       );
+
       readInitialSourceContinuationSessionEngineSnapshot(
         binding,
         initialReceipt,
@@ -549,6 +604,7 @@ export class MastraSessionBridge {
         completedSourceReportRecovery,
       );
     }
+
     const producer = ledger.beginSessionProducer({
       selection,
       context,
@@ -557,13 +613,17 @@ export class MastraSessionBridge {
       projectIds,
       phase: 'initialize',
     });
+
     ledger.hostState.assertSessionProducerCurrent(producer);
+
     const storage = await initializeWorkflowStorage(repositoryRoot, config, () =>
       ledger.hostState.assertSessionProducerCurrent(producer),
     );
+
     try {
       ledger.hostState.assertSessionProducerCurrent(producer);
       new Mastra({ workflows: { configuredWorkflow: workflow }, storage, logger: false });
+
       const bridge = new MastraSessionBridge(
         workflow,
         storage,
@@ -587,17 +647,22 @@ export class MastraSessionBridge {
             }
           : undefined,
       );
+
       ledger.hostState.settleSessionProducer(
         producer,
         ledger.resume(context.work_id, context.attempt)?.version ?? null,
       );
+
       return bridge;
     } catch (error) {
       try {
         await storage.close();
       } catch (cleanup) {
-        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed');
+        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed', {
+          cause: cleanup,
+        });
       }
+
       throw error;
     }
   }
@@ -609,6 +674,7 @@ export class MastraSessionBridge {
   async snapshot(): Promise<SessionBridgeSnapshot | null> {
     this.#assertEngineFile();
     const view = this.#configuredFrontier ? this.#readConfiguredFrontierView() : null;
+
     const snapshot = this.#configuredFrontier
       ? readConfiguredContinuationSessionEngineSnapshot(
           this.#binding,
@@ -619,7 +685,9 @@ export class MastraSessionBridge {
       : this.#initialSourceContinuation
         ? this.#readInitialSourceContinuationView()
         : readSessionEngineSnapshot({ ...this.#binding, correctiveExecution: this.#correctiveExecution });
+
     this.#assertEngineFile();
+
     return snapshot;
   }
 
@@ -629,15 +697,18 @@ export class MastraSessionBridge {
     const receipt = this.#ledger.hostState.readDeliveredWorkContinuationReceipt(key.identity, key.attempt);
     requireBridge(receipt?.request.action.kind === 'configured_frontier', 'configured-frontier receipt missing');
     const recovery = this.#ledger.hostState.readFailedPrewriterRecoveryReceipt(key.identity, key.attempt);
+
     const runtimeCodeContinuations = this.#ledger.hostState.readQualifiedRuntimeCodeContinuations(
       key.identity,
       key.attempt,
     );
+
     const effective = effectiveConfiguredFrontier({
       original: receipt as ConfiguredFrontierReceipt,
       recovery,
       runtimeCodeContinuations,
     });
+
     requireBridge(
       receipt &&
         receipt.request.action.kind === 'configured_frontier' &&
@@ -661,6 +732,7 @@ export class MastraSessionBridge {
         host.work.execution.status === 'active',
       'configured-frontier current Work no longer matches its stored receipt',
     );
+
     return { original: receipt as ConfiguredFrontierReceipt, recovery, runtimeCodeContinuations };
   }
 
@@ -670,8 +742,11 @@ export class MastraSessionBridge {
     resumeIntent?: { stepId: string; observations: readonly SessionBridgeObservation[] },
   ) {
     this.#assertEngineFile();
+
     if (this.#configuredFrontier) this.#readConfiguredFrontierView();
+
     if (this.#initialSourceContinuation) this.#readInitialSourceContinuationView();
+
     return this.#ledger.beginSessionProducer({
       ...this.#binding,
       projectIds: this.#projectIds,
@@ -694,15 +769,18 @@ export class MastraSessionBridge {
     requireBridge(journal, 'initial-source current Journal is missing');
     const currentHost = this.#ledger.hostState.readHostStateSnapshot(key.identity);
     requireBridge(currentHost.work, 'initial-source current Host Work is missing');
+
     const frontierCodeRebind = this.#ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
       key.identity,
       key.attempt,
       receipt.continuation_id,
     );
+
     const completedSourceReportRecovery = this.#ledger.hostState.readCompletedSourceReportRecoveryReceipt(
       key.identity,
       key.attempt,
     );
+
     return readInitialSourceContinuationSessionEngineSnapshot(
       this.#binding,
       receipt,
@@ -715,6 +793,7 @@ export class MastraSessionBridge {
 
   async #assertInitialSourceSynthesisIsCanonical(): Promise<void> {
     const key = this.#initialSourceContinuation;
+
     if (!key) return;
     const receipt = this.#ledger.readInitialSourceContinuationReceipt(key.identity, key.attempt);
     requireBridge(receipt, 'initial-source Host receipt is missing');
@@ -724,24 +803,34 @@ export class MastraSessionBridge {
     );
     const journal = this.#ledger.resume(this.#context.work_id, this.#context.attempt);
     requireBridge(journal, 'initial-source current Journal is missing');
+
     if (journal.state.step_id !== 'wave-0') return;
+
     const request = receipt.request.currentInitialRequest,
       stage = this.#binding.config.workflows[request.workflow_id]?.stages.find(
         (entry) => entry.id === request.stage_id,
       );
+
     requireBridge(stage, 'initial-source current synthesis stage is missing');
+
     if (!stage.produces.includes('ResearchSynthesis/v1')) return;
     const item = journal.state.items.find((entry) => entry.request.action_id === request.action_id);
+
     if (!item?.observation || item.observation.status !== 'reported_complete') return;
     requireBridge(item.issue_id, 'initial-source synthesis has no issued action');
+
     const activation = item.research_activation,
       plan = item.research_normalization;
+
     requireBridge(activation, 'initial-source synthesis activation is missing');
     requireBridge(plan, 'initial-source synthesis normalization is missing');
+
     const identity = key.identity,
       host = this.#ledger.hostState.readHostStateSnapshot(identity),
       work = host.work;
+
     requireBridge(work, 'initial-source synthesis Host work is missing');
+
     const matchingArtifacts = work.artifacts.filter(
       (artifact) =>
         artifact.schema === 'ResearchSynthesis/v1' &&
@@ -749,23 +838,29 @@ export class MastraSessionBridge {
         artifact.path === plan.record_path &&
         artifact.sha256 === plan.record_sha256,
     );
+
     requireBridge(matchingArtifacts.length === 1, 'initial-source synthesis has no unique admitted artifact');
     const artifact = matchingArtifacts[0]!;
+
     const bytes = requireSafeRepositoryAccess(this.#binding.repositoryRoot).readBytes(
       artifact.path,
       'initial-source normalized synthesis',
     );
+
     requireBridge(
       bytes.length <= 64 * 1024 && createHash('sha256').update(bytes).digest('hex') === artifact.sha256,
       'initial-source normalized synthesis bytes changed',
     );
     let raw: unknown;
+
     try {
       raw = JSON.parse(bytes.toString('utf8'));
     } catch {
       throw new Error('initial-source normalized synthesis is not JSON');
     }
+
     const { readObservedResearchResult, validateResearchSynthesis } = await import('../research-decision.js');
+
     const result = validateResearchSynthesis(raw),
       bindingInput = {
         repositoryRoot: this.#binding.repositoryRoot,
@@ -777,6 +872,7 @@ export class MastraSessionBridge {
       },
       { currentObservedResearchBinding } = await import('./observed-research-binding.js'),
       binding = currentObservedResearchBinding(bindingInput);
+
     requireBridge(
       artifact.artifact_id === result.bundle_id &&
         artifact.source_revision === binding.source_revision &&
@@ -789,6 +885,7 @@ export class MastraSessionBridge {
         canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(work.binding.ac_ids),
       'initial-source normalized synthesis differs from current admitted scope',
     );
+
     const checked = await readObservedResearchResult({
       root: this.#binding.repositoryRoot,
       result,
@@ -800,6 +897,7 @@ export class MastraSessionBridge {
       activation_use: activation.use,
       activation_plan: activation.plan,
     });
+
     requireBridge(
       canonicalJsonDigest(checked) === canonicalJsonDigest(result),
       'initial-source synthesis record is not canonical',
@@ -810,6 +908,7 @@ export class MastraSessionBridge {
     const physical = lstatSync(sessionBridgeDatabasePath(this.#binding.repositoryRoot, this.#binding.config), {
       bigint: true,
     });
+
     requireBridge(
       physical.isFile() &&
         !physical.isSymbolicLink() &&
@@ -832,6 +931,7 @@ export class MastraSessionBridge {
       );
       await this.#assertInitialSourceSynthesisIsCanonical();
     }
+
     const journal = this.#ledger.syncFromSessionProducer(
       producer,
       this.#context.work_id,
@@ -842,6 +942,7 @@ export class MastraSessionBridge {
       source,
       result.status,
     );
+
     this.#ledger.hostState.settleSessionProducer(producer, journal.version);
   }
 
@@ -869,6 +970,7 @@ export class MastraSessionBridge {
     const snapshot = await this.snapshot();
     requireBridge(snapshot, 'Mastra run did not persist a snapshot');
     await this.#syncProducer(producer, snapshot, sourceScope);
+
     return snapshot;
   }
 
@@ -890,6 +992,7 @@ export class MastraSessionBridge {
     const snapshot = await this.snapshot();
     requireBridge(snapshot, 'Mastra resume did not persist a snapshot');
     await this.#syncProducer(producer, snapshot, sourceScope);
+
     return snapshot;
   }
 }

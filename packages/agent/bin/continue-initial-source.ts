@@ -60,6 +60,7 @@ import {
 const requireInitial: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw Error('initial source continuation: ' + message);
 };
+
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 const keys = (value: Record<string, unknown>): string => Object.keys(value).sort(compareText).join(',');
@@ -72,17 +73,21 @@ function exactKeys(value: unknown, expected: readonly string[]): value is Record
 function readBoundedBytes(access: SafeRepositoryAccess, relativePath: string, label: string, limit: number): Buffer {
   const bytes = access.readBytes(relativePath, label);
   requireInitial(bytes.length > 0 && bytes.length <= limit, label + ' exceeds its byte bound');
+
   return bytes;
 }
 
 function parsePlainJson(bytes: Buffer, label: string): Record<string, unknown> {
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw Error(label + ' is not valid JSON');
   }
+
   requireInitial(isPlainRecord(value), label + ' must be a plain JSON record');
+
   return value;
 }
 
@@ -98,6 +103,7 @@ function validateRelativeRequestPath(value: unknown): string {
       value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
     'request path must be a canonical project-relative path',
   );
+
   return value;
 }
 
@@ -107,11 +113,13 @@ function validateRoot(root: string): void {
     'project root must be an absolute canonical path',
   );
   let stat: ReturnType<typeof lstatSync>;
+
   try {
     stat = lstatSync(root);
   } catch {
     throw Error('project root is unavailable');
   }
+
   requireInitial(
     stat.isDirectory() && !stat.isSymbolicLink() && realpathSync(root) === root,
     'project root must be a real directory',
@@ -163,6 +171,7 @@ export function parseWorkItemSelection(value: unknown, team: string): WorkItemSe
   const project = value.project_id;
   const labels = value.labels;
   const riskFlags = value.risk_flags;
+
   if (
     value.schema !== 'WorkItem/v1' ||
     typeof value.id !== 'string' ||
@@ -182,11 +191,14 @@ export function parseWorkItemSelection(value: unknown, team: string): WorkItemSe
     !isTextList(riskFlags)
   )
     throw new Error('initial source continuation: protected work item fields are invalid');
+
   return { team, kind: canonicalKind, intent, project, labels, risk_flags: riskFlags };
 }
+
 function isWorkIdentity(value: unknown): value is WorkIdentity {
   if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
   const projectIds = value.project_ids;
+
   return (
     typeof value.repository_id === 'string' &&
     /^[a-z0-9][a-z0-9-]{0,127}$/.test(value.repository_id) &&
@@ -207,8 +219,10 @@ function validateIdentity(
   nativeSessionHandle: unknown,
 ): { identity: WorkIdentity; attempt: number; nativeSessionHandle: string } {
   if (!isWorkIdentity(identity)) throw new Error('initial source continuation: identity is invalid');
+
   if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt <= 0)
     throw new Error('initial source continuation: attempt is invalid');
+
   if (
     typeof nativeSessionHandle !== 'string' ||
     nativeSessionHandle.length === 0 ||
@@ -217,6 +231,7 @@ function validateIdentity(
     /\p{Cc}/u.test(nativeSessionHandle)
   )
     throw new Error('initial source continuation: native session handle is invalid');
+
   return { identity, attempt, nativeSessionHandle };
 }
 
@@ -242,14 +257,17 @@ function loadBoundProject(
     ),
     'current project configuration differs from the request identity',
   );
+
   return { config, project };
 }
 
 function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['entries'] {
   if (!Array.isArray(value)) return false;
   let priorPath: string | null = null;
+
   for (let index = 0; index < value.length; index++) {
     const entry: unknown = value[index];
+
     if (
       !exactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
       typeof entry.path !== 'string' ||
@@ -260,6 +278,7 @@ function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['e
       (priorPath !== null && priorPath >= entry.path)
     )
       return false;
+
     if (entry.exists) {
       if (
         typeof entry.bytes !== 'number' ||
@@ -272,8 +291,10 @@ function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['e
     } else if (entry.bytes !== null || entry.sha256 !== null) {
       return false;
     }
+
     priorPath = entry.path;
   }
+
   return true;
 }
 
@@ -286,6 +307,7 @@ function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
     !isScopedSourceEntries(value.entries)
   )
     return false;
+
   return value.digest === canonicalJsonDigest({ schema: value.schema, entries: value.entries });
 }
 
@@ -293,6 +315,7 @@ function isInitialUnissuedJournal(value: unknown): value is MastraSessionLedgerS
   if (!isPlainRecord(value)) return false;
   const required = ['schema', 'workspace_id', 'work_id', 'attempt', 'run_id', 'step_id', 'items', 'completed'];
   const allowed = [...required, 'corrective_execution', 'source_scope', 'research_wave_exposure'];
+
   if (
     !required.every((key) => Object.hasOwn(value, key)) ||
     !Object.keys(value).every((key) => allowed.includes(key)) ||
@@ -315,18 +338,22 @@ function isInitialUnissuedJournal(value: unknown): value is MastraSessionLedgerS
   )
     return false;
   const item: unknown = value.items[0];
+
   if (!exactKeys(item, ['request', 'issue_id', 'observation']) || item.issue_id !== null || item.observation !== null)
     return false;
+
   try {
     return same(parseSessionBridgeRequest(item.request), item.request);
   } catch {
     return false;
   }
 }
+
 function readCurrentState(store: HostStateStore, identity: WorkIdentity): InitialSourceContinuationState {
   const captured = store.readWorkSessionSnapshot(identity);
   const host = captured.host;
   const journal = captured.journal;
+
   if (
     !host.work ||
     !host.ledger ||
@@ -338,6 +365,7 @@ function readCurrentState(store: HostStateStore, identity: WorkIdentity): Initia
     journal.attempt !== journal.state.attempt
   )
     throw new Error('initial source continuation: current Work, Ledger or Journal is unavailable');
+
   return {
     work: host.work,
     ledger: host.ledger,
@@ -348,6 +376,7 @@ function readCurrentState(store: HostStateStore, identity: WorkIdentity): Initia
     maintenanceGeneration: host.maintenanceGeneration,
   };
 }
+
 function observeVerifiedCurrent({
   root,
   access,
@@ -384,6 +413,7 @@ function observeVerifiedCurrent({
     intakeReferences.length === 1 && intakeReference?.schema === 'VidaLocalSessionIntake/v1',
     'the exact retained local session intake is unavailable',
   );
+
   if (!intakeReference) throw new Error('initial source continuation: retained intake reference is unavailable');
   const intakeBytes = readBoundedBytes(access, intakeReference.path, 'protected local session intake', 32768);
   const intakeSha256 = sha256(intakeBytes);
@@ -410,18 +440,21 @@ function observeVerifiedCurrent({
       work.contracts.acceptance.schema === 'AcceptanceManifest/v1',
     'accepted Scope or Acceptance contract is unavailable',
   );
+
   const scopeBytes = readBoundedBytes(
     access,
     work.contracts.scope.path,
     'protected accepted Scope',
     MAX_CANONICAL_BYTES,
   );
+
   const acceptanceBytes = readBoundedBytes(
     access,
     work.contracts.acceptance.path,
     'protected accepted Acceptance',
     MAX_CANONICAL_BYTES,
   );
+
   requireInitial(
     sha256(scopeBytes) === work.contracts.scope.sha256 && sha256(acceptanceBytes) === work.contracts.acceptance.sha256,
     'accepted Scope or Acceptance bytes changed',
@@ -434,11 +467,13 @@ function observeVerifiedCurrent({
       reference.decision === 'approved' &&
       reference.disposition === 'current',
   );
+
   const sourceAuthorizationReference = approvals[0];
   requireInitial(
     approvals.length === 1 && sourceAuthorizationReference !== undefined,
     'the original Source permission is missing or ambiguous',
   );
+
   if (!sourceAuthorizationReference)
     throw new Error('initial source continuation: retained Source permission is unavailable');
   requireInitial(
@@ -496,14 +531,17 @@ function observeVerifiedCurrent({
   const selection = parseWorkItemSelection(admittedIntake.work_item, work.binding.team_id);
   const lifecycleRisk = work.lifecycle.risk;
   const runId = work.execution.run_id;
+
   if (typeof runId !== 'string' || runId.length === 0)
     throw new Error('initial source continuation: original run ID is unavailable');
+
   if (lifecycleRisk !== 'low' && lifecycleRisk !== 'medium' && lifecycleRisk !== 'high')
     throw new Error('initial source continuation: original lifecycle risk is unavailable');
   requireInitial(
     selectWorkflow(config, selection).workflow_id === work.binding.workflow_id,
     'current project configuration no longer selects the original workflow',
   );
+
   const priorEngineSnapshot = readSessionEngineSnapshot({
     repositoryRoot: root,
     config,
@@ -517,6 +555,7 @@ function observeVerifiedCurrent({
     runId,
     lifecycleRisk,
   });
+
   requireInitial(
     priorEngineSnapshot &&
       priorEngineSnapshot.run_id === runId &&
@@ -528,6 +567,7 @@ function observeVerifiedCurrent({
       ),
     'retained initial engine snapshot differs from the original unissued Journal',
   );
+
   const currentInitialRequest = projectCurrentInitialSourceRequest({
     repositoryRoot: root,
     config,
@@ -553,10 +593,12 @@ function observeVerifiedCurrent({
       'current config, runtime, Source, permission, intake, engine or request differs from inspection',
     );
   }
+
   requireInitial(
     access.readBytes(requestPath, 'initial source continuation request stability').equals(requestBytes),
     'request bytes changed during continuation inspection',
   );
+
   return {
     config,
     sourceChanges,
@@ -595,6 +637,7 @@ export function continueInitialSource(args: readonly string[]) {
   const mode = args[1];
   const root = args[3];
   const requestArgument = args[5];
+
   if (
     args.length !== 6 ||
     args[0] !== '--mode' ||
@@ -606,22 +649,27 @@ export function continueInitialSource(args: readonly string[]) {
   )
     throw new Error('initial source continuation: usage: --mode inspect|apply --project-root ABS --request REL');
   const inspecting = mode === 'inspect';
+
   if (!inspecting && mode !== 'apply') throw new Error('initial source continuation: mode must be inspect or apply');
   validateRoot(root);
   const requestPath = validateRelativeRequestPath(requestArgument);
   const access = requireSafeRepositoryAccess(root);
+
   const requestBytes = readBoundedBytes(
     access,
     requestPath,
     'initial source continuation request',
     inspecting ? 32768 : MAX_CANONICAL_BYTES,
   );
+
   const input = freezeJsonValue(parsePlainJson(requestBytes, 'initial source continuation request'));
+
   const { identity, attempt, nativeSessionHandle } = validateIdentity(
     input.identity,
     input.attempt,
     input.nativeSessionHandle,
   );
+
   if (inspecting) {
     requireInitial(
       exactKeys(input, ['identity', 'attempt', 'nativeSessionHandle']),
@@ -633,14 +681,17 @@ export function continueInitialSource(args: readonly string[]) {
       'apply requires the typed request returned by inspect',
     );
   }
+
   const { config } = loadBoundProject(root, identity);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const hostFile = sessionHandoffDatabasePath(root, config);
   assertCliWorkspaceDatabaseFile(access, hostFile);
   const database = openCliWorkspaceDatabase(root, hostFile, workspaceId, inspecting);
+
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
     const retained = store.readInitialSourceContinuationReceipt(identity, attempt);
+
     if (retained) {
       const receipt = validateInitialSourceContinuationReceipt(retained);
       requireInitial(
@@ -649,17 +700,20 @@ export function continueInitialSource(args: readonly string[]) {
           receipt.request.nativeSessionHandle === nativeSessionHandle,
         'retained continuation belongs to another request',
       );
+
       if (!inspecting)
         requireInitial(same(receipt.request, input), 'a different request already owns this continuation');
       requireInitial(
         access.readBytes(requestPath, 'initial source continuation request stability').equals(requestBytes),
         'request bytes changed during receipt inspection',
       );
+
       return receiptResult('initial_source_continuation_already_ready', receipt);
     }
 
     if (inspecting) {
       const state = readCurrentState(store, identity);
+
       const observed = observeVerifiedCurrent({
         root,
         access,
@@ -670,6 +724,7 @@ export function continueInitialSource(args: readonly string[]) {
         requestPath,
         requestBytes,
       });
+
       const request: InitialSourceContinuationRequest = {
         schema: 'InitialSourceContinuationRequest/v1',
         identity,
@@ -689,12 +744,14 @@ export function continueInitialSource(args: readonly string[]) {
         priorEngineSnapshot: observed.verifiedCurrent.priorEngineSnapshot,
         currentInitialRequest: observed.verifiedCurrent.currentInitialRequest,
       };
+
       freezeJsonValue(request);
       validateInitialSourceContinuationRequest(request, state, observed.config);
       requireInitial(
         access.readBytes(requestPath, 'initial source continuation request stability').equals(requestBytes),
         'inspection request bytes changed while deriving the typed request',
       );
+
       return {
         status: 'initial_source_continuation_ready',
         request,
@@ -707,6 +764,7 @@ export function continueInitialSource(args: readonly string[]) {
 
     const before = readCurrentState(store, identity);
     const request = validateInitialSourceContinuationRequest(input, before, config);
+
     const verifyApply = (state: InitialSourceContinuationState) => {
       const observed = observeVerifiedCurrent({
         root,
@@ -719,10 +777,13 @@ export function continueInitialSource(args: readonly string[]) {
         requestBytes,
         expectedRequest: request,
       });
+
       return observed.verifiedCurrent;
     };
+
     verifyApply(before);
     const receipt = validateInitialSourceContinuationReceipt(store.continueInitialSource(request, verifyApply));
+
     return receiptResult('initial_source_continuation_applied', receipt);
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);

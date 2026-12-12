@@ -126,12 +126,15 @@ import { readBunPackMetadata } from '../tooling/bun-pack-metadata.ts';
 const roots = new Set<string>(),
   operation = 'local-original',
   version = '0.1.2';
+
 const folder = '.agent/work/agent-local-release/' + operation;
 const pending = '.agent/work/agent-local-release/pending.json';
 const successful = '.agent/work/agent-local-release/successful.json';
 const archive = '.tmp/releases/' + operation + '/vida-agent-0.1.2.tgz';
+
 let activeCases = 0,
   outcomeUnknown = false;
+
 type RetargetFixture = {
   root: string;
   original: Record<string, unknown>;
@@ -140,21 +143,33 @@ type RetargetFixture = {
   input: { root: string; operation: string };
   stage: () => Promise<unknown>;
 };
+
 type RetargetPlanFixture = {
   custody: Array<{ copy: string; path: string; sha256: string }>;
   release_after: Record<string, unknown>;
   digest: string;
 };
+
 type NativeCandidateFixture = ReturnType<typeof readNativeRetargetCandidate>;
+
 type NativeCIReceiptInput = Parameters<typeof validateNativeCIReceipts>[0];
+
 type NativeCICandidate = NativeCIReceiptInput['candidate'];
+
 type CIDeliveryObservationInput = Parameters<typeof validateCIDeliveryObservation>[0];
+
 type CIDeliveryRequest = CIDeliveryObservationInput['request'];
+
 type CIDeliveryCandidate = CIDeliveryObservationInput['candidate'];
+
 type CIDeliveryObservation = CIDeliveryObservationInput['observation'];
+
 type CIObservationInput = { request: CIDeliveryRequest; candidate: CIDeliveryCandidate };
+
 type DenialExpectation = Parameters<typeof validateNativeCIDenial>[1];
+
 type PackFile = { path: string; size: number };
+
 type CommandReceipt = {
   command: string;
   args: string[];
@@ -164,15 +179,19 @@ type CommandReceipt = {
   stdout: string;
   stderr: string;
 };
+
 type RunCommandOptions = {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   log?: string;
   windowsVerbatimArguments?: boolean;
 };
+
 const runCommandWithReleaseOptions: (command: string, args: string[], options?: RunCommandOptions) => Promise<string> =
   runCommand;
+
 type CIPhaseMutation = (record: Record<string, unknown>) => void;
+
 type DependencyCacheEvidence = {
   id: number;
   key: string;
@@ -184,23 +203,32 @@ type DependencyCacheEvidence = {
   save: 'confirmed';
   save_action: 'success';
 };
+
 type FetchInput = Parameters<typeof fetch>[0];
+
 type FetchOptions = Parameters<typeof fetch>[1];
+
 type FetchObservation = { url: string; options: FetchOptions | undefined };
+
 function fetchURL(input: FetchInput): string {
   if (typeof input === 'string') return input;
+
   if (input instanceof URL) return input.href;
+
   return input.url;
 }
+
 function mockedFetch(
   original: typeof fetch,
   implementation: (input: FetchInput, options?: FetchOptions) => Promise<Response>,
 ): typeof fetch {
   return Object.assign(implementation, { preconnect: original.preconnect });
 }
+
 function hasAuthorization(options: FetchOptions | undefined, expected: string): boolean {
   return options?.headers !== undefined && new Headers(options.headers).get('Authorization') === expected;
 }
+
 function dependencyCacheFixture(): DependencyCacheEvidence {
   return {
     id: 1,
@@ -214,6 +242,7 @@ function dependencyCacheFixture(): DependencyCacheEvidence {
     save_action: 'success',
   };
 }
+
 function pinnedZIPReaderFixture() {
   return {
     declared: { dependencies: { '@openclaw/fs-safe': '0.25.0' } },
@@ -222,25 +251,30 @@ function pinnedZIPReaderFixture() {
     zip: { name: 'jszip', version: '3.10.2' },
   };
 }
+
 type GitHubArtifactMutation = (artifact: {
   created_at: string;
   name: string;
   workflow_run: { head_sha: string };
   expired: boolean;
 }) => void;
+
 type ZIPPinMutation = (value: {
   declared: { dependencies: Record<string, string> };
   lock: string;
   fsSafe: { name: string; version: string };
   zip: { name: string; version: string };
 }) => void;
+
 function test(name: string, execute: () => Promise<void> | void, timeout?: number): void {
   if (import.meta.url.endsWith('?paired-host-fixture')) return;
+
   return baseTest(
     name,
     async () => {
       assert.equal(outcomeUnknown, false, 'Prior fixture outcome is UNKNOWN; no reuse');
       activeCases++;
+
       try {
         await execute();
       } finally {
@@ -250,36 +284,48 @@ function test(name: string, execute: () => Promise<void> | void, timeout?: numbe
     timeout,
   );
 }
+
 afterEach(() => {
   if (activeCases > 0) {
     outcomeUnknown = true;
     console.error('UNKNOWN asynchronous fixture outcome; retain owned roots:', [...roots]);
   }
+
   if (outcomeUnknown) return;
+
   for (const root of roots) {
     assert.equal(path.dirname(root), path.resolve(tmpdir()));
     assert.ok(path.basename(root).startsWith('vida-retarget-state-'));
     rmSync(root, { recursive: true, force: true });
   }
+
   roots.clear();
 });
+
 const read = (root: string, file: string) => readFileSync(path.join(root, file));
+
 function isFixtureRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
 function isArchiveReader(
   value: unknown,
 ): value is Pick<typeof import('@openclaw/fs-safe/archive'), 'readArchiveEntry'> {
   return isFixtureRecord(value) && typeof value.readArchiveEntry === 'function';
 }
+
 function typedFixtureIO<T>(text: string, validate: (value: unknown) => value is T): T {
   const value: unknown = JSON.parse(text);
+
   if (!validate(value)) throw new Error('Fixture JSON does not satisfy its expected shape.');
+
   return value;
 }
+
 function fixtureRecord(value: unknown): value is Record<string, unknown> {
   return isFixtureRecord(value);
 }
+
 const obj = (root: string, file: string): Record<string, unknown> =>
   typedFixtureIO(read(root, file).toString('utf8'), fixtureRecord);
 
@@ -296,6 +342,7 @@ test('release state accepts supported JSON data and preserves its persisted repr
 
 test('release state rejects unsupported JSON data with the stable diagnostic', () => {
   const valid = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'running' };
+
   const invalidStates: Array<[string, Record<string, unknown>]> = [
     ['numeric version', { ...valid, version: 1 }],
     ['null version', { ...valid, version: null }],
@@ -306,6 +353,7 @@ test('release state rejects unsupported JSON data with the stable diagnostic', (
     ['invalid status', { ...valid, status: 'unknown' }],
     ['unknown key', { ...valid, unexpected: true }],
   ];
+
   for (const [label, state] of invalidStates) {
     assert.throws(() => parseReleaseState(state), { message: 'Local release: current state invalid' }, label);
   }
@@ -313,18 +361,22 @@ test('release state rejects unsupported JSON data with the stable diagnostic', (
 
 test('release state retains the initialized running worker source phase only in running journals', () => {
   const state = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'running', pid: 123 };
+
   for (const launch_source_status of ['awaiting_assurance', 'qualified', 'packing', 'installing']) {
     const running = { ...state, launch_source_status };
     assert.deepEqual(parseReleaseState(JSON.parse(json(running))), running);
     assert.throws(() => parseReleaseState({ ...running, status: 'successful' }), /current state invalid/);
   }
+
   assert.deepEqual(parseReleaseState(state), state);
+
   for (const launch_source_status of ['running', 'packed', 'successful', 'failed', null, 1])
     assert.throws(() => parseReleaseState({ ...state, launch_source_status }), /current state invalid/);
 });
 
 test('release install basis rejects foreign, malformed and changed bindings', () => {
   const state = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'awaiting_assurance' };
+
   for (const body of [
     {
       schema: 'VidaReleaseInstallBasis/v1',
@@ -348,6 +400,7 @@ test('release install basis rejects foreign, malformed and changed bindings', ()
     assert.throws(() => parseReleaseState({ ...state, install_basis: { ...install_basis, extra: true } }));
   }
 });
+
 test('release journal captured bytes use the same strict UTF-8 decoder', () => {
   const state = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'awaiting_assurance' };
   const bytes = Buffer.from(json(state));
@@ -362,6 +415,7 @@ test('operation journal cannot drop or replace an established install basis', as
   const value = await fixture();
   const file = path.join(value.root, folder, 'release.json');
   const state = releaseState(file);
+
   const body = {
     schema: 'VidaReleaseInstallBasis/v1',
     mode: 'ordinary',
@@ -369,6 +423,7 @@ test('operation journal cannot drop or replace an established install basis', as
     admission_sha256: 'a'.repeat(64),
     candidate_sha256: 'b'.repeat(64),
   };
+
   const basis = { ...body, digest: sha(json(body)) };
   saveReleaseState(file, { ...state, install_basis: basis });
   const before = readFileSync(file);
@@ -392,9 +447,11 @@ const initializedFixtureOverlays = [
   'tooling/agent/release-ci-evidence.ts',
   'tooling/agent/release-local.ts',
 ];
+
 function assertFixtureLockMatches(fixtureLock: Buffer, maintainedLock: Buffer): void {
   assert.ok(fixtureLock.equals(maintainedLock), 'fixture lock differs from maintained lock');
 }
+
 test('initialized fixture refuses a dirty maintained lock', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);
@@ -410,12 +467,14 @@ test('initialized fixture refuses a dirty maintained lock', () => {
     /fixture lock differs from maintained lock/,
   );
 });
+
 async function initializedParentWorkerFixture(withTestEvidence: boolean, approvedIdentity = false) {
   const scenarioStarted = performance.now();
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   const sourceCommit = fixtureGit(sourceRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
   const observationDeadline = scenarioStarted + 55_000;
   let previousPhase = scenarioStarted;
+
   const phase = (name: string) => {
     const now = performance.now();
     console.error(
@@ -428,10 +487,12 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     );
     previousPhase = now;
   };
+
   const root = await makeFreshRepository('vida-initialized-release-', { includeLocalInstructions: false });
   const snapshotRoot = mkdtempSync(path.join(tmpdir(), 'vida-initialized-source-'));
   console.error('Retained initialized release fixture: ' + root);
   console.error('Retained initialized source snapshot: ' + snapshotRoot);
+
   if (approvedIdentity) {
     const render = (value: string) =>
       value
@@ -442,6 +503,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
         .replaceAll('{{PROJECTS}}', 'agent')
         .replaceAll('{{BUNDLE}}', 'vida-agent')
         .replaceAll('{{CREATED_AT}}', '2026-10-10T00:00:00.000Z');
+
     for (const [source, target] of [
       ['AGENTS.template.md', 'AGENTS.md'],
       ['AGENT.sidecar.template.md', 'AGENT.sidecar.md'],
@@ -457,29 +519,37 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     assert.equal(identity.bundle, 'vida-agent');
     assert.ok(identity.project_ids.includes('agent'));
   }
+
   phase('fixture_identity');
   const archive = path.join(snapshotRoot, 'source-snapshot.tar');
+
   const sourcePaths = getReleaseSourceRoots()
     .map((entry) => entry.path)
     .filter((entry) => entry !== 'agent-runtime.config.v1.yaml' && entry !== 'AGENT.sidecar.md');
+
   const captured = spawnSync(
     'git',
     ['archive', '--format=tar', '-o', archive, sourceCommit, '--', ...sourcePaths, 'install/install.sh'],
     { cwd: sourceRoot, encoding: 'utf8', timeout: 15000, windowsHide: true },
   );
+
   if (isUnknownSynchronousChild(captured)) outcomeUnknown = true;
   assert.equal(captured.status, 0, 'fixture archive: ' + captured.stderr);
   phase('capture');
+
   const unpacked = spawnSync('tar', ['-xf', archive, '-C', root], {
     encoding: 'utf8',
     timeout: 20000,
     windowsHide: true,
   });
+
   if (isUnknownSynchronousChild(unpacked)) outcomeUnknown = true;
   assert.equal(unpacked.status, 0, 'fixture extraction: ' + unpacked.stderr);
   phase('extract');
   rmSync(archive);
+
   for (const file of initializedFixtureOverlays) copyFileSync(path.join(sourceRoot, file), path.join(root, file));
+
   if (withTestEvidence)
     cpSync(path.join(sourceRoot, 'packages/agent/dist'), path.join(root, 'packages/agent/dist'), { recursive: true });
   phase('overlay_and_generated');
@@ -495,10 +565,12 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     const fixtureManifest: unknown = JSON.parse(readFileSync(path.join(fixturePackage, 'package.json'), 'utf8'));
     const maintainedManifest: unknown = JSON.parse(readFileSync(path.join(maintainedPackage, 'package.json'), 'utf8'));
     assert.ok(isFixtureRecord(fixtureManifest) && isFixtureRecord(maintainedManifest));
+
     for (const field of ['dependencies', 'devDependencies']) {
       const declared: unknown = fixtureManifest[field];
       assert.ok(isFixtureRecord(declared));
       assert.deepEqual(declared, maintainedManifest[field]);
+
       for (const [name, version] of Object.entries(declared)) {
         assert.equal(typeof version, 'string');
         const installed = path.join(maintainedPackage, 'node_modules', name);
@@ -511,17 +583,21 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
       }
     }
   }
+
   phase('dependencies');
   const initialized = await completeProjectUpgradeFixture(root);
+
   if (approvedIdentity) {
     assert.equal(initialized.plan.repository_id, 'vida-agent');
     assert.ok(initialized.plan.project_ids.includes('agent'));
   }
+
   phase('initialize');
   const workspace = initialized.workspaceId;
   const databasePath = '.vida/work/workspace.v1.sqlite';
   const userHome = path.join(root, '.fixture-user');
   mkdirSync(userHome);
+
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: userHome,
@@ -533,59 +609,76 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
       path.delimiter,
     ),
   };
+
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   const prepared = await releaseLocal.prepareRelease(root);
   assert.ok(prepared);
+
   if (withTestEvidence) {
     const inputs = ['packages/agent/package.json'];
     const binding = testInputBinding(root, inputs);
+
     const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = `.tmp/initialized-${lane}.json`;
+
       const bytes = Buffer.from(
         JSON.stringify({ exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' }),
       );
+
       write(root, file, bytes);
+
       return { lane, path: file, inputs, input_binding: binding, sha256: sha(bytes) };
     });
+
     write(
       root,
       `.agent/work/agent-local-release/${prepared.operation_id}/tests.json`,
       JSON.stringify({ operation_id: prepared.operation_id, version: prepared.version, tests }),
     );
   }
+
   phase('prepare_and_evidence');
   const parentStarted = performance.now();
+
   const parent = Bun.spawn(
     [process.execPath, '--no-install', 'tooling/agent/release-local.ts', '--pack-npm', prepared.operation_id],
     { cwd: root, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true },
   );
+
   const parentStdout = new Response(parent.stdout).text();
   const parentStderr = new Response(parent.stderr).text();
   let parentTimedOut = false;
   let parentStopError: unknown;
+
   const parentTimer = setTimeout(() => {
     parentTimedOut = true;
+
     try {
       parent.kill();
     } catch (error) {
       parentStopError = error;
     }
   }, 15_000);
+
   let parentStatus: number;
+
   try {
     parentStatus = await parent.exited;
   } finally {
     clearTimeout(parentTimer);
   }
+
   const [stdout, stderr] = await Promise.all([parentStdout, parentStderr]);
   const parentElapsed = performance.now() - parentStarted;
   phase('parent_reserve');
+
   if (parentTimedOut || parentElapsed >= 15_000) outcomeUnknown = true;
   assert.ok(
     !parentTimedOut && parentElapsed < 15_000 && parentStatus === 0,
     `initialized parent transition status=${parentStatus} timeout=${parentTimedOut} elapsed_ms=${Math.round(parentElapsed)} stop_error=${parentStopError instanceof Error ? parentStopError.message : typeof parentStopError}: ${stderr}\n${stdout}`,
   );
+
   if (stderr) console.error(stderr.trimEnd());
   assert.ok(stdout.trim(), 'initialized parent did not return a journal');
   const running: unknown = JSON.parse(stdout);
@@ -596,6 +689,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
   const readback = parseReleaseState(running);
   assert.equal(readback.launch_source_status, 'awaiting_assurance');
   let exited = false;
+
   while (performance.now() < observationDeadline) {
     try {
       process.kill(running.pid, 0);
@@ -604,16 +698,21 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
         exited = true;
         break;
       }
+
       throw error;
     }
+
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+
   if (!exited) {
     outcomeUnknown = true;
     throw Error('Initialized fixture child has not reached observed process exit; retain ' + root);
   }
+
   phase('worker_exit');
   const observed = new Database(path.join(root, databasePath), { readonly: true });
+
   try {
     const row = observed
       .query<
@@ -629,16 +728,20 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
         'SELECT phase,launch_pid,owner_kind,revision,evidence_digest FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?',
       )
       .get(workspace, String(running.operation_id));
+
     assert.ok(row);
     assert.equal(row.owner_kind, 'release-pack-worker');
     const log = readFileSync(path.join(root, '.tmp/releases', String(running.operation_id), 'worker.log'), 'utf8');
+
     if (withTestEvidence) {
       assert.equal(row.phase, 'terminal', 'initialized worker: ' + log);
       const operationId = String(running.operation_id);
       const journal = releaseState(path.join(root, '.agent/work/agent-local-release', operationId, 'release.json'));
+
       const archiveBytes = readFileSync(
         path.join(root, '.tmp/releases', operationId, `vida-agent-${journal.version}.tgz`),
       );
+
       assert.equal(journal.status, 'awaiting_assurance');
       assert.equal(journal.tarball_sha256, sha(archiveBytes));
       assert.ok(archiveBytes.length > 0);
@@ -660,6 +763,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
       assert.ok(row.revision >= 4, 'child claim and terminal transition were not observed');
       phase('terminal_readback');
       assert.ok(performance.now() - scenarioStarted < 60_000, 'initialized scenario exceeded its existing 60s budget');
+
       return {
         root,
         workspace,
@@ -673,6 +777,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     } else assert.equal(row.phase, 'unknown');
     assert.equal(row.launch_pid, null);
     assert.ok(row.revision >= 4, 'child claim and UNKNOWN transition were not observed');
+
     if (!withTestEvidence)
       assert.match(log, /current local retained-behavior\/static logs and CI\/CD build\/install evidence/);
     phase('unknown_readback');
@@ -681,12 +786,15 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     observed.close();
   }
 }
+
 test('initialized parent and child claim fence missing local proof as UNKNOWN', async () => {
   await initializedParentWorkerFixture(false);
 }, 60000);
+
 test('initialized parent and child complete a fixture-qualified package worker', async () => {
   await initializedParentWorkerFixture(true);
 }, 60000);
+
 test('initialized terminal pack issues sealed native producer pair', async () => {
   const packed = await initializedParentWorkerFixture(true, true);
   assert.ok(packed);
@@ -732,11 +840,14 @@ test('initialized terminal pack issues sealed native producer pair', async () =>
     'initialized pair scenario exceeded its existing 60s budget',
   );
 }, 60000);
+
 async function verifyWithoutMaterializingSource<T>(verify: () => Promise<T>): Promise<T> {
   const opened = spyOn(ciEvidence, 'openNativePairCommittedSource');
+
   try {
     const proof = await verify();
     assert.equal(opened.mock.calls.length, 0, 'read-only custody proof does not materialize Source');
+
     return proof;
   } finally {
     opened.mockRestore();
@@ -772,26 +883,33 @@ test(
       'FIXTURE_PHASE ' +
         JSON.stringify({ name: 'qualification', total_ms: Math.round(performance.now() - packed.scenarioStarted) }),
     );
+
     const database = serviceCustody.openServiceOperationDatabase(
       packed.root,
       '.vida/work/workspace.v1.sqlite',
       packed.workspace,
     );
+
     try {
       const row = serviceCustody.readServiceOperationCustodyForOperation(database, packed.workspace, packed.operation);
       assert.ok(row && row.phase === 'terminal' && row.owner_kind === 'release-pack-worker');
       const journal = read(packed.root, folder + '/release.json');
+
       const proof = await verifyWithoutMaterializingSource(() =>
         releaseLocal.verifyRetargetHandoffProof(packed.root, packed.operation, row),
       );
+
       assert.ok(proof && proof.phase === 'prepared');
       assert.equal(proof.previous_evidence_digest, row.evidence_digest);
+
       const terminal = await verifyWithoutMaterializingSource(() =>
         releaseLocal.verifyRetargetedPackTerminalProof(packed.root, packed.operation, row),
       );
+
       assert.deepEqual(terminal, { phase: 'terminal', evidence_digest: row.evidence_digest });
       const staleHandoffSource = spyOn(ciEvidence, 'readNativePairCommittedEvidence');
       const staleQualification = spyOn(releaseArtifacts, 'readUniquePublicationQualification');
+
       try {
         await assert.rejects(
           releaseLocal.verifyRetargetHandoffProof(packed.root, packed.operation, {
@@ -806,6 +924,7 @@ test(
         staleQualification.mockRestore();
         staleHandoffSource.mockRestore();
       }
+
       assert.deepEqual(
         serviceCustody.readServiceOperationCustodyForOperation(database, packed.workspace, packed.operation),
         row,
@@ -814,6 +933,7 @@ test(
     } finally {
       serviceCustody.closeServiceOperationDatabase(database);
     }
+
     const elapsed = performance.now() - packed.scenarioStarted;
     console.error('FIXTURE_PHASE ' + JSON.stringify({ name: 'handoff_proof', total_ms: Math.round(elapsed) }));
     assert.ok(
@@ -826,6 +946,7 @@ test(
 
 function isRetargetPlanFixture(value: unknown): value is RetargetPlanFixture {
   if (!isFixtureRecord(value) || !Array.isArray(value.custody) || !isFixtureRecord(value.release_after)) return false;
+
   return (
     value.custody.every(
       (entry) =>
@@ -836,11 +957,14 @@ function isRetargetPlanFixture(value: unknown): value is RetargetPlanFixture {
     ) && typeof value.digest === 'string'
   );
 }
+
 const retargetPlan = (root: string): RetargetPlanFixture =>
   typedFixtureIO(read(root, folder + '/retarget/plan.json').toString('utf8'), isRetargetPlanFixture);
+
 function readCandidate(input: { root: string; operation: string; published?: boolean }): NativeCandidateFixture {
   return readNativeRetargetCandidate(input);
 }
+
 function readCandidateWithoutSourceDist(input: {
   root: string;
   operation: string;
@@ -848,9 +972,12 @@ function readCandidateWithoutSourceDist(input: {
 }): NativeCandidateFixture {
   const sourceDist = path.join(input.root, 'packages/agent/dist'),
     heldDist = path.join(input.root, '.tmp/held-source-dist');
+
   renameSync(sourceDist, heldDist);
+
   try {
     assert.equal(existsSync(sourceDist), false);
+
     return readCandidate(input);
   } finally {
     renameSync(heldDist, sourceDist);
@@ -859,12 +986,15 @@ function readCandidateWithoutSourceDist(input: {
 
 function requestForCI(args: Parameters<typeof recordCIDeliveryRequest>[0]): CIDeliveryRequest {
   const request = recordCIDeliveryRequest(args);
+
   if (request.schema !== 'VidaCIDeliveryRequest/v1') throw new Error('CI request schema differs.');
+
   return { ...request, schema: 'VidaCIDeliveryRequest/v1' };
 }
 
 function nativeCandidateForRequest(request: CIDeliveryRequest, archive: Buffer): NativeCICandidate {
   const asset = Buffer.from('inert native asset fixture; never execute');
+
   return {
     operation_id: request.operation_id,
     version: request.version,
@@ -897,6 +1027,7 @@ function malformedObservation(value: unknown): CIDeliveryObservation {
 
 function ciCandidateForRequest(request: CIDeliveryRequest, archive: Buffer): CIDeliveryCandidate {
   const assetBytes = Buffer.from('inert fixture native asset; never execute');
+
   return {
     operation_id: request.operation_id,
     version: request.version,
@@ -931,6 +1062,7 @@ function write(root: string, file: string, value: string | Buffer | NodeJS.Array
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   writeFileSync(path.join(root, file), typeof value === 'object' && !Buffer.isBuffer(value) ? json(value) : value);
 }
+
 function metadata(bytes: Buffer, files: PackFile[], selectedVersion = version) {
   return [
     {
@@ -958,14 +1090,18 @@ test('packed source verification rejects a missing or non-file manifest and chan
   writeFileSync(tarball, bytes);
   writeFileSync(manifestPath, manifest);
   writeFileSync(payloadPath, payload);
+
   const [entry] = metadata(bytes, [
     { path: 'package.json', size: manifest.length },
     { path: 'lib.js', size: payload.length },
   ]);
+
   assert.ok(entry);
   const pack: Parameters<typeof releaseLocal.verifyPackedSources>[1] = [entry];
+
   const verify = () =>
     releaseLocal.verifyPackedSources(root, pack, tarball, import.meta.filename, manifest, packageRoot);
+
   await verify();
   writeFileSync(payloadPath, 'changed');
   await assert.rejects(verify(), /Current packaged bytes differ: package\/lib.js/);
@@ -975,9 +1111,11 @@ test('packed source verification rejects a missing or non-file manifest and chan
   mkdirSync(manifestPath);
   await assert.rejects(verify(), /Current packaged bytes differ: package\/package.json/);
 });
+
 function isCommandReceipt(value: unknown): value is CommandReceipt {
   if (typeof value !== 'object' || value === null) return false;
   const receipt = value as Partial<CommandReceipt>;
+
   return (
     typeof receipt.command === 'string' &&
     Array.isArray(receipt.args) &&
@@ -988,31 +1126,39 @@ function isCommandReceipt(value: unknown): value is CommandReceipt {
       (receipt.code === null && typeof receipt.signal === 'string' && receipt.signal.length > 0))
   );
 }
+
 test('ordinary command failures retain bounded stdout and stderr diagnostics with full terminal receipts', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-command-'));
   roots.add(root);
+
   const successArgs = [
     '--no-env-file',
     '--no-install',
     '-e',
     'process.stdout.write("  result  \\n");process.stderr.write("ordinary warning")',
   ];
+
   const commands: Array<{ mode: string; args: string[] }> = [
     ...['stdout', 'stderr', 'both'].map((mode) => {
       const script = `const mode=${JSON.stringify(mode)};if(mode!=='stderr')process.stdout.write('x'.repeat(2050)+'stdout diagnostic');if(mode!=='stdout')process.stderr.write('y'.repeat(2050)+'stderr diagnostic');process.exit(2)`;
+
       return { mode, args: ['--no-env-file', '--no-install', '-e', script] };
     }),
     { mode: 'success', args: successArgs },
   ];
+
   const started = process.hrtime.bigint();
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+
   const deadline = new Promise<{ kind: 'deadline' }>((resolve) => {
     deadlineTimer = setTimeout(() => resolve({ kind: 'deadline' }), 4000);
   });
+
   const observations = Promise.allSettled(
     commands.map(async ({ mode, args }) => {
       let value,
         message = null;
+
       try {
         value = await runCommandWithReleaseOptions(process.execPath, args, {
           cwd: root,
@@ -1023,48 +1169,62 @@ test('ordinary command failures retain bounded stdout and stderr diagnostics wit
         assert.ok(error instanceof Error);
         message = error.message;
       }
+
       writeFileSync(
         path.resolve(root, mode + '-observed.json'),
         json(mode === 'success' ? { value, message } : { message, args }),
       );
     }),
   );
+
   let joined: { kind: 'settled'; results: PromiseSettledResult<void>[] } | { kind: 'deadline' };
+
   try {
     joined = await Promise.race([observations.then((results) => ({ kind: 'settled' as const, results })), deadline]);
   } finally {
     if (deadlineTimer) clearTimeout(deadlineTimer);
   }
+
   const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+
   if (joined.kind !== 'settled' || elapsedMs > 4000) {
     outcomeUnknown = true;
     assert.fail(
       'UNKNOWN ordinary command observations exceeded the 4000ms deadline; retain root and partial streams: ' + root,
     );
   }
+
   const receipts: Record<string, CommandReceipt> = {};
+
   for (const { mode } of commands) {
     const log = path.resolve(root, mode + '.json');
+
     if (!existsSync(log)) {
       outcomeUnknown = true;
       assert.fail('UNKNOWN ordinary command close receipt missing; retain root and child state: ' + root);
     }
+
     let receipt;
+
     try {
       receipt = typedFixtureIO(readFileSync(log, 'utf8'), isCommandReceipt);
     } catch {
       outcomeUnknown = true;
       assert.fail('UNKNOWN ordinary command close receipt incomplete; retain root and child state: ' + root);
     }
+
     if (!isCommandReceipt(receipt)) {
       outcomeUnknown = true;
       assert.fail('UNKNOWN ordinary command close receipt partial; retain root and child state: ' + root);
     }
+
     receipts[mode] = receipt;
   }
+
   if (joined.results.some((result) => result.status !== 'fulfilled')) {
     assert.fail('Ordinary command observation record could not be saved after terminal receipts: ' + root);
   }
+
   for (const mode of ['stdout', 'stderr', 'both']) {
     const script = `const mode=${JSON.stringify(mode)};if(mode!=='stderr')process.stdout.write('x'.repeat(2050)+'stdout diagnostic');if(mode!=='stdout')process.stderr.write('y'.repeat(2050)+'stderr diagnostic');process.exit(2)`;
     const args = ['--no-env-file', '--no-install', '-e', script];
@@ -1088,6 +1248,7 @@ test('ordinary command failures retain bounded stdout and stderr diagnostics wit
     assert.equal(receipt.stderr, stderr, 'Full saved stderr is not truncated');
     assert.equal(body, 'stderr:\n' + stderr.slice(-2048) + '\nstdout:\n' + stdout.slice(-2048));
   }
+
   assert.equal(
     typedFixtureIO(readFileSync(path.join(root, 'success-observed.json'), 'utf8'), fixtureRecord).value,
     'result',
@@ -1102,9 +1263,11 @@ test('ordinary command failures retain bounded stdout and stderr diagnostics wit
   assert.equal(success.stderr, 'ordinary warning');
 });
 // Tiny inert archive members are state-machine fixtures; no build, package command or installation is executed.
+
 async function fixture({ success = false }: { success?: boolean } = {}): Promise<RetargetFixture> {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);
+
   const manifest = {
     name: 'vida-agent',
     version,
@@ -1142,8 +1305,10 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     engines: { bun: '1.4.2' },
     packageManager: 'bun@1.4.2',
   };
+
   write(root, 'packages/agent/package.json', manifest);
   write(root, 'packages/agent/lib.js', 'export const inert = 1;\n');
+
   const sourceFiles: Record<string, string> = {
     'bin/vida-agent.ts': '#!/usr/bin/env node\n// inert development fixture entrypoint\n',
     'tooling/maintained-source-inventory.ts': '// inert inventory fixture\n',
@@ -1168,11 +1333,15 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     'bun.lock': '{"lockfileVersion":1,"workspaces":{}}\n',
     'bunfig.toml': '[install]\n',
   };
+
   for (const [file, contents] of Object.entries(sourceFiles)) write(root, 'packages/agent/' + file, contents);
+
   for (const file of standaloneDiscoveryFiles) {
     const relative = 'packages/agent/' + file;
+
     if (!existsSync(path.join(root, relative))) write(root, relative, '// inert discovery fixture\n');
   }
+
   for (const file of [
     'package.json',
     'agent-runtime.config.v1.yaml',
@@ -1185,9 +1354,11 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     '.github/workflows/agent-native-delivery.yml',
   ])
     write(root, file, '{}\n');
+
   for (const file of ['packages/codex/fixture.ts', 'tests/agent/fixture.ts', '.githooks/fixture.ts'])
     write(root, file, 'export const fixture = true;\n');
   const oldBytes = Buffer.from('retained inert SDK provenance');
+
   const original = {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: operation,
@@ -1199,8 +1370,10 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     pack_metadata: metadata(oldBytes, [{ path: 'lib.js', size: 1 }]),
     tarball_sha256: sha(oldBytes),
   };
+
   write(root, folder + '/release.json', original);
   write(root, pending, { schema: original.schema, operation_id: operation, version, status: 'awaiting_assurance' });
+
   if (success)
     write(root, successful, {
       schema: original.schema,
@@ -1213,12 +1386,16 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
   write(root, '.tmp/old-input.json', { observed: 'UNKNOWN' });
   write(root, folder + '/tests.json', { tests: [{ path: '.tmp/old-log.json', inputs: ['.tmp/old-input.json'] }] });
   write(root, folder + '/source-seal.json', { entries: [{ path: 'packages/agent/lib.js', sha256: sha('old') }] });
+
   const asset = Buffer.from('inert bytes; never execute'),
     file = 'vida-agent-bun-linux-x64';
+
   const inputs = standaloneBuildInputInventory(path.join(root, 'packages/agent')).map((file) => {
     const bytes = read(root, 'packages/agent/' + file);
+
     return { path: file, bytes: bytes.length, sha256: sha(bytes) };
   });
+
   const native = {
     schema: 'VidaStandaloneBuild/v1',
     version,
@@ -1228,6 +1405,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     inputs,
     asset: { file, bytes: asset.length, sha256: sha(asset) },
   };
+
   const contents = {
     'package/package.json': json(manifest),
     'package/lib.js': read(root, 'packages/agent/lib.js'),
@@ -1237,11 +1415,14 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     'package/dist/standalone/manifest.json': json(native),
     ['package/dist/standalone/' + file]: asset,
   };
+
   const bytes = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+
   const files = Object.entries(contents).map(([file, value]) => ({
     path: file.slice(8),
     size: Buffer.byteLength(value),
   }));
+
   write(root, '.tmp/candidate/vida-agent-0.1.2.tgz', bytes);
   write(root, '.tmp/candidate.json', {
     schema: 'VidaNativeRetargetCandidate/v1',
@@ -1251,6 +1432,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     pack_metadata: metadata(bytes, files),
     source_binding: releaseSourceBinding(root).source_binding,
   });
+
   return {
     root,
     original,
@@ -1260,6 +1442,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     stage: () => stageNativeRetargetCandidate({ root, operation, candidateFile: '.tmp/candidate.json' }),
   };
 }
+
 const plan = (value: RetargetFixture) => planReleaseRetarget({ ...value.input, actor: 'isolated human controller' });
 
 const ciContext = { schema: 'ProjectContext/v1', repository_id: 'vida-agent', project_ids: ['agent'] };
@@ -1267,11 +1450,14 @@ const ciContext = { schema: 'ProjectContext/v1', repository_id: 'vida-agent', pr
 function nativeBuildEnvironment(request: CIDeliveryRequest, commit: string) {
   const { request_id: _requestId, ...body } = request;
   const windowsBody = { ...body, target: 'bun-windows-x64' };
+
   const primary =
     request.target === 'bun-windows-x64' ? request : { ...windowsBody, request_id: sha(json(windowsBody)) };
+
   const linux = request.target === 'bun-linux-x64' ? request : null;
   const primaryInput = json(primary);
   const linuxInput = linux ? json(linux) : '';
+
   return {
     CI: 'true',
     GITHUB_ACTIONS: 'true',
@@ -1293,8 +1479,10 @@ function nativeBuildEnvironment(request: CIDeliveryRequest, commit: string) {
 test('CI invocation binds exact dispatch admission, repository, job, commit and native target', async () => {
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
+
   const commit = sha('inert published commit').slice(0, 40),
     executingPin = readPin();
+
   const env = {
     ...nativeBuildEnvironment(request, commit),
     GITHUB_JOB: 'native-windows-x64',
@@ -1310,15 +1498,19 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
     VIDA_CI_CACHE_SAVE: 'confirmed',
     VIDA_CI_CACHE_SAVE_ACTION: 'success',
   };
+
   const input = { env, platform: 'win32', arch: 'x64', bun: executingPin };
   assert.deepEqual(validateNativeCIInvocation(input).request, request);
   const linuxRequest = requestForCI({ ...value.input, context: ciContext, target: 'bun-linux-x64' });
+
   const linux = {
     ...input,
     platform: 'linux',
     env: { ...env, ...nativeBuildEnvironment(linuxRequest, commit), GITHUB_JOB: 'native-linux-x64' },
   };
+
   assert.deepEqual(validateNativeCIInvocation(linux).request, linuxRequest);
+
   const quality = {
     ...linux,
     env: {
@@ -1333,6 +1525,7 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
       ),
     },
   };
+
   assert.deepEqual(validateCISourceQualityInvocation(quality).request, linuxRequest);
   assert.throws(() => validateNativeCIInvocation(quality), /pinned producer/);
   assert.throws(() => validateCISourceQualityInvocation(linux), /publication intent/);
@@ -1346,6 +1539,7 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
     () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST_LINUX: JSON.stringify(request) } }),
     /dispatch approval differs/,
   );
+
   for (const [key, bad] of [
     ['VIDA_NATIVE_CI_ENABLED', 'true'],
     ['VIDA_NATIVE_CI_ENABLED', ''],
@@ -1404,6 +1598,7 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
       }),
     /dispatch approval differs/,
   );
+
   const diagnostic = {
     ...linux.env,
     CI_DIAGNOSE_RUNTIME: 'true',
@@ -1414,6 +1609,7 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
       linux.env.CI_REQUEST_LINUX,
     ),
   };
+
   assert.equal(ciEvidence.readAuthorizedNativeCIDispatch(diagnostic).mode, 'diagnostic');
   assert.throws(() => validateNativeCIInvocation({ ...linux, env: diagnostic }), /requires native build admission/);
   assert.throws(
@@ -1445,9 +1641,11 @@ test('CI invocation binds exact dispatch admission, repository, job, commit and 
 test('CI emission requires all seven exact ordered terminal receipts and known denials', async () => {
   const value = await fixture(),
     request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
+
   const identity = { request, run_id: '17', run_attempt: 2, source_commit: sha('fixture commit').slice(0, 40) },
     candidate = nativeCandidateForRequest(request, Buffer.from('inert archive')),
     dependency_cache = dependencyCacheFixture();
+
   const receipts = nativeDeliveryChecks.map((phase) => ({
     schema: 'VidaCIPhaseResult/v2' as const,
     request_id: request.request_id,
@@ -1459,12 +1657,14 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     status: 'passed' as const,
     dependency_cache,
   }));
+
   const receiptIdentity = { ...identity, dependency_cache };
   validateNativeCIReceipts({ identity: receiptIdentity, candidate, receipts });
   assert.throws(
     () => validateNativeCIReceipts({ identity: receiptIdentity, candidate, receipts: receipts.slice(1) }),
     /complete ordered/,
   );
+
   for (const change of [
     (record) => {
       record.status = 'unknown';
@@ -1484,6 +1684,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
   ] satisfies CIPhaseMutation[]) {
     const changed = structuredClone(receipts);
     const changedReceipt = changed[2];
+
     if (!changedReceipt) throw new Error('Expected a third CI phase receipt.');
     change(changedReceipt);
     assert.throws(
@@ -1491,8 +1692,10 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
       /CI phase observation/,
     );
   }
+
   const expectedLine: DenialExpectation = { kind: 'line', message: { exact: 'invalid argument' } };
   validateNativeCIDenial({ code: 1, signal: null, stderr: 'invalid argument\n' }, expectedLine);
+
   const blocked = {
     schema: 'VidaAgentRunResult/v1',
     status: 'blocked',
@@ -1500,12 +1703,14 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     message:
       'The requested workflow is not configured for this selection. Next action: inspect the exact work and check its issued contract before retrying.',
   };
+
   const denial = { code: 1, signal: null, stderr: JSON.stringify(blocked) };
   validateNativeCIUnadmittedRun(denial);
 
   const stdoutText = 'child stdout start:' + 'o'.repeat(3000) + ':stdout end',
     stderrText = 'child stderr start:' + 'e'.repeat(3000) + ':unexpected message',
     originalCommandError = new Error('original-command-error-with-already-expanded-diagnostic-tails');
+
   const outcomes = [
     {
       code: 1,
@@ -1517,6 +1722,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     { code: 0, signal: null, stdout: 'unexpected success output', stderr: 'unexpected success stderr' },
     { code: 1, signal: null, stdout: stdoutText, stderr: stderrText, error: originalCommandError },
   ];
+
   const runDenied = createNativeCICommandRunner(
     {
       root: value.root,
@@ -1542,9 +1748,12 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
       } = {},
     ) => {
       const outcome = outcomes.shift();
+
       if (!outcome) throw new Error('Unexpected synthetic command.');
+
       if (options.cwd !== value.root || typeof options.log !== 'string')
         throw new Error('Synthetic native CI command options are incomplete.');
+
       const receipt = {
         command,
         args,
@@ -1554,28 +1763,38 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
         stdout: outcome.stdout,
         stderr: outcome.stderr,
       };
+
       writeFileSync(options.log, json(receipt), { flag: 'wx' });
+
       if (outcome.error) throw outcome.error;
+
       return receipt.stdout.trim();
     },
   );
+
   const deny = runDenied.denied;
+
   if (!deny) throw new Error('Native CI denial runner did not expose its denial adapter.');
+
   const exactWorkflowDenial = await deny(
     'inert-unadmitted-child',
     ['--workflow', 'ci-unadmitted'],
     {},
     nativeCIUnadmittedWorkflowDenial,
   );
+
   assert.equal(exactWorkflowDenial.code, 1);
 
   let unexpectedSuccessError: Error | undefined;
+
   try {
     await deny('inert-success-child', ['--success'], {}, expectedLine);
   } catch (error) {
-    if (!(error instanceof Error)) throw new Error('Unexpected-success denial did not reject with an Error.');
+    if (!(error instanceof Error))
+      throw new Error('Unexpected-success denial did not reject with an Error.', { cause: error });
     unexpectedSuccessError = error;
   }
+
   if (!unexpectedSuccessError) throw new Error('Unexpected success must still be a denial failure.');
   assert.match(unexpectedSuccessError.message, /different integer exit; known FAIL/);
   assert.match(unexpectedSuccessError.message, /exit code: 0\nsignal: null/);
@@ -1584,21 +1803,25 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     unexpectedSuccessError.message,
     /stdout tail:\nunexpected success output\nstderr tail:\nunexpected success stderr/,
   );
+
   const successReceipt = typedFixtureIO(
     readFileSync(path.join(value.root, 'logs/ci-denial-contract-runner/1.json'), 'utf8'),
     isCommandReceipt,
   );
+
   assert.equal(successReceipt.command, 'inert-success-child');
   assert.deepEqual(successReceipt.args, ['--success']);
   assert.equal(successReceipt.code, 0, 'unexpected success must preserve its actual close receipt');
 
   let mismatchError: Error | undefined;
+
   try {
     await deny('inert-mismatch-child', ['--mismatch'], {}, expectedLine);
   } catch (error) {
-    if (!(error instanceof Error)) throw new Error('Mismatch denial did not reject with an Error.');
+    if (!(error instanceof Error)) throw new Error('Mismatch denial did not reject with an Error.', { cause: error });
     mismatchError = error;
   }
+
   if (!mismatchError) throw new Error('Unexpected message must fail its denial contract.');
   assert.equal(mismatchError.cause, originalCommandError, 'original command error remains the cause');
   assert.equal(
@@ -1611,18 +1834,22 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     /command: "inert-mismatch-child"\nargs: \["--mismatch"\]\nexit code: 1\nsignal: null/,
   );
   const tailMatch = mismatchError.message.match(/stdout tail:\n([\s\S]*?)\nstderr tail:\n([\s\S]*)$/);
+
   const mismatchStdoutTail = tailMatch?.[1],
     mismatchStderrTail = tailMatch?.[2];
+
   assert.ok(mismatchStdoutTail);
   assert.ok(mismatchStderrTail);
   assert.equal(mismatchStdoutTail.length, 2048);
   assert.equal(mismatchStderrTail.length, 2048);
   assert.equal((mismatchError.message.match(/^stdout tail:/gm) ?? []).length, 1);
   assert.equal((mismatchError.message.match(/^stderr tail:/gm) ?? []).length, 1);
+
   const mismatchReceipt = typedFixtureIO(
     readFileSync(path.join(value.root, 'logs/ci-denial-contract-runner/2.json'), 'utf8'),
     isCommandReceipt,
   );
+
   assert.equal(mismatchReceipt.stdout, stdoutText, 'full stdout remains in the saved receipt');
   assert.equal(mismatchReceipt.stderr, stderrText, 'full stderr remains in the saved receipt');
   assert.equal(mismatchReceipt.signal, null);
@@ -1639,6 +1866,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
       validateNativeCIUnadmittedRun({ ...denial, stderr: JSON.stringify({ ...blocked, ...change }) }),
     );
   assert.throws(() => validateNativeCIUnadmittedRun({ ...denial, stderr: 'other failure\n' + denial.stderr }));
+
   for (const record of [
     { code: null, signal: 'SIGTERM', stderr: 'invalid argument' },
     { code: null, signal: null, stderr: 'invalid argument' },
@@ -1664,12 +1892,14 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
       ),
     /message or structured contract did not match/,
   );
+
   const structuredExpected: DenialExpectation = {
     kind: 'json',
     keys: ['status', 'code', 'message'],
     fields: { status: 'blocked', code: 'GAP-TEST-001' },
     message: { exact: 'known denial' },
   };
+
   validateNativeCIDenial(
     {
       code: 1,
@@ -1698,6 +1928,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
       ),
     /prerequisite failure/,
   );
+
   const diagnostics = nativeCIDenialDiagnostics({
     command: 'inert-diagnostic-child',
     args: ['--diagnostic'],
@@ -1706,8 +1937,10 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
     stdout: 'start' + 'o'.repeat(3000) + 'stdout-end',
     stderr: 'start' + 'e'.repeat(3000) + 'stderr-end',
   });
+
   assert.match(diagnostics, /^command: "inert-diagnostic-child"\nargs: \["--diagnostic"\]\nexit code: 1\nsignal: null/);
   const tails = diagnostics.match(/stdout tail:\n([\s\S]*?)\nstderr tail:\n([\s\S]*)$/);
+
   if (!tails || typeof tails[1] !== 'string' || typeof tails[2] !== 'string')
     throw new Error('Native CI diagnostic tails are missing.');
   const stdoutTail = tails[1];
@@ -1722,6 +1955,7 @@ function githubTransportFixture(request: ReturnType<typeof recordCIDeliveryReque
   const commit = sha('inert selected published commit').slice(0, 40),
     started = '2026-10-04T09:00:00Z',
     completed = '2026-10-04T09:01:00Z';
+
   const profile = {
     issuer: 'github-actions',
     repository_id: request.repository_id,
@@ -1740,6 +1974,7 @@ function githubTransportFixture(request: ReturnType<typeof recordCIDeliveryReque
       steps: nativeDeliveryChecks.map((id) => ({ id, name: id })),
     },
   };
+
   const run = {
     id: 17,
     run_attempt: 2,
@@ -1752,6 +1987,7 @@ function githubTransportFixture(request: ReturnType<typeof recordCIDeliveryReque
     repository: { id: 1340911900, full_name: profile.github.repository },
     head_repository: { id: 1340911900 },
   };
+
   const job = {
     name: 'native-windows-x64',
     run_id: 17,
@@ -1762,6 +1998,7 @@ function githubTransportFixture(request: ReturnType<typeof recordCIDeliveryReque
     completed_at: completed,
     steps: nativeDeliveryChecks.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
   };
+
   const artifact = {
     id: 19,
     name: request.request_id + '-2',
@@ -1770,13 +2007,16 @@ function githubTransportFixture(request: ReturnType<typeof recordCIDeliveryReque
     digest: 'sha256:' + sha(bytes),
     workflow_run: { id: 17, repository_id: 1340911900, head_repository_id: 1340911900, head_sha: commit },
   };
+
   return { profile, run, job, artifact };
 }
 
 test('CI artifact provenance binds attempt job time and rejects redirect origin escapes', async () => {
   const value = await fixture(),
     request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
+
   const data = githubTransportFixture(request, Buffer.from('inert transport'));
+
   const input = {
     artifact: data.artifact,
     request,
@@ -1786,7 +2026,9 @@ test('CI artifact provenance binds attempt job time and rejects redirect origin 
     source_commit: data.profile.github.source_commit,
     job: data.job,
   };
+
   validateCIArtifactAttempt(input);
+
   for (const change of [
     (artifact) => {
       artifact.created_at = '2026-10-04T08:59:59Z';
@@ -1808,10 +2050,12 @@ test('CI artifact provenance binds attempt job time and rejects redirect origin 
     change(artifact);
     assert.throws(() => validateCIArtifactAttempt({ ...input, artifact }), /run attempt interval/);
   }
+
   assert.equal(
     validateCIDownloadLocation('https://artifacts.example.com/body?signed=opaque', ['artifacts.example.com']),
     'https://artifacts.example.com/body?signed=opaque',
   );
+
   for (const url of [
     'http://artifacts.example.com/body',
     'https://user:secret@artifacts.example.com/body',
@@ -1829,6 +2073,7 @@ test('CI artifact provenance binds attempt job time and rejects redirect origin 
 test('CI archive capability rejects installed or transitive lock drift before reading bytes', () => {
   const input = pinnedZIPReaderFixture();
   validateCIZIPReaderVersions(input);
+
   for (const change of [
     (value) => {
       value.zip.version = '3.10.3';
@@ -1856,6 +2101,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
   const transportRoot = path.join(packageSource, '.tmp');
   mkdirSync(transportRoot, { recursive: true });
   const zipDirectory = mkdtempSync(path.join(transportRoot, 'vida-ci-sdk-'));
+
   try {
     const packageDir = path.join(root, 'sdk');
     const manifestValue: unknown = JSON.parse(read(packageSource, 'packages/agent/package.json').toString('utf8'));
@@ -1868,27 +2114,32 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     write(root, 'sdk/package.json', expected);
     write(root, 'sdk/dist/src/index.js', 'export const sdk = true;\n');
     write(root, 'sdk/dist/src/trusted-host.js', 'export const host = true;\n');
+
     const pack = spawnSync(process.execPath, ['pm', 'pack', '--ignore-scripts', '--filename', 'sdk-package.tgz'], {
       cwd: packageDir,
       encoding: 'utf8',
       timeout: 3000,
       windowsHide: true,
     });
+
     if (isUnknownSynchronousChild(pack)) outcomeUnknown = true;
     assert.equal(pack.status, 0, pack.stderr);
     const archiveBytes = read(root, 'sdk/sdk-package.tgz');
+
     const before = {
       schema: 'VidaLocalReleaseState/v1',
       operation_id: operation,
       version,
       status: 'awaiting_assurance',
     };
+
     write(root, folder + '/release.json', before);
     write(root, pending, before);
     const requestId = 'c'.repeat(64);
     const identity = { source_commit: 'a'.repeat(40), run_id: '123', run_attempt: 1 };
     const requestFixture = await fixture();
     const request = requestForCI({ ...requestFixture.input, context: ciContext, target: 'bun-linux-x64' });
+
     const sdkReceipt = {
       schema: 'VidaCISdkPack/v1',
       operation_id: operation,
@@ -1902,10 +2153,13 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
       archive_size: archiveBytes.length,
       manifest_sha256: sha(expected),
     };
+
     const archiveEntry = createRequire(path.join(packageSource, 'packages/agent/package.json')).resolve(
       '@openclaw/fs-safe/archive',
     );
+
     const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
+
     const members = {
       'candidate.json': Buffer.from('{}'),
       [`vida-agent-${version}.tgz`]: Buffer.from('native archive'),
@@ -1914,12 +2168,15 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
       'native-build.result.json': Buffer.from('{}'),
       'sdk-package.tgz': archiveBytes,
     };
+
     const verify = async (name: string, receipt: object) => {
       const zip = new JSZip();
+
       for (const [file, bytes] of Object.entries(members)) zip.file(file, bytes);
       zip.file('sdk-package.receipt.json', json(receipt));
       const absolute = path.join(zipDirectory, name + '.zip');
       writeFileSync(absolute, await zip.generateAsync({ type: 'nodebuffer' }), { flag: 'wx' });
+
       return readCIProducerFormationMembers({
         root: packageSource,
         source_root: root,
@@ -1929,6 +2186,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
         sdk: identity,
       });
     };
+
     await assert.rejects(
       verify('wrong-operation', { ...sdkReceipt, operation_id: 'local-foreign' }),
       /SDK archive receipt differs/,
@@ -1936,6 +2194,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     const observed = await verify('valid', sdkReceipt);
     assert.ok(observed.sdk);
     const pendingBefore = read(root, pending);
+
     const intake = (): Parameters<typeof releaseLocal.recordCISdkBeforeimage>[0] => ({
       root,
       operation,
@@ -1954,6 +2213,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
         assert.equal(existsSync(path.join(root, '.vida/project.yaml')), false);
       },
     });
+
     const first = intake();
     await releaseLocal.recordCISdkBeforeimage(first);
     const committed = read(root, folder + '/release.json');
@@ -1964,15 +2224,19 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     const archivePath = releaseArtifacts.releasePath(root, archive);
     const openArchive = nodeFs.openSync;
     let archiveOpens = 0;
+
     const reader = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
       if (args[0] === archivePath) archiveOpens++;
+
       return openArchive(...args);
     });
+
     try {
       await releaseLocal.recordCISdkBeforeimage(intake());
     } finally {
       reader.mockRestore();
     }
+
     assert.equal(archiveOpens, 1, 'the retry must validate integrity and bytes from one archive descriptor');
     assert.deepEqual(read(root, folder + '/release.json'), committed);
     assert.deepEqual(read(root, folder + '/ci-sdk-intake.json'), intakeReceipt);
@@ -2015,13 +2279,16 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
 
 test('CI producer ZIP extracts only the exact bounded member set', async () => {
   const root = path.resolve(process.env.VIDA_CI_READER_ROOT ?? path.resolve(import.meta.dir, '../../..'));
+
   const archiveEntry = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const installer = read(root, 'packages/agent/tooling/install-windows.ps1');
+
   const files: Record<string, Buffer> = {
     'candidate.json': Buffer.from('{}'),
     [`vida-agent-${request.version}.tgz`]: Buffer.from('archive'),
@@ -2030,23 +2297,33 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
     'native-build.result.json': Buffer.from('{}'),
     'install-windows.ps1': installer,
   };
+
   const parent = path.join(root, '.tmp');
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, 'vida-ci-producer-members-'));
+
   try {
     for (const variant of ['valid', 'missing', 'extra', 'oversized', 'candidate', 'manifest', 'installer'] as const) {
       const members = { ...files };
+
       if (variant === 'missing') delete members['manifest.json'];
+
       if (variant === 'extra') members['unexpected'] = Buffer.from('extra');
+
       if (variant === 'oversized') members['native-build.result.json'] = Buffer.alloc(1024 * 1024 + 1);
+
       if (variant === 'candidate') members['candidate.json'] = Buffer.alloc(8 * 1024 * 1024 + 1);
+
       if (variant === 'manifest') members['manifest.json'] = Buffer.alloc(8 * 1024 * 1024 + 1);
+
       if (variant === 'installer') members['install-windows.ps1'] = Buffer.alloc(1024 * 1024 + 1);
       const zip = new JSZip();
+
       for (const [name, bytes] of Object.entries(members)) zip.file(name, bytes);
       const bytes = await zip.generateAsync({ type: 'nodebuffer' });
       const transport = path.join(directory, `${variant}.zip`);
       writeFileSync(transport, bytes, { flag: 'wx' });
+
       const readMembers = () =>
         readCIProducerFormationMembers({
           root,
@@ -2054,6 +2331,7 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
           transport_path: path.relative(root, transport).split(path.sep).join('/'),
           installer_bytes: installer,
         });
+
       if (variant === 'valid') {
         const result = await readMembers();
         assert.deepEqual(result.asset_bytes, files['vida-agent-bun-windows-x64.exe']);
@@ -2062,22 +2340,30 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
         const originalRead = nodeFs.readFileSync;
         const originalWorkspace = ownedStaging.ownedTempWorkspace;
         let snapshotDirectory: string | undefined;
+
         const workspaceSpy = spyOn(ownedStaging, 'ownedTempWorkspace').mockImplementation((prefix) => {
           const workspace = originalWorkspace(prefix);
+
           if (prefix === 'vida-ci-producer-') snapshotDirectory = workspace.dir;
+
           return workspace;
         });
+
         let changed = false;
+
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
           const value = originalRead(...args);
+
           if (!changed && String(args[0]) === transport) {
             changed = true;
             writeFileSync(transport, Buffer.concat([bytes, Buffer.from([0])]));
           }
+
           return value;
         }) as typeof nodeFs.readFileSync);
+
         try {
           await assert.rejects(readMembers(), /producer transport changed during reads/);
           assert.ok(changed);
@@ -2099,9 +2385,11 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
 
 test('CI ZIP executable member bound rejects a compressed member above the archive limit', async () => {
   const root = path.resolve(process.env.VIDA_CI_READER_ROOT ?? path.resolve(import.meta.dir, '../../..'));
+
   const archiveEntry = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const zipRequire = createRequire(archiveEntry);
   const JSZip = zipRequire('jszip') as typeof JSZipConstructor;
   const crc32 = zipRequire('jszip/lib/crc32') as (data: Buffer, previous?: number) => number;
@@ -2111,6 +2399,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
   const size = ciArchiveLimit + 1;
   const chunk = Buffer.alloc(1024 * 1024);
   let crc = 0;
+
   async function* payload() {
     for (let remaining = size; remaining > 0; remaining -= chunk.length) {
       const part = chunk.subarray(0, Math.min(remaining, chunk.length));
@@ -2118,13 +2407,18 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
       yield part;
     }
   }
+
   const compressedParts: Buffer[] = [];
+
   for await (const part of Readable.from(payload()).pipe(createDeflateRaw())) {
     const chunk: unknown = part;
+
     if (!(chunk instanceof Uint8Array)) throw new Error('deflate stream emitted non-byte chunk');
     compressedParts.push(Buffer.from(chunk));
   }
+
   const compressed = Buffer.concat(compressedParts);
+
   const original = await new JSZip()
     .file('candidate.json', '{}')
     .file(`vida-agent-${request.version}.tgz`, 'archive')
@@ -2133,6 +2427,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
     .file('install-windows.ps1', read(root, 'packages/agent/tooling/install-windows.ps1'))
     .file(name, Buffer.alloc(0))
     .generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
   const nameBytes = Buffer.from(name);
   const centralName = original.lastIndexOf(nameBytes);
   const central = centralName - 46;
@@ -2157,6 +2452,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
   const bytes = Buffer.concat([original.subarray(0, dataOffset), compressed, original.subarray(dataOffset)]);
   const shiftedCentral = central + compressed.length;
   const shiftedEnd = end + compressed.length;
+
   for (const [header, method, crcOffset, compressedOffset, sizeOffset] of [
     [local, 8, 14, 18, 22],
     [shiftedCentral, 10, 16, 20, 24],
@@ -2166,6 +2462,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
     bytes.writeUInt32LE(compressed.length, header! + compressedOffset!);
     bytes.writeUInt32LE(size, header! + sizeOffset!);
   }
+
   bytes.writeUInt32LE(original.readUInt32LE(end + 16) + compressed.length, shiftedEnd + 16);
   assert.ok(bytes.length < ciTransportLimit);
   const parent = path.join(root, '.tmp');
@@ -2173,6 +2470,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
   const directory = mkdtempSync(path.join(parent, 'vida-ci-member-bound-'));
   const transport = path.join(directory, 'formation.zip');
   const originalMode = process.env.FS_SAFE_NATIVE_MODE;
+
   try {
     writeFileSync(transport, bytes, { flag: 'wx' });
     process.env.FS_SAFE_NATIVE_MODE = 'off';
@@ -2193,6 +2491,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
   } finally {
     if (originalMode === undefined) delete process.env.FS_SAFE_NATIVE_MODE;
     else process.env.FS_SAFE_NATIVE_MODE = originalMode;
+
     if (!outcomeUnknown) rmSync(directory, { recursive: true, force: true });
   }
 }, 30000);
@@ -2200,15 +2499,18 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
 test('CI public observer rejects duplicate physical ZIP names before accepting result bytes', async () => {
   const repositoryRoot = path.resolve(import.meta.dir, '../../..');
   const readerRoot = path.resolve(process.env.VIDA_CI_READER_ROOT ?? repositoryRoot);
+
   for (const file of ['package.json', 'bun.lock'])
     assert.deepEqual(
       read(readerRoot, 'packages/agent/' + file),
       read(repositoryRoot, 'packages/agent/' + file),
       'GAP-VIDA-CI-DELIVERY-001: reader fixture must retain current Source metadata and exact lock',
     );
+
   const archiveModule = createRequire(path.join(readerRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const JSZip = createRequire(archiveModule)('jszip') as typeof JSZipConstructor;
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
@@ -2219,28 +2521,36 @@ test('CI public observer rejects duplicate physical ZIP names before accepting r
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, 'vida-ci-zip-'));
   const originalFetch = globalThis.fetch;
+
   try {
     for (const duplicate of [false, true]) {
       const zip = new JSZip().file('result.json', '{"inert":true}').file(candidate.pack_metadata[0]!.filename, nested);
+
       if (duplicate) zip.file('shadow.json', '{"inert":"duplicate"}');
       const bytes: Buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
       if (duplicate) {
         const from = Buffer.from('shadow.json'),
           to = Buffer.from('result.json');
+
         assert.equal(from.length, to.length);
         let changed = 0;
+
         for (let at = bytes.indexOf(from); at >= 0; at = bytes.indexOf(from, at + from.length)) {
           to.copy(bytes, at);
           changed++;
         }
+
         assert.equal(changed, 2, 'Rename both physical ZIP headers');
       }
+
       const transport = path.join(directory, duplicate ? 'duplicate.zip' : 'valid.zip');
       writeFileSync(transport, bytes, { flag: 'wx' });
       const data = githubTransportFixture(request, bytes);
       data.profile.github.workflow_sha256 = sha(workflow);
       data.profile.github.steps = nativeDeliveryChecks.map((id) => ({ id, name: id }));
       data.job.steps = nativeDeliveryChecks.map((name) => ({ name, status: 'completed', conclusion: 'success' }));
+
       const replies = {
         '/actions/runs/17/attempts/2': data.run,
         ['/contents/' + data.profile.github.workflow_path + '?ref=' + data.profile.github.source_commit]: {
@@ -2253,14 +2563,17 @@ test('CI public observer rejects duplicate physical ZIP names before accepting r
         },
         '/actions/artifacts/19': data.artifact,
       };
+
       let calls = 0;
       globalThis.fetch = mockedFetch(originalFetch, async (input) => {
         calls++;
         const url = fetchURL(input);
         const suffix = String(url).replace('https://api.github.com/repos/' + data.profile.github.repository, '');
         assert.ok(Object.hasOwn(replies, suffix), 'No unmocked provider request');
+
         return new Response(JSON.stringify(replies[suffix]));
       });
+
       const observe = () =>
         observeGitHubCIDelivery({
           root: readerRoot,
@@ -2272,6 +2585,7 @@ test('CI public observer rejects duplicate physical ZIP names before accepting r
           artifact_id: 19,
           transport_path: path.relative(readerRoot, transport).split(path.sep).join('/'),
         });
+
       if (duplicate)
         await Promise.resolve(
           assert.rejects(observe(), /GAP-VIDA-CI-DELIVERY-001: qualified ZIP reader unavailable or artifact invalid/),
@@ -2281,11 +2595,13 @@ test('CI public observer rejects duplicate physical ZIP names before accepting r
         assert.equal(observation.conclusion, 'success');
         assert.deepEqual(observation.result_bytes, Buffer.from('{"inert":true}'));
       }
+
       assert.equal(calls, 4);
       assert.deepEqual(readFileSync(transport), bytes);
     }
   } finally {
     globalThis.fetch = originalFetch;
+
     if (!outcomeUnknown) {
       assert.equal(path.dirname(directory), parent);
       assert.ok(path.basename(directory).startsWith('vida-ci-zip-'));
@@ -2320,6 +2636,7 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
   data.profile.github.steps = [{ id: 'native-build', name: 'native-build' }];
   data.job.steps = [{ name: 'native-build', status: 'completed', conclusion: 'success' }];
   const checks = [{ id: 'native-build', status: 'passed' }];
+
   const result = encodeCIDeliveryResult({
     request,
     candidate,
@@ -2327,10 +2644,13 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
     observation: { issuer: 'github-actions', run_id: '17', run_attempt: 2, conclusion: 'success', checks },
     dependency_cache: dependencyCacheFixture(),
   });
+
   const archiveEntry = createRequire(path.join(repositoryRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
+
   const observe = (
     ciEvidence as unknown as {
       observeGitHubCIDeliveryWithCandidate: (options: {
@@ -2344,13 +2664,16 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
       }) => Promise<{ candidate: CIDeliveryCandidate; observation: { result_bytes: Buffer }; archive_bytes: Buffer }>;
     }
   ).observeGitHubCIDeliveryWithCandidate;
+
   assert.equal(typeof observe, 'function');
   const originalFetch = globalThis.fetch;
   const before = read(value.root, pending);
+
   try {
     for (const kind of ['valid', 'old', 'candidate', 'wrong-run', 'changed-zip'] as const) {
       const embedded = kind === 'candidate' ? { ...candidate, source_binding: 'f'.repeat(64) } : candidate;
       const zip = new JSZip().file('result.json', result).file(candidate.pack_metadata[0]!.filename, nested);
+
       if (kind !== 'old') zip.file('candidate.json', json(embedded));
       const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
       const transport = '.tmp/provider-bound-' + kind + '.zip';
@@ -2359,16 +2682,23 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
       data.run.head_sha = kind === 'wrong-run' ? 'e'.repeat(40) : data.profile.github.source_commit;
       globalThis.fetch = mockedFetch(originalFetch, async (input) => {
         const url = String(fetchURL(input));
+
         if (url.endsWith('/runs/17/attempts/2')) return Response.json(data.run);
+
         if (url.includes('/contents/'))
           return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
+
         if (url.includes('/jobs?')) return Response.json({ total_count: 1, jobs: [data.job] });
+
         if (url.endsWith('/artifacts/19')) {
           if (kind === 'changed-zip') write(value.root, transport, Buffer.from('changed transport'));
+
           return Response.json(data.artifact);
         }
+
         throw Error('unexpected fixture provider request');
       });
+
       const options = {
         root: value.root,
         request,
@@ -2378,6 +2708,7 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
         artifact_id: '19',
         transport_path: transport,
       };
+
       if (kind === 'valid') {
         const observed = await observe(options);
         assert.deepEqual(observed.candidate, candidate);
@@ -2385,11 +2716,13 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
         assert.deepEqual(observed.archive_bytes, nested);
       } else {
         await assert.rejects(observe(options));
+
         if (kind === 'old') {
           const legacy = await observeGitHubCIDelivery({ ...options, candidate });
           assert.deepEqual(legacy.result_bytes, result);
         }
       }
+
       assert.deepEqual(read(value.root, pending), before);
       assert.equal(existsSync(path.join(value.root, folder + '/retarget')), false);
     }
@@ -2400,6 +2733,7 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
 
 test('CI build member sizes admit combined large artifacts and enforce each member bound', () => {
   const mib = 1024 * 1024;
+
   const members = [
     { name: 'package.tgz', size: 200 * mib, limit: 240 * mib },
     { name: 'executable', size: 200 * mib, limit: 240 * mib },
@@ -2407,6 +2741,7 @@ test('CI build member sizes admit combined large artifacts and enforce each memb
     { name: 'candidate', size: 8 * mib, limit: 8 * mib },
     { name: 'receipt', size: mib, limit: mib },
   ];
+
   assert.doesNotThrow(() => validateCIArtifactMemberSizes(members));
   assert.throws(() => validateCIArtifactMemberSizes([members[0]!, members[1]!, members[0]!]));
   assert.throws(() => validateCIArtifactMemberSizes([{ ...members[0]!, size: 240 * mib + 1 }]));
@@ -2427,22 +2762,32 @@ for (const kind of [
     const value = await fixture(),
       request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' }),
       bytes = Buffer.from('inert ZIP transport bytes; no delivery artifact');
+
     const pendingBefore = read(value.root, pending);
+
     const data = githubTransportFixture(request, bytes),
       calls: FetchObservation[] = [],
       priorFetch = globalThis.fetch;
+
     if (kind === 'wrong-digest') data.artifact.digest = 'sha256:' + sha('other');
+
     if (kind === 'wrong-commit') data.run.head_sha = sha('other commit').slice(0, 40);
     globalThis.fetch = mockedFetch(priorFetch, async (input, options) => {
       const url = fetchURL(input);
+
       if (!options) throw new Error('Mocked CI request options are missing.');
       calls.push({ url, options });
+
       if (url.includes('/attempts/2/jobs?')) {
         const jobs = kind === 'unrelated-malformed' ? [null, { name: 'unrelated', steps: null }, data.job] : [data.job];
+
         return Response.json({ total_count: jobs.length, jobs });
       }
+
       if (url.endsWith('/runs/17/attempts/2')) return Response.json(data.run);
+
       if (url.endsWith('/artifacts/19')) return Response.json(data.artifact);
+
       if (url.endsWith('/artifacts/19/zip'))
         return new Response(null, {
           status: 302,
@@ -2451,6 +2796,7 @@ for (const kind of [
       assert.equal(url, 'https://artifacts.example.com/body?signed=opaque');
       assert.equal(options.headers, undefined);
       assert.equal(options.redirect, 'error');
+
       if (kind === 'partial')
         return new Response(
           new ReadableStream({
@@ -2459,6 +2805,7 @@ for (const kind of [
             },
           }),
         );
+
       return new Response(bytes, {
         headers:
           kind === 'oversized'
@@ -2470,6 +2817,7 @@ for (const kind of [
                 : {},
       });
     });
+
     const options = {
       root: value.root,
       request,
@@ -2479,7 +2827,9 @@ for (const kind of [
       artifact_id: '19',
       token: 'explicit-inert-fixture-token',
     };
+
     const relative = '.tmp/ci-delivery/' + request.request_id + '/17-2-19.zip';
+
     try {
       if (kind === 'complete' || kind === 'large-declared' || kind === 'unrelated-malformed') {
         assert.equal((await downloadGitHubCIDelivery(options)).transport_path, relative);
@@ -2490,26 +2840,31 @@ for (const kind of [
       } else {
         await Promise.resolve(assert.rejects(downloadGitHubCIDelivery(options)));
         assert.equal(existsSync(path.join(value.root, relative)), kind !== 'wrong-commit');
+
         if (kind !== 'wrong-commit') {
           const count = calls.length;
           await Promise.resolve(assert.rejects(downloadGitHubCIDelivery(options), /retained download exists/));
           assert.equal(calls.length, count);
         }
       }
+
       assert.ok(
         calls
           .filter((call) => call.url.startsWith('https://api.github.com/'))
           .every((call) => hasAuthorization(call.options, 'Bearer explicit-inert-fixture-token')),
       );
+
       if (kind === 'wrong-commit') assert.equal(calls.length, 1);
       assert.deepEqual(read(value.root, pending), pendingBefore);
     } finally {
       globalThis.fetch = priorFetch;
     }
   });
+
 function ciRecord(value: RetargetFixture, checks = nativeDeliveryChecks) {
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-linux-x64' });
   const retargetCandidate = readCandidate(value.input);
+
   const candidate: CIDeliveryCandidate = {
     operation_id: retargetCandidate.operation_id,
     version: retargetCandidate.version,
@@ -2542,6 +2897,7 @@ function ciRecord(value: RetargetFixture, checks = nativeDeliveryChecks) {
       payloadId: retargetCandidate.manifest.payloadId,
     },
   };
+
   const profile = {
     issuer: 'isolated-ci-fixture',
     repository_id: ciContext.repository_id,
@@ -2549,7 +2905,9 @@ function ciRecord(value: RetargetFixture, checks = nativeDeliveryChecks) {
     target: request.target,
     required_checks: [...checks],
   };
+
   const dependency_cache = dependencyCacheFixture();
+
   const observed: Omit<CIDeliveryObservation, 'result_bytes'> = {
     schema: 'VidaCIDeliveryObservation/v1',
     issuer: profile.issuer,
@@ -2559,11 +2917,14 @@ function ciRecord(value: RetargetFixture, checks = nativeDeliveryChecks) {
     conclusion: 'success',
     checks: profile.required_checks.map((id) => ({ id, status: 'passed' as const })),
   };
+
   const { schema: _schema, artifact_id: _artifact, ...producer } = observed;
+
   const observation = {
     ...observed,
     result_bytes: encodeCIDeliveryResult({ request, candidate, profile, observation: producer, dependency_cache }),
   };
+
   return { request, candidate, profile, observation };
 }
 
@@ -2573,26 +2934,34 @@ function fixtureGit(root: string, args: string[], input?: string): string {
     input,
     windowsHide: true,
   });
+
   assert.equal(result.status, 0, 'fixture git ' + args[0] + ' failed: ' + result.stderr);
+
   return result.stdout.trim();
 }
+
 function commitInitializedFixture(root: string, sourceCommit: string): string {
   const base = path.resolve(import.meta.dir, '../../..');
+
   const objectDirectory = nodeFs.realpathSync(
     fixtureGit(base, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']),
   );
+
   assert.ok(path.isAbsolute(objectDirectory) && !/[\r\n]/.test(objectDirectory));
   writeFileSync(path.join(root, '.git/objects/info/alternates'), objectDirectory.replaceAll('\\', '/') + '\n');
   const sourcePaths = [...getReleaseSourceRoots().map(({ path: source }) => source), 'install/install.sh'];
   const tree = fixtureGit(base, ['ls-tree', '-r', '-z', sourceCommit, '--', ...sourcePaths]);
+
   const entries = tree
     .split('\0')
     .filter(Boolean)
     .map((entry) => {
       const match = /^(100644|100755) blob ([0-9a-f]{40})\t([^\r\n]+)$/.exec(entry);
       assert.ok(match, 'fixture baseline must contain regular blobs');
+
       return `${match[1]} ${match[2]}\t${match[3]}\0`;
     });
+
   assert.ok(entries.length > 0);
   fixtureGit(root, ['update-index', '-z', '--index-info'], entries.join(''));
   fixtureGit(root, [
@@ -2605,32 +2974,42 @@ function commitInitializedFixture(root: string, sourceCommit: string): string {
   ]);
   const index = fixtureGit(root, ['ls-files', '--stage', '-z']);
   assert.ok(!index.includes('\tpackages/agent/dist/'));
+
   for (const executable of ['.githooks/pre-commit', '.githooks/pre-push', 'install/install.sh'])
     assert.match(index, new RegExp(`100755 [0-9a-f]{40} 0\\t${executable.replaceAll('.', '\\.')}\\0`));
   fixtureGit(root, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', 'commit', '-qm', 'fixture']);
+
   return fixtureGit(root, ['rev-parse', 'HEAD']);
 }
+
 function commitFixture(root: string): string {
   if (!existsSync(path.join(root, '.git', 'HEAD'))) {
     if (existsSync(path.join(root, '.git'))) assert.equal(readdirSync(path.join(root, '.git')).length, 0);
     fixtureGit(root, ['init', '-q', '-b', 'main']);
   }
+
   const sources: string[] = getReleaseSourceRoots().map(({ path: source }) => source);
+
   if (existsSync(path.join(root, 'install/install.sh'))) sources.push('install/install.sh');
   fixtureGit(root, ['add', '--', ...sources]);
   fixtureGit(root, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', 'commit', '-qm', 'fixture']);
+
   return fixtureGit(root, ['rev-parse', 'HEAD']);
 }
+
 function committedFixtureBinding(root: string, commit: string): string {
   return withCommittedReleaseSource(root, commit, (sourceRoot) => releaseSourceBinding(sourceRoot).source_binding);
 }
+
 async function nativePairFixture(config?: string, manifestExtra: Record<string, unknown> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);
+
   for (const source of getReleaseSourceRoots()) {
     const file = source.kind === 'directory' ? source.path + '/fixture.txt' : source.path;
     write(root, file, '{}\n');
   }
+
   const manifest = {
     name: 'vida-agent',
     version,
@@ -2639,19 +3018,23 @@ async function nativePairFixture(config?: string, manifestExtra: Record<string, 
     engines: { bun: '1.4.5' },
     ...manifestExtra,
   };
+
   write(root, 'packages/agent/package.json', manifest);
   write(root, 'packages/agent/.bun-version', '1.4.5\n');
   write(root, 'packages/agent/lib.js', 'export const inert = 1;\n');
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   write(root, 'agent-runtime.config.v1.yaml', config ?? read(sourceRoot, 'agent-runtime.config.v1.yaml'));
   write(root, 'AGENTS.md', 'fixture policy\n');
+
   const state = {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: operation,
     version,
     status: 'awaiting_assurance',
   } as const;
+
   await withReleaseAdmission(root, () => releasePreparation.publishReleasePreparation(root, state, manifest, null));
+
   return { root, input: { root, operation } };
 }
 
@@ -2667,10 +3050,12 @@ test('retarget observation sweep refuses parent replacement before returning', (
   const parent = path.join(root, 'payload');
   const original = nodeFs.lstatSync;
   let exactReads = 0;
+
   const reader = spyOn(nodeFs, 'lstatSync').mockImplementation(
     new Proxy(original, {
       apply(target, receiver, args: unknown[]) {
         const stat = Reflect.apply(target, receiver, args) as nodeFs.Stats | nodeFs.BigIntStats | undefined;
+
         if (
           args[0] !== parent ||
           !isFixtureRecord(args[1]) ||
@@ -2680,10 +3065,12 @@ test('retarget observation sweep refuses parent replacement before returning', (
           ++exactReads !== 2
         )
           return stat;
+
         return Object.assign(stat, { ino: stat.ino + 1n });
       },
     }),
   );
+
   try {
     assert.throws(() => recheckNativeRetargetCandidate(root, { observations }), /repair input changed: payload/);
     assert.equal(exactReads, 2);
@@ -2708,17 +3095,22 @@ test('retarget expected absence still checks every ancestor of the path', () => 
   const absent = path.join(folder, 'missing.txt');
   let linked = false;
   const original = nodeFs.lstatSync;
+
   const reader = spyOn(nodeFs, 'lstatSync').mockImplementation(
     new Proxy(original, {
       apply(target, receiver, args: unknown[]) {
         if (args[0] === present) linked = true;
+
         if (args[0] === absent) linked = false;
         const stat = Reflect.apply(target, receiver, args) as nodeFs.Stats | nodeFs.BigIntStats | undefined;
+
         if (stat && args[0] === folder && linked) stat.isSymbolicLink = () => true;
+
         return stat;
       },
     }),
   );
+
   try {
     assert.throws(() => recheckNativeRetargetCandidate(root, proof), /linked or non-regular path/);
   } finally {
@@ -2740,21 +3132,26 @@ test('retarget inventory refuses a replacement descriptor before reading its byt
   const originalRead = nodeFs.readSync;
   let replacedDescriptor: number | undefined;
   let replacementReads = 0;
+
   const opener = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
     if (args[0] !== member) return originalOpen(...args);
     renameSync(member, retained);
     renameSync(replacement, member);
     replacedDescriptor = originalOpen(...args);
+
     return replacedDescriptor;
   });
+
   const reader = spyOn(nodeFs, 'readSync').mockImplementation(
     new Proxy(originalRead, {
       apply(target, receiver, args: unknown[]) {
         if (args[0] === replacedDescriptor) replacementReads++;
+
         return Reflect.apply(target, receiver, args) as number;
       },
     }),
   );
+
   try {
     assert.throws(() => readNativeRetargetCandidate(value.input), /release file changed before read/);
     assert.notEqual(replacedDescriptor, undefined);
@@ -2763,11 +3160,13 @@ test('retarget inventory refuses a replacement descriptor before reading its byt
   } finally {
     reader.mockRestore();
     opener.mockRestore();
+
     if (existsSync(retained)) {
       if (existsSync(member)) renameSync(member, replacement);
       renameSync(retained, member);
     }
   }
+
   assert.equal(readNativeRetargetCandidate(value.input).operation_id, operation);
 });
 
@@ -2778,35 +3177,43 @@ test('observed release entry checks ancestors at open and after descriptor close
   write(root, relative, 'member');
   const parent = path.join(root, 'payload');
   const retained = path.join(root, 'retained');
+
   const moveParent = () => {
     renameSync(parent, retained);
     symlinkSync(retained, parent, process.platform === 'win32' ? 'junction' : 'dir');
   };
+
   const originalOpen = nodeFs.openSync;
   const originalClose = nodeFs.closeSync;
+
   for (const boundary of ['open', 'close']) {
     const entry = releaseArtifacts.captureReleaseEntry(root, relative);
+
     const witness =
       boundary === 'open'
         ? spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
             moveParent();
+
             return originalOpen(...args);
           })
         : spyOn(nodeFs, 'closeSync').mockImplementation((descriptor) => {
             originalClose(descriptor);
             moveParent();
           });
+
     try {
       assert.throws(() => entry.read(64), /linked or non-regular path/);
       assert.ok(lstatSync(parent).isSymbolicLink());
     } finally {
       witness.mockRestore();
+
       if (existsSync(retained)) {
         if (existsSync(parent)) nodeFs.unlinkSync(parent);
         renameSync(retained, parent);
       }
     }
   }
+
   const member = path.join(root, relative);
   const alias = path.join(root, 'alias.txt');
   const entry = releaseArtifacts.captureReleaseEntry(root, relative);
@@ -2819,10 +3226,12 @@ test('observed release entry checks ancestors at open and after descriptor close
   renameSync(alias, member);
 
   const failure = new Error('fixture descriptor close failed');
+
   const close = spyOn(nodeFs, 'closeSync').mockImplementation((descriptor) => {
     originalClose(descriptor);
     throw failure;
   });
+
   try {
     assert.throws(
       () => releaseArtifacts.captureReleaseEntry(root, relative).read(64),
@@ -2831,6 +3240,7 @@ test('observed release entry checks ancestors at open and after descriptor close
   } finally {
     close.mockRestore();
   }
+
   assert.equal(releaseArtifacts.captureReleaseEntry(root, relative).read(64).toString(), 'member');
 });
 
@@ -2844,18 +3254,24 @@ test('retarget inventory binds the observed seal bytes to the parsed seal', asyn
   const originalClose = nodeFs.closeSync;
   let sealDescriptor: number | undefined;
   let changed = false;
+
   const opener = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
     const descriptor = originalOpen(...args);
+
     if (!changed && args[0] === seal) sealDescriptor = descriptor;
+
     return descriptor;
   });
+
   const closer = spyOn(nodeFs, 'closeSync').mockImplementation((descriptor) => {
     originalClose(descriptor);
+
     if (!changed && descriptor === sealDescriptor) {
       changed = true;
       writeFileSync(seal, Buffer.concat([before, Buffer.from('\n')]));
     }
   });
+
   try {
     assert.throws(() => readNativeRetargetCandidate(value.input), /candidate seal changed during inventory/);
     assert.ok(changed);
@@ -2864,6 +3280,7 @@ test('retarget inventory binds the observed seal bytes to the parsed seal', asyn
     opener.mockRestore();
     writeFileSync(seal, before);
   }
+
   assert.equal(readNativeRetargetCandidate(value.input).operation_id, operation);
 });
 
@@ -2916,19 +3333,23 @@ test('release Source scan rejects a same-content replacement during file capture
   write(root, relative, 'source');
   let replaced = false;
   const originalRead = nodeFs.readFileSync;
+
   const witness = spyOn(nodeFs, 'readFileSync').mockImplementation(
     new Proxy(originalRead, {
       apply(target, receiver: unknown, args: unknown[]) {
         const bytes: unknown = Reflect.apply(target, receiver, args);
+
         if (!replaced && typeof args[0] === 'string' && path.resolve(args[0]) === file && Buffer.isBuffer(bytes)) {
           renameSync(file, path.join(root, 'old-input.ts'));
           writeFileSync(file, bytes);
           replaced = true;
         }
+
         return bytes;
       },
     }),
   );
+
   try {
     assert.throws(() => releaseArtifacts.releaseSourceInputs(root, 'packages/agent'), /Source changed during read/);
     assert.equal(replaced, true);
@@ -2953,6 +3374,7 @@ test('release Source scan skips excluded directories before validating their rel
 });
 
 const pairBundles = ['vida-agent', 'packages/agent'] as const;
+
 test('approved native pair rechecks one shared journal snapshot before request writes', async () => {
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
@@ -2962,14 +3384,18 @@ test('approved native pair rechecks one shared journal snapshot before request w
   const journalBefore = readFileSync(journalPath);
   const committed = releaseArtifacts.readCommittedReleaseEvidence;
   let injected = false;
+
   const drift = spyOn(releaseArtifacts, 'readCommittedReleaseEvidence').mockImplementation((...args) => {
     const result = committed(...args);
+
     if (!injected && args[0] === value.root) {
       injected = true;
       writeFileSync(pendingPath, Buffer.concat([pendingBefore, Buffer.from(' ')]));
     }
+
     return result;
   });
+
   try {
     await assert.rejects(
       ciEvidence.issueApprovedNativePair({ ...value.input, commit }),
@@ -2984,13 +3410,18 @@ test('approved native pair rechecks one shared journal snapshot before request w
     drift.mockRestore();
     writeFileSync(pendingPath, pendingBefore);
   }
+
   const originalRead = releaseArtifacts.readReleaseBytes;
   const reads: string[] = [];
+
   const witness = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
     if (args[0] === value.root && [folder + '/release.json', pending].includes(args[1])) reads.push(args[1]);
+
     return originalRead(...args);
   });
+
   const materialization = spyOn(releaseArtifacts, 'materializeCommittedReleaseSource');
+
   try {
     const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
     assert.equal(materialization.mock.calls.length, 0, 'pair issuance needs no executable Source tree');
@@ -3007,8 +3438,10 @@ test('approved native pair rechecks one shared journal snapshot before request w
     witness.mockRestore();
   }
 });
+
 function fixtureConfigForBundle(bundle: (typeof pairBundles)[number]): string {
   const config = read(path.resolve(import.meta.dir, '../../..'), 'agent-runtime.config.v1.yaml').toString('utf8');
+
   return bundle === 'packages/agent'
     ? config.replaceAll('vida-agent/', 'packages/agent/').replace('bundle: vida-agent', 'bundle: packages/agent')
     : config;
@@ -3039,6 +3472,7 @@ for (const bundle of pairBundles) {
       assert.deepEqual(pair.windows.project_ids, ['agent']);
       assert.notEqual(pair.linux.request_id, pair.windows.request_id);
       assert.deepEqual(await issueApprovedNativePair({ ...value.input, commit }), pair);
+
       for (const request of [pair.linux, pair.windows]) {
         assert.deepEqual(
           JSON.parse(read(value.root, folder + '/ci/' + request.request_id + '/request.json').toString()),
@@ -3064,6 +3498,7 @@ for (const bundle of pairBundles) {
         }>;
       }
     ).main;
+
     const value = await nativePairFixture(fixtureConfigForBundle(bundle));
     assert.equal(readRuntimeConfigIdentityForObservation(value.root).bundle, bundle);
     const commit = commitFixture(value.root);
@@ -3097,11 +3532,13 @@ for (const bundle of pairBundles) {
 test('release CLI rejects foreign repository, bundle and missing project without request effects', async () => {
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   const config = read(sourceRoot, 'agent-runtime.config.v1.yaml').toString('utf8');
+
   const main = (
     releaseLocal as unknown as {
       main: (args: string[], root: string) => Promise<{ linux: CIDeliveryRequest; windows: CIDeliveryRequest }>;
     }
   ).main;
+
   const invalidConfigs = [
     config.replace('repository_id: vida-agent', 'repository_id: foreign'),
     config.replaceAll('vida-agent/', 'foreign-bundle/').replace('bundle: vida-agent', 'bundle: foreign-bundle'),
@@ -3109,10 +3546,13 @@ test('release CLI rejects foreign repository, bundle and missing project without
       .replaceAll('project_id: agent', 'project_id: agent-foreign')
       .replace('      - agent\n      - codex', '      - agent-foreign\n      - codex'),
   ];
+
   for (const invalidConfig of invalidConfigs) {
     const value = await nativePairFixture(invalidConfig);
+
     const pendingBefore = read(value.root, pending),
       releaseBefore = read(value.root, folder + '/release.json');
+
     await assert.rejects(
       main(['--issue-native-pair', operation, 'f'.repeat(40)], value.root),
       /approved repository project identity differs/,
@@ -3132,6 +3572,7 @@ test('approved native pair ignores dirty WIP and untracked files and resumes onl
       }>;
     }
   ).issueApprovedNativePair;
+
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
   const pair = await issueApprovedNativePair({ ...value.input, commit });
@@ -3171,10 +3612,13 @@ test('sealed native pair reads each canonical request once per validation bounda
   const windows = `${folder}/ci/${pair.windows.request_id}/request.json`;
   const reads: string[] = [];
   const originalRead = releaseArtifacts.readReleaseBytes;
+
   const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
     if (args[0] === value.root && (args[1] === linux || args[1] === windows)) reads.push(args[1]);
+
     return originalRead(...args);
   });
+
   try {
     const selection = ciEvidence.readNativePairSelection(value.root, value.input.operation);
     assert.ok(selection);
@@ -3231,9 +3675,11 @@ test('owned committed Source binds canonical inputs and reads every materialized
   const installerDigest = sha(read(value.root, 'install/install.sh'));
   write(value.root, 'install/install.sh', '#!/bin/sh\n# working-tree drift\n');
   write(value.root, 'packages/agent/shape/item.txt', 'working-tree drift');
+
   const evidence = releaseArtifacts.readCommittedReleaseEvidence(value.root, commit, {
     expectedSourceBinding: binding,
   });
+
   assert.equal(evidence.source_binding, binding);
   assert.equal(evidence.linuxInstallerSha256, installerDigest);
   assert.deepEqual(evidence.readManifest(), committedManifest);
@@ -3243,16 +3689,21 @@ test('owned committed Source binds canonical inputs and reads every materialized
   );
   const directReads: string[] = [];
   const originalRead = nodeFs.readFileSync;
+
   const reader = spyOn(nodeFs, 'readFileSync').mockImplementation(
     new Proxy(originalRead, {
       apply(target, receiver, args: unknown[]) {
         const file = args[0];
+
         if (typeof file === 'string' && file.includes('vida-committed-source-')) directReads.push(file);
+
         return Reflect.apply(target, receiver, args) as Buffer | string;
       },
     }),
   );
+
   let owned: ReturnType<typeof releaseArtifacts.materializeCommittedReleaseSource> | undefined;
+
   try {
     owned = releaseArtifacts.materializeCommittedReleaseSource(value.root, commit, {
       linuxInstaller: true,
@@ -3279,6 +3730,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
   const originalWrite = nodeFs.writeFileSync;
   const installerPath = path.join('install', 'install.sh');
   let alteredInstaller = false;
+
   const installerWrite = spyOn(nodeFs, 'writeFileSync').mockImplementation(
     new Proxy(originalWrite, {
       apply(target, receiver, args: unknown[]) {
@@ -3293,11 +3745,14 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
           args[1] = bytes;
           alteredInstaller = true;
         }
+
         return Reflect.apply(target, receiver, args) as void;
       },
     }),
   );
+
   let unexpected: ReturnType<typeof ciEvidence.openNativePairCommittedSource> | undefined;
+
   try {
     assert.throws(() => {
       unexpected = ciEvidence.openNativePairCommittedSource(value.root, selection);
@@ -3309,6 +3764,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
   }
 
   const changed = ciEvidence.openNativePairCommittedSource(value.root, selection);
+
   try {
     assert.equal(changed.matchesSource(), true);
     const file = path.join(changed.sourceRoot, 'packages/agent/lib.js');
@@ -3317,28 +3773,34 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
     const originalRead = nodeFs.readSync;
     let selected: number | undefined;
     let alteredRead = false;
+
     const open = spyOn(nodeFs, 'openSync').mockImplementation(
       new Proxy(originalOpen, {
         apply(target, receiver, args: unknown[]) {
           const descriptor = Reflect.apply(target, receiver, args) as number;
           selected = args[0] === file ? descriptor : undefined;
+
           return descriptor;
         },
       }),
     );
+
     const read = spyOn(nodeFs, 'readSync').mockImplementation(
       new Proxy(originalRead, {
         apply(target, receiver, args: unknown[]) {
           const count = Reflect.apply(target, receiver, args) as number;
           const [, buffer, offset] = args;
+
           if (args[0] === selected && count > 0 && Buffer.isBuffer(buffer) && typeof offset === 'number') {
             buffer[offset] = buffer[offset]! ^ 1;
             alteredRead = true;
           }
+
           return count;
         },
       }),
     );
+
     try {
       assert.equal(changed.matchesSource(), false);
       assert.equal(alteredRead, true);
@@ -3359,6 +3821,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
   const parked = original + '-fixture-parked';
   const identity = ownedStaging.ownedDirectoryIdentity(original);
   const marker = path.join(original, 'foreign.txt');
+
   try {
     assert.equal(owned.matchesSource(), true);
     renameSync(original, parked);
@@ -3370,6 +3833,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
   } finally {
     if (existsSync(parked)) {
       if (existsSync(marker)) rmSync(marker);
+
       if (existsSync(original)) rmdirSync(original);
       assert.equal(ownedStaging.removeOwnedDirectoryOrThrow(parked, identity), 'removed');
     } else {
@@ -3380,11 +3844,13 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
 
 test('approved native pair refuses earlier requests for the same operation before sealing', async () => {
   const value = await nativePairFixture();
+
   const earlier = recordCIDeliveryRequest({
     ...value.input,
     context: { schema: 'ProjectContext/v1', repository_id: 'vida-agent', project_ids: ['agent'] },
     target: 'bun-linux-x64',
   });
+
   const earlierPath = `${folder}/ci/${earlier.request_id}/request.json`;
   const before = [pending, folder + '/release.json', earlierPath].map((file) => read(value.root, file));
 
@@ -3410,6 +3876,7 @@ test('approved native pair rejects a different commit with the same Source diges
       }>;
     }
   ).issueApprovedNativePair;
+
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
   const pair = await issueApprovedNativePair({ ...value.input, commit });
@@ -3449,11 +3916,14 @@ test('approved native pair rejects a committed manifest version differing from t
       }>;
     }
   ).issueApprovedNativePair;
+
   const value = await nativePairFixture();
+
   const manifest = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8')) as Record<
     string,
     unknown
   >;
+
   manifest.version = '0.1.3';
   write(value.root, 'packages/agent/package.json', manifest);
   const commit = commitFixture(value.root);
@@ -3473,6 +3943,7 @@ test('approved native pair rejects unsafe committed Source entries', async () =>
       }>;
     }
   ).issueApprovedNativePair;
+
   const value = await nativePairFixture();
   fixtureGit(value.root, ['init', '-q', '-b', 'main']);
   fixtureGit(value.root, ['add', '-A']);
@@ -3487,12 +3958,14 @@ test('committed release recipe binds the exact pre-version commit and expected f
   const { committedReleaseRecipe } = releasePreparation;
   const value = await nativePairFixture();
   const baseCommit = commitFixture(value.root);
+
   const prepared = {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: 'local-committed-successor',
     version: '0.1.3',
     status: 'awaiting_assurance',
   } as const;
+
   const result = committedReleaseRecipe(value.root, baseCommit, prepared, 'published-predecessor', '0.1.2');
   assert.equal(result.recipe.schema, 'VidaCommittedReleaseSource/v1');
   assert.equal(result.recipe.operation_id, prepared.operation_id);
@@ -3501,10 +3974,12 @@ test('committed release recipe binds the exact pre-version commit and expected f
   assert.equal(result.recipe.version, '0.1.3');
   assert.equal(result.recipe.manifest_path, 'packages/agent/package.json');
   assert.equal(result.source_binding, releaseSourceBinding(value.root).source_binding);
+
   const manifest = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8')) as Record<
     string,
     unknown
   >;
+
   manifest.version = '0.1.3';
   write(value.root, 'packages/agent/package.json', manifest);
   const finalCommit = commitFixture(value.root);
@@ -3517,17 +3992,20 @@ test('committed release recipe binds the exact pre-version commit and expected f
 async function preparedNativePairFixture(manifestExtra: Record<string, unknown> = {}) {
   const { committedReleaseRecipe } = releasePreparation;
   const value = await nativePairFixture(undefined, manifestExtra);
+
   const successor = {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: 'committed-successor',
     version: '0.1.3',
     status: 'awaiting_assurance',
   } as const;
+
   const input = { root: value.root, operation: successor.operation_id };
   const successorFolder = `.agent/work/agent-local-release/${input.operation}`;
   const baseCommit = commitFixture(value.root);
   const { recipe, source_binding } = committedReleaseRecipe(value.root, baseCommit, successor, operation, version);
   const predecessorBytes = read(value.root, pending);
+
   const witness = {
     schema: 'VidaPublishedVersionBaseline/v1',
     role: 'baseline-only',
@@ -3546,9 +4024,11 @@ async function preparedNativePairFixture(manifestExtra: Record<string, unknown> 
       { request_id: 'two', digest: '0'.repeat(64) },
     ],
   };
+
   await withReleaseAdmission(value.root, () =>
     releasePreparation.publishCommittedReleasePreparation(value.root, successor, recipe, witness),
   );
+
   return { root: value.root, input, successorFolder, baseCommit, recipe };
 }
 
@@ -3627,18 +4107,23 @@ async function sealedRetargetFixture(withSdkProducer = false) {
       null,
     ),
   );
+
   if (!withSdkProducer) write(value.root, folder + '/release.json', journalBytes);
   write(value.root, folder + '/tests.json', testsBytes);
   write(value.root, folder + '/source-seal.json', sealBytes);
+
   if (!withSdkProducer) write(value.root, archive, archiveBytes);
   else {
     for (const name of ['install/install.sh', 'packages/agent/tooling/install-windows.ps1']) {
       write(value.root, name, read(sourceRoot, name));
     }
+
     write(value.root, 'packages/agent/instructions/development-lifecycle.md', '# Fixture lifecycle\n');
   }
+
   const commit = commitFixture(value.root);
   const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
+
   return { ...value, commit, pair };
 }
 
@@ -3650,6 +4135,7 @@ test('sealed native pair refuses a missing selection for a committed operation b
     fetches++;
     throw Error('provider fetch must not run for a refused selection');
   });
+
   try {
     const selection = [
       input.operation,
@@ -3663,10 +4149,12 @@ test('sealed native pair refuses a missing selection for a committed operation b
       '2',
       '.tmp/windows.zip',
     ];
+
     for (const step of ['--stage-observe-native-pair', '--observe-native-pair']) {
       const args = [step, ...selection, ...(step === '--stage-observe-native-pair' ? ['fixture controller'] : [])];
       await assert.rejects(releaseLocal.main(args, root), /native pair selection is missing/);
     }
+
     rmSync(path.join(root, successorFolder, 'committed-source.json'));
     assert.throws(
       () => ciEvidence.readNativePairSelection(root, input.operation, 'historical'),
@@ -3706,11 +4194,13 @@ test('sealed native pair stage and observe refuse drifted selection before any p
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
   const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
+
   const main = (
     releaseLocal as unknown as {
       main: (args: string[], root: string) => Promise<unknown>;
     }
   ).main;
+
   const stageArgs = [
     '--stage-observe-native-pair',
     operation,
@@ -3725,6 +4215,7 @@ test('sealed native pair stage and observe refuse drifted selection before any p
     '.tmp/windows.zip',
     'isolated fixture controller',
   ];
+
   const observeArgs = [
     '--observe-native-pair',
     operation,
@@ -3738,12 +4229,14 @@ test('sealed native pair stage and observe refuse drifted selection before any p
     '2',
     '.tmp/windows.zip',
   ];
+
   const previousFetch = globalThis.fetch;
   let fetches = 0;
   globalThis.fetch = mockedFetch(previousFetch, async () => {
     fetches++;
     throw Error('provider fetch must not run for a refused selection');
   });
+
   try {
     await assert.rejects(
       main(
@@ -3773,9 +4266,11 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
   const value = await sealedRetargetFixture(true);
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   const inputs = ['packages/agent/lib.js'];
+
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
     const file = '.tmp/' + lane + '-sealed-fixture.json';
     write(value.root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
     return {
       lane,
       path: file,
@@ -3784,10 +4279,13 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
       input_binding: testInputBinding(value.root, inputs),
     };
   });
+
   write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
+
   const readerEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const archiveReader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(archiveReader), 'qualified archive reader is unavailable');
   const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
@@ -3797,15 +4295,18 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
   write(value.root, '.tmp/sdk-input/package.json', sdkManifest);
   write(value.root, '.tmp/sdk-input/dist/src/index.js', 'export const sdk = true;\n');
   write(value.root, '.tmp/sdk-input/dist/src/trusted-host.js', 'export const host = true;\n');
+
   const packed = spawnSync(process.execPath, ['pm', 'pack', '--ignore-scripts', '--filename', 'package.tgz'], {
     cwd: path.join(value.root, '.tmp/sdk-input'),
     encoding: 'utf8',
     timeout: 3000,
     windowsHide: true,
   });
+
   if (isUnknownSynchronousChild(packed)) outcomeUnknown = true;
   assert.equal(packed.status, 0, packed.stderr);
   const sdkBytes = read(value.root, '.tmp/sdk-input/package.tgz');
+
   const run = {
     id: 123,
     run_attempt: 1,
@@ -3818,6 +4319,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     repository: { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' },
     head_repository: { id: 1340911900 },
   };
+
   const jobs = ['linux', 'windows'].map((platform) => ({
     name: 'native-' + platform + '-x64',
     run_id: 123,
@@ -3828,19 +4330,23 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     completed_at: '2026-10-04T09:01:00Z',
     steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
   }));
+
   const artifacts: Record<string, unknown> = {};
   const selected: Array<{ request_id: string; artifact_id: string; transport_path: string }> = [];
   const requests = { 'bun-linux-x64': pair.linux, 'bun-windows-x64': pair.windows };
+
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
     const item = await targetCandidateFixture(value.root, target);
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
     assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
     write(value.root, item.candidatePath, { ...descriptor, source_binding: committedBinding });
+
     const manifestBytes = await archiveReader.readArchiveEntry(
       path.join(value.root, descriptor.archive),
       'package/dist/standalone/manifest.json',
       { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
     );
+
     const candidate: CIDeliveryCandidate = {
       operation_id: operation,
       version,
@@ -3850,12 +4356,15 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
       manifest_sha256: sha(manifestBytes),
       manifest: JSON.parse(manifestBytes.toString()) as CIDeliveryCandidate['manifest'],
     };
+
     const request = requests[target];
+
     const nativeAsset = await archiveReader.readArchiveEntry(
       path.join(value.root, descriptor.archive),
       'package/dist/standalone/' + candidate.manifest.asset.file,
       { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
     );
+
     const zip = new JSZip()
       .file('candidate.json', json(candidate))
       .file('manifest.json', manifestBytes)
@@ -3875,6 +4384,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
           dependency_cache: dependencyCacheFixture(),
         }),
       );
+
     if (target === 'bun-linux-x64') {
       zip.file('sdk-package.tgz', sdkBytes).file(
         'sdk-package.receipt.json',
@@ -3895,6 +4405,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     } else {
       zip.file('install-windows.ps1', read(value.root, 'packages/agent/tooling/install-windows.ps1'));
     }
+
     const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
     const transport = '.tmp/sealed-formed-' + index + '.zip';
     write(value.root, transport, bytes);
@@ -3909,6 +4420,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     };
     selected.push({ request_id: request.request_id, artifact_id: artifactId, transport_path: transport });
   }
+
   mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
   symlinkSync(
     path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
@@ -3927,25 +4439,32 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
   const previousFetch = globalThis.fetch;
   globalThis.fetch = mockedFetch(previousFetch, async (input) => {
     const suffix = String(fetchURL(input)).replace('https://api.github.com/repos/pomazanbohdan/vida-stack-lite', '');
+
     if (suffix === '/actions/runs/123/attempts/1') {
       if (driftOnObservation) {
         driftOnObservation = false;
         write(value.root, sealPath, '{}\n');
       }
+
       return Response.json(run);
     }
+
     if (suffix.includes('/contents/'))
       return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
+
     if (suffix.includes('/jobs?')) return Response.json({ total_count: jobs.length, jobs });
+
     if (suffix.startsWith('/actions/artifacts/'))
       return Response.json(artifacts[suffix.slice('/actions/artifacts/'.length)]);
     throw Error('Unexpected provider fixture request');
   });
+
   const main = (
     releaseLocal as unknown as {
       main: (args: string[], root: string) => Promise<{ schema: string; targets: unknown[] }>;
     }
   ).main;
+
   try {
     const stageArgs = [
       '--stage-observe-native-pair',
@@ -3956,6 +4475,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
       ...selected.flatMap(({ request_id, artifact_id, transport_path }) => [request_id, artifact_id, transport_path]),
       'isolated fixture controller',
     ];
+
     await assert.rejects(main(stageArgs, value.root), /native pair selection changed/);
     assert.equal(existsSync(path.join(value.root, folder + '/retarget')), false);
     assert.equal(existsSync(path.join(value.root, '.tmp/ci-retarget', operation)), false);
@@ -3973,9 +4493,11 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     assert.deepEqual(read(value.root, folder + '/release.json'), journal);
     assert.equal(existsSync(path.join(value.root, '.vida/project.yaml')), false);
     assert.notEqual(releaseSourceBinding(value.root).source_binding, committedBinding);
+
     const observed = (await main(['--observe-native-pair', ...stageArgs.slice(1, -1)], value.root)) as {
       schema: string;
     };
+
     assert.deepEqual(observed, formed);
     assert.deepEqual(read(value.root, 'packages/agent/package.json'), workingManifest);
     assert.equal(existsSync(path.join(value.root, successful)), false);
@@ -3997,17 +4519,21 @@ export type PairedQualifiedFixture = {
   artifactId: string;
   archiveSha256: string;
 };
+
 test('fixture spawn adapter intercepts imported owner binding', async () => {
   const childProcess = await import('node:child_process');
+
   const adapter = spyOn(childProcess, 'spawn').mockImplementation(() => {
     throw Error('fixture spawn stopped');
   });
+
   try {
     assert.throws(() => fixtureSpawn(process.execPath, ['--version']), /fixture spawn stopped/);
   } finally {
     adapter.mockRestore();
   }
 });
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'terminal-proof')
   test('retained terminal pack proof rejects custody drift', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4025,6 +4551,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'terminal-proof')
       process.env.VIDA_RETAINED_PAIR_MARKER_SHA,
     );
     const database = serviceCustody.openServiceOperationDatabase(root, '.vida/work/workspace.v1.sqlite', workspace);
+
     try {
       const row = serviceCustody.readServiceOperationCustodyForOperation(database, workspace, operation);
       assert.ok(row && row.phase === 'terminal' && row.owner_kind === 'release-pack-worker');
@@ -4043,6 +4570,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'terminal-proof')
       serviceCustody.closeServiceOperationDatabase(database);
     }
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'qualified-retry')
   test('retained terminal qualification retries exactly', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4075,6 +4603,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'qualified-retry')
       before,
     );
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'proof')
   test('retained terminal pack proof binds historical journal through retarget', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4095,19 +4624,24 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'proof')
       process.env.VIDA_RETAINED_PAIR_MARKER_SHA,
     );
     const database = serviceCustody.openServiceOperationDatabase(root, '.vida/work/workspace.v1.sqlite', workspace);
+
     try {
       const row = serviceCustody.readServiceOperationCustodyForOperation(database, workspace, operation);
       assert.ok(row && row.phase === 'terminal' && row.owner_kind === 'release-pack-worker');
       assert.equal(row.evidence_digest, process.env.VIDA_RETAINED_PAIR_CUSTODY_SHA);
+
       const proof = await verifyWithoutMaterializingSource(() =>
         releaseLocal.verifyRetargetHandoffProof(root, operation, row),
       );
+
       assert.ok(proof);
       assert.equal(proof.phase, 'prepared');
       assert.equal(proof.previous_evidence_digest, row.evidence_digest);
+
       const terminal = await verifyWithoutMaterializingSource(() =>
         releaseLocal.verifyRetargetedPackTerminalProof(root, operation, row),
       );
+
       assert.deepEqual(terminal, { phase: 'terminal', evidence_digest: row.evidence_digest });
       await assert.rejects(
         releaseLocal.verifyRetargetHandoffProof(root, operation, { ...row, evidence_digest: '0'.repeat(64) }),
@@ -4119,6 +4653,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'proof')
       serviceCustody.closeServiceOperationDatabase(database);
     }
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
   test('retained initialized pack handoff preserves historical custody', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4137,6 +4672,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
     assert.equal(existsSync(path.join(root, '.agent/work/agent-local-release/successful.json')), false);
     const custody = new Database(path.join(root, '.vida/work/workspace.v1.sqlite'), { readonly: true });
     let beforeCustody: unknown;
+
     try {
       beforeCustody = custody
         .query('SELECT * FROM agent_host_service_operation_custody WHERE operation_id=?')
@@ -4144,10 +4680,13 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
     } finally {
       custody.close();
     }
+
     const fixtureSource = read(root, 'tooling/agent/release-local.ts').toString('utf8');
+
     const activeSource = read(path.resolve(import.meta.dir, '../../..'), 'tooling/agent/release-local.ts').toString(
       'utf8',
     );
+
     for (const name of [
       'releaseEvidenceDigest',
       'verifyRetargetHandoffProof',
@@ -4164,20 +4703,26 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
         assert.ok(start >= 0, name);
         const end = source.indexOf('\n}', start);
         assert.ok(end > start, name);
+
         return source.slice(start, end + 2);
       };
+
       assert.equal(extract(fixtureSource), extract(activeSource), name + ' differs from the active owner');
     }
+
     const childProcess = await import('node:child_process');
     let spawns = 0;
+
     const adapter = spyOn(childProcess, 'spawn').mockImplementation(() => {
       spawns++;
       throw Error('fixture spawn stopped');
     });
+
     try {
       const owner = (await import(
         pathToFileURL(path.join(root, 'tooling/agent/release-local.ts')).href
       )) as typeof releaseLocal;
+
       await assert.rejects(
         owner.main(['--operation', operation]),
         /Terminal npm pack custody differs from the retargeted beforeimage/,
@@ -4185,6 +4730,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
       assert.equal(spawns, 0);
       assert.deepEqual(read(root, `${folder}/release.json`), journal);
       const after = new Database(path.join(root, '.vida/work/workspace.v1.sqlite'), { readonly: true });
+
       try {
         assert.deepEqual(
           after.query('SELECT * FROM agent_host_service_operation_custody WHERE operation_id=?').get(operation),
@@ -4197,6 +4743,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
       adapter.mockRestore();
     }
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'negative')
   test('retained terminal SDK rejects unbound producer before intake', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4217,16 +4764,19 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'negative')
     assert.equal(sha(bytes), process.env.VIDA_RETAINED_PAIR_ARCHIVE_SHA);
     const intent: unknown = JSON.parse(read(root, `${base}/intent.json`).toString('utf8'));
     assert.ok(isFixtureRecord(intent) && isFixtureRecord(intent.binding) && Array.isArray(intent.binding.producers));
+
     const pair = intent.binding.producers.map((entry: unknown, index: number) => {
       assert.ok(
         isFixtureRecord(entry) && typeof entry.request_id === 'string' && typeof entry.transport_sha256 === 'string',
       );
+
       return {
         request_id: entry.request_id,
         artifact_id: String(index + 1),
         transport_sha256: index === 0 ? '0'.repeat(64) : entry.transport_sha256,
       };
     });
+
     const receipt = `${folder}/ci-sdk-intake.json`;
     assert.equal(existsSync(path.join(root, receipt)), false);
     await assert.rejects(
@@ -4258,6 +4808,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'negative')
     assert.deepEqual(read(root, `${folder}/release.json`), journal);
     assert.deepEqual(read(root, '.agent/work/agent-local-release/pending.json'), pendingBytes);
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'resume')
   test('retained terminal SDK resumes exact publication qualification', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4288,6 +4839,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'resume')
       true,
     );
   }, 60000);
+
 if (process.env.VIDA_RETAINED_PAIR_FIXTURE === '1')
   test('retained initialized terminal pack joins publication qualification', async () => {
     const fixtureRoot = process.env.VIDA_RETAINED_PAIR_ROOT;
@@ -4312,12 +4864,14 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === '1')
     const context = ciEvidence.readNativePairSelection(root, operation);
     assert.ok(context);
     const db = new Database(path.join(root, '.vida/work/workspace.v1.sqlite'), { readonly: true });
+
     try {
       const row = db
         .query<{ phase: string; owner_kind: string; revision: number; evidence_digest: string }, [string]>(
           'SELECT phase,owner_kind,revision,evidence_digest FROM agent_host_service_operation_custody WHERE operation_id=?',
         )
         .get(operation);
+
       assert.deepEqual(row, {
         phase: 'terminal',
         owner_kind: 'release-pack-worker',
@@ -4327,6 +4881,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === '1')
     } finally {
       db.close();
     }
+
     await withPairProvider(
       { root, commit: context.selection.commit, pair: { linux: context.linux, windows: context.windows } },
       operation,
@@ -4337,11 +4892,13 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === '1')
       true,
     );
   }, 60000);
+
 export function readFixtureManifest(bytes: Buffer) {
   const manifest: unknown = JSON.parse(bytes.toString('utf8'));
   assert.ok(isFixtureRecord(manifest) && typeof manifest.pin === 'string' && typeof manifest.payloadId === 'string');
   const asset = manifest.asset;
   assert.ok(isFixtureRecord(asset) && typeof asset.sha256 === 'string' && typeof asset.bytes === 'number');
+
   return {
     ...manifest,
     pin: manifest.pin,
@@ -4354,8 +4911,10 @@ export async function withPairedQualifiedFixture(
   onReady?: (fixture: PairedQualifiedFixture) => Promise<void>,
 ): Promise<void> {
   const value = await sealedRetargetFixture(true);
+
   return withPairProvider(value, operation, version, folder, pending, onReady);
 }
+
 test('publication qualification refuses incompatible basis before Source and provider effects', async () => {
   const value = await sealedRetargetFixture(true);
   const journal = path.join(value.root, folder, 'release.json');
@@ -4370,6 +4929,7 @@ test('publication qualification refuses incompatible basis before Source and pro
     throw Error('unexpected provider');
   });
   const opened = spyOn(ciEvidence, 'openNativePairCommittedSource');
+
   try {
     for (const body of [
       {
@@ -4407,6 +4967,7 @@ test('publication qualification refuses incompatible basis before Source and pro
       );
       assert.equal(existsSync(path.join(value.root, folder, 'publication-qualification')), false);
     }
+
     const body = {
       schema: 'VidaReleaseInstallBasis/v1',
       mode: 'publication',
@@ -4414,6 +4975,7 @@ test('publication qualification refuses incompatible basis before Source and pro
       intent_sha256: 'c'.repeat(64),
       formation_digest: 'd'.repeat(64),
     };
+
     const intent = folder + '/publication-qualification/123-2/intent.json';
     write(value.root, intent, 'wrong retained intent');
     writeFileSync(journal, json({ ...state, install_basis: { ...body, digest: sha(json(body)) } }));
@@ -4442,6 +5004,7 @@ test('publication qualification refuses incompatible basis before Source and pro
     writeFileSync(journal, original);
   }
 });
+
 async function withPairProvider(
   value: { root: string; commit: string; pair: { linux: CIDeliveryRequest; windows: CIDeliveryRequest } },
   operation: string,
@@ -4455,35 +5018,45 @@ async function withPairProvider(
   formationGuardProbe: 'pending' | 'tests' | null = null,
 ): Promise<void> {
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
+
   const readerEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const reader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(reader));
   const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
   const { commit, pair } = value;
   const partialBase = `${folder}/publication-qualification/123-2`;
+
   const partialIntent: unknown =
     initialized && existsSync(path.join(value.root, partialBase, 'intent.json'))
       ? JSON.parse(read(value.root, `${partialBase}/intent.json`).toString('utf8'))
       : null;
+
   const boundProducers =
     isFixtureRecord(partialIntent) &&
     isFixtureRecord(partialIntent.binding) &&
     Array.isArray(partialIntent.binding.producers)
       ? partialIntent.binding.producers
       : null;
+
   async function retainedZip(zip: InstanceType<typeof JSZip>, digest: string, near: Date): Promise<Buffer> {
     const anchor = Math.floor(near.getTime() / 2000) * 2000;
+
     for (let offset = -20; offset <= 20; offset += 2) {
       for (const file of Object.values(zip.files)) file.date = new Date(anchor + offset * 1000);
       const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
       if (sha(bytes) === digest) return bytes;
     }
+
     throw Error('Retained provider ZIP cannot be reconstructed from exact observed digest; preserve UNKNOWN.');
   }
+
   const sdkManifest = sdkCompatibilityManifest({ root: path.join(value.root, 'packages/agent') }).bytes;
   let sdk: Buffer;
+
   if (initialized)
     sdk = read(
       value.root,
@@ -4493,24 +5066,29 @@ async function withPairProvider(
     write(value.root, '.tmp/sdk-input/package.json', sdkManifest);
     write(value.root, '.tmp/sdk-input/dist/src/index.js', 'export const sdk = true;\n');
     write(value.root, '.tmp/sdk-input/dist/src/trusted-host.js', 'export const host = true;\n');
+
     const packed = spawnSync(process.execPath, ['pm', 'pack', '--ignore-scripts', '--filename', 'package.tgz'], {
       cwd: path.join(value.root, '.tmp/sdk-input'),
       encoding: 'utf8',
       timeout: 3000,
       windowsHide: true,
     });
+
     if (isUnknownSynchronousChild(packed)) outcomeUnknown = true;
     assert.equal(packed.status, 0, packed.stderr);
     sdk = read(value.root, '.tmp/sdk-input/package.tgz');
   }
+
   const members = new Map<string, Buffer>();
   const transports = new Map<string, Buffer>();
   const artifacts = new Map<string, Record<string, unknown>>();
   const producers = [];
   const proofCandidates = [];
   const sharedInputs = boundProducers ? undefined : captureTargetFixtureInputs(value.root);
+
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
     const request = target === 'bun-linux-x64' ? pair.linux : pair.windows;
+
     const item = boundProducers
       ? { candidatePath: `.tmp/${target}.json`, bytes: read(value.root, `.tmp/${target}/vida-agent-${version}.tgz`) }
       : await targetCandidateFixture(
@@ -4522,8 +5100,10 @@ async function withPairProvider(
           sharedInputs,
           request.source_binding,
         );
+
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
     assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+
     const manifest =
       'manifestBytes' in item
         ? item.manifestBytes
@@ -4532,7 +5112,9 @@ async function withPairProvider(
             'package/dist/standalone/manifest.json',
             { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
           );
+
     const manifestValue = JSON.parse(manifest.toString()) as CIDeliveryCandidate['manifest'];
+
     const asset =
       'asset' in item
         ? item.asset
@@ -4541,6 +5123,7 @@ async function withPairProvider(
             'package/dist/standalone/' + manifestValue.asset.file,
             { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
           );
+
     const candidate: CIDeliveryCandidate = {
       operation_id: operation,
       version,
@@ -4550,6 +5133,7 @@ async function withPairProvider(
       manifest_sha256: sha(manifest),
       manifest: manifestValue,
     };
+
     const native = {
       schema: 'VidaCIPhaseResult/v2',
       request_id: request.request_id,
@@ -4563,12 +5147,14 @@ async function withPairProvider(
         ? { ...dependencyCacheFixture(), key: `vida-bun-install-v1-lock-bun-${manifestValue.pin}-${'a'.repeat(64)}` }
         : dependencyCacheFixture(),
     };
+
     const zip = new JSZip()
       .file('candidate.json', json(candidate))
       .file('manifest.json', manifest)
       .file(manifestValue.asset.file, asset)
       .file(candidate.pack_metadata[0]!.filename, item.bytes)
       .file('native-build.result.json', json(native));
+
     if (index === 0)
       zip.file('sdk-package.tgz', sdk).file(
         'sdk-package.receipt.json',
@@ -4588,7 +5174,9 @@ async function withPairProvider(
       );
     else zip.file('install-windows.ps1', read(value.root, 'packages/agent/tooling/install-windows.ps1'));
     const savedProducer: unknown = boundProducers?.[index];
+
     if (boundProducers) assert.ok(isFixtureRecord(savedProducer) && typeof savedProducer.transport_sha256 === 'string');
+
     const transport =
       boundProducers && isFixtureRecord(savedProducer) && typeof savedProducer.transport_sha256 === 'string'
         ? await retainedZip(
@@ -4597,6 +5185,7 @@ async function withPairProvider(
             lstatSync(path.join(value.root, `.tmp/${target}/vida-agent-${version}.tgz`)).mtime,
           )
         : await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
     const id = String(index + 1);
     transports.set(id, transport);
     artifacts.set(id, {
@@ -4629,6 +5218,7 @@ async function withPairProvider(
       Buffer.from(`${sha(manifest)}  vida-agent-${target}.manifest.json\n${sha(asset)}  ${manifestValue.asset.file}\n`),
     );
   }
+
   members.set(
     'publication-provenance.json',
     Buffer.from(
@@ -4642,6 +5232,7 @@ async function withPairProvider(
       }) + '\n',
     ),
   );
+
   if (!initialized) {
     mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
     symlinkSync(
@@ -4650,7 +5241,9 @@ async function withPairProvider(
       process.platform === 'win32' ? 'junction' : 'dir',
     );
   }
+
   const sourceWorkflow = read(value.root, '.github/workflows/agent-native-delivery.yml');
+
   const baseRun = {
     id: 123,
     head_sha: commit,
@@ -4661,6 +5254,7 @@ async function withPairProvider(
     repository: { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' },
     head_repository: { id: 1340911900 },
   };
+
   const step = (name: string, number: number, start: string, end: string) => ({
     name,
     number,
@@ -4669,6 +5263,7 @@ async function withPairProvider(
     started_at: `2026-10-04T${start}Z`,
     completed_at: `2026-10-04T${end}Z`,
   });
+
   const nativeJobs = ['linux', 'windows'].map((platform, index) => ({
     id: index + 10,
     name: `native-${platform}-x64`,
@@ -4680,6 +5275,7 @@ async function withPairProvider(
     completed_at: '2026-10-04T09:01:00Z',
     steps: [step('native-build', 1, '09:00:05', '09:00:20')],
   }));
+
   const quality = {
     id: 9,
     name: 'release-assurance',
@@ -4691,6 +5287,7 @@ async function withPairProvider(
     completed_at: '2026-10-04T08:59:00Z',
     steps: [step('release-assurance', 1, '08:58:05', '08:58:50')],
   };
+
   const publisherJob = {
     id: 30,
     name: 'publish-public-release',
@@ -4705,11 +5302,14 @@ async function withPairProvider(
       step('upload-publication-receipt', 2, '09:02:20', '09:02:40'),
     ],
   };
+
   const retainedInputs = ['packages/agent/lib.js'];
+
   if (!initialized) {
     const retainedTests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = `.tmp/pair-${lane}-fixture.json`;
       write(value.root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
       return {
         lane,
         path: file,
@@ -4718,12 +5318,16 @@ async function withPairProvider(
         input_binding: testInputBinding(value.root, retainedInputs),
       };
     });
+
     write(value.root, folder + '/tests.json', { operation_id: operation, version, tests: retainedTests });
   }
+
   const before = [pending, folder + '/release.json', folder + '/native-pair.json'].map((name) =>
     read(value.root, name),
   );
+
   const priorFetch = globalThis.fetch;
+
   try {
     const variants = transportProbe
       ? ([
@@ -4736,9 +5340,11 @@ async function withPairProvider(
       : onReady || initialized
         ? (['qualification'] as const)
         : (['valid', 'wrong-producer', 'wrong-manifest', 'wrong-target', 'cas-drift', 'qualification'] as const);
+
     for (const variant of variants) {
       const currentTransports = new Map(transports);
       const currentArtifacts = new Map(artifacts);
+
       if (variant === 'candidate-drift') {
         const altered = await JSZip.loadAsync(transports.get('1')!);
         const candidateEntry = altered.file('candidate.json');
@@ -4750,19 +5356,27 @@ async function withPairProvider(
         currentTransports.set('1', bytes);
         currentArtifacts.set('1', { ...artifacts.get('1'), digest: 'sha256:' + sha(bytes) });
       }
+
       const assets = new Map(members);
+
       if (variant === 'wrong-manifest')
         assets.set('vida-agent-bun-windows-x64.manifest.json', Buffer.from('different manifest'));
+
       const selectedProducers = producers.map((producer, index) => {
         if (index !== 0) return producer;
+
         if (variant === 'wrong-producer') return { ...producer, artifact_id: '3' };
+
         if (variant === 'wrong-target') {
           const { request_id: _ignored, ...body } = producer.request;
           const wrong = { ...body, target: 'bun-windows-x64' };
+
           return { ...producer, request: { ...wrong, request_id: sha(json(wrong)) } };
         }
+
         return producer;
       });
+
       const claim = {
         schema: 'VidaGitHubPublication/v1',
         operation_id: operation,
@@ -4774,7 +5388,9 @@ async function withPairProvider(
           .map(([file, bytes]) => ({ file, bytes: bytes.length, sha256: sha(bytes) }))
           .sort((x, y) => x.file.localeCompare(y.file)),
       };
+
       const claimDigest = sha(json(claim));
+
       const receipt = {
         schema: 'VidaGitHubPublicationReceipt/v1',
         tag: `v${version}`,
@@ -4783,16 +5399,20 @@ async function withPairProvider(
         claim_sha256: claimDigest,
         status: 'published',
       };
+
       const publicationZip = new JSZip().file('receipt.json', JSON.stringify(receipt) + '\n');
+
       const publisher: unknown = boundProducers
         ? JSON.parse(read(value.root, `${partialBase}/publisher.json`).toString('utf8'))
         : null;
+
       if (boundProducers)
         assert.ok(
           isFixtureRecord(publisher) &&
             isFixtureRecord(publisher.artifact) &&
             typeof publisher.artifact.digest === 'string',
         );
+
       const receiptZip =
         boundProducers &&
         isFixtureRecord(publisher) &&
@@ -4804,6 +5424,7 @@ async function withPairProvider(
               lstatSync(path.join(value.root, partialBase, 'intent.json')).mtime,
             )
           : await publicationZip.generateAsync({ type: 'nodebuffer' });
+
       const receiptArtifact = {
         id: 99,
         name: 'vida-publication-123-2',
@@ -4812,12 +5433,14 @@ async function withPairProvider(
         digest: 'sha256:' + sha(receiptZip),
         workflow_run: { id: 123, repository_id: 1340911900, head_repository_id: 1340911900, head_sha: commit },
       };
+
       const remoteAssets = [...assets].map(([name, bytes], index) => ({
         id: 100 + index,
         name,
         size: bytes.length,
         state: 'uploaded',
       }));
+
       const release = {
         id: 77,
         tag_name: `v${version}`,
@@ -4827,8 +5450,10 @@ async function withPairProvider(
         draft: false,
         prerelease: false,
       };
+
       const tagSha = 'c'.repeat(40),
         tagMessage = 'VIDA-CI-PUBLICATION/v1\n' + json(claim);
+
       const counts = {
         workflow: 0,
         publisherRun: 0,
@@ -4840,19 +5465,26 @@ async function withPairProvider(
         producerRedirects: 0,
         producerStorage: 0,
       };
+
       globalThis.fetch = mockedFetch(priorFetch, async (input, init) => {
         const url = fetchURL(input);
+
         if (url.startsWith('https://productionresults.blob.core.windows.net/')) {
           assert.equal(new Headers(init?.headers).has('Authorization'), false);
           const id = url.split('/').at(-1)!;
+
           if (id !== '99') counts.producerStorage++;
+
           return new Response(id === '99' ? receiptZip : currentTransports.get(id === '3' ? '2' : id));
         }
+
         const base = 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite';
         assert.ok(url.startsWith(base));
         const suffix = url.slice(base.length);
+
         if (suffix === '/actions/runs/123/attempts/2') {
           counts.publisherRun++;
+
           if (variant === 'cas-drift')
             write(value.root, pending, {
               schema: 'VidaLocalReleaseState/v1',
@@ -4860,10 +5492,13 @@ async function withPairProvider(
               version: '0.1.99',
               status: 'awaiting_assurance',
             });
+
           return Response.json({ ...baseRun, run_attempt: 2, conclusion: 'success' });
         }
+
         if (suffix === '/actions/runs/123/attempts/1') {
           counts.producerRun++;
+
           return Response.json({
             ...baseRun,
             run_attempt: 1,
@@ -4871,9 +5506,11 @@ async function withPairProvider(
             ...(variant === 'run-drift' && counts.producerRun === 2 ? { head_sha: 'e'.repeat(40) } : {}),
           });
         }
+
         if (suffix.includes('/contents/')) {
           counts.workflow++;
           assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture');
+
           return Response.json({
             encoding: 'base64',
             content: (variant === 'workflow-drift' && counts.workflow === 2
@@ -4882,42 +5519,60 @@ async function withPairProvider(
             ).toString('base64'),
           });
         }
+
         if (suffix === '/actions/runs/123/attempts/2/jobs?per_page=100') {
           counts.publisherJobs++;
+
           return Response.json({ total_count: 1, jobs: [publisherJob] });
         }
+
         if (suffix === '/actions/runs/123/attempts/1/jobs?per_page=100') {
           counts.producerJobs++;
+
           return Response.json({ total_count: 3, jobs: [quality, ...nativeJobs] });
         }
+
         if (suffix === '/actions/runs/123/artifacts?per_page=100')
           return Response.json({ total_count: 1, artifacts: [receiptArtifact] });
+
         if (suffix === '/actions/artifacts/99') {
           counts.publisherArtifact++;
+
           return Response.json(receiptArtifact);
         }
+
         if (suffix === '/actions/artifacts/1' || suffix === '/actions/artifacts/2') {
           counts.producerArtifacts++;
+
           return Response.json(currentArtifacts.get(suffix.split('/').at(-1)!));
         }
+
         if (suffix === '/actions/artifacts/3') return Response.json({ ...artifacts.get('2'), id: 3 });
+
         if (/^\/actions\/artifacts\/\d+\/zip$/.test(suffix)) {
           if (!suffix.includes('/99/')) counts.producerRedirects++;
+
           return new Response(null, {
             status: 302,
             headers: { location: 'https://productionresults.blob.core.windows.net/' + suffix.split('/')[3] },
           });
         }
+
         if (suffix === `/git/ref/tags/v${version}`)
           return Response.json({ ref: `refs/tags/v${version}`, object: { type: 'tag', sha: tagSha } });
+
         if (suffix === `/git/tags/${tagSha}`)
           return Response.json({ tag: `v${version}`, message: tagMessage, object: { type: 'commit', sha: commit } });
+
         if (suffix === '/releases?per_page=100') return Response.json([release]);
+
         if (suffix === '/releases/77/assets?per_page=100') return Response.json(remoteAssets);
         const asset = /^\/releases\/assets\/(\d+)$/.exec(suffix);
+
         if (asset) return new Response(assets.get(remoteAssets.find((item) => item.id === Number(asset[1]))!.name));
         throw Error('unexpected fixture provider request: ' + suffix);
       });
+
       const input = {
         root: value.root,
         operation,
@@ -4929,6 +5584,7 @@ async function withPairProvider(
         windows: { request_id: pair.windows.request_id, artifact_id: '2', transport_path: 'unused' },
         token: 'fixture',
       };
+
       if (variant === 'workflow-count') {
         for (let invocation = 1; invocation <= 2; invocation++) {
           const observed = await releaseAssurance.observeApprovedGitHubPublication(input);
@@ -4945,13 +5601,17 @@ async function withPairProvider(
             producerStorage: 2 * invocation,
           });
         }
+
         console.error('WORKFLOW_GETS per_observation publisher=1 producers=1 independent_observations=2');
       } else if (variant === 'workflow-drift' || variant === 'run-drift') {
         await assert.rejects(releaseAssurance.observeApprovedGitHubPublication(input), (error: unknown) => {
           assert.ok(error instanceof AggregateError);
+
           const expected =
             variant === 'workflow-drift' ? 'workflow definition differs' : 'selected download run differs';
+
           assert.ok(error.errors.some((item: unknown) => item instanceof Error && item.message.includes(expected)));
+
           return true;
         });
         assert.equal(counts.producerArtifacts, variant === 'workflow-drift' ? 0 : 1);
@@ -4964,25 +5624,30 @@ async function withPairProvider(
             messages.some((message: string) => message.includes('candidate, manifest, archive or request differs')),
             messages.join('; '),
           );
+
           return true;
         });
       } else if (variant === 'transport-swap') {
         const original = nodeFs.readFileSync;
         let changed = false;
         let swapped: Buffer | undefined;
+
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
           const bytes = original(...args);
           const file = String(args[0]);
+
           if (!changed && file.includes('vida-release-producer-pair-') && file.endsWith('.zip')) {
             assert.ok(Buffer.isBuffer(bytes));
             swapped = Buffer.concat([bytes, Buffer.from([0])]);
             writeFileSync(file, swapped);
             changed = true;
           }
+
           return bytes;
         }) as typeof nodeFs.readFileSync);
+
         try {
           await assert.rejects(releaseAssurance.observeApprovedGitHubPublication(input), (error: unknown) => {
             assert.ok(error instanceof AggregateError);
@@ -4993,6 +5658,7 @@ async function withPairProvider(
                   item.message.includes('producer transport digest differs from provider artifact'),
               ),
             );
+
             return true;
           });
           assert.ok(changed && swapped);
@@ -5005,11 +5671,14 @@ async function withPairProvider(
       } else if (variant === 'valid') {
         const originalOpen = ciEvidence.openNativePairCommittedSource;
         let observedSource: string | undefined;
+
         const opened = spyOn(ciEvidence, 'openNativePairCommittedSource').mockImplementation((...args) => {
           const source = originalOpen(...args);
           observedSource = source.sourceRoot;
+
           return source;
         });
+
         const provider = globalThis.fetch;
         let tampered = false;
         globalThis.fetch = mockedFetch(provider, async (request, options) => {
@@ -5018,8 +5687,10 @@ async function withPairProvider(
             writeFileSync(path.join(observedSource, 'install/install.sh'), 'changed installer');
             tampered = true;
           }
+
           return provider(request, options);
         });
+
         try {
           await assert.rejects(
             releaseAssurance.observeApprovedGitHubPublication(input),
@@ -5032,22 +5703,29 @@ async function withPairProvider(
           globalThis.fetch = provider;
           opened.mockRestore();
         }
+
         const originalRead = nodeFs.readFileSync;
         const reads = new Map<string, number>();
+
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
           const file = String(args[0]);
+
           if (file.includes('vida-release-producer-pair-') && file.endsWith('.zip'))
             reads.set(file, (reads.get(file) ?? 0) + 1);
+
           return originalRead(...args);
         }) as typeof nodeFs.readFileSync);
+
         let result: Awaited<ReturnType<typeof releaseAssurance.observeApprovedGitHubPublication>>;
+
         try {
           result = await releaseAssurance.observeApprovedGitHubPublication(input);
         } finally {
           readSpy.mockRestore();
         }
+
         assert.deepEqual(
           [...reads.values()].sort((left, right) => left - right),
           [3, 3],
@@ -5066,15 +5744,18 @@ async function withPairProvider(
       } else if (variant === 'qualification') {
         const oldToken = process.env.GITHUB_TOKEN;
         process.env.GITHUB_TOKEN = 'fixture';
+
         try {
           const args = ['--qualify-published-pair', operation, '123', '2'];
           const base = folder + '/publication-qualification/123-2';
+
           if (formationGuardProbe) {
             const originalRead = nodeFs.readFileSync;
             const pendingBytes = read(value.root, pending);
             const evidencePath = path.join(value.root, '.tmp/pair-retained-behavior-fixture.json');
             const evidenceBytes = readFileSync(evidencePath);
             let injected = false;
+
             const witness = spyOn(nodeFs, 'readFileSync').mockImplementation(((
               ...readArgs: Parameters<typeof nodeFs.readFileSync>
             ) => {
@@ -5084,11 +5765,14 @@ async function withPairProvider(
                 new Error().stack?.includes('recheckLocalReleaseTests')
               ) {
                 injected = true;
+
                 if (formationGuardProbe === 'tests') writeFileSync(evidencePath, 'changed test evidence');
                 else writeFileSync(path.join(value.root, pending), Buffer.concat([pendingBytes, Buffer.from(' ')]));
               }
+
               return originalRead(...readArgs);
             }) as typeof nodeFs.readFileSync);
+
             try {
               await assert.rejects(
                 releaseLocal.main(args, value.root),
@@ -5099,6 +5783,7 @@ async function withPairProvider(
               assert.ok(injected);
               assert.equal(existsSync(path.join(value.root, '.agent/work/agent-local-release/formed.json')), false);
               assert.equal(existsSync(path.join(value.root, base, 'qualification.json')), false);
+
               for (const request of [pair.linux, pair.windows])
                 assert.equal(existsSync(path.join(value.root, folder, 'ci', request.request_id, 'result.json')), false);
             } finally {
@@ -5106,23 +5791,30 @@ async function withPairProvider(
               writeFileSync(path.join(value.root, pending), pendingBytes);
               writeFileSync(evidencePath, evidenceBytes);
             }
+
             return;
           }
+
           if (!onReady && !initialized) {
             const originalOpen = ciEvidence.openNativePairCommittedSource;
             const originalFormation = ciEvidence.createTargetFormation;
             let observedSource: string | undefined;
+
             const opened = spyOn(ciEvidence, 'openNativePairCommittedSource').mockImplementation((...openArgs) => {
               const source = originalOpen(...openArgs);
               observedSource = source.sourceRoot;
+
               return source;
             });
+
             const formation = spyOn(ciEvidence, 'createTargetFormation').mockImplementation((...formationArgs) => {
               const result = originalFormation(...formationArgs);
               assert.ok(observedSource);
               writeFileSync(path.join(observedSource, 'install/install.sh'), 'changed after observation');
+
               return result;
             });
+
             try {
               await assert.rejects(releaseLocal.main(args, value.root), /Qualification Source or pending changed/);
               assert.ok(
@@ -5138,18 +5830,22 @@ async function withPairProvider(
               formation.mockRestore();
               opened.mockRestore();
             }
+
             const receiptFile = path.join(value.root, base + '/receipt.json');
             const original = nodeFs.openSync;
             let interrupted = 0;
+
             const fault = spyOn(nodeFs, 'openSync').mockImplementation(
               (...openArgs: Parameters<typeof nodeFs.openSync>) => {
                 if (String(openArgs[0]) === receiptFile && openArgs[1] === 'wx') {
                   interrupted++;
                   throw Error('fixture interruption after install basis');
                 }
+
                 return original(...openArgs);
               },
             );
+
             try {
               await assert.rejects(releaseLocal.main(args, value.root), /fixture interruption after install basis/);
               assert.equal(interrupted, 1);
@@ -5162,24 +5858,32 @@ async function withPairProvider(
               fault.mockRestore();
             }
           }
+
           const originalOpen = ciEvidence.openNativePairCommittedSource;
           let qualificationOpens = 0;
+
           const opened = spyOn(ciEvidence, 'openNativePairCommittedSource').mockImplementation((...openArgs) => {
             if (new Error().stack?.includes('openNativePairSelection')) qualificationOpens++;
+
             return originalOpen(...openArgs);
           });
+
           let result: Awaited<ReturnType<typeof releaseLocal.main>>;
+
           try {
             if (measureOpenings) {
               await releaseAssurance.observeApprovedGitHubPublication(input);
               assert.equal(qualificationOpens, 1, 'standalone observer must open one sealed Source scope');
             }
+
             result = await releaseLocal.main(args, value.root);
             assert.equal(qualificationOpens, measureOpenings ? 2 : 1, 'qualification must use one sealed Source scope');
+
             if (measureOpenings) console.error('SOURCE_SCOPE_OPENINGS standalone_plus_qualifier=2 qualifier=1');
           } finally {
             opened.mockRestore();
           }
+
           if (initialized) return;
           const marker = read(value.root, base + '/qualification.json');
           assert.deepEqual(JSON.parse(marker.toString()), result);
@@ -5191,6 +5895,7 @@ async function withPairProvider(
           assert.deepEqual(await verifyLocalReleaseAssurance({ root: value.root, operation, version }), {
             source_binding: pair.linux.source_binding,
           });
+
           if (!onReady) {
             assert.deepEqual(await releaseLocal.main(args, value.root), result);
             rmSync(path.join(value.root, base + '/qualification.json'));
@@ -5203,10 +5908,12 @@ async function withPairProvider(
                 operation,
                 qualify: async () => {
                   installEffects++;
+
                   return { source_binding: pair.linux.source_binding };
                 },
                 command: async () => {
                   installEffects++;
+
                   return '';
                 },
               }),
@@ -5222,15 +5929,18 @@ async function withPairProvider(
             const markerFile = path.join(value.root, base + '/qualification.json');
             const originalOpen = nodeFs.openSync;
             let injected = 0;
+
             const fault = spyOn(nodeFs, 'openSync').mockImplementation(
               (...openArgs: Parameters<typeof nodeFs.openSync>) => {
                 if (String(openArgs[0]) === markerFile && openArgs[1] === 'wx') {
                   injected++;
                   throw Error('fixture interruption before marker creation');
                 }
+
                 return originalOpen(...openArgs);
               },
             );
+
             try {
               await assert.rejects(releaseLocal.main(args, value.root), /fixture interruption before marker creation/);
               assert.equal(injected, 1);
@@ -5238,6 +5948,7 @@ async function withPairProvider(
             } finally {
               fault.mockRestore();
             }
+
             assert.deepEqual(await releaseLocal.main(args, value.root), result);
             assert.deepEqual(read(value.root, base + '/qualification.json'), marker);
             assert.deepEqual(releaseLocal.verifyPairedNativeInstallBinding(value.root, operation), installBinding);
@@ -5247,6 +5958,7 @@ async function withPairProvider(
             assert.deepEqual(read(value.root, base + '/qualification.json'), marker);
             write(value.root, base + '/receipt.json', receiptBefore);
           }
+
           const target = installBinding.target;
           const manifestFile = `vida-agent-${target}.manifest.json`;
           const executableFile = `vida-agent-${target}${process.platform === 'win32' ? '.exe' : ''}`;
@@ -5260,20 +5972,27 @@ async function withPairProvider(
           const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: dataHome, XDG_DATA_HOME: dataHome };
           const locations = releaseLocal.nativeInstallationPaths({ version, operation, target, env });
           env.PATH = locations.prefix + path.delimiter + (process.env.PATH ?? '');
+
           const command: typeof runCommand = async (_command, callArgs, options) => {
             const label = path.basename(options?.log ?? '');
+
             if (label === 'native-version.json') return JSON.stringify({ name: 'vida-agent', version });
+
             if (label === 'native-instructions.json')
               return JSON.stringify({
                 version,
                 path: path.join(locations.installed_root, 'instructions/development-lifecycle.md'),
               });
+
             if (label === 'native-check.json')
               return JSON.stringify({ status: 'prerequisites_valid', bun_pin: '1.4.2', runtime: 'embedded' });
+
             if (label === 'native-path-observe.json' || label === 'native-path-verify.json') return locations.prefix;
+
             if (label === 'native-machine-path-observe.json') return '';
             throw Error('unexpected synthetic installer command: ' + JSON.stringify(callArgs));
           };
+
           const installed = await executeRelease({
             root: value.root,
             operation,
@@ -5282,12 +6001,14 @@ async function withPairProvider(
             env,
             npmCli: path.join(sourceRoot, 'packages/agent/package.json'),
           });
+
           assert.equal(installed.status, 'successful');
           assert.equal(installed.path_command, locations.path_command);
           assert.deepEqual(readFileSync(locations.path_command), nativeExecutableBytes);
           assert.deepEqual(releaseLocal.verifyPairedNativeInstallBinding(value.root, operation), installBinding);
           const installedManifest = path.join(locations.installed_root, 'package.json');
           const installedManifestBefore = readFileSync(installedManifest);
+
           try {
             writeFileSync(installedManifest, Buffer.concat([installedManifestBefore, Buffer.from(' ')]));
             assert.throws(
@@ -5298,6 +6019,7 @@ async function withPairProvider(
             const heldSuccessful = path.join(value.root, '.tmp/held-successful-release.json');
             const journalBeforeRecovery = read(value.root, folder + '/release.json');
             renameSync(successfulFile, heldSuccessful);
+
             try {
               await assert.rejects(
                 releaseLocal.prepareRelease(value.root),
@@ -5311,35 +6033,44 @@ async function withPairProvider(
           } finally {
             writeFileSync(installedManifest, installedManifestBefore);
           }
+
           const extraDirectory = path.join(locations.installed_root, 'unexpected-directory');
           mkdirSync(extraDirectory);
+
           try {
             assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed), /unknown directory/);
           } finally {
             rmdirSync(extraDirectory);
           }
+
           const extraLink = path.join(locations.installed_root, 'unexpected-linked-directory');
           symlinkSync(path.join(value.root, '.tmp'), extraLink, process.platform === 'win32' ? 'junction' : 'dir');
+
           try {
             assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed), /linked entry/);
           } finally {
             nodeFs.unlinkSync(extraLink);
           }
+
           const heldManifest = path.join(value.root, '.tmp/held-installed-manifest');
           renameSync(installedManifest, heldManifest);
+
           try {
             assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed));
           } finally {
             renameSync(heldManifest, installedManifest);
           }
+
           const retainedMarker = path.join(value.root, base, 'qualification.json');
           const markerBytes = readFileSync(retainedMarker);
+
           try {
             writeFileSync(retainedMarker, 'changed qualification');
             assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed));
           } finally {
             writeFileSync(retainedMarker, markerBytes);
           }
+
           releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
           const formationFile = path.join(value.root, '.agent/work/agent-local-release/formed.json');
           const formationBefore = readFileSync(formationFile);
@@ -5348,6 +6079,7 @@ async function withPairProvider(
             formationFile,
             json({ ...JSON.parse(formationBefore.toString('utf8')), digest: 'e'.repeat(64) }),
           );
+
           try {
             let calls = 0;
             await assert.rejects(
@@ -5368,14 +6100,17 @@ async function withPairProvider(
           } finally {
             writeFileSync(formationFile, formationBefore);
           }
+
           const qualificationDir = path.join(value.root, folder, 'publication-qualification');
           const heldQualificationDir = path.join(value.root, '.tmp/held-publication-qualification');
           renameSync(qualificationDir, heldQualificationDir);
+
           try {
             assert.throws(() => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation));
             const plan = path.join(value.root, folder, 'retarget/plan.json');
             const heldPlan = path.join(value.root, '.tmp/held-qualification-retarget-plan.json');
             renameSync(plan, heldPlan);
+
             try {
               assert.throws(
                 () => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation),
@@ -5387,12 +6122,14 @@ async function withPairProvider(
           } finally {
             renameSync(heldQualificationDir, qualificationDir);
           }
+
           const retargetDir = path.join(value.root, folder, 'retarget');
           const heldRetargetDir = path.join(value.root, '.tmp/held-publication-retarget');
           const journalBeforeLoss = read(value.root, folder + '/release.json');
           const executableBeforeLoss = readFileSync(locations.path_command);
           renameSync(qualificationDir, heldQualificationDir);
           renameSync(retargetDir, heldRetargetDir);
+
           try {
             let calls = 0;
             await assert.rejects(
@@ -5411,11 +6148,14 @@ async function withPairProvider(
             assert.equal(calls, 0);
             assert.deepEqual(read(value.root, folder + '/release.json'), journalBeforeLoss);
             assert.deepEqual(readFileSync(locations.path_command), executableBeforeLoss);
+
             const { install_basis: _lostBasis, ...unbound } = releaseState(
               path.join(value.root, folder, 'release.json'),
             );
+
             write(value.root, folder + '/release.json', unbound);
             const lostJournal = read(value.root, folder + '/release.json');
+
             try {
               await assert.rejects(
                 executeRelease({
@@ -5440,6 +6180,7 @@ async function withPairProvider(
             renameSync(heldRetargetDir, retargetDir);
             renameSync(heldQualificationDir, qualificationDir);
           }
+
           if (onReady) {
             try {
               await onReady({
@@ -5467,20 +6208,26 @@ async function withPairProvider(
             globalThis.fetch = mockedFetch(beforeOfflineFetch, async () => {
               throw Error('offline retry must not access provider');
             });
+
             try {
               assert.deepEqual(await releaseLocal.main(args, value.root), result);
             } finally {
               globalThis.fetch = beforeOfflineFetch;
               process.env.GITHUB_TOKEN = 'fixture';
+
               if (oldGhToken !== undefined) process.env.GH_TOKEN = oldGhToken;
             }
+
             const journalPath = folder + '/release.json';
             const beforeEndpoint = read(value.root, journalPath);
+
             const endpointManifestPath =
               base + '/' + (process.platform === 'win32' ? 'windows' : 'linux') + '/manifest.json';
+
             const endpointManifest = readFixtureManifest(read(value.root, endpointManifestPath));
             const executable = locations.path_command;
             assert.equal(sha(readFileSync(executable)), endpointManifest.asset.sha256);
+
             const install = {
               schema: 'VidaNativeInstallationResult/v1',
               action: 'install',
@@ -5491,6 +6238,7 @@ async function withPairProvider(
               bytes: endpointManifest.asset.bytes,
               path: executable,
             };
+
             const oldPath = '.tmp/paired-endpoint/old-manifest.json';
             const oldInstallPath = '.tmp/paired-endpoint/old-install.json';
             const currentInstallPath = '.tmp/paired-endpoint/current-install.json';
@@ -5498,6 +6246,7 @@ async function withPairProvider(
             write(value.root, oldPath, endpointManifest);
             write(value.root, oldInstallPath, install);
             write(value.root, currentInstallPath, install);
+
             const update = {
               status: 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED',
               operation_id: operation,
@@ -5509,6 +6258,7 @@ async function withPairProvider(
               developer_unblocked: false,
               installation_observation: install,
             };
+
             write(value.root, updatePath, update);
 
             const attestation = {
@@ -5523,13 +6273,16 @@ async function withPairProvider(
               runtime_root: value.root,
               resource_payload_id: endpointManifest.payloadId,
             };
+
             const self = spyOn(installedRuntime, 'currentNativeSelfAttestation').mockReturnValue(attestation);
             const snapshot = spyOn(sourceSnapshots, 'snapshotRuntimeManifestSources');
             const installedSnapshot = spyOn(sourceSnapshots, 'snapshotRuntimePackageSources');
+
             try {
               const config = loadRuntimeConfig(value.root);
               const paths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
               const versionStamp = { revision: 1, digest: 'a'.repeat(64) };
+
               const request = {
                 schema: 'QualifiedRuntimeCodeContinuationRequest/v1' as const,
                 identity: {
@@ -5561,6 +6314,7 @@ async function withPairProvider(
                 oldRuntimeCodeDigest: '1'.repeat(64),
                 currentRuntimeCodeDigest: '2'.repeat(64),
               };
+
               const previous = { schema: 'ScopedSourceSnapshot/v1', entries: [], digest: request.oldRuntimeCodeDigest };
               const next = { schema: 'ScopedSourceSnapshot/v1', entries: [], digest: request.currentRuntimeCodeDigest };
               let manifestRead = 0;
@@ -5574,14 +6328,17 @@ async function withPairProvider(
                 next as ReturnType<typeof sourceSnapshots.snapshotRuntimePackageSources>,
               );
               const access = requireSafeRepositoryAccess(value.root);
+
               const verify = () =>
                 endpointOwner.verifyQualifiedRuntimeCodeEndpoints(value.root, config, access, request);
+
               assert.equal(verify().systemUpdate.operationId, operation);
               write(value.root, updatePath, { ...update, artifact_id: '999' });
               assert.throws(verify, /paired qualification, selected target or installed executable differs/);
               write(value.root, updatePath, update);
               const executableBefore = readFileSync(executable);
               writeFileSync(executable, 'tampered native executable');
+
               try {
                 self.mockReturnValue({
                   ...attestation,
@@ -5593,10 +6350,12 @@ async function withPairProvider(
                 writeFileSync(executable, executableBefore);
                 self.mockReturnValue(attestation);
               }
+
               renameSync(
                 path.join(value.root, base + '/qualification.json'),
                 path.join(value.root, '.tmp/paired-marker-held.json'),
               );
+
               try {
                 assert.throws(verify);
               } finally {
@@ -5605,6 +6364,7 @@ async function withPairProvider(
                   path.join(value.root, base + '/qualification.json'),
                 );
               }
+
               assert.deepEqual(read(value.root, journalPath), beforeEndpoint);
             } finally {
               installedSnapshot.mockRestore();
@@ -5645,9 +6405,11 @@ async function withPairProvider(
                 : message.includes('Producer bytes differ from published asset'),
             ),
           );
+
           return true;
         });
       }
+
       if (variant !== 'qualification') {
         assert.deepEqual(
           [pending, folder + '/release.json', folder + '/native-pair.json'].map((name) => read(value.root, name)),
@@ -5661,6 +6423,7 @@ async function withPairProvider(
     globalThis.fetch = priorFetch;
   }
 }
+
 const pairedPublicationBudgetMs = process.platform === 'win32' ? 60_000 : 30_000;
 
 test(
@@ -5673,6 +6436,7 @@ test(
   },
   pairedPublicationBudgetMs,
 );
+
 test('publication qualification refuses an existing archive-only retarget before provider access', async () => {
   const { root } = await sealedRetargetFixture(true);
   const stagedArchive = folder + '/retarget/candidate/archive.tgz';
@@ -5686,6 +6450,7 @@ test('publication qualification refuses an existing archive-only retarget before
     fetches++;
     throw Error('incomplete retarget reached the provider');
   });
+
   try {
     await assert.rejects(
       releaseAssurance.qualifyApprovedGitHubPublication({
@@ -5722,14 +6487,18 @@ test(
     const before = protectedPaths.map((relative) => read(root, relative));
     const readMembers = ciEvidence.readCIProducerFormationMembers;
     let observed = false;
+
     const reader = spyOn(ciEvidence, 'readCIProducerFormationMembers').mockImplementation(async (input) => {
       const members = await readMembers(input);
+
       if (!observed) {
         write(root, stagedArchive, 'retarget started during producer observation');
         observed = true;
       }
+
       return members;
     });
+
     try {
       await assert.rejects(
         withPairProvider(value, operation, version, folder, pending, async () => {}),
@@ -5753,27 +6522,34 @@ test('publication observer and qualification use independent single Source scope
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, true);
 }, 30000);
+
 test('paired qualification marker retries offline with identical retained bytes', async () => {
   const readSource = releaseArtifacts.releaseSourceBinding;
   const stageCandidate = retargetOwner.stageNativeRetargetCandidate;
   let staging = false;
   let stages = 0;
   const duplicateSourceScans: string[] = [];
+
   const reader = spyOn(releaseArtifacts, 'releaseSourceBinding').mockImplementation((...args) => {
     const callers = new Error().stack ?? '';
+
     if (staging || callers.includes('sourceObservations') || callers.includes('verifyCIDeliveryFormationPair'))
       duplicateSourceScans.push(args[0] ?? '<cwd>');
+
     return readSource(...args);
   });
+
   const stager = spyOn(retargetOwner, 'stageNativeRetargetCandidate').mockImplementation(async (options) => {
     staging = true;
     stages++;
+
     try {
       return await stageCandidate(options);
     } finally {
       staging = false;
     }
   });
+
   try {
     await withPairedQualifiedFixture(async ({ root, operation, base }) => {
       const marker = base + '/qualification.json';
@@ -5784,6 +6560,7 @@ test('paired qualification marker retries offline with identical retained bytes'
         fetches++;
         throw Error('unexpected retry fetch');
       });
+
       try {
         const result = await releaseLocal.main(['--qualify-published-pair', operation, '123', '2'], root);
         assert.deepEqual(result, JSON.parse(before.toString('utf8')));
@@ -5815,28 +6592,33 @@ for (const [driftGuard, testName] of [
       let protectedBefore: Buffer[] | undefined;
       let scans = 0;
       const scansBeforeGuard: number[] = [];
+
       const stager = spyOn(retargetOwner, 'stageNativeRetargetCandidate').mockImplementation((options) => {
         const sourceRoot = options.sourceRoot;
         assert.ok(typeof sourceRoot === 'string' && sourceRoot.includes('vida-committed-source-'));
         protectedBefore = protectedPaths.map((file) => read(value.root, file));
         const bound = options.boundSource;
         assert.ok(bound);
+
         return stageCandidate({
           ...options,
           boundSource: {
             ...bound,
             readBinding() {
               scans++;
+
               return bound.readBinding();
             },
             matchesSource() {
               scans++;
+
               return bound.matchesSource();
             },
           },
           guard: () => {
             options.guard?.();
             scansBeforeGuard.push(scans);
+
             if (scansBeforeGuard.length !== driftGuard) return;
             const pin = path.join(sourceRoot, 'packages/agent/.bun-version');
             const bytes = readFileSync(pin);
@@ -5845,15 +6627,18 @@ for (const [driftGuard, testName] of [
           },
         });
       });
+
       try {
         await assert.rejects(
           withPairProvider(value, operation, version, folder, pending, async () => {}),
           /committed Source changed|Source changed during staging/,
         );
         assert.deepEqual(scansBeforeGuard, [0, 1, 2].slice(0, driftGuard), 'one Source scan per stage boundary');
+
         const stages = ['candidate', 'candidates/bun-linux-x64', 'candidates/bun-windows-x64'].map((relative) =>
           path.join(value.root, folder, 'retarget', relative),
         );
+
         assert.equal(stages.filter(existsSync).length, driftGuard > 1 ? 1 : 0);
         assert.equal(
           stages.filter((stage) => existsSync(path.join(stage, 'archive.tgz'))).length,
@@ -5868,6 +6653,7 @@ for (const [driftGuard, testName] of [
           protectedPaths.map((file) => read(value.root, file)),
           protectedBefore,
         );
+
         for (const stage of ['candidate', 'candidates/bun-linux-x64', 'candidates/bun-windows-x64'])
           assert.equal(existsSync(path.join(value.root, folder, 'retarget', stage, 'seal.json')), false);
         assert.equal(existsSync(path.join(value.root, folder, 'retarget/plan.json')), false);
@@ -5878,16 +6664,19 @@ for (const [driftGuard, testName] of [
     60000,
   );
 }
+
 test('qualified retarget refuses committed Source drift before replacing the SDK archive', async () => {
   const value = await sealedRetargetFixture(true);
   const apply = retargetOwner.applyReleaseRetarget;
   const protectedPaths = [pending, folder + '/release.json', archive, folder + '/retarget/state.json'];
   let before: Buffer[] | undefined;
   let injected = false;
+
   const applying = spyOn(retargetOwner, 'applyReleaseRetarget').mockImplementation((input, options) => {
     assert.ok(options?.boundSource);
     const pin = path.join(options.boundSource.sourceRoot, 'packages/agent/.bun-version');
     before = protectedPaths.map((file) => read(value.root, file));
+
     return apply(input, {
       ...options,
       guard: () => {
@@ -5897,6 +6686,7 @@ test('qualified retarget refuses committed Source drift before replacing the SDK
       },
     });
   });
+
   try {
     await assert.rejects(
       withPairProvider(value, operation, version, folder, pending, async () => {}),
@@ -5916,9 +6706,11 @@ test('qualification refuses committed Source drift after local test evidence bef
   const value = await sealedRetargetFixture(true);
   const verify = ciEvidence.verifyCIDeliveryFormationPair;
   let injected = false;
+
   const forming = spyOn(ciEvidence, 'verifyCIDeliveryFormationPair').mockImplementation((options) => {
     assert.ok(options.boundSource);
     const pin = path.join(options.boundSource.sourceRoot, 'packages/agent/.bun-version');
+
     return verify({
       ...options,
       recheckLocalTests: () => {
@@ -5928,6 +6720,7 @@ test('qualification refuses committed Source drift after local test evidence bef
       },
     });
   });
+
   try {
     await assert.rejects(
       withPairProvider(value, operation, version, folder, pending, async () => {}),
@@ -5939,6 +6732,7 @@ test('qualification refuses committed Source drift after local test evidence bef
       existsSync(path.join(value.root, folder, 'publication-qualification/123-2/qualification.json')),
       false,
     );
+
     for (const request of [value.pair.linux, value.pair.windows])
       assert.equal(existsSync(path.join(value.root, folder, 'ci', request.request_id, 'result.json')), false);
   } finally {
@@ -5950,10 +6744,12 @@ test('paired publication refuses a swapped transport after provider download', a
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, undefined, false, false, 'swap');
 }, 30000);
+
 test('paired publication refuses provider-authenticated invalid candidate bytes', async () => {
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, undefined, false, false, 'candidate');
 }, 30000);
+
 for (const probe of ['workflow-count', 'workflow-drift', 'run-drift'] as const) {
   test(
     'paired producer workflow observation ' + probe,
@@ -5964,10 +6760,12 @@ for (const probe of ['workflow-count', 'workflow-drift', 'run-drift'] as const) 
     30000,
   );
 }
+
 test('qualification rechecks Source and pending after local test evidence before formation writes', async () => {
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, false, null, 'pending');
 }, 30000);
+
 test('qualification rechecks local test evidence before formation writes', async () => {
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, false, null, 'tests');
@@ -6002,25 +6800,32 @@ test(
       const qualification = () => releaseArtifacts.readUniquePublicationQualification(root, operation);
       const expected = qualification().digest;
       const readBytes = releaseArtifacts.readReleaseBytes;
+
       for (const dir of [path.dirname(base), base, base + '/linux', base + '/windows']) {
         const extra = path.join(root, dir, 'unexpected');
         let added = false;
+
         const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
           const bytes = readBytes(...args);
+
           if (!added && args[1] === base + '/receipt.json') {
             mkdirSync(extra);
             added = true;
           }
+
           return bytes;
         });
+
         try {
           assert.throws(qualification, /qualification custody inventory differs/);
           assert.equal(added, true);
         } finally {
           reader.mockRestore();
+
           if (added) rmdirSync(extra);
         }
       }
+
       assert.equal(qualification().digest, expected);
     }),
   30000,
@@ -6040,13 +6845,16 @@ test(
       const state = releaseState(path.join(root, journalPath));
       const original = nodeFs.lstatSync;
       let changed = false;
+
       const hook = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
         if (!changed && String(args[0]) === target) {
           changed = true;
           writeFileSync(stagedManifest, Buffer.concat([before, Buffer.from(' ')]));
         }
+
         return original(...args);
       }) as typeof nodeFs.lstatSync);
+
       try {
         assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(root, state));
         assert.equal(changed, true);
@@ -6055,6 +6863,7 @@ test(
         hook.mockRestore();
         writeFileSync(stagedManifest, before);
       }
+
       releaseLocal.verifyInstalledReleaseReceipt(root, state);
     }),
   60000,
@@ -6073,24 +6882,30 @@ test(
       const archive = path.join(root, '.tmp/releases', operation, `vida-agent-${state.version}.tgz`);
       const originalRead = nodeFs.readFileSync;
       let rawArchiveReads = 0;
+
       const archiveWitness = spyOn(nodeFs, 'readFileSync').mockImplementation(
         new Proxy(originalRead, {
           apply(target, receiver, args: unknown[]) {
             if (typeof args[0] === 'string' && path.resolve(args[0]) === archive) rawArchiveReads++;
+
             return Reflect.apply(target, receiver, args) as Buffer | string;
           },
         }),
       );
+
       const originalCandidate = retargetOwner.readNativeRetargetCandidate;
       const originalOpen = ciEvidence.openNativePairCommittedSource;
       const originalQualification = releaseArtifacts.readUniquePublicationQualification;
       let candidateChecks = 0;
+
       let sourceOpens = 0,
         sourceReleases = 0,
         qualificationChecks = 0;
+
       const sourceWitness = spyOn(ciEvidence, 'openNativePairCommittedSource').mockImplementation((...args) => {
         sourceOpens++;
         const source = originalOpen(...args);
+
         return {
           ...source,
           release: () => {
@@ -6099,16 +6914,21 @@ test(
           },
         };
       });
+
       const qualificationWitness = spyOn(releaseArtifacts, 'readUniquePublicationQualification').mockImplementation(
         (...args) => {
           qualificationChecks++;
+
           return originalQualification(...args);
         },
       );
+
       const witness = spyOn(retargetOwner, 'readNativeRetargetCandidate').mockImplementation((...args) => {
         candidateChecks++;
+
         return originalCandidate(...args);
       });
+
       try {
         const terminal = releaseLocal.verifyInstalledReleaseReceipt(root, state);
         assert.equal(candidateChecks, 2);
@@ -6135,7 +6955,9 @@ test(
         qualificationWitness.mockRestore();
         archiveWitness.mockRestore();
       }
+
       const archiveBytes = readFileSync(archive);
+
       try {
         writeFileSync(archive, Buffer.concat([archiveBytes, Buffer.from('x')]));
         assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(root, state));
@@ -6143,6 +6965,7 @@ test(
       } finally {
         writeFileSync(archive, archiveBytes);
       }
+
       const basis = state.install_basis;
       assert.ok(basis);
       assert.throws(() =>
@@ -6170,16 +6993,20 @@ test(
       const plan = path.join(root, `.agent/work/agent-local-release/${operation}/retarget/plan.json`);
       const originalOpen = ciEvidence.openNativePairCommittedSource;
       const originalStat = nodeFs.lstatSync;
+
       for (const kind of ['installer-bytes', 'installer-link', 'source-member', 'selection', 'plan'] as const) {
         let sourceRoot = '',
           changed = false,
           releases = 0;
+
         const linked = path.join(root, '.tmp/receipt-installer-hardlink');
         const ownedFile = kind === 'selection' ? selection : kind === 'plan' ? plan : null;
         const ownedBytes = ownedFile ? readFileSync(ownedFile) : null;
+
         const sourceWitness = spyOn(ciEvidence, 'openNativePairCommittedSource').mockImplementation((...args) => {
           const source = originalOpen(...args);
           sourceRoot = source.sourceRoot;
+
           return {
             ...source,
             release: () => {
@@ -6188,10 +7015,12 @@ test(
             },
           };
         });
+
         const hook = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
           if (!changed && String(args[0]) === target) {
             changed = true;
             const installer = path.join(sourceRoot, 'install/install.sh');
+
             if (kind === 'installer-link') nodeFs.linkSync(installer, linked);
             else {
               const file =
@@ -6200,13 +7029,16 @@ test(
                   : kind === 'source-member'
                     ? path.join(sourceRoot, 'packages/agent/package.json')
                     : ownedFile!;
+
               const bytes = readFileSync(file);
               bytes[0] = bytes[0]! ^ 1;
               writeFileSync(file, bytes);
             }
           }
+
           return originalStat(...args);
         }) as typeof nodeFs.lstatSync);
+
         try {
           assert.throws(() => releaseLocal.verifyInstalledReleaseReceipt(root, state), Error, kind);
           assert.equal(changed, true, kind);
@@ -6216,10 +7048,13 @@ test(
         } finally {
           hook.mockRestore();
           sourceWitness.mockRestore();
+
           if (ownedFile && ownedBytes) writeFileSync(ownedFile, ownedBytes);
+
           if (existsSync(linked)) nodeFs.unlinkSync(linked);
         }
       }
+
       const receipt = releaseLocal.verifyInstalledReleaseReceipt(root, state);
       assert.deepEqual(releaseLocal.verifyInstalledReleaseReceipt(root, state), receipt);
       assert.deepEqual(read(root, journalPath), journal);
@@ -6230,11 +7065,15 @@ test(
 test('CI request retry preserves custody and Source changes keep the original operation', async () => {
   const value = await fixture(),
     args = { ...value.input, context: ciContext, target: 'bun-linux-x64' };
+
   const before = read(value.root, pending),
     request = recordCIDeliveryRequest(args);
+
   assert.deepEqual(recordCIDeliveryRequest(args), request);
+
   const relative = folder + '/ci/' + request.request_id + '/request.json',
     saved = read(value.root, relative);
+
   write(value.root, 'tooling/agent/release-ci-evidence.ts', 'changed in-scope repository consumer');
   const amended = recordCIDeliveryRequest(args);
   assert.notEqual(amended.request_id, request.request_id);
@@ -6246,8 +7085,10 @@ test('CI request retry preserves custody and Source changes keep the original op
 test('CI request partial first write is UNKNOWN and never overwritten', async () => {
   const value = await fixture(),
     args = { ...value.input, context: ciContext, target: 'bun-linux-x64' };
+
   const request = recordCIDeliveryRequest(args),
     relative = folder + '/ci/' + request.request_id + '/request.json';
+
   write(value.root, relative, '{partial');
   assert.throws(() => recordCIDeliveryRequest(args), /partial or changed/);
   assert.equal(read(value.root, relative).toString(), '{partial');
@@ -6274,16 +7115,21 @@ test('completed retarget handoff checks the canonical archive once and refuses c
   await applyReleaseRetarget(value.input);
   const sourceBinding = releaseSourceBinding(root).source_binding;
   const commit = commitFixture(root);
+
   const committedSource = releaseArtifacts.readCommittedReleaseEvidence(root, commit, {
     expectedSourceBinding: sourceBinding,
   });
+
   const canonical = path.join(root, archive);
   const originalOpen = nodeFs.openSync;
   let archiveReads = 0;
+
   const opened = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
     if (args[0] === canonical) archiveReads++;
+
     return originalOpen(...args);
   });
+
   try {
     const result = await retargetOwner.verifyCompletedReleaseRetargetHandoff(value.input);
     assert.equal(result?.current_archive_sha256, sha(value.bytes));
@@ -6321,6 +7167,7 @@ test('completed retarget handoff checks the canonical archive once and refuses c
 test('staging rejects current Source build inputs omitted from the frozen candidate and retains UNKNOWN reservation', async () => {
   const value = await fixture(),
     candidateBefore = obj(value.root, '.tmp/candidate.json');
+
   write(value.root, 'packages/agent/src/omitted-current.ts', 'export const omittedCurrent = true;\n');
   const currentSourceBinding = releaseSourceBinding(value.root).source_binding;
   write(value.root, '.tmp/candidate.json', {
@@ -6346,6 +7193,7 @@ test('CI portable observation joins current synthetic state but never manufactur
   await applyReleaseRetarget(value.input);
   const proof = ciRecord(value);
   let calls = 0;
+
   const result = await verifyCIDeliveryEvidence({
     ...value.input,
     version,
@@ -6356,14 +7204,17 @@ test('CI portable observation joins current synthetic state but never manufactur
         calls++;
         assert.deepEqual(request, proof.request);
         assert.equal(candidate.archive_sha256, sha(value.bytes));
+
         return proof.observation;
       },
     },
   });
+
   assert.equal(calls, 1);
   assert.equal(result.operation_id, operation);
   assert.equal(result.source_binding, proof.request.source_binding);
   const inputs = ['packages/agent/lib.js'];
+
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
     const file = '.tmp/ci-local-' + lane + '.json';
     write(value.root, file, {
@@ -6372,6 +7223,7 @@ test('CI portable observation joins current synthetic state but never manufactur
       started_at: 'a',
       completed_at: 'b',
     });
+
     return {
       lane,
       path: file,
@@ -6380,6 +7232,7 @@ test('CI portable observation joins current synthetic state but never manufactur
       sha256: sha(read(value.root, file)),
     };
   });
+
   write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
   assert.equal(
     (
@@ -6391,6 +7244,7 @@ test('CI portable observation joins current synthetic state but never manufactur
     ).source_binding,
     proof.request.source_binding,
   );
+
   for (const unavailable of [undefined, null]) {
     await Promise.resolve(
       assert.rejects(
@@ -6399,6 +7253,7 @@ test('CI portable observation joins current synthetic state but never manufactur
       ),
     );
   }
+
   for (const malformed of [null, undefined, { schema: 'VidaCIDeliveryObservation/v1' }, [], true]) {
     await Promise.resolve(
       assert.rejects(
@@ -6420,9 +7275,11 @@ test('CI portable observation joins current synthetic state but never manufactur
 test('CI wrong issuer checks payload Source target and run bindings deny without effects', async () => {
   const value = await fixture();
   await value.stage();
+
   const proof = ciRecord(value),
     validate = (changes: Partial<ReturnType<typeof ciRecord>>) =>
       validateCIDeliveryObservation({ ...proof, ...changes });
+
   assert.throws(() => validate({ observation: { ...proof.observation, issuer: 'foreign' } }), /observation/);
   assert.throws(() => validate({ observation: { ...proof.observation, conclusion: 'UNKNOWN' } }), /observation/);
   assert.throws(
@@ -6430,6 +7287,7 @@ test('CI wrong issuer checks payload Source target and run bindings deny without
     /checks/,
   );
   assert.throws(() => validate({ profile: { ...proof.profile, required_checks: ['native-build'] } }), /checks/);
+
   for (const field of ['run_id', 'source_binding', 'archive_sha256', 'manifest_sha256', 'payload_id', 'target']) {
     const result = typedFixtureIO(proof.observation.result_bytes.toString('utf8'), fixtureRecord);
     result[field] = 'foreign';
@@ -6438,6 +7296,7 @@ test('CI wrong issuer checks payload Source target and run bindings deny without
       /differs/,
     );
   }
+
   const checks = proof.observation.checks.map((item) => ({ ...item, status: 'skipped' }));
   assert.throws(() => validate({ observation: { ...proof.observation, checks } }), /skipped/);
   assert.deepEqual(read(value.root, archive), value.oldBytes);
@@ -6448,8 +7307,10 @@ test('CI observation failure and candidate drift preserve the existing operation
   await value.stage();
   await plan(value);
   await applyReleaseRetarget(value.input);
+
   const proof = ciRecord(value),
     before = read(value.root, folder + '/release.json');
+
   await Promise.resolve(
     assert.rejects(
       verifyCIDeliveryEvidence({
@@ -6486,23 +7347,28 @@ test('CI asynchronous observation rechecks bytes and isolates candidate mutation
   await plan(value);
   await applyReleaseRetarget(value.input);
   const proof = ciRecord(value);
+
   const ci = {
     request_id: proof.request.request_id,
     profile: proof.profile,
     observe: async ({ request, candidate }: CIObservationInput) => {
       request.version = '0.1.999';
       candidate.archive_sha256 = 'forged';
+
       return proof.observation;
     },
   };
+
   assert.equal(
     (await verifyCIDeliveryEvidence({ ...value.input, version, ci })).source_binding,
     proof.request.source_binding,
   );
   ci.observe = async () => {
     write(value.root, 'packages/agent/lib.js', 'changed while awaiting CI');
+
     return proof.observation;
   };
+
   await Promise.resolve(assert.rejects(verifyCIDeliveryEvidence({ ...value.input, version, ci }), /input changed/));
 });
 
@@ -6512,12 +7378,16 @@ for (const changed of ['log', 'proof', 'input'])
     await value.stage();
     await plan(value);
     await applyReleaseRetarget(value.input);
+
     const proof = ciRecord(value),
       input = '.tmp/operational-input.json';
+
     write(value.root, input, { state: 'known' });
+
     const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = '.tmp/await-' + lane + '.json';
       write(value.root, file, { exit_code: 0, command: 'synthetic state', started_at: 'a', completed_at: 'b' });
+
       return {
         lane,
         path: file,
@@ -6526,6 +7396,7 @@ for (const changed of ['log', 'proof', 'input'])
         sha256: sha(read(value.root, file)),
       };
     });
+
     write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
     const before = read(value.root, folder + '/release.json');
     await Promise.resolve(
@@ -6539,11 +7410,15 @@ for (const changed of ['log', 'proof', 'input'])
             observe: async () => {
               if (changed === 'log') {
                 const firstTest = tests[0];
+
                 if (!firstTest) throw new Error('Expected a first test receipt.');
                 write(value.root, firstTest.path, { exit_code: 1 });
               }
+
               if (changed === 'proof') write(value.root, folder + '/tests.json', '{}');
+
               if (changed === 'input') write(value.root, input, { state: 'changed' });
+
               return proof.observation;
             },
           },
@@ -6558,8 +7433,10 @@ test('same operation preserves pointers, fields, old receipts and lost-ack ident
   for (const success of [false, true]) {
     const value = await fixture({ success }),
       { root } = value;
+
     const pointer = read(root, pending),
       prior = success ? read(root, successful) : null;
+
     assert.equal((await inspectReleaseRetarget(value.input)).status, 'requires_staged_candidate');
     await value.stage();
     await value.stage();
@@ -6568,13 +7445,16 @@ test('same operation preserves pointers, fields, old receipts and lost-ack ident
     assert.equal((await applyReleaseRetarget(value.input)).qualified, false);
     assert.equal((await applyReleaseRetarget(value.input)).status, 'complete');
     assert.deepEqual(read(root, pending), pointer);
+
     if (success) assert.deepEqual(read(root, successful), prior);
     else assert.equal(existsSync(path.join(root, successful)), false);
     const after = obj(root, folder + '/release.json');
+
     for (const [key, val] of Object.entries(value.original))
       if (!['pack_metadata', 'source_binding', 'tarball_sha256'].includes(key)) assert.deepEqual(after[key], val);
     assert.deepEqual(read(root, archive), value.bytes);
     const frozen = retargetPlan(root);
+
     for (const entry of frozen.custody) assert.equal(sha(read(root, entry.copy)), entry.sha256);
     assert.ok(frozen.custody.some((entry) => entry.path === '.tmp/old-input.json'));
     assertReleaseRetargetSettled(root, operation);
@@ -6584,6 +7464,7 @@ test('same operation preserves pointers, fields, old receipts and lost-ack ident
     await assert.rejects(
       reserveReleaseWorker(root, operation, () => {
         launches++;
+
         return 778899;
       }),
       /Legacy release worker launch lacks durable service custody; preserve the operation\./,
@@ -6698,13 +7579,17 @@ test('retarget rejects wrong publication bytes before custody acknowledgement', 
   const changed = Buffer.from('foreign custody fixture bytes');
   const open = safeFilesystem.root;
   let injected = false;
+
   const opened = spyOn(safeFilesystem, 'root').mockImplementation(async (...args) => {
     const handle = await open(...args);
+
     if (args[0] !== value.root) return handle;
     const copy = handle.copyIn.bind(handle);
+
     return Object.assign(handle, {
       async copyIn(...copyArgs: Parameters<typeof copy>) {
         await copy(...copyArgs);
+
         if (copyArgs[0] === publication) {
           write(value.root, publication, changed);
           injected = true;
@@ -6712,11 +7597,13 @@ test('retarget rejects wrong publication bytes before custody acknowledgement', 
       },
     });
   });
+
   try {
     await assert.rejects(plan(value), /custody publication differs/);
   } finally {
     opened.mockRestore();
   }
+
   assert.ok(injected);
   assert.deepEqual(read(value.root, publication), changed);
   assert.deepEqual(read(value.root, archive), value.oldBytes);
@@ -6729,10 +7616,13 @@ test('busy worker and admission deny before custody or effects', async () => {
   const value = await fixture();
   await value.stage();
   const worker = operationMutex(value.root, operation);
+
   if (!worker) throw new Error('Retarget operation lock was not acquired.');
+
   try {
     await Promise.resolve(assert.rejects(plan(value), /busy/));
     const module = new URL('../bin/local-release-artifacts.ts', import.meta.url).href;
+
     const child = spawnSync(
       process.execPath,
       [
@@ -6751,20 +7641,24 @@ test('busy worker and admission deny before custody or effects', async () => {
         },
       },
     );
+
     assert.equal(child.error, undefined);
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout.trim(), 'busy');
   } finally {
     worker.close();
   }
+
   assert.equal(existsSync(path.join(value.root, folder + '/retarget/custody')), false);
   await plan(value);
   const admission = admissionMutex(value.root);
+
   try {
     await Promise.resolve(assert.rejects(applyReleaseRetarget(value.input), /locked|busy/i));
   } finally {
     admission.close();
   }
+
   assert.deepEqual(read(value.root, archive), value.oldBytes);
 });
 
@@ -6774,6 +7668,7 @@ test('active, failed, UNKNOWN and installation-started original states deny', as
     write(value.root, folder + '/release.json', { ...value.original, status });
     await Promise.resolve(assert.rejects(value.stage(), /eligible|invalid/));
   }
+
   const value = await fixture();
   write(value.root, folder + '/release.json', { ...value.original, install_started: true });
   await Promise.resolve(assert.rejects(value.stage(), /eligible/));
@@ -6784,21 +7679,29 @@ test('existing partial candidate staging is preserved without overwrite', async 
   mkdirSync(path.join(partial.root, folder + '/retarget/candidate'), { recursive: true });
   await Promise.resolve(assert.rejects(partial.stage(), /EEXIST/));
 });
+
 for (const target of ['candidate', 'custody', 'Source', 'pointer', 'archive', 'missing'])
   test(target + ' drift remains UNKNOWN without overwrite', async () => {
     const value = await fixture();
     await value.stage();
     await plan(value);
     const frozen = retargetPlan(value.root);
+
     if (target === 'candidate') write(value.root, folder + '/retarget/candidate/archive.tgz', 'tamper');
+
     if (target === 'custody') {
       const firstCustody = frozen.custody[0];
+
       if (!firstCustody) throw new Error('Expected a first frozen custody entry.');
       write(value.root, firstCustody.copy, 'tamper');
     }
+
     if (target === 'Source') write(value.root, 'packages/agent/lib.js', 'changed Source');
+
     if (target === 'pointer') write(value.root, successful, { foreign: true });
+
     if (target === 'archive') write(value.root, archive, 'foreign archive');
+
     if (target === 'missing') rmSync(path.join(value.root, folder + '/retarget/custody/publication.tgz'));
     await Promise.resolve(assert.rejects(applyReleaseRetarget(value.input), /changed|differs|missing|UNKNOWN/));
     assert.deepEqual(obj(value.root, folder + '/release.json'), value.original);
@@ -6864,9 +7767,11 @@ test('admission rollback, source-input binding and CLI attribution stay narrow',
 test('successful local logs never replace trusted CI/CD delivery evidence', async () => {
   const value = await fixture();
   const inputs = ['packages/agent/lib.js'];
+
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
     const file = '.tmp/log-' + lane + '.json';
     write(value.root, file, { exit_code: 0, command: 'inert observation', started_at: 'a', completed_at: 'b' });
+
     return {
       lane,
       path: file,
@@ -6875,6 +7780,7 @@ test('successful local logs never replace trusted CI/CD delivery evidence', asyn
       sha256: sha(read(value.root, file)),
     };
   });
+
   write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
   await Promise.resolve(
     assert.rejects(verifyLocalReleaseTests({ ...value.input, version, ci: undefined }), /GAP-VIDA-CI-DELIVERY-001/),
@@ -6884,6 +7790,7 @@ test('successful local logs never replace trusted CI/CD delivery evidence', asyn
 test('public fixed kind is read-only and missing initial ACK resumes only unchanged preimages', async () => {
   const value = await fixture();
   const { runReconcileArtifacts } = await import('../bin/reconcile-artifacts.ts');
+
   const result = await runReconcileArtifacts([
     '--kind',
     'release-retarget',
@@ -6894,6 +7801,7 @@ test('public fixed kind is read-only and missing initial ACK resumes only unchan
     '--operation',
     operation,
   ]);
+
   if (typeof result !== 'object' || result === null || !('status' in result))
     throw new Error('Fixed reconcile inspect result has no status.');
   assert.equal(result.status, 'requires_staged_candidate');
@@ -6911,6 +7819,7 @@ test('mixed release effect before archive ACK and self-consistent forged field c
     await value.stage();
     await plan(value);
     const frozen = retargetPlan(value.root);
+
     if (type === 'mixed') {
       write(value.root, archive, value.bytes);
       write(value.root, folder + '/release.json', frozen.release_after);
@@ -6919,9 +7828,11 @@ test('mixed release effect before archive ACK and self-consistent forged field c
       const { digest: _digest, ...body } = frozen;
       write(value.root, folder + '/retarget/plan.json', { ...body, digest: sha(json(body)) });
     }
+
     const files = [archive, folder + '/release.json', folder + '/retarget/state.json'];
     const before = files.map((file) => read(value.root, file));
     await Promise.resolve(assert.rejects(applyReleaseRetarget(value.input), /UNKNOWN|continuity|differs/));
+
     for (const [index, file] of files.entries()) assert.deepEqual(read(value.root, file), before[index]);
   }
 });
@@ -6944,6 +7855,7 @@ for (const boundary of ['planning', 'custody_reserved', 'custody_ready'])
                 assert.rejects(
                   reserveReleaseWorker(value.root, operation, () => {
                     launches++;
+
                     return 11;
                   }),
                   /Legacy release worker launch lacks durable service custody; preserve the operation\./,
@@ -6960,6 +7872,7 @@ for (const boundary of ['planning', 'custody_reserved', 'custody_ready'])
       );
       assert.equal(launches, 0);
       assert.deepEqual(read(value.root, archive), value.oldBytes);
+
       if (boundary === 'planning') {
         assert.equal(existsSync(path.join(value.root, folder + '/retarget/custody')), false);
         await plan(value);
@@ -6990,6 +7903,7 @@ test('clean planning lost initial ACK resumes once with unchanged frozen inputs 
       ),
     );
     rmSync(path.join(value.root, folder + '/retarget/state.json'));
+
     if (drift) {
       write(value.root, '.tmp/old-log.json', { foreign: true });
       await Promise.resolve(assert.rejects(applyReleaseRetarget(value.input), /preimage/));
@@ -7042,15 +7956,18 @@ test('formation profile validates build identity without installation tests and 
       /contract fields/,
     ),
   );
+
   for (const checks of [[], ['public-routes'], ['native-build', 'native-install'], ['native-build', 'unsupported']]) {
     assert.throws(
       () => validateCIDeliveryObservation({ ...proof, profile: { ...proof.profile, required_checks: checks } }),
       /profile/,
     );
   }
+
   const extended = ciRecord(value);
   assert.throws(() => validateCIDeliveryObservation({ ...proof, profile: extended.profile }), /checks/);
   const result = typedFixtureIO(proof.observation.result_bytes.toString('utf8'), fixtureRecord);
+
   if (!isFixtureRecord(result.asset)) throw new Error('CI result fixture asset must be an object.');
   const asset = result.asset;
   asset.sha256 = '0'.repeat(64);
@@ -7071,6 +7988,7 @@ test('CI selected job shape and cardinality fail before artifact reads in both c
   const data = githubTransportFixture(request, Buffer.from('inert job-selection transport'));
   const workflow = Buffer.from('inert workflow definition');
   const candidate = ciCandidateForRequest(request, Buffer.from('inert candidate archive; no executable'));
+
   const pages: { name: string; jobs: unknown[]; total: number; observerOnly?: boolean }[] = [
     { name: 'missing', jobs: [{ name: 'unrelated' }], total: 1 },
     { name: 'duplicate', jobs: [data.job, data.job], total: 2 },
@@ -7092,21 +8010,27 @@ test('CI selected job shape and cardinality fail before artifact reads in both c
       observerOnly: true,
     })),
   ];
+
   const before = read(value.root, pending);
   const priorFetch = globalThis.fetch;
+
   try {
     for (const page of pages) {
       const calls: string[] = [];
       globalThis.fetch = mockedFetch(priorFetch, async (input) => {
         const url = fetchURL(input);
         calls.push(url);
+
         if (url.includes('/attempts/2/jobs?')) return Response.json({ total_count: page.total, jobs: page.jobs });
+
         if (url.endsWith('/runs/17/attempts/2')) return Response.json(data.run);
+
         if (url.includes('/contents/'))
           return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
         throw new Error('Fixture rejects unexpected later provider request: ' + url);
       });
       const failure = /(?:provider job|native job|download job|bounded.*job|native step failed)/;
+
       if (!page.observerOnly) {
         await assert.rejects(
           downloadGitHubCIDelivery({
@@ -7121,6 +8045,7 @@ test('CI selected job shape and cardinality fail before artifact reads in both c
           page.name + ' download',
         );
       }
+
       await assert.rejects(
         observeGitHubCIDelivery({
           root: value.root,
@@ -7149,6 +8074,7 @@ test('CI selected job shape and cardinality fail before artifact reads in both c
 
 test('closed producer observation accepts failed overall run only with successful exact jobs', async () => {
   const priorFetch = globalThis.fetch;
+
   try {
     for (const variant of ['valid', 'running', 'wrong-attempt', 'missing-assurance'] as const) {
       const value = await fixture();
@@ -7159,6 +8085,7 @@ test('closed producer observation accepts failed overall run only with successfu
       data.profile.github.steps = [{ id: 'native-build', name: 'native-build' }];
       data.profile.github.job = 'native-linux-x64';
       delete (data.profile.github as { artifact_hosts?: string[] }).artifact_hosts;
+
       const job = {
         ...data.job,
         id: 21,
@@ -7175,6 +8102,7 @@ test('closed producer observation accepts failed overall run only with successfu
           },
         ],
       };
+
       const quality = {
         ...job,
         id: 20,
@@ -7193,29 +8121,37 @@ test('closed producer observation accepts failed overall run only with successfu
           },
         ],
       };
+
       const jobs = variant === 'missing-assurance' ? [job] : [quality, job];
       const artifact = { ...data.artifact, name: ciEvidence.nativeBuildArtifactName(request.request_id, '17', 2) };
       let storage = false;
       globalThis.fetch = mockedFetch(priorFetch, async (input, init) => {
         const url = fetchURL(input);
+
         if (url === 'https://productionresults.blob.core.windows.net/native') {
           storage = true;
           assert.equal(new Headers(init?.headers).has('Authorization'), false);
+
           return new Response(bytes);
         }
+
         if (url.endsWith('/runs/17/attempts/2'))
           return Response.json({
             ...data.run,
             status: variant === 'running' ? 'in_progress' : 'completed',
             conclusion: 'failure',
           });
+
         if (url.includes('/contents/'))
           return Response.json({
             encoding: 'base64',
             content: Buffer.from('inert workflow definition').toString('base64'),
           });
+
         if (url.includes('/jobs?')) return Response.json({ total_count: jobs.length, jobs });
+
         if (url.endsWith('/artifacts/19')) return Response.json(artifact);
+
         if (url.endsWith('/artifacts/19/zip'))
           return new Response(null, {
             status: 302,
@@ -7223,6 +8159,7 @@ test('closed producer observation accepts failed overall run only with successfu
           });
         throw Error('unexpected provider request: ' + url);
       });
+
       const run = () =>
         ciEvidence.downloadClosedGitHubCIProducerArtifact({
           root: value.root,
@@ -7233,6 +8170,7 @@ test('closed producer observation accepts failed overall run only with successfu
           artifact_id: 19,
           token: 'fixture-token',
         });
+
       if (variant === 'valid') {
         const actual = await run();
         assert.equal(actual.proof.run.conclusion, 'failure');
@@ -7247,10 +8185,14 @@ test('closed producer observation accepts failed overall run only with successfu
         let artifactRequests = 0;
         globalThis.fetch = mockedFetch(provider, async (input, init) => {
           const url = fetchURL(input);
+
           if (url.includes('/contents/')) workflows++;
+
           if (/\/actions\/artifacts\/\d+$/.test(url)) artifactRequests++;
+
           return provider(input, init);
         });
+
         try {
           await pair.download({
             root: pairRoot.root,
@@ -7300,13 +8242,16 @@ test('publisher observation binds exact attempt job and receipt artifact', async
   const root = path.resolve(import.meta.dir, '../../..');
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
+
   const archiveModule = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const JSZip = createRequire(archiveModule)('jszip') as typeof JSZipConstructor;
   const receipt = Buffer.from('{"receipt":"fixture"}\n');
   const zip = await new JSZip().file('receipt.json', receipt).generateAsync({ type: 'nodebuffer' });
   const data = githubTransportFixture(request, zip);
+
   const job = {
     ...data.job,
     id: 21,
@@ -7330,28 +8275,37 @@ test('publisher observation binds exact attempt job and receipt artifact', async
       },
     ],
   };
+
   const artifact = { ...data.artifact, name: 'vida-publication-17-2' };
   const original = globalThis.fetch;
+
   try {
     for (const variant of ['valid', 'wrong-job', 'wrong-artifact', 'wrong-digest'] as const) {
       let storage = false;
       globalThis.fetch = mockedFetch(original, async (input, init) => {
         const url = fetchURL(input);
+
         if (url === 'https://productionresults.blob.core.windows.net/receipt') {
           storage = true;
           assert.equal(new Headers(init?.headers).has('Authorization'), false);
+
           return new Response(zip);
         }
+
         assert.ok(url.startsWith('https://api.github.com/repos/' + data.profile.github.repository));
         assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture-token');
+
         if (url.endsWith('/runs/17/attempts/2')) return Response.json(data.run);
+
         if (url.includes('/contents/'))
           return Response.json({
             encoding: 'base64',
             content: Buffer.from('inert workflow definition').toString('base64'),
           });
+
         if (url.includes('/jobs?'))
           return Response.json({ total_count: 1, jobs: [{ ...job, run_attempt: variant === 'wrong-job' ? 3 : 2 }] });
+
         if (url.endsWith('/runs/17/artifacts?per_page=100'))
           return Response.json({
             total_count: 1,
@@ -7363,11 +8317,13 @@ test('publisher observation binds exact attempt job and receipt artifact', async
               },
             ],
           });
+
         if (url.endsWith('/artifacts/19'))
           return Response.json({
             ...artifact,
             digest: variant === 'wrong-digest' ? 'sha256:' + 'f'.repeat(64) : artifact.digest,
           });
+
         if (url.endsWith('/artifacts/19/zip'))
           return new Response(null, {
             status: 302,
@@ -7375,6 +8331,7 @@ test('publisher observation binds exact attempt job and receipt artifact', async
           });
         throw Error('unexpected provider request: ' + url);
       });
+
       const result = () =>
         ciEvidence.observeGitHubPublisherAttempt({
           root,
@@ -7383,6 +8340,7 @@ test('publisher observation binds exact attempt job and receipt artifact', async
           run_attempt: 2,
           token: 'fixture-token',
         });
+
       if (variant === 'valid') {
         const observed = await result();
         assert.deepEqual(observed.receipt_bytes, receipt);
@@ -7402,6 +8360,7 @@ test('publisher observation binds exact attempt job and receipt artifact', async
 
 test('publication receipt bytes bind the observed release and reject drift', () => {
   const observed = { claim: { version: '0.1.27' }, releaseId: 42, claimDigest: 'a'.repeat(64) };
+
   const receipt = {
     schema: 'VidaGitHubPublicationReceipt/v1',
     tag: 'v0.1.27',
@@ -7410,12 +8369,14 @@ test('publication receipt bytes bind the observed release and reject drift', () 
     claim_sha256: observed.claimDigest,
     status: 'published',
   };
+
   const bytes = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
   ciEvidence.validateGitHubPublicationReceiptBytes({ bytes: bytes(receipt), observed });
   ciEvidence.validateGitHubPublicationReceiptBytes({
     bytes: bytes({ ...receipt, status: 'already-published' }),
     observed,
   });
+
   for (const changed of [
     { ...receipt, tag: 'v0.1.28' },
     { ...receipt, release_id: 43 },
@@ -7426,6 +8387,7 @@ test('publication receipt bytes bind the observed release and reject drift', () 
   ]) {
     assert.throws(() => ciEvidence.validateGitHubPublicationReceiptBytes({ bytes: bytes(changed), observed }));
   }
+
   assert.throws(() => ciEvidence.validateGitHubPublicationReceiptBytes({ bytes: Buffer.from(''), observed }));
   assert.throws(() =>
     ciEvidence.validateGitHubPublicationReceiptBytes({ bytes: Buffer.from(JSON.stringify(receipt)), observed }),
@@ -7439,6 +8401,7 @@ test('CI public observer rejects failed runs and identity drift before artifact 
   const candidate = ciCandidateForRequest(request, Buffer.from('inert archive'));
   const before = read(value.root, pending);
   const priorFetch = globalThis.fetch;
+
   try {
     for (const run of [
       { ...data.run, conclusion: 'failure' },
@@ -7447,6 +8410,7 @@ test('CI public observer rejects failed runs and identity drift before artifact 
       const calls: string[] = [];
       globalThis.fetch = mockedFetch(priorFetch, async (input) => {
         calls.push(fetchURL(input));
+
         return Response.json(run);
       });
       await assert.rejects(
@@ -7478,12 +8442,15 @@ test('CI provider byte reader rejects oversized and non-byte streams before late
   const candidate = ciCandidateForRequest(request, Buffer.from('inert archive'));
   const before = read(value.root, pending);
   const priorFetch = globalThis.fetch;
+
   try {
     for (const kind of ['oversized', 'non-byte']) {
       let calls = 0;
       globalThis.fetch = mockedFetch(priorFetch, async () => {
         calls++;
+
         if (kind === 'oversized') return new Response(Buffer.alloc(8 * 1024 * 1024 + 1, 32));
+
         return new Response(
           new ReadableStream({
             start(controller) {
@@ -7493,8 +8460,10 @@ test('CI provider byte reader rejects oversized and non-byte streams before late
           }),
         );
       });
+
       const failure =
         kind === 'oversized' ? /provider response oversized/ : /provider response contains a non-byte chunk/;
+
       await assert.rejects(
         downloadGitHubCIDelivery({
           root: value.root,
@@ -7529,11 +8498,13 @@ test('CI provider byte reader rejects oversized and non-byte streams before late
 
 function captureTargetFixtureInputs(root: string) {
   const buildInputs = new Map<string, Buffer>();
+
   for (const file of standaloneBuildInputInventory(path.join(root, 'packages/agent')))
     buildInputs.set(file, read(root, 'packages/agent/' + file));
   const readMember = (file: string) => buildInputs.get(file) ?? read(root, 'packages/agent/' + file);
   const manifest = JSON.parse(readMember('package.json').toString('utf8')) as object;
   const inputs = [...buildInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha(bytes) }));
+
   const members = {
     'package/package.json': json(manifest),
     ...(existsSync(path.join(root, 'packages/agent/lib.js')) ? { 'package/lib.js': readMember('lib.js') } : {}),
@@ -7541,6 +8512,7 @@ function captureTargetFixtureInputs(root: string) {
     'package/dist/src/trusted-host.d.ts': readMember('dist/src/trusted-host.d.ts'),
     ...Object.fromEntries([...buildInputs].map(([file, bytes]) => ['package/' + file, bytes])),
   };
+
   return { inputs, members, pin: readMember('.bun-version').toString('utf8').trim() };
 }
 
@@ -7555,6 +8527,7 @@ async function targetCandidateFixture(
 ) {
   const file = 'vida-agent-' + manifestTarget + (manifestTarget.startsWith('bun-windows-') ? '.exe' : '');
   const asset = Buffer.from('inert asset ' + manifestTarget);
+
   const native = {
     schema: 'VidaStandaloneBuild/v1',
     version: selectedVersion,
@@ -7564,17 +8537,22 @@ async function targetCandidateFixture(
     inputs: source.inputs,
     asset: { file, bytes: asset.length, sha256: sha(asset) },
   };
+
   const manifestBytes = Buffer.from(json(native));
+
   const contents: Record<string, string | Buffer> = {
     ...source.members,
     'package/dist/standalone/manifest.json': manifestBytes,
     ['package/dist/standalone/' + file]: asset,
   };
+
   const bytes = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+
   const files = Object.entries(contents).map(([file, value]) => ({
     path: file.slice(8),
     size: Buffer.byteLength(value),
   }));
+
   const archivePath = '.tmp/' + target + '/vida-agent-' + selectedVersion + '.tgz';
   const candidatePath = '.tmp/' + target + '.json';
   write(root, archivePath, bytes);
@@ -7587,6 +8565,7 @@ async function targetCandidateFixture(
     pack_metadata: metadata(bytes, files, selectedVersion),
     source_binding: issuedBinding ?? releaseSourceBinding(root).source_binding,
   });
+
   return { candidatePath, bytes, manifestBytes, asset, assetFile: file };
 }
 
@@ -7594,6 +8573,7 @@ test('native build reports the failed build child and retains its issued intent'
   const deadline = performance.now() + 4000;
   const target = process.platform === 'win32' ? 'bun-windows-x64' : 'bun-linux-x64';
   const job = process.platform === 'win32' ? 'native-windows-x64' : 'native-linux-x64';
+
   for (const oversized of [false, true]) {
     const value = await fixture();
     const initial: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString());
@@ -7621,17 +8601,21 @@ test('native build reports the failed build child and retains its issued intent'
     const commit = 'a'.repeat(40);
     const stdoutFile = path.join(base, 'stdout');
     const stderrFile = path.join(base, 'stderr');
+
     if (performance.now() >= deadline) {
       outcomeUnknown = true;
       assert.fail('Native build fixture deadline elapsed before child; retain fixture: ' + base);
     }
+
     const stdoutFd = openSync(stdoutFile, 'wx');
     let result: ReturnType<typeof spawnSync>;
+
     try {
       result = withWorkspaceDatabaseClose(
         stdoutFd,
         () => {
           const stderrFd = openSync(stderrFile, 'wx');
+
           return withWorkspaceDatabaseClose(
             stderrFd,
             () =>
@@ -7677,20 +8661,24 @@ test('native build reports the failed build child and retains its issued intent'
       outcomeUnknown = true;
       throw error;
     }
+
     if (isUnknownSynchronousChild(result) || performance.now() >= deadline) {
       outcomeUnknown = true;
       assert.fail('UNKNOWN native build child; retain fixture: ' + base);
     }
+
     const stdout = readFileSync(stdoutFile, 'utf8');
     const stderr = readFileSync(stderrFile, 'utf8');
     assert.equal(result.status, 1, stderr + stdout);
     assert.match(stdout, /"status": "issued"/);
+
     if (oversized) {
       assert.match(stderr, /Native build diagnostics failed:.*unsafe\/oversized CI file/);
       assert.match(stderr, /build stdout marker/);
     } else {
       assert.match(stdout, /build stdout marker/, stderr);
     }
+
     assert.match(stderr, /build stderr marker/);
     assert.match(stderr, /Command failed: run ci:pinned/);
     const operationRoot = path.join(temporary, 'vida-ci-operation-123-1');
@@ -7713,25 +8701,32 @@ test('the native producer emits candidate beside the formation result and archiv
   const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
   assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
+
   const readerEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const reader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(reader), 'qualified archive reader is unavailable');
   const tar = path.join(value.root, descriptor.archive);
+
   const manifestBytes = await reader.readArchiveEntry(tar, 'package/dist/standalone/manifest.json', {
     kind: 'tar',
     maxBytes: 8 * 1024 * 1024,
   });
+
   const manifest: unknown = JSON.parse(manifestBytes.toString());
   assert.ok(isFixtureRecord(manifest) && isFixtureRecord(manifest.asset) && typeof manifest.asset.file === 'string');
+
   const asset = await reader.readArchiveEntry(tar, 'package/dist/standalone/' + manifest.asset.file, {
     kind: 'tar',
     maxBytes: 1024 * 1024,
   });
+
   write(value.root, 'packages/agent/dist/standalone/manifest.json', manifestBytes);
   write(value.root, 'packages/agent/dist/standalone/' + manifest.asset.file, asset);
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-linux-x64' });
+
   const candidate = {
     operation_id: operation,
     version,
@@ -7741,6 +8736,7 @@ test('the native producer emits candidate beside the formation result and archiv
     manifest_sha256: sha(manifestBytes),
     manifest,
   };
+
   const base = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-producer-'));
   roots.add(base);
   const temporary = path.join(base, 'runner');
@@ -7771,6 +8767,7 @@ test('the native producer emits candidate beside the formation result and archiv
   const output = path.join(base, 'github-output');
   writeFileSync(output, '');
   const commit = 'a'.repeat(40);
+
   const environment = {
     ...process.env,
     ...nativeBuildEnvironment(request, commit),
@@ -7791,6 +8788,7 @@ test('the native producer emits candidate beside the formation result and archiv
     RUNNER_TEMP: temporary,
     GITHUB_OUTPUT: output,
   };
+
   const preload = path.join(base, 'mock-sdk.mjs');
   const sdkOwner = pathToFileURL(path.join(sourceRoot, 'packages/agent/tooling/pack-sdk.ts')).href;
   const producerOwner = path.join(sourceRoot, 'tooling/agent/native-ci-delivery.ts');
@@ -7811,6 +8809,7 @@ mock.module(${JSON.stringify(sdkOwner)}, () => ({
 }));
 `,
   );
+
   const result = spawnSync(
     process.execPath,
     ['--no-env-file', '--no-install', '--preload', preload, producerOwner, '--phase', 'emit-build'],
@@ -7819,6 +8818,7 @@ mock.module(${JSON.stringify(sdkOwner)}, () => ({
       encoding: 'utf8',
     },
   );
+
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const formationCandidate = path.join(operationRoot, 'output/candidate.json');
   assert.equal(existsSync(formationCandidate), true, 'formation artifact has candidate metadata');
@@ -7847,9 +8847,11 @@ test('the approved pair stages provider-bound targets before retarget and format
     'dir',
   );
   const inputs = ['packages/agent/lib.js'];
+
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
     const file = '.tmp/' + lane + '-pair-fixture.json';
     write(value.root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
     return {
       lane,
       path: file,
@@ -7858,15 +8860,19 @@ test('the approved pair stages provider-bound targets before retarget and format
       input_binding: testInputBinding(value.root, inputs),
     };
   });
+
   write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
+
   const readerEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
     '@openclaw/fs-safe/archive',
   );
+
   const archiveReader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(archiveReader), 'qualified archive reader is unavailable');
   const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
   const workflow = read(value.root, '.github/workflows/agent-native-delivery.yml');
   const commit = 'a'.repeat(40);
+
   const run = {
     id: 123,
     run_attempt: 1,
@@ -7879,6 +8885,7 @@ test('the approved pair stages provider-bound targets before retarget and format
     repository: { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' },
     head_repository: { id: 1340911900 },
   };
+
   const jobs = ['linux', 'windows'].map((platform) => ({
     name: 'native-' + platform + '-x64',
     run_id: 123,
@@ -7889,17 +8896,21 @@ test('the approved pair stages provider-bound targets before retarget and format
     completed_at: '2026-10-04T09:01:00Z',
     steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
   }));
+
   const artifacts: Record<string, unknown> = {};
   const selected: Array<{ request_id: string; artifact_id: string; transport_path: string }> = [];
+
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
     const item = await targetCandidateFixture(value.root, target);
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
     assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+
     const manifestBytes = await archiveReader.readArchiveEntry(
       path.join(value.root, descriptor.archive),
       'package/dist/standalone/manifest.json',
       { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
     );
+
     const candidate: CIDeliveryCandidate = {
       operation_id: operation,
       version,
@@ -7909,7 +8920,9 @@ test('the approved pair stages provider-bound targets before retarget and format
       manifest_sha256: sha(manifestBytes),
       manifest: JSON.parse(manifestBytes.toString()) as CIDeliveryCandidate['manifest'],
     };
+
     const request = requestForCI({ ...value.input, context: ciContext, target });
+
     const profile = {
       issuer: 'github-actions',
       repository_id: request.repository_id,
@@ -7917,7 +8930,9 @@ test('the approved pair stages provider-bound targets before retarget and format
       target,
       required_checks: ['native-build'],
     };
+
     const cache = dependencyCacheFixture();
+
     const result = encodeCIDeliveryResult({
       request,
       candidate,
@@ -7931,11 +8946,13 @@ test('the approved pair stages provider-bound targets before retarget and format
       },
       dependency_cache: cache,
     });
+
     const bytes = await new JSZip()
       .file('candidate.json', json(candidate))
       .file('result.json', result)
       .file(candidate.pack_metadata[0]!.filename, item.bytes)
       .generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
     const transport = '.tmp/formed-' + index + '.zip';
     write(value.root, transport, bytes);
     const artifactId = String(index + 1);
@@ -7949,6 +8966,7 @@ test('the approved pair stages provider-bound targets before retarget and format
     };
     selected.push({ request_id: request.request_id, artifact_id: artifactId, transport_path: transport });
   }
+
   const stageAndObserve = (
     releaseAssurance as unknown as {
       stageApprovedGitHubFormationPair: (args: {
@@ -7964,18 +8982,24 @@ test('the approved pair stages provider-bound targets before retarget and format
       }) => Promise<{ schema: string; targets: unknown[] }>;
     }
   ).stageApprovedGitHubFormationPair;
+
   assert.equal(typeof stageAndObserve, 'function');
   const previousFetch = globalThis.fetch;
   globalThis.fetch = mockedFetch(previousFetch, async (input) => {
     const suffix = String(fetchURL(input)).replace('https://api.github.com/repos/pomazanbohdan/vida-stack-lite', '');
+
     if (suffix === '/actions/runs/123/attempts/1') return Response.json(run);
+
     if (suffix.includes('/contents/'))
       return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
+
     if (suffix.includes('/jobs?')) return Response.json({ total_count: jobs.length, jobs });
+
     if (suffix.startsWith('/actions/artifacts/'))
       return Response.json(artifacts[suffix.slice('/actions/artifacts/'.length)]);
     throw Error('Unexpected provider fixture request');
   });
+
   try {
     const input = {
       ...value.input,
@@ -7987,6 +9011,7 @@ test('the approved pair stages provider-bound targets before retarget and format
       windows: selected[1]!,
       actor: 'isolated fixture controller',
     };
+
     const before = read(value.root, pending);
     const source = read(value.root, 'packages/agent/lib.js');
     write(value.root, 'packages/agent/lib.js', 'changed source');
@@ -8004,9 +9029,11 @@ test('the approved pair stages provider-bound targets before retarget and format
     const forgedZip = await new JSZip().loadAsync(read(mismatchRoot, first.transport_path));
     const forgedCandidate = JSON.parse(await forgedZip.file('candidate.json')!.async('string')) as CIDeliveryCandidate;
     forgedCandidate.manifest.payloadId = 'b'.repeat(64);
+
     const request = JSON.parse(
       read(mismatchRoot, folder + '/ci/' + first.request_id + '/request.json').toString(),
     ) as CIDeliveryRequest;
+
     const forgedResult = encodeCIDeliveryResult({
       request,
       candidate: forgedCandidate,
@@ -8026,6 +9053,7 @@ test('the approved pair stages provider-bound targets before retarget and format
       },
       dependency_cache: dependencyCacheFixture(),
     });
+
     forgedZip.file('candidate.json', json(forgedCandidate)).file('result.json', forgedResult);
     const forgedBytes = await forgedZip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
     write(mismatchRoot, first.transport_path, forgedBytes);
@@ -8045,6 +9073,7 @@ test('the approved pair stages provider-bound targets before retarget and format
     assert.equal(read(retainedRoot, folder + '/retarget/candidate/incomplete').toString(), 'retained unknown');
     assert.equal(existsSync(path.join(retainedRoot, '.agent/work/agent-local-release/formed.json')), false);
     assert.deepEqual(read(retainedRoot, pending), before);
+
     const formed = (await releaseLocal.main(
       [
         '--stage-observe-native-pair',
@@ -8062,6 +9091,7 @@ test('the approved pair stages provider-bound targets before retarget and format
       ],
       value.root,
     )) as { schema: string; targets: unknown[] };
+
     assert.equal(formed.schema, 'VidaLocalReleaseFormation/v2');
     assert.equal(formed.targets.length, 2);
     assert.equal(readNativeRetargetCandidate({ ...value.input, published: true }).manifest.target, 'bun-linux-x64');
@@ -8078,6 +9108,7 @@ test('the approved pair stages provider-bound targets before retarget and format
 test('retarget proof uses the manifest bytes covered by the stage seal', async () => {
   const value = await fixture();
   let complete = false;
+
   try {
     await value.stage();
     const relative = folder + '/retarget/candidate/payload/dist/standalone/manifest.json';
@@ -8086,14 +9117,17 @@ test('retarget proof uses the manifest bytes covered by the stage seal', async (
     assert.ok(isFixtureRecord(manifest));
     const other = Buffer.from(json({ ...manifest, payloadId: sha('different manifest read') }));
     const readReleaseBytes = releaseArtifacts.readReleaseBytes;
+
     const reread = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((root, file, limit) =>
       root === value.root && file === relative ? other : readReleaseBytes(root, file, limit),
     );
+
     try {
       assert.equal(readNativeRetargetCandidate(value.input).manifest_sha256, sha(sealed));
     } finally {
       reread.mockRestore();
     }
+
     write(value.root, relative, other);
     assert.throws(() => readNativeRetargetCandidate(value.input), /candidate stage changed/);
     complete = true;
@@ -8108,6 +9142,7 @@ test('retarget proof uses the manifest bytes covered by the stage seal', async (
 test('two target-specific stages retain separate independently validated bytes', async () => {
   const value = await fixture();
   let complete = false;
+
   try {
     const priorState = read(value.root, folder + '/release.json');
     const priorPending = read(value.root, pending);
@@ -8154,6 +9189,7 @@ test('two target-specific stages retain separate independently validated bytes',
 test('target-indexed staging rejects missing and mixed targets and retains failed staging', async () => {
   const value = await fixture();
   let complete = false;
+
   try {
     const linux = await targetCandidateFixture(value.root, 'bun-linux-x64');
     const invalid = JSON.parse(read(value.root, linux.candidatePath).toString('utf8')) as Record<string, unknown>;
@@ -8188,6 +9224,7 @@ test('target-indexed staging rejects missing and mixed targets and retains faile
 test('staging rejects invalid member sizes at metadata parsing before reservation', async () => {
   const value = await fixture();
   let complete = false;
+
   try {
     const selected = await targetCandidateFixture(value.root, 'bun-linux-x64');
     const candidate: unknown = JSON.parse(read(value.root, selected.candidatePath).toString('utf8'));
@@ -8195,6 +9232,7 @@ test('staging rejects invalid member sizes at metadata parsing before reservatio
     assert.ok('pack_metadata' in candidate);
     const [entry] = releaseArtifacts.parseReleasePackMetadata(candidate.pack_metadata);
     const journal = read(value.root, folder + '/release.json');
+
     for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
       write(value.root, selected.candidatePath, {
         ...candidate,
@@ -8207,6 +9245,7 @@ test('staging rejects invalid member sizes at metadata parsing before reservatio
         /release pack file metadata invalid/,
       );
     }
+
     assert.equal(existsSync(path.join(value.root, folder, 'retarget/candidates')), false);
     assert.deepEqual(read(value.root, folder + '/release.json'), journal);
     complete = true;
@@ -8217,10 +9256,12 @@ test('staging rejects invalid member sizes at metadata parsing before reservatio
     }
   }
 });
+
 test('target-indexed staging rejects a different version or Source before reserving', async () => {
   for (const mismatch of ['version', 'source_binding'] as const) {
     const value = await fixture();
     let complete = false;
+
     try {
       const selected = await targetCandidateFixture(value.root, 'bun-linux-x64');
       const record: unknown = JSON.parse(read(value.root, selected.candidatePath).toString('utf8'));
@@ -8245,13 +9286,16 @@ test('target-indexed staging rejects a different version or Source before reserv
 test('local pack qualification uses current local test evidence without granting CI or install authority', async () => {
   const value = await fixture();
   let complete = false;
+
   try {
     const inputs = ['packages/agent/lib.js'];
     const lanes = ['retained-behavior', 'static', 'release-local'];
+
     const tests = lanes.map((lane) => {
       const file = '.tmp/' + lane + '-fixture.json';
       const log = { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' };
       write(value.root, file, log);
+
       return {
         lane,
         path: file,
@@ -8260,6 +9304,7 @@ test('local pack qualification uses current local test evidence without granting
         input_binding: testInputBinding(value.root, inputs),
       };
     });
+
     write(value.root, folder + '/tests.json', { operation_id: operation, version, tests });
     const expected = releaseSourceBinding(value.root).source_binding;
     assert.deepEqual(await verifyLocalPackTests({ ...value.input, version }), { source_binding: expected });
@@ -8310,21 +9355,28 @@ test('SDK pack refuses archive corruption during requalification before recordin
   const pendingBefore = read(root, pending);
   write(root, folder + '/release.json', pendingBefore);
   const inputs = ['packages/agent/lib.js'];
+
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
     const file = `.tmp/${lane}-pack-proof.json`;
     write(root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
     return { lane, path: file, inputs, sha256: sha(read(root, file)), input_binding: testInputBinding(root, inputs) };
   });
+
   write(root, folder + '/tests.json', { operation_id: operation, version, tests });
+
   const contents = {
     'package/package.json': sdkCompatibilityManifest({ root: packageRoot }).bytes,
     'package/lib.js': read(root, 'packages/agent/lib.js'),
   };
+
   const packed = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+
   const files = Object.entries(contents).map(([name, bytes]) => ({
     path: name.slice('package/'.length),
     size: bytes.length,
   }));
+
   let qualificationCount = 0;
   await assert.rejects(
     executeRelease({
@@ -8334,11 +9386,14 @@ test('SDK pack refuses archive corruption during requalification before recordin
       command: async (_command, args) => {
         assert.ok(args.includes('--pack'));
         write(root, archive, packed);
+
         return json(metadata(packed, files));
       },
       qualify: async (request) => {
         const qualification = await verifyLocalPackTests(request);
+
         if (++qualificationCount === 2) write(root, archive, packed.subarray(0, packed.length - 8));
+
         return qualification;
       },
     }),
@@ -8355,6 +9410,7 @@ test('SDK pack refuses archive corruption during requalification before recordin
 test('sealed committed successor publishes the SDK package and refuses reuse on custody drift', async () => {
   const value = await preparedNativePairFixture(sdkPackManifestExtra);
   let complete = false;
+
   try {
     const { root, input } = value;
     const selectedVersion = '0.1.3';
@@ -8370,9 +9426,11 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     const pair = await ciEvidence.issueApprovedNativePair({ ...input, commit: finalCommit });
     assert.equal(pair.linux.source_binding, value.recipe.expected_source_binding);
     const inputs = ['packages/agent/lib.js'];
+
     const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = '.tmp/' + lane + '-sealed-pack.json';
       write(root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
       return {
         lane,
         path: file,
@@ -8381,6 +9439,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
         input_binding: testInputBinding(root, inputs),
       };
     });
+
     write(root, '.agent/work/agent-local-release/' + input.operation + '/tests.json', {
       operation_id: input.operation,
       version: selectedVersion,
@@ -8391,6 +9450,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     const sdk = sdkCompatibilityManifest({ root: path.join(root, 'packages/agent') }).bytes;
     let buildCalls = 0;
     let packCalls = 0;
+
     const command: typeof runCommand = async (_command, args, options) => {
       if (typeof args[0] === 'string' && args[0].endsWith('build-package.ts')) {
         buildCalls++;
@@ -8404,6 +9464,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
         writeFileSync(secondFile, 'export const second = 1;\n');
         const manifestBytes = readFileSync(path.join(packageRoot, 'package.json'));
         const outputBytes = readFileSync(distFile);
+
         const receipt = {
           schema: 'CandidatePackageBuild/v1',
           version: selectedVersion,
@@ -8424,28 +9485,37 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
           ],
           dependency_custody: 'fixture',
         };
+
         writeFileSync(path.join(packageRoot, 'dist', 'sdk-formation.json'), json(receipt));
+
         return '{}';
       }
+
       assert.ok(args.includes('--pack'));
       packCalls++;
       const packRoot = options?.cwd;
       assert.ok(typeof packRoot === 'string');
       assert.equal(packRoot, path.join(root, sdkPackage));
+
       const contents = {
         'package/package.json': sdk,
         'package/lib.js': readFileSync(path.join(packRoot, 'lib.js')),
       };
+
       const tarball = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
       write(root, tarballPath, tarball);
+
       const files = Object.entries(contents).map(([name, data]) => ({
         path: name.slice('package/'.length),
         size: data.length,
       }));
+
       return json(metadata(tarball, files, selectedVersion));
     };
+
     const journalFile = '.agent/work/agent-local-release/' + input.operation + '/release.json';
     const pendingBefore = read(root, pending);
+
     const pack = () =>
       executeRelease({
         root,
@@ -8456,32 +9526,43 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
         command,
         env: process.env,
       });
+
     const sourceRead = releaseArtifacts.readReleaseBytes;
     const stageReads = new Map<string, number>();
     const retainedReads = new Map<string, number>();
     let legacyStageReads = 0;
+
     const readWitness = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
       if (String(args[0]).includes('sdk-package-') && ['dist/src/index.js', 'dist/src/second.js'].includes(args[1]))
         stageReads.set(args[1], (stageReads.get(args[1]) ?? 0) + 1);
+
       if (args[0] === path.join(root, sdkPackage) && ['dist/src/index.js', 'dist/src/second.js'].includes(args[1]))
         retainedReads.set(args[1], (retainedReads.get(args[1]) ?? 0) + 1);
+
       return sourceRead(...args);
     });
+
     const originalFileRead = nodeFs.readFileSync;
+
     const legacyWitness = spyOn(nodeFs, 'readFileSync').mockImplementation(((
       ...args: Parameters<typeof nodeFs.readFileSync>
     ) => {
       const file = String(args[0]).replaceAll('\\', '/');
+
       if (file.includes('sdk-package-') && /\/dist\/src\/(index|second)\.js$/.test(file)) legacyStageReads++;
+
       return originalFileRead(...args);
     }) as typeof nodeFs.readFileSync);
+
     let result: Awaited<ReturnType<typeof pack>>;
+
     try {
       result = await pack();
     } finally {
       legacyWitness.mockRestore();
       readWitness.mockRestore();
     }
+
     assert.equal(stageReads.get('dist/src/index.js'), 1);
     assert.equal(stageReads.get('dist/src/second.js'), 1);
     assert.equal(retainedReads.get('dist/src/index.js'), 1);
@@ -8499,44 +9580,53 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     const tarballBytes = read(root, tarballPath);
     const firstOutput = path.join(root, sdkPackage, 'dist/src/index.js');
     const firstBytes = readFileSync(firstOutput);
+
     const assertCustody = async () => {
       await assert.rejects(pack(), /SDK package custody differs; preserve UNKNOWN/);
       assert.deepEqual(read(root, journalFile), journalBytes);
       assert.deepEqual(read(root, pending), pendingBefore);
       assert.deepEqual(read(root, tarballPath), tarballBytes);
     };
+
     try {
       writeFileSync(firstOutput, Buffer.alloc(firstBytes.length, 120));
       await assertCustody();
     } finally {
       writeFileSync(firstOutput, firstBytes);
     }
+
     try {
       writeFileSync(firstOutput, Buffer.concat([firstBytes, Buffer.from('x')]));
       await assertCustody();
     } finally {
       writeFileSync(firstOutput, firstBytes);
     }
+
     try {
       nodeFs.truncateSync(firstOutput, 64 * 1024 * 1024 + 1);
       await assertCustody();
     } finally {
       writeFileSync(firstOutput, firstBytes);
     }
+
     const extra = path.join(root, sdkPackage, 'dist/src/extra.js');
+
     try {
       writeFileSync(extra, 'unexpected');
       await assertCustody();
     } finally {
       rmSync(extra, { force: true });
     }
+
     const held = firstOutput + '.held';
+
     try {
       renameSync(firstOutput, held);
       await assertCustody();
     } finally {
       renameSync(held, firstOutput);
     }
+
     try {
       renameSync(firstOutput, held);
       nodeFs.linkSync(held, firstOutput);
@@ -8545,8 +9635,10 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
       rmSync(firstOutput, { force: true });
       renameSync(held, firstOutput);
     }
+
     const srcDir = path.join(root, sdkPackage, 'dist/src');
     const heldDir = path.join(root, '.tmp/held-sdk-src');
+
     try {
       renameSync(srcDir, heldDir);
       symlinkSync(heldDir, srcDir, process.platform === 'win32' ? 'junction' : 'dir');
@@ -8555,8 +9647,10 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
       rmSync(srcDir, { force: true });
       renameSync(heldDir, srcDir);
     }
+
     const sdkRoot = path.join(root, sdkPackage);
     const heldRoot = path.join(root, '.tmp/held-sdk-root');
+
     try {
       renameSync(sdkRoot, heldRoot);
       symlinkSync(heldRoot, sdkRoot, process.platform === 'win32' ? 'junction' : 'dir');
@@ -8565,40 +9659,54 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
       rmSync(sdkRoot, { force: true });
       renameSync(heldRoot, sdkRoot);
     }
+
     const heldMidScan = path.join(root, '.tmp/held-sdk-output');
+
     for (const change of ['output', 'membership', 'removal'] as const) {
       let injected = false;
+
       const drift = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
         const bytes = sourceRead(...args);
+
         if (!injected && args[0] === path.join(root, sdkPackage) && args[1] === 'dist/src/second.js') {
           injected = true;
+
           if (change === 'output') writeFileSync(firstOutput, Buffer.alloc(firstBytes.length, 121));
           else if (change === 'membership') writeFileSync(extra, 'added during scan');
           else renameSync(firstOutput, heldMidScan);
         }
+
         return bytes;
       });
+
       try {
         await assertCustody();
         assert.ok(injected);
       } finally {
         drift.mockRestore();
+
         if (existsSync(heldMidScan)) renameSync(heldMidScan, firstOutput);
         writeFileSync(firstOutput, firstBytes);
         rmSync(extra, { force: true });
       }
     }
+
     let lateOutputReads = 0;
     let lateDriftInjected = false;
+
     const lateDrift = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
       const bytes = sourceRead(...args);
+
       if (args[0] === sdkRoot && args[1] === 'dist/src/index.js') lateOutputReads++;
+
       if (!lateDriftInjected && lateOutputReads === 1 && args[1] === 'packages/agent/package.json') {
         lateDriftInjected = true;
         writeFileSync(firstOutput, Buffer.alloc(firstBytes.length, 122));
       }
+
       return bytes;
     });
+
     try {
       await assertCustody();
       assert.ok(lateDriftInjected);
@@ -8607,13 +9715,16 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
       lateDrift.mockRestore();
       writeFileSync(firstOutput, firstBytes);
     }
+
     const link = path.join(root, sdkPackage, 'node_modules');
     renameSync(link, link + '.retained');
+
     try {
       await assert.rejects(pack(), /SDK package custody differs; preserve UNKNOWN.*node_modules/);
     } finally {
       renameSync(link + '.retained', link);
     }
+
     assert.deepEqual(read(root, journalFile), journalBytes);
     assert.deepEqual(read(root, pending), pendingBefore);
     assert.deepEqual(read(root, tarballPath), tarballBytes);
@@ -8631,6 +9742,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
 test('sealed committed successor refuses unavailable inputs and incomplete SDK publication', async () => {
   const value = await preparedNativePairFixture(sdkPackManifestExtra);
   let complete = false;
+
   try {
     const { root, input } = value;
     const selectedVersion = '0.1.3';
@@ -8638,9 +9750,11 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
     const finalCommit = commitFixture(root);
     await ciEvidence.issueApprovedNativePair({ ...input, commit: finalCommit });
     const inputs = ['packages/agent/lib.js'];
+
     const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = '.tmp/' + lane + '-sealed-denied.json';
       write(root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
       return {
         lane,
         path: file,
@@ -8649,6 +9763,7 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
         input_binding: testInputBinding(root, inputs),
       };
     });
+
     write(root, '.agent/work/agent-local-release/' + input.operation + '/tests.json', {
       operation_id: input.operation,
       version: selectedVersion,
@@ -8671,6 +9786,7 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
           assert.ok(args[0]?.endsWith('build-package.ts'));
           assert.ok(typeof options?.cwd === 'string');
           write(options.cwd, 'fixture.txt', 'changed unpackaged Source\n');
+
           return '{}';
         },
       }),
@@ -8679,9 +9795,11 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
     assert.deepEqual(read(root, journalFile), journalBeforeBuild);
     assert.equal(existsSync(path.join(root, '.tmp/releases', input.operation, 'sdk-package')), false);
     renameSync(dependencies, dependencies + '.fixture');
+
     const command: typeof runCommand = async () => {
       throw new Error('pack owner must not run without qualified SDK inputs');
     };
+
     await assert.rejects(
       executeRelease({
         root,
@@ -8734,6 +9852,7 @@ async function formationPairCase(
 ) {
   const value = await fixture();
   let complete = false;
+
   try {
     if (caseName === 'integration') rmSync(path.join(value.root, '.agent'), { recursive: true });
     const originalManifest: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8'));
@@ -8771,14 +9890,19 @@ async function formationPairCase(
       createRequire(path.join(value.root, 'packages/agent/package.json')).resolve('tar'),
       createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve('tar'),
     );
+
     const installedTar: unknown = createRequire(path.join(value.root, 'packages/agent/package.json'))(
       'tar/package.json',
     );
+
     assert.ok(typeof installedTar === 'object' && installedTar !== null && 'version' in installedTar);
     assert.equal(installedTar.version, maintainedDevDependencies.tar);
+
     const prepared =
       caseName === 'integration' ? await prepareRelease(value.root) : { version, operation_id: operation };
+
     assert.ok(prepared);
+
     if (caseName === 'integration') assert.equal(prepared.version, '0.1.3');
     const current = { root: value.root, operation: prepared.operation_id };
     const selectedVersion = prepared.version;
@@ -8786,9 +9910,11 @@ async function formationPairCase(
     const tarballPath = '.tmp/releases/' + prepared.operation_id + '/vida-agent-' + selectedVersion + '.tgz';
     const initial = read(value.root, releaseFolder + '/release.json');
     const inputs = ['packages/agent/lib.js'];
+
     const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = '.tmp/' + lane + '-pack-fixture.json';
       write(value.root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+
       return {
         lane,
         path: file,
@@ -8797,27 +9923,34 @@ async function formationPairCase(
         input_binding: testInputBinding(value.root, inputs),
       };
     });
+
     write(value.root, releaseFolder + '/tests.json', {
       operation_id: prepared.operation_id,
       version: selectedVersion,
       tests,
     });
+
     if (caseName === 'integration') {
       let calls = 0;
       const sdk = sdkCompatibilityManifest({ root: path.join(value.root, 'packages/agent') }).bytes;
       const contents = { 'package/package.json': sdk, 'package/lib.js': read(value.root, 'packages/agent/lib.js') };
       const tarball = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+
       const files = Object.entries(contents).map(([name, data]) => ({
         path: name.slice('package/'.length),
         size: data.length,
       }));
+
       const pack = metadata(tarball, files, selectedVersion);
+
       const command: typeof runCommand = async (_command, args) => {
         calls++;
         assert.ok(args.includes('--pack'));
         write(value.root, tarballPath, tarball);
+
         return json(pack);
       };
+
       await assert.rejects(
         executeRelease({
           ...current,
@@ -8831,6 +9964,7 @@ async function formationPairCase(
       );
       assert.equal(calls, 0);
       write(value.root, releaseFolder + '/release.json', initial);
+
       const result = await executeRelease({
         ...current,
         packOnly: true,
@@ -8839,6 +9973,7 @@ async function formationPairCase(
         command,
         npmCli: import.meta.filename,
       });
+
       assert.equal(result.status, 'awaiting_assurance');
       assert.equal(calls, 1);
       assert.deepEqual(read(value.root, tarballPath), tarball);
@@ -8857,11 +9992,15 @@ async function formationPairCase(
       );
       assert.equal(calls, 1);
     }
+
     if (caseName === 'ordinary-install')
       write(value.root, 'packages/agent/instructions/development-lifecycle.md', 'fixture instruction\n');
+
     const primaryTarget =
       caseName === 'ordinary-install' && process.platform === 'win32' ? 'bun-windows-x64' : 'bun-linux-x64';
+
     const peerTarget = primaryTarget === 'bun-linux-x64' ? 'bun-windows-x64' : 'bun-linux-x64';
+
     const primary = await targetCandidateFixture(
       value.root,
       primaryTarget,
@@ -8869,12 +10008,14 @@ async function formationPairCase(
       prepared.operation_id,
       selectedVersion,
     );
+
     const primaryRaw: unknown = JSON.parse(read(value.root, primary.candidatePath).toString('utf8'));
     assert.ok(typeof primaryRaw === 'object' && primaryRaw !== null && !Array.isArray(primaryRaw));
     const { target: _target, ...primaryFields } = primaryRaw as Record<string, unknown>;
     const primaryFile = '.tmp/primary-native.json';
     write(value.root, primaryFile, { ...primaryFields, schema: 'VidaNativeRetargetCandidate/v1' });
     await stageNativeRetargetCandidate({ ...current, candidateFile: primaryFile });
+
     const peer = await targetCandidateFixture(
       value.root,
       peerTarget,
@@ -8882,7 +10023,9 @@ async function formationPairCase(
       prepared.operation_id,
       selectedVersion,
     );
+
     await stageNativeRetargetCandidate({ ...current, candidateFile: peer.candidatePath });
+
     if (caseName === 'integration') {
       await planReleaseRetarget({ ...current, actor: 'isolated fixture controller' });
       await applyReleaseRetarget(current);
@@ -8893,10 +10036,12 @@ async function formationPairCase(
       );
       const beforeDeniedInstall = read(value.root, releaseFolder + '/release.json');
       let installCalls = 0;
+
       const denyInstall: typeof runCommand = async () => {
         installCalls++;
         throw new Error('Native install must not run without CI');
       };
+
       await assert.rejects(
         executeRelease({ ...current, qualify: verifyLocalReleaseAssurance, command: denyInstall }),
         /Install basis is unavailable or changed/,
@@ -8911,8 +10056,10 @@ async function formationPairCase(
       write(value.root, '.tmp/denied-native-install.json', deniedJournal);
       write(value.root, releaseFolder + '/release.json', beforeDeniedInstall);
       complete = true;
+
       return;
     }
+
     const candidate = readNativeRetargetCandidate(current);
     write(value.root, tarballPath, primary.bytes);
     const journal = releaseState(path.join(value.root, releaseFolder, 'release.json'));
@@ -8930,10 +10077,12 @@ async function formationPairCase(
       }),
     );
     const context = { schema: 'ProjectContext/v1', repository_id: 'vida-agent', project_ids: ['agent'] };
+
     const targets: Parameters<typeof verifyCIDeliveryFormationPair>[0]['targets'] = (
       ['bun-linux-x64', 'bun-windows-x64'] as const
     ).map((target, index) => {
       const request = recordCIDeliveryRequest({ ...current, context, target });
+
       const profile = {
         issuer: 'github-actions',
         repository_id: request.repository_id,
@@ -8951,6 +10100,7 @@ async function formationPairCase(
           steps: [{ id: 'native-build', name: 'native-build' }],
         },
       };
+
       return {
         target,
         request_id: request.request_id,
@@ -8958,6 +10108,7 @@ async function formationPairCase(
         observe: async ({ request, candidate }) => {
           const checks = [{ id: 'native-build', status: 'passed' }];
           const key = `vida-bun-install-v1-main-bun-${Bun.version}-${'a'.repeat(64)}`;
+
           const result_bytes = encodeCIDeliveryResult({
             request,
             candidate,
@@ -8975,6 +10126,7 @@ async function formationPairCase(
               save_action: 'skipped',
             },
           });
+
           return {
             schema: 'VidaCIDeliveryObservation/v1',
             issuer: 'github-actions',
@@ -8988,8 +10140,10 @@ async function formationPairCase(
         },
       };
     });
+
     const formedPath = path.join(value.root, '.agent/work/agent-local-release/formed.json');
     const oldFetch = globalThis.fetch;
+
     if (caseName === 'provider') {
       let providerCalls = 0;
       globalThis.fetch = mockedFetch(oldFetch, async (input) => {
@@ -8998,6 +10152,7 @@ async function formationPairCase(
           String(fetchURL(input)),
           'https://api.github.com/repos/pomazanbohdan/vida-stack-lite/actions/runs/123/attempts/1',
         );
+
         return new Response(
           JSON.stringify({
             id: 123,
@@ -9013,6 +10168,7 @@ async function formationPairCase(
           }),
         );
       });
+
       try {
         await assert.rejects(
           verifyApprovedGitHubFormationPair({
@@ -9029,11 +10185,14 @@ async function formationPairCase(
       } finally {
         globalThis.fetch = oldFetch;
       }
+
       assert.equal(providerCalls, 1);
       assert.equal(existsSync(formedPath), false);
       complete = true;
+
       return;
     }
+
     if (caseName === 'cardinality') {
       await assert.rejects(
         verifyLocalReleaseTests({ ...current, version: selectedVersion, ci: { targets: targets.slice(0, 1) } }),
@@ -9041,8 +10200,10 @@ async function formationPairCase(
       );
       assert.equal(existsSync(formedPath), false);
       complete = true;
+
       return;
     }
+
     if (caseName === 'commit') {
       const mismatchedCommit = [...targets];
       const second = mismatchedCommit[1];
@@ -9057,8 +10218,10 @@ async function formationPairCase(
       );
       assert.equal(existsSync(formedPath), false);
       complete = true;
+
       return;
     }
+
     if (caseName === 'failed') {
       const failed = targets[1];
       assert.ok(failed);
@@ -9077,11 +10240,14 @@ async function formationPairCase(
         /actual complete controller observation/,
       );
       complete = true;
+
       return;
     }
+
     if (caseName === 'mixed-version' || caseName === 'mixed-source') {
       const failed = targets[1];
       assert.ok(failed);
+
       for (const field of [caseName === 'mixed-version' ? 'version' : 'source_binding'] as const) {
         const mixedTargets = [...targets];
         mixedTargets[1] = {
@@ -9090,6 +10256,7 @@ async function formationPairCase(
             const observed = await failed.observe(input);
             const parsed: unknown = JSON.parse(observed.result_bytes.toString('utf8'));
             assert.ok(typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed));
+
             return {
               ...observed,
               result_bytes: Buffer.from(json({ ...parsed, [field]: field === 'version' ? '0.1.4' : 'f'.repeat(64) })),
@@ -9101,17 +10268,22 @@ async function formationPairCase(
           /result request differs/,
         );
       }
+
       complete = true;
+
       return;
     }
+
     if (caseName === 'duplicate') {
       await assert.rejects(
         verifyLocalReleaseTests({ ...current, version: selectedVersion, ci: { targets: [targets[0]!, targets[0]!] } }),
         /exact Linux and Windows/,
       );
       complete = true;
+
       return;
     }
+
     if (caseName === 'drift') {
       const failed = targets[1];
       assert.ok(failed);
@@ -9123,6 +10295,7 @@ async function formationPairCase(
         observe: async (input) => {
           const observed = await failed.observe(input);
           write(value.root, logPath, 'changed during observation');
+
           return observed;
         },
       };
@@ -9132,15 +10305,20 @@ async function formationPairCase(
       );
       write(value.root, logPath, priorLog);
       assert.equal(existsSync(formedPath), false);
+
       for (const target of targets)
         assert.equal(existsSync(path.join(value.root, releaseFolder, 'ci', target.request_id, 'result.json')), false);
       complete = true;
+
       return;
     }
+
     if (caseName === 'integrity' || caseName === 'assurance') {
       const formed = await verifyLocalReleaseTests({ ...current, version: selectedVersion, ci: { targets } });
+
       if (!('targets' in formed)) throw new Error('Target formation is missing.');
       assert.deepEqual(readConfirmedCIDeliveryFormation(value.root), formed);
+
       if (caseName === 'integrity') {
         const resultPath = path.join(value.root, releaseFolder, 'ci', formed.targets[0]!.request_id, 'result.json');
         const beforeResult = readFileSync(resultPath);
@@ -9166,14 +10344,19 @@ async function formationPairCase(
         assert.equal(commands, 0);
         assert.deepEqual(read(value.root, releaseFolder + '/release.json'), beforeJournal);
       }
+
       complete = true;
+
       return;
     }
+
     const archiveEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
       '@openclaw/fs-safe/archive',
     );
+
     const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
     const workflowBytes = read(value.root, '.github/workflows/agent-native-delivery.yml');
+
     const run = {
       id: 123,
       run_attempt: 1,
@@ -9186,6 +10369,7 @@ async function formationPairCase(
       repository: { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' },
       head_repository: { id: 1340911900 },
     };
+
     const jobs = (['linux', 'windows'] as const).map((platform) => ({
       name: 'native-' + platform + '-x64',
       run_id: 123,
@@ -9196,17 +10380,23 @@ async function formationPairCase(
       completed_at: '2026-10-04T09:01:00Z',
       steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
     }));
+
     const artifacts: Record<string, unknown> = {};
     const transportPaths: string[] = [];
+
     for (const [index, target] of targets.entries()) {
       const request = recordCIDeliveryRequest({ ...current, context, target: target.target });
+
       const targetCandidate =
         target.target === primaryTarget ? candidate : readNativeRetargetCandidate({ ...current, target: peerTarget });
+
       const result = await target.observe({ request, candidate: targetCandidate });
+
       const bytes = await new JSZip()
         .file('result.json', result.result_bytes)
         .file(targetCandidate.pack_metadata[0].filename, target.target === primaryTarget ? primary.bytes : peer.bytes)
         .generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+
       const transport = '.tmp/provider-' + index + '.zip';
       write(value.root, transport, bytes);
       transportPaths.push(transport);
@@ -9219,6 +10409,7 @@ async function formationPairCase(
         workflow_run: { id: 123, repository_id: 1340911900, head_repository_id: 1340911900, head_sha: run.head_sha },
       };
     }
+
     const pairInput = {
       ...current,
       version: selectedVersion,
@@ -9228,44 +10419,57 @@ async function formationPairCase(
       linux: { request_id: targets[0]!.request_id, artifact_id: '1', transport_path: transportPaths[0]! },
       windows: { request_id: targets[1]!.request_id, artifact_id: '2', transport_path: transportPaths[1]! },
     };
+
     let observedProviderCalls = 0;
     globalThis.fetch = mockedFetch(oldFetch, async (input) => {
       observedProviderCalls++;
       const suffix = String(fetchURL(input)).replace('https://api.github.com/repos/pomazanbohdan/vida-stack-lite', '');
+
       if (suffix === '/actions/runs/123/attempts/1') return new Response(JSON.stringify(run));
+
       if (suffix === '/contents/.github/workflows/agent-native-delivery.yml?ref=' + run.head_sha)
         return new Response(JSON.stringify({ encoding: 'base64', content: workflowBytes.toString('base64') }));
+
       if (suffix === '/actions/runs/123/attempts/1/jobs?per_page=100')
         return new Response(JSON.stringify({ total_count: jobs.length, jobs }));
+
       if (suffix.startsWith('/actions/artifacts/') && artifacts[suffix.slice('/actions/artifacts/'.length)])
         return new Response(JSON.stringify(artifacts[suffix.slice('/actions/artifacts/'.length)]));
       throw Error('Unexpected provider request');
     });
     let formed;
+
     try {
       if (caseName === 'job') {
         jobs[1]!.conclusion = 'failure';
         await assert.rejects(verifyApprovedGitHubFormationPair(pairInput), /required native job differs/);
         assert.equal(existsSync(formedPath), false);
+
         for (const target of targets)
           assert.equal(existsSync(path.join(value.root, releaseFolder, 'ci', target.request_id, 'result.json')), false);
         complete = true;
+
         return;
       }
+
       observedProviderCalls = 0;
       formed = await verifyApprovedGitHubFormationPair(pairInput);
       assert.equal(observedProviderCalls, 8);
+
       if (['ordinary-install', 'ordinary-retry', 'admission-conflict'].includes(caseName)) {
         const binding = releaseLocal.verifyPairedNativeInstallBinding(value.root, current.operation);
         assert.ok(binding && binding.mode === 'ordinary');
         const boundJournal = read(value.root, releaseFolder + '/release.json');
+
         if (caseName === 'ordinary-retry') {
           await verifyApprovedGitHubFormationPair(pairInput);
           assert.deepEqual(read(value.root, releaseFolder + '/release.json'), boundJournal);
         }
+
         if (caseName === 'admission-conflict') {
           const foreignPublication = path.join(value.root, releaseFolder, 'publication-qualification');
           mkdirSync(foreignPublication);
+
           try {
             await assert.rejects(
               verifyApprovedGitHubFormationPair(pairInput),
@@ -9276,8 +10480,10 @@ async function formationPairCase(
             rmdirSync(foreignPublication);
           }
         }
+
         const globalBefore = readFileSync(formedPath);
         writeFileSync(formedPath, 'unrelated historical pointer');
+
         try {
           assert.deepEqual(releaseLocal.verifyPairedNativeInstallBinding(value.root, current.operation), binding);
           assert.equal(
@@ -9287,46 +10493,58 @@ async function formationPairCase(
         } finally {
           writeFileSync(formedPath, globalBefore);
         }
+
         const admission = path.join(value.root, releaseFolder, 'ordinary-install-admission.json');
         const admissionBefore = readFileSync(admission);
         writeFileSync(admission, 'changed');
+
         try {
           assert.throws(() => releaseLocal.verifyPairedNativeInstallBinding(value.root, current.operation));
         } finally {
           writeFileSync(admission, admissionBefore);
         }
+
         if (caseName === 'ordinary-install') {
           const dataHome = path.join(value.root, '.tmp/ordinary-user');
           write(value.root, 'packages/agent/dist/standalone/manifest.json', primary.manifestBytes);
           write(value.root, 'packages/agent/dist/standalone/' + primary.assetFile, primary.asset);
           mkdirSync(dataHome, { recursive: true });
           const env: NodeJS.ProcessEnv = { ...process.env, LOCALAPPDATA: dataHome, XDG_DATA_HOME: dataHome };
+
           const locations = releaseLocal.nativeInstallationPaths({
             version: selectedVersion,
             operation: current.operation,
             target: primaryTarget,
             env,
           });
+
           env.PATH = locations.prefix + path.delimiter + (process.env.PATH ?? '');
+
           const command: typeof runCommand = async (_command, args, options) => {
             const label = path.basename(options?.log ?? '');
+
             if (label === 'native-version.json')
               return JSON.stringify({ name: 'vida-agent', version: selectedVersion });
+
             if (label === 'native-instructions.json')
               return JSON.stringify({
                 version: selectedVersion,
                 path: path.join(locations.installed_root, 'instructions/development-lifecycle.md'),
               });
+
             if (label === 'native-check.json')
               return JSON.stringify({
                 status: 'prerequisites_valid',
                 bun_pin: readPin(path.join(value.root, 'packages/agent')),
                 runtime: 'embedded',
               });
+
             if (label === 'native-path-observe.json' || label === 'native-path-verify.json') return locations.prefix;
+
             if (label === 'native-machine-path-observe.json') return '';
             throw Error('unexpected ordinary installer command: ' + JSON.stringify(args));
           };
+
           const installed = await executeRelease({
             ...current,
             qualify: verifyLocalReleaseAssurance,
@@ -9334,6 +10552,7 @@ async function formationPairCase(
             env,
             npmCli: path.join(sourceRoot, 'packages/agent/package.json'),
           });
+
           assert.equal(installed.status, 'successful');
           assert.equal(installed.path_command, locations.path_command);
           assert.deepEqual(releaseLocal.verifyPairedNativeInstallBinding(value.root, current.operation), binding);
@@ -9342,6 +10561,7 @@ async function formationPairCase(
     } finally {
       globalThis.fetch = oldFetch;
     }
+
     if (!('targets' in formed)) throw new Error('Target formation is missing.');
     assert.equal(formed.schema, 'VidaLocalReleaseFormation/v2');
     assert.deepEqual(
@@ -9385,6 +10605,7 @@ test('native formation instruction smoke requires typed payload and complete own
   const target = process.platform === 'win32' ? 'bun-windows-x64' : 'bun-linux-x64';
   const version = '1.2.3';
   const instruction = Buffer.from('declared lifecycle');
+
   const inputs = [
     {
       path: 'instructions/development-lifecycle.md',
@@ -9392,10 +10613,12 @@ test('native formation instruction smoke requires typed payload and complete own
       sha256: createHash('sha256').update(instruction).digest('hex'),
     },
   ];
+
   const payload = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
   assert.deepEqual(discoveryResourceIdentity(inputs), { index: inputs, payloadId: payload });
   const mixed = [{ path: 'other/file', bytes: 1, sha256: sha('x') }, ...inputs];
   assert.deepEqual(discoveryResourceIdentity(mixed), { index: inputs, payloadId: payload });
+
   const custody: NonNullable<Awaited<ReturnType<typeof executeMutationCommand>>['processCustody']> = {
     pid: 1,
     scope: 'owned-process-group',
@@ -9404,6 +10627,7 @@ test('native formation instruction smoke requires typed payload and complete own
     unrefCalled: false,
     attempts: [],
   };
+
   const cases = [
     'valid',
     'invalid-json',
@@ -9415,9 +10639,11 @@ test('native formation instruction smoke requires typed payload and complete own
     'source-workspace',
     'source-executable',
   ] as const;
+
   for (const scenario of cases) {
     const caseRoot = path.join(root, scenario);
     mkdirSync(caseRoot);
+
     const execute: typeof executeMutationCommand = async (command, cwd, timeout, limits) => {
       assert.deepEqual(command, [
         path.join(caseRoot, 'formed-executable'),
@@ -9428,6 +10654,7 @@ test('native formation instruction smoke requires typed payload and complete own
       assert.equal(timeout, 5_000);
       assert.equal(cwd, path.join(caseRoot, 'native-instruction'));
       assert.equal(limits?.ownedProcessGroup, true);
+
       const file = path.join(
         cwd,
         'home',
@@ -9437,24 +10664,29 @@ test('native formation instruction smoke requires typed payload and complete own
         'instructions',
         'development-lifecycle.md',
       );
+
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, instruction);
+
       const receipt = {
         schema: 'VidaAgentInstruction/v1',
         package: 'vida-agent',
         version: scenario === 'wrong-version' ? '9.9.9' : version,
         path: scenario === 'outside' ? path.join(caseRoot, 'outside.md') : file,
       };
+
       const stdout = Buffer.from(scenario === 'invalid-json' ? '{' : JSON.stringify(receipt));
       const stderr = Buffer.from('');
       writeFileSync(limits!.stdoutFile!, stdout);
       writeFileSync(limits!.stderrFile!, stderr);
+
       const capture = (bytes: Buffer) => ({
         bytes: bytes.length,
         sha256: sha(bytes),
         retained_bytes: bytes.length,
         truncated: false,
       });
+
       const good: Awaited<ReturnType<typeof executeMutationCommand>> = {
         exitCode: 0,
         signal: null,
@@ -9463,22 +10695,30 @@ test('native formation instruction smoke requires typed payload and complete own
         processCustody: custody,
         output_capture: { complete: true, stdout: capture(stdout), stderr: capture(stderr) },
       };
+
       if (scenario === 'capture-timeout') return { ...good, output_capture: { complete: false } };
+
       if (scenario === 'group-unknown')
         return { ...good, processCustody: { ...custody, processGroupTerminationObserved: false } };
+
       if (scenario === 'capture-mismatch')
         return {
           ...good,
           output_capture: { complete: true, stdout: capture(Buffer.from('wrong')), stderr: capture(stderr) },
         };
+
       return good;
     };
+
     const source = scenario === 'source-workspace' ? caseRoot : path.join(root, 'source');
+
     const executable =
       scenario === 'source-executable'
         ? path.join(source, 'formed-executable')
         : path.join(caseRoot, 'formed-executable');
+
     const run = smokeNativeInstruction({ root: caseRoot, source, executable, target, version, inputs, execute });
+
     if (scenario === 'valid') await run;
     else await assert.rejects(run);
   }

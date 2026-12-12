@@ -39,6 +39,7 @@ function errorMessage(error: unknown): string {
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+
   return typeof error.code === 'string' ? error.code : undefined;
 }
 
@@ -59,6 +60,7 @@ function isSafeAccessSimulationModule(value: unknown): value is SafeAccessSimula
 
 function readObservation(text: string): ReaderObservation {
   const parsed: unknown = JSON.parse(text);
+
   if (
     typeof parsed !== 'object' ||
     parsed === null ||
@@ -69,7 +71,9 @@ function readObservation(text: string): ReaderObservation {
   ) {
     throw new Error('reader returned an invalid observation');
   }
+
   const { missing, partial, old, next } = parsed;
+
   if (
     ![missing, partial, old, next].every(
       (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
@@ -77,6 +81,7 @@ function readObservation(text: string): ReaderObservation {
   ) {
     throw new Error('reader returned an invalid observation');
   }
+
   if (
     typeof missing !== 'number' ||
     typeof partial !== 'number' ||
@@ -85,10 +90,13 @@ function readObservation(text: string): ReaderObservation {
   ) {
     throw new Error('reader returned an invalid observation');
   }
+
   return { missing, partial, old, next };
 }
+
 const isolated = process.env.LINUX_SIMULATION_ISOLATED === '1';
 const underStryker = process.env.STRYKER_MUTATOR_WORKER !== undefined;
+
 if (!isolated && !underStryker) {
   test('runs Linux descriptor simulation in an isolated Bun process', () => {
     const child = spawnSync(process.execPath, ['test', 'tests/safe-repository-linux-simulation.test.ts'], {
@@ -97,6 +105,7 @@ if (!isolated && !underStryker) {
       encoding: 'utf8',
       timeout: 120_000,
     });
+
     if (!child.error && !child.signal && Number.isInteger(child.status) && child.status !== 0)
       console.error(`${child.stdout}\n${child.stderr}`);
     expect(child.error).toBeUndefined();
@@ -112,6 +121,7 @@ if (!isolated && !underStryker) {
   const actualFsSafeRoot = Object.freeze({ ...(await import('@openclaw/fs-safe/root')) });
   const realRequire = realNodeModule.createRequire(import.meta.url);
   const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
   if (!originalPlatformDescriptor) throw new Error('process.platform descriptor is unavailable');
   const originalPlatform = process.platform;
   const roots: string[] = [];
@@ -160,17 +170,22 @@ if (!isolated && !underStryker) {
   function translatedPath(value: PathLike): PathLike {
     if (typeof value !== 'string') return value;
     const match = /^\/proc\/self\/fd\/(\d+)(?:\/(.*))?$/.exec(value);
+
     if (!match) return value;
     const root = fdPaths.get(Number(match[1]));
+
     if (!root) throw Object.assign(new Error('unknown simulated descriptor'), { code: 'EBADF' });
     const suffix = match[2];
+
     return suffix && suffix !== '.' ? path.join(root, ...suffix.split('/')) : root;
   }
 
   function trackedOpen(file: PathLike, flags: OpenMode, mode?: Mode | null): number {
     const cleanFlags = typeof flags === 'number' ? flags & ~simulatedNoFollow & ~simulatedDirectory : flags;
     const resolved = translatedPath(file);
+
     if (typeof resolved === 'string' && path.basename(resolved).endsWith('.cas.lock')) casLockOpenCount += 1;
+
     if (
       removeRaceActive &&
       !removeRaceAttempted &&
@@ -179,6 +194,7 @@ if (!isolated && !underStryker) {
       path.basename(resolved) === 'race.txt'
     ) {
       removeRaceAttempted = true;
+
       try {
         removeRaceAccess.replaceAtomic(
           'data/race.txt',
@@ -190,18 +206,23 @@ if (!isolated && !underStryker) {
         removeRaceError = error;
       }
     }
+
     const fd = realFs.openSync(resolved, cleanFlags, mode);
     fdPaths.set(fd, path.resolve(String(resolved)));
     fdAccess.set(fd, cleanFlags);
+
     if (typeof cleanFlags === 'number' && cleanFlags & realFs.constants.O_CREAT && cleanFlags & realFs.constants.O_RDWR)
       copyDescriptors.add(fd);
+
     return fd;
   }
 
   function trackedClose(fd: number): void {
     if (!fdPaths.has(fd)) return;
+
     try {
       const file = fdPaths.get(fd);
+
       if (
         substituteRestoredTarget &&
         copyDescriptors.has(fd) &&
@@ -214,6 +235,7 @@ if (!isolated && !underStryker) {
         realFs.renameSync(file, file + '.displaced');
         realFs.writeFileSync(file, 'foreign');
       }
+
       realFs.closeSync(fd);
     } finally {
       fdPaths.delete(fd);
@@ -224,17 +246,22 @@ if (!isolated && !underStryker) {
 
   function simulatedFsync(fd: number): void {
     const file = fdPaths.get(fd);
+
     if (!file) throw new Error('simulated descriptor has no owned path');
+
     if (realFs.fstatSync(fd).isDirectory()) return;
     const flags = fdAccess.get(fd);
+
     if (
       originalPlatform === 'win32' &&
       typeof flags === 'number' &&
       (flags & (realFs.constants.O_WRONLY | realFs.constants.O_RDWR)) === 0
     ) {
       const original = realFs.fstatSync(fd);
+
       const owned = roots.some((candidate) => {
         const relative = path.relative(candidate, file);
+
         return (
           relative &&
           relative !== '..' &&
@@ -243,6 +270,7 @@ if (!isolated && !underStryker) {
           realFs.realpathSync(candidate) === candidate
         );
       });
+
       if (
         !owned ||
         realFs.realpathSync(file) !== file ||
@@ -252,8 +280,10 @@ if (!isolated && !underStryker) {
       )
         throw new Error('simulated readonly flush target is not an owned private file');
       const writable = realFs.openSync(file, realFs.constants.O_RDWR);
+
       try {
         const opened = realFs.fstatSync(writable);
+
         if (
           !opened.isFile() ||
           opened.nlink !== 1 ||
@@ -266,15 +296,19 @@ if (!isolated && !underStryker) {
       } finally {
         realFs.closeSync(writable);
       }
+
       return;
     }
+
     realFs.fsyncSync(fd);
+
     if (substituteTargetBeforePublication && file && path.basename(file).endsWith('.tmp')) {
       const target = substituteTargetBeforePublication;
       substituteTargetBeforePublication = undefined;
       const originalContents = substituteTargetWithSameContents ? realFs.readFileSync(target) : undefined;
       realFs.renameSync(target, target + '.displaced');
       realFs.writeFileSync(target, originalContents ?? 'foreign');
+
       if (substituteTargetWithSameContents) {
         const displaced = realFs.lstatSync(target + '.displaced', { bigint: true });
         const replacement = realFs.lstatSync(target, { bigint: true });
@@ -289,16 +323,20 @@ if (!isolated && !underStryker) {
     if (!substituteTargetWithSameContents && boundaryIdentityAssignments.size === 0) return stats;
     const key = `${stats.dev}:${stats.ino}`;
     let exactIno = boundaryIdentityAssignments.get(key);
+
     if (exactIno === undefined) {
       exactIno = boundaryIdentityBase + 1024n + nextBoundaryIdentity;
       nextBoundaryIdentity += 1n;
       boundaryIdentityAssignments.set(key, exactIno);
     }
+
     return new Proxy(stats, {
       get(target, property) {
         if (property === 'dev')
           return typeof target.dev === 'bigint' ? boundaryIdentityBase : Number(boundaryIdentityBase);
+
         if (property === 'ino') return typeof target.ino === 'bigint' ? exactIno : Number(exactIno);
+
         return Reflect.get(target, property, target);
       },
     });
@@ -320,43 +358,56 @@ if (!isolated && !underStryker) {
       position?: number | null,
     ): number {
       const file = fdPaths.get(fd);
+
       if (file && path.basename(file).includes('fallback.txt') && path.basename(file).endsWith('.cas-old')) {
         if (publicationPauseBeforeCopyMs > 0) {
           const pause = publicationPauseBeforeCopyMs;
           publicationPauseBeforeCopyMs = 0;
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
         }
+
         if (copyWriteFault) {
           const mode = copyWriteFault;
           copyWriteFault = undefined;
+
           if (mode === 'zero') return 0;
+
           if (mode === 'foreign') {
             realFs.unlinkSync(file);
             realFs.writeFileSync(file, 'foreign');
           }
+
           throw Object.assign(new Error('simulated copy write failure'), { code: 'EIO' });
         }
+
         if (shortCopyWrites && typeof length === 'number') length = Math.min(length, 2);
       }
+
       return realFs.writeSync(fd, buffer, offset, length, position);
     },
     fsyncSync: simulatedFsync,
     existsSync(value: PathLike): boolean {
       if (value === '/proc/self/fd') return true;
       const processMatch = typeof value === 'string' && /^\/proc\/(\d+)$/.exec(value);
+
       if (processMatch) return Number(processMatch[1]) === process.pid;
+
       return realFs.existsSync(translatedPath(value));
     },
     realpathSync(value: PathLike): string {
       const resolved = realFs.realpathSync(translatedPath(value));
+
       if (typeof value === 'string' && value.startsWith('/proc/self/fd/') && rootIdentityMismatchRemaining > 0) {
         rootIdentityMismatchRemaining -= 1;
+
         return resolved + '.changed';
       }
+
       return resolved;
     },
     lstatSync(value: PathLike, options?: { bigint?: boolean }): Stats | BigIntStats | undefined {
       const stats = realFs.lstatSync(translatedPath(value), options);
+
       return stats && simulatedBoundaryStat(stats);
     },
     mkdirSync(value: PathLike, options?: number | { recursive?: boolean; mode?: number | string }): string | undefined {
@@ -365,12 +416,14 @@ if (!isolated && !underStryker) {
     readdirSync(value: PathLike): string[] {
       if (recoveryProbeArmed && ++recoveryProbeCalls === recoveryProbeFailureAt)
         throw Object.assign(new Error('simulated recovery listing failure'), { code: 'EIO' });
+
       return realFs.readdirSync(translatedPath(value));
     },
     renameSync(from: PathLike, to: PathLike): void {
       const source = translatedPath(from);
       const target = translatedPath(to);
       const result = realFs.renameSync(source, target);
+
       return result;
     },
     unlinkSync(value: PathLike): void {
@@ -384,16 +437,20 @@ if (!isolated && !underStryker) {
   function cloneFileExclusive(sourceFd: number, targetRootFd: number, targetRelPath: string): number {
     const source = fdPaths.get(sourceFd);
     const targetRoot = fdPaths.get(targetRootFd);
+
     if (!source || !targetRoot) throw Object.assign(new Error('unknown simulated clone descriptor'), { code: 'EBADF' });
     const target = path.join(targetRoot, ...targetRelPath.split('/'));
+
     if (cloneUnavailableRemaining > 0) {
       cloneUnavailableRemaining -= 1;
       throw Object.assign(new Error('simulated unavailable reflink'), { code: cloneUnavailableCode });
     }
+
     if (cloneFailuresRemaining > 0) {
       cloneFailuresRemaining -= 1;
       throw Object.assign(new Error('simulated clone failure'), { code: 'EIO' });
     }
+
     if (
       traversalRecoveryActive &&
       !traversalRecoveryAttempted &&
@@ -402,6 +459,7 @@ if (!isolated && !underStryker) {
     ) {
       traversalRecoveryAttempted = true;
       traversalRecoveryActive = false;
+
       try {
         traversalRecoveryAccess.replaceAtomic(
           'data/recovery.txt',
@@ -413,19 +471,23 @@ if (!isolated && !underStryker) {
         traversalRecoveryError = error;
       }
     }
+
     const writeFd = trackedOpen(
       target,
       realFs.constants.O_WRONLY | realFs.constants.O_CREAT | realFs.constants.O_EXCL,
       0o600,
     );
+
     realFs.writeFileSync(writeFd, realFs.readFileSync(source));
     trackedClose(writeFd);
     const copied = trackedOpen(target, realFs.constants.O_WRONLY);
+
     if (replaceCloneTargetAfterSuccess) {
       replaceCloneTargetAfterSuccess = false;
       realFs.renameSync(target, target + '.displaced');
       realFs.writeFileSync(target, 'foreign');
     }
+
     return copied;
   }
 
@@ -443,20 +505,27 @@ if (!isolated && !underStryker) {
       throw Object.assign(new Error('simulated Linux component exceeds NAME_MAX'), { code: 'ENAMETOOLONG' });
     const sourceRoot = fdPaths.get(sourceRootFd);
     const targetRoot = fdPaths.get(targetRootFd);
+
     if (!sourceRoot || !targetRoot)
       throw Object.assign(new Error('unknown simulated rename descriptor'), { code: 'EBADF' });
+
     if (copyCleanupFault && sourceRelPath.includes('fallback.txt') && targetRelPath.endsWith('.reclaimed')) {
       copyCleanupFault = false;
       throw Object.assign(new Error('simulated copy cleanup failure'), { code: 'EIO' });
     }
+
     const source = path.join(sourceRoot, ...sourceRelPath.split('/'));
     const target = path.join(targetRoot, ...targetRelPath.split('/'));
+
     if (realFs.existsSync(target))
       throw Object.assign(new Error('simulated no-replace rename target exists'), { code: 'EEXIST' });
+
     const substituteAfterEffect =
       renameNoReplaceAfterEffectFault && sourceRelPath === 'source.bin' && targetRelPath === 'target.bin';
+
     const movedContents = substituteAfterEffect ? realFs.readFileSync(source) : undefined;
     realFs.renameSync(source, target);
+
     if (substituteAfterEffect) {
       renameNoReplaceAfterEffectFault = false;
       realFs.renameSync(target, target + '.displaced');
@@ -473,41 +542,52 @@ if (!isolated && !underStryker) {
   ): void {
     const sourceRoot = fdPaths.get(sourceRootFd);
     const targetRoot = fdPaths.get(targetRootFd);
+
     if (!sourceRoot || !targetRoot)
       throw Object.assign(new Error('unknown simulated replacement descriptor'), { code: 'EBADF' });
     const source = path.join(sourceRoot, ...sourceRelPath.split('/'));
     const target = path.join(targetRoot, ...targetRelPath.split('/'));
+
     if (cooperatingReaderAccess && cooperatingReaderTarget && !cooperatingReaderAttempted) {
       cooperatingReaderAttempted = true;
+
       try {
         cooperatingReaderAccess.readBytes(cooperatingReaderTarget, 'cooperating reader during publication');
       } catch (error) {
         cooperatingReaderError = error;
       }
     }
+
     if (publicationPauseBeforeAtomicRenameMs > 0) {
       const pause = publicationPauseBeforeAtomicRenameMs;
       publicationPauseBeforeAtomicRenameMs = 0;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
     }
+
     const failureMode = renameReplaceFailureMode;
     renameReplaceFailureMode = undefined;
     renameNoReplaceAfterEffectFault = false;
+
     if (failureMode === 'remove-target') {
       realFs.unlinkSync(target);
       recoveryProbeArmed = recoveryProbeFailureAt > 0;
+
       if (failRecoveryCloneAfterRenameFailure) {
         failRecoveryCloneAfterRenameFailure = false;
         cloneFailuresRemaining = 1;
       }
+
       throw Object.assign(new Error('simulated native replacement failure'), { code: 'EIO' });
     }
+
     realFs.renameSync(source, target);
+
     if (publicationPauseAfterAtomicRenameMs > 0) {
       const pause = publicationPauseAfterAtomicRenameMs;
       publicationPauseAfterAtomicRenameMs = 0;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
     }
+
     if (failureMode === 'after-effect')
       throw Object.assign(new Error('simulated native replacement outcome unknown'), { code: 'EIO' });
   }
@@ -517,27 +597,37 @@ if (!isolated && !underStryker) {
     renameNoReplace,
     renameReplace,
   });
+
   let candidateNativeBinding = simulatedNativeBinding;
   const processReport: unknown = process.report?.getReport?.();
+
   const reportHeader: unknown =
     typeof processReport === 'object' && processReport !== null && 'header' in processReport
       ? processReport.header
       : undefined;
+
   const glibcVersionRuntime =
     typeof reportHeader === 'object' &&
     reportHeader !== null &&
     'glibcVersionRuntime' in reportHeader &&
     typeof reportHeader.glibcVersionRuntime === 'string';
+
   const nativeLibc = glibcVersionRuntime ? 'gnu' : 'musl';
+
   const selectedNativeEntry = realFs.realpathSync(
     realRequire.resolve('@openclaw/fs-safe-linux-' + process.arch + '-' + nativeLibc),
   );
+
   const selectedNativeLoader = path.join(path.dirname(realRequire.resolve('@openclaw/fs-safe')), 'native.js');
+
   function fakeRequire(specifier: string): unknown {
     if (specifier === selectedNativeLoader) return { getNativeBinding: () => candidateNativeBinding };
+
     if (specifier === selectedNativeEntry) return simulatedNativeBinding;
+
     return realRequire(specifier);
   }
+
   fakeRequire.resolve = realRequire.resolve.bind(realRequire);
 
   await mock.module('node:fs', () => fakeFs);
@@ -549,10 +639,12 @@ if (!isolated && !underStryker) {
       const resolvedFile = realFs.realpathSync(absolutePath);
       const insideRoot = resolvedFile !== resolvedRoot && resolvedFile.startsWith(resolvedRoot + path.sep);
       const stats = realFs.lstatSync(absolutePath);
+
       if (!insideRoot || !stats.isFile() || resolvedFile !== path.resolve(absolutePath))
         return { ok: false, reason: 'unsafe simulated package file' };
       const fd = realFs.openSync(absolutePath, realFs.constants.O_RDONLY);
       fdPaths.set(fd, path.resolve(String(absolutePath)));
+
       return { ok: true, fd };
     },
     sameFileIdentity: (left: { dev: number; ino: number }, right: { dev: number; ino: number }) =>
@@ -573,6 +665,7 @@ if (!isolated && !underStryker) {
 
   const linuxSimulationSpecifier: string = '../src/config/safe-repository-access.ts?linux-simulation';
   const linuxSafeModule: unknown = await import(linuxSimulationSpecifier);
+
   if (!isSafeAccessSimulationModule(linuxSafeModule)) throw new Error('safe repository module exports are unavailable');
   const linuxSafe = linuxSafeModule;
   const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -580,14 +673,17 @@ if (!isolated && !underStryker) {
   function temporaryRoot(): string {
     const created = realFs.realpathSync(realFs.mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-linux-safe-')));
     roots.push(created);
+
     return created;
   }
 
   afterEach(() => {
     while (roots.length) {
       const root = roots.pop();
+
       if (root) realFs.rmSync(root, { recursive: true, force: true });
     }
+
     cloneFailuresRemaining = 0;
     cloneUnavailableRemaining = 0;
     cloneUnavailableCode = 'ENOTSUP';
@@ -633,9 +729,11 @@ if (!isolated && !underStryker) {
     test('rejects a native candidate that differs from the selected simulated module identity', async () => {
       const repositoryRoot = temporaryRoot();
       candidateNativeBinding = { ...simulatedNativeBinding };
+
       try {
         const mismatchSpecifier: string = '../src/config/safe-repository-access.ts?linux-simulation-native-mismatch';
         const deniedModule: unknown = await import(mismatchSpecifier);
+
         if (!isSafeAccessSimulationModule(deniedModule))
           throw new Error('safe repository module exports are unavailable');
         const denied = deniedModule;
@@ -650,6 +748,7 @@ if (!isolated && !underStryker) {
       const access = linuxSafe.requireSafeRepositoryAccess(repositoryRoot);
       access.ensureDirectory('data', 'data directory');
       const data = path.join(repositoryRoot, 'data');
+
       for (const name of ['a'.repeat(190), 'b'.repeat(191), 'я'.repeat(95) + 'c']) {
         const target = 'data/' + name;
         access.writeExclusive(target, 'before', 'long filename');
@@ -668,6 +767,7 @@ if (!isolated && !underStryker) {
         access.removeFile(target, 'long filename removal');
         expect(realFs.readdirSync(data)).toEqual([]);
       }
+
       const longName = 'd'.repeat(191);
       const shortName = 'vida-cas-' + hash(longName);
       const longBackup = '.' + shortName + '.11111111-1111-4111-8111-111111111111.cas-old-hashed';
@@ -694,16 +794,20 @@ if (!isolated && !underStryker) {
         () => access.directoryIdentity('data/missing', 'identity traversal fault'),
       ]) {
         const ownedBefore = new Set(fdPaths.keys());
+
         for (let attempt = 0; attempt < 25; attempt += 1) expect(fail).toThrow();
         const leaked = [...fdPaths.keys()].filter((fd) => !ownedBefore.has(fd));
+
         for (const fd of leaked) trackedClose(fd);
         expect(leaked).toHaveLength(0);
       }
 
       const ownedBefore = new Set(fdPaths.keys());
+
       for (let attempt = 0; attempt < 25; attempt += 1)
         expect(access.fileExists('data/missing/target.txt', 'existence traversal fault')).toBe(false);
       const leaked = [...fdPaths.keys()].filter((fd) => !ownedBefore.has(fd));
+
       for (const fd of leaked) trackedClose(fd);
       expect(leaked).toHaveLength(0);
     });
@@ -722,6 +826,7 @@ if (!isolated && !underStryker) {
       publicationPauseAfterAtomicRenameMs = 75;
       cooperatingReaderAccess = access;
       cooperatingReaderTarget = 'data/fallback.txt';
+
       const readerSource = `
         const fs = require('node:fs');
         const target = ${JSON.stringify(target)};
@@ -745,21 +850,26 @@ if (!isolated && !underStryker) {
         });
         process.stdin.resume();
       `;
+
       const reader = spawn(process.execPath, ['--eval', readerSource], {
         cwd: process.cwd(),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+
       let output = '';
       let stderr = '';
       reader.stdout.setEncoding('utf8').on('data', (chunk) => (output += chunk));
       reader.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
       await new Promise((resolve) => setTimeout(resolve, 25));
+
       try {
         access.replaceAtomic('data/fallback.txt', hash(before), after, 'fallback reader race');
       } finally {
         reader.stdin.end();
       }
+
       const closeEvent: unknown = await once(reader, 'close');
+
       if (!Array.isArray(closeEvent) || closeEvent.length !== 2) throw new Error('reader close event is malformed');
       const code: unknown = closeEvent[0];
       const signal: unknown = closeEvent[1];
@@ -770,6 +880,7 @@ if (!isolated && !underStryker) {
       expect(observation.next).toBeGreaterThan(0);
       expect(cooperatingReaderAttempted).toBe(true);
       expect(cooperatingReaderError).toBeInstanceOf(Error);
+
       if (!(cooperatingReaderError instanceof Error))
         throw new Error('cooperating reader did not report lock contention');
       expect(cooperatingReaderError.message).toMatch(/lock/);
@@ -790,6 +901,7 @@ if (!isolated && !underStryker) {
       ).toThrow(/failed|simulated/);
       expect(traversalRecoveryAttempted).toBe(true);
       expect(traversalRecoveryError).toBeInstanceOf(Error);
+
       if (!(traversalRecoveryError instanceof Error))
         throw new Error('recovery contender did not report lock contention');
       expect(traversalRecoveryError.message).toMatch(/lock/);
@@ -807,17 +919,22 @@ if (!isolated && !underStryker) {
         recoveryProbeCalls = 0;
         recoveryProbeArmed = false;
         let caught: unknown;
+
         try {
           access.replaceAtomic('data/probe.txt', hash('before'), 'after', 'probe replacement');
         } catch (error) {
           caught = error;
         }
+
         expect(caught).toBeInstanceOf(AggregateError);
+
         if (!(caught instanceof AggregateError)) throw new Error('expected both replacement and recovery failures');
         const aggregateErrors: unknown = caught.errors;
+
         if (!Array.isArray(aggregateErrors) || aggregateErrors.length !== 2) {
           throw new Error('replacement and recovery error rows are incomplete');
         }
+
         const primary: unknown = aggregateErrors[0];
         const recovery: unknown = aggregateErrors[1];
         expect(errorMessage(primary)).toBe('simulated native replacement failure');
@@ -833,6 +950,7 @@ if (!isolated && !underStryker) {
 
     test('real Linux FIFO and repeated traversal faults stay prompt and leak-free', () => {
       if (originalPlatform !== 'linux') return;
+
       const script = `
         const fs = require('node:fs');
         const os = require('node:os');
@@ -885,11 +1003,13 @@ if (!isolated && !underStryker) {
           fs.rmSync(root, { recursive: true, force: true });
         }
       `;
+
       const child = spawnSync(process.execPath, ['--eval', script], {
         cwd: process.cwd(),
         encoding: 'utf8',
         timeout: 5_000,
       });
+
       if (child.error || child.signal || child.status !== 0) {
         console.error(
           JSON.stringify({
@@ -902,6 +1022,7 @@ if (!isolated && !underStryker) {
           }),
         );
       }
+
       expect(child.error).toBeUndefined();
       expect(child.signal).toBeNull();
       expect(child.status).toBe(0);
@@ -909,18 +1030,23 @@ if (!isolated && !underStryker) {
 
     test('performs descriptor-bound reads, creates, locks, and compare-reserve-replace', async () => {
       const repositoryRoot = temporaryRoot();
+
       const flushPath = path.join(repositoryRoot, 'flush-probe.txt'),
         displaced = flushPath + '.displaced';
+
       realFs.writeFileSync(flushPath, 'owned flush');
       const flushFd = trackedOpen(flushPath, realFs.constants.O_RDONLY);
+
       try {
         expect(() => simulatedFsync(flushFd)).not.toThrow();
         expect(realFs.readFileSync(flushPath, 'utf8')).toBe('owned flush');
         realFs.renameSync(flushPath, displaced);
         realFs.writeFileSync(flushPath, 'foreign replacement');
+
         if (originalPlatform === 'win32') expect(() => simulatedFsync(flushFd)).toThrow(/identity changed/);
         expect(realFs.readFileSync(flushPath, 'utf8')).toBe('foreign replacement');
         expect(realFs.readFileSync(displaced, 'utf8')).toBe('owned flush');
+
         if (originalPlatform === 'win32') {
           realFs.unlinkSync(flushPath);
           realFs.mkdirSync(flushPath);
@@ -931,6 +1057,7 @@ if (!isolated && !underStryker) {
       } finally {
         trackedClose(flushFd);
       }
+
       const access = linuxSafe.requireSafeRepositoryAccess(repositoryRoot);
       expect(linuxSafe.safeRepositoryProviderAvailable).toBe(true);
       expect(access).toMatchObject({
@@ -961,11 +1088,13 @@ if (!isolated && !underStryker) {
       access.writeExclusive('data/race.txt', 'before', 'race file');
       removeRaceAccess = access;
       removeRaceActive = true;
+
       try {
         access.removeFile('data/race.txt', 'race file');
       } finally {
         removeRaceActive = false;
       }
+
       expect(removeRaceAttempted).toBe(true);
       expect(removeRaceError).toBeInstanceOf(linuxSafe.SafeRepositoryLockContentionError);
       expect(removeRaceError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_CONTENTION' });
@@ -1001,6 +1130,7 @@ if (!isolated && !underStryker) {
       renameNoReplaceAfterEffectFault = true;
 
       let failure: unknown;
+
       try {
         await access.moveNoReplaceAsync('move/source.bin', 'move/target.bin', hash('same bytes'), 'move test');
       } catch (error) {
@@ -1030,6 +1160,7 @@ if (!isolated && !underStryker) {
           expect(() =>
             contender.withExclusiveLock('data/operation.json', 'nested operation', () => undefined),
           ).toThrow();
+
           return 'locked';
         }),
       ).toBe('locked');
@@ -1076,6 +1207,7 @@ if (!isolated && !underStryker) {
       const access = linuxSafe.requireSafeRepositoryAccess(repositoryRoot);
       access.ensureDirectory('data', 'data directory');
       const old = new Date(Date.now() - 60_000);
+
       const lockPayload = (owner_pid: number) =>
         JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid, label: 'fixture' });
 
@@ -1141,6 +1273,7 @@ if (!isolated && !underStryker) {
       let lockBeforeIdentity: { dev: number; ino: number } | undefined;
       let guardBeforeIdentity: { dev: number; ino: number } | undefined;
       let releaseError: unknown;
+
       try {
         access.withExclusiveLock('data/release-blocked.lock', 'release blocked', () => {
           callbackCalls += 1;
@@ -1150,17 +1283,21 @@ if (!isolated && !underStryker) {
           realFs.mkdirSync(releaseGuard);
           const guardStats = realFs.lstatSync(releaseGuard);
           guardBeforeIdentity = { dev: guardStats.dev, ino: guardStats.ino };
+
           return 'held';
         });
       } catch (error: unknown) {
         releaseError = error;
       }
+
       expect(callbackCalls).toBe(1);
       expect(releaseError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_RELEASE_INCOMPLETE' });
       expect(errorMessage(releaseError)).toMatch(/release incomplete; exact lock custody retained/);
+
       if (!lockBeforeBytes || !lockBeforeIdentity || !guardBeforeIdentity) {
         throw new Error('release fixture did not capture its lock and guard ownership');
       }
+
       expect(realFs.readFileSync(releaseBlocked).equals(lockBeforeBytes)).toBe(true);
       expect(realFs.lstatSync(releaseBlocked)).toMatchObject(lockBeforeIdentity);
       expect(realFs.lstatSync(releaseGuard).isDirectory()).toBe(true);
@@ -1180,11 +1317,13 @@ if (!isolated && !underStryker) {
           const ownerStats = realFs.lstatSync(changedOwner);
           changedOwnerIdentity = { dev: ownerStats.dev, ino: ownerStats.ino };
           realFs.writeFileSync(changedOwner, changedOwnerPayload);
+
           return 'changed';
         }),
       ).toBe('changed');
       expect(changedOwnerCallbacks).toBe(1);
       expect(realFs.readFileSync(changedOwner, 'utf8')).toBe(changedOwnerPayload);
+
       if (!changedOwnerIdentity) throw new Error('changed-owner fixture did not capture lock identity');
       expect(realFs.lstatSync(changedOwner)).toMatchObject(changedOwnerIdentity);
       expect(realFs.existsSync(changedOwner + '.reclaim')).toBe(false);
@@ -1203,6 +1342,7 @@ if (!isolated && !underStryker) {
       access.ensureDirectory('data', 'data directory');
       const data = path.join(repositoryRoot, 'data');
       const old = new Date(Date.now() - 60_000);
+
       const staleLock = (name: string) => {
         const target = path.join(data, name + '.lock');
         realFs.writeFileSync(
@@ -1210,8 +1350,10 @@ if (!isolated && !underStryker) {
           JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: 2_147_483_647 }),
         );
         realFs.utimesSync(target, old, old);
+
         return target;
       };
+
       const guard = (
         lockPath: string,
         owner: string | undefined,
@@ -1220,14 +1362,19 @@ if (!isolated && !underStryker) {
         const guardPath = lockPath + '.reclaim';
         realFs.mkdirSync(guardPath);
         const ownerPath = path.join(guardPath, 'owner.json');
+
         if (owner !== undefined) realFs.writeFileSync(ownerPath, owner);
+
         if (extraEntry) realFs.writeFileSync(path.join(guardPath, 'unexpected.tmp'), 'preserve');
         realFs.utimesSync(guardPath, old, old);
+
         if (realFs.existsSync(ownerPath)) realFs.utimesSync(ownerPath, old, old);
+
         return guardPath;
       };
 
       const liveLock = staleLock('live-guard.lock');
+
       const liveGuard = guard(
         liveLock,
         JSON.stringify({
@@ -1237,6 +1384,7 @@ if (!isolated && !underStryker) {
           acquired_at: old.toISOString(),
         }),
       );
+
       expect(() => access.withExclusiveLock('data/live-guard.lock', 'live guard lock', () => undefined)).toThrow(
         /reclaim/,
       );
@@ -1252,6 +1400,7 @@ if (!isolated && !underStryker) {
       expect(realFs.readFileSync(path.join(malformedGuard, 'owner.json'), 'utf8')).toBe('{invalid json');
 
       const mixedLock = staleLock('mixed-guard.lock');
+
       const mixedGuard = guard(
         mixedLock,
         JSON.stringify({
@@ -1262,6 +1411,7 @@ if (!isolated && !underStryker) {
         }),
         { extraEntry: true },
       );
+
       expect(() => access.withExclusiveLock('data/mixed-guard.lock', 'mixed guard lock', () => undefined)).toThrow(
         /reclaim/,
       );
@@ -1278,11 +1428,13 @@ if (!isolated && !underStryker) {
       realFs.writeFileSync(sentinel, 'preserve');
       const guardPath = path.join(repositoryRoot, 'data', 'unsafe.lock.lock.reclaim');
       let linkedOutside = false;
+
       try {
         realFs.symlinkSync(outsideRoot, guardPath, 'junction');
         linkedOutside = true;
       } catch (error: unknown) {
         const code = errorCode(error);
+
         if (!code || !['EPERM', 'ENOTSUP', 'EACCES'].includes(code)) throw error;
         realFs.writeFileSync(guardPath, 'preserve');
       }
@@ -1291,6 +1443,7 @@ if (!isolated && !underStryker) {
         /reclaim guard is unsafe/,
       );
       expect(realFs.readFileSync(sentinel, 'utf8')).toBe('preserve');
+
       if (linkedOutside) expect(realFs.lstatSync(guardPath).isSymbolicLink()).toBe(true);
       else expect(realFs.readFileSync(guardPath, 'utf8')).toBe('preserve');
       expect(realFs.existsSync(path.join(repositoryRoot, 'data', 'unsafe.lock.lock'))).toBe(false);
@@ -1307,6 +1460,7 @@ if (!isolated && !underStryker) {
       );
       expect(realFs.readFileSync(path.join(repositoryRoot, 'data', 'clone.txt'), 'utf8')).toBe('before');
       const backup = realFs.readdirSync(path.join(repositoryRoot, 'data')).find((name) => name.endsWith('.cas-old'));
+
       if (!backup) throw new Error('private backup was not created');
       expect(realFs.readFileSync(path.join(repositoryRoot, 'data', backup), 'utf8')).toBe('foreign');
       expect(() => access.readText('data/clone.txt', 'unresolved clone backup')).toThrow();
@@ -1319,6 +1473,7 @@ if (!isolated && !underStryker) {
         access.ensureDirectory('data', 'data directory');
         access.writeExclusive('data/fallback.txt', 'before', 'original');
         const data = path.join(repositoryRoot, 'data');
+
         if (recovery === 'orphan') {
           realFs.renameSync(
             path.join(data, 'fallback.txt'),
@@ -1327,6 +1482,7 @@ if (!isolated && !underStryker) {
         } else {
           renameReplaceFailureMode = 'remove-target';
         }
+
         cloneUnavailableRemaining = 3;
         substituteRestoredTarget = true;
         expect(() => access.replaceAtomic('data/fallback.txt', hash('before'), 'after', 'restore race')).toThrow();
@@ -1335,6 +1491,7 @@ if (!isolated && !underStryker) {
         const backups = realFs.readdirSync(data).filter((name) => name.endsWith('.cas-old'));
         expect(backups).toHaveLength(1);
         const backup = backups[0];
+
         if (!backup) throw new Error('original recovery backup was not retained');
         expect(realFs.readFileSync(path.join(data, backup), 'utf8')).toBe('before');
         expect(() => access.readText('data/fallback.txt', 'unresolved recovery backup')).toThrow();
@@ -1345,6 +1502,7 @@ if (!isolated && !underStryker) {
       const repositoryRoot = temporaryRoot();
       const access = linuxSafe.requireSafeRepositoryAccess(repositoryRoot);
       access.ensureDirectory('data', 'data directory');
+
       for (const code of ['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV']) {
         access.writeExclusive('data/fallback.txt', 'before', 'copy source');
         cloneUnavailableCode = code;
@@ -1354,6 +1512,7 @@ if (!isolated && !underStryker) {
         expect(access.readText('data/fallback.txt', 'copied file')).toBe('after-copy');
         access.removeFile('data/fallback.txt', 'copied file');
       }
+
       access.writeExclusive('data/fallback.txt', 'original', 'copy source');
       realFs.renameSync(
         path.join(repositoryRoot, 'data', 'fallback.txt'),
@@ -1375,15 +1534,18 @@ if (!isolated && !underStryker) {
         copyWriteFault = mode === 'zero' || mode === 'foreign' ? mode : 'error';
         copyCleanupFault = mode === 'cleanup-error';
         expect(() => access.replaceAtomic('data/fallback.txt', hash('before'), 'after', 'fallback')).toThrow();
+
         if (mode === 'error' || mode === 'zero') {
           expect(access.readText('data/fallback.txt', 'restored copy')).toBe('before');
           expect(realFs.readdirSync(path.join(repositoryRoot, 'data'))).toEqual(['fallback.txt']);
         } else {
           expect(realFs.readFileSync(path.join(repositoryRoot, 'data', 'fallback.txt'), 'utf8')).toBe('before');
           expect(() => access.readText('data/fallback.txt', 'unresolved private backup')).toThrow();
+
           const backup = realFs
             .readdirSync(path.join(repositoryRoot, 'data'))
             .find((name) => name.endsWith('.cas-old'));
+
           if (!backup) throw new Error('failed copy backup was not retained');
           expect(backup).toBeDefined();
           expect(realFs.readFileSync(path.join(repositoryRoot, 'data', backup), 'utf8')).toBe(
@@ -1445,9 +1607,11 @@ if (!isolated && !underStryker) {
       ).toThrow(/path or content changed|orphan backup recovery is ambiguous/);
       expect(realFs.readFileSync(path.join(data, 'unlinked-temp.txt'), 'utf8')).toBe('foreign');
       expect(() => access.readText('data/unlinked-temp.txt', 'unresolved prepublication backup')).toThrow();
+
       const preservedBackup = realFs
         .readdirSync(data)
         .find((name) => name.startsWith('.unlinked-temp.txt.') && name.endsWith('.cas-old'));
+
       if (!preservedBackup) throw new Error('prepublication backup was not retained');
       expect(realFs.readFileSync(path.join(data, preservedBackup), 'utf8')).toBe('before');
 
@@ -1479,9 +1643,11 @@ if (!isolated && !underStryker) {
         /simulated/,
       );
       expect(() => access.readText('data/restore-fails.txt', 'unresolved failed recovery')).toThrow();
+
       const failedRecoveryBackup = realFs
         .readdirSync(data)
         .find((name) => name.startsWith('.restore-fails.txt.') && name.endsWith('.cas-old'));
+
       if (!failedRecoveryBackup) throw new Error('failed recovery backup was not retained');
       expect(realFs.readFileSync(path.join(data, failedRecoveryBackup), 'utf8')).toBe('before');
 

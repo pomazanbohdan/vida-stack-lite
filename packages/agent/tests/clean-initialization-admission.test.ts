@@ -48,6 +48,7 @@ import { retryPendingWorkspaceDatabaseCloses } from '../src/config/workspace-dat
 
 const hostRelative = '.vida/host.sqlite';
 const workflowRelative = '.vida/mastra.sqlite';
+
 const hostBinding: MaintenanceFenceBinding = {
   schema: 'MaintenanceFenceBinding/v1',
   project_ids: ['fixture-project'],
@@ -58,6 +59,7 @@ const hostBinding: MaintenanceFenceBinding = {
   closure_digest: 'e'.repeat(64),
   bundle_digest: 'f'.repeat(64),
 };
+
 const hostFenceVerifier = {
   principal: 'fixture:clean-init-host-admission',
   projectIds: ['fixture-project'],
@@ -84,6 +86,7 @@ async function withNativeHostFence<T>(
   workflow.close();
   let ownerOpen = true;
   let passed = false;
+
   try {
     const result = await run({
       root,
@@ -94,7 +97,9 @@ async function withNativeHostFence<T>(
         ownerOpen = false;
       },
     });
+
     passed = true;
+
     return result;
   } finally {
     if (passed) {
@@ -135,6 +140,7 @@ test('native held Host admission rechecks the real fence under one exclusive gat
   await withNativeHostFence(async ({ root, receipt, closeHostOwner }) => {
     let operations = 0;
     let admittedCapability: CleanInitializationHostAdmissionCapability | undefined;
+
     const result = await withCleanInitializationHostAdmission(
       requestFor(root, receipt, closeHostOwner, async (capability) => {
         operations += 1;
@@ -149,6 +155,7 @@ test('native held Host admission rechecks the real fence under one exclusive gat
         expect(() =>
           assertCleanInitializationHostAdmission(capability, root, digest, hostBinding.operation_id + '-other'),
         ).toThrow(/operation/u);
+
         return 'admitted';
       }),
     );
@@ -197,6 +204,7 @@ test('native Host admission refuses a replaced Host file between receipt checks'
             },
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
           ),
@@ -221,6 +229,7 @@ test('native Host capability rejects a replaced Host path during callback', asyn
             renameSync(hostPath, original);
             renameSync(replacement, hostPath);
             assertCleanInitializationHostAdmission(capability, root, digest, hostBinding.operation_id);
+
             return 'incorrectly admitted';
           }),
         ),
@@ -246,6 +255,7 @@ test('native Host admission refuses a mismatched fence binding before owner clos
             },
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
             { expectedFenceBinding: changedBinding },
@@ -264,6 +274,7 @@ test('native Host admission refuses a mismatched fence binding before owner clos
             closeHostOwner,
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
             { operationId: 'foreign-operation' },
@@ -281,6 +292,7 @@ test('native Host admission refuses a mismatched fence binding before owner clos
             closeHostOwner,
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
             { workspaceId: 'f'.repeat(64) },
@@ -309,6 +321,7 @@ test('native Host admission refuses a receipt from another real Host root', asyn
               },
               async () => {
                 operations += 1;
+
                 return 'incorrectly admitted';
               },
             ),
@@ -336,6 +349,7 @@ test('native Host admission preserves a caller owner-close failure before operat
             },
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
           ),
@@ -351,39 +365,48 @@ test('native Host source close failure retains the captured gate owner until nat
     const closeFailure = new Error('captured Host source close failed once');
     const originalQuery = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
     const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
+
     const originalAssertFence = Reflect.get(
       HostStateStore.prototype,
       'assertMaintenanceFence',
     ) as typeof HostStateStore.prototype.assertMaintenanceFence;
+
     let callerOwnerClosed = false;
     let observingFence = false;
     let injected = false;
     let operations = 0;
     let caught: unknown;
     const retainedSources = new Set<Database>();
+
     const observedQuery = function (this: Database, sql: string) {
       if (observingFence) retainedSources.add(this);
+
       return Reflect.apply(originalQuery, this, [sql]) as object;
     } as unknown as typeof Database.prototype.query;
+
     const observedAssertFence = function (this: HostStateStore, actualReceipt: MaintenanceFenceReceipt) {
       observingFence = callerOwnerClosed;
+
       try {
         return Reflect.apply(originalAssertFence, this, [actualReceipt]);
       } finally {
         observingFence = false;
       }
     };
+
     const observedClose = function (this: Database, throwOnError?: boolean): void {
       if (callerOwnerClosed && retainedSources.has(this) && !injected) {
         injected = true;
         throw closeFailure;
       }
+
       return Reflect.apply(originalClose, this, [throwOnError]);
     } as typeof Database.prototype.close;
 
     Database.prototype.query = observedQuery;
     Database.prototype.close = observedClose;
     HostStateStore.prototype.assertMaintenanceFence = observedAssertFence;
+
     try {
       try {
         await withCleanInitializationHostAdmission(
@@ -396,6 +419,7 @@ test('native Host source close failure retains the captured gate owner until nat
             },
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
           ),
@@ -422,10 +446,12 @@ test('native Host admission refuses a stale generation receipt before owner clos
   await withNativeHostFence(async ({ root, receipt, closeHostOwner }) => {
     let ownerCloses = 0;
     let operations = 0;
+
     const staleReceipt: MaintenanceFenceReceipt = {
       ...receipt,
       fence: { ...receipt.fence, generation: receipt.fence.generation + 1 },
     };
+
     await Promise.resolve(
       expect(
         withCleanInitializationHostAdmission(
@@ -438,6 +464,7 @@ test('native Host admission refuses a stale generation receipt before owner clos
             },
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
             { receipt: staleReceipt },
@@ -447,10 +474,12 @@ test('native Host admission refuses a stale generation receipt before owner clos
     );
     expect(ownerCloses).toBe(0);
     expect(operations).toBe(0);
+
     const releasedStatusReceipt: MaintenanceFenceReceipt = {
       ...receipt,
       fence: { ...receipt.fence, status: 'released' },
     };
+
     await Promise.resolve(
       expect(
         withCleanInitializationHostAdmission(
@@ -460,6 +489,7 @@ test('native Host admission refuses a stale generation receipt before owner clos
             closeHostOwner,
             async () => {
               operations += 1;
+
               return 'incorrectly admitted';
             },
             { receipt: releasedStatusReceipt },
@@ -476,6 +506,7 @@ test('native Host admission fails before operation when another real storage rea
     const reader = acquireStorageReadAdmission(root, digest, hostRelative);
     let ownerCloses = 0;
     let operations = 0;
+
     try {
       await Promise.resolve(
         expect(
@@ -489,6 +520,7 @@ test('native Host admission fails before operation when another real storage rea
               },
               async () => {
                 operations += 1;
+
                 return 'incorrectly admitted';
               },
             ),
@@ -512,15 +544,19 @@ test('native Host admission drains the exact local workflow client before exclus
     client.close = () => {
       closeCalls += 1;
       closed = true;
+
       return realClose();
     };
+
     try {
       const result = await withCleanInitializationHostAdmission(
         requestFor(root, receipt, closeHostOwner, async (capability) => {
           assertCleanInitializationHostAdmission(capability, root, digest, hostBinding.operation_id);
+
           return 'admitted after local workflow drain';
         }),
       );
+
       expect(result).toBe('admitted after local workflow drain');
       expect(closeCalls).toBe(1);
       expect(closed).toBe(true);
@@ -565,10 +601,13 @@ function v2PendingBytes(root: string, workspaceId: string, operationId: string):
   const target = `${archiveRoot}/AGENTS.md`;
   const containers = new Set<string>();
   const parts = target.split('/');
+
   for (let count = 1; count < parts.length; count += 1) {
     const parent = parts.slice(0, count).join('/');
+
     if (parent !== '.agent') containers.add(parent);
   }
+
   return Buffer.from(
     JSON.stringify(
       sealCleanInitializationOperationV2({
@@ -607,6 +646,7 @@ function v2PendingBytes(root: string, workspaceId: string, operationId: string):
 
 function v1PendingBytes(root: string, workspaceId: string, operationId: string): Buffer {
   const archiveRoot = `.agent/clean-initialization-history/${operationId}/payload`;
+
   return Buffer.from(
     JSON.stringify(
       sealCleanInitializationOperation({
@@ -643,6 +683,7 @@ function writePending(root: string, bytes: Uint8Array): string {
   const absolute = path.join(root, pendingPath);
   mkdirSync(path.dirname(absolute), { recursive: true });
   writeFileSync(absolute, bytes);
+
   return absolute;
 }
 
@@ -657,9 +698,11 @@ function expectSameBytes(actual: Uint8Array, expected: Uint8Array): void {
 async function withFreshFixture<T>(prefix: string, run: (root: string) => Promise<T>): Promise<T> {
   const root = await makeFreshRepository(prefix);
   let passed = false;
+
   try {
     const result = await run(root);
     passed = true;
+
     return result;
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
@@ -706,6 +749,7 @@ test('joins the verifier result to a live exclusive init/config proof', async ()
   let expired: (() => void) | undefined;
   let verifierOwner: { captureSource(database: import('bun:sqlite').Database): void } | undefined;
   const verifierResult = Symbol('verifier-result');
+
   try {
     let verified = false;
     await withExclusiveStorageInitConfigAdmission(
@@ -714,6 +758,7 @@ test('joins the verifier result to a live exclusive init/config proof', async ()
       (sourceOwner) => {
         verified = true;
         verifierOwner = sourceOwner;
+
         return verifierResult;
       },
       async (proof) => {
@@ -721,6 +766,7 @@ test('joins the verifier result to a live exclusive init/config proof', async ()
         expect(verified).toBe(true);
         expect(proof.fence).toBe(verifierResult);
         const observedVerifierOwner = verifierOwner;
+
         if (!observedVerifierOwner) throw new Error('Expected the verifier source owner to be captured');
         expect(proof.captureSource === observedVerifierOwner.captureSource).toBe(true);
         assertInitConfigAdmission(proof, root, workspaceId);
@@ -743,6 +789,7 @@ test('joins the verifier result to a live exclusive init/config proof', async ()
 test('initial journal publication still refuses every present pending image', async () => {
   const workspaceId = digest;
   const operationId = 'op-publication-lock';
+
   const cases = [
     { bytes: (root: string) => v2PendingBytes(root, workspaceId, operationId) },
     { bytes: (root: string) => v1PendingBytes(root, workspaceId, operationId) },
@@ -751,6 +798,7 @@ test('initial journal publication still refuses every present pending image', as
       bytes: (root: string) => v2PendingBytes(path.join(root, 'foreign-root'), workspaceId, operationId),
     },
   ];
+
   for (const item of cases) {
     await withFreshFixture('clean-init-publication-lock-', async (root) => {
       const bytes = item.bytes(root);
@@ -795,11 +843,14 @@ test('effect locks admit only the exact own v2 image and snapshot caller bytes',
           expect(operation.operation_id).toBe(operationId);
           expect(operation.root).toBe(root);
           expect(operation.workspace_id).toBe(workspaceId);
+
           return operation.phase;
         },
       );
+
       const firstByte = callerBytes[0];
       expect(firstByte).toBeDefined();
+
       if (firstByte === undefined) throw new Error('Expected non-empty caller-owned pending bytes');
       callerBytes[0] = firstByte ^ 0xff;
       await Promise.resolve(expect(effect).resolves.toBe('intent'));
@@ -825,11 +876,13 @@ test('effect locks refuse a changed pending-byte preimage without effects', asyn
 test('effect locks refuse foreign root, workspace, or operation bindings', async () => {
   const workspaceId = digest;
   const operationId = 'op-effect-binding';
+
   const cases = [
     { root: (root: string) => path.join(root, 'foreign-root'), workspace: workspaceId, recordOperation: operationId },
     { root: (root: string) => root, workspace: 'b'.repeat(64), recordOperation: operationId },
     { root: (root: string) => root, workspace: workspaceId, recordOperation: 'op-foreign' },
   ];
+
   for (const item of cases) {
     await withFreshFixture('clean-init-effect-binding-', async (root) => {
       const bytes = v2PendingBytes(item.root(root), item.workspace, item.recordOperation);
@@ -843,10 +896,12 @@ test('effect locks refuse foreign root, workspace, or operation bindings', async
 test('effect locks refuse invalid and legacy v1 journals without effects', async () => {
   const workspaceId = digest;
   const operationId = 'op-effect-decoder';
+
   const cases = [
     { bytes: () => Buffer.from('{ invalid') },
     { bytes: (root: string) => v1PendingBytes(root, workspaceId, operationId) },
   ];
+
   for (const item of cases) {
     await withFreshFixture('clean-init-effect-decoder-', async (root) => {
       const bytes = item.bytes(root);
@@ -938,20 +993,25 @@ test('effect locks refuse forged and expired proofs without effects', async () =
 test('ordinary initializeProject refuses executorModel before any project file effects', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'clean-init-executor-model-'));
   let passed = false;
+
   try {
     const entriesBefore = readdirSync(root).sort();
+
     const request = {
       projectRoot: root,
       repository: 'clean-init-executor-boundary',
       projectMappings: ['executor-boundary=.'],
       executorModel: 'swe-2-flash-medium',
     };
+
     let failure: unknown;
+
     try {
       await initializeProject(request);
     } catch (error) {
       failure = error;
     }
+
     if (!(failure instanceof Error)) throw new Error('Expected initializeProject to reject executorModel');
     expect(failure.message).toBe('Executor model requires a witnessed clean initialization');
     expect(readdirSync(root).sort()).toEqual(entriesBefore);

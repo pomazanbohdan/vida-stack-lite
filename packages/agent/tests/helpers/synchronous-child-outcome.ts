@@ -12,6 +12,7 @@ export function requireSynchronousChildSuccess(
   completionMarker: string,
 ): void {
   const output = `${String(result.stdout ?? '')}\n${String(result.stderr ?? '')}`;
+
   if (result.error !== undefined || result.signal !== null || result.status !== 0 || !output.includes(completionMarker))
     throw new Error(
       `Child test did not complete successfully: ${completionMarker}; status=${String(result.status)}; ` +

@@ -13,30 +13,36 @@ const paths = { sources: [source], tests: [selectedTest, unselectedTest] };
 
 test('published child admission binds synthetic subject paths, hashes and parent independently from module loads', async () => {
   const module = await import('../tooling/published-coverage-inputs.ts');
+
   const files = [
     'tooling/coverage-gate.mjs',
     'tooling/crap-gate.mjs',
     'tooling/mutation-gate.mjs',
     'tooling/run-bun-native-coverage.mjs',
   ];
+
   const fixture = module.publishedFixtureIdentity(
     files,
     new Map(files.map((file) => [file, { mode: '100644', id: '7a85ea4df37734c24dc10ccd171c24e536735fa4' }])),
     new Map(files.map((file) => [file, Buffer.from('published\n')])),
   );
+
   const options = {
     runId: 'published-admission',
     parentPid: process.pid,
     fixtureFingerprint: createHash('sha256').update(JSON.stringify(fixture)).digest('hex'),
     maxOutputBytes: 1024,
   };
+
   const observer = createFixtureChildObserver(childApis, options);
   observer.apis.spawnSync(process.execPath, ['-e', 'process.exitCode=1'], { encoding: 'utf8' });
   const observed = observer.finish();
   const original = observed.children[0];
+
   if (!original) throw new Error('Expected the real API control record.');
   const fixtureRoot = path.join(process.cwd(), 'synthetic-published-fixture');
   // Pure receipt validation fixtures, not claims that these subjects executed.
+
   const children = fixture.inputs.map((entry, index) => ({
     ...original,
     id: index + 1,
@@ -45,14 +51,17 @@ test('published child admission binds synthetic subject paths, hashes and parent
     cwd: fixtureRoot,
     entrypoint: { kind: 'file' as const, path: path.join(fixtureRoot, entry.path), value_sha256: entry.sha256 },
   }));
+
   const receipt = {
     run_id: options.runId,
     pid: process.pid,
     fixture_children: { ...observed, children, launch_count: children.length },
   };
+
   expect(() => module.assertPublishedFixtureChildren(fixture, receipt, fixtureRoot)).not.toThrow();
   expect(() => module.assertPublishedFixtureChildren(undefined, {})).not.toThrow();
   expect(() => module.assertPublishedFixtureChildren(undefined, receipt)).toThrow();
+
   for (const invalid of [
     {},
     { ...receipt, pid: 0 },
@@ -62,6 +71,7 @@ test('published child admission binds synthetic subject paths, hashes and parent
   ])
     expect(() => module.assertPublishedFixtureChildren(fixture, invalid, fixtureRoot)).toThrow();
   expect(() => module.assertPublishedFixtureChildren(fixture, receipt)).toThrow(/root/);
+
   for (const input of fixture.inputs) {
     expect(() =>
       module.assertPublishedFixtureChildren(
@@ -70,6 +80,7 @@ test('published child admission binds synthetic subject paths, hashes and parent
         fixtureRoot,
       ),
     ).toThrow(/required subject input/);
+
     for (const changed of ['path', 'value_sha256']) {
       const corrupt = {
         ...receipt,
@@ -88,6 +99,7 @@ test('published child admission binds synthetic subject paths, hashes and parent
           ),
         },
       };
+
       expect(() => module.assertPublishedFixtureChildren(fixture, corrupt, fixtureRoot)).toThrow(/not observed/);
     }
   }
@@ -120,6 +132,7 @@ test.each(['sources', 'tests'] as const)('published input binding rejects missin
   const missing = { ...paths, [kind]: paths[kind].slice(1) };
   const added = { ...paths, [kind]: [...paths[kind], 'foreign.ts'] };
   const duplicate = { ...paths, [kind]: [...paths[kind], ...paths[kind]] };
+
   for (const actual of [missing, added, duplicate])
     expect(() => assertPublishedCoverageInputs(paths, actual, inputs(), inputs())).toThrow(/path set differs/);
   expect(() => assertPublishedCoverageInputs(duplicate, paths, inputs(), inputs())).toThrow(/path set differs/);
@@ -168,6 +181,7 @@ test('published Git batch rejects wrong identity, nonblob, malformed sizes and m
 
 test('published Git batch rejects truncated bodies, framing drift, trailing bytes and excess byte budgets', () => {
   const valid = batchRecord(firstId, Buffer.from('ab'));
+
   for (const bytes of [
     valid.subarray(0, -1),
     Buffer.from(`${firstId} blob 2\na\n`),
@@ -183,6 +197,7 @@ test('published Git batch rejects truncated bodies, framing drift, trailing byte
 test('published Git batch rejects invalid bounds and ambiguous request identities', () => {
   expect(() => parsePublishedGitBatch(Buffer.alloc(0), [firstId, firstId], 1, 1)).toThrow(/bounds or object/);
   expect(() => parsePublishedGitBatch(Buffer.alloc(0), ['not-an-object'], 1, 1)).toThrow(/object identity/);
+
   for (const bound of [-1, 0.5, Infinity, Number.NaN]) {
     expect(() => parsePublishedGitBatch(Buffer.alloc(0), [], bound, 1)).toThrow(/bounds/);
     expect(() => parsePublishedGitBatch(Buffer.alloc(0), [], 1, bound)).toThrow(/bounds/);
@@ -219,6 +234,7 @@ test('published fixture identity rejects ambiguous paths, symlinks, missing byte
   const file = 'tooling/coverage-gate.mjs';
   const bytes = new Map([[file, Buffer.from('original')]]);
   const tree = new Map([[file, { mode: '100644', id: '94f3610c08588440112ed977376f26a8fba169b0' }]]);
+
   for (const paths of [
     [],
     [file, file],
@@ -227,6 +243,7 @@ test('published fixture identity rejects ambiguous paths, symlinks, missing byte
     ['tooling\\coverage-gate.mjs'],
   ])
     expect(() => module.publishedFixtureIdentity(paths, tree, bytes)).toThrow();
+
   for (const entry of [
     { mode: '120000', id: firstId },
     { mode: '100644', id: 'wrong' },
@@ -239,12 +256,15 @@ test('published fixture decoder rejects wrong roots, commits and omitted or dupl
   const module = await import('../tooling/published-coverage-inputs.ts');
   expect(module.parsePublishedFixtureIdentity).toBeFunction();
   const file = 'tooling/crap-gate.mjs';
+
   const identity = module.publishedFixtureIdentity(
     [file],
     new Map([[file, { mode: '100644', id: '7a85ea4df37734c24dc10ccd171c24e536735fa4' }]]),
     new Map([[file, Buffer.from('published\n')]]),
   );
+
   expect(module.parsePublishedFixtureIdentity(JSON.parse(JSON.stringify(identity)))).toEqual(identity);
+
   for (const bad of [
     null,
     {},
@@ -264,14 +284,17 @@ test('published fixture process proof rejects missing, duplicated and wrong-root
   const module = await import('../tooling/published-coverage-inputs.ts');
   expect(module.assertPublishedFixtureProcess).toBeFunction();
   const file = 'tests/selected.test.mjs';
+
   const identity = module.publishedFixtureIdentity(
     [file],
     new Map([[file, { mode: '100644', id: 'b4b7d9a92e88f3c95ef621a118346df66858292f' }]]),
     new Map([[file, Buffer.from('test subject')]]),
   );
+
   const input = { root_id: 'published_fixture', path: file, sha256: identity.inputs[0]?.sha256 };
   const receipt = { published_fixture: identity, loaded_fixture_inputs: [input] };
   expect(() => module.assertPublishedFixtureProcess(identity, receipt, [file])).not.toThrow();
+
   for (const bad of [
     {},
     { ...receipt, loaded_fixture_inputs: [] },

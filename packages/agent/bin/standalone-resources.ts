@@ -31,7 +31,9 @@ export interface ResourceIndexEntry {
   readonly sha256: string;
   readonly bytes: number;
 }
+
 type EmbeddedResourceFiles = Map<string, Blob>;
+
 interface ResourceDirectoryEntry {
   readonly name: string;
   isSymbolicLink(): boolean;
@@ -40,20 +42,25 @@ interface ResourceDirectoryEntry {
 }
 
 export const resourceDigest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
 export function discoveryResourceIdentity(index: readonly ResourceIndexEntry[]) {
   const owned = new Set(standaloneDiscoveryFiles);
+
   const selected = index
     .filter((entry) => owned.has(entry.path) || entry.path.startsWith('instructions/'))
     .map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))
     .sort((a, b) => a.path.localeCompare(b.path, 'en'));
+
   return { index: selected, payloadId: resourceDigest(JSON.stringify(selected)) };
 }
+
 export const resourceEntryExists = (file: string) => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 const unsafeResourceComponents = Object.freeze(['', '.', '..']);
 
 export function resourcePath(value: string) {
   assert.ok(typeof value === 'string' && value.length > 0 && !path.isAbsolute(value), 'Resource path must be relative');
   assert.ok(value.split('/').every(isSafeResourceComponent), 'Resource path is unsafe');
+
   return value;
 }
 
@@ -68,23 +75,29 @@ function isSafeResourceComponent(part: string) {
 
 function hasControlCharacter(value: string) {
   for (let index = 0; index < value.length; index++) if (value.charCodeAt(index) < 32) return true;
+
   return false;
 }
 
 function inspectResourceDirectory(directory: string, create = false): Stats {
   assert.equal(path.resolve(directory), directory, 'Resource directory must be canonical and absolute');
   const parent = path.dirname(directory);
+
   if (parent !== directory) inspectResourceDirectory(parent, create);
   let info = lstatSync(directory, { throwIfNoEntry: false });
+
   if (create && !info) {
     try {
       mkdirSync(directory, { mode: 0o700 });
     } catch (error) {
       if (!hasErrorCode(error, 'EEXIST')) throw error;
     }
+
     info = lstatSync(directory);
   }
+
   assert.ok(info?.isDirectory() && !info.isSymbolicLink(), 'Resource directory is linked or missing');
+
   return info!;
 }
 
@@ -99,6 +112,7 @@ function hasErrorCode(error: unknown, code: string) {
 function privateDirectory(directory: string) {
   const info = inspectResourceDirectory(directory);
   // Standard POSIX metadata is available only on those runtimes. This is not a Windows ACL or sandbox claim.
+
   if (typeof process.getuid === 'function')
     assert.ok(info.uid === process.getuid() && (info.mode & 0o077) === 0, 'Resource cache permissions are not private');
 }
@@ -106,11 +120,13 @@ function privateDirectory(directory: string) {
 function readIndexedBytes(descriptor: number, size: number): Buffer {
   const bytes = Buffer.allocUnsafe(size);
   let offset = 0;
+
   while (offset < size) {
     const count = readSync(descriptor, bytes, offset, size - offset, null);
     assert.ok(count > 0, 'Resource changed during read');
     offset += count;
   }
+
   return bytes;
 }
 
@@ -125,19 +141,24 @@ function readResourceAt(file: string, relative: string, expectedBytes?: number) 
     before.isFile() && !before.isSymbolicLink() && before.nlink === 1,
     `Resource file must be regular and unlinked: ${relative}`,
   );
+
   if (expectedBytes !== undefined) assert.equal(before.size, expectedBytes, 'Resource payload differs');
   const descriptor = openSync(file, 'r');
   let outcome: { readonly ok: true; readonly value: Buffer } | { readonly ok: false; readonly error: unknown };
   let closeFailure: { readonly error: unknown } | undefined;
+
   try {
     const opened = fstatSync(descriptor);
     assert.ok(
       opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1,
       'Resource identity changed',
     );
+
     if (expectedBytes !== undefined) assert.equal(opened.size, expectedBytes, 'Resource payload differs');
+
     const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
       after = lstatSync(file);
+
     assert.ok(
       after.dev === opened.dev &&
         after.ino === opened.ino &&
@@ -156,12 +177,15 @@ function readResourceAt(file: string, relative: string, expectedBytes?: number) 
       closeFailure = { error };
     }
   }
+
   if (closeFailure) {
     if (!outcome.ok)
       throw new AggregateError([outcome.error, closeFailure.error], 'Standalone resource read and close failed');
     throw closeFailure.error;
   }
+
   if (!outcome.ok) throw outcome.error;
+
   return outcome.value;
 }
 
@@ -203,12 +227,15 @@ function isResourceDirectoryEntry(value: unknown): value is ResourceDirectoryEnt
 
 function readDirectoryEntries(directory: string): ResourceDirectoryEntry[] {
   const entries: unknown = readdirSync(directory, { withFileTypes: true });
+
   if (!Array.isArray(entries)) throw new Error('Resource directory listing is invalid');
   const selected: ResourceDirectoryEntry[] = [];
+
   for (const entry of entries) {
     if (!isResourceDirectoryEntry(entry)) throw new Error('Resource directory entry is invalid');
     selected.push(entry);
   }
+
   return selected;
 }
 
@@ -221,6 +248,7 @@ function inventory(index: readonly ResourceIndexEntry[]) {
   const typedFiles = new Map<string, ResourceIndexEntry>();
   const typedDirectories = new Set<string>();
   const folded = new Set<string>();
+
   for (const { path, sha256, bytes } of index) {
     const relative = resourcePath(path);
     assert.ok(
@@ -231,12 +259,15 @@ function inventory(index: readonly ResourceIndexEntry[]) {
     typedFiles.set(relative, { path: relative, bytes, sha256 });
     const parts = relative.split('/');
     parts.pop();
+
     for (let length = 1; length <= parts.length; length++) typedDirectories.add(parts.slice(0, length).join('/'));
   }
+
   assert.ok(
     [...typedDirectories].every((relative) => !typedFiles.has(relative)),
     'Resource file/directory collision',
   );
+
   return { files: typedFiles, directories: typedDirectories };
 }
 
@@ -247,11 +278,13 @@ export function verifyResourceTree(root: string, index: readonly ResourceIndexEn
 function verifyResourceInventory(root: string, { files, directories }: ReturnType<typeof inventory>) {
   privateDirectory(root);
   const found = new Set<string>();
+
   function visit(directory: string, prefix = '') {
     for (const currentEntry of readDirectoryEntries(directory)) {
       const relative = resourceChildPath(prefix, currentEntry.name);
       const file = path.join(directory, currentEntry.name);
       assert.ok(!currentEntry.isSymbolicLink(), 'Resource tree contains a link');
+
       if (currentEntry.isDirectory()) {
         assert.ok(directories.has(relative), 'Resource tree contains an unknown directory');
         privateDirectory(file);
@@ -265,8 +298,10 @@ function verifyResourceInventory(root: string, { files, directories }: ReturnTyp
       }
     }
   }
+
   visit(root);
   assert.equal(found.size, files.size, 'Resource tree is partial');
+
   return root;
 }
 
@@ -310,48 +345,66 @@ export async function materializeResources({
   const expected = inventory(index);
   assertResourceCacheRoot(cache, privateRoot);
   resourceDirectory(cache, true);
+
   const checkCache = () => {
     if (process.platform === 'win32') {
       resourceDirectory(cache);
+
       return;
     }
+
     for (let current = cache; ; current = path.dirname(current)) {
       privateDirectory(current);
+
       if (current === privateRoot) break;
     }
   };
+
   checkCache();
+
   const destination = path.join(cache, version + '-' + payloadId),
     lock = destination + '.lock';
+
   const verifyCache = () => {
     onPhase?.('verify-cache');
+
     return verifyResourceInventory(destination, expected);
   };
+
   const started = performance.now();
   let descriptor;
   let preparing = false;
+
   for (;;) {
     if (resourceEntryExists(destination)) return verifyCache();
+
     if (!preparing) {
       onPhase?.('prepare-cache');
       preparing = true;
     }
+
     try {
       descriptor = openSync(lock, 'wx', 0o600);
       break;
     } catch (error) {
       if (!hasErrorCode(error, 'EEXIST')) throw error;
       const info = lstatSync(lock, { throwIfNoEntry: false });
+
       if (!info) continue;
       assert.ok(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'Resource lock is unsafe');
+
       if (performance.now() - started >= waitMs)
-        throw Error('Resource publication remains in progress or uncertain; retain it for inspection');
+        throw Error('Resource publication remains in progress or uncertain; retain it for inspection', {
+          cause: error,
+        });
       await Bun.sleep(Math.min(25, waitMs));
       checkCache();
     }
   }
+
   const lockInfo = fstatSync(descriptor),
     marker = randomUUID();
+
   writeFileSync(descriptor, marker);
   fsyncSync(descriptor);
   let stage: string | undefined;
@@ -360,6 +413,7 @@ export async function materializeResources({
   let stagingCleanupAllowed = true;
   let publicationStarted = false;
   let retainLock = false;
+
   try {
     if (resourceEntryExists(destination)) return verifyCache();
     stage = mkdtempSync(path.join(cache, '.pending-' + version + '-'));
@@ -367,9 +421,11 @@ export async function materializeResources({
     const ownedStage = stage;
     onPhase?.('unpack');
     const loadedFiles = await loadFiles();
+
     if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== expected.files.size)
       throw new Error('Embedded archive inventory differs');
     const files = loadedFiles;
+
     const writeEntry = async (entry: ResourceIndexEntry): Promise<void> => {
       const blob = files.get(entry.path);
       assert.ok(blob, 'Embedded resource is missing');
@@ -379,26 +435,33 @@ export async function materializeResources({
       resourceDirectory(path.dirname(file), true);
       checkCache();
       const output = await openAsync(file, 'wx', 0o600);
+
       try {
         await output.writeFile(bytes);
       } finally {
         await output.close();
       }
     };
+
     const entries = [...expected.files.values()];
+
     for (let offset = 0; offset < entries.length; offset += 8) {
       const outcomes = await Promise.allSettled(entries.slice(offset, offset + 8).map(writeEntry));
       const failed = outcomes.find((result) => result.status === 'rejected');
+
       if (failed) throw failed.reason;
     }
+
     onPhase?.('verify-stage');
     verifyResourceInventory(ownedStage, expected);
     onPhase?.('publish');
     checkCache();
+
     if (resourceEntryExists(destination)) throw Error('Conflicting resource publication; no replacement permitted');
     stagingCleanupAllowed = false;
     publicationStarted = true;
     renameSync(ownedStage, destination);
+
     return verifyResourceInventory(destination, expected);
   } catch (error) {
     primaryFailure = { error };
@@ -417,12 +480,15 @@ export async function materializeResources({
         },
         () => {
           if (stage === undefined || !stagingCleanupAllowed || stageIdentity === undefined) return;
+
           try {
             checkCache();
             const status = removeOwnedDirectoryOrThrow(stage, stageIdentity);
             // An observed replacement is foreign scratch. Preserve it and finish
             // the failed prepublication attempt; unknown inspection/removal throws.
+
             if (status === 'identity-mismatch') return;
+
             return status;
           } catch (error) {
             retainLock = true;
@@ -433,6 +499,7 @@ export async function materializeResources({
           if (retainLock) return;
           checkCache();
           const current = lstatSync(lock);
+
           if (
             current.dev === lockInfo.dev &&
             current.ino === lockInfo.ino &&

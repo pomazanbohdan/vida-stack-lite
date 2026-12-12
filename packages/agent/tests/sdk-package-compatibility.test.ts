@@ -17,15 +17,19 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 function sourceVersions(): { bun: string; node: string; npm: string } {
   const source: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
   if (source === null || typeof source !== 'object' || Array.isArray(source))
     throw new Error('Source package manifest must be an object');
   const packageValue = source as Record<string, unknown>;
   const engines = packageValue.engines;
+
   if (engines === null || typeof engines !== 'object' || Array.isArray(engines))
     throw new Error('Source package engines must be an object');
   const values = engines as Record<string, unknown>;
+
   if (typeof values.node !== 'string' || typeof values.npm !== 'string')
     throw new Error('Source Node and npm engine declarations must be strings');
+
   return { bun: readPin(packageRoot), node: values.node, npm: values.npm };
 }
 
@@ -57,6 +61,7 @@ function packageFixture(npm: unknown, node: string): string {
   const versions = sourceVersions();
   writeManifest(root, { bun: versions.bun, node }, npm);
   writeFileSync(path.join(root, '.bun-version'), `${versions.bun}\n`);
+
   return root;
 }
 
@@ -66,6 +71,7 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
     main: string;
     types: string;
   };
+
   const { value } = sdkCompatibilityManifest({ root: packageRoot });
 
   expect(value.scripts).toEqual({ prepack: 'bun bin/bun.ts tooling/pack-sdk.ts --verify' });
@@ -98,6 +104,7 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
   expect(value.files).toContain('templates/**');
   expect(value.files).toContain('instructions/**');
   expect(value.files).toContain('dist/portable/bun.lock');
+
   for (const file of [
     'bin/bun.ts',
     'bin/cli-error-properties.ts',
@@ -118,17 +125,21 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
 
 test('SDK package publication inventories contain every captured schema at source and dist paths', async () => {
   const inputs = await captureSdkFormationInputs(packageRoot);
+
   const sourceSchemas = [...inputs.keys()]
     .filter((file) => file.startsWith('schemas/') && file.endsWith('.schema.json'))
     .sort();
+
   expect(sourceSchemas.length).toBeGreaterThan(0);
   expect(new Set(sourceSchemas).size).toBe(sourceSchemas.length);
 
   const { value } = sdkCompatibilityManifest({ root: packageRoot });
   const rawSchemas = value.files.filter((file) => file.startsWith('schemas/') && file.endsWith('.schema.json')).sort();
+
   const distSchemas = value.files
     .filter((file) => file.startsWith('dist/schemas/') && file.endsWith('.schema.json'))
     .sort();
+
   expect(new Set(rawSchemas).size).toBe(rawSchemas.length);
   expect(new Set(distSchemas).size).toBe(distSchemas.length);
   expect(rawSchemas).toEqual(sourceSchemas);
@@ -141,6 +152,7 @@ test('SDK package publication inventories contain every captured schema at sourc
 
 test('SDK compatibility manifest omits the root lock and tests while retaining the portable lock', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-lock-projection-'));
+
   try {
     const versions = sourceVersions();
     writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock', 'tests', 'tests/**']);
@@ -156,6 +168,7 @@ test('SDK compatibility manifest omits the root lock and tests while retaining t
 
 test('SDK compatibility manifest accepts npm whole-major x-ranges', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
+
   try {
     const versions = sourceVersions();
     writeManifest(temporary, versions, versions.npm);
@@ -167,12 +180,15 @@ test('SDK compatibility manifest accepts npm whole-major x-ranges', () => {
 
 test('SDK compatibility manifest rejects malformed consumer engine metadata before package checks', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
+
   try {
     const versions = sourceVersions();
+
     for (const specification of ['012.x', '12.2.x', '12.x-beta', '>=12', '', undefined]) {
       writeManifest(temporary, versions, specification);
       expect(() => sdkCompatibilityManifest({ root: temporary })).toThrow(/engines\.npm/);
     }
+
     writeManifest(temporary, { ...versions, node: '26.x' }, versions.npm);
     expect(() => sdkCompatibilityManifest({ root: temporary })).toThrow(/engines\.node/);
   } finally {
@@ -186,6 +202,7 @@ test('SDK verification treats Node and npm engine declarations as consumer metad
   differentNodeVersion[2] = String(Number(differentNodeVersion[2]) + 1);
   const npmMajor = Number(versions.npm.slice(0, versions.npm.indexOf('.')));
   const root = packageFixture(`${npmMajor + 1}.x`, differentNodeVersion.join('.'));
+
   try {
     await expectRejection(verifySdkPackage({ root }), /public exports are incomplete/);
   } finally {
@@ -196,6 +213,7 @@ test('SDK verification treats Node and npm engine declarations as consumer metad
 test('SDK verification checks the exact Bun pin before package artifacts', async () => {
   const versions = sourceVersions();
   const root = packageFixture(versions.npm, versions.node);
+
   try {
     writeFileSync(
       path.join(root, 'package.json'),
@@ -210,12 +228,14 @@ test('SDK verification checks the exact Bun pin before package artifacts', async
 test('SDK verification rejects schema drift and non-file manifest entries after reading required files', async () => {
   const versions = sourceVersions();
   const root = packageFixture(versions.npm, versions.node);
+
   try {
     const explicit = 'required.txt';
     const sourceSchema = 'schemas/resource.json';
     const distSchema = `dist/${sourceSchema}`;
     const files = ['src/index.ts', explicit, sourceSchema, distSchema, 'dist/portable/bun.lock'];
     writeManifest(root, versions, versions.npm, files);
+
     for (const relative of [
       ...sdkCompatibilityManifest({ root }).value.files,
       ...expectedJavascriptFiles.map((name) => `dist/src/${name}`),
@@ -231,6 +251,7 @@ test('SDK verification rejects schema drift and non-file manifest entries after 
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, '{}');
     }
+
     writeFileSync(path.join(root, distSchema), '[]');
     await expectRejection(verifySdkPackage({ root }), /SDK schema copy differs: resource\.json/u);
     writeFileSync(path.join(root, distSchema), '{}');
@@ -246,10 +267,12 @@ test('SDK verification rejects schema drift and non-file manifest entries after 
 test('distributed runtime denies implicit governance even with test process flags', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-sdk-authentication-'));
   let passed = false;
+
   try {
     const selectedInputs = await captureSdkFormationInputs(packageRoot);
     const emitted = await captureSelectedSdkJavascriptOutputs(packageRoot, selectedInputs);
     const sdkSubject = path.join(root, 'sdk-subject');
+
     for (const relative of emitted.paths) {
       const destination = path.join(sdkSubject, relative);
       mkdirSync(path.dirname(destination), { recursive: true });
@@ -257,18 +280,21 @@ test('distributed runtime denies implicit governance even with test process flag
       expect(bytes.toString('utf8')).not.toMatch(/^\/\/ .*\.tmp[\\/]sdk-formation-[^\\/]+[\\/]/mu);
       writeFileSync(destination, bytes, { flag: 'wx' });
     }
+
     writeFileSync(path.join(sdkSubject, 'package.json'), '{"type":"module"}\n', { flag: 'wx' });
     symlinkSync(
       path.join(packageRoot, 'node_modules'),
       path.join(sdkSubject, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
+
     const bindings = {
       repositoryRoot: root,
       repositoryId: 'sdk-authentication-fixture',
       projectIds: ['sdk'],
       integrationsDigest: 'f'.repeat(64),
     };
+
     const script = `
       import assert from 'node:assert/strict';
       const distributed = await import('./dist/src/index.js');
@@ -283,6 +309,7 @@ test('distributed runtime denies implicit governance even with test process flag
       assert.equal(Object.keys(distributed).some((name) => name.startsWith('createTest')), false);
       console.log('distributed authentication denial verified');
     `;
+
     const result = boundedSpawnSync(
       spawnSync,
       process.execPath,
@@ -299,8 +326,10 @@ test('distributed runtime denies implicit governance even with test process flag
       },
       'distributed SDK authentication denial',
     );
+
     requireTerminalCommand(result, 'distributed SDK authentication denial');
     requireSynchronousChildSuccess(result, 'distributed authentication denial verified');
+
     if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
       throw new Error('SDK child UTF-8 output is unavailable.');
     expect(result.stderr).toBe('');

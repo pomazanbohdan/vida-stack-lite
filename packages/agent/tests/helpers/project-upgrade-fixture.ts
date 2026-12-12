@@ -41,6 +41,7 @@ import {
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const UPGRADE_LABEL = 'VIDA project upgrade';
+
 const sha256hex = (value: string | Uint8Array): string =>
   typeof value === 'string'
     ? createHash('sha256').update(value, 'utf8').digest('hex')
@@ -54,6 +55,7 @@ export async function makeFreshRepository(
   options.onRoot?.(root);
   await mkdir(path.join(root, '.git'));
   await mkdir(path.join(root, 'docs/agent-instructions'), { recursive: true });
+
   if (options.includeLocalInstructions !== false)
     await cp(path.join(packageRoot, 'instructions'), path.join(root, 'docs/agent-instructions'), { recursive: true });
 
@@ -66,17 +68,20 @@ export async function makeFreshRepository(
       .replaceAll('{{PROJECTS}}', 'fixture')
       .replaceAll('{{BUNDLE}}', 'vida-agent')
       .replaceAll('{{CREATED_AT}}', '2026-10-10T00:00:00.000Z');
+
   const templates: ReadonlyArray<readonly [string, string]> = [
     ['templates/AGENTS.template.md', 'AGENTS.md'],
     ['templates/AGENT.sidecar.template.md', 'AGENT.sidecar.md'],
     ['templates/agent-runtime.config.template.v1.yaml', 'agent-runtime.config.v1.yaml'],
   ];
+
   for (const [source, target] of templates)
     await writeFile(path.join(root, target), render(await readFile(path.join(packageRoot, source), 'utf8')));
   await writeFile(
     path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'),
     render(await readFile(path.join(packageRoot, 'templates/documentation-policy.template.v1.json'), 'utf8')),
   );
+
   return root;
 }
 
@@ -84,6 +89,7 @@ function upgradeBundleDigest(): string {
   const access = runtimePackageAccess();
   const read = access.readVerifiedCaptureBytes ?? access.readBytes;
   const prefix = 'runtime-package/';
+
   return canonicalJsonDigest(
     runtimePackageCodePaths('runtime-package', access).map((file) => ({
       path: file,
@@ -125,21 +131,27 @@ export async function completeProjectUpgradeFixture(
   const instructionRef = options.instructionRef ?? 'tests/helpers/project-upgrade-fixture.ts';
   const access = requireSafeRepositoryAccess(root);
   const repositoryRoot = access.repository_root;
+
   const config = validateRuntimeConfig(
     parseRuntimeConfigDocument(readFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'), 'utf8')),
   );
+
   const dependencies = captureProjectUpgradeDependencies(access, config);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const bundleDigest = upgradeBundleDigest();
   const createdAt = new Date().toISOString();
+
   const prepared = prepareProjectUpgradeArtifacts(config, dependencies, {
     operation_id: operationId,
     created_at: createdAt,
     bundle_digest: bundleDigest,
     workspace_id: workspaceId,
   });
+
   const originalPolicy = dependencies.find((entry) => entry.path === 'AGENTS.md')?.bytes;
+
   if (typeof originalPolicy !== 'string') throw new Error('Upgrade fixture requires the legacy policy source.');
+
   const plan: ProjectUpgradePlan = {
     schema: 'VidaProjectUpgradePlan/v1',
     operation_id: operationId,
@@ -162,7 +174,9 @@ export async function completeProjectUpgradeFixture(
       after: file.after,
     })),
   };
+
   const planDigest = canonicalJsonDigest(plan);
+
   const bootstrapBinding = {
     schema: 'VidaWorkspaceBootstrap/v1' as const,
     operation_id: operationId,
@@ -173,18 +187,21 @@ export async function completeProjectUpgradeFixture(
     authority_digest: canonicalJsonDigest({ actor, instruction_ref: instructionRef }),
     token_digest: sha256hex(plan.token),
   };
+
   const initialDatabase = await prepareInitialWorkspaceDatabaseImage(bootstrapBinding);
   const databaseRelative = PROJECT_WORKSPACE_DATABASE_PATH;
   const databasePath = path.join(repositoryRoot, databaseRelative);
   mkdirSync(path.dirname(databasePath), { recursive: true });
   writeFileSync(databasePath, Buffer.from(initialDatabase.bytes_base64, 'base64'));
   const databaseIdentity = lstatSync(databasePath, { bigint: true });
+
   const stagingIdentity = {
     device: String(databaseIdentity.dev),
     inode: String(databaseIdentity.ino),
     size: initialDatabase.size,
     sha256: initialDatabase.sha256,
   };
+
   const fenced = validateProjectUpgradeOperation({
     schema: 'VidaProjectUpgradeOperation/v1',
     revision: 1,
@@ -198,8 +215,10 @@ export async function completeProjectUpgradeFixture(
     staging_identity: stagingIdentity,
     activation: null,
   });
+
   const binding = projectUpgradeFenceBinding(fenced);
   const principal = 'fixture:completed-upgrade-owner';
+
   const verifier = {
     principal,
     projectIds: plan.project_ids,
@@ -211,8 +230,10 @@ export async function completeProjectUpgradeFixture(
       bundle_digest: fence.binding.bundle_digest,
     }),
   };
+
   const hostDatabase = openHostStateDatabase(repositoryRoot, databaseRelative, workspaceId);
   let operation: ProjectUpgradeOperation | undefined;
+
   try {
     const store = new HostStateStore(
       hostDatabase,
@@ -223,6 +244,7 @@ export async function completeProjectUpgradeFixture(
       verifier,
       repositoryRoot,
     );
+
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(binding, plan.token);
     const released = await store.releaseMaintenanceFence(receipt);
     const activation = prepareProjectUpgradeActivation(fenced, released.generation);
@@ -236,7 +258,9 @@ export async function completeProjectUpgradeFixture(
   } finally {
     closeWorkspaceDatabaseWithAdmission(hostDatabase);
   }
+
   if (operation === undefined) throw new Error('Completed upgrade fixture operation was not produced.');
+
   for (const file of plan.files) writeRepositoryFile(repositoryRoot, file.path, file.after);
   writeRepositoryFile(repositoryRoot, PROJECT_ACTIVATION_PATH, operation.activation!);
   writeRepositoryFile(
@@ -244,7 +268,9 @@ export async function completeProjectUpgradeFixture(
     projectUpgradeHistoryPath(operationId),
     JSON.stringify(operation, null, 2) + '\n',
   );
+
   if (existsSync(path.join(repositoryRoot, PROJECT_UPGRADE_OPERATION_PATH)))
     throw new Error('Completed upgrade fixture must not retain the active operation journal.');
+
   return { root: repositoryRoot, operationId, workspaceId, plan, operation };
 }

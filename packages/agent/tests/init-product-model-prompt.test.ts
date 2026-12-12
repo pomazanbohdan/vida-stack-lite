@@ -37,18 +37,23 @@ class ScriptedPromptPort implements SetupPromptPort {
   async prompt(request: SetupPromptRequest): Promise<unknown> {
     this.requests.push(request);
     const reply = this.replies[this.requests.length - 1];
+
     if (reply instanceof Error) throw reply;
+
     if (reply === undefined) return { kind: 'cancelled' };
+
     return reply;
   }
 }
 
 test('wrong-type model fields refuse before asking for corrections', async () => {
   const port = new ScriptedPromptPort(true, []);
+
   const result = await resolveSetupInput(
     { projectRoot: path.resolve('fixture-work-vida'), model: { ...model, repository: 42 }, reconcile: false },
     port,
   );
+
   expect(result).toMatchObject({ status: 'refused', reason: 'invalid_model' });
   expect(port.requests).toEqual([]);
 });
@@ -59,32 +64,41 @@ test('prompt mutation cannot replace explicit values or mutate the caller draft'
     version: 1,
     repository: { repository_id: 'vida', prefix: 'VIDA' },
   };
+
   const port: SetupPromptPort = {
     interactive: true,
     async prompt(request) {
       if (request.field !== 'model') throw new Error('Expected model request');
       const value = request.currentValue;
+
       if (typeof value !== 'object' || value === null || !('repository' in value)) {
         throw new Error('Expected supplied partial model');
       }
+
       const repository = value.repository;
+
       if (typeof repository !== 'object' || repository === null || !('prefix' in repository)) {
         throw new Error('Expected supplied repository prefix');
       }
+
       repository.prefix = 'OTHER';
+
       return { kind: 'value', value: { ...model, repository: { ...model.repository, prefix: 'OTHER' } } };
     },
   };
+
   const result = await resolveSetupInput(
     { projectRoot: path.resolve('fixture-work-vida'), model: partialModel, reconcile: false },
     port,
   );
+
   expect(result).toMatchObject({ status: 'refused', reason: 'explicit_value_changed' });
   expect(partialModel.repository.prefix).toBe('VIDA');
 });
 
 test('complete input returns without invoking the prompt port', async () => {
   const port = new ScriptedPromptPort(true, []);
+
   const result = await resolveSetupInput(
     {
       projectRoot: path.resolve('fixture-work-vida'),
@@ -94,13 +108,16 @@ test('complete input returns without invoking the prompt port', async () => {
     },
     port,
   );
+
   expect(result.status).toBe('ready');
+
   if (result.status === 'ready') {
     expect(result.input.projectRoot).toBe(path.resolve('fixture-work-vida'));
     expect(result.input.reconcile).toBe(false);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
     expect(result.input.legacyProjectIdMap).toEqual({ 'old-agent': 'agent' });
   }
+
   expect(port.requests).toEqual([]);
 });
 
@@ -120,18 +137,23 @@ test('interactive completion preserves every supplied model value and asks only 
     repository: { repository_id: 'vida', prefix: 'VIDA' },
     projects: [{ project_id: 'agent', title: 'Agent' }],
   };
+
   const draft: SetupInputDraft = { projectRoot: path.resolve('fixture-custom-repo'), model: partialModel };
+
   const port = new ScriptedPromptPort(true, [
     { kind: 'value', value: model },
     { kind: 'value', value: true },
   ]);
+
   const result = await resolveSetupInput(draft, port);
   expect(result.status).toBe('ready');
+
   if (result.status === 'ready') {
     expect(result.input.projectRoot).toBe(path.resolve('fixture-custom-repo'));
     expect(result.input.reconcile).toBe(true);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
   }
+
   expect(port.requests.map((request) => request.field)).toEqual(['model', 'reconcile']);
   const modelRequest = port.requests[0];
   expect(modelRequest).toMatchObject({
@@ -139,6 +161,7 @@ test('interactive completion preserves every supplied model value and asks only 
     pointer: '/model',
     currentValue: partialModel,
   });
+
   if (modelRequest?.field !== 'model') throw new Error('Expected model request');
   expect(modelRequest.missing).toContain('/model/projects/0/prefix');
 });
@@ -149,13 +172,16 @@ test('missing project root and model are collected through separate asynchronous
     { kind: 'value', value: model },
     { kind: 'value', value: false },
   ]);
+
   const result = await resolveSetupInput({}, port);
   expect(result.status).toBe('ready');
+
   if (result.status === 'ready') {
     expect(result.input.projectRoot).toBe(path.resolve('fixture-work-repo'));
     expect(result.input.reconcile).toBe(false);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
   }
+
   expect(port.requests.map((request) => request.pointer)).toEqual(['/projectRoot', '/model', '/reconcile']);
 });
 
@@ -182,6 +208,7 @@ test('cancellation, changed explicit values, invalid prompted data and prompt ex
     ...model,
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };
+
   const invalidPort = new ScriptedPromptPort(true, [{ kind: 'value', value: invalid }]);
   expect(
     await resolveSetupInput({ projectRoot: path.resolve('fixture-work-repo'), reconcile: true }, invalidPort),
@@ -203,10 +230,12 @@ test('invalid input and malformed prompt responses stop before further prompt ca
   expect(noCall.requests).toEqual([]);
 
   const invalidModelPort = new ScriptedPromptPort(true, []);
+
   const invalidModel: unknown = {
     ...model,
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };
+
   expect(
     await resolveSetupInput(
       { projectRoot: path.resolve('fixture-work-repo'), model: invalidModel, reconcile: true },
@@ -256,7 +285,9 @@ test('repeated scripted resolution produces the same result and prompt sequence'
       { kind: 'value', value: model },
       { kind: 'value', value: true },
     ]);
+
     return { result: await resolveSetupInput({}, port), requests: port.requests };
   };
+
   expect(await resolve()).toEqual(await resolve());
 });

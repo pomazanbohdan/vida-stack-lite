@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { readCliErrorProperty } from './cli-error-properties.ts';
 import { installerProtectedFiles, standaloneDiscoveryFiles } from '../tooling/maintained-source-inventory.ts';
+
 export { installerProtectedFiles, standaloneDiscoveryFiles };
+
 import {
   runScalarOptionFields,
   runSpecialSelectors,
@@ -83,6 +85,7 @@ export function isInstallCheckCommand(command: string, args: readonly string[]):
 
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
 const developmentModes: Readonly<Record<string, Required<ModeHelp>>> = developmentControllerContract.modes;
+
 const commandModes = new Map<string, readonly string[]>([
   ['reconcile-artifacts', Object.keys(reconcileCliContracts)],
   ['development-controller', Object.keys(developmentModes)],
@@ -90,7 +93,9 @@ const commandModes = new Map<string, readonly string[]>([
   ['clean-init', cleanInitializationModes],
   ['configure', configureModes],
 ]);
+
 const entrypointCommand = (target: string) => path.basename(target, path.extname(target));
+
 const aliasesFor = (manifest: CliManifest) =>
   Object.entries(manifest?.bin ?? {}).map(([name, target]) => ({
     name,
@@ -101,6 +106,7 @@ const aliasesFor = (manifest: CliManifest) =>
 
 export function resolveCliCommand(command: string, { name, bin }: CliManifest): string {
   const target = bin && Object.hasOwn(bin, command) ? bin[command] : undefined;
+
   return target !== undefined && command !== name ? entrypointCommand(target) : command;
 }
 
@@ -141,16 +147,23 @@ function rootHelp(manifest: CliManifest) {
 
 function availableModesFor(canonical: string, nested: string | undefined) {
   const modes = commandModes.get(canonical) ?? [];
+
   if (nested && !modes.includes(nested)) throw Error(`unsupported ${canonical} help mode`);
+
   return [...modes];
 }
 
 function commandOptions(canonical: string, nested: string | undefined) {
   if (canonical === 'run') return runOptionDetails();
+
   if (nested && canonical === 'configure') return cliOptionsForMode(cliCommandContracts.configure.options, nested);
+
   if (nested && canonical === 'clean-init') return cliOptionsForMode(cliCommandContracts['clean-init'].options, nested);
+
   if (canonical !== 'development-controller') return commandDetailsByName[canonical]?.options ?? [];
+
   if (nested) return developmentModes[nested]?.optionDetails;
+
   return [
     ...new Map(
       Object.values(developmentModes).flatMap((mode) => mode.optionDetails.map((option) => [option.name, option])),
@@ -161,7 +174,9 @@ function commandOptions(canonical: string, nested: string | undefined) {
 function runSelectorHelp(nested: string) {
   const index = runSpecialSelectors.indexOf(nested);
   const detail = runSpecialModeOptions[index];
+
   if (index < 0 || !detail) throw Error('unsupported run help mode');
+
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
@@ -214,10 +229,12 @@ function taskSourceHelp() {
 
 function reconciliationHelp(kind: string, args: string[]) {
   const detail = reconcileHelp(kind, args[2], args[3]);
+
   if (!detail) throw Error('unsupported reconcile-artifacts kind');
   const mode = args[2];
   const basis = 'basis' in detail ? detail.basis : undefined;
   const syntax = reconciliationHelpSyntax(kind, mode, basis);
+
   return { schema: 'VidaAgentCommandResult/v1', status: 'help', command: 'reconcile-artifacts', ...detail, syntax };
 }
 
@@ -226,13 +243,16 @@ function reconciliationHelpSyntax(kind: string, mode: string | undefined, basis:
     return basis
       ? `vida-agent reconcile-artifacts --kind runtime-code --basis ${basis} --mode ${mode ?? '<mode>'} <mode options>`
       : 'vida-agent reconcile-artifacts --kind runtime-code [--basis BASIS] --mode MODE';
+
   if (kind === 'research-records') return `vida-agent reconcile-artifacts --mode ${mode ?? '<mode>'} <mode options>`;
+
   return `vida-agent reconcile-artifacts --kind ${kind} --mode ${mode ?? '<mode>'} <mode options>`;
 }
 
 function reconcileCommandHelpResult(command: string) {
   const details = cliCommandContracts['reconcile-artifacts'];
   const reconcileDetails = reconcileCommandHelp();
+
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
@@ -281,6 +301,7 @@ function commandHelpDetails(
   modes: string[],
 ) {
   const example = modeContract?.example ?? details.example;
+
   return {
     ...(details.conflicts ? { conflicts: details.conflicts } : {}),
     ...(canonical === 'run' ? runHelpFields() : {}),
@@ -294,12 +315,14 @@ function commandHelpDetails(
 function standardCommandHelp(canonical: string, command: string, nested: string | undefined, modes: string[]) {
   const details = commandDetailsByName[canonical] ?? {};
   const modeExample = nested && details.modeExamples?.[nested];
+
   const modeContract =
     canonical === 'development-controller' && nested
       ? developmentModes[nested]
       : modeExample
         ? { syntax: `vida-agent ${canonical} ${nested} <mode options>`, example: modeExample }
         : undefined;
+
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
@@ -315,66 +338,89 @@ function standardCommandHelp(canonical: string, command: string, nested: string 
 
 function rootHelpResult(argv: string[], manifest: CliManifest) {
   const [command = '', ...args] = argv;
+
   if (command !== 'help' && command !== '--help') return undefined;
+
   if (args.length && !(command === 'help' && args.length === 1 && args[0] === '--help'))
     throw Error('help accepts no arguments');
+
   return rootHelp(manifest);
 }
 
 function resolveHelpRequest(argv: string[], manifest: CliManifest) {
   const [command = '', ...args] = argv;
+
   if (args[0] !== '--help') return undefined;
   const canonical = resolveCliCommand(command, manifest);
+
   if (!(cliCommandSet.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
+
   if (args.length > 4) throw Error('help accepts at most three nested selectors');
+
   const selectorLimit =
     cliHelpSelectorLimits.routes[`${canonical}/${args[1]}`] ??
     cliHelpSelectorLimits.commands[canonical] ??
     cliHelpSelectorLimits.default;
+
   if (args.length > selectorLimit) throw Error(`${canonical} help accepts no surplus selectors`);
   const nested = args[1];
+
   return { command, canonical, args, nested, modes: availableModesFor(canonical, nested) };
 }
 
 function specializedHelp(canonical: string, nested: string | undefined) {
   if (canonical !== 'run' || !nested) return undefined;
+
   if (nested === 'task-source') return taskSourceHelp();
+
   return runSelectorHelp(nested);
 }
 
 function helpResult(argv: string[], manifest: CliManifest) {
   const root = rootHelpResult(argv, manifest);
+
   if (root) return root;
   const request = resolveHelpRequest(argv, manifest);
+
   if (!request) return undefined;
+
   if (request.canonical === 'reconcile-artifacts') return reconcileCommandHelpRequest(request);
   const special = specializedHelp(request.canonical, request.nested);
+
   if (special) return special;
+
   return standardCommandHelp(request.canonical, request.command, request.nested, request.modes);
 }
 
 export function cliMetadataResult(argv: string[], manifest: CliManifest) {
   const help = helpResult(argv, manifest);
+
   if (help !== undefined) return help;
   const [suppliedCommand = '', ...args] = argv;
   const command = resolveCliCommand(suppliedCommand, manifest);
+
   if (command === 'version') {
     if (args.length) throw Error('version accepts no arguments');
+
     return { schema: 'VidaAgentPackage/v1', name: manifest.name, version: manifest.version };
   }
+
   if (command !== 'instructions' && !cliCommandSet.has(command))
     throw new Error('Unsupported public command; run vida-agent --help to list supported commands.');
+
   return null;
 }
 
 function cliErrorMessage(error: unknown) {
   if (error instanceof Error) return error.message;
+
   return 'Unknown CLI error.';
 }
 
 export const cliErrorResult = (error: unknown) => {
   const code = readCliErrorProperty(error, 'cliCode');
   const details = readCliErrorProperty(error, 'details');
+
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'blocked',

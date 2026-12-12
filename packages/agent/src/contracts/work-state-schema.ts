@@ -6,6 +6,7 @@ import workSchema from '../../schemas/work-state.v1.schema.json' with { type: 'j
 const Constructor = Ajv2020 as unknown as new (options: object) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const capturedSchema = structuredClone(workSchema);
 let compiled: ValidateFunction<WorkState> | undefined;
 

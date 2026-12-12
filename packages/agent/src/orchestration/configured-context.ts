@@ -55,6 +55,7 @@ function canonicalList(values: readonly string[], label: string): readonly strin
   );
   const sorted = [...values].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   requireContext(new Set(sorted).size === sorted.length, `${label} contains duplicates`);
+
   return sorted;
 }
 
@@ -63,6 +64,7 @@ function canonicalSkillPath(value: string): string {
     /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(value) && !value.includes('..'),
     'skill reference is not a configured repository skill path',
   );
+
   return value;
 }
 
@@ -76,12 +78,14 @@ function readConfiguredBytes(
 ): Buffer {
   if (packageResourceAccess)
     return readRuntimePackageResourceBytes(packageResourceAccess, relative, label, MAX_FILE_BYTES);
+
   try {
     return access.readBytes(target, label);
   } catch (error) {
     if (contextualMissing && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       throw new Error(`configured context ${relative} is missing`, { cause: error });
     }
+
     throw error;
   }
 }
@@ -95,6 +99,7 @@ function readLocal(
   packageResourceAccess?: SafeRepositoryAccess,
 ): Pick<ConfiguredContextEntry, 'status' | 'sha256' | 'bytes' | 'content' | 'truncated'> {
   const target = path.join(root, relative);
+
   const first = readConfiguredBytes(
     access,
     target,
@@ -103,10 +108,12 @@ function readLocal(
     contextualMissing,
     packageResourceAccess,
   );
+
   requireContext(first.length <= MAX_FILE_BYTES, `${relative} exceeds the per-file limit`);
   usedBytes.value += first.length;
   requireContext(usedBytes.value <= MAX_TOTAL_BYTES, 'local content exceeds the total limit');
   const captured = Buffer.from(first);
+
   const second = readConfiguredBytes(
     access,
     target,
@@ -115,12 +122,14 @@ function readLocal(
     contextualMissing,
     packageResourceAccess,
   );
+
   requireContext(captured.equals(second), `${relative} changed during read`);
   const content = new TextDecoder('utf-8', { fatal: true }).decode(captured);
   const omission = '\n[middle omitted; read source for complete content]\n';
   const visibleChars = MAX_EXCERPT_CHARS - omission.length;
   const headChars = Math.ceil(visibleChars / 2);
   const tailChars = Math.floor(visibleChars / 2);
+
   return {
     status: 'local_excerpt',
     sha256: createHash('sha256').update(captured).digest('hex'),
@@ -154,10 +163,12 @@ export function buildConfiguredContext(
   const access = requireSafeRepositoryAccess(root);
   const usedBytes = { value: 0 };
   const entries: ConfiguredContextEntry[] = [];
+
   for (const id of sourceIds) {
     const matches = config.knowledge.sources.filter((source) => source.id === id);
     requireContext(matches.length === 1, `source id is not unique and configured: ${id}`);
     const source = matches[0]!;
+
     if (source.kind === 'official') {
       requireContext(/^https:\/\//.test(source.location), `official source is not HTTPS: ${id}`);
       entries.push({
@@ -173,11 +184,13 @@ export function buildConfiguredContext(
       });
       continue;
     }
+
     requireContext(
       /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(source.location) && !source.location.split('/').includes('..'),
       `local source path is unsafe: ${id}`,
     );
     let localContext: ReturnType<typeof readLocal>;
+
     if (source.location.startsWith(config.runtime.bundle + '/')) {
       const packageAccess = runtimePackageAccess();
       localContext = readLocal(
@@ -191,6 +204,7 @@ export function buildConfiguredContext(
     } else {
       localContext = readLocal(access, root, source.location, usedBytes);
     }
+
     entries.push({
       id,
       kind: 'local',
@@ -199,6 +213,7 @@ export function buildConfiguredContext(
       ...localContext,
     });
   }
+
   for (const location of skillRefs) {
     entries.push({
       id: location,
@@ -208,8 +223,10 @@ export function buildConfiguredContext(
       ...readLocal(access, root, location, usedBytes, true),
     });
   }
+
   entries.sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const body = { schema: 'ConfiguredContext/v1' as const, work_id: request.work_id, attempt: request.attempt, entries };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -224,6 +241,7 @@ export function configuredContextForStage(
   requireBridge(stage, 'Configured context stage is missing');
   const sourceIds = stage.context_source_ids ?? [];
   const skillRefs = stage.context_skill_refs ?? [];
+
   return sourceIds.length + skillRefs.length === 0
     ? null
     : buildConfiguredContext(repositoryRoot, config, {

@@ -49,15 +49,20 @@ function read(root: string, relative: unknown, operationId: string, receiptRoot:
     throw new Error('forward review path invalid');
 
   let current = root;
+
   for (const part of relative.split('/')) {
     current = path.join(current, part);
     const info = lstatSync(current);
+
     if (info.isSymbolicLink()) throw new Error('forward review symlink invalid');
   }
+
   if (!lstatSync(current).isFile()) throw new Error('forward review file invalid');
   const bytes = readFileSync(current);
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+
   if (!bytes.equals(json(parsed))) throw new Error('forward review encoding invalid');
+
   return { bytes, parsed };
 }
 
@@ -177,9 +182,11 @@ export function verifyForwardReviewSet(
 ): void {
   if (!['.agent/cutover', '.agent/release-assurance'].includes(receiptRoot))
     throw new Error('forward review receipt root invalid');
+
   if (!hex.test(planSha) || !Array.isArray(evidence) || evidence.length !== 3)
     throw new Error('forward review set invalid');
   const items: readonly unknown[] = evidence;
+
   if (items.map(reviewKind).sort().join(',') !== 'assurance,correctness,security')
     throw new Error('forward review set invalid');
 
@@ -187,6 +194,7 @@ export function verifyForwardReviewSet(
   const histories = new Set<string>();
   const calls = new Set<string>();
   const files = new Set<string>();
+
   for (const item of items) {
     if (!isReviewItem(item) || files.has(item.path) || files.has(item.reverse_path))
       throw new Error('forward review binding invalid');
@@ -194,10 +202,12 @@ export function verifyForwardReviewSet(
     files.add(item.reverse_path);
     const receipt = read(root, item.path, operationId, receiptRoot);
     const reverse = read(root, item.reverse_path, operationId, receiptRoot);
+
     if (sha(receipt.bytes) !== item.sha256 || sha(reverse.bytes) !== item.reverse_sha256)
       throw new Error('forward review bytes differ');
     const review = receipt.parsed;
     const reversed = reverse.parsed;
+
     if (
       !validReview(review, operationId, planSha, item.kind) ||
       actors.has(review.actor) ||

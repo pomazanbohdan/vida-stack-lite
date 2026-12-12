@@ -81,6 +81,7 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 
 function requireFixtureValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`Fixture is missing ${label}`);
+
   return value;
 }
 
@@ -90,6 +91,7 @@ function invokeUnknownBoundary(
   argumentsList: readonly unknown[],
 ): unknown {
   const result: unknown = Reflect.apply(target, thisArgument, [...argumentsList]);
+
   return result;
 }
 
@@ -100,14 +102,18 @@ function assertFixtureValue<T>(value: T | null | undefined, label: string): asse
 function requireFixtureTextColumn(row: unknown, column: string): string {
   if (!isPlainRecord(row)) throw new Error(`Fixture query returned no row for ${column}`);
   const value: unknown = row[column];
+
   if (typeof value !== 'string') throw new Error(`Fixture row has no text value for ${column}`);
+
   return value;
 }
 
 function requireFixtureNumberColumn(row: unknown, column: string): number {
   if (!isPlainRecord(row)) throw new Error(`Fixture query returned no row for ${column}`);
   const value: unknown = row[column];
+
   if (typeof value !== 'number') throw new Error(`Fixture row has no numeric value for ${column}`);
+
   return value;
 }
 
@@ -121,12 +127,14 @@ function requireFixturePayloadDigest(row: unknown): { payload: string; digest: s
 function requireFixtureJournalRow(row: unknown): { revision: number; payload: string; digest: string } {
   if (!isPlainRecord(row) || typeof row.revision !== 'number')
     throw new Error('Fixture journal query returned no numeric revision');
+
   return { revision: row.revision, ...requireFixturePayloadDigest(row) };
 }
 
 function requireSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   if (!isPlainRecord(value)) throw new Error('Fixture bridge snapshot is not an object');
   const status = value.status;
+
   if (
     typeof value.run_id !== 'string' ||
     !(
@@ -141,6 +149,7 @@ function requireSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
     !Array.isArray(value.observations)
   )
     throw new Error('Fixture bridge snapshot has an invalid shape');
+
   return {
     run_id: value.run_id,
     status,
@@ -157,6 +166,7 @@ test('canonical envelope depth keeps exact ordinary component node and byte budg
   const text = 'x'.repeat(MAX_CANONICAL_BYTES);
   expect(canonicalJsonAtDepth(text, 2).length).toBe(MAX_CANONICAL_BYTES + 2);
   expect(() => canonicalJsonAtDepth(text + 'x', 2)).toThrow(/byte budget/);
+
   for (const depth of [-1, 65, 0.5, Infinity])
     expect(() => canonicalJsonAtDepth(null, depth)).toThrow(/root depth invalid/);
 });
@@ -165,19 +175,24 @@ test.each([0, 12])(
   'failed prewriter transition preserves the failed wave and original receipt while binding fresh current Source reviewers [shared ledger %i]',
   async (extraTickets) => {
     const { root, config, workspaceId, input } = configuredFrontierRepairHostRoot('normal');
+
     const priorLedger = input.receipt.prior_ledger,
       successorLedger = input.receipt.successor_ledger;
+
     const priorTicket = requireFixtureValue(priorLedger.tickets[0], 'prior coordination ticket'),
       priorClaim = requireFixtureValue(priorLedger.claims[0], 'prior coordination claim'),
       priorOperation = requireFixtureValue(priorLedger.operations[0], 'prior coordination operation');
+
     for (let index = 0; index < extraTickets; index++) {
       const resources = Array.from(
         { length: 64 },
         (_, item) => `file:unrelated/${index}/${String(item).padStart(3, '0')}.ts`,
       );
+
       const ticketId = `unrelated-ticket-${index}`,
         claimId = `unrelated-claim-${index}`,
         workId = `unrelated-work-${index}`;
+
       const ticket = {
         ...priorTicket,
         ticket_id: ticketId,
@@ -187,6 +202,7 @@ test.each([0, 12])(
         sequence: priorLedger.next_sequence++,
         exclusive_resources: resources,
       };
+
       const claim = {
         ...priorClaim,
         claim_id: claimId,
@@ -195,6 +211,7 @@ test.each([0, 12])(
         thread_id: workId,
         resources,
       };
+
       const release = {
         ...priorOperation,
         operation_id: `unrelated-release-${index}`,
@@ -205,27 +222,33 @@ test.each([0, 12])(
         from_ledger_revision: priorLedger.revision,
         to_ledger_revision: ++priorLedger.revision,
       };
+
       priorLedger.tickets.push(ticket);
       priorLedger.claims.push(claim);
       priorLedger.operations.push(release);
       successorLedger.tickets.splice(-1, 0, ticket);
       successorLedger.claims.splice(-1, 0, claim);
+
       if (successorLedger.operations !== priorLedger.operations) successorLedger.operations.push(release);
     }
+
     successorLedger.revision = priorLedger.revision + 1;
     const finalTicket = requireFixtureValue(successorLedger.tickets.at(-1), 'successor coordination ticket');
     finalTicket.sequence = priorLedger.next_sequence;
     successorLedger.next_sequence = priorLedger.next_sequence + 1;
+
     const ledgerBeforeVersion: StateVersion = {
       revision: priorLedger.revision,
       digest: canonicalJsonDigest(priorLedger),
     };
+
     input.receipt.prior_ledger_version = ledgerBeforeVersion;
     input.receipt.ledger_version = { revision: successorLedger.revision, digest: canonicalJsonDigest(successorLedger) };
     input.receipt.request = { ...input.receipt.request, expectedLedger: ledgerBeforeVersion };
     bindFrontierContractReferences(input);
     const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
     mkdirSync(path.dirname(databasePath), { recursive: true });
+
     const f = await continuationFixture({
       root,
       config,
@@ -234,26 +257,32 @@ test.each([0, 12])(
       repositoryRoot: root,
       identity: input.receipt.request.identity,
     });
+
     seedFrontierHostFixture(f, input);
     await seedOriginalFrontierEngine(root, config, input);
     const h1 = extraTickets === 0 ? seedQualifiedCodeReaderHop(f, 'H1') : null;
+
     const failed = failedFrontierJournalFixture(
       input.receipt.successor_journal,
       'Known fixture packet failure',
       'fixture:reviewer',
       'fixture:failed',
     );
+
     f.db
       .query(
         'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
       )
       .run(canonicalJson(failed), canonicalJsonDigest(failed), workspaceId, f.identity.work_id);
+
     const before = f.store.readHostStateSnapshot(f.identity),
       journal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'work session journal'),
       failedSourceScope = requireFixtureValue(failed.source_scope, 'failed journal source scope');
+
     assertFixtureValue(before.work, 'prior work');
     assertFixtureValue(before.workVersion, 'prior work version');
     assertFixtureValue(before.ledgerVersion, 'prior ledger version');
+
     const originalBytes = canonicalJson(input.receipt),
       changed = sourceScope(
         failedSourceScope.entries.map((item) => ({
@@ -262,18 +291,23 @@ test.each([0, 12])(
           sha256: '9'.repeat(64),
         })),
       );
+
     const originalProof = input.receipt.request.sourceTransition;
+
     if (originalProof.status !== 'closed_config_rebind_proven')
       throw new Error('Configured frontier fixture did not provide a closed config rebind proof');
+
     const transition = {
       ...originalProof.transition,
       target_runtime_code_digest: h1?.request.currentRuntimeCodeDigest ?? 'd'.repeat(64),
     };
+
     const proof: FailedPrewriterTransitionRequest['sourceTransition'] = {
       ...originalProof,
       transition,
       transition_digest: canonicalJsonDigest(transition),
     };
+
     const request: FailedPrewriterTransitionRequest = {
       schema: 'FailedPrewriterTransitionRequest/v1',
       recovery_id: 'fixture-failed-wave',
@@ -290,11 +324,13 @@ test.each([0, 12])(
       sourceTransition: proof,
       targetProjectContextDigest: input.receipt.request.targetProjectContextDigest,
     };
+
     const versionKeys: readonly ('expectedWork' | 'expectedLedger' | 'expectedJournal')[] = [
       'expectedWork',
       'expectedLedger',
       'expectedJournal',
     ];
+
     for (const key of versionKeys) {
       expect(() =>
         f.store.transitionFailedPrewriter({
@@ -305,6 +341,7 @@ test.each([0, 12])(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
     }
+
     expect(() =>
       invokeUnknownBoundary(f.store.transitionFailedPrewriter.bind(f.store), undefined, [
         { request, verifyCurrent: () => Promise.resolve() },
@@ -331,6 +368,7 @@ test.each([0, 12])(
     f.db.exec(
       "CREATE TRIGGER reject_failed_wave_write BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'injected failed wave update'); END",
     );
+
     try {
       expect(() => f.store.transitionFailedPrewriter({ request, verifyCurrent: () => {} })).toThrow(
         /injected failed wave update/,
@@ -349,6 +387,7 @@ test.each([0, 12])(
     } finally {
       f.db.exec('DROP TRIGGER reject_failed_wave_write');
     }
+
     expect(() =>
       f.store.transitionFailedPrewriter({
         request,
@@ -361,6 +400,7 @@ test.each([0, 12])(
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
     expect(f.store.readFailedPrewriterRecoveryReceipt(f.identity, 1)).toBeNull();
+
     const result = f.store.transitionFailedPrewriter({
       request,
       verifyCurrent: (inspected) => {
@@ -370,6 +410,7 @@ test.each([0, 12])(
         );
       },
     });
+
     assertFixtureValue(result.work, 'recovered work');
     assertFixtureValue(result.ledger, 'recovered ledger');
     const recoveredWork = requireFixtureValue(result.work, 'recovered work');
@@ -382,19 +423,24 @@ test.each([0, 12])(
         'payload',
       ),
     ).toBe(originalBytes);
+
     const recovered = requireFixtureValue(
       f.store.readFailedPrewriterRecoveryReceipt(f.identity, 1),
       'failed-prewriter recovery receipt',
     );
+
     expect(recovered.request).toEqual(request);
+
     const recoveryView = requireFixtureValue(
       f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
       'configured-frontier recovery view',
     );
+
     if (h1) {
       expect(recovered.prior_work_version).toEqual(h1.work_version);
       expect(effectiveConfiguredFrontier(recoveryView).currentBinding).toEqual(recovered.successor_work.binding);
     }
+
     for (const value of [
       recovered,
       recovered.prior_ledger.tickets,
@@ -404,18 +450,22 @@ test.each([0, 12])(
       recoveryView.recovery,
     ])
       expect(Object.isFrozen(value)).toBe(true);
+
     if (extraTickets) {
       let receiptError: unknown, viewError: unknown;
+
       try {
         canonicalJson(recovered);
       } catch (error) {
         receiptError = error;
       }
+
       try {
         canonicalJson(recoveryView);
       } catch (error) {
         viewError = error;
       }
+
       expect(receiptError instanceof Error ? receiptError.message : '').toMatch(/node budget/);
       expect(viewError instanceof Error ? viewError.message : '').toMatch(/node budget/);
     } else {
@@ -423,6 +473,7 @@ test.each([0, 12])(
       expect(failedPrewriterRecoveryDigest(recovered)).toBe(canonicalJsonDigest(recovered));
       expect(configuredFrontierRecoveryViewDigest(recoveryView)).toBe(canonicalJsonDigest(recoveryView));
     }
+
     expect(configuredFrontierRecoveryViewDigest(recoveryView)).toMatch(/^[a-f0-9]{64}$/);
     const getter = { ...recovered };
     Object.defineProperty(getter, 'created_at', {
@@ -432,21 +483,26 @@ test.each([0, 12])(
       },
     });
     expect(() => serializeFailedPrewriterRecoveryReceipt(getter)).toThrow(/data properties/);
+
     for (const depth of [-1, -2, 0.5, Infinity, NaN])
       expect(() => serializeFailedPrewriterRecoveryReceipt(recovered, depth)).toThrow(/root depth invalid/);
     expect(() => serializeFailedPrewriterRecoveryReceipt(recovered, 64)).toThrow(/root depth invalid/);
     let nested: unknown = null;
+
     for (let index = 0; index < 64; index++) nested = { v: nested };
     const malformedReceipt: unknown = { ...recovered, created_at: nested };
     expect(() => invokeUnknownBoundary(serializeFailedPrewriterRecoveryReceipt, undefined, [malformedReceipt])).toThrow(
       /depth budget/,
     );
     let viewNested: unknown = null;
+
     for (let index = 0; index < 63; index++) viewNested = { v: viewNested };
+
     const malformedView: unknown = {
       ...recoveryView,
       recovery: { ...recovered, created_at: viewNested },
     };
+
     expect(() => invokeUnknownBoundary(configuredFrontierRecoveryViewDigest, undefined, [malformedView])).toThrow(
       /depth budget/,
     );
@@ -484,6 +540,7 @@ test.each([0, 12])(
       ),
     ).toEqual(recovered.successor_journal.items.map((item) => item.request));
     const priorRunId = requireFixtureValue(input.receipt.prior_work.execution.run_id, 'prior work run id');
+
     const currentEngine = readConfiguredContinuationSessionEngineSnapshot(
       {
         ...input.prewriterBinding,
@@ -494,13 +551,17 @@ test.each([0, 12])(
       recovered,
       recoveryView.runtimeCodeContinuations,
     );
+
     expect(currentEngine.status).toBe('suspended');
     expect(currentEngine.run_id).toBe(priorRunId);
     expect(currentEngine.requests).toEqual(recovered.successor_journal.items.map((item) => item.request));
+
     const firstFailedItem = requireFixtureValue(failed.items[0], 'first failed wave item'),
       firstFailedObservation = requireFixtureValue(firstFailedItem.observation, 'first failed observation');
+
     const session = new MastraSessionLedger(f.db, workspaceId, config, root, f.store);
     const readArchive = spyOn(f.store, 'findArchivedReportedObservation');
+
     try {
       expect(session.retrieveReportedObservation(f.identity.work_id, 1, firstFailedObservation)).toMatchObject({
         snapshot: { version: recovered.journal_version, state: recovered.successor_journal },
@@ -510,10 +571,12 @@ test.each([0, 12])(
     } finally {
       readArchive.mockRestore();
     }
+
     const malformedObservation: unknown = {
       ...firstFailedObservation,
       summary: 'changed archived report',
     };
+
     expect(() =>
       invokeUnknownBoundary(f.store.findArchivedReportedObservation.bind(f.store), undefined, [
         f.identity.work_id,
@@ -522,8 +585,10 @@ test.each([0, 12])(
       ]),
     ).toThrow();
     const recordedTransition = request.sourceTransition.transition;
+
     if (recordedTransition.schema !== 'ConfiguredRuntimeEndpointTransition/v1')
       throw new Error('Fixture expected the current configured endpoint transition');
+
     const recordedInput = {
       schema: 'FailedPrewriterTransitionInput/v1',
       identity: f.identity,
@@ -536,9 +601,12 @@ test.each([0, 12])(
       systemUpdateRef: recordedTransition.system_update_ref,
       sourceCorrectionRef: recordedTransition.source_correction_ref,
     };
+
     const requestPath = '.agent/failed-transition-retry.json';
+
     const after = f.store.readHostStateSnapshot(f.identity),
       afterJournal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'post-recovery journal');
+
     for (const mode of ['status', 'inspect', 'apply']) {
       writeFileSync(
         path.join(root, requestPath),
@@ -546,6 +614,7 @@ test.each([0, 12])(
       );
       const status = transitionFailedPrewriter(['--mode', mode, '--project-root', root, '--request', requestPath]);
       expect(status.status).toBe('failed_prewriter_transition_recorded');
+
       if (status.status !== 'failed_prewriter_transition_recorded')
         throw new Error('fixture expected the recorded transition result');
       expect(status.effects_reissued).toBe(false);
@@ -553,6 +622,7 @@ test.each([0, 12])(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(afterJournal);
     }
+
     writeFileSync(
       path.join(root, requestPath),
       canonicalJson({ ...recordedInput, request: { ...request, recovery_id: 'foreign' } }),
@@ -563,6 +633,7 @@ test.each([0, 12])(
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(afterJournal);
     writeFileSync(path.join(root, requestPath), canonicalJson(recordedInput));
+
     const dispatched: unknown = await runAgent([
       '--transition-failed-prewriter',
       'true',
@@ -573,12 +644,14 @@ test.each([0, 12])(
       '--request',
       requestPath,
     ]);
+
     if (!isPlainRecord(dispatched)) throw new Error('Fixture CLI dispatch returned no public result record');
     expect(dispatched.status).toBe('failed_prewriter_transition_recorded');
     expect(dispatched.effects_reissued).toBe(false);
     expect(dispatched.request).toEqual(request);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(afterJournal);
+
     const invalidRecoveryCases: readonly ((value: FailedPrewriterRecoveryReceipt) => FailedPrewriterRecoveryReceipt)[] =
       [
         (value) => ({
@@ -605,29 +678,36 @@ test.each([0, 12])(
           successor_journal: { ...value.successor_journal, items: value.successor_journal.items.slice(0, -1) },
         }),
       ];
+
     for (const mutate of invalidRecoveryCases) {
       const changed = mutate(recovered);
+
       const invalid: FailedPrewriterRecoveryReceipt = {
         ...changed,
         work_version: { ...changed.work_version, digest: canonicalJsonDigest(changed.successor_work) },
         ledger_version: { ...changed.ledger_version, digest: canonicalJsonDigest(changed.successor_ledger) },
         journal_version: { ...changed.journal_version, digest: canonicalJsonDigest(changed.successor_journal) },
       };
+
       expect(() => validateFailedPrewriterRecoveryReceipt(invalid)).toThrow();
     }
+
     let issued = session.issueWave(f.identity.work_id, 1, afterJournal.version);
     const evidence_ref = '.agent/recovered-fixture-evidence.md';
     writeFileSync(
       path.join(root, evidence_ref),
       'Synthetic current Source preparation for the recovery bridge regression.\n',
     );
+
     const observations: SessionBridgeObservation[] = issued.state.items.map((item, index) => {
       const kind = item.request.role === 'source-planner' ? 'source_plan' : 'implementation_policy';
       const agent_id = `fixture:recovered-prewriter-${index}`;
+
       const mechanics =
         kind === 'source_plan'
           ? ['scope_acceptance_trace', 'verification_rollback']
           : ['root_cause_owner', 'affected_callers', 'existing_primitives'];
+
       const summary = canonicalJson({
         schema: 'LifecyclePreparationObservation/v1',
         record_id: `recovered-${index}`,
@@ -649,6 +729,7 @@ test.each([0, 12])(
           evidence_ref,
         })),
       });
+
       return {
         schema: 'VidaSessionObservation/v1',
         action_id: item.request.action_id,
@@ -662,6 +743,7 @@ test.each([0, 12])(
       };
     });
     // This isolates physical engine continuation; native endpoint/admission is a separate qualification boundary.
+
     const reportedJournal: MastraSessionLedgerState = {
       ...issued.state,
       items: issued.state.items.map((item, index) => ({
@@ -669,6 +751,7 @@ test.each([0, 12])(
         observation: requireFixtureValue(observations[index], `bridge observation ${index}`),
       })),
     };
+
     f.db
       .query(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
@@ -680,6 +763,7 @@ test.each([0, 12])(
         workspaceId,
         f.identity.work_id,
       );
+
     const advanced = resumeFrontierBridgeFixture({
       root,
       workspaceId,
@@ -689,6 +773,7 @@ test.each([0, 12])(
       observations,
       runId: requireFixtureValue(input.receipt.prior_journal.run_id, 'prior journal run id'),
     });
+
     expect(advanced.before.run_id).toBe(input.receipt.prior_journal.run_id);
     expect(advanced.before.requests).toEqual(recovered.successor_journal.items.map((item) => item.request));
     expect(advanced.after.run_id).toBe(input.receipt.prior_journal.run_id);
@@ -706,6 +791,7 @@ test.each([0, 12])(
       firstFailedItem,
     );
     const reopenedDb = new Database(databasePath, { readonly: true, strict: true });
+
     try {
       const reopened = new HostStateStore(reopenedDb, workspaceId, undefined, undefined, undefined, undefined, root);
       expect(reopened.readFailedPrewriterRecoveryReceipt(f.identity, 1)).toEqual(recovered);
@@ -716,20 +802,25 @@ test.each([0, 12])(
     } finally {
       reopenedDb.close(true);
     }
+
     if (h1) {
       const h2 = seedQualifiedCodeReaderHop(f, 'H2');
+
       const adopted = requireFixtureValue(
         f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
         'adopted configured-frontier recovery view',
       );
+
       expect(adopted.runtimeCodeContinuations).toEqual([h1, h2]);
       expect(effectiveConfiguredFrontier(adopted).currentBinding.runtime_code_digest).toBe(
         h2.request.currentRuntimeCodeDigest,
       );
       expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toEqual(input.receipt);
       expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toBeNull();
+
       const adoptedHost = f.store.readHostStateSnapshot(f.identity),
         adoptedJournal = f.store.readWorkSessionJournal(f.identity);
+
       for (const mode of ['status', 'inspect', 'apply']) {
         writeFileSync(
           path.join(root, requestPath),
@@ -741,6 +832,7 @@ test.each([0, 12])(
         expect(f.store.readHostStateSnapshot(f.identity)).toEqual(adoptedHost);
         expect(f.store.readWorkSessionJournal(f.identity)).toEqual(adoptedJournal);
       }
+
       expect(
         acceptedContractSourceRevision(
           requireFixtureValue(f.store.readHostStateSnapshot(f.identity).work, 'adopted host work'),
@@ -764,9 +856,12 @@ test.each([0, 12])(
 test('public failed prewriter owner recovery inspects, denies a changed owner and applies without rewriting failed reports', async () => {
   const { root, config, workspaceId, input, intakePath } = configuredFrontierRepairHostRoot();
   let receipt = input.receipt;
+
   const prior = receipt.prior_work,
     successor = receipt.successor_work;
+
   const authorizationPath = '.agent/source-authority.json';
+
   const authority = {
     schema: 'LocalSourceWriteAuthorization/v1',
     action: 'source.write',
@@ -780,13 +875,16 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
     implementation_paths: prior.binding.implementation_paths,
     native_session_handle: receipt.request.nativeSessionHandle,
   };
+
   const authorityBytes = Buffer.from(canonicalJson(authority));
   writeFileSync(path.join(root, authorizationPath), authorityBytes);
   const decodedIntake: unknown = JSON.parse(readFileSync(path.join(root, intakePath), 'utf8'));
+
   if (!isPlainRecord(decodedIntake)) throw new Error('Fixture intake is not an object');
   const intake = decodedIntake;
   const intakeBytes = Buffer.from(canonicalJson({ ...intake, source_authorization_path: authorizationPath }));
   writeFileSync(path.join(root, intakePath), intakeBytes);
+
   const approval: WorkState['lifecycle']['references'][number] = {
     schema: 'LifecycleArtifactReference/v1',
     kind: 'execution_approval',
@@ -804,6 +902,7 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
     decision: 'approved',
     disposition: 'current',
   };
+
   const workWithApproval = (work: WorkState): WorkState => ({
     ...work,
     artifacts: work.artifacts.map((item) =>
@@ -813,11 +912,13 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
     ),
     lifecycle: { ...work.lifecycle, references: [approval] },
   });
+
   const priorWork = workWithApproval(prior),
     successorWork = workWithApproval(successor),
     priorWorkVersion = { revision: priorWork.revision, digest: canonicalJsonDigest(priorWork) },
     workVersion = { revision: successorWork.revision, digest: canonicalJsonDigest(successorWork) },
     request = { ...receipt.request, expectedWork: priorWorkVersion };
+
   receipt = {
     ...receipt,
     prior_work: priorWork,
@@ -831,6 +932,7 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
   input.receipt = receipt;
   const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(databasePath), { recursive: true });
+
   const f = await continuationFixture({
     root,
     config,
@@ -839,10 +941,14 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
     repositoryRoot: root,
     identity: receipt.request.identity,
   });
+
   seedFrontierHostFixture(f, input);
+
   const ledger = mutableCoordinationLedger(receipt.successor_ledger),
     journal = { ...receipt.successor_journal };
+
   const expiry = new Date(Date.now() - 1000).toISOString();
+
   const activeTicket = requireFixtureValue(
       ledger.tickets.find((item) => item.status === 'active'),
       'active ticket',
@@ -851,13 +957,16 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
       ledger.claims.find((item) => item.status === 'active'),
       'active claim',
     );
+
   activeTicket.expires_at = expiry;
   activeClaim.lease_expires_at = expiry;
+
   const updatedJournal: MastraSessionLedgerState = {
     ...journal,
     items: receipt.successor_journal.items.map((item) => {
       const issue_id = randomUUID(),
         summary = 'Known readonly fixture gap';
+
       return {
         ...item,
         issue_id,
@@ -875,6 +984,7 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
       };
     }),
   };
+
   f.db
     .query("UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
     .run(canonicalJson(ledger), canonicalJsonDigest(ledger), workspaceId);
@@ -888,10 +998,13 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
   f.db.exec('DROP TABLE fixture_host_size');
   f.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   expect(statSync(databasePath).size).toBeGreaterThan(8 * 1024 * 1024);
+
   const before = f.store.readHostStateSnapshot(f.identity),
     originalBytes = canonicalJson(receipt);
+
   const requestPath = '.agent/owner-recovery-request.json',
     file = path.join(root, requestPath);
+
   writeFileSync(
     file,
     canonicalJson({
@@ -901,8 +1014,10 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
       nativeSessionHandle: receipt.request.nativeSessionHandle,
     }),
   );
+
   const bundle = path.join(runtimeRoot, 'packages/agent'),
     budget = executionBudget(60_000);
+
   const invoke = (mode: string, status: number): Record<string, unknown> => {
     const result = boundedSpawnSync(
       spawnSync,
@@ -927,22 +1042,30 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
       },
       'public failed prewriter owner recovery',
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(status);
+
     if (status !== 0) expect(result.stdout).toBe('');
     const output = status === 0 ? result.stdout : result.stderr;
+
     if (typeof output !== 'string') throw new Error('Fixture CLI response has no UTF-8 text output');
     const parsed: unknown = JSON.parse(output);
+
     if (!isPlainRecord(parsed)) throw new Error('Fixture CLI response is not an object');
+
     if (mode === 'inspect') {
       if (!isPlainRecord(parsed.request)) throw new Error('Fixture CLI response has no request record');
     } else if (status !== 0) {
       expect(parsed).toMatchObject({ schema: 'VidaAgentRunResult/v1', status: 'blocked' });
     }
+
     return parsed;
   };
+
   const inspected = invoke('inspect', 0);
+
   if (!isPlainRecord(inspected.request)) throw new Error('Fixture CLI request is not an object');
   const inspectedRequest = inspected.request;
   expect(inspected.status).toBe('failed_prewriter_owner_recovery_ready');
@@ -977,9 +1100,11 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
 test('failed prewriter recovery basis preserves full resources and rejects unknown outcomes, foreign FIFO and stale cohorts', () => {
   const fixture = configuredFrontierRepairFixture(true),
     original = fixture.receipt;
+
   const work = original.successor_work,
     ledger = mutableCoordinationLedger(original.successor_ledger),
     now = Date.now();
+
   const lease = requireFixtureValue(work.lease, 'successor work lease'),
     ticket = requireFixtureValue(
       ledger.tickets.find((item) => item.ticket_id === lease.ticket_id),
@@ -989,12 +1114,15 @@ test('failed prewriter recovery basis preserves full resources and rejects unkno
       ledger.claims.find((item) => item.ticket_id === ticket.ticket_id && item.status === 'active'),
       'successor claim',
     );
+
   ticket.expires_at = claim.lease_expires_at = new Date(now - 1000).toISOString();
+
   const journal: MastraSessionLedgerState = {
     ...original.successor_journal,
     items: original.successor_journal.items.map((item, index) => {
       const issue_id = randomUUID(),
         summary = JSON.stringify({ status: 'gap', message: 'packet missing' });
+
       return {
         ...item,
         issue_id,
@@ -1012,13 +1140,17 @@ test('failed prewriter recovery basis preserves full resources and rejects unkno
       };
     }),
   };
+
   const input = { original, work, ledger, journal, nativeSessionHandle: original.request.nativeSessionHandle, now };
+
   const originalBytes = canonicalJson(original),
     failedBytes = canonicalJson(journal);
+
   expect(() => validateFailedPrewriterRecoveryBasis(input)).not.toThrow();
   expect(ticket.exclusive_resources.some((item) => item.startsWith('file:'))).toBe(true);
   expect(canonicalJson(original)).toBe(originalBytes);
   expect(canonicalJson(journal)).toBe(failedBytes);
+
   const invalidBasisCases: readonly ((value: typeof input) => unknown)[] = [
     (value) => ({
       ...value,
@@ -1126,10 +1258,12 @@ test('failed prewriter recovery basis preserves full resources and rejects unkno
       journal: { ...value.journal, run_id: 'foreign-run' },
     }),
   ];
+
   for (const invalid of invalidBasisCases.map((mutate) => mutate(input))) {
     expect(() => invokeUnknownBoundary(validateFailedPrewriterRecoveryBasis, undefined, [invalid])).toThrow();
   }
 });
+
 import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot.ts';
 import type { ScopedSourceChange } from '../src/orchestration/scoped-source-snapshot.ts';
 import { assertAdmittedRuntimeCodeCurrent } from '../src/orchestration/admitted-session-execution.ts';
@@ -1171,9 +1305,12 @@ test('configured frontier joins released writer custody despite later unrelated 
     ledger = mutableCoordinationLedger(input.receipt.prior_ledger),
     identity = input.receipt.request.identity,
     owner = input.receipt.request.nativeSessionHandle;
+
   const release = requireFixtureValue(ledger.operations.at(-1), 'released coordination operation'),
     releaseTicketId = release.ticket_id;
+
   if (typeof releaseTicketId !== 'string') throw new Error('Fixture release lacks its ticket identity');
+
   const ticket = requireFixtureValue(
       ledger.tickets.find((entry) => entry.ticket_id === releaseTicketId),
       'released coordination ticket',
@@ -1182,24 +1319,29 @@ test('configured frontier joins released writer custody despite later unrelated 
       ledger.claims.find((entry) => entry.ticket_id === ticket.ticket_id),
       'released coordination claim',
     );
+
   const resources = [
     'execution:' + identity.work_id,
     ...work.binding.implementation_paths.map((path) => 'file:' + path),
   ].sort();
+
   ticket.exclusive_resources = resources;
   claim.resources = resources;
   release.resources = resources;
   release.decision_pointer = 'owner:original-release-disposition';
   ledger.revision += 1;
+
   const joined = continuationProjection.validateConfiguredFrontierOwnerRelease({
     work,
     ledger,
     identity,
     nativeSessionHandle: owner,
   });
+
   expect(joined.ticket).toEqual(ticket);
   expect(joined.claim).toEqual(claim);
   expect(joined.release).toEqual(release);
+
   const invalid = (mutate: (value: MutableCoordinationLedger) => void) => {
     const changed = mutableCoordinationLedger(ledger);
     mutate(changed);
@@ -1212,6 +1354,7 @@ test('configured frontier joins released writer custody despite later unrelated 
       }),
     ).toThrow();
   };
+
   invalid((value) =>
     requireFixtureValue(value.tickets.at(-1), 'ticket to mutate').exclusive_resources.push('file:foreign.ts'),
   );
@@ -1258,6 +1401,7 @@ test.each(['implementation', 'awaiting_followup'])(
 test('configured continuation reads actual regular commit blobs instead of trusting a Source hash report', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'frontier-commit-proof-'));
   trackContinuationFixtureRoot(root);
+
   const git = (args: string[], input?: string): string => {
     const result = spawnSync('git', args, {
       cwd: root,
@@ -1265,9 +1409,12 @@ test('configured continuation reads actual regular commit blobs instead of trust
       encoding: 'utf8',
       ...(input === undefined ? {} : { input }),
     });
+
     expect(result.status, result.stderr).toBe(0);
+
     return result.stdout.trim();
   };
+
   git(['init', '--quiet']);
   writeFileSync(path.join(root, 'literal[one].ts'), 'actual committed bytes');
   git(['add', '--', 'literal[one].ts']);
@@ -1282,18 +1429,21 @@ test('configured continuation reads actual regular commit blobs instead of trust
     'fixture Source',
   ]);
   const commit = git(['rev-parse', 'HEAD']);
+
   const after = {
     path: 'literal[one].ts',
     exists: true,
     bytes: Buffer.byteLength('actual committed bytes'),
     sha256: createHash('sha256').update('actual committed bytes').digest('hex'),
   };
+
   const change = {
     path: after.path,
     kind: 'appeared',
     before: { path: after.path, exists: false, bytes: null, sha256: null },
     after,
   };
+
   expect(assertCommittedSourceChanges(root, commit, [change])).toMatchObject({
     checked_paths: 1,
     remote_publication_verified: false,
@@ -1318,12 +1468,14 @@ test('configured continuation reads actual regular commit blobs instead of trust
     'fixture link',
   ]);
   const linkedCommit = git(['rev-parse', 'HEAD']);
+
   const linkedAfter = {
     path: 'link.ts',
     exists: true,
     bytes: Buffer.byteLength('literal[one].ts'),
     sha256: createHash('sha256').update('literal[one].ts').digest('hex'),
   };
+
   const linkedChange = { path: linkedAfter.path, after: linkedAfter };
   expect(() => assertCommittedSourceChanges(root, linkedCommit, [linkedChange])).toThrow(/regular/);
 });
@@ -1332,21 +1484,25 @@ test('configured continuation reads actual regular commit blobs instead of trust
 test('normal config endpoint receipt repair retains current maintenance CAS without inventing a delivery fence', () => {
   const input = useNormalConfigEndpointProof(mutableFrontierFixture(configuredFrontierRepairFixture(true)));
   expect(() => continuationRepair.validateConfiguredFrontierReceiptStructure(input)).not.toThrow();
+
   const request = {
     ...input.receipt.request,
     expectedMaintenanceGeneration: input.receipt.request.expectedMaintenanceGeneration + 1,
   };
+
   const receipt = {
     ...input.receipt,
     request,
     request_digest: canonicalJsonDigest(request),
     authorization: { ...input.receipt.authorization, request_digest: canonicalJsonDigest(request) },
   };
+
   expect(() => continuationRepair.validateConfiguredFrontierReceiptStructure({ ...input, receipt })).not.toThrow();
 });
 
 test('continuation separates accepted implementation and documentation paths from read-only evidence paths', () => {
   const originalWork = configuredFrontierRepairFixture(true).receipt.prior_work;
+
   const work: WorkState = {
     ...originalWork,
     binding: { ...originalWork.binding, implementation_paths: ['src/code.ts'] },
@@ -1359,12 +1515,14 @@ test('continuation separates accepted implementation and documentation paths fro
       },
     },
   };
+
   const change = (path: string): ScopedSourceChange => ({
     path,
     kind: 'appeared',
     before: { path, exists: false, bytes: null, sha256: null },
     after: { path, exists: true, bytes: 1, sha256: 'a'.repeat(64) },
   });
+
   expect(() =>
     continuationProjection.validateContinuationSourceChangePaths(work, [
       change('src/code.ts'),
@@ -1373,6 +1531,7 @@ test('continuation separates accepted implementation and documentation paths fro
   ).not.toThrow();
   expect(() => continuationProjection.validateContinuationSourceChangePaths(work, [change('reference.txt')])).toThrow();
   expect(() => continuationProjection.validateContinuationSourceChangePaths(work, [change('foreign.ts')])).toThrow();
+
   const changedDocumentationWork: WorkState = {
     ...work,
     lifecycle: {
@@ -1380,6 +1539,7 @@ test('continuation separates accepted implementation and documentation paths fro
       scope: { ...work.lifecycle.scope, documentation_paths: ['reference.txt', 'not-accepted.md'] },
     },
   };
+
   expect(() =>
     continuationProjection.validateContinuationSourceChangePaths(changedDocumentationWork, [change('not-accepted.md')]),
   ).toThrow();
@@ -1389,15 +1549,18 @@ test('normal config endpoint proof is separate from delivery and binds only the 
   const input = configuredFrontierRepairFixture(true);
   const original = input.receipt.request;
   const proof = normalConfigEndpointProof(original);
+
   const request = {
     ...original,
     expectedMaintenanceGeneration: original.expectedMaintenanceGeneration + 1,
     sourceTransition: proof,
   };
+
   expect(validateDeliveredWorkContinuationRequest(request)).toEqual(request);
   expect(() => validateClosedConfigTransitionProof(proof)).toThrow();
   const historical = requestFixture();
   expect(() => validateDeliveredWorkContinuationRequest({ ...historical, sourceTransition: proof })).toThrow();
+
   for (const patch of [
     { workspace_id: 'bad' },
     { project_ids: [...proof.transition.project_ids, ...proof.transition.project_ids] },
@@ -1418,10 +1581,12 @@ test('normal config endpoint proof is separate from delivery and binds only the 
         transition_digest: canonicalJsonDigest({ ...proof.transition, ...patch }),
       },
     };
+
     expect(() =>
       invokeUnknownBoundary(validateDeliveredWorkContinuationRequest, undefined, [malformedRequest]),
     ).toThrow();
   }
+
   expect(() =>
     validateDeliveredWorkContinuationRequest({
       ...request,
@@ -1432,14 +1597,17 @@ test('normal config endpoint proof is separate from delivery and binds only the 
 
 test('admitted runtime uses the Host stored normal continuation endpoint without rewriting the protected old inventory', async () => {
   const { root, config, workspaceId, input, intakePath } = configuredFrontierRepairHostRoot('normal');
+
   try {
     const { access, request, sourceTransition, transition } = bindConfiguredFrontierCurrentRuntimeEndpoint(input, {
       root,
       config,
       intakePath,
     });
+
     const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
     mkdirSync(path.dirname(databasePath), { recursive: true });
+
     const f = await continuationFixture({
       root,
       config,
@@ -1448,25 +1616,32 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
       repositoryRoot: root,
       identity: request.identity,
     });
+
     seedFrontierHostFixture(f, input);
     const before = readFileSync(path.join(root, intakePath));
     const verifiedReader = access.readVerifiedCaptureBytes;
+
     if (!verifiedReader) throw new Error('Configured continuation requires the native verified package-byte reader');
     const schemaTarget = 'schemas/agent-runtime-config.v1.schema.json';
     let rawSchemaReads = 0;
     const verifiedSchemaReads: Buffer[] = [];
+
     const accessSpy = spyOn(runtimeConfigModule, 'runtimePackageAccess').mockImplementation(() => ({
       ...access,
       readBytes(target: string, label: string): Buffer {
         if (target === schemaTarget) rawSchemaReads += 1;
+
         return access.readBytes.call(access, target, label);
       },
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         const bytes = verifiedReader.call(access, target, label, maxBytes);
+
         if (target === schemaTarget) verifiedSchemaReads.push(Buffer.from(bytes));
+
         return bytes;
       },
     }));
+
     try {
       expect(assertAdmittedRuntimeCodeCurrent(root, f.store, f.identity).native_session_handle).toBe(
         request.nativeSessionHandle,
@@ -1474,13 +1649,16 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
     } finally {
       accessSpy.mockRestore();
     }
+
     expect(rawSchemaReads).toBe(0);
     // The endpoint check and the full package snapshot each capture this file.
     expect(verifiedSchemaReads).toHaveLength(2);
     const capturedSchema = verifiedSchemaReads[0];
+
     if (!capturedSchema) throw new Error('Configured continuation did not capture its current package schema');
     expect(verifiedSchemaReads[1]).toEqual(capturedSchema);
     const persistedWork = f.store.readWorkSessionSnapshot(f.identity).host.work;
+
     if (!persistedWork) throw new Error('Configured continuation Host work is missing after admission');
     const capturedSchemaDigest = createHash('sha256').update(capturedSchema).digest('hex');
     expect(capturedSchemaDigest).toBe(persistedWork.binding.schema_digest);
@@ -1488,17 +1666,21 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
     expect(capturedSchemaDigest).toBe(request.targetSchemaDigest);
     expect(capturedSchemaDigest).toBe(sourceTransition.transition.target_schema_digest);
     expect(readFileSync(path.join(root, intakePath))).toEqual(before);
+
     const row: unknown = f.db
       .query('SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=?')
       .get(workspaceId);
+
     if (!isPlainRecord(row) || typeof row.payload !== 'string' || typeof row.digest !== 'string')
       throw new Error('Fixture continuation row is missing its payload or digest');
+
     for (const patch of [
       { original_intake_sha256: '0'.repeat(64) },
       { original_intake_ref: '.agent/work/foreign/intake.json' },
       { target_runtime_code_digest: '0'.repeat(64) },
     ]) {
       const badTransition = { ...transition, ...patch };
+
       const badRequest = {
         ...request,
         sourceTransition: {
@@ -1507,6 +1689,7 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
           transition_digest: canonicalJsonDigest(badTransition),
         },
       };
+
       const badReceipt = {
         ...input.receipt,
         request: badRequest,
@@ -1523,11 +1706,13 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
           transition_digest: badRequest.sourceTransition.transition_digest,
         }),
       };
+
       f.db
         .query('UPDATE agent_host_delivered_work_continuation SET payload=?,digest=? WHERE workspace_id=?')
         .run(canonicalJson(badReceipt), canonicalJsonDigest(badReceipt), workspaceId);
       expect(() => assertAdmittedRuntimeCodeCurrent(root, f.store, f.identity)).toThrow();
     }
+
     f.db
       .query('UPDATE agent_host_delivered_work_continuation SET payload=?,digest=? WHERE workspace_id=?')
       .run(row.payload, row.digest, workspaceId);
@@ -1539,9 +1724,11 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
   }
 });
 /** @param {ReturnType<typeof loadRuntimeConfig>} [config] @param {string} [repositoryRoot] @param {string} [workspaceId] */
+
 test('current prewriter projection preserves the unissued developer and offers every configured reviewer', () => {
   const { binding, engine, journal, source, context, waveIndex, developerIndex, oldRequest } =
     prewriterProjectionFixture();
+
   const before = structuredClone({ engine, journal });
   const requests = continuationProjection.projectConfiguredPrewriterContinuationRequests(binding);
   expect(requests.map((request) => request.role).sort()).toEqual(['security-prewriter', 'source-planner']);
@@ -1556,6 +1743,7 @@ test('current prewriter projection preserves the unissued developer and offers e
   ).toBe(true);
   expect(new Set(requests.map((request) => request.action_id)).size).toBe(2);
   expect({ engine, journal }).toEqual(before);
+
   const changedScope = sourceScope(
     source.entries.map((entry) => ({
       ...entry,
@@ -1563,11 +1751,13 @@ test('current prewriter projection preserves the unissued developer and offers e
       sha256: '7'.repeat(64),
     })),
   );
+
   const changedBinding = {
     ...binding,
     currentSourceScope: changedScope,
     context: { ...context, scope_digest: changedScope.digest },
   };
+
   const changedRequests = continuationProjection.projectConfiguredPrewriterContinuationRequests(changedBinding);
   expect(changedRequests.every((request) => request.scope_digest === changedScope.digest)).toBe(true);
   expect(
@@ -1579,6 +1769,7 @@ test('current prewriter projection preserves the unissued developer and offers e
     }),
   ).toMatchObject({ source_scope_digest: changedScope.digest, request: oldRequest });
   expect({ engine, journal }).toEqual(before);
+
   const malformedBindings: readonly unknown[] = [
     { ...binding, journal: { ...journal, items: [{ ...journal.items[0], issue_id: 'already-issued' }] } },
     { ...binding, engine: { ...engine, observations: [] } },
@@ -1590,6 +1781,7 @@ test('current prewriter projection preserves the unissued developer and offers e
     },
     { ...binding, journal: { ...journal, research_wave_exposure: 'possible' } },
   ];
+
   for (const changed of malformedBindings)
     expect(() =>
       invokeUnknownBoundary(continuationProjection.projectConfiguredPrewriterContinuationRequests, undefined, [
@@ -1597,8 +1789,10 @@ test('current prewriter projection preserves the unissued developer and offers e
       ]),
     ).toThrow();
 });
+
 test('a configured frontier is offered only when its exact persisted request is wholly unissued', () => {
   const fixture = requestFixture();
+
   const request = fixture.action.request,
     engine: SessionBridgeSnapshot = {
       run_id: 'run-1',
@@ -1671,9 +1865,11 @@ test('an authorized Source bridge preserves the original path set and rejects an
       { path: 'packages/agent/src/work.ts', exists: true, bytes: 5, sha256: '3'.repeat(64) },
       { path: 'packages/agent/tests/work.test.mjs', exists: true, bytes: 3, sha256: '2'.repeat(64) },
     ]);
+
   const originalWorkEntry = requireFixtureValue(original.entries[0], 'first original Source entry'),
     originalTestEntry = requireFixtureValue(original.entries[1], 'second original Source entry'),
     currentWorkEntry = requireFixtureValue(current.entries[0], 'first current Source entry');
+
   const authorizedChanges: ScopedSourceChange[] = [
     {
       path: 'packages/agent/src/work.ts',
@@ -1724,6 +1920,7 @@ test('an authorized Source bridge preserves the original path set and rejects an
 test('closed transition and continuation request bind the original configuration, current scope, and one real next action', () => {
   const request = requestFixture(),
     validated = validateDeliveredWorkContinuationRequest(request);
+
   expect(validateClosedConfigTransitionProof(request.sourceTransition).baseline_config_digest).toBe(
     request.priorConfigDigest,
   );
@@ -1731,6 +1928,7 @@ test('closed transition and continuation request bind the original configuration
   // The action validator is also a public ingress independent of the complete
   // request. Keep its direct normalization and fail-closed shape/binding proof.
   expect(continuationProjection.validateDeliveredWorkContinuationAction(request.action)).toEqual(validated.action);
+
   for (const nonobject of [null, [], 0])
     expect(() => continuationProjection.validateDeliveredWorkContinuationAction(nonobject)).toThrow(
       /next action must be an object/,
@@ -1749,6 +1947,7 @@ test('closed transition and continuation request bind the original configuration
     transition_digest: validated.sourceTransition.transition_digest,
     action_digest: canonicalJsonDigest(validated.action),
   } as const satisfies Parameters<typeof validateDeliveredWorkContinuationAuthorization>[0];
+
   expect(
     validateDeliveredWorkContinuationAuthorization(authorization, validated, 'vida-agent-delivered-work-continuation'),
   ).toEqual(authorization);
@@ -1757,12 +1956,14 @@ test('closed transition and continuation request bind the original configuration
     ...request,
     sourceTransition: { ...request.sourceTransition, baseline_config_digest: 'e'.repeat(64) },
   };
+
   expect(() => invokeUnknownBoundary(validateDeliveredWorkContinuationRequest, undefined, [wrongBaseline])).toThrow();
 
   const wrongSource: unknown = {
     ...request,
     action: { ...request.action, source_scope_digest: 'f'.repeat(64) },
   };
+
   expect(() => invokeUnknownBoundary(validateDeliveredWorkContinuationRequest, undefined, [wrongSource])).toThrow();
 
   const historical = projectHistoricalTerminalReviewAction({
@@ -1786,6 +1987,7 @@ test('closed transition and continuation request bind the original configuration
       bindings_manifest_ref: '5'.repeat(64),
     },
   });
+
   expect(historical.kind).toBe('historical_terminal_review');
   expect(continuationProjection.validateDeliveredWorkContinuationAction(historical)).toEqual(historical);
   expect(historical.request.stage_id).toBe('validate_parallel');
@@ -1796,12 +1998,14 @@ test('closed transition and continuation request bind the original configuration
     action: historical,
     originalRequestPointer: 'WORK.md#different-request',
   };
+
   expect(() => validateDeliveredWorkContinuationRequest(pointerMismatch)).toThrow(/action binding is invalid/);
 });
 
 test('public runtime-code entry requires and accepts the finite delivered-config continuation basis', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-delivered-continuation-cli-'));
   trackContinuationFixtureRoot(root);
+
   const args = [
     '--kind',
     'runtime-code',
@@ -1838,18 +2042,22 @@ test('public runtime-code entry requires and accepts the finite delivered-config
   await Promise.resolve(expect(runRuntimeCodeRebind(args)).rejects.toThrow(/missing or unexpected arguments/));
   const completeArgs = [...args, '--source-transition-id', 'p0-delivered-config-local-20261006'];
   let message = '';
+
   try {
     await runRuntimeCodeRebind(completeArgs);
   } catch (error) {
-    if (!(error instanceof Error)) throw new Error('Runtime rebind failed with a non-Error fixture value');
+    if (!(error instanceof Error))
+      throw new Error('Runtime rebind failed with a non-Error fixture value', { cause: error });
     message = error.message;
   }
+
   expect(message.length).toBeGreaterThan(0);
   expect(message).not.toMatch(/missing or unexpected arguments/);
 });
 
 test('Host atomically bridges the original capture to one current Core review under the same owner and attempt', async () => {
   const f = await continuationFixture();
+
   try {
     const request = continuationRequestFor(f),
       beforeJournal = requireFixtureValue(
@@ -1881,14 +2089,18 @@ test('Host atomically bridges the original capture to one current Core review un
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(fixtureWorkspace, f.identity.work_id, 1);
+
     if (!isPlainRecord(afterJournalRow)) throw new Error('Fixture journal query returned no row');
+
     const afterJournal = {
       revision: afterJournalRow.revision,
       payload: requireFixtureTextColumn(afterJournalRow, 'payload'),
       digest: requireFixtureTextColumn(afterJournalRow, 'digest'),
     };
+
     if (typeof afterJournal.revision !== 'number') throw new Error('Fixture journal revision is not numeric');
     const nextJournal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'continued journal').state;
+
     const afterWork = requireFixtureValue(after.work, 'continued work'),
       afterLease = requireFixtureValue(afterWork.lease, 'continued work lease'),
       afterLedger = requireFixtureValue(after.ledger, 'continued coordination ledger');
@@ -1930,12 +2142,15 @@ test('Host atomically bridges the original capture to one current Core review un
       f.store.readDeliveredWorkContinuation(f.identity, 1),
       'continued frontier lookup',
     );
+
     const lookupSnapshot = lookup.snapshot,
       lookupJournal = requireFixtureValue(lookup.journal, 'continued frontier journal'),
       lookupItem = requireFixtureValue(lookup.item, 'continued frontier item'),
       lookupLedger = requireFixtureValue(lookupSnapshot.ledger, 'continued lookup ledger');
+
     expect(lookup.action_status).toBe('unissued');
     expect(lookup.receipt).toEqual(result.receipt);
+
     for (const value of [
       lookup,
       lookup.receipt,
@@ -1962,6 +2177,7 @@ test('Host atomically bridges the original capture to one current Core review un
       plan,
       rebuildPlan: async () => plan,
     });
+
     if (!isPlainRecord(replay)) throw new Error('Continuation replay returned no result record');
     expect(replay.status).toBe('already_continued');
     expect(replay.action).toBeNull();
@@ -1972,6 +2188,7 @@ test('Host atomically bridges the original capture to one current Core review un
 
 test('the current read-only review issue and report are recoverable without reissue or engine resume', async () => {
   const f = await continuationFixture();
+
   try {
     const request = continuationRequestFor(f),
       planBody = {
@@ -1986,6 +2203,7 @@ test('the current read-only review issue and report are recoverable without reis
       plan = { ...planBody, digest: canonicalJsonDigest(planBody) } satisfies Parameters<
         typeof applyDeliveredWorkContinuationPlan
       >[0]['plan'];
+
     await applyDeliveredWorkContinuationPlan({
       database: f.db,
       root: f.root,
@@ -1993,6 +2211,7 @@ test('the current read-only review issue and report are recoverable without reis
       plan,
       rebuildPlan: async () => plan,
     });
+
     const ledger = new MastraSessionLedger(f.db, fixtureWorkspace, continuationFixtureConfig(), runtimeRoot, f.store),
       beforeIssue = requireFixtureValue(ledger.resume(f.identity.work_id, 1), 'continuation journal before issue'),
       issued = ledger.issueWave(f.identity.work_id, 1, beforeIssue.version),
@@ -2005,6 +2224,7 @@ test('the current read-only review issue and report are recoverable without reis
         f.store.readDeliveredWorkContinuation(f.identity, 1),
         'retry continuation lookup',
       );
+
     expect(issuedItem.request).toEqual(request.action.request);
     expect(firstLookup.action_status).toBe('issued');
     expect(firstLookup.item.issue_id).toBe(issuedItem.issue_id);
@@ -2030,6 +2250,7 @@ test('the current read-only review issue and report are recoverable without reis
         f.store.readDeliveredWorkContinuation(f.identity, 1),
         'reported continuation lookup',
       );
+
     expect(requireFixtureValue(reported.state.items[0], 'reported continuation item').observation).toEqual(observation);
     expect(retryReport.version).toEqual(reported.version);
     expect(reportedLookup.action_status).toBe('reported');
@@ -2051,6 +2272,7 @@ test('the current read-only review issue and report are recoverable without reis
 
 test('public runtime-code apply denies a changed rebuild before any Host or Journal write', async () => {
   const f = await continuationFixture();
+
   try {
     const request = continuationRequestFor(f),
       stateBefore = f.store.readHostStateSnapshot(f.identity),
@@ -2071,6 +2293,7 @@ test('public runtime-code apply denies a changed rebuild before any Host or Jour
       plan = { ...planBody, digest: canonicalJsonDigest(planBody) } satisfies Parameters<
         typeof applyDeliveredWorkContinuationPlan
       >[0]['plan'];
+
     await Promise.resolve(
       expect(
         applyDeliveredWorkContinuationPlan({
@@ -2096,6 +2319,7 @@ test('public runtime-code apply denies a changed rebuild before any Host or Jour
 
 test('Host denies a current CAS conflict without changing the newer Host or Journal state', async () => {
   const f = await continuationFixture();
+
   try {
     const request = continuationRequestFor(f),
       before = f.store.readHostStateSnapshot(f.identity),
@@ -2107,6 +2331,7 @@ test('Host denies a current CAS conflict without changing the newer Host or Jour
         lifecycle: { ...beforeWork.lifecycle, revision: beforeWork.revision + 1 },
       },
       nextLedger: CoordinationLedger = { ...beforeLedger, revision: beforeLedger.revision + 1 };
+
     f.store.compareAndSwapHostState({
       expectedWork: requireFixtureValue(before.workVersion, 'CAS baseline work version'),
       expectedLedger: requireFixtureValue(before.ledgerVersion, 'CAS baseline ledger version'),
@@ -2114,12 +2339,14 @@ test('Host denies a current CAS conflict without changing the newer Host or Jour
       nextWork,
       nextLedger,
     });
+
     const afterConcurrentWrite = f.store.readHostStateSnapshot(f.identity),
       journalBefore = f.db
         .query(
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(fixtureWorkspace, f.identity.work_id, 1);
+
     await Promise.resolve(expect(f.store.continueDeliveredWork(request)).rejects.toThrow());
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(afterConcurrentWrite);
     expect(
@@ -2135,6 +2362,7 @@ test('Host denies a current CAS conflict without changing the newer Host or Jour
 
 test('Host denies a fresh overlapping FIFO owner before any continuation write', async () => {
   const f = await continuationFixture({ queued: true });
+
   try {
     const request = continuationRequestFor(f),
       before = f.store.readHostStateSnapshot(f.identity),
@@ -2143,6 +2371,7 @@ test('Host denies a fresh overlapping FIFO owner before any continuation write',
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(fixtureWorkspace, f.identity.work_id, 1);
+
     await Promise.resolve(expect(f.store.continueDeliveredWork(request)).rejects.toThrow(/FIFO/));
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(
@@ -2158,10 +2387,13 @@ test('Host denies a fresh overlapping FIFO owner before any continuation write',
 
 test('stale continuation digest repair fences producers and changes only the row binding', async () => {
   const f = await continuationFixture();
+
   try {
     const request = continuationRequestFor(f);
+
     if (request.action.kind !== 'historical_terminal_review')
       throw new Error('Continuation fixture did not provide a historical capture action');
+
     const captureAction = request.action,
       body = {
         schema: 'VidaDeliveredWorkContinuationPlan/v1',
@@ -2199,12 +2431,14 @@ test('stale continuation digest repair fences producers and changes only the row
           )
           .get(f.workspaceId, f.identity.work_id, 1, captureAction.capture.action_id),
       );
+
     expect(continuation.status).toBe('continued');
     f.db
       .query(
         'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
       .run('0'.repeat(64), f.workspaceId, f.identity.work_id, 1, captureAction.capture.action_id);
+
     const inspection = f.store.inspectDeliveredWorkContinuationRepair(f.identity, 1, captureAction.capture.action_id),
       planBody = {
         schema: 'DeliveredWorkContinuationIntegrityRepairPlan/v1',
@@ -2217,6 +2451,7 @@ test('stale continuation digest repair fences producers and changes only the row
       plan = { ...planBody, digest: canonicalJsonDigest(planBody) } satisfies Parameters<
         typeof f.store.reserveDeliveredWorkContinuationRepair
       >[0];
+
     f.store.reserveDeliveredWorkContinuationRepair(plan);
     expect(() => f.store.readDeliveredWorkContinuation(f.identity, 1)).toThrow(/repair is pending or unknown/);
     expect(() => f.store.assertSessionProducerWriteAllowed()).toThrow(/repair is pending or unknown/);
@@ -2226,6 +2461,7 @@ test('stale continuation digest repair fences producers and changes only the row
     expect(() => f.store.applyDeliveredWorkContinuationRepair(plan)).toThrow(/repair interrupted/);
     expect(() => f.store.assertSessionProducerWriteAllowed()).toThrow(/repair is pending or unknown/);
     expect(() => f.store.readDeliveredWorkContinuation(f.identity, 1)).toThrow(/repair is pending or unknown/);
+
     const interruptedRow = requireFixturePayloadDigest(
       f.db
         .query(
@@ -2233,10 +2469,12 @@ test('stale continuation digest repair fences producers and changes only the row
         )
         .get(f.workspaceId, f.identity.work_id, 1, captureAction.capture.action_id),
     );
+
     expect(interruptedRow.payload).toBe(rowBefore.payload);
     expect(interruptedRow.digest).toBe('0'.repeat(64));
     f.db.exec('DROP TRIGGER interrupt_continuation_repair');
     expect(f.store.applyDeliveredWorkContinuationRepair(plan).status).toBe('applied');
+
     const repaired = f.store.readHostStateSnapshot(f.identity),
       rowAfter = requireFixturePayloadDigest(
         f.db
@@ -2252,6 +2490,7 @@ test('stale continuation digest repair fences producers and changes only the row
           )
           .get(f.workspaceId, f.identity.work_id, 1),
       );
+
     expect(rowAfter.payload).toBe(rowBefore.payload);
     expect(rowAfter.digest).toBe(canonicalJsonDigest(JSON.parse(rowBefore.payload)));
     expect(repaired).toEqual(before);
@@ -2279,6 +2518,7 @@ test('configured-frontier snapshot validation rejects changed bytes and unsuppor
   expect(validateConfiguredFrontierRepairReceipt(input).branch).toBe('configured_frontier');
   expect(() => assertApplicableRepairBranch('configured_frontier')).not.toThrow();
   expect(() => assertApplicableRepairBranch('unvalidated-frontier')).toThrow(/unsupported/);
+
   const altered: unknown = {
     ...input,
     receipt: {
@@ -2289,6 +2529,7 @@ test('configured-frontier snapshot validation rejects changed bytes and unsuppor
       },
     },
   };
+
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [altered])).toThrow();
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(configuredFrontierRepairFixture()),
@@ -2300,36 +2541,45 @@ test('future repair validates the full current prewriter wave and rejects omitte
   expect(validateConfiguredFrontierRepairReceipt(input).branch).toBe('configured_frontier');
   expect(input.receipt.successor_journal.items).toHaveLength(2);
   expect(input.receipt.successor_journal.completed).toEqual(input.receipt.prior_journal.completed);
+
   const replaceJournal = (journal: unknown): unknown => {
     const receipt = {
       ...input.receipt,
       successor_journal: journal,
       journal_version: { ...input.receipt.journal_version, digest: canonicalJsonDigest(journal) },
     };
+
     return { ...input, receipt, current: { ...input.current, journal, journal_version: receipt.journal_version } };
   };
+
   const original = input.receipt.successor_journal;
+
   const malformedItemSets: readonly unknown[][] = [
     original.items.filter((item) => item.request.role !== 'security-prewriter'),
     [{ ...original.items[0], request: input.receipt.request.action.request }, original.items[1]],
     [original.items[0], original.items[0]],
     [original.items[0], { ...original.items[1], issue_id: 'already-issued' }],
   ];
+
   for (const items of malformedItemSets) {
     const malformed: unknown = replaceJournal({ ...original, items });
     expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [malformed])).toThrow();
   }
+
   const mismatchedBinding: unknown = {
     ...input,
     prewriterBinding: { ...input.prewriterBinding, workflowId: 'bug_fix' },
   };
+
   expect(() =>
     invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [mismatchedBinding]),
   ).toThrow();
+
   const missingSecurity = replaceJournal({
     ...original,
     items: original.items.filter((item) => item.request.role !== 'security-prewriter'),
   });
+
   const missingRisk: unknown = {
     ...(isPlainRecord(missingSecurity) ? missingSecurity : {}),
     prewriterBinding: {
@@ -2338,16 +2588,19 @@ test('future repair validates the full current prewriter wave and rejects omitte
       lifecycleRisk: 'low',
     },
   };
+
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [missingRisk])).toThrow();
   const changedSource = configuredFrontierRepairFixture(true, true);
   expect(validateConfiguredFrontierRepairReceipt(changedSource).branch).toBe('configured_frontier');
   expect(changedSource.receipt.request.action.request.scope_digest).not.toBe(
     changedSource.receipt.request.action.source_scope_digest,
   );
+
   const missingSourceChanges: unknown = {
     ...changedSource,
     receipt: { ...changedSource.receipt, request: { ...changedSource.receipt.request, authorizedSourceChanges: [] } },
   };
+
   expect(() =>
     invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [missingSourceChanges]),
   ).toThrow();
@@ -2355,6 +2608,7 @@ test('future repair validates the full current prewriter wave and rejects omitte
 
 test('frontier receipt history survives lease expiry while live repair still rejects expired or advanced dependencies', () => {
   const input = configuredFrontierRepairFixture(true);
+
   const ledger = {
     ...input.receipt.successor_ledger,
     tickets: input.receipt.successor_ledger.tickets.map((ticket) =>
@@ -2364,20 +2618,24 @@ test('frontier receipt history survives lease expiry while live repair still rej
       claim.status === 'active' ? { ...claim, lease_expires_at: '2020-01-01T00:00:00.000Z' } : claim,
     ),
   };
+
   const receipt = {
     ...input.receipt,
     successor_ledger: ledger,
     ledger_version: { ...input.receipt.ledger_version, digest: canonicalJsonDigest(ledger) },
   };
+
   const current = { ...input.current, ledger, ledger_version: receipt.ledger_version };
   const historical = { receipt, prewriterBinding: input.prewriterBinding };
   expect(continuationRepair.validateConfiguredFrontierReceiptStructure(historical).branch).toBe('configured_frontier');
   expect(() => validateConfiguredFrontierRepairReceipt({ ...historical, current })).toThrow(/expired/);
   const currentWork = requireFixtureValue(input.current.work, 'current frontier work');
+
   const advanced: unknown = {
     ...input,
     current: { ...input.current, work: { ...currentWork, revision: currentWork.revision + 1 } },
   };
+
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [advanced])).toThrow(
     /dependency/,
   );
@@ -2393,6 +2651,7 @@ test('frontier receipt history survives lease expiry while live repair still rej
 test('frontier receipt rejects changes to successor run, risk, scope, contracts and retained artifacts', () => {
   const input = configuredFrontierRepairFixture(true);
   const work = input.receipt.successor_work;
+
   const changed: readonly WorkState[] = [
     { ...work, execution: { ...work.execution, run_id: 'replacement-run' } },
     { ...work, lifecycle: { ...work.lifecycle, risk: 'low' } },
@@ -2423,6 +2682,7 @@ test('frontier receipt rejects changes to successor run, risk, scope, contracts 
       ],
     },
   ];
+
   for (const successor of changed) {
     const receipt = {
       ...input.receipt,
@@ -2430,6 +2690,7 @@ test('frontier receipt rejects changes to successor run, risk, scope, contracts 
       successor_binding: successor.binding,
       work_version: { revision: successor.revision, digest: canonicalJsonDigest(successor) },
     };
+
     expect(() =>
       invokeUnknownBoundary(continuationRepair.validateConfiguredFrontierReceiptStructure, undefined, [{ receipt }]),
     ).toThrow();
@@ -2438,6 +2699,7 @@ test('frontier receipt rejects changes to successor run, risk, scope, contracts 
 
 test('frontier repair joins prior Work with the exact run and accepted scope and rejects a ledger revision jump', () => {
   const input = configuredFrontierRepairFixture(true);
+
   const rebind = (
     prior: WorkState,
     successor: WorkState,
@@ -2447,6 +2709,7 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
     const priorVersion = { revision: prior.revision, digest: canonicalJsonDigest(prior) };
     const priorLedgerVersion = { revision: priorLedger.revision, digest: canonicalJsonDigest(priorLedger) };
     const request = { ...input.receipt.request, expectedWork: priorVersion, expectedLedger: priorLedgerVersion };
+
     return {
       receipt: {
         ...input.receipt,
@@ -2465,8 +2728,10 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
       },
     };
   };
+
   const prior = input.receipt.prior_work,
     next = input.receipt.successor_work;
+
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(
       rebind(
@@ -2475,12 +2740,14 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
       ),
     ),
   ).toThrow();
+
   const scope = {
     ...prior.lifecycle.scope,
     allowed_paths: ['unrelated.ts'],
     fingerprint_paths: ['unrelated.ts'],
     implementation_paths: ['unrelated.ts'],
   };
+
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(
       rebind(
@@ -2490,6 +2757,7 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
     ),
   ).toThrow();
   const wrongSource = '7'.repeat(64);
+
   const wrongPriorLedger = {
     ...input.receipt.prior_ledger,
     tickets: input.receipt.prior_ledger.tickets.map((ticket) => ({ ...ticket, source_revision: wrongSource })),
@@ -2498,6 +2766,7 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
       source_revision: wrongSource,
     })),
   };
+
   const wrongNextLedger = {
     ...input.receipt.successor_ledger,
     tickets: input.receipt.successor_ledger.tickets.map((ticket) =>
@@ -2505,6 +2774,7 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
     ),
     operations: wrongPriorLedger.operations,
   };
+
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(
       rebind(
@@ -2519,6 +2789,7 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
       ),
     ),
   ).toThrow();
+
   const malformedLedgerMutators: readonly ((ledger: MutableCoordinationLedger) => void)[] = [
     (ledger) => {
       requireFixtureValue(ledger.operations[0], 'first ledger operation')['from_ledger_revision'] = 1.5;
@@ -2539,9 +2810,11 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
       requireFixtureValue(ledger.tickets[0], 'first ledger ticket').sequence = Number.MAX_SAFE_INTEGER + 1;
     },
   ];
+
   for (const mutate of malformedLedgerMutators) {
     const malformed = mutableCoordinationLedger(input.receipt.prior_ledger);
     mutate(malformed);
+
     const nextLedger = {
       ...input.receipt.successor_ledger,
       operations: malformed.operations,
@@ -2554,10 +2827,12 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
         requireFixtureValue(input.receipt.successor_ledger.claims[1], 'successor second claim'),
       ],
     };
+
     expect(() =>
       continuationRepair.validateConfiguredFrontierReceiptStructure(rebind(prior, next, malformed, nextLedger)),
     ).toThrow(/coordination ledger rejected|non-canonical JSON number/);
   }
+
   const wrongRevision = { ...input.receipt.successor_ledger, revision: input.receipt.prior_ledger.revision + 2 };
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(
@@ -2565,18 +2840,22 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
     ),
   ).toThrow();
   const originalTransition = input.receipt.request.sourceTransition.transition;
+
   if (originalTransition.schema !== 'RuntimeConfigDeliveryTransition/v1')
     throw new Error('Frontier fixture did not provide its runtime config delivery transition');
+
   const request = {
     ...input.receipt.request,
     expectedMaintenanceGeneration: originalTransition.fence.generation + 1,
   };
+
   const receipt = {
     ...input.receipt,
     request,
     request_digest: canonicalJsonDigest(request),
     authorization: { ...input.receipt.authorization, request_digest: canonicalJsonDigest(request) },
   };
+
   expect(() => continuationRepair.validateConfiguredFrontierReceiptStructure({ receipt })).toThrow();
 });
 
@@ -2584,13 +2863,16 @@ test('frontier repair joins prior Work with the exact run and accepted scope and
 function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFixture>>, label: 'H1' | 'H2') {
   const current = f.store.readHostStateSnapshot(f.identity),
     journal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'code reader journal');
+
   const work = requireFixtureValue(current.work, 'code reader work'),
     lease = requireFixtureValue(work.lease, 'code reader work lease'),
     journalSourceScope = requireFixtureValue(journal.state.source_scope, 'code reader journal source scope'),
     currentWorkVersion = requireFixtureValue(current.workVersion, 'code reader work version'),
     currentLedgerVersion = requireFixtureValue(current.ledgerVersion, 'code reader ledger version'),
     prior = f.store.readQualifiedRuntimeCodeContinuations(f.identity, 1).at(-1);
+
   const paths = prior?.request.currentRuntimeCodePaths ?? ['packages/agent/bin/run.mjs'];
+
   const request = validateQualifiedRuntimeCodeContinuationRequest({
     schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
     identity: f.identity,
@@ -2617,6 +2899,7 @@ function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFix
     systemUpdateOperationId: 'fixture-update-' + label,
     nativeSelfAttestationDigest: canonicalJsonDigest(label + '-self'),
   });
+
   const next = {
     ...work,
     revision: work.revision + 1,
@@ -2631,6 +2914,7 @@ function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFix
       config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: request.currentRuntimeCodeDigest },
     },
   };
+
   const endpoint = (current: boolean) =>
     current
       ? {
@@ -2647,6 +2931,7 @@ function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFix
           manifestDigest: request.oldManifestDigest,
           installRef: request.oldInstallRef,
         };
+
   const receipt = validateQualifiedRuntimeCodeContinuationReceipt({
     schema: 'QualifiedRuntimeCodeContinuationReceipt/v1',
     request,
@@ -2664,6 +2949,7 @@ function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFix
     accepted_result: false,
     runtime_acceptance: false,
   });
+
   f.db
     .transaction(() => {
       f.db.exec(
@@ -2685,6 +2971,7 @@ function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFix
         );
     })
     .immediate();
+
   return receipt;
 }
 
@@ -2693,11 +2980,13 @@ test('Host reads configured-frontier binding history after later Work progress w
   const f = await continuationFixture({ identity: input.receipt.request.identity });
   seedFrontierHostFixture(f, input);
   expect(f.store.readHostStateSnapshot(f.identity).workVersion).toEqual(input.receipt.work_version);
+
   const progressed = {
     ...input.receipt.successor_work,
     revision: 12,
     lifecycle: { ...input.receipt.successor_work.lifecycle, revision: 12 },
   };
+
   f.db
     .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work'")
     .run(12, canonicalJson(progressed), canonicalJsonDigest(progressed), f.workspaceId);
@@ -2734,6 +3023,7 @@ function resumeFrontierBridgeFixture({
     JSON.stringify({ root, workspaceId, identity, context, selection, observations, runId }),
   );
   const sourceBase = pathToFileURL(path.join(runtimeRoot, 'packages', 'agent', 'src') + path.sep).href;
+
   const code = `import fs from 'node:fs'; import {Database} from 'bun:sqlite';
 import {loadRuntimeConfig} from '${sourceBase}config/runtime-config.ts';
 import {HostStateStore} from '${sourceBase}host-state.ts';
@@ -2759,6 +3049,7 @@ const args={repositoryRoot:value.root,config,selection:value.selection,context:v
 const bridge=await timedAsync('bridge.open',()=>MastraSessionBridge.open(args)); const before=await timedAsync('bridge.snapshot',()=>bridge.snapshot()); const after=await timedAsync('bridge.resume',()=>bridge.resume(before.step_id,value.observations,ledger.resume(value.identity.work_id,1).state.source_scope));
 const reopened=await timedAsync('bridge.reopen',()=>MastraSessionBridge.open(args)); const restart=await timedAsync('bridge.restart-snapshot',()=>reopened.snapshot());
 fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,restart,retained:host.readDeliveredWorkContinuationReceipt(value.identity,1)})); process.exit(0);`;
+
   const child = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -2779,15 +3070,20 @@ fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,r
     },
     'fixture same-run frontier resume',
   );
+
   if (process.env.VIDA_FRONTIER_PHASE_TRACE === '1' && typeof child.stderr === 'string')
     for (const line of child.stderr.split('\n'))
       if (line.startsWith('{"event":"frontier-phase"')) process.stderr.write(line + '\n');
+
   if (child.error || child.signal || child.status !== 0) retainContinuationFixtureRoot(root);
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
+
   if (child.status !== 0) throw new Error(typeof child.stderr === 'string' ? child.stderr : 'Fixture bridge failed');
   const decoded: unknown = JSON.parse(readFileSync(path.join(root, 'bridge-result.json'), 'utf8'));
+
   if (!isPlainRecord(decoded)) throw new Error('Fixture bridge result is not an object');
+
   return {
     before: requireSessionBridgeSnapshot(decoded.before),
     after: requireSessionBridgeSnapshot(decoded.after),
@@ -2802,6 +3098,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
     const { root, config, workspaceId, input } = configuredFrontierRepairHostRoot(
       proofKind === 'normal-large' || proofKind === 'normal-history' ? 'normal' : proofKind,
     );
+
     try {
       // Another completed operation may advance the ledger after this work's release.
       const priorLedger = input.receipt.prior_ledger;
@@ -2836,6 +3133,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         from_ledger_revision: priorLedger.revision - 1,
         to_ledger_revision: priorLedger.revision,
       });
+
       if (proofKind === 'normal-large' || proofKind === 'normal-history') {
         // 223 small legal records exceed the old generic 10,000-node ceiling
         // within one Ledger. Keep the original composite-size bridge fixture.
@@ -2847,9 +3145,11 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
                   { length: 64 },
                   (_, resource) => `file:unrelated/${index}/${String(resource).padStart(3, '0')}.ts`,
                 );
+
           const ticketId = 'unrelated-ticket-' + index,
             claimId = 'unrelated-claim-' + index,
             workId = 'unrelated-work-' + index;
+
           priorLedger.tickets.push({
             ...requireFixtureValue(priorLedger.tickets[0], 'prior ledger ticket'),
             ticket_id: ticketId,
@@ -2879,10 +3179,12 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
           });
         }
       }
+
       if (proofKind === 'normal-history') {
         expect(() => canonicalJson(priorLedger)).toThrow(/node budget/);
         expect(JSON.parse(coordinationLedgerJson(priorLedger))).toEqual(priorLedger);
       }
+
       const priorVersion = { revision: priorLedger.revision, digest: coordinationLedgerDigest(priorLedger) };
       const request = { ...input.receipt.request, expectedLedger: priorVersion };
       input.receipt = {
@@ -2894,6 +3196,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
       };
       const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
       mkdirSync(path.dirname(databasePath), { recursive: true });
+
       const f = await continuationFixture({
         root,
         config,
@@ -2902,7 +3205,9 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         repositoryRoot: root,
         identity: input.receipt.request.identity,
       });
+
       const prior = input.receipt;
+
       const priorStateRows: readonly (
         | readonly ['work', WorkState, StateVersion]
         | readonly ['ledger', CoordinationLedger, StateVersion]
@@ -2910,12 +3215,14 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         ['work', prior.prior_work, prior.prior_work_version],
         ['ledger', prior.prior_ledger, prior.prior_ledger_version],
       ];
+
       for (const [kind, value, version] of priorStateRows) {
         const payload = kind === 'ledger' ? coordinationLedgerJson(value) : canonicalJson(value);
         f.db
           .query('UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=?')
           .run(version.revision, payload, version.digest, workspaceId, kind);
       }
+
       f.db
         .query(
           'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
@@ -2939,8 +3246,10 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
       );
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
       const result = await f.store.continueDeliveredWork(prior.request);
+
       if (proofKind === 'normal-large' || proofKind === 'normal-history') {
         expect(() => canonicalJsonDigest(result)).toThrow(/node budget/);
+
         if (proofKind === 'normal-history') {
           expect(() => canonicalJsonDigest(result.snapshot)).toThrow(/node budget/);
           expect(() => canonicalJsonDigest(result.receipt)).toThrow(/node budget/);
@@ -2948,6 +3257,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
           expect(() => canonicalJsonDigest(result.snapshot)).not.toThrow();
           expect(() => canonicalJsonDigest(result.receipt)).not.toThrow();
         }
+
         expect(() => coordinationLedgerJson(result.snapshot.ledger)).not.toThrow();
         expect(() => coordinationLedgerJson(result.receipt.prior_ledger)).not.toThrow();
         expect(() => coordinationLedgerJson(result.receipt.successor_ledger)).not.toThrow();
@@ -2955,6 +3265,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
           requireFixtureValue(result.snapshot.ledgerVersion, 'continued ledger version').digest,
         );
         expect(f.store.readHostStateSnapshot(f.identity)).toEqual(result.snapshot);
+
         for (const value of [
           result,
           result.snapshot,
@@ -2972,6 +3283,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
           ),
         ).toBe(true);
       }
+
       expect(
         requireFixtureValue(result.receipt.successor_ledger.tickets.at(-1), 'successor active ticket')
           .exclusive_resources,
@@ -3006,14 +3318,18 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
       ).toHaveLength(2);
       // Large retained-history proof ends at persisted retry/lookup; all original
       // variants still exercise the full independent engine bridge and restart.
+
       if (proofKind === 'normal-history') return;
+
       const delivered = f.store.readHostStateSnapshot(f.identity),
         deliveredLedger = requireFixtureValue(delivered.ledger, 'delivered frontier ledger'),
         activeTicket = requireFixtureValue(deliveredLedger.tickets.at(-1), 'active frontier ticket');
+
       const fileResource = requireFixtureValue(
         activeTicket.exclusive_resources.find((resource) => resource.startsWith('file:')),
         'frontier file resource',
       );
+
       const conflict = {
         ...activeTicket,
         ticket_id: 'foreign-file-only',
@@ -3024,6 +3340,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         exclusive_resources: [fileResource],
         active_resources: [fileResource],
       };
+
       const conflictClaim: MutableCoordinationClaim = {
         ...requireFixtureValue(deliveredLedger.claims.at(-1), 'active frontier claim'),
         claim_id: 'foreign-claim',
@@ -3032,13 +3349,16 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         thread_id: conflict.thread_id,
         resources: [fileResource],
       };
+
       const writeLedger = (ledger: CoordinationLedger) => {
         const payload = coordinationComponentJson(ledger),
           digest = createHash('sha256').update(payload).digest('hex');
+
         return f.db
           .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
           .run(ledger.revision, payload, digest, workspaceId);
       };
+
       writeLedger({
         ...deliveredLedger,
         next_sequence: conflict.sequence + 1,
@@ -3062,6 +3382,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
       const reports: MastraSessionLedgerState['items'] = result.receipt.successor_journal.items.map((item, index) => {
         const issue = index === 0 ? '71e62a38-b44b-470e-b732-81cefbaf983a' : 'fa354d58-05f9-4a5f-8f39-5b594cb9d95d';
         const summary = 'Fixture current prewriter report ' + index;
+
         return {
           ...item,
           issue_id: issue,
@@ -3078,12 +3399,14 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
           },
         };
       });
+
       const reportedJournal = { ...result.receipt.successor_journal, items: reports };
       f.db
         .query(
           'UPDATE agent_host_mastra_session_ledger SET revision=revision+1,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
         )
         .run(canonicalJson(reportedJournal), canonicalJsonDigest(reportedJournal), workspaceId, f.identity.work_id);
+
       const bridgeResult = resumeFrontierBridgeFixture({
         root,
         workspaceId,
@@ -3093,6 +3416,7 @@ test.each(['delivery', 'normal', 'normal-large', 'normal-history'])(
         observations: reports.map((item) => requireFixtureValue(item.observation, 'prewriter report observation')),
         runId: prior.prior_journal.run_id,
       });
+
       expect(bridgeResult.after.run_id).toBe(prior.prior_journal.run_id);
       expect(bridgeResult.after.step_id).toBe('wave-2');
       expect(bridgeResult.after.requests.map((request) => request.role)).toEqual(['developer-orchestrator']);
@@ -3114,6 +3438,7 @@ test('Host keeps nonempty original admission references and intake through a cha
   const scopePath = '.agent/admission-source-snapshot.json';
   writeFileSync(path.join(root, scopePath), scopeBytes);
   const sourceArtifact = requireFixtureValue(priorBase.artifacts[0], 'prior source artifact');
+
   const artifacts: WorkState['artifacts'] = [
     {
       ...sourceArtifact,
@@ -3124,10 +3449,12 @@ test('Host keeps nonempty original admission references and intake through a cha
     },
     ...priorBase.artifacts,
   ];
+
   type LifecycleReferenceRecord = Extract<
     WorkState['lifecycle']['references'][number],
     { schema: 'LifecycleArtifactReference/v1' }
   >;
+
   const referencePairs: readonly (readonly [LifecycleReferenceRecord['kind'], ContractReference])[] = [
     ['implementation_scope', priorBase.contracts.scope],
     ['acceptance_manifest', priorBase.contracts.acceptance],
@@ -3136,6 +3463,7 @@ test('Host keeps nonempty original admission references and intake through a cha
       { schema: 'LocalSourceWriteAuthorization/v1', path: '.agent/source-approval.json', sha256: '8'.repeat(64) },
     ],
   ];
+
   const references: WorkState['lifecycle']['references'] = referencePairs.map(([kind, ref]) => ({
     schema: 'LifecycleArtifactReference/v1',
     kind,
@@ -3153,11 +3481,13 @@ test('Host keeps nonempty original admission references and intake through a cha
     decision: 'approved',
     disposition: 'current',
   }));
+
   const prior: WorkState = {
     ...priorBase,
     artifacts,
     lifecycle: { ...priorBase.lifecycle, references },
   };
+
   const priorVersion = { revision: prior.revision, digest: canonicalJsonDigest(prior) };
   const request = { ...input.receipt.request, expectedWork: priorVersion };
   input.receipt = {
@@ -3170,6 +3500,7 @@ test('Host keeps nonempty original admission references and intake through a cha
   };
   const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(databasePath), { recursive: true });
+
   const f = await continuationFixture({
     root,
     config,
@@ -3178,6 +3509,7 @@ test('Host keeps nonempty original admission references and intake through a cha
     repositoryRoot: root,
     identity: request.identity,
   });
+
   const priorStateRows: readonly (
     | readonly ['work', WorkState, StateVersion]
     | readonly ['ledger', CoordinationLedger, StateVersion]
@@ -3185,6 +3517,7 @@ test('Host keeps nonempty original admission references and intake through a cha
     ['work', prior, priorVersion],
     ['ledger', input.receipt.prior_ledger, input.receipt.prior_ledger_version],
   ];
+
   for (const [kind, value, version] of priorStateRows)
     f.db
       .query('UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=?')
@@ -3210,6 +3543,7 @@ test('Host keeps nonempty original admission references and intake through a cha
   const continued = f.store.readHostStateSnapshot(request.identity);
   const continuedWork = requireFixtureValue(continued.work, 'continued lifecycle work');
   expect(() => validateLifecycleAggregate(continuedWork)).toThrow(/authority binding/);
+
   const tampered: WorkState = {
     ...continuedWork,
     lifecycle: {
@@ -3219,11 +3553,14 @@ test('Host keeps nonempty original admission references and intake through a cha
       ),
     },
   };
+
   expect(() => f.store.projectLifecycleTransition(tampered, 'TRACE', 'Trace the retained admission.')).toThrow(
     /authority binding/,
   );
   const oldReference = requireFixtureValue(prior.lifecycle.references[0], 'prior lifecycle reference');
+
   if (typeof oldReference === 'string') throw new Error('Fixture lifecycle reference is not a contract record');
+
   const staleTest: WorkState = {
     ...continuedWork,
     lifecycle: {
@@ -3241,9 +3578,11 @@ test('Host keeps nonempty original admission references and intake through a cha
       ],
     },
   };
+
   expect(() => f.store.projectLifecycleTransition(staleTest, 'TRACE', 'Trace the retained admission.')).toThrow(
     /authority binding/,
   );
+
   for (const index of [0, 1]) {
     const wrongIntake: WorkState = {
       ...continuedWork,
@@ -3251,11 +3590,14 @@ test('Host keeps nonempty original admission references and intake through a cha
         artifactIndex === index ? { ...artifact, sha256: '2'.repeat(64) } : artifact,
       ),
     };
+
     expect(() => f.store.projectLifecycleTransition(wrongIntake, 'TRACE', 'Trace the retained admission.')).toThrow(
       /artifact reference/,
     );
   }
+
   const priorArtifact = requireFixtureValue(prior.artifacts[0], 'prior artifact');
+
   const unrelatedArtifact: WorkState = {
     ...continuedWork,
     artifacts: [
@@ -3268,12 +3610,15 @@ test('Host keeps nonempty original admission references and intake through a cha
       },
     ],
   };
+
   expect(() => f.store.projectLifecycleTransition(unrelatedArtifact, 'TRACE', 'Trace the retained admission.')).toThrow(
     /artifact reference/,
   );
+
   const advance = (nextWork: WorkState) => {
     const current = f.store.readHostStateSnapshot(request.identity);
     const currentLedger = requireFixtureValue(current.ledger, 'lifecycle current ledger');
+
     return f.store.compareAndSwapHostState({
       expectedWork: requireFixtureValue(current.workVersion, 'lifecycle current work version'),
       expectedLedger: requireFixtureValue(current.ledgerVersion, 'lifecycle current ledger version'),
@@ -3282,8 +3627,10 @@ test('Host keeps nonempty original admission references and intake through a cha
       nextLedger: { ...currentLedger, revision: currentLedger.revision + 1 },
     });
   };
+
   const traced = advance(f.store.projectLifecycleTransition(continuedWork, 'TRACE', 'Trace the retained admission.'));
   const tracedWork = requireFixtureValue(traced.work, 'traced lifecycle work');
+
   const planRef: LifecycleReferenceRecord = {
     schema: 'LifecycleArtifactReference/v1',
     kind: 'source_plan',
@@ -3301,6 +3648,7 @@ test('Host keeps nonempty original admission references and intake through a cha
     decision: 'pass',
     disposition: 'current',
   };
+
   const prepared = advance({
     ...tracedWork,
     revision: tracedWork.revision + 1,
@@ -3310,6 +3658,7 @@ test('Host keeps nonempty original admission references and intake through a cha
       references: [...tracedWork.lifecycle.references, planRef],
     },
   });
+
   const preparedWork = requireFixtureValue(prepared.work, 'prepared lifecycle work');
   const planned = advance(f.store.projectLifecycleTransition(preparedWork, 'PLAN', 'Plan the current Source work.'));
   const plannedWork = requireFixtureValue(planned.work, 'planned lifecycle work');
@@ -3320,11 +3669,13 @@ test('Host keeps nonempty original admission references and intake through a cha
   expect(plannedWork.lifecycle.references.slice(0, 3)).toEqual([...prior.lifecycle.references]);
   expect(plannedWork.artifacts).toEqual(prior.artifacts);
   expect(f.store.readHostStateSnapshot(request.identity).work).toEqual(plannedWork);
+
   const storedReceipt = requireFixturePayloadDigest(
     f.db
       .query('SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=?')
       .get(workspaceId),
   );
+
   f.db.query('DELETE FROM agent_host_delivered_work_continuation WHERE workspace_id=?').run(workspaceId);
   expect(() => f.store.readHostStateSnapshot(request.identity)).toThrow(/authority binding/);
   f.db
@@ -3345,8 +3696,10 @@ test.each(['delivery', 'normal'])(
   async (proofKind) => {
     const fixture = configuredFrontierRepairHostRoot(proofKind),
       { root, config, workspaceId, input } = fixture;
+
     const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
     mkdirSync(path.dirname(databasePath), { recursive: true });
+
     const f = await continuationFixture({
       root,
       config,
@@ -3355,7 +3708,9 @@ test.each(['delivery', 'normal'])(
       repositoryRoot: root,
       identity: input.receipt.request.identity,
     });
+
     seedFrontierHostFixture(f, input, true);
+
     const prefix = [
       '--kind',
       'delivered-work-continuation',
@@ -3364,6 +3719,7 @@ test.each(['delivery', 'normal'])(
       '--repair-id',
       'frontier-integrity',
     ];
+
     const details = [
       '--actor',
       'fixture-owner',
@@ -3378,7 +3734,9 @@ test.each(['delivery', 'normal'])(
       '--action-id',
       input.receipt.request.action.request.action_id,
     ];
+
     const planned: unknown = await runDeliveredWorkContinuationRepair([...prefix, '--mode', 'plan', ...details]);
+
     if (!isPlainRecord(planned)) throw new Error('Fixture repair plan returned no result record');
     expect(planned.branch).toBe('configured_frontier');
     expect((await runDeliveredWorkContinuationRepair([...prefix, '--mode', 'apply'])).status).toBe('applied');
@@ -3386,9 +3744,11 @@ test.each(['delivery', 'normal'])(
     const finalSnapshot = f.store.readHostStateSnapshot(f.identity);
     expect(finalSnapshot.work).toEqual(input.receipt.successor_work);
     expect(finalSnapshot.ledger).toEqual(input.receipt.successor_ledger);
+
     const row: unknown = f.db
       .query('SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=?')
       .get(workspaceId);
+
     expect(requireFixtureTextColumn(row, 'payload')).toBe(canonicalJson(input.receipt));
     expect(requireFixtureTextColumn(row, 'digest')).toBe(canonicalJsonDigest(input.receipt));
   },
@@ -3398,6 +3758,7 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
   const { root, config, workspaceId, input } = configuredFrontierRepairHostRoot('normal');
   const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(databasePath), { recursive: true });
+
   const f = await continuationFixture({
     root,
     config,
@@ -3406,6 +3767,7 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
     repositoryRoot: root,
     identity: input.receipt.request.identity,
   });
+
   const prefix = [
     '--kind',
     'delivered-work-continuation',
@@ -3416,34 +3778,44 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
     '--mode',
     'apply',
   ];
+
   const closeError = new Error('injected delivered-work repair close failure');
   const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+
   if (typeof originalClose !== 'function') throw new Error('SQLite close method is unavailable');
   let closeFaultInjected = false;
+
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
     if (!closeFaultInjected && this !== f.db && path.resolve(this.filename) === path.resolve(databasePath)) {
       closeFaultInjected = true;
       throw closeError;
     }
+
     Reflect.apply(originalClose, this, [force]);
   });
+
   let assertionFailed = false;
   let assertionFailure: unknown;
+
   try {
     let caught: unknown;
+
     try {
       await runDeliveredWorkContinuationRepair(prefix);
     } catch (error) {
       caught = error;
     }
+
     expect(closeFaultInjected).toBe(true);
     expect(caught).toBeInstanceOf(AggregateError);
+
     if (!(caught instanceof AggregateError)) throw new Error('Expected repair and admitted-close failures');
     expect(caught.errors).toHaveLength(2);
     const repairError: unknown = caught.errors[0];
     const cleanupError: unknown = caught.errors[1];
     expect(repairError).toMatchObject({ code: 'ENOENT' });
     expect(cleanupError).toBeInstanceOf(AggregateError);
+
     if (!(cleanupError instanceof AggregateError)) throw new Error('Expected retained admitted-close failure');
     expect(cleanupError.errors).toEqual([closeError]);
   } catch (error) {
@@ -3452,8 +3824,10 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
   } finally {
     closeSpy.mockRestore();
   }
+
   let cleanupFailed = false;
   let cleanupFailure: unknown;
+
   try {
     retryPendingWorkspaceDatabaseCloses();
   } catch (error) {
@@ -3461,9 +3835,12 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
     cleanupFailure = error;
     retainContinuationFixtureRoot(root);
   }
+
   if (assertionFailed && cleanupFailed)
     throw new AggregateError([assertionFailure, cleanupFailure], 'Repair close regression and fixture cleanup failed');
+
   if (assertionFailed) throw assertionFailure;
+
   if (cleanupFailed) throw cleanupFailure;
 });
 
@@ -3471,6 +3848,7 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
   const { root, config, workspaceId, input } = configuredFrontierRepairHostRoot('normal');
   const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(databasePath), { recursive: true });
+
   const f = await continuationFixture({
     root,
     config,
@@ -3479,6 +3857,7 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
     repositoryRoot: root,
     identity: input.receipt.request.identity,
   });
+
   const repairId = 'qualified-close-failure';
   const planPath = path.join(root, '.agent', 'work', repairId, 'qualified-runtime-code-continuation-plan.v1.json');
   mkdirSync(path.dirname(planPath), { recursive: true });
@@ -3487,19 +3866,25 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
   const hostBefore = f.store.readHostStateSnapshot(f.identity);
   const closeError = new Error('injected qualified continuation close failure');
   const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+
   if (typeof originalClose !== 'function') throw new Error('SQLite close method is unavailable');
   let closeFaultInjected = false;
+
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
     if (!closeFaultInjected && this !== f.db && path.resolve(this.filename) === path.resolve(databasePath)) {
       closeFaultInjected = true;
       throw closeError;
     }
+
     Reflect.apply(originalClose, this, [force]);
   });
+
   let assertionFailed = false;
   let assertionFailure: unknown;
+
   try {
     let caught: unknown;
+
     try {
       await runQualifiedRuntimeCodeContinuation({
         '--project-root': root,
@@ -3509,16 +3894,19 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
     } catch (error) {
       caught = error;
     }
+
     expect(closeFaultInjected).toBe(true);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(hostBefore);
     expect(readFileSync(planPath)).toEqual(planBytes);
     expect(caught).toBeInstanceOf(AggregateError);
+
     if (!(caught instanceof AggregateError)) throw new Error('Expected plan and admitted-close failures');
     expect(caught.errors).toHaveLength(2);
     const planError: unknown = caught.errors[0];
     const cleanupError: unknown = caught.errors[1];
     expect(planError).toBeInstanceOf(SyntaxError);
     expect(cleanupError).toBeInstanceOf(AggregateError);
+
     if (!(cleanupError instanceof AggregateError)) throw new Error('Expected retained admitted-close failure');
     expect(cleanupError.errors).toEqual([closeError]);
   } catch (error) {
@@ -3527,8 +3915,10 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
   } finally {
     closeSpy.mockRestore();
   }
+
   let cleanupFailed = false;
   let cleanupFailure: unknown;
+
   try {
     retryPendingWorkspaceDatabaseCloses();
   } catch (error) {
@@ -3536,12 +3926,15 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
     cleanupFailure = error;
     retainContinuationFixtureRoot(root);
   }
+
   if (assertionFailed && cleanupFailed)
     throw new AggregateError(
       [assertionFailure, cleanupFailure],
       'Qualified continuation close regression and fixture cleanup failed',
     );
+
   if (assertionFailed) throw assertionFailure;
+
   if (cleanupFailed) throw cleanupFailure;
 });
 
@@ -3552,6 +3945,7 @@ test.each(['delivery', 'normal'])(
     const { root, config, workspaceId, input, intakePath } = configuredFrontierRepairHostRoot(proofKind);
     const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
     mkdirSync(path.dirname(databasePath), { recursive: true });
+
     const f = await continuationFixture({
       root,
       config,
@@ -3560,7 +3954,9 @@ test.each(['delivery', 'normal'])(
       repositoryRoot: root,
       identity: input.receipt.request.identity,
     });
+
     seedFrontierHostFixture(f, input, true);
+
     const prefix = [
       '--kind',
       'delivered-work-continuation',
@@ -3569,6 +3965,7 @@ test.each(['delivery', 'normal'])(
       '--repair-id',
       'frontier-interrupted',
     ];
+
     const details = [
       '--actor',
       'fixture-owner',
@@ -3583,6 +3980,7 @@ test.each(['delivery', 'normal'])(
       '--action-id',
       input.receipt.request.action.request.action_id,
     ];
+
     await runDeliveredWorkContinuationRepair([...prefix, '--mode', 'plan', ...details]);
     const original = readFileSync(path.join(root, intakePath));
     writeFileSync(path.join(root, intakePath), '{}');
@@ -3605,12 +4003,15 @@ test.each(['delivery', 'normal'])(
       runDeliveredWorkContinuationRepair([...prefix, '--mode', 'apply']),
       /fixture interrupted frontier repair/,
     );
+
     const operation: unknown = f.db
       .query(
         "SELECT payload FROM agent_host_governance WHERE workspace_id=? AND store_id='vida-delivered-continuation-repairs' AND kind='operation'",
       )
       .get(workspaceId);
+
     const decodedOperation: unknown = JSON.parse(requireFixtureTextColumn(operation, 'payload'));
+
     if (!isPlainRecord(decodedOperation)) throw new Error('Fixture repair operation is not an object');
     expect(decodedOperation.status).toBe('commit_unknown');
     expect(() => f.store.assertSessionProducerWriteAllowed()).toThrow(/repair/);
@@ -3632,6 +4033,7 @@ test.each(['delivery', 'normal'])(
 
 test('Host preserves an issued UNKNOWN journal action and denies continuation without reissue', async () => {
   const f = await continuationFixture({ uncertain: true });
+
   try {
     const request = continuationRequestFor(f),
       before = f.store.readHostStateSnapshot(f.identity),
@@ -3640,6 +4042,7 @@ test('Host preserves an issued UNKNOWN journal action and denies continuation wi
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(fixtureWorkspace, f.identity.work_id, 1);
+
     await Promise.resolve(expect(f.store.continueDeliveredWork(request)).rejects.toThrow(/unresolved outcome/));
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(
@@ -3659,22 +4062,27 @@ test('Host preserves an issued UNKNOWN journal action and denies continuation wi
 test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutating inputs', () => {
   const { engine, journal, source, oldRequest } = prewriterProjectionFixture();
   const targetConfigDigest = runtimeConfigDigest(continuationFixtureConfig());
+
   const project = (input: unknown) =>
     invokeUnknownBoundary(projectConfiguredFrontierContinuationAction, undefined, [input]);
   // Positive control: the exact wholly-unissued developer frontier projects.
+
   expect(project({ engine, journal, targetConfigDigest, currentSourceScope: source })).toMatchObject({
     kind: 'configured_frontier',
     request: oldRequest,
   });
   const item = requireFixtureValue(journal.items[0], 'A1 fixture journal item');
+
   const prefixObservation = requireFixtureValue(
     requireFixtureValue(journal.completed[0], 'A1 fixture completed wave').items[0]?.observation,
     'A1 fixture prefix observation',
   );
+
   const issuedJournal = {
     ...journal,
     items: journal.items.map((entry) => ({ ...entry, issue_id: '22222222-2222-4222-8222-222222222222' })),
   };
+
   const observedJournal = {
     ...journal,
     items: journal.items.map((entry) => ({
@@ -3687,6 +4095,7 @@ test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutatin
       },
     })),
   };
+
   const failedJournal = {
     ...journal,
     items: journal.items.map((entry) => ({
@@ -3699,20 +4108,26 @@ test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutatin
       },
     })),
   };
+
   const reservedJournal = {
     ...journal,
     items: journal.items.map((entry) => ({ ...entry, host_reservation: { issued: true } }) as unknown as typeof entry),
   };
+
   const mixedJournal = {
     ...journal,
     items: [item, { ...item, issue_id: '33333333-3333-4333-8333-333333333333' }],
   };
+
   const multiEngine = { ...engine, requests: [oldRequest, { ...oldRequest, action_id: '9'.repeat(64) }] };
+
   const multiJournal = {
     ...journal,
     items: [item, { request: { ...oldRequest, action_id: '9'.repeat(64) }, issue_id: null, observation: null }],
   };
+
   const unknownEngine = { ...engine, status: 'unknown' as const };
+
   const cases: ReadonlyArray<readonly [string, unknown]> = [
     ['U-2 issued', { engine, journal: issuedJournal, targetConfigDigest, currentSourceScope: source }],
     ['U-2 observed', { engine, journal: observedJournal, targetConfigDigest, currentSourceScope: source }],
@@ -3725,11 +4140,13 @@ test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutatin
     ],
     ['U-3a unknown-status', { engine: unknownEngine, journal, targetConfigDigest, currentSourceScope: source }],
   ];
+
   for (const [label, input] of cases) {
     const before = structuredClone(input);
     expect(() => project(input), label).toThrow();
     expect(input, label).toEqual(before);
   }
+
   expect({ engine, journal }).toEqual(structuredClone({ engine, journal }));
 });
 
@@ -3770,11 +4187,13 @@ test('A1 U-11 characterization (confirmed D-11a): planner projection alone does 
   const beforeEngine = structuredClone(changedBinding.engine);
   const beforeJournal = structuredClone(changedBinding.journal);
   let message = '';
+
   try {
     continuationProjection.projectConfiguredPrewriterContinuationRequests(changedBinding);
   } catch (error) {
     message = error instanceof Error ? error.message : String(error);
   }
+
   expect(message).toContain('current prewriter does not replace the exact unissued developer wave');
   expect(message).toContain('denied without any CAS write');
   expect(message).toContain(
@@ -3796,6 +4215,7 @@ test('A1 U-8 stored snapshot: missing/corrupt frontier_snapshot denies at the re
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [missing])).toThrow(
     /immutable snapshot is malformed/,
   );
+
   const corrupt: unknown = {
     ...input,
     receipt: {
@@ -3806,6 +4226,7 @@ test('A1 U-8 stored snapshot: missing/corrupt frontier_snapshot denies at the re
       },
     },
   };
+
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [corrupt])).toThrow(
     /snapshot bytes or checksum differs/,
   );
@@ -3833,11 +4254,13 @@ test('A1 Host creation matrix: U-1/U-10 deny at creation without CAS write, then
   const f = await continuationFixture();
   const request = continuationRequestFor(f);
   const before = f.store.readHostStateSnapshot(f.identity);
+
   const journalBefore = f.db
     .query(
       'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
     )
     .get(fixtureWorkspace, f.identity.work_id, 1);
+
   const expectUnchanged = () => {
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(
@@ -3849,7 +4272,9 @@ test('A1 Host creation matrix: U-1/U-10 deny at creation without CAS write, then
     ).toEqual(journalBefore);
     expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toBeNull();
   };
+
   const action = request.action;
+
   if (action.kind !== 'historical_terminal_review') throw new Error('A1 Host fixture requires a historical action');
   // U-1: terminal run without the exact capture (capture binding mismatch).
   await Promise.resolve(
@@ -3885,12 +4310,15 @@ test('A1 Host creation matrix: U-1/U-10 deny at creation without CAS write, then
 test('A1 Host matrix: U-3a input UNKNOWN and U-9 queued-owner deny at creation without CAS write', async () => {
   const journalQuery =
     'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?';
+
   const unknownFixture = await continuationFixture({ uncertain: true });
   const unknownRequest = continuationRequestFor(unknownFixture);
   const unknownBefore = unknownFixture.store.readHostStateSnapshot(unknownFixture.identity);
+
   const unknownJournalBefore = unknownFixture.db
     .query(journalQuery)
     .get(fixtureWorkspace, unknownFixture.identity.work_id, 1);
+
   await Promise.resolve(
     expect(unknownFixture.store.continueDeliveredWork(unknownRequest)).rejects.toThrow(
       /unresolved outcome and cannot be reissued; denied at creation without any CAS write/,
@@ -3905,9 +4333,11 @@ test('A1 Host matrix: U-3a input UNKNOWN and U-9 queued-owner deny at creation w
   const queuedFixture = await continuationFixture({ queued: true });
   const queuedRequest = continuationRequestFor(queuedFixture);
   const queuedBefore = queuedFixture.store.readHostStateSnapshot(queuedFixture.identity);
+
   const queuedJournalBefore = queuedFixture.db
     .query(journalQuery)
     .get(fixtureWorkspace, queuedFixture.identity.work_id, 1);
+
   await Promise.resolve(
     expect(queuedFixture.store.continueDeliveredWork(queuedRequest)).rejects.toThrow(
       /original execution owner release or FIFO position changed; denied at creation without any CAS write/,

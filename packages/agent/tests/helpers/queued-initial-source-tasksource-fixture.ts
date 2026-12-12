@@ -22,6 +22,7 @@ import { requireHostState, trustedTaskSourcePolicyDecision } from './task-source
 
 export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture) {
   const db = initialSourceHostDatabase(f);
+
   const host = new HostStateStore(
     db,
     initialSourceHostStore(f).workspaceId,
@@ -34,6 +35,7 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
     {
       verify: async ({ request, hostSnapshot }) => {
         requireHostState(hostSnapshot);
+
         const reference = hostSnapshot.work.lifecycle.references.find(
           (ref) =>
             ref.kind === 'execution_approval' &&
@@ -41,7 +43,9 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
             ref.decision === 'approved' &&
             ref.disposition === 'current',
         );
+
         if (!reference) throw new Error('Peer Source authorization is missing');
+
         return {
           ...trustedTaskSourcePolicyDecision(request),
           source_authorization_reference: reference,
@@ -50,6 +54,7 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
       },
     },
   );
+
   const peerPath = 'docs/PEER.md';
   writeFileSync(path.join(f.root, peerPath), 'Disjoint public TaskSource peer\n');
   const peerId = 'queued-source-peer';
@@ -85,9 +90,11 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
         workflowId: 'task_execution',
         workspaceId: host.workspaceId,
       });
+
       peerBridge = bridge;
       await bridge.start(admitted.source);
       const peerWork = admitted.host.work;
+
       if (!peerWork) throw new Error('Admitted peer is missing');
       await runPreparationFixtureInProcess(
         {
@@ -97,7 +104,9 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
           },
           sync: () => {
             const journal = initialSourceHostLedger(f).resume(peerId, 1);
+
             if (!journal) throw new Error('Peer Journal is missing');
+
             return journal;
           },
           repositoryRoot: f.root,
@@ -116,6 +125,7 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
   const targetBefore = initialSourceState(f);
   requireHostState(targetBefore);
   const targetLease = targetBefore.work.lease;
+
   if (!targetLease) throw new Error('Queued TaskSource target lease is missing');
   acquireLocalSourceWriterLease({
     repositoryRoot: f.root,
@@ -132,6 +142,7 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
   const branchRef = 'refs/heads/fixture-same-work-queued';
   const sourceRoot = f.root + '-unexecuted-proposal';
   const project = loadProjectSetContext(f.root, f.config, f.identity.repository_id, f.identity.project_ids);
+
   const issueFor = async (
     identity: WorkIdentity,
     authorizationPath: string,
@@ -140,9 +151,12 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
     const current = host.readHostStateSnapshot(identity);
     requireHostState(current);
     const journal = host.readWorkSessionJournal(identity);
+
     if (!journal) throw new Error('TaskSource owner Journal is missing');
     const lease = current.work.lease;
+
     if (!lease) throw new Error('TaskSource owner lease is missing');
+
     const request: TaskSourceBindingRequest = {
       schema: 'TaskSourceBindingRequest/v1',
       operation: 'propose-create',
@@ -165,9 +179,11 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
       config_digest: runtimeConfigDigest(f.config),
       project_context_digest: project.project_context_digest,
     };
+
     const sourceAuthorizationDigest = createHash('sha256')
       .update(readFileSync(path.join(f.root, authorizationPath)))
       .digest('hex');
+
     const prepared = host.prepareTaskSourceBindingOperation({
       request,
       identity,
@@ -175,23 +191,29 @@ export async function prepareQueuedInitialSourceTaskSource(f: InitialWorkFixture
         expect(state.work).toEqual(current.work);
         expect(state.ledger).toEqual(current.ledger);
         expect(state.journal).toEqual(journal.state);
+
         return {
           source_authorization_sha256: sourceAuthorizationDigest,
           source_scope_digest: current.work.binding.work_source_revision,
         };
       },
     });
+
     expect(prepared.status).toBe('prepared');
+
     return { request, journal, result: await host.issueTaskSourceBindingOperation({ request, identity }) };
   };
+
   expect(
     db.query("SELECT name FROM sqlite_master WHERE name='agent_host_task_source_resource_transition'").get(),
   ).toBeNull();
   const peerAuthorizationPath = peerInput.sourceAuthorizationPath;
+
   if (!peerAuthorizationPath) throw new Error('Peer authorization path is missing');
   const peerIssued = await issueFor(peerIdentity, peerAuthorizationPath);
   expect(peerIssued.result.status).toBe('issued');
   const queued = await issueFor(f.identity, f.sourceAuthorizationPath);
   expect(queued.result).toMatchObject({ status: 'queued', action: null, state_version: null, command_argv: null });
+
   return { db, host, peerIdentity, peerIssued, queued, sourceRoot, branchRef, issueFor };
 }

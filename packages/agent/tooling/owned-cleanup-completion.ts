@@ -6,15 +6,18 @@ export function completeOwnedCleanup(
   primaryFailure?: { readonly error: unknown },
 ): void {
   const failures: unknown[] = [];
+
   for (const cleanup of cleanups) {
     try {
       const status = cleanup();
+
       if (status !== undefined && status !== 'removed' && status !== 'missing')
         failures.push(new Error(`Owned staging cleanup did not complete: ${status}`));
     } catch (error) {
       failures.push(error);
     }
   }
+
   if (failures.length > 0)
     throw new AggregateError(
       primaryFailure === undefined ? failures : [primaryFailure.error, ...failures],

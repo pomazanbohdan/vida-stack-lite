@@ -16,6 +16,7 @@ async function scenario(move: boolean): Promise<void> {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-archive-')));
   let succeeded = false;
+
   try {
     await mkdir(path.join(root, 'old/nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
@@ -23,9 +24,11 @@ async function scenario(move: boolean): Promise<void> {
     const { config: initializedConfig } = writeLegacyConfigurationFixture(initial);
     writeControlledRuntimeInitializationReceipt(root, initializedConfig);
     await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
+
     const request = move
       ? { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] }
       : { ...initial, projectMappings: ['alpha=old', 'beta=new'] };
+
     const plan = captureConsumerConfiguration(request).plan;
     const first = await applyConsumerConfiguration(request, plan.binding, plan.operation_id);
     const archivePath = path.join(root, `.agent/consumer-configuration-operation.${plan.operation_id}.v1.json`);
@@ -39,6 +42,7 @@ async function scenario(move: boolean): Promise<void> {
     const receipt = await readFile(receiptPath);
     const policy = await readFile(policyPath);
     const data = await readFile(dataPath);
+
     const unchanged = async () => {
       expect(await readFile(archivePath)).toEqual(archive);
       expect(await readFile(configPath)).toEqual(config);
@@ -47,26 +51,32 @@ async function scenario(move: boolean): Promise<void> {
       expect(await readFile(dataPath)).toEqual(data);
       expect(await Bun.file(slot).exists()).toBe(false);
     };
+
     const captureContext = initializationCore.initializationObservationContext;
     const reads = new Map<string, number>();
+
     const observeContext = spyOn(initializationCore, 'initializationObservationContext').mockImplementation((input) => {
       const context = captureContext(input);
+
       return {
         ...context,
         observation: {
           ...context.observation,
           readBytes(target, label) {
             reads.set(target, (reads.get(target) ?? 0) + 1);
+
             return context.observation.readBytes(target, label);
           },
         },
       };
     });
+
     try {
       expect(await resumeConsumerConfiguration(request, plan.operation_id)).toEqual(first);
     } finally {
       observeContext.mockRestore();
     }
+
     const recoveryChecks = reads.get('AGENTS.md') ?? 0;
     expect(recoveryChecks).toBeGreaterThanOrEqual(2);
     expect(reads.get('agent-runtime.config.v1.yaml')).toBe(recoveryChecks);
@@ -89,6 +99,7 @@ async function scenario(move: boolean): Promise<void> {
     expect(await Bun.file(slot).exists()).toBe(false);
     await rename(heldArchive, archivePath);
     const parsed = validateConsumerConfigurationOperation(JSON.parse(archive.toString('utf8')));
+
     const incompleteRecords = [
       { ...parsed, progress: 'config_applied' },
       ...(parsed.relocation
@@ -100,6 +111,7 @@ async function scenario(move: boolean): Promise<void> {
           ]
         : []),
     ];
+
     for (const incomplete of incompleteRecords) {
       const incompleteBytes = Buffer.from(JSON.stringify(incomplete) + '\n');
       validateConsumerConfigurationOperation(incomplete);
@@ -113,6 +125,7 @@ async function scenario(move: boolean): Promise<void> {
       expect(await readFile(dataPath)).toEqual(data);
       expect(await Bun.file(slot).exists()).toBe(false);
     }
+
     await writeFile(archivePath, archive);
     const tampered = Buffer.from(JSON.stringify({ ...parsed, root_identity: 'foreign' }) + '\n');
     await writeFile(archivePath, tampered);
@@ -145,6 +158,7 @@ async function scenario(move: boolean): Promise<void> {
     expect(await readFile(receiptPath)).toEqual(receipt);
     expect(await readFile(dataPath)).toEqual(data);
     await writeFile(policyPath, policy);
+
     if (move) {
       await writeFile(dataPath, 'changed');
       await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
@@ -152,6 +166,7 @@ async function scenario(move: boolean): Promise<void> {
       expect(await readFile(archivePath)).toEqual(archive);
       await writeFile(dataPath, data);
     }
+
     await writeFile(slot, archive);
     await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
     expect(await readFile(slot)).toEqual(archive);
@@ -164,6 +179,7 @@ async function scenario(move: boolean): Promise<void> {
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (succeeded) expect(performance.now()).toBeLessThan(deadline);
   }
 }

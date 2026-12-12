@@ -10,12 +10,15 @@ import { createSyntheticCoverageFixture, syntheticFixtureTestPath } from './synt
 
 async function expectValidationDenial(validate: () => Promise<unknown>, expected: RegExp): Promise<void> {
   let denial: unknown;
+
   try {
     await validate();
   } catch (error) {
     denial = error;
   }
+
   expect(denial).toBeInstanceOf(Error);
+
   if (!(denial instanceof Error)) throw new Error('Expected current coverage validation to deny the stale report.');
   expect(denial.message).toMatch(expected);
 }
@@ -23,13 +26,16 @@ async function expectValidationDenial(validate: () => Promise<unknown>, expected
 test('current coverage provenance binds test and configuration inputs and retains prior report bytes on stale process denial', async () => {
   const fixture = await createSyntheticCoverageFixture();
   let passed = false;
+
   try {
     const reportBytes = Buffer.from(fixture.reportBytes());
     const manifestRelative = fixture.report.manifest_path;
+
     if (typeof manifestRelative !== 'string') throw new Error('Synthetic manifest path is missing.');
     const manifestPath = path.join(fixture.root, ...manifestRelative.split('/'));
     const manifestBytes = readFileSync(manifestPath);
     const selectedTests = fixture.report.tests;
+
     if (!Array.isArray(selectedTests) || !selectedTests.includes(syntheticFixtureTestPath))
       throw new Error('Synthetic report omitted its selected Bun test.');
 

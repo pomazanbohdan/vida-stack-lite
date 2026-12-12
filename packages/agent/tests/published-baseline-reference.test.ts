@@ -10,12 +10,14 @@ import type { PublishedFixtureIdentity } from '../tooling/published-coverage-inp
 // Synthetic decoder units only. These strings/child records are never accepted
 // producer provenance, historical coverage, frozen budgets, or mutation Killed.
 const fixtureRoot = path.resolve('/tmp/synthetic-published-reference/published-fixture');
+
 const selected = [
   'tests/bun/host-state.test.mjs',
   'tests/bun/lifecycle-state.test.mjs',
   'tests/bun/persistent-session-handoff.test.mjs',
   'tests/bun-coverage.test.mjs',
 ];
+
 const failureName = 'mutation inventory assigns every maintained source, including production CLIs, to a partition';
 const skipName = 'Bun native coverage finalizes a durable report after the exact four-file command';
 
@@ -24,23 +26,29 @@ function xmlFixture(nested = false): string {
     .map((file, suiteIndex) => {
       const special = suiteIndex === 3;
       const absolute = path.join(fixtureRoot, file);
+
       const cases = Array.from({ length: 72 }, (_, index) => {
         const name = special && index === 0 ? failureName : special && index === 1 ? skipName : `synthetic ${index}`;
+
         const child =
           special && index === 0
             ? '<failure type="AssertionError" message="Expected values to be strictly equal:&#10;&#10;1 !== 0&#10;">AssertionError</failure>'
             : special && index === 1
               ? '<skipped />'
               : '';
+
         return `<testcase name="${name}" file="${absolute}" line="${index + 1}" assertions="0">${child}</testcase>`;
       }).join('');
+
       const content =
         nested && !special
           ? `<testsuite name="owned describe" file="${absolute}" tests="72" assertions="0" failures="0" skipped="0">${cases}</testsuite>`
           : cases;
+
       return `<testsuite file="${absolute}" tests="72" assertions="0" failures="${Number(special)}" skipped="${Number(special)}">${content}</testsuite>`;
     })
     .join('');
+
   return `<testsuites name="bun test" tests="288" assertions="0" failures="1" skipped="1">${suites}</testsuites>`;
 }
 
@@ -55,6 +63,7 @@ test('historical JUnit decoder keeps the exact checkpoint failure separate from 
 
 test('historical JUnit decoder rejects missing, duplicate and foreign selected suites', () => {
   const xml = xmlFixture();
+
   for (const changed of [
     xml.replaceAll(path.join(fixtureRoot, selected[0]!), path.join(fixtureRoot, selected[1]!)),
     xml.replaceAll(path.join(fixtureRoot, selected[0]!), path.join(fixtureRoot, 'tests/foreign.test.mjs')),
@@ -66,6 +75,7 @@ test('historical JUnit decoder rejects missing, duplicate and foreign selected s
 
 test('historical JUnit decoder reconciles every case and counter and rejects other failure causes', () => {
   const xml = xmlFixture();
+
   for (const changed of [
     xml.replace('tests="288"', 'tests="287"'),
     xml.replace('tests="72"', 'tests="71"'),
@@ -94,6 +104,7 @@ const fixture: PublishedFixtureIdentity = {
   directory: 'published-fixture',
   inputs: [{ path: 'tooling/mutation-gate.mjs', mode: '100644', blob_oid: 'a'.repeat(40), sha256: 'b'.repeat(64) }],
 };
+
 function subjectReceipt() {
   return {
     fixture_children: {
@@ -131,8 +142,10 @@ function subjectReceipt() {
     },
   };
 }
+
 test('historical inventory predicate binds the exact observed old stdout and known denial', () => {
   expect(historicalInventoryChildId(subjectReceipt(), fixture, fixtureRoot)).toBe(1);
+
   for (const patch of [
     { exit_code: 0 },
     { terminal_observed: false },
@@ -149,6 +162,7 @@ test('historical inventory predicate binds the exact observed old stdout and kno
     Object.assign(value.fixture_children.children[0]!, patch);
     expect(() => historicalInventoryChildId(value, fixture, fixtureRoot)).toThrow();
   }
+
   const duplicate = subjectReceipt();
   duplicate.fixture_children.children.push({ ...duplicate.fixture_children.children[0]!, id: 2 });
   expect(() => historicalInventoryChildId(duplicate, fixture, fixtureRoot)).toThrow();
@@ -156,6 +170,7 @@ test('historical inventory predicate binds the exact observed old stdout and kno
 
 test('historical metadata cannot promote suite or quality failure and binds canonical run artifacts', () => {
   const runId = '01234567-89ab-4def-89ab-0123456789ab';
+
   const value = {
     schema: 'PublishedBaselineReference/v1' as const,
     kind: 'measurement_admitted' as const,
@@ -169,7 +184,9 @@ test('historical metadata cannot promote suite or quality failure and binds cano
       child_id: 1,
     },
   };
+
   expect(parseHistoricalReference(value, runId)).toEqual(value);
+
   for (const patch of [
     { suite_passed: true },
     { quality_passed: true },
@@ -178,6 +195,7 @@ test('historical metadata cannot promote suite or quality failure and binds cano
     { extra: true },
   ])
     expect(() => parseHistoricalReference({ ...value, ...patch }, runId)).toThrow();
+
   for (const patch of [
     { path: '../suite.junit.xml' },
     { sha256: 'bad' },
@@ -186,6 +204,7 @@ test('historical metadata cannot promote suite or quality failure and binds cano
     { extra: true },
   ])
     expect(() => parseHistoricalReference({ ...value, junit: { ...value.junit, ...patch } }, runId)).toThrow();
+
   for (const patch of [{ process_file: 'other.json' }, { pid: 0 }, { child_id: 0 }, { extra: true }])
     expect(() => parseHistoricalReference({ ...value, inventory: { ...value.inventory, ...patch } }, runId)).toThrow();
 });
@@ -198,6 +217,7 @@ test('historical JUnit walks nested Bun describe suites and denies malformed or 
     failed: 1,
     skipped: 1,
   });
+
   for (const changed of [
     xml
       .replace('name="owned describe"', 'name="owned describe" extra="inert"')

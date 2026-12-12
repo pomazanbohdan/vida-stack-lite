@@ -41,6 +41,7 @@ export async function commitObservedResearchArtifact(input: {
   const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
   requireArtifact(sha(recordBytes) === plan.record_sha256, 'canonical record pair differs from committed plan');
   const readCurrent = () => currentObservedResearchBinding(input);
+
   const recorded = await readObservedResearchResult({
     root: input.repositoryRoot,
     result: input.result,
@@ -52,6 +53,7 @@ export async function commitObservedResearchArtifact(input: {
     activation_use: item.research_activation.use,
     activation_plan: item.research_activation.plan,
   });
+
   requireArtifact(
     canonicalJsonDigest(recorded) === canonicalJsonDigest(input.result),
     'current typed research record differs from observed result',
@@ -59,6 +61,7 @@ export async function commitObservedResearchArtifact(input: {
   const host = input.ledger.hostState.readHostStateSnapshot(input.identity);
   requireArtifact(host.work && host.ledger && host.workVersion && host.ledgerVersion, 'admitted work state is missing');
   const lease = host.work.lease;
+
   const claim = host.ledger.claims.find(
     (entry) =>
       entry.ticket_id === lease?.ticket_id &&
@@ -66,6 +69,7 @@ export async function commitObservedResearchArtifact(input: {
       entry.thread_id === lease?.thread_id &&
       entry.generation === lease?.generation,
   );
+
   const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
   requireArtifact(
     lease?.ticket_id === binding.lease_ticket_id &&
@@ -82,6 +86,7 @@ export async function commitObservedResearchArtifact(input: {
       canonicalJsonDigest(plan.binding) === canonicalJsonDigest(binding),
     'research lease or issued binding changed before artifact admission',
   );
+
   const artifact = {
     artifact_id: input.result.schema === 'ResearchResult/v1' ? input.result.result_id : input.result.bundle_id,
     schema: input.result.schema,
@@ -92,14 +97,18 @@ export async function commitObservedResearchArtifact(input: {
     scope_id: binding.scope_id,
     ac_ids: input.result.ac_ids,
   };
+
   const prior = host.work.artifacts.find((entry) => entry.artifact_id === artifact.artifact_id);
+
   if (prior) {
     requireArtifact(
       canonicalJsonDigest(prior) === canonicalJsonDigest(artifact),
       'admitted research artifact replay differs',
     );
+
     return;
   }
+
   input.ledger.hostState.compareAndSwapHostState({
     expectedWork: host.workVersion,
     expectedLedger: host.ledgerVersion,

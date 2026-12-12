@@ -72,14 +72,20 @@ function fixture(storage = tmpdir(), count = 2) {
     setInterval(()=>{},1000);
   `,
   );
+
   const outputs = ['first', 'second', 'third', 'fourth'].slice(0, count).map((id) => {
     const output = path.join(directory, 'outputs', id);
+
     for (const leaf of ['scratch', 'tmp/bun-install-cache']) mkdirSync(path.join(output, leaf), { recursive: true });
+
     return output;
   });
+
   const bwrap = Bun.which('bwrap');
   const tini = Bun.which('tini');
+
   if (!bwrap || !tini) throw new Error('Native mechanics controls require bwrap and tini.');
+
   return { repositoryRoot, directory, sandbox, sharedInput, sharedDescriptor, outputs, bwrap, tini };
 }
 
@@ -105,6 +111,7 @@ function launch(
   maximumMs = 1500,
 ) {
   const output = current.outputs[index]!;
+
   return executeMutationCommand(prepared, current.sandbox, budget.remaining(maximumMs), {
     ownedProcessGroup: true,
     terminationGraceMs: 300,
@@ -123,12 +130,14 @@ function launch(
     },
   }).then((result) => {
     writeFileSync(path.join(output, 'execution.json'), JSON.stringify(result));
+
     return result;
   });
 }
 
 async function waitForFile(file: string): Promise<void> {
   const deadline = performance.now() + 1000;
+
   while (!existsSync(file)) {
     if (performance.now() >= deadline) throw new Error('Native mechanics handshake did not arrive.');
     await Bun.sleep(5);
@@ -147,11 +156,14 @@ test.each(
     const budget = executionBudget(4000, 300);
     const pending = prepared.map((command, index) => launch(current, command, index, 'hold', budget));
     let complete = false;
+
     try {
       await Promise.all(current.outputs.map((output) => waitForFile(path.join(output, 'ready.json'))));
+
       for (const output of current.outputs) writeFileSync(path.join(output, 'go'), 'release');
       const outcomes = await Promise.all(pending);
       const namespaces: string[] = [];
+
       for (const [index, outcome] of outcomes.entries()) {
         expect(outcome.exitCode).toBe(0);
         expect(outcome.signal).toBeNull();
@@ -161,6 +173,7 @@ test.each(
         expect(outcome.processCustody?.processGroupTerminationObserved).toBe(true);
         const output = current.outputs[index]!;
         const observation: unknown = JSON.parse(readFileSync(path.join(output, 'stdout.log'), 'utf8'));
+
         if (!isRecord(observation) || typeof observation.namespace !== 'string' || typeof observation.pid !== 'number')
           throw new Error('Native namespace observation is absent.');
         expect(Number.isSafeInteger(observation.pid)).toBe(true);
@@ -179,11 +192,13 @@ test.each(
         namespaces.push(observation.namespace);
         expect(readFileSync(path.join(output, 'stderr.log'), 'utf8')).toBe('worker-stderr:' + index + '\n');
         expect(readFileSync(path.join(output, 'done'), 'utf8')).toBe(String(index));
+
         for (const leaf of ['scratch/owned', 'tmp/owned'])
           expect(readFileSync(path.join(output, leaf), 'utf8')).toBe(String(index));
         expect(existsSync(path.join(output, 'tmp/bun-transpiler-cache'))).toBe(false);
         expect(existsSync(path.join(output, 'forbidden'))).toBe(false);
       }
+
       expect(new Set(namespaces).size).toBe(count);
       expect(namespaces).not.toContain(readlinkSync('/proc/self/ns/pid'));
       expect(readFileSync(current.sharedInput, 'utf8')).toBe('immutable input');
@@ -192,6 +207,7 @@ test.each(
       complete = true;
     } finally {
       await Promise.allSettled(pending);
+
       if (complete) rmSync(current.repositoryRoot, { recursive: true });
       else console.error('NATIVE_MECHANICS_RETAINED', current.repositoryRoot);
     }
@@ -203,6 +219,7 @@ test('report overlays reject aliased or missing mount destinations and linked de
   const outputRoot = current.outputs[0]!;
   const target = path.join(outputRoot, path.relative(current.directory, current.sandbox));
   const descriptorTarget = path.join(outputRoot, path.basename(current.sharedDescriptor));
+
   const input = {
     bwrap: current.bwrap,
     tini: current.tini,
@@ -212,7 +229,9 @@ test('report overlays reject aliased or missing mount destinations and linked de
     outputRoot,
     reportOverlay: { directory: current.directory, descriptorFile: current.sharedDescriptor },
   };
+
   let complete = false;
+
   try {
     expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow();
     mkdirSync(path.dirname(target), { recursive: true });
@@ -229,6 +248,7 @@ test('report overlays reject aliased or missing mount destinations and linked de
     unlinkSync(descriptorTarget);
     writeFileSync(descriptorTarget, '');
     expect(nativeMutationMechanicsWorkerCommand(input)).toContain(current.sharedDescriptor);
+
     for (const reportOverlay of [
       { directory: current.repositoryRoot, descriptorFile: current.sharedDescriptor },
       { directory: current.sandbox, descriptorFile: current.sharedDescriptor },
@@ -249,9 +269,11 @@ test('a timed-out mechanics worker keeps its outcome while a held sibling drains
   const budget = executionBudget(4000, 300);
   const first = launch(current, prepared[0]!, 0, 'hang', budget, 300);
   let siblingSettled = false;
+
   const sibling = launch(current, prepared[1]!, 1, 'hold', budget).finally(() => {
     siblingSettled = true;
   });
+
   try {
     await waitForFile(path.join(current.outputs[1]!, 'ready.json'));
     const failed = await first;
@@ -276,6 +298,7 @@ test('a signaled mechanics worker preserves the nonzero native exit and closed c
   const current = fixture();
   const prepared = commands(current);
   const result = await launch(current, prepared[0]!, 0, 'signal', executionBudget(4000, 300));
+
   try {
     expect(result.exitCode).toBe(143);
     expect(campaignProcessState(result)).toBe('failed');
@@ -293,6 +316,7 @@ test('a mechanics launch without an observed PID remains UNKNOWN', async () => {
   const current = fixture();
   const prepared = commands(current);
   prepared[0]![0] = path.join(current.repositoryRoot, 'missing-tini');
+
   try {
     const result = await launch(current, prepared[0]!, 0, 'hold', executionBudget(4000, 300));
     expect(result.exitCode).toBeNull();
@@ -306,11 +330,14 @@ test('a mechanics launch without an observed PID remains UNKNOWN', async () => {
 
 async function observedNamespaceInit(stdout: string): Promise<number> {
   const deadline = performance.now() + 1000;
+
   for (;;) {
     const text = readFileSync(stdout, 'utf8');
     const end = text.indexOf('}');
+
     if (end >= 0) {
       const info: unknown = JSON.parse(text.slice(0, end + 1));
+
       if (
         !isRecord(info) ||
         typeof info['child-pid'] !== 'number' ||
@@ -318,8 +345,10 @@ async function observedNamespaceInit(stdout: string): Promise<number> {
         info['child-pid'] <= 0
       )
         throw new Error('Native bubblewrap child identity is absent.');
+
       return info['child-pid'];
     }
+
     if (performance.now() >= deadline) throw new Error('Native bubblewrap child identity did not arrive.');
     await Bun.sleep(5);
   }
@@ -327,6 +356,7 @@ async function observedNamespaceInit(stdout: string): Promise<number> {
 
 function nativeStartTime(pid: number, namespaceInit?: number): string | null {
   let stat: string;
+
   try {
     const prefix = namespaceInit === undefined ? '/proc' : '/proc/' + namespaceInit + '/root/proc';
     stat = readFileSync(prefix + '/' + pid + '/stat', 'utf8');
@@ -334,9 +364,12 @@ function nativeStartTime(pid: number, namespaceInit?: number): string | null {
     if (isRecord(error) && error.code === 'ENOENT') return null;
     throw error;
   }
+
   const startTime = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+
   if (startTime === undefined || !/^\d+$/u.test(startTime))
     throw new Error('Native process start identity is invalid.');
+
   return startTime;
 }
 
@@ -345,15 +378,19 @@ test('a worker namespace removes its observed detached descendant after the dire
   const prepared = commands(current);
   prepared[0]!.splice(prepared[0]!.indexOf(current.bwrap) + 1, 0, '--info-fd', '1');
   const budget = executionBudget(4000, 300);
+
   const pending = prepared.map((command, index) =>
     launch(current, command, index, index === 0 ? 'descendant' : 'hold', budget),
   );
+
   let complete = false;
+
   try {
     await Promise.all(current.outputs.map((output) => waitForFile(path.join(output, 'ready.json'))));
     const init = await observedNamespaceInit(path.join(current.outputs[0]!, 'stdout.log'));
     expect(readFileSync('/proc/' + init + '/comm', 'utf8').trim()).toBe('tini');
     const armed: unknown = JSON.parse(readFileSync(path.join(current.outputs[0]!, 'descendant-ready'), 'utf8'));
+
     if (!isRecord(armed) || typeof armed.pid !== 'number' || !Number.isSafeInteger(armed.pid) || armed.pid <= 1)
       throw new Error('Armed descendant namespace PID is invalid.');
     const descendant = armed.pid;
@@ -366,8 +403,10 @@ test('a worker namespace removes its observed detached descendant after the dire
     const namespace = readlinkSync('/proc/' + init + '/ns/pid');
     expect(readlinkSync(descendantProc + '/ns/pid')).toBe(namespace);
     expect(namespace).not.toBe(readlinkSync('/proc/self/ns/pid'));
+
     for (const output of current.outputs) writeFileSync(path.join(output, 'go'), 'release');
     const outcomes = await Promise.all(pending);
+
     for (const result of outcomes) {
       expect(result.exitCode).toBe(0);
       expect(result.spawnError).toBeNull();
@@ -375,11 +414,13 @@ test('a worker namespace removes its observed detached descendant after the dire
       expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
       expect(result.output_capture?.complete).toBe(true);
     }
+
     expect(nativeStartTime(init)).not.toBe(initStart);
     expect(nativeStartTime(descendant, init)).toBeNull();
     complete = true;
   } finally {
     await Promise.allSettled(pending);
+
     if (complete) rmSync(current.repositoryRoot, { recursive: true });
     else console.error('NATIVE_MECHANICS_RETAINED', current.repositoryRoot);
   }
@@ -387,6 +428,7 @@ test('a worker namespace removes its observed detached descendant after the dire
 
 test('native mechanics rejects input/output aliases before a worker can launch', () => {
   const current = fixture();
+
   const base = {
     bwrap: current.bwrap,
     tini: current.tini,
@@ -395,10 +437,13 @@ test('native mechanics rejects input/output aliases before a worker can launch',
     sandbox: current.sandbox,
     outputRoot: current.outputs[0]!,
   };
+
   let complete = false;
+
   try {
     const alias = path.join(current.repositoryRoot, 'output-alias');
     symlinkSync(current.outputs[0]!, alias, 'dir');
+
     for (const change of [
       { outputRoot: current.sandbox },
       { outputRoot: current.directory },
@@ -421,6 +466,7 @@ test('native mechanics rejects input/output aliases before a worker can launch',
 test('native mechanics rejects missing, linked and non-directory scratch mount targets before launch', () => {
   const current = fixture();
   let complete = false;
+
   try {
     const target = path.join(current.sandbox, '.tmp');
     renameSync(target, target + '-original');
@@ -441,9 +487,11 @@ test.each([tmpdir(), '/dev/shm'])(
   'report overlays under %s preserve logical paths while hiding sibling and host output',
   async (storage) => {
     const current = fixture(storage);
+
     const prepared = current.outputs.map((outputRoot) => {
       mkdirSync(path.join(outputRoot, path.relative(current.directory, current.sandbox)), { recursive: true });
       writeFileSync(path.join(outputRoot, path.basename(current.sharedDescriptor)), '');
+
       return nativeMutationMechanicsWorkerCommand({
         bwrap: current.bwrap,
         tini: current.tini,
@@ -454,15 +502,19 @@ test.each([tmpdir(), '/dev/shm'])(
         reportOverlay: { directory: current.directory, descriptorFile: current.sharedDescriptor },
       });
     });
+
     const budget = executionBudget(4000, 300);
     const pending = prepared.map((command, index) => launch(current, command, index, 'overlay', budget));
     let complete = false;
+
     try {
       await Promise.all(current.outputs.map((output) => waitForFile(path.join(output, 'ready.json'))));
       expect(existsSync(path.join(current.directory, 'ready.json'))).toBe(false);
       expect(existsSync(path.join(current.directory, 'done'))).toBe(false);
+
       for (const [index, output] of current.outputs.entries()) {
         const observed: unknown = JSON.parse(readFileSync(path.join(output, 'ready.json'), 'utf8'));
+
         if (!isRecord(observed)) throw new Error('Overlay native observation is absent.');
         expect(observed.id).toBe(String(index));
         expect(observed.report).toBe(current.directory);
@@ -476,7 +528,9 @@ test.each([tmpdir(), '/dev/shm'])(
         expect(existsSync(path.join(output, 'tmp/bun-transpiler-cache'))).toBe(false);
         writeFileSync(path.join(output, 'go'), 'release');
       }
+
       const outcomes = await Promise.all(pending);
+
       for (const [index, result] of outcomes.entries()) {
         expect(result.exitCode).toBe(0);
         expect(result.spawnError).toBeNull();
@@ -490,12 +544,14 @@ test.each([tmpdir(), '/dev/shm'])(
         expect(existsSync(path.join(output, 'forbidden'))).toBe(false);
         expect(readFileSync(path.join(output, 'fixture.inputs.json'), 'utf8')).toBe('');
       }
+
       expect(readFileSync(current.sharedDescriptor, 'utf8')).toBe('{"immutable":true}');
       expect(readFileSync(path.join(current.sandbox, 'subject.ts'), 'utf8')).toBe('export const value = 1;\n');
       expect(existsSync(path.join(current.directory, 'done'))).toBe(false);
       complete = true;
     } finally {
       await Promise.allSettled(pending);
+
       if (complete) rmSync(current.repositoryRoot, { recursive: true });
       else console.error('NATIVE_OVERLAY_RETAINED', current.repositoryRoot);
     }

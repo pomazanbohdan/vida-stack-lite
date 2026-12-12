@@ -32,6 +32,7 @@ test('exact full coverage rejects incomplete and unsafe metric denominators', ()
     { total: Number.MAX_SAFE_INTEGER + 1, covered: Number.MAX_SAFE_INTEGER + 1, pct: 100 },
     { total: 1.5, covered: 1.5, pct: 100 },
   ];
+
   for (const metric of invalid)
     assert.throws(() => exactFullCoverage({ branches: metric }, 'branches', 'src/a.ts'), /exact 100%/u);
 });
@@ -42,11 +43,13 @@ test('coverage locations accept valid line-end positions and empty branch maps',
     fnMap: { 0: { loc: { start: { line: 1, column: 0 } }, decl: { start: { line: 1, column: 1 } } } },
     branchMap: { 0: { loc: { start: { line: 1, column: 2 } }, locations: [] } },
   };
+
   assert.doesNotThrow(() => validateCoverageLocations('src/a.ts', 'abc', coverage));
 });
 
 test('coverage locations preserve legacy required-start and coordinate bounds', () => {
   const source = 'function f() {}\n';
+
   const locations = [
     {},
     { end: { line: 1, column: 1 } },
@@ -57,6 +60,7 @@ test('coverage locations preserve legacy required-start and coordinate bounds', 
     { start: { line: 1, column: 40 } },
     { start: { line: 3, column: 0 } },
   ];
+
   for (const location of locations) {
     const coverage: CoverageFileLocationsLike = { statementMap: { 0: location }, fnMap: {}, branchMap: {} };
     assert.throws(() => validateCoverageLocations('src/fixture.ts', source, coverage));
@@ -72,12 +76,14 @@ test('coverage positions require both coordinates and finite safe integer values
     { line: Number.NaN, column: 0 },
     { line: Number.POSITIVE_INFINITY, column: 0 },
   ];
+
   for (const start of invalidPositions) {
     const coverage: CoverageFileLocationsLike = {
       statementMap: { 0: { start } },
       fnMap: {},
       branchMap: {},
     };
+
     assert.throws(
       () => validateCoverageLocations('src/fixture.ts', 'function f() {}', coverage),
       /Invalid source position: src\/fixture\.ts\.statementMap\.0\.start/u,
@@ -91,6 +97,7 @@ test('branch-level and per-arm locations are both checked', () => {
     fnMap: {},
     branchMap: { 0: { loc: { start: { line: 1, column: 0 } } } },
   };
+
   assert.throws(() => validateCoverageLocations('src/a.ts', 'x', missingLocations), /Branch locations are missing/u);
 
   const invalidArm: CoverageFileLocationsLike = {
@@ -98,6 +105,7 @@ test('branch-level and per-arm locations are both checked', () => {
     fnMap: {},
     branchMap: { 0: { loc: { start: { line: 1, column: 0 } }, locations: [{ start: { line: 2, column: 0 } }] } },
   };
+
   assert.throws(
     () => validateCoverageLocations('src/a.ts', 'x', invalidArm),
     /Source position is outside its line: src\/a\.ts\.branchMap\.0\.locations\.0\.start/u,

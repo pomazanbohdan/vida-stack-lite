@@ -27,8 +27,10 @@ function command(root: string, args: readonly string[], input?: string, env: Nod
     windowsHide: true,
     ...(input === undefined ? {} : { input }),
   });
+
   if (result.error || result.signal || result.status !== 0)
     throw new Error(`git ${args[0] ?? 'command'} failed: ${result.stderr ?? result.error?.message ?? result.signal}`);
+
   return result.stdout;
 }
 
@@ -42,6 +44,7 @@ function fixture(): Fixture {
   command(root, ['config', 'user.name', 'Fixture']);
   command(root, ['add', '.']);
   command(root, ['commit', '-qm', 'baseline']);
+
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -52,6 +55,7 @@ function indexFile(root: string): string {
 describe('staged Git snapshot', () => {
   test('materializes exact staged bytes and deletions while preserving partial staging and index custody', async () => {
     const current = fixture();
+
     try {
       const staged = 'export const value = "staged A";\n';
       const worktree = 'export const value = "worktree B";\n';
@@ -65,6 +69,7 @@ describe('staged Git snapshot', () => {
       mkdirSync(dependencyRoot, { recursive: true });
       writeFileSync(path.join(dependencyRoot, 'marker'), 'installed dependency');
       let snapshotRoot = '';
+
       const files = await withStagedGitSnapshot({
         repositoryRoot: current.root,
         dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
@@ -77,6 +82,7 @@ describe('staged Git snapshot', () => {
           );
           expect(trackedFiles).toContain('src/value.ts');
           expect(trackedFiles).not.toContain('src/deleted.ts');
+
           return trackedFiles;
         },
       });
@@ -96,6 +102,7 @@ describe('staged Git snapshot', () => {
 
   test('uses the active GIT_INDEX_FILE instead of the default worktree index', async () => {
     const current = fixture();
+
     try {
       const alternateIndex = path.join(current.root, 'alternate-index');
       writeFileSync(alternateIndex, readFileSync(indexFile(current.root)));
@@ -125,6 +132,7 @@ describe('staged Git snapshot', () => {
 
   test('detects index drift after a failed check and cleans the owned snapshot', async () => {
     const current = fixture();
+
     try {
       writeFileSync(path.join(current.root, 'src/value.ts'), 'export const value = "staged A";\n');
       command(current.root, ['add', '--', 'src/value.ts']);
@@ -133,6 +141,7 @@ describe('staged Git snapshot', () => {
       let snapshotRoot = '';
 
       let failure: unknown;
+
       try {
         await withStagedGitSnapshot({
           repositoryRoot: current.root,
@@ -145,13 +154,16 @@ describe('staged Git snapshot', () => {
       } catch (error) {
         failure = error;
       }
+
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('Expected child and custody failures.');
       expect(failure.errors).toHaveLength(2);
       const childFailure: unknown = failure.errors[0];
       const custodyFailure: unknown = failure.errors[1];
       expect(childFailure).toMatchObject({ message: 'child check failed' });
       expect(custodyFailure).toBeInstanceOf(Error);
+
       if (!(custodyFailure instanceof Error)) throw new Error('Expected index custody failure.');
       expect(custodyFailure.message).toMatch(/index (?:identity )?changed/u);
 
@@ -166,6 +178,7 @@ describe('staged Git snapshot', () => {
 
   test('uses raw staged blobs despite an active smudge filter', async () => {
     const current = fixture();
+
     try {
       command(current.root, ['config', 'filter.uppercase.clean', 'cat']);
       command(current.root, ['config', 'filter.uppercase.smudge', 'tr a-z A-Z']);
@@ -194,6 +207,7 @@ describe('staged Git snapshot', () => {
     const current = fixture();
     let movedRoot = '';
     let replacementRoot = '';
+
     try {
       await Promise.resolve(
         expect(
@@ -212,6 +226,7 @@ describe('staged Git snapshot', () => {
       expect(existsSync(movedRoot)).toBe(true);
     } finally {
       if (replacementRoot && existsSync(replacementRoot)) rmSync(replacementRoot, { recursive: true, force: true });
+
       if (movedRoot && existsSync(movedRoot)) rmSync(movedRoot, { recursive: true, force: true });
       current.cleanup();
     }
@@ -219,6 +234,7 @@ describe('staged Git snapshot', () => {
 
   test('rejects conflict, symlink, and submodule index entries before invoking checks', async () => {
     const conflict = fixture();
+
     try {
       const oid = command(conflict.root, ['rev-parse', 'HEAD:src/value.ts']).trim();
       command(conflict.root, ['update-index', '--force-remove', '--', 'src/value.ts']);
@@ -244,6 +260,7 @@ describe('staged Git snapshot', () => {
     }
 
     const links = fixture();
+
     try {
       const linkBlob = command(links.root, ['hash-object', '-w', '--stdin'], 'value.ts').trim();
       command(links.root, ['update-index', '--add', '--cacheinfo', `120000,${linkBlob},src/link.ts`]);
@@ -264,6 +281,7 @@ describe('staged Git snapshot', () => {
     }
 
     const submodules = fixture();
+
     try {
       const oid = command(submodules.root, ['rev-parse', 'HEAD']).trim();
       command(submodules.root, ['update-index', '--add', '--cacheinfo', `160000,${oid},src/nested`]);

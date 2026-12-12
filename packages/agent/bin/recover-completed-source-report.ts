@@ -36,19 +36,29 @@ import {
 
 type RecoveryRequest =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryRequest;
+
 type QualifiedRuntimeCodeRequest =
   import('../src/orchestration/qualified-runtime-code-continuation.ts').QualifiedRuntimeCodeContinuationRequest;
+
 type NativeEndpointRequest = RecoveryRequest | QualifiedRuntimeCodeRequest;
+
 type RecoveryState =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryState;
+
 type VerifiedCurrent =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryVerifiedCurrent;
+
 type SafeRepositoryAccess = import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
+
 type Store = import('../src/host-state.ts').HostStateStore;
+
 type MastraSessionLedgerState = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState;
+
 type MastraLedgerItem = import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem;
+
 type SessionBridgeObservation =
   import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeObservation;
+
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
 
 type RecoveryArgs = {
@@ -56,6 +66,7 @@ type RecoveryArgs = {
   readonly root: string;
   readonly requestPath: string;
 };
+
 type ControllerReceipt = Record<string, unknown> & {
   readonly schema: 'ObservedControllerCommand/v1';
   readonly source: string;
@@ -72,6 +83,7 @@ type ControllerReceipt = Record<string, unknown> & {
     readonly exitCode: 0;
   };
 };
+
 type NativeManifest = Record<string, unknown> & {
   readonly schema: 'VidaStandaloneBuild/v1';
   readonly inputs: readonly unknown[];
@@ -80,6 +92,7 @@ type NativeManifest = Record<string, unknown> & {
   readonly pin: string;
   readonly payloadId: string;
 };
+
 type NativeInstall = Record<string, unknown> & {
   readonly schema: 'VidaNativeInstallationResult/v1';
   readonly action: 'install' | 'update';
@@ -90,6 +103,7 @@ type NativeInstall = Record<string, unknown> & {
   readonly bytes: number;
   readonly path: string;
 };
+
 type NativeUpdate = Record<string, unknown> & {
   readonly status: string;
   readonly operation_id: string;
@@ -105,19 +119,24 @@ type NativeUpdate = Record<string, unknown> & {
 const requireRecovery: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw Error(`completed Source report recovery: ${message}`);
 };
+
 function requireRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
   requireRecovery(isPlainRecord(value) && !Array.isArray(value), `${label} must be an object`);
 }
+
 function requiredRecoveryString(value: unknown, label: string): string {
   requireRecovery(typeof value === 'string', label);
+
   return value;
 }
 
 function requireArray(value: unknown, label: string): unknown[] {
   requireRecovery(Array.isArray(value), `${label} must be an array`);
   const entries: unknown[] = value;
+
   return entries;
 }
+
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -137,19 +156,23 @@ function recoveryArgsFromValues(values: Record<string, string>): RecoveryArgs {
   requireRecovery(typeof root === 'string' && path.isAbsolute(root), 'project root must be absolute');
   requireRecovery(path.resolve(root) === root, 'project root must be canonical');
   requireRecovery(typeof requestPath === 'string', 'request path is missing');
+
   return { mode, root, requestPath };
 }
 
 function parseArgs(args: string[]): RecoveryArgs {
   requireRecovery(args.length === 6, 'mode, project root and request are required');
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     addRecoveryArgument(values, args[index], args[index + 1]);
   }
+
   requireRecovery(
     Object.keys(values).sort().join(',') === '--mode,--project-root,--request',
     'unexpected argument set',
   );
+
   return recoveryArgsFromValues(values);
 }
 
@@ -174,8 +197,10 @@ function readStrictJson(
   requireRecovery(bytes.length > 0, `${label} is empty`);
   requireRecovery(bytes.length <= limit, `${label} exceeds its byte bound`);
   const value = parseRecoveryJson(bytes, label);
+
   if (kind === 'array') requireRecovery(Array.isArray(value), `${label} must be an array`);
   else requireRecovery(isPlainRecord(value) && !Array.isArray(value), `${label} must be an object`);
+
   return { bytes, value };
 }
 
@@ -185,6 +210,7 @@ function findJournalItem(
   issueId: string,
 ): MastraLedgerItem | undefined {
   const items = [...(journal.items ?? []), ...(journal.completed ?? []).flatMap((wave) => wave.items ?? [])];
+
   return items.find((item) => item?.request?.action_id === actionId && item.issue_id === issueId);
 }
 
@@ -199,6 +225,7 @@ function readControllerCommand(root: string, access: SafeRepositoryAccess, reque
     'successful controller command receipt',
     128 * 1024,
   ).value;
+
   requireRecord(receipt, 'controller receipt');
   const command = receipt.command_observation;
   requireRecord(command, 'controller command observation');
@@ -265,6 +292,7 @@ function readControllerCommand(root: string, access: SafeRepositoryAccess, reque
       exitCode: 0,
     },
   };
+
   return { receipt: validatedReceipt, command: validatedReceipt.command_observation };
 }
 
@@ -278,6 +306,7 @@ function validateReportedJournalBinding(
     nextItem = findJournalItem(request.nextJournal, request.actionId, request.issueId),
     reservation = item?.host_reservation,
     work = state.host.work;
+
   requireRecovery(observation.status === 'reported_complete', 'original observation is not a completed report');
   requireRecovery(observation.action_id === request.actionId, 'original report action ID differs');
   requireRecovery(observation.issue_id === request.issueId, 'original report issue ID differs');
@@ -306,6 +335,7 @@ function validateReportedJournalBinding(
   requireRecovery(same(nextItem.observation, observation), 'completed Journal report body differs');
   requireRecovery(same(nextItem.request, item.request), 'completed Journal request differs from the issued request');
   requireRecovery(nextItem.issue_id === item.issue_id, 'completed Journal issue ID differs from the issued request');
+
   return reservation;
 }
 
@@ -342,8 +372,10 @@ function validateRetainedSourcePermission(
     canonicalJsonDigest(reservation) === request.sourceReservationDigest,
     'original Source reservation digest differs',
   );
+
   const retained = readLocalSourceWriteAuthorization(root, reference.path),
     authority = retained.authorization;
+
   requireRecovery(
     retained.sha256 === request.originalSourceAuthorizationDigest,
     'retained Source authorization bytes differ',
@@ -354,11 +386,13 @@ function validateRetainedSourcePermission(
       authority.attempt === request.attempt,
     'retained Source authorization is for another work attempt',
   );
+
   const authorizationRevision = acceptedSourceAuthorizationRevision(work, state.journal.state, reference, {
     receipt: initialReceipt,
     frontierCodeRebind: state.frontierReceipt,
     completedSourceReportRecovery: state.recoveryReceipt,
   });
+
   requireRecovery(
     authority.scope_digest === authorizationRevision &&
       work.binding.work_source_revision === request.originalSourceScopeDigest &&
@@ -374,6 +408,7 @@ function validateRetainedSourcePermission(
     same([...authority.implementation_paths].sort(), [...work.binding.implementation_paths].sort()),
     'retained Source authorization paths differ from the original Work',
   );
+
   return authority;
 }
 
@@ -387,7 +422,9 @@ function readTerminalProof(root: string, access: SafeRepositoryAccess, request: 
     observation = parseSessionBridgeObservation(caller),
     { receipt } = readControllerCommand(root, access, request),
     reservation = validateReportedJournalBinding(request, state, observation, receipt);
+
   validateRetainedSourcePermission(root, request, state, reservation);
+
   return {
     attempt: request.attempt,
     actionId: request.actionId,
@@ -415,6 +452,7 @@ function verifySourceDiff(root: string, access: SafeRepositoryAccess, request: R
   requireRecovery(initialReceipt, 'original Source continuation receipt is missing');
   const oldScope = state.journal.state.source_scope;
   requireRecovery(oldScope, 'original Source scope snapshot is missing');
+
   const snapshot = snapshotDeclaredSources(access, work.lifecycle.scope.allowed_paths),
     changes = compareScopedSourceSnapshots(oldScope, snapshot),
     paths = changes.map((change) => change.path),
@@ -424,6 +462,7 @@ function verifySourceDiff(root: string, access: SafeRepositoryAccess, request: R
       root,
       initialReceipt.request.sourceAuthorizationReference.path,
     ).authorization;
+
   requireRecovery(
     work.binding.work_source_revision === request.originalSourceScopeDigest &&
       oldScope?.digest === request.originalSourceScopeDigest,
@@ -439,12 +478,15 @@ function verifySourceDiff(root: string, access: SafeRepositoryAccess, request: R
   requireRecovery(same(paths, request.changedPaths), 'actual changed paths differ from the request');
   requireRecovery(same(paths, request.reportSourcePaths), 'actual changed paths differ from the report');
   requireRecovery(canonicalJsonDigest(changes) === request.sourceDiffDigest, 'actual Source diff digest differs');
+
   const implementationPaths = new Set(work.binding.implementation_paths),
     authorizedPaths = new Set(authorization.implementation_paths);
+
   requireRecovery(
     paths.every((relative) => implementationPaths.has(relative) && authorizedPaths.has(relative)),
     'changed paths exceed original Source permission',
   );
+
   return {
     reservationDigest: request.sourceReservationDigest,
     authorizationDigest: request.originalSourceAuthorizationDigest,
@@ -473,6 +515,7 @@ function validateNativeManifestFields(
   requireRecovery(typeof value.version === 'string', `${label} version is invalid`);
   requireRecovery(typeof value.pin === 'string', `${label} pin is invalid`);
   requireRecovery(typeof value.payloadId === 'string', `${label} payload identity is invalid`);
+
   return {
     inputs,
     asset: { ...assetValue, file: assetValue.file, sha256: assetValue.sha256, bytes: assetValue.bytes },
@@ -499,6 +542,7 @@ function readNativeManifest(
     pin: requiredRecoveryString(value.pin, `${label} pin is invalid`),
     payloadId: requiredRecoveryString(value.payloadId, `${label} payload identity is invalid`),
   };
+
   return { bytes, value: manifest };
 }
 
@@ -531,6 +575,7 @@ function readNativeInstall(
   );
   requireRecovery(installValue.bytes === asset.bytes, `${label} byte count differs from its manifest`);
   requireRecovery(path.isAbsolute(installValue.path), `${label} executable path is invalid`);
+
   return {
     ...installValue,
     schema: 'VidaNativeInstallationResult/v1',
@@ -551,6 +596,7 @@ function verifyCurrentUpdateOwner(
 ) {
   const registered = releaseState(releaseJournalFile(root, request.systemUpdateOperationId)),
     pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
+
   requireRecovery(
     isPlainRecord(registered) && registered.operation_id === request.systemUpdateOperationId,
     'registered release-owner operation differs',
@@ -567,6 +613,7 @@ function verifyCurrentUpdateOwner(
     ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registered.status),
     'release-owner status is not current',
   );
+
   return { ref: request.systemUpdateRef, operationId: request.systemUpdateOperationId };
 }
 
@@ -629,6 +676,7 @@ function verifyPairedNativeEndpoint(input: {
     diagnostic,
   );
 }
+
 export function verifyQualifiedRuntimeCodeEndpoints(
   root: string,
   config: AgentRuntimeConfig,
@@ -656,6 +704,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     ),
     updateValue = readStrictJson(access, request.systemUpdateRef, 'native system update').value,
     self = currentNativeSelfAttestation();
+
   requireRecord(updateValue, 'native system update');
   requireRecovery(typeof updateValue.status === 'string', 'native update status is invalid');
   requireRecovery(typeof updateValue.operation_id === 'string', 'native update operation ID is invalid');
@@ -678,6 +727,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     developer_unblocked: false,
     installation_observation: updateValue.installation_observation,
   };
+
   requireRecovery(self, 'current native self-attestation is missing');
   requireRecovery(
     path.resolve(currentInstall.path) === path.resolve(self.executable_path),
@@ -718,11 +768,13 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     path.resolve(update.entry) === path.resolve(self.executable_path),
     'native update executable path differs from current self',
   );
+
   const formed = readStrictJson(
     access,
     '.agent/work/agent-local-release/formed.json',
     'current formation pointer',
   ).value;
+
   requireRecord(formed, 'current formation pointer');
   requireRecovery(formed.operation_id === request.systemUpdateOperationId, 'current formation owner differs');
   const currentPaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
@@ -734,6 +786,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     same(currentPaths, request.currentRuntimeCodePaths),
     'current runtime inventory differs from the request',
   );
+
   if (formed.schema === 'VidaLocalReleaseFormation/v2') {
     verifyPairedNativeEndpoint({
       root,
@@ -762,11 +815,13 @@ export function verifyQualifiedRuntimeCodeEndpoints(
         hashPattern.test(formed.request_id),
       'current formation owner differs',
     );
+
     const formedResult = readStrictJson(
       access,
       '.agent/work/agent-local-release/' + formed.operation_id + '/ci/' + formed.request_id + '/result.json',
       'current formed result',
     );
+
     requireRecord(formedResult.value, 'current formed result');
     requireRecovery(
       createHash('sha256').update(formedResult.bytes).digest('hex') === formed.result_sha256 &&
@@ -781,9 +836,11 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       'current formed result does not qualify the selected native',
     );
   }
+
   const before = snapshotRuntimeManifestSources(oldManifest.value, config.runtime.bundle, request.oldRuntimeCodePaths),
     target = snapshotRuntimeManifestSources(currentManifest.value, config.runtime.bundle, currentPaths),
     installed = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, currentPaths);
+
   requireRecovery(
     before.digest === request.oldRuntimeCodeDigest,
     'old native inventory differs from the original Work code',
@@ -798,6 +855,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       oldInstall.bytes === oldManifest.value.asset.bytes,
     'old install proof differs from its old manifest',
   );
+
   return {
     oldRuntime: {
       codeDigest: before.digest,
@@ -821,6 +879,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
 function verifyCurrentCas(request: RecoveryRequest, state: RecoveryState) {
   const { host, journal } = state,
     work = host.work;
+
   requireRecovery(
     host.workVersion?.revision === request.expectedWork.revision &&
       host.workVersion.digest === request.expectedWork.digest,
@@ -862,6 +921,7 @@ function buildVerifiedCurrent(
   state: RecoveryState,
 ): VerifiedCurrent {
   verifyCurrentCas(request, state);
+
   const terminal = readTerminalProof(root, access, request, state),
     source = verifySourceDiff(root, access, request, state),
     native = verifyQualifiedRuntimeCodeEndpoints(root, config, access, request),
@@ -874,6 +934,7 @@ function buildVerifiedCurrent(
       systemUpdate: native.systemUpdate,
       nativeSelfAttestationDigest: native.nativeSelfAttestationDigest,
     };
+
   return validateCompletedSourceReportRecoveryVerifiedCurrent(value, request);
 }
 
@@ -886,6 +947,7 @@ function result(
   requestPath: string,
 ) {
   const { host, journal } = store.readWorkSessionSnapshot(request.identity);
+
   return {
     schema: 'CompletedSourceReportRecoveryResult/v1',
     status,
@@ -921,6 +983,7 @@ export function recoverCompletedSourceReport(args: string[]) {
     request = validateCompletedSourceReportRecoveryRequest(requestRead.value),
     config = loadRuntimeConfig(root),
     project = loadProjectSetContext(root, config, request.identity.repository_id, request.identity.project_ids);
+
   requireRecovery(
     same(request.identity, {
       repository_id: project.repository_id,
@@ -931,12 +994,14 @@ export function recoverCompletedSourceReport(args: string[]) {
     'request identity differs from configured ProjectContext',
   );
   const file = sessionHandoffDatabasePath(root, config);
+
   const database = openCliWorkspaceDatabase(
     root,
     file,
     deriveWorkspaceId(config.repository.repository_id, root),
     mode !== 'apply',
   );
+
   try {
     const store = createCliHostStateStore(
         database,
@@ -949,12 +1014,14 @@ export function recoverCompletedSourceReport(args: string[]) {
       ),
       state = readRecoveryState(store, request),
       requestDigest = canonicalJsonDigest(request);
+
     if (state.recoveryReceipt) {
       requireRecovery(
         state.recoveryReceipt.record.request_digest === requestDigest,
         'completed retry changes its exact request',
       );
       const proof = null;
+
       return result(
         'completed_source_report_recovery_retained',
         request,
@@ -964,24 +1031,32 @@ export function recoverCompletedSourceReport(args: string[]) {
         requestPath,
       );
     }
+
     const verifyCurrent = (currentRequest: RecoveryRequest, currentState: RecoveryState): VerifiedCurrent => {
       requireRecovery(
         same(currentRequest, request) && access.readBytes(requestPath, 'request stability').equals(requestRead.bytes),
         'request changed during recovery',
       );
+
       return buildVerifiedCurrent(root, config, access, request, currentState);
     };
+
     const proof = buildVerifiedCurrent(root, config, access, request, state);
+
     if (mode === 'inspect')
       return result('completed_source_report_recovery_ready', request, proof, null, store, requestPath);
+
     if (mode === 'plan')
       return result('completed_source_report_recovery_planned', request, proof, null, store, requestPath);
+
     const receipt = store.commitCompletedSourceReportRecovery(request, verifyCurrent),
       retained = store.readCompletedSourceReportRecoveryReceipt(request.identity, request.attempt);
+
     requireRecovery(
       retained && retained.record.request_digest === requestDigest && same(receipt, retained),
       'Host commit readback differs from the exact completed report request',
     );
+
     return result('completed_source_report_recovered', request, proof, retained, store, requestPath);
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);

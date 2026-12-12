@@ -21,10 +21,13 @@ const maximumBytes = 4096;
 
 function readActivation(fd: number, token: string, mutantId: string, result: SpawnSyncReturns<string>): number {
   const size = fstatSync(fd).size;
+
   if (size <= 0 || size > maximumBytes) throw new Error('Mutation CLI activation frame has an invalid size.');
   const bytes = Buffer.alloc(size);
+
   if (readSync(fd, bytes, 0, size, 0) !== size) throw new Error('Mutation CLI activation frame is incomplete.');
   const frame: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   if (
     frame === null ||
     typeof frame !== 'object' ||
@@ -45,6 +48,7 @@ function readActivation(fd: number, token: string, mutantId: string, result: Spa
     frame.hit_count < 0
   )
     throw new Error('Mutation CLI activation frame differs from its launch.');
+
   return frame.hit_count;
 }
 
@@ -54,6 +58,7 @@ export function observeMutationCliSubprocess(
   mutantId: string,
 ): { result: SpawnSyncReturns<string>; hitCount: number } {
   const env = options.env ?? process.env;
+
   if (
     executable !== process.execPath ||
     argv[0] !== '--no-env-file' ||
@@ -65,13 +70,16 @@ export function observeMutationCliSubprocess(
     throw new Error('Mutation CLI activation requires an exact direct Bun launch.');
   const token = randomUUID();
   const fd = openSync(path.join(directory, 'cli-' + token + '.json'), 'wx+', 0o600);
+
   try {
     const result = spawnSync(executable, ['--no-env-file', '--no-install', '--preload=' + preload, ...argv.slice(2)], {
       ...options,
       stdio: ['pipe', 'pipe', 'pipe', fd],
       env: { ...env, AGENT_MUTATION_CLI_TOKEN: token },
     });
+
     if (result.error || result.signal !== null || result.status === null) return { result, hitCount: 0 };
+
     return { result, hitCount: readActivation(fd, token, mutantId, result) };
   } finally {
     closeSync(fd);

@@ -20,10 +20,12 @@ function errorCauses(value: unknown, output: unknown[] = []): unknown[] {
   if (value instanceof AggregateError) {
     if (!Array.isArray(value.errors)) throw new Error('aggregate error causes must be an array');
     const nestedErrors: readonly unknown[] = value.errors;
+
     for (const nested of nestedErrors) errorCauses(nested, output);
   } else {
     output.push(value);
   }
+
   return output;
 }
 
@@ -65,11 +67,13 @@ for (const fault of faults) {
         openSync(...args: Parameters<typeof originalFs.openSync>): number {
           const file = args[0];
           const fd = originalFs.openSync(...args);
+
           if (typeof file === 'string' && file.startsWith(`${target}.pending-`)) {
             pendingPath = file;
             ownedFd = fd;
             events.push('open');
           }
+
           return fd;
         },
         writeFileSync(
@@ -77,15 +81,19 @@ for (const fault of faults) {
         ): ReturnType<typeof originalFs.writeFileSync> {
           if (typeof args[0] === 'number' && args[0] === ownedFd) {
             events.push('writeFileSync');
+
             if (fault.bodyCall === 'writeFileSync') throw fault.bodyError;
           }
+
           return originalFs.writeFileSync(...args);
         },
         fsyncSync(fd: number): void {
           if (fd === ownedFd) {
             events.push('fsyncSync');
+
             if (fault.bodyCall === 'fsyncSync') throw fault.bodyError;
           }
+
           return originalFs.fsyncSync(fd);
         },
         closeSync(fd: number): void {
@@ -94,13 +102,16 @@ for (const fault of faults) {
             originalFs.closeSync(fd);
             throw closeError;
           }
+
           return originalFs.closeSync(fd);
         },
         unlinkSync(file: Parameters<typeof originalFs.unlinkSync>[0]): void {
           if (file === pendingPath) {
             events.push('unlinkSync');
+
             if (unlinkError !== null) throw unlinkError;
           }
+
           return originalFs.unlinkSync(file);
         },
       }));
@@ -121,11 +132,13 @@ for (const fault of faults) {
         : ['open', 'writeFileSync', 'fsyncSync', 'closeSync', 'unlinkSync'],
     );
     expect(outcome.threw).toBe(true);
+
     if (!outcome.threw) throw new Error('public durable writer unexpectedly returned');
     const causes = errorCauses(outcome.error);
     expect(causes.length).toBe(fault.bodyCall === 'writeFileSync' ? 3 : 2);
     expect(causes[0]).toBe(fault.bodyError);
     expect(causes[1]).toBe(closeError);
+
     if (unlinkError !== null) expect(causes[2]).toBe(unlinkError);
     expect(pendingPath).toBeDefined();
     expect(path.basename(pendingPath ?? '')).toStartWith('controller.json.pending-');
@@ -141,6 +154,7 @@ for (const fault of faults) {
 test('restored filesystem aliases support ordinary durable controller publication', () => {
   const root = originalFs.mkdtempSync(path.join(tmpdir(), 'vida-controller-durable-success-'));
   let assertionsPassed = false;
+
   try {
     const target = path.join(root, 'controller.json');
     const value = { schema: 'FixtureController/v1', revision: 1 };
@@ -173,11 +187,13 @@ test('release state save preserves undefined write and close causes and retains 
       openSync(...args: Parameters<typeof originalFs.openSync>): number {
         const file = args[0];
         const fd = originalFs.openSync(...args);
+
         if (typeof file === 'string' && file.startsWith(`${target}.`) && file.endsWith('.tmp')) {
           temporaryPath = file;
           ownedFd = fd;
           events.push('open');
         }
+
         return fd;
       },
       writeFileSync(...args: Parameters<typeof originalFs.writeFileSync>): ReturnType<typeof originalFs.writeFileSync> {
@@ -185,10 +201,12 @@ test('release state save preserves undefined write and close causes and retains 
           events.push('write');
           throw undefined;
         }
+
         return originalFs.writeFileSync(...args);
       },
       fsyncSync(fd: number): void {
         if (fd === ownedFd) events.push('fsync');
+
         return originalFs.fsyncSync(fd);
       },
       closeSync(fd: number): void {
@@ -197,10 +215,12 @@ test('release state save preserves undefined write and close causes and retains 
           originalFs.closeSync(fd);
           throw closeError;
         }
+
         return originalFs.closeSync(fd);
       },
       renameSync(...args: Parameters<typeof originalFs.renameSync>): void {
         if (args[0] === temporaryPath) events.push('rename');
+
         return originalFs.renameSync(...args);
       },
     }));
@@ -216,6 +236,7 @@ test('release state save preserves undefined write and close causes and retains 
 
   expect(events).toEqual(['open', 'write', 'close']);
   expect(outcome.threw).toBe(true);
+
   if (!outcome.threw) throw new Error('public release state save unexpectedly returned');
   const causes = errorCauses(outcome.error);
   expect(causes).toHaveLength(2);
@@ -248,10 +269,12 @@ test('release byte read preserves read and close causes without changing its reg
       ...originalFs,
       openSync(...args: Parameters<typeof originalFs.openSync>): number {
         const fd = originalFs.openSync(...args);
+
         if (args[0] === file) {
           ownedFd = fd;
           events.push('open');
         }
+
         return fd;
       },
       readSync(...args: Parameters<typeof originalFs.readSync>): number {
@@ -259,6 +282,7 @@ test('release byte read preserves read and close causes without changing its reg
           events.push('read');
           throw readError;
         }
+
         return originalFs.readSync(...args);
       },
       closeSync(fd: number): void {
@@ -267,6 +291,7 @@ test('release byte read preserves read and close causes without changing its reg
           originalFs.closeSync(fd);
           throw closeError;
         }
+
         return originalFs.closeSync(fd);
       },
     }));
@@ -282,6 +307,7 @@ test('release byte read preserves read and close causes without changing its reg
 
   expect(events).toEqual(['open', 'read', 'close']);
   expect(outcome.threw).toBe(true);
+
   if (!outcome.threw) throw new Error('public release byte reader unexpectedly returned');
   const causes = errorCauses(outcome.error);
   expect(causes).toHaveLength(2);
@@ -309,6 +335,7 @@ test('release byte read preserves read and close causes without changing its reg
 test('restored filesystem aliases support release state save and bounded byte reads', () => {
   const root = originalFs.mkdtempSync(path.join(tmpdir(), 'vida-release-artifact-success-'));
   let assertionsPassed = false;
+
   try {
     const target = path.join(root, 'release.json');
     const value = { schema: 'VidaLocalReleaseState/v1', operation_id: 'fixture', version: '1.2.3', status: 'running' };

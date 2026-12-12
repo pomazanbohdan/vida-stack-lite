@@ -30,6 +30,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
   const f = await createFailedFinalCorrectionFixture('passing');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const before = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work = before.host.work;
@@ -47,16 +48,20 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
     const paths = runtimePackageCodePaths(bundle, access);
     const installedParent = snapshotRuntimePackageSources(access, bundle, paths);
     expect(installedParent.digest).toBe(work.binding.runtime_code_digest);
+
     const inputs = installedParent.entries.map(({ path, bytes, sha256 }) => ({
       path: path.slice(bundle.length + 1),
       bytes,
       sha256,
     }));
+
     const parentManifest = { schema: 'VidaStandaloneBuild/v1', inputs };
+
     const successorManifest = {
       ...parentManifest,
       inputs: inputs.map((entry) => (entry.path === 'package.json' ? { ...entry, sha256: '9'.repeat(64) } : entry)),
     };
+
     const write = (relative: string, value: unknown) =>
       writeFileSync(path.join(f.root, relative), JSON.stringify(value));
 
@@ -77,6 +82,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       '--repair-id',
       'test-ordinary-terminal',
     ];
+
     const selection = [
       '--projects',
       f.identity.project_ids.join(','),
@@ -93,10 +99,12 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       '--system-update',
       updatePath,
     ];
+
     const apply = () => runReconcileArtifacts([...base, '--mode', 'apply']);
     const readRows = nativeDatabaseSnapshotReader(f.database);
     const rows = readRows();
     const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+
     const self = spyOn(installedRuntime, 'currentNativeSelfAttestation').mockReturnValue({
       schema: 'VidaAgentNativeSelfAttestation/v1',
       executable_path: path.join(f.root, 'fixture-vida-agent.exe'),
@@ -110,11 +118,13 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       resource_payload_id: 'c'.repeat(64),
     });
     // Keep the public owner and database real. Only the CI installation attestation is a fixture.
+
     const verifier = spyOn(endpointOwner, 'verifyQualifiedRuntimeCodeEndpoints').mockImplementation(
       (_root, _config, _access, candidate) => {
         const request = validateQualifiedRuntimeCodeContinuationRequest(candidate);
         expect(request.oldRuntimeCodeDigest).toBe(installedParent.digest);
         const endpoints = qualifiedRuntimeCodeEndpointFixture(request);
+
         return {
           ...endpoints,
           currentRuntime: { ...endpoints.currentRuntime, codePaths: [...endpoints.currentRuntime.codePaths] },
@@ -122,6 +132,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
         };
       },
     );
+
     try {
       expect(await runReconcileArtifacts([...base, '--mode', 'inspect', ...selection])).toMatchObject({
         status: 'qualified_runtime_code_ready',
@@ -133,9 +144,11 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       });
       expect(readRows()).toEqual(rows);
       const planPath = '.agent/work/test-ordinary-terminal/qualified-runtime-code-continuation-plan.v1.json';
+
       const plan = validateQualifiedRuntimeCodeContinuationRequest(
         JSON.parse(readFileSync(path.join(f.root, planPath), 'utf8')),
       );
+
       expect(plan.oldRuntimeCodePaths).toEqual(paths);
       expect(plan.currentRuntimeCodeDigest).not.toBe(plan.oldRuntimeCodeDigest);
 
@@ -146,6 +159,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       } finally {
         write(parentPath, parentManifest);
       }
+
       const gate: ReconciliationGate = {
         schema: 'ReconciliationGate/v1',
         revision: 1,
@@ -163,10 +177,12 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
           work: [{ identity: f.identity, version: plan.expectedWork }],
         },
       };
+
       const gateDigest = canonicalJsonDigest(gate);
       f.database
         .query('INSERT INTO agent_host_reconciliation VALUES(?,?,?,?)')
         .run(f.store.workspaceId, gate.revision, canonicalJson(gate), gateDigest);
+
       try {
         const withGate = readRows();
         await assert.rejects(apply(), /ordinary code adoption blocked by open reconciliation gate/u);
@@ -176,11 +192,13 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
           .query('DELETE FROM agent_host_reconciliation WHERE workspace_id=? AND digest=?')
           .run(f.store.workspaceId, gateDigest);
       }
+
       expect(readRows()).toEqual(rows);
 
       const enginePath = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
       const heldEngine = enginePath + '.held';
       renameSync(enginePath, heldEngine);
+
       try {
         await assert.rejects(apply(), /persisted engine and Journal do not prove the same success/u);
         expect(readRows()).toEqual(rows);
@@ -224,6 +242,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       [
         () => {
           f.close(completed);
+
           return undefined;
         },
       ],
@@ -236,6 +255,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
   const f = await createFailedFinalCorrectionFixture('passing', { preparationInputs: false });
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const before = f.store.readWorkSessionSnapshot(f.identity, 1);
     const work = before.host.work;
@@ -258,6 +278,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         force: false,
       });
       const manifest = readFixtureManifest(qualified.manifestBytes);
+
       const parentManifest = {
         schema: 'VidaStandaloneBuild/v1',
         version: '0.1.1',
@@ -270,6 +291,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
           sha256,
         })),
       };
+
       const oldInstall = {
         schema: 'VidaNativeInstallationResult/v1',
         action: 'install',
@@ -280,6 +302,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         bytes: parentManifest.asset.bytes,
         path: path.join(f.root, 'old-native'),
       };
+
       const install = {
         schema: 'VidaNativeInstallationResult/v1',
         action: 'install',
@@ -290,6 +313,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         bytes: manifest.asset.bytes,
         path: qualified.executable,
       };
+
       const update = {
         status: 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED',
         operation_id: qualified.operation,
@@ -301,16 +325,21 @@ test('paired ordinary terminal adoption validates retained qualification before 
         developer_unblocked: false,
         installation_observation: install,
       };
+
       const parentPath = '.agent/work/paired-parent-manifest.json';
       const parentInstallPath = '.agent/work/paired-parent-install.json';
       const updatePath = '.agent/work/paired-system-update.json';
+
       const successorPath =
         qualified.base + '/' + (process.platform === 'win32' ? 'windows' : 'linux') + '/manifest.json';
+
       const write = (relative: string, value: unknown) =>
         writeFileSync(path.join(f.root, relative), JSON.stringify(value));
+
       write(parentPath, parentManifest);
       write(parentInstallPath, oldInstall);
       write(updatePath, update);
+
       const base = [
         '--kind',
         'runtime-code',
@@ -321,6 +350,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         '--repair-id',
         'test-paired-terminal',
       ];
+
       const selection = [
         '--projects',
         f.identity.project_ids.join(','),
@@ -337,6 +367,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         '--system-update',
         updatePath,
       ];
+
       const apply = () => runReconcileArtifacts([...base, '--mode', 'apply']);
       const readRows = nativeDatabaseSnapshotReader(f.database);
       const rows = readRows();
@@ -344,6 +375,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
       const nativeSnapshot = { ...parent, digest: targetDigest };
       const realManifestSnapshot = sourceSnapshots.snapshotRuntimeManifestSources;
       const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at!) + 1);
+
       const self = spyOn(installedRuntime, 'currentNativeSelfAttestation').mockReturnValue({
         schema: 'VidaAgentNativeSelfAttestation/v1',
         executable_path: qualified.executable,
@@ -356,13 +388,16 @@ test('paired ordinary terminal adoption validates retained qualification before 
         runtime_root: qualified.installedRoot,
         resource_payload_id: manifest.payloadId,
       });
+
       const snapshots = spyOn(sourceSnapshots, 'snapshotRuntimeManifestSources').mockImplementation(
         (value, scope, selected) =>
           (value as { payloadId?: string }).payloadId === manifest.payloadId
             ? nativeSnapshot
             : realManifestSnapshot(value, scope, selected),
       );
+
       const installed = spyOn(sourceSnapshots, 'snapshotRuntimePackageSources').mockReturnValue(nativeSnapshot);
+
       try {
         expect(await runReconcileArtifacts([...base, '--mode', 'inspect', ...selection])).toMatchObject({
           status: 'qualified_runtime_code_ready',
@@ -373,10 +408,12 @@ test('paired ordinary terminal adoption validates retained qualification before 
           status: 'qualified_runtime_code_planned',
         });
         expect(readRows()).toEqual(rows);
+
         const planFile = path.join(
           f.root,
           '.agent/work/test-paired-terminal/qualified-runtime-code-continuation-plan.v1.json',
         );
+
         const planBytes = readFileSync(planFile);
         const plan = validateQualifiedRuntimeCodeContinuationRequest(JSON.parse(planBytes.toString('utf8')));
         expect(plan.currentRuntimeCodeDigest).toBe(targetDigest);
@@ -385,6 +422,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
         const inventoryRead = spyOn(runtimeConfig, 'runtimePackageCodePaths');
         const formationFile = path.join(f.root, releaseDir, 'formed.json');
         const formationBytes = readFileSync(formationFile);
+
         try {
           for (const [badUpdate, diagnostic] of [
             [{ ...update, status: 'foreign' }, /native update status differs/],
@@ -399,6 +437,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
             );
             expect(readRows()).toEqual(rows);
           }
+
           write(updatePath, update);
           writeFileSync(
             formationFile,
@@ -417,29 +456,36 @@ test('paired ordinary terminal adoption validates retained qualification before 
           write(updatePath, update);
           writeFileSync(formationFile, formationBytes);
         }
+
         writeFileSync(
           planFile,
           JSON.stringify({ ...plan, expectedWork: { ...plan.expectedWork, revision: plan.expectedWork.revision + 1 } }),
         );
+
         try {
           await assert.rejects(apply(), /current CAS or maintenance differs/u);
           expect(readRows()).toEqual(rows);
         } finally {
           writeFileSync(planFile, planBytes);
         }
+
         const publisherFile = path.join(f.root, qualified.base, 'publisher.json');
         const receiptFile = path.join(f.root, qualified.base, 'receipt.json');
         const receiptBytes = readFileSync(receiptFile);
         const originalBoundRead = releaseArtifacts.readReleaseBytes;
         let drifted = false;
+
         const driftRead = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...readArgs) => {
           const bytes = originalBoundRead(...readArgs);
+
           if (!drifted && readArgs[0] === f.root && readArgs[1] === qualified.base + '/claim.json') {
             drifted = true;
             writeFileSync(receiptFile, Buffer.concat([receiptBytes, Buffer.from(' ')]));
           }
+
           return bytes;
         });
+
         try {
           await assert.rejects(apply(), /publication qualification changed during read/u);
           expect(drifted).toBe(true);
@@ -448,6 +494,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
           driftRead.mockRestore();
           writeFileSync(receiptFile, receiptBytes);
         }
+
         const publisherBytes = readFileSync(publisherFile);
         const publisher: unknown = JSON.parse(publisherBytes.toString('utf8'));
         assert.ok(isRecord(publisher) && isRecord(publisher.run));
@@ -455,21 +502,25 @@ test('paired ordinary terminal adoption validates retained qualification before 
           publisherFile,
           canonicalJson({ ...publisher, run: { ...publisher.run, head_sha: 'e'.repeat(40) } }),
         );
+
         try {
           await assert.rejects(apply(), /retained publisher proof differs/u);
           expect(readRows()).toEqual(rows);
         } finally {
           writeFileSync(publisherFile, publisherBytes);
         }
+
         const marker = path.join(f.root, qualified.base, 'qualification.json');
         const heldMarker = path.join(f.root, '.agent/work/paired-marker-held.json');
         renameSync(marker, heldMarker);
+
         try {
           await assert.rejects(apply(), /Local release: path missing/u);
           expect(readRows()).toEqual(rows);
         } finally {
           renameSync(heldMarker, marker);
         }
+
         const adopted = await apply();
         expect(adopted).toMatchObject({
           status: 'qualified_runtime_code_adopted',
@@ -500,20 +551,24 @@ test('paired ordinary terminal adoption validates retained qualification before 
           },
         });
         const afterRows = readRows();
+
         const preservedTables = (snapshot: ReturnType<typeof readRows>) =>
           Object.fromEntries(
             Object.entries(snapshot.tables).filter(
               ([name]) => name !== 'agent_host_state' && name !== 'agent_host_qualified_runtime_code_continuation',
             ),
           );
+
         const preservedHostRows = (snapshot: ReturnType<typeof readRows>) =>
           snapshot.tables.agent_host_state?.filter((row) => {
             if (row.kind !== 'work') return true;
             assert.equal(typeof row.payload, 'string');
             const record: unknown = JSON.parse(String(row.payload));
             assert.ok(isRecord(record) && isRecord(record.binding));
+
             return record.binding.lifecycle_work_id !== f.identity.work_id;
           });
+
         expect(preservedTables(afterRows)).toEqual(preservedTables(rows));
         expect(preservedHostRows(afterRows)).toEqual(preservedHostRows(rows));
         expect(await apply()).toEqual(adopted);
@@ -535,6 +590,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
       [
         () => {
           f.close(completed);
+
           return undefined;
         },
       ],

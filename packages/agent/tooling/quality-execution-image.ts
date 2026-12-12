@@ -40,6 +40,7 @@ type ImageFile = {
   mode: '100644' | '100755';
   origin: 'git' | 'sdk-receipt';
 };
+
 type ImageManifest = {
   schema: 'VidaQualityExecutionImageManifest/v1';
   image: QualityExecutionImage;
@@ -78,6 +79,7 @@ function inputDigestRows(value: unknown, label: string): InputDigest[] {
   assert(Array.isArray(value), `Quality image ${label} inventory is invalid.`);
   const seen = new Set<string>();
   const rows: unknown[] = value;
+
   return rows.map((row): InputDigest => {
     assert(
       record(row) &&
@@ -90,6 +92,7 @@ function inputDigestRows(value: unknown, label: string): InputDigest[] {
     safeLogicalPath(row.path);
     assert(!seen.has(row.path), `Quality image ${label} path is duplicated: ${row.path}`);
     seen.add(row.path);
+
     return { path: row.path, sha256: row.sha256 };
   });
 }
@@ -154,15 +157,18 @@ function git(root: string, args: string[]): string {
     maxBuffer: 16 * 1024 * 1024,
     timeout: 5000,
   });
+
   if (child.error || child.status !== 0)
     throw new Error(
       `Native Git query failed (${args[0]}): ${child.error?.message ?? child.stderr.toString('utf8').trim()}`,
     );
+
   return child.stdout.toString('utf8');
 }
 
 function parseTree(output: string): Map<string, { oid: string; mode: string; type: string }> {
   const entries = new Map<string, { oid: string; mode: string; type: string }>();
+
   for (const row of output.split('\0')) {
     if (!row) continue;
     const tab = row.indexOf('\t');
@@ -177,11 +183,13 @@ function parseTree(output: string): Map<string, { oid: string; mode: string; typ
     );
     entries.set(file, { oid, mode, type });
   }
+
   return entries;
 }
 
 function gitBlobId(bytes: Uint8Array, length: number): string {
   const algorithm = length === 64 ? 'sha256' : 'sha1';
+
   return createHash(algorithm).update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
 }
 
@@ -190,12 +198,14 @@ function gitPathForCapturedInput(packageRoot: string, repository: string, logica
   const relative = path.relative(repository, absolute).split(path.sep).join('/');
   safeLogicalPath(relative);
   assert(!relative.startsWith('../'), `Captured input escapes the source repository: ${logical}`);
+
   return relative;
 }
 
 async function pathExists(file: string): Promise<boolean> {
   try {
     await lstat(file);
+
     return true;
   } catch (error) {
     if (record(error) && error.code === 'ENOENT') return false;
@@ -209,6 +219,7 @@ function dependencyPin(inputs: CoverageInputs): { lockSha: string; bunPin: strin
   assert(lock && pin, 'Captured dependency lock or Bun pin is missing.');
   const bunPin = pin.toString('utf8').trim();
   assert(bunPin.length > 0 && bunPin.length <= 128 && !/[\r\n]/u.test(bunPin), 'Captured Bun pin is invalid.');
+
   return { lockSha: sha256(lock), bunPin };
 }
 
@@ -220,6 +231,7 @@ function expectedSdkRows(rows: unknown): asserts rows is InputDigest[] | null {
   if (rows === null) return;
   assert(Array.isArray(rows), 'Captured SDK formation rows are malformed.');
   const selected: unknown[] = rows;
+
   for (const row of selected)
     assert(
       record(row) &&
@@ -233,11 +245,13 @@ function expectedSdkRows(rows: unknown): asserts rows is InputDigest[] | null {
 
 function imagePath(value: unknown, field: string): string {
   assert(typeof value === 'string' && path.isAbsolute(value), `Quality image ${field} must be absolute.`);
+
   return value;
 }
 
 function imageIdentity(value: unknown, field: string, pattern: RegExp): string {
   assert(typeof value === 'string' && pattern.test(value), `Quality image ${field} is invalid.`);
+
   return value;
 }
 
@@ -249,6 +263,7 @@ function parseImage(value: unknown): QualityExecutionImage {
     'Quality image descriptor fields are invalid.',
   );
   assert(value.schema === 'VidaQualityExecutionImage/v1', 'Quality image descriptor is malformed.');
+
   return {
     schema: 'VidaQualityExecutionImage/v1',
     repository: imagePath(value.repository, 'repository'),
@@ -273,10 +288,14 @@ function parseImageFile(value: unknown): ImageFile {
     'Quality image file path or mode is invalid.',
   );
   assert(value.origin === 'git' || value.origin === 'sdk-receipt', 'Quality image file origin is invalid.');
+
   const gitBlob =
     value.git_blob === null ? null : imageIdentity(value.git_blob, 'git_blob', /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u);
+
   assert((value.origin === 'git') === (gitBlob !== null), 'Quality image origin and Git blob differ.');
+
   if (value.origin === 'sdk-receipt') assert(isSdkGenerated(value.path), 'Quality image SDK output is not allowed.');
+
   return {
     path: value.path,
     sha256: imageIdentity(value.sha256, 'file digest', digestPattern),
@@ -291,6 +310,7 @@ function parseImageFiles(value: unknown): ImageFile[] {
   const seen = new Set<string>();
   const files: ImageFile[] = [];
   const rows: unknown[] = value;
+
   for (const value of rows) {
     const row = parseImageFile(value);
     safeLogicalPath(row.path);
@@ -298,6 +318,7 @@ function parseImageFiles(value: unknown): ImageFile[] {
     seen.add(row.path);
     files.push({ path: row.path, sha256: row.sha256, git_blob: row.git_blob, mode: row.mode, origin: row.origin });
   }
+
   return files;
 }
 
@@ -319,6 +340,7 @@ function parseDependency(value: unknown): ImageManifest['dependency'] {
     path.isAbsolute(value.root) && value.bun_pin.length > 0 && value.bun_pin.length <= 128 && value.identity.length > 0,
     'Quality image dependency metadata is invalid.',
   );
+
   return {
     root: value.root,
     identity: value.identity,
@@ -331,8 +353,10 @@ function parseDependency(value: unknown): ImageManifest['dependency'] {
 function stringRows(value: unknown, label: string): string[] {
   assert(Array.isArray(value), `Quality image ${label} is invalid.`);
   const rows: unknown[] = value;
+
   return rows.map((item) => {
     assert(typeof item === 'string', `Quality image ${label} is invalid.`);
+
     return item;
   });
 }
@@ -373,6 +397,7 @@ function parseCapture(value: unknown): ImageManifest['capture'] {
   const selectedSources = stringRows(selection.sources, 'focused sources');
   const selectedTests = stringRows(selection.tests, 'focused tests');
   assert(selectedSources.length > 0 && selectedTests.length > 0, 'Quality image focused selection is empty.');
+
   const capture: ImageManifest['capture'] = {
     sources,
     source_fingerprint: sourceFingerprint,
@@ -389,7 +414,9 @@ function parseCapture(value: unknown): ImageManifest['capture'] {
     tool_fingerprint: toolFingerprint,
     module_inputs: modules,
   };
+
   assertCaptureFingerprints(capture);
+
   return capture;
 }
 
@@ -427,6 +454,7 @@ function validateManifestInventory(
 ): void {
   const filesByPath = new Map(files.map((row) => [row.path, row.sha256]));
   const capturedPaths = new Set<string>();
+
   for (const rows of [capture.sources, capture.test_inputs, capture.tool_inputs, capture.module_inputs]) {
     for (const row of rows) {
       assert(
@@ -436,6 +464,7 @@ function validateManifestInventory(
       capturedPaths.add(row.path);
     }
   }
+
   assert(
     capturedPaths.size === files.length && [...filesByPath.keys()].every((file) => capturedPaths.has(file)),
     'Quality image manifest and capture inventories differ.',
@@ -450,6 +479,7 @@ function validateManifestInventory(
     ) === JSON.stringify(capture.module_inputs),
     'Quality image module inventory differs from its captured input union.',
   );
+
   if (sdkRows !== null)
     for (const row of sdkRows)
       assert(
@@ -469,11 +499,13 @@ function validateManifestInventory(
 
 function decodeManifest(bytes: Buffer): ImageManifest {
   let raw: unknown;
+
   try {
     raw = JSON.parse(bytes.toString('utf8')) as unknown;
   } catch {
     throw new Error('Quality image manifest is not valid JSON.');
   }
+
   assert(
     record(raw) &&
       Object.keys(raw).sort().join(',') === 'capture,dependency,files,image,schema,sdk_formation_inputs' &&
@@ -486,6 +518,7 @@ function decodeManifest(bytes: Buffer): ImageManifest {
   const files = parseImageFiles(raw.files);
   const capture = parseCapture(raw.capture);
   validateManifestInventory(files, dependency, image, capture, raw.sdk_formation_inputs);
+
   return {
     schema: 'VidaQualityExecutionImageManifest/v1',
     image,
@@ -499,6 +532,7 @@ function decodeManifest(bytes: Buffer): ImageManifest {
 async function validateImageManifest(file: string, expectedSha?: string): Promise<ImageManifest> {
   const bytes = readBoundedInput(file, path.dirname(file), 'Quality image manifest', false);
   assert(bytes !== null, 'Quality image manifest is missing.');
+
   if (expectedSha !== undefined)
     assert(sha256(bytes) === expectedSha, 'Quality image manifest digest differs from its caller-held value.');
   const manifest = decodeManifest(bytes);
@@ -512,6 +546,7 @@ async function validateImageManifest(file: string, expectedSha?: string): Promis
     'Quality image repository differs from its manifest directory.',
   );
   assert(path.basename(file) === '.quality-image.json', 'Quality image manifest has an unexpected filename.');
+
   return manifest;
 }
 
@@ -524,13 +559,16 @@ async function verifyMaterialized(
     const stat = await lstat(directory);
     assert(stat.isDirectory() && !stat.isSymbolicLink(), `Quality image directory is missing or unsafe: ${directory}`);
   }
+
   if (dependencyMount === 'empty') await assertEmptyNodeModules(packageRoot);
   else if (dependencyMount === 'mounted') await assertDependencyMount(packageRoot, manifest);
   else await assertDependencyLink(packageRoot, manifest);
+
   const inputs = await readQualityInputs(
     packageRoot,
     manifest.files.map((row) => row.path),
   );
+
   for (const row of manifest.files) {
     const bytes = inputs.get(row.path);
     assert(bytes && sha256(bytes) === row.sha256, `Quality image bytes changed: ${row.path}`);
@@ -540,12 +578,14 @@ async function verifyMaterialized(
       stat.isFile() && !stat.isSymbolicLink() && (stat.mode & 0o111 ? '100755' : '100644') === row.mode,
       `Quality image file mode changed: ${row.path}`,
     );
+
     if (row.git_blob !== null)
       assert(
         gitBlobId(bytes, row.git_blob.length) === row.git_blob,
         `Quality image Git blob binding changed: ${row.path}`,
       );
   }
+
   return inputs;
 }
 
@@ -572,6 +612,7 @@ function publishedGitTree(repository: string): {
     /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(commit) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(tree),
     'Native Git returned an invalid source identity.',
   );
+
   return { commit, tree, entries: parseTree(git(repository, ['ls-tree', '-rz', '--full-tree', commit])) };
 }
 
@@ -587,6 +628,7 @@ async function captureImageFiles(
       [...inputs.sources, ...inputs.test_inputs, ...inputs.tool_inputs, ...inputs.module_inputs].map((row) => row.path),
     ),
   ].sort();
+
   assert(
     !paths.some(
       (file) =>
@@ -601,11 +643,13 @@ async function captureImageFiles(
   );
   const files: ImageFile[] = [];
   const bytesByPath = new Map<string, Buffer>();
+
   for (const logical of paths) {
     safeLogicalPath(logical);
     const bytes = inputs.input_bytes[logical];
     assert(Buffer.isBuffer(bytes), `Quality image capture has no bytes for ${logical}`);
     const tracked = tree.get(gitPathForCapturedInput(sourcePackage, sourceRepository, logical));
+
     if (tracked === undefined) {
       assert(sdkRows !== null && isSdkGenerated(logical), `Captured input is not a published Git blob: ${logical}`);
       files.push({ path: logical, sha256: sha256(bytes), git_blob: null, mode: '100644', origin: 'sdk-receipt' });
@@ -626,8 +670,10 @@ async function captureImageFiles(
         origin: 'git',
       });
     }
+
     bytesByPath.set(logical, bytes);
   }
+
   return { files, bytes: bytesByPath };
 }
 
@@ -640,6 +686,7 @@ async function materializeImage(
   inputs: CoverageInputs,
 ): Promise<void> {
   await mkdir(imagePackage, { recursive: true });
+
   for (const row of payload.files) {
     const target = capturedModuleAbsolutePath(imagePackage, row.path);
     const relativeTarget = path.relative(imageRepository, target);
@@ -652,13 +699,16 @@ async function materializeImage(
     assert(contents !== undefined, `Quality image captured bytes disappeared: ${row.path}`);
     await writeFile(target, contents, { flag: 'wx', mode: row.mode === '100755' ? 0o755 : 0o644 });
   }
+
   if (payload.dependency.mode === 'linked') {
     await verifyExternalDependency(payload);
     await symlink(payload.dependency.root, path.join(imagePackage, 'node_modules'));
   } else await mkdir(path.join(imagePackage, 'node_modules'), { recursive: true });
   await mkdir(path.join(imagePackage, 'coverage'), { recursive: true });
   await mkdir(path.join(imagePackage, '.tmp'), { recursive: true });
+
   for (const root of MAINTAINED_SOURCE_ROOTS) await mkdir(path.join(imageRepository, root), { recursive: true });
+
   if (payload.sdk_formation_inputs !== null)
     await restoreSdkFormationInputsFromQualityCapture(imagePackage, inputs, payload.sdk_formation_inputs);
   await verifyMaterialized(payload);
@@ -679,8 +729,10 @@ async function reuseExistingImage(
       !(await pathExists(imageDirectory)),
       'Existing quality image directory is partial and cannot be rebuilt in place.',
     );
+
     return null;
   }
+
   assert(await pathExists(manifestFile), 'Existing quality image is partial and cannot be rebuilt in place.');
   const existing = await validateImageManifest(manifestFile);
   assert(
@@ -696,6 +748,7 @@ async function reuseExistingImage(
     path.resolve(existing.image.packageRoot) === path.resolve(imagePackage),
     'Existing quality image package root changed.',
   );
+
   return existing.image;
 }
 
@@ -733,14 +786,18 @@ export async function prepareQualityExecutionImage(args: {
     'Quality image source package root is not the repository agent package.',
   );
   const source = publishedGitTree(sourceRepository);
+
   const semanticInputs = [...source.entries.keys()]
     .filter((file) => classifyMaintainedSourcePath(file) === 'typescript')
     .map((file) => {
       const logical = canonicalCapturedModulePath(sourcePackage, path.join(sourceRepository, file));
       assert(logical !== null, `Compiler input has no admitted captured path: ${file}`);
+
       return logical;
     });
+
   if (source.entries.has('package.json')) semanticInputs.push('_repository/compiler/package.json');
+
   const inputs = await executionImageQualityInputs(
     sourcePackage,
     args.additionalToolInputs,
@@ -748,6 +805,7 @@ export async function prepareQualityExecutionImage(args: {
     semanticInputs,
     args.prepareSdkInputs,
   );
+
   const inputFingerprint = qualityFingerprint(inputs);
   const { lockSha, bunPin } = dependencyPin(inputs);
   assert(
@@ -756,19 +814,23 @@ export async function prepareQualityExecutionImage(args: {
   );
   const sdkRows = sdkFormationInputDigestsFromQualityCapture(inputs);
   expectedSdkRows(sdkRows);
+
   if (sdkRows !== null) await restoreSdkFormationInputsFromQualityCapture(sourcePackage, inputs, sdkRows);
   const captured = await captureImageFiles(sourcePackage, sourceRepository, inputs, sdkRows, source.entries);
   const dependencyRoot = await realpath(path.join(sourcePackage, 'node_modules'));
   const dependencyStat = await lstat(dependencyRoot);
   assert(dependencyStat.isDirectory(), 'Captured dependency root is not a directory.');
   const dependencyIdentity = `${dependencyStat.dev}:${dependencyStat.ino}`;
+
   const id = sha256(
     `${source.commit}\n${inputFingerprint}\n${bunPin}${args.dependencyMode === 'linked' ? '\nlinked' : ''}`,
   ).slice(0, 40);
+
   const imageRepository = path.join(storeRoot, id, 'repository');
   const imageDirectory = path.dirname(imageRepository);
   const imagePackage = path.join(imageRepository, 'packages', 'agent');
   const manifestFile = path.join(imageRepository, '.quality-image.json');
+
   const imageWithoutManifest: Omit<QualityExecutionImage, 'manifest_file' | 'manifest_sha256'> = {
     schema: 'VidaQualityExecutionImage/v1',
     repository: imageRepository,
@@ -779,7 +841,9 @@ export async function prepareQualityExecutionImage(args: {
     input_fingerprint: inputFingerprint,
     dependency_root: dependencyRoot,
   };
+
   const image: QualityExecutionImage = { ...imageWithoutManifest, manifest_file: manifestFile, manifest_sha256: '' };
+
   const payload: ImageManifest = {
     schema: 'VidaQualityExecutionImageManifest/v1',
     image,
@@ -804,16 +868,20 @@ export async function prepareQualityExecutionImage(args: {
       module_inputs: inputs.module_inputs,
     },
   };
+
   const reused = await reuseExistingImage(imageRepository, imagePackage, manifestFile, imageDirectory, payload);
+
   if (reused !== null) return reused;
   await materializeImage(imageRepository, imagePackage, image, payload, captured.bytes, inputs);
   await verifyQualityExecutionImage(image);
+
   return image;
 }
 
 export async function loadQualityExecutionImageInputs(packageRoot: string): Promise<CoverageInputs | null> {
   const manifest = process.env.VIDA_QUALITY_IMAGE_MANIFEST;
   const expectedSha = process.env.VIDA_QUALITY_IMAGE_SHA256;
+
   if (manifest === undefined && expectedSha === undefined) return null;
   assert(
     typeof manifest === 'string' &&
@@ -829,6 +897,7 @@ export async function loadQualityExecutionImageInputs(packageRoot: string): Prom
     'Loaded package root differs from the quality image descriptor.',
   );
   const bytes = await verifyMaterialized(decoded, packageRoot, decoded.dependency.mode ?? 'mounted');
+
   return await inputsFromImage(packageRoot, decoded, bytes);
 }
 
@@ -846,8 +915,10 @@ async function inputsFromImage(
     (bytes.get('.bun-version')?.toString('utf8').trim() ?? '') === manifest.dependency.bun_pin,
     'Loaded quality image Bun pin differs from its dependency binding.',
   );
+
   if (manifest.sdk_formation_inputs !== null)
     await restoreSdkFormationInputsFromQualityCapture(packageRoot, inputs, manifest.sdk_formation_inputs);
+
   return inputs;
 }
 
@@ -860,6 +931,7 @@ export async function readQualityExecutionImageDescriptor(
     'Quality image descriptor path or digest is invalid.',
   );
   const manifest = await validateImageManifest(file, expectedSha);
+
   return manifest.image;
 }
 
@@ -875,6 +947,7 @@ export async function readQualityExecutionImageInputs(image: QualityExecutionIma
   );
   const bytes = await verifyMaterialized(manifest);
   await verifyExternalDependency(manifest);
+
   return inputsFromImage(manifest.image.packageRoot, manifest, bytes);
 }
 

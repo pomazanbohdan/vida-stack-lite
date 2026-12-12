@@ -49,19 +49,25 @@ function isRecord(value: unknown): value is MutableYamlRecord {
 
 function recordAt(value: MutableYamlRecord, key: string): MutableYamlRecord {
   const nested = value[key];
+
   if (!isRecord(nested)) throw new Error(`configuration field ${key} is not an object`);
+
   return nested;
 }
 
 function arrayAt(value: MutableYamlRecord, key: string): unknown[] {
   const nested = value[key];
+
   if (!Array.isArray(nested)) throw new Error(`configuration field ${key} is not an array`);
+
   return nested;
 }
 
 function parseConfig(rootPath: string): MutableYamlRecord {
   const parsed: unknown = parseYaml(readFileSync(path.join(rootPath, 'agent-runtime.config.v1.yaml'), 'utf8'));
+
   if (!isRecord(parsed)) throw new Error('runtime configuration YAML is not an object');
+
   return parsed;
 }
 
@@ -71,12 +77,15 @@ function writeConfig(rootPath: string, config: MutableYamlRecord): void {
 
 function reportAt(reports: readonly MutableOutcome[], index: number): MutableOutcome {
   const report = reports[index];
+
   if (!report) throw new Error(`simulated report ${index} is missing`);
+
   return report;
 }
 
 async function createFixture(): Promise<string> {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'vida-session-handoff-'));
+
   if (root) {
     // Handoff cases vary configuration; initialize once and copy isolated inputs without Host state.
     cpSync(root, fixtureRoot, {
@@ -84,10 +93,13 @@ async function createFixture(): Promise<string> {
       dereference: false,
       filter: (entry) => path.basename(entry) !== '.agent',
     });
+
     return fixtureRoot;
   }
+
   const bundleRoot = path.join(fixtureRoot, 'vida-agent');
   mkdirSync(bundleRoot);
+
   for (const entry of ['templates', 'instructions', 'schemas', 'TESTING.md', 'package.json'])
     cpSync(path.join(packageRoot, entry), path.join(bundleRoot, entry), { recursive: true, dereference: false });
   expect(
@@ -96,6 +108,7 @@ async function createFixture(): Promise<string> {
       bundleRoot,
     ),
   ).toMatchObject({ status: 'initialized' });
+
   return fixtureRoot;
 }
 
@@ -103,6 +116,7 @@ async function withConfigFixture(body: (fixtureRoot: string) => void | Promise<v
   const deadline = performance.now() + 5_000;
   const fixtureRoot = await createFixture();
   let failure: { error: unknown } | undefined;
+
   try {
     await body(fixtureRoot);
     expect(performance.now()).toBeLessThan(deadline);
@@ -115,9 +129,12 @@ async function withConfigFixture(body: (fixtureRoot: string) => void | Promise<v
         () => {
           if (failure) {
             console.error('Retained failed session configuration fixture: ' + fixtureRoot);
+
             return;
           }
+
           rmSync(fixtureRoot, { recursive: true, force: true });
+
           if (performance.now() >= deadline) throw new Error('Session configuration cleanup exhausted its deadline');
         },
       ],
@@ -125,13 +142,17 @@ async function withConfigFixture(body: (fixtureRoot: string) => void | Promise<v
     );
   }
 }
+
 beforeAll(async () => {
   root = await createFixture();
 });
+
 afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
+
 const context: SessionHandoffContext = { work_id: 'work-17', attempt: 2, scope_digest: 'a'.repeat(64) };
+
 const selections: ReadonlyArray<readonly [string, WorkItemSelection['kind'], WorkItemSelection['intent']]> = [
   ['information_research_light', 'research', 'information_research'],
   ['implementation_new', 'feature', 'implementation_new'],
@@ -150,6 +171,7 @@ function simulatedReports(
 ): MutableOutcome[] {
   return state.actions.map((action) => {
     const summary = `${action.role} returned a simulated session result`;
+
     return {
       action_id: action.action_id,
       handoff_digest: state.digest,
@@ -177,6 +199,7 @@ describe('advisory session agent handoff', () => {
   test('context and outcome validation enforce exact fields, scalar bounds and returned evidence', () => {
     const config = loadRuntimeConfig(root);
     const selected = selection('research', 'information_research');
+
     for (const [field, value, message] of [
       ['work_id', '', 'work id'],
       ['work_id', 'Foreign', 'work id'],
@@ -189,12 +212,15 @@ describe('advisory session agent handoff', () => {
       Reflect.set(candidate, field, value);
       expect(() => prepareSessionWorkflowHandoffFromConfig(config, selected, candidate)).toThrow(message);
     }
+
     const extraContext = { ...context, extra: true };
     expect(() => prepareSessionWorkflowHandoffFromConfig(config, selected, extraContext)).toThrow('context fields');
     const state = prepareSessionWorkflowHandoffFromConfig(config, selected, context);
     const action = state.actions[0];
+
     if (!action) throw new Error('Research workflow has no first action');
     const report = reportAt(simulatedReports(state), 0);
+
     const changes: readonly [string, unknown, string][] = [
       ['stage_id', 'foreign', 'binding or order'],
       ['role', 'foreign', 'binding or order'],
@@ -208,17 +234,20 @@ describe('advisory session agent handoff', () => {
       ['session_result', null, 'session result'],
       ['session_result', { ...report.session_result, extra: true }, 'session result'],
     ];
+
     for (const [field, value, message] of changes) {
       const candidate = { ...report };
       Reflect.set(candidate, field, value);
       expect(() => validateSessionAgentOutcome(state, action, candidate), field).toThrow(message);
     }
+
     for (const field of ['issue_id', 'agent_id', 'tool_call_ref'] as const)
       for (const value of [4, '', 'x'.repeat(257)]) {
         const candidate = { ...report, session_result: { ...report.session_result } };
         Reflect.set(candidate.session_result, field, value);
         expect(() => validateSessionAgentOutcome(state, action, candidate), field).toThrow('session result');
       }
+
     const extraReport = { ...report, extra: true };
     expect(() => validateSessionAgentOutcome(state, action, extraReport)).toThrow('outcome fields');
     expect(() => validateSessionAgentOutcome(state, action, report)).not.toThrow();
@@ -239,20 +268,25 @@ describe('advisory session agent handoff', () => {
 
   test('handoff verification rejects resealed binding changes and preserves genuine blocked terminal state', () => {
     const config = loadRuntimeConfig(root);
+
     const state = prepareSessionWorkflowHandoffFromConfig(
       config,
       selection('research', 'information_research'),
       context,
     );
+
     const reseal = (candidate: SessionWorkflowHandoff): SessionWorkflowHandoff => {
       const { digest: _digest, ...body } = candidate;
+
       return { ...body, digest: canonicalJsonDigest(body) };
     };
+
     const schema = { ...state };
     Reflect.set(schema, 'schema', 'foreign');
     expect(() => validateSessionWorkflowHandoffFromConfig(config, schema)).toThrow('schema');
     const extraState = { ...state, extra: true };
     expect(() => validateSessionWorkflowHandoffFromConfig(config, extraState)).toThrow('fields');
+
     for (const [changed, message] of [
       [{ ...state, config_digest: '0'.repeat(64) }, 'configuration changed'],
       [{ ...state, binding_id: 'foreign' }, 'workflow selection changed'],
@@ -282,6 +316,7 @@ describe('advisory session agent handoff', () => {
     const plan = {
       waves: [[{ id: 'empty', assignments: [] }], [{ id: 'worker', assignments: [{ role: 'tester' }] }]],
     } as unknown as Parameters<typeof executableWorkflowWaveIndices>[0];
+
     expect(executableWorkflowWaveIndices(plan)).toEqual([1]);
     expect(executableWorkflowWaveIndices(plan, ['worker'])).toEqual([1]);
     expect(executableWorkflowWaveIndices(plan, ['missing'])).toEqual([]);
@@ -290,9 +325,11 @@ describe('advisory session agent handoff', () => {
       const configRecord = parseConfig(fixtureRoot);
       const workflow = recordAt(recordAt(configRecord, 'workflows'), 'implementation_new');
       const stages = arrayAt(workflow, 'stages');
+
       const researchStage = stages.find(
         (stage): stage is MutableYamlRecord => isRecord(stage) && stage.id === 'research_parallel',
       );
+
       if (!researchStage) throw new Error('implementation workflow is missing its research stage');
       const optionalStageFixture = structuredClone(researchStage);
       optionalStageFixture.id = 'optional_security_research';
@@ -305,24 +342,31 @@ describe('advisory session agent handoff', () => {
       assignmentStage.required_after = ['research_parallel'];
       assignmentStage.risk_flags = [];
       const assignments = arrayAt(assignmentStage, 'assignments');
+
       for (const assignment of assignments) {
         if (!isRecord(assignment)) throw new Error('Research assignment is not a record');
         assignment.risk_flags = [];
       }
+
       const gated = assignments[0];
+
       if (!isRecord(gated) || typeof gated.role !== 'string' || assignments.length < 2)
         throw new Error('Research assignments are missing');
       gated.risk_flags = ['security'];
       stages.push(assignmentStage);
       arrayAt(workflow, 'edges').push(['research_parallel', 'optional_assignment_research']);
+
       const prewriter = stages.find(
         (stage): stage is MutableYamlRecord => isRecord(stage) && stage.id === 'review_source_prewrite',
       );
+
       if (!prewriter) throw new Error('Source prewriter stage is missing');
       prewriter.risk_flags = [];
+
       const planner = arrayAt(prewriter, 'assignments').find(
         (assignment): assignment is MutableYamlRecord => isRecord(assignment) && assignment.role === 'source-planner',
       );
+
       if (!planner) throw new Error('Source planner assignment is missing');
       planner.risk_flags = [];
       writeConfig(fixtureRoot, configRecord);
@@ -337,16 +381,19 @@ describe('advisory session agent handoff', () => {
         assignments.slice(1).map((assignment) => {
           if (!isRecord(assignment) || typeof assignment.role !== 'string')
             throw new Error('Research assignment role is missing');
+
           return assignment.role;
         }),
       );
       const risks = ['security'];
+
       const withSecurity = compileDevelopmentWorkflow(
         fixtureConfig,
         'default-development',
         'implementation_new',
         risks,
       );
+
       const included = withSecurity.waves.flat().find((stage) => stage.id === assignmentStage.id);
       expect(included?.assignments).toHaveLength(assignments.length);
       expect(included?.assignments[0]?.role).toBe(gated.role);
@@ -376,7 +423,9 @@ describe('advisory session agent handoff', () => {
     const nonParallel = structuredClone(config) as unknown as {
       workflows: Record<string, { stages: Array<{ id: string; kind: string; mode: string }> }>;
     };
+
     const stage = nonParallel.workflows.task_execution!.stages.find((entry) => entry.id === 'validate_focused');
+
     if (!stage) throw new Error('focused validator stage is missing');
     stage.mode = 'single';
     expect(allowsSharedInvocationForConfiguredSlots(nonParallel as unknown as AgentRuntimeConfig, left, right)).toBe(
@@ -386,7 +435,9 @@ describe('advisory session agent handoff', () => {
     const nonValidate = structuredClone(config) as unknown as {
       workflows: Record<string, { stages: Array<{ id: string; kind: string }> }>;
     };
+
     const alteredStage = nonValidate.workflows.task_execution!.stages.find((entry) => entry.id === 'validate_focused');
+
     if (!alteredStage) throw new Error('focused validator stage is missing');
     alteredStage.kind = 'develop';
     expect(allowsSharedInvocationForConfiguredSlots(nonValidate as unknown as AgentRuntimeConfig, left, right)).toBe(
@@ -396,9 +447,11 @@ describe('advisory session agent handoff', () => {
     const unexpectedRoles = structuredClone(config) as unknown as {
       workflows: Record<string, { stages: Array<{ id: string; assignments: Array<{ role: string }> }> }>;
     };
+
     const alteredAssignments = unexpectedRoles.workflows.task_execution!.stages.find(
       (entry) => entry.id === 'validate_focused',
     )?.assignments;
+
     if (!alteredAssignments?.[0]) throw new Error('focused validator assignment is missing');
     alteredAssignments[0].role = 'tester';
     expect(
@@ -408,10 +461,13 @@ describe('advisory session agent handoff', () => {
     const mutatingProfile = structuredClone(config) as unknown as AgentRuntimeConfig & {
       agents: { profiles: Record<string, { mutation_scope: string }> };
     };
+
     const focusedStage = config.workflows.task_execution?.stages.find((entry) => entry.id === 'validate_focused');
     const assignment = focusedStage?.assignments[0];
+
     if (!assignment) throw new Error('focused validator assignment is missing');
     const profile = mutatingProfile.agents.profiles[assignment.profile];
+
     if (!profile) throw new Error('focused validator profile is missing');
     profile.mutation_scope = 'repository_source';
     expect(
@@ -425,6 +481,7 @@ describe('advisory session agent handoff', () => {
       selection('feature', 'implementation_new'),
       'implementation_new',
     );
+
     const waveIndices = projector.executableWaveIndices();
     expect(waveIndices.length).toBeGreaterThan(0);
     expect(projector.executableWaveIndices(['develop_change'])).toContain(3);
@@ -434,10 +491,12 @@ describe('advisory session agent handoff', () => {
     expect(() => projector.actionsForWave(context, -1, [])).toThrow('wave is unavailable');
     expect(firstWave.length).toBeGreaterThan(0);
     const firstAction = firstWave[0];
+
     if (!firstAction) throw new Error('projected first wave has no action');
     expect(projector.waveHasStageKind(0, firstAction.stage_kind)).toBe(true);
     expect(projector.waveHasStageKind(-1, firstAction.stage_kind)).toBe(false);
     const stageId = firstAction.stage_id;
+
     const correctiveExecution: CorrectiveExecution = {
       schema: 'CorrectiveExecution/v1',
       base_run_id: 'base-run',
@@ -450,6 +509,7 @@ describe('advisory session agent handoff', () => {
         sha256: 'c'.repeat(64),
       },
     };
+
     const filtered = projector.actionsForWave(context, 0, [], correctiveExecution);
     expect(filtered.length).toBeGreaterThan(0);
     expect(filtered.every((action) => action.stage_id === stageId)).toBe(true);
@@ -476,6 +536,7 @@ describe('advisory session agent handoff', () => {
     const config = loadRuntimeConfig(root);
     const ordinary = compileDevelopmentWorkflow(config, 'default-development', 'bug_fix');
     const elevated = compileDevelopmentWorkflow(config, 'default-development', 'bug_fix', ['security']);
+
     for (const compiled of [ordinary, elevated]) {
       expect(compiled).toMatchObject({
         schema: 'CompiledDevelopmentWorkflow/v1',
@@ -484,8 +545,10 @@ describe('advisory session agent handoff', () => {
         terminal_stages: ['prepare_delivery'],
       });
     }
+
     const ordinaryResearch = ordinary.waves[0]?.[0];
     const elevatedResearch = elevated.waves[0]?.[0];
+
     if (!ordinaryResearch || !elevatedResearch) throw new Error('compiled bug workflow has no research stage');
     expect(ordinaryResearch.assignments.map((assignment) => assignment.role)).toEqual([
       'diagnostics-researcher',
@@ -520,10 +583,12 @@ describe('advisory session agent handoff', () => {
     await withConfigFixture((emptyRoot) => {
       const config = parseConfig(emptyRoot);
       const research = recordAt(recordAt(config, 'workflows'), 'information_research_light');
+
       for (const stage of arrayAt(research, 'stages')) {
         if (!isRecord(stage)) throw new Error('research stage is not an object');
         stage.risk_flags = ['security'];
       }
+
       writeConfig(emptyRoot, config);
       const loaded = loadRuntimeConfig(emptyRoot);
       expect(() => compileDevelopmentWorkflow(loaded, 'default-development', 'information_research_light')).toThrow(
@@ -538,6 +603,7 @@ describe('advisory session agent handoff', () => {
       const config = parseConfig(missingProducerRoot);
       const research = recordAt(recordAt(config, 'workflows'), 'information_research_light');
       const firstStage = arrayAt(research, 'stages')[0];
+
       if (!isRecord(firstStage)) throw new Error('research workflow has no first stage');
       firstStage.risk_flags = ['security'];
       writeConfig(missingProducerRoot, config);
@@ -565,15 +631,18 @@ describe('advisory session agent handoff', () => {
       toolPolicies.custom_developer = structuredClone(recordAt(toolPolicies, 'developer'));
       recordAt(agents, 'egress_policies').custom_egress = { allowed_hosts: ['docs.example.test'] };
       const implementation = recordAt(recordAt(config, 'workflows'), 'implementation_new');
+
       const develop = arrayAt(implementation, 'stages').find(
         (stage): stage is MutableYamlRecord => isRecord(stage) && stage.id === 'develop_change',
       );
+
       if (!develop) throw new Error('implementation workflow has no develop stage');
       develop.context_skill_refs = ['.codex/skills/source-review/SKILL.md'];
       writeConfig(profileRoot, config);
       const loaded = loadRuntimeConfig(profileRoot);
       const state = prepareSessionWorkflowHandoff(profileRoot, selection('feature', 'implementation_new'), context);
       let current = state;
+
       for (let i = 0; i < 2; i++)
         current = advanceSessionWorkflowHandoff(profileRoot, current, simulatedReports(current));
       expect(
@@ -581,6 +650,7 @@ describe('advisory session agent handoff', () => {
       ).toEqual([['review_source_prewrite', 'source-planner', 'architect']]);
       current = advanceSessionWorkflowHandoff(profileRoot, current, simulatedReports(current));
       const developerAction = current.actions[0];
+
       if (!developerAction) throw new Error('workflow did not reach its developer action');
       expect(developerAction).toMatchObject({
         model: 'gpt-6-luna',
@@ -605,6 +675,7 @@ describe('advisory session agent handoff', () => {
         },
       });
       const { digest: _oldDigest, ...currentBody } = current;
+
       const changedBody: Omit<SessionWorkflowHandoff, 'digest'> = {
         ...currentBody,
         actions: current.actions.map((action, index): SessionAgentAction =>
@@ -613,6 +684,7 @@ describe('advisory session agent handoff', () => {
             : action,
         ),
       };
+
       const changed: SessionWorkflowHandoff = { ...changedBody, digest: canonicalJsonDigest(changedBody) };
       expect(() => validateSessionWorkflowHandoffFromConfig(loaded, changed)).toThrow(/actions changed/);
     });
@@ -626,8 +698,10 @@ describe('advisory session agent handoff', () => {
       writeConfig(mismatchRoot, config);
 
       const loaded = loadRuntimeConfig(mismatchRoot);
+
       const mismatch =
         'team default-development role/profile does not match workflow implementation_new/research_parallel';
+
       expect(() => compileDevelopmentWorkflow(loaded, 'default-development', 'implementation_new')).toThrow(mismatch);
       expect(() =>
         prepareSessionWorkflowHandoff(mismatchRoot, selection('feature', 'implementation_new'), context),
@@ -656,11 +730,13 @@ describe('advisory session agent handoff', () => {
 
   test('security risk includes conditional security research while ordinary bug work excludes it', () => {
     const ordinary = prepareSessionWorkflowHandoff(root, selection('bug', 'bug_fix'), context);
+
     const elevated = prepareSessionWorkflowHandoff(
       root,
       { ...selection('bug', 'bug_fix'), risk_flags: ['security'] },
       context,
     );
+
     expect(ordinary.actions.map((action) => action.role)).toEqual(['diagnostics-researcher', 'code-researcher']);
     expect(elevated.actions.map((action) => action.role)).toEqual([
       'diagnostics-researcher',
@@ -675,19 +751,24 @@ describe('advisory session agent handoff', () => {
       const config = parseConfig(branchRoot);
       const workflow = recordAt(recordAt(config, 'workflows'), 'implementation_new');
       const stages = arrayAt(workflow, 'stages');
+
       const validate = stages.find(
         (stage): stage is MutableYamlRecord => isRecord(stage) && stage.id === 'validate_parallel',
       );
+
       const testStage = stages.find(
         (stage): stage is MutableYamlRecord => isRecord(stage) && stage.id === 'test_repository',
       );
+
       if (!validate || !testStage) throw new Error('implementation workflow is missing a required stage');
       arrayAt(testStage, 'required_after').push('independent_review');
       const validateIndex = stages.indexOf(validate);
       const assignments = arrayAt(validate, 'assignments');
+
       const requirements = assignments.findIndex(
         (assignment) => isRecord(assignment) && assignment.role === 'requirements-validator',
       );
+
       if (requirements < 0) throw new Error('implementation workflow is missing the requirements validator');
       stages.splice(validateIndex + 1, 0, {
         ...structuredClone(validate),
@@ -710,17 +791,22 @@ describe('advisory session agent handoff', () => {
         ['test_repository'],
         ['prepare_delivery'],
       ];
+
       let state = prepareSessionWorkflowHandoff(branchRoot, selection('feature', 'implementation_new'), context);
+
       for (const stages of expectedWaves) {
         expect([...new Set(state.actions.map((action) => action.stage_id))]).toEqual(stages);
         const reports = simulatedReports(state);
+
         if (stages.includes('independent_review')) {
           const firstBranch = reports.filter((report) => report.stage_id === 'validate_parallel');
           expect(firstBranch.length).toBeGreaterThan(0);
           expect(() => advanceSessionWorkflowHandoff(branchRoot, state, firstBranch)).toThrow(/every wave outcome/);
         }
+
         state = advanceSessionWorkflowHandoff(branchRoot, state, reports);
       }
+
       expect(state.status).toBe('all_reports_collected');
       expect(state.actions).toEqual([]);
     });
@@ -730,14 +816,17 @@ describe('advisory session agent handoff', () => {
     let state = prepareSessionWorkflowHandoff(root, selection(kind, intent), context);
     expect(state.workflow_id).toBe(workflow);
     expect(state.status).toBe('awaiting_agent_outcomes');
+
     while (state.status === 'awaiting_agent_outcomes') {
       const previous = state;
       state = advanceSessionWorkflowHandoff(root, state, simulatedReports(state));
       expect(state.wave_index).toBe(previous.wave_index + 1);
       expect(state.outcomes.length).toBe(previous.outcomes.length + previous.actions.length);
+
       if (state.status === 'awaiting_agent_outcomes')
         expect(state.actions.every((action) => action.prior_outcomes.length === state.outcomes.length)).toBe(true);
     }
+
     expect(state.status).toBe('all_reports_collected');
     expect(state.actions).toEqual([]);
     expect(() => advanceSessionWorkflowHandoff(root, state, [])).toThrow(/not awaiting outcomes/);
@@ -765,11 +854,14 @@ describe('advisory session agent handoff', () => {
     const state = prepareSessionWorkflowHandoff(root, selection('research', 'information_research'), context);
     const reports = simulatedReports(state);
     expect(() => advanceSessionWorkflowHandoff(root, { ...state, wave_index: 1 }, reports)).toThrow(/digest is stale/);
+
     const malformedStatuses = reports.map((report) => {
       const malformed = { ...report };
       Reflect.set(malformed, 'status', 'pass');
+
       return malformed;
     });
+
     expect(() => advanceSessionWorkflowHandoff(root, state, malformedStatuses)).toThrow(/status is invalid/);
     expect(() =>
       advanceSessionWorkflowHandoff(
@@ -783,10 +875,12 @@ describe('advisory session agent handoff', () => {
   test('rejects forged work, attempt, scope, order and simulated tool result bindings', () => {
     const state = prepareSessionWorkflowHandoff(root, selection('feature', 'implementation_new'), context);
     const reports = simulatedReports(state);
+
     const replace = (field: string, value: unknown): SessionAgentOutcome[] => [
       { ...reportAt(reports, 0), [field]: value },
       ...reports.slice(1),
     ];
+
     const malformedBindings: ReadonlyArray<readonly [string, unknown]> = [
       ['work_id', 'foreign-work'],
       ['attempt', 3],
@@ -796,6 +890,7 @@ describe('advisory session agent handoff', () => {
       ['handoff_digest', 'b'.repeat(64)],
       ['action_id', 'forged'],
     ];
+
     for (const [field, value] of malformedBindings)
       expect(() => advanceSessionWorkflowHandoff(root, state, replace(field, value))).toThrow(/binding or order/);
     expect(() =>
@@ -825,14 +920,17 @@ describe('advisory session agent handoff', () => {
 
   test('allows the focused validator pair to share one invocation and rejects cross-wave reuse', () => {
     let state = prepareSessionWorkflowHandoff(root, selection('task', 'task_execution'), context);
+
     while (state.actions[0]?.stage_id !== 'validate_focused')
       state = advanceSessionWorkflowHandoff(root, state, simulatedReports(state));
     const sharedRef = 'single-focused-validator-invocation';
     const reports = simulatedReports(state);
+
     for (const report of reports) {
       report.session_result.tool_call_ref = sharedRef;
       report.session_result.agent_id = 'same-validator-agent';
     }
+
     const advanced = advanceSessionWorkflowHandoff(root, state, reports);
     expect(
       advanced.outcomes
@@ -847,6 +945,7 @@ describe('advisory session agent handoff', () => {
 
   test('does not extend shared invocation batching to the three-role validation wave', () => {
     let state = prepareSessionWorkflowHandoff(root, selection('feature', 'implementation_new'), context);
+
     while (state.actions[0]?.stage_id !== 'validate_parallel')
       state = advanceSessionWorkflowHandoff(root, state, simulatedReports(state));
     const reports = simulatedReports(state);

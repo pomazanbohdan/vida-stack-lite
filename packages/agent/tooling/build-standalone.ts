@@ -22,7 +22,9 @@ const targetName = (): string => 'bun-' + process.platform.replace('win32', 'win
 const manifestName = 'manifest.json';
 
 type SourceInput = { readonly path: string; readonly bytes: number; readonly sha256: string };
+
 type StandaloneAsset = { readonly file: string; readonly bytes: number; readonly sha256: string };
+
 type StandaloneManifest = {
   readonly schema: string;
   readonly version: string;
@@ -32,12 +34,15 @@ type StandaloneManifest = {
   readonly inputs: SourceInput[];
   readonly asset: StandaloneAsset;
 };
+
 type BuildPackageManifest = {
   readonly version: string;
   readonly dependencies: Record<string, string>;
   readonly bin: NonNullable<CliManifest['bin']>;
 };
+
 type BuildAsset = { readonly path: string; readonly target: string; readonly bytes: number; readonly sha256: string };
+
 type BuildResult = { readonly manifestPath: string; readonly assets: BuildAsset[] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,24 +51,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readJsonRecord(bytes: Uint8Array, label: string): Record<string, unknown> {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
+
   if (!isRecord(value)) throw new Error(`${label} must be a JSON object`);
+
   return value;
 }
 
 function stringProperty(value: Record<string, unknown>, key: string, label: string): string {
   const property = value[key];
+
   if (typeof property !== 'string') throw new Error(`${label}.${key} must be a string`);
+
   return property;
 }
 
 function numberProperty(value: Record<string, unknown>, key: string, label: string): number {
   const property = value[key];
+
   if (typeof property !== 'number') throw new Error(`${label}.${key} must be a number`);
+
   return property;
 }
 
 function assertExactFields(value: Record<string, unknown>, keys: readonly string[], label: string): void {
   const actual = Object.keys(value);
+
   if (actual.length !== keys.length || !keys.every((key) => Object.hasOwn(value, key)))
     throw new Error(`${label} has missing or unexpected fields`);
 }
@@ -75,6 +87,7 @@ function assertSourceInputShape(entry: Record<string, unknown>, label: string): 
 function sourceIndex(value: unknown, label: string): SourceInput[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
   const result: SourceInput[] = [];
+
   for (const entry of value) {
     if (!isRecord(entry)) throw new Error(`${label} entry must be an object`);
     assertSourceInputShape(entry, label);
@@ -84,6 +97,7 @@ function sourceIndex(value: unknown, label: string): SourceInput[] {
       sha256: stringProperty(entry, 'sha256', label),
     });
   }
+
   return result;
 }
 
@@ -91,14 +105,19 @@ function buildPackageManifest(bytes: Uint8Array): BuildPackageManifest {
   const manifest = readJsonRecord(bytes, 'package manifest');
   const version = stringProperty(manifest, 'version', 'package manifest');
   const dependencies = manifest.dependencies;
+
   if (!isRecord(dependencies)) throw new Error('package manifest.dependencies must be an object');
   const selected: Record<string, string> = {};
+
   for (const [name, dependency] of Object.entries(dependencies)) {
     if (typeof dependency !== 'string') throw new Error(`package manifest dependency ${name} must be a version string`);
     selected[name] = dependency;
   }
+
   const bin = manifest.bin === undefined ? {} : manifest.bin;
+
   if (!isRecord(bin)) throw new Error('package manifest.bin must be an object');
+
   return {
     version,
     dependencies: selected,
@@ -132,7 +151,9 @@ export function verifyDependencyManifests(
 
 function payloadEntry(payload: ReadonlyMap<string, Uint8Array>, relative: string): Uint8Array {
   const bytes = payload.get(relative);
+
   if (bytes === undefined) throw new Error(`Standalone payload entry is missing: ${relative}`);
+
   return bytes;
 }
 
@@ -142,7 +163,9 @@ function sortedPayload(entries: SourceInput[], payload: ReadonlyMap<string, Uint
 
 function manifestPayloadId(value: Record<string, unknown>): string {
   const payloadId = stringProperty(value, 'payloadId', 'standalone manifest');
+
   if (!/^[a-f0-9]{64}$/u.test(payloadId)) throw new Error('standalone manifest.payloadId must be a SHA-256 digest');
+
   return payloadId;
 }
 
@@ -154,12 +177,15 @@ function inspectNativeIdentity(file: string): Record<string, unknown> {
     LANG: 'C',
     LC_ALL: 'C',
   };
+
   if (process.platform === 'win32') {
     for (const name of ['SYSTEMROOT', 'WINDIR']) {
       const value = process.env[name];
+
       if (value !== undefined) env[name] = value;
     }
   }
+
   const result = spawnSync(file, ['--vida-internal-native-identity-v1'], {
     cwd: tmpdir(),
     env,
@@ -168,6 +194,7 @@ function inspectNativeIdentity(file: string): Record<string, unknown> {
     timeout: 5_000,
     maxBuffer: 64 * 1024,
   });
+
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0, result.stderr);
@@ -179,6 +206,7 @@ function inspectNativeIdentity(file: string): Record<string, unknown> {
     ['schema', 'version', 'pin', 'target', 'payloadId', 'resourceIndexDigest'],
     'standalone identity response',
   );
+
   return identity;
 }
 
@@ -190,8 +218,10 @@ function standaloneManifest(bytes: Uint8Array): StandaloneManifest {
     'standalone manifest',
   );
   const asset = value.asset;
+
   if (!isRecord(asset)) throw new Error('standalone manifest.asset must be an object');
   assertExactFields(asset, ['file', 'bytes', 'sha256'], 'standalone manifest.asset');
+
   return {
     schema: stringProperty(value, 'schema', 'standalone manifest'),
     version: stringProperty(value, 'version', 'standalone manifest'),
@@ -211,7 +241,9 @@ function sourceInputs(root: string, payload?: Map<string, Uint8Array>): SourceIn
   return standaloneBuildInputInventory(root).map((relative) => {
     const bytes = readResource(root, relative);
     const input = { path: relative, bytes: bytes.length, sha256: resourceDigest(bytes) };
+
     if (payload && isStandalonePayloadInput(input)) payload.set(relative, bytes);
+
     return input;
   });
 }
@@ -219,6 +251,7 @@ function sourceInputs(root: string, payload?: Map<string, Uint8Array>): SourceIn
 /** Environment for the pinned production dependency materialization. */
 function standaloneEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+
   for (const name of Object.keys(env))
     if (
       ['NODE_OPTIONS', 'BUN_OPTIONS', 'BUN_BE_BUN', 'VIDA_STANDALONE_ROOT', 'VIDA_STANDALONE_EXECUTABLE'].includes(
@@ -226,6 +259,7 @@ function standaloneEnvironment(): NodeJS.ProcessEnv {
       )
     )
       delete env[name];
+
   return env;
 }
 
@@ -253,6 +287,7 @@ export function standaloneEntrySource(input: {
 }): string {
   const { root, index, payloadId, resourceIndexDigest, version, pin, bin } = input;
   const entry = path.join(root, 'bin/standalone.ts').replaceAll('\\', '/');
+
   return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)},bin:${JSON.stringify(bin)}});`;
 }
 
@@ -273,6 +308,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
   checkManifest(root, Bun.version);
   const manifestPath = path.join(folder, manifestName);
   const manifestBytes = readResource(folder, manifestName);
+
   if (expectedManifest)
     assert.ok(manifestBytes.equals(expectedManifest), 'Standalone publication manifest differs from build output');
   const manifest = standaloneManifest(manifestBytes);
@@ -312,6 +348,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
     'Standalone output inventory changed during identity inspection',
   );
   assert.deepEqual(sourceInputs(root), manifest.inputs, 'Standalone source changed during identity inspection');
+
   return {
     manifestPath,
     manifestBytes,
@@ -327,6 +364,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
 
 export async function verifyStandalone(input: StandaloneVerificationInput): Promise<BuildResult> {
   const { manifestPath, asset } = verifyStandaloneSnapshot(input);
+
   return { manifestPath, assets: [asset] };
 }
 
@@ -341,6 +379,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
     'Standalone target is not implemented',
   );
   const destination = path.join(root, 'dist/standalone');
+
   if (resourceEntryExists(destination)) return verifyStandalone({ root });
   const destinationParent = path.dirname(destination);
   resourceDirectory(destinationParent);
@@ -353,10 +392,12 @@ export async function buildStandalone(input: { readonly root: string }): Promise
   let publication: string | undefined;
   let publicationIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { readonly error: unknown } | undefined;
+
   try {
     for (const relative of ['package.json', 'bun.lock', 'bunfig.toml'])
       writeFileSync(path.join(stage, relative), payloadEntry(payload, relative));
     const env = standaloneEnvironment();
+
     const result = spawnSync(
       process.execPath,
       [
@@ -379,19 +420,24 @@ export async function buildStandalone(input: { readonly root: string }): Promise
         maxBuffer: 16 * 1024 * 1024,
       },
     );
+
     assert.equal(result.error, undefined, spawnErrorMessage(result.error));
     assert.equal(result.signal, null);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const entries = inputs.filter(isStandalonePayloadInput);
+
     for (const { path, bytes } of await captureStandaloneDependencies(stage)) {
       payload.set(path, bytes);
       entries.push({ path, bytes: bytes.length, sha256: resourceDigest(bytes) });
     }
+
     entries.sort((a, b) => a.path.localeCompare(b.path, 'en'));
     verifyDependencyManifests(stage, manifest.dependencies, payload);
+
     const resourceIndexDigest = resourceDigest(JSON.stringify(entries)),
       payloadId = resourceIndexDigest,
       payloadPath = path.join(stage, 'payload.tar.gz');
+
     const payloadArchive = sortedPayload(entries, payload);
     await writeStandalonePayload(payloadPath, payloadArchive);
     const entry = path.join(stage, 'entry.mjs');
@@ -410,6 +456,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
     const output = path.join(stage, 'output');
     mkdirSync(output);
     const file = 'vida-agent-' + targetName() + (process.platform === 'win32' ? '.exe' : '');
+
     const built = await Bun.build({
       entrypoints: [entry],
       target: 'bun',
@@ -425,9 +472,11 @@ export async function buildStandalone(input: { readonly root: string }): Promise
         autoloadTsconfig: false,
       },
     });
+
     assert.ok(built.success, JSON.stringify(built.logs));
     assert.deepEqual(sourceInputs(root), inputs, 'Standalone source changed during build');
     const bytes = readResource(output, file);
+
     const manifestBytes = Buffer.from(
       JSON.stringify(
         {
@@ -443,6 +492,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
         2,
       ) + '\n',
     );
+
     assert.ok(!resourceEntryExists(destination), 'Standalone output appeared during build');
     // Build staging can be on another volume. Copy files exclusively into an owned sibling, then publish once.
     publication = mkdtempSync(path.join(path.dirname(destination), '.standalone-pending-'));
@@ -476,6 +526,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
       'Published standalone manifest differs',
     );
     assertStandaloneInventory(destination, file, 'Published standalone inventory differs');
+
     return {
       manifestPath: path.join(destination, manifestName),
       assets: [{ ...verifiedPublication.asset, path: path.join(destination, file) }],
@@ -500,5 +551,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   );
   const root = path.resolve(import.meta.dirname, '..');
   const result = await (process.argv[2] === '--build' ? buildStandalone({ root }) : verifyStandalone({ root }));
+
   if (process.argv[3] !== '--quiet') console.log(JSON.stringify(result));
 }

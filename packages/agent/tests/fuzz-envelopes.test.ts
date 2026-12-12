@@ -11,6 +11,7 @@ const requireEnvelopes = createRequire(import.meta.url);
 function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
   const file = requireEnvelopes.resolve('../src/contracts/envelopes.ts');
   delete requireEnvelopes.cache[file];
+
   return requireEnvelopes(file) as typeof import('../src/contracts/envelopes.js');
 }
 
@@ -20,6 +21,7 @@ describe('deterministic envelope fuzz boundaries', () => {
     assertProperty(
       fc.property(unknownValue, (value) => {
         const result = outcome(() => validateRuntimeEnvelope(value));
+
         if (result.returned) {
           assert.ok(result.value !== null && typeof result.value === 'object' && !Array.isArray(result.value));
           const returned = result.value;
@@ -31,6 +33,7 @@ describe('deterministic envelope fuzz boundaries', () => {
           assert.ok(Object.hasOwn(returned, 'payload'));
           const wireValue: unknown = result.value;
           expect(wireValue).toEqual(value);
+
           if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
         }
       }),
@@ -43,6 +46,7 @@ describe('deterministic envelope fuzz boundaries', () => {
     assertProperty(
       fc.property(unknownValue, unknownValue, (value, binding) => {
         const result = outcome(() => consumeRuntimeEnvelope(value, binding as RuntimeEnvelopeRevisionBinding));
+
         if (result.returned) {
           assert.ok(result.value !== null && typeof result.value === 'object' && !Array.isArray(result.value));
           assert.ok(binding !== null && typeof binding === 'object' && !Array.isArray(binding));

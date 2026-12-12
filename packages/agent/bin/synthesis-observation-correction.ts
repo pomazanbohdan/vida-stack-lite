@@ -39,14 +39,18 @@ import type {
 import type { ResearchSynthesis } from '../src/research-decision.ts';
 
 type SqliteQueryBinding = SQLQueryBindings;
+
 type CorrectionRow = { revision: number; payload: string; digest: string };
+
 type CheckedValue = { value: unknown; version: StateVersion };
+
 type CorrectionHostState = {
   owner: WorkState;
   ledger: CoordinationLedger;
   workVersion: StateVersion;
   ledgerVersion: StateVersion;
 };
+
 type CorrectionInput = {
   database: Database;
   repositoryRoot: string;
@@ -67,6 +71,7 @@ type CorrectionInput = {
 function requireCorrection(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`synthesis observation correction: ${message}`);
 }
+
 const checked = (
   database: Database,
   table: string,
@@ -78,8 +83,10 @@ const checked = (
     database.query(`SELECT revision,payload,digest FROM ${table} WHERE ${where}`).get(...args),
     table,
   );
+
   const value: unknown = JSON.parse(row.payload);
   requireCorrection(row.digest === digest(value), `${table} checksum differs`);
+
   return { value, version: { revision: row.revision, digest: row.digest } };
 };
 
@@ -93,6 +100,7 @@ function checkedCorrectionRow(row: unknown, table: string): CorrectionRow {
       typeof row.digest === 'string',
     `${table} row is missing or malformed`,
   );
+
   return { revision: row.revision, payload: row.payload, digest: row.digest };
 }
 
@@ -132,28 +140,33 @@ function planSynthesisObservationCorrection({
     'correction identity or owner attribution invalid',
   );
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
+
   const hostIdentity = {
     repository_id: config.repository.repository_id,
     project_ids: projectIds,
     integrations_digest: project.integrations_digest,
     work_id: workId,
   };
+
   const { owner, ledger, workVersion, ledgerVersion } = currentHostCorrectionState(
     database,
     repositoryRoot,
     workspaceId,
     hostIdentity,
   );
+
   const journal = checked(database, 'agent_host_mastra_session_ledger', 'workspace_id=? AND work_id=? AND attempt=?', [
     workspaceId,
     workId,
     attempt,
   ]);
+
   const state = parseMastraSessionLedgerState(journal.value);
   const sourceScope = state.source_scope;
   const item = soleCorrectionItem(state);
   const observation = item.observation;
   const { stage, assignment, profile, toolPolicy } = correctionAssignment(config, item);
+
   const releasedTicket = [...ledger.tickets]
     .reverse()
     .find(
@@ -165,9 +178,11 @@ function planSynthesisObservationCorrection({
         ticket.integrations_digest === hostIdentity.integrations_digest &&
         ticket.status === 'released',
     );
+
   const releasedClaim =
     releasedTicket &&
     ledger.claims.some((claim) => claim.ticket_id === releasedTicket.ticket_id && claim.status === 'released');
+
   const release =
     releasedTicket &&
     ledger.operations.some(
@@ -176,6 +191,7 @@ function planSynthesisObservationCorrection({
         operation.ticket_id === releasedTicket.ticket_id &&
         operation.thread_id === nativeHandle,
     );
+
   requireCorrection(
     owner.schema === 'WorkState/v1' &&
       owner.workspace_id === workspaceId &&
@@ -228,6 +244,7 @@ function planSynthesisObservationCorrection({
     ).digest === sourceScope.digest,
     'declared source changed',
   );
+
   const researchResults = admittedResearchResultsForSynthesis({
     repositoryRoot,
     config,
@@ -235,22 +252,28 @@ function planSynthesisObservationCorrection({
     work: owner,
     workflowId: item.request.workflow_id,
   });
+
   const catalog = synthesisSourceCatalog(researchResults);
   const full = qualifiedResearchSourceCatalog(catalog.result_refs, researchResults);
   let summary: ResearchSynthesis;
+
   try {
     summary = validateResearchSynthesis(JSON.parse(observation.summary));
   } catch {
     throw new Error('synthesis observation correction: old summary is not structured JSON');
   }
+
   let conflicting = false;
+
   try {
     qualifyLegacySynthesisCitations(summary, full);
   } catch (error) {
     if (!String(error).includes('legacy citation has conflicting provenance')) throw error;
     conflicting = true;
   }
+
   requireCorrection(conflicting, 'old citation is not a conflicting local source alias');
+
   const body: Omit<SynthesisObservationCorrectionPlan, 'digest'> = {
     schema: 'VidaSynthesisObservationCorrectionPlan/v1',
     correction_id: correctionId,
@@ -275,6 +298,7 @@ function planSynthesisObservationCorrection({
     expected_journal: journal.version,
     original_item: item,
   };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -297,18 +321,21 @@ function currentHostCorrectionState(
     undefined,
     true,
   );
+
   const snapshot = hostState.readHostStateSnapshot(identity);
   const { work, ledger, workVersion, ledgerVersion } = snapshot;
   requireCorrection(
     work !== null && ledger !== null && workVersion !== null && ledgerVersion !== null,
     'current Host state is missing',
   );
+
   return { owner: work, ledger, workVersion, ledgerVersion };
 }
 
 function soleCorrectionItem(state: MastraSessionLedgerState): MastraLedgerItem {
   const item = state.items.length === 1 ? state.items[0] : null;
   requireCorrection(item, 'synthesis correction journal item is missing');
+
   return item;
 }
 
@@ -317,6 +344,7 @@ function correctionAssignment(config: AgentRuntimeConfig, item: MastraLedgerItem
   const assignment = stage?.assignments[item.request.assignment_index];
   const profile = assignment && config.agents.profiles[assignment.profile];
   const toolPolicy = profile && config.agents.tool_policies[profile.tools_policy];
+
   return { stage, assignment, profile, toolPolicy };
 }
 
@@ -334,6 +362,7 @@ function storedPlan(access: SafeRepositoryAccess, correctionId: string): Synthes
       digest === canonicalJsonDigest(body),
     'stored synthesis correction plan differs',
   );
+
   return plan;
 }
 
@@ -377,6 +406,7 @@ function hasCorrectionPlanIdentity(value: Record<string, unknown>): boolean {
     'catalog_digest',
     'digest',
   ];
+
   return strings.every((key) => typeof value[key] === 'string');
 }
 
@@ -414,6 +444,7 @@ function hasCorrectionPlanItem(value: Record<string, unknown>): boolean {
       items: [value.original_item],
       completed: [],
     });
+
     return parsed.items.length === 1 && typeof value.original_item === 'object' && value.original_item !== null;
   } catch {
     return false;
@@ -427,11 +458,13 @@ function isCorrectionPlan(value: unknown): value is SynthesisObservationCorrecti
     value.schema !== 'VidaSynthesisObservationCorrectionPlan/v1'
   )
     return false;
+
   try {
     assertCanonicalJsonValue(value, '$.synthesis_observation_correction_plan');
   } catch {
     return false;
   }
+
   return (
     hasCorrectionPlanIdentity(value) &&
     hasCorrectionPlanVersions(value) &&
@@ -443,9 +476,11 @@ function isCorrectionPlan(value: unknown): value is SynthesisObservationCorrecti
 function argumentsForCorrection(args: readonly string[]): Record<string, string> {
   requireCorrection(args.length % 2 === 0, 'arguments must be paired');
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
+
     requireCorrection(
       typeof key === 'string' &&
         key.startsWith('--') &&
@@ -456,9 +491,11 @@ function argumentsForCorrection(args: readonly string[]): Record<string, string>
     );
     values[key] = value;
   }
+
   const mode = requiredArgument(values, '--mode'),
     projectRoot = requiredArgument(values, '--project-root'),
     correctionId = requiredArgument(values, '--correction-id');
+
   const expected = reconcileExpectedOptions('synthesis-observation-correction', mode, values) ?? [];
   const contract = reconcileCliContracts['synthesis-observation-correction'];
   requireCorrection(contract !== undefined, 'synthesis correction CLI contract is absent');
@@ -471,12 +508,14 @@ function argumentsForCorrection(args: readonly string[]): Record<string, string>
       canonicalJson(Object.keys(values).sort()) === canonicalJson(expected.sort()),
     'synthesis correction arguments invalid',
   );
+
   return values;
 }
 
 function requiredArgument(values: Record<string, string>, key: string): string {
   const value = values[key];
   requireCorrection(typeof value === 'string' && value.length > 0, `required argument ${key} is missing`);
+
   return value;
 }
 
@@ -491,6 +530,7 @@ function databasePath(root: string, config: AgentRuntimeConfig): string {
     stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1,
     'session database is not a single-link regular file',
   );
+
   return absolute;
 }
 
@@ -504,9 +544,11 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
   const mode = requiredArgument(values, '--mode');
   const correctionId = requiredArgument(values, '--correction-id');
   const file = databasePath(root, config);
+
   if (mode === 'inspect' || mode === 'plan') {
     const database = openCliWorkspaceDatabase(root, file, workspaceId, true);
     let plan: SynthesisObservationCorrectionPlan;
+
     try {
       plan = planSynthesisObservationCorrection({
         database,
@@ -527,6 +569,7 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
     } finally {
       closeWorkspaceDatabaseWithAdmission(database);
     }
+
     if (mode === 'plan') {
       await access.ensureDirectoryAsync(`.agent/work/${correctionId}`, 'synthesis correction work root');
       await access.writeExclusiveAsync(
@@ -535,6 +578,7 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
         'synthesis observation correction plan',
       );
     }
+
     return {
       status: mode === 'plan' ? 'planned' : 'correctable_current_v1',
       correction_id: correctionId,
@@ -544,12 +588,16 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
       predecessor_refs: plan.predecessor_refs,
     };
   }
+
   const plan = storedPlan(access, correctionId);
   const ledger = openConfiguredMastraSessionLedger(root);
+
   try {
     const prior = ledger.synthesisCorrection(plan.work_id, plan.attempt, plan.action_id);
+
     if (prior) {
       requireCorrection(prior.digest === plan.digest, 'existing correction receipt conflicts');
+
       return {
         status: 'already_prepared',
         correction_id: correctionId,
@@ -557,7 +605,9 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
         retained_native_outcome: 'reported_complete',
       };
     }
+
     const freshDatabase = openCliWorkspaceDatabase(root, file, workspaceId, true);
+
     try {
       const fresh = planSynthesisObservationCorrection({
         database: freshDatabase,
@@ -575,11 +625,14 @@ export async function runSynthesisObservationCorrection(args: readonly string[])
         actor: plan.actor,
         timestamp: plan.timestamp,
       });
+
       requireCorrection(fresh.digest === plan.digest, 'synthesis correction preimages changed');
     } finally {
       closeWorkspaceDatabaseWithAdmission(freshDatabase);
     }
+
     const snapshot = ledger.correctObservedSynthesis(plan);
+
     return {
       status: 'prepared',
       correction_id: correctionId,

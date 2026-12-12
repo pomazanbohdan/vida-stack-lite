@@ -21,6 +21,7 @@ import packageMetadata from '../package.json' with { type: 'json' };
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
+
 const maintained = [
   'AGENTS.md',
   'AGENT.sidecar.md',
@@ -42,14 +43,18 @@ function execute(
     windowsHide: true,
     timeout: 15_000,
   });
+
   if (result.error || result.signal || result.status === null)
     throw new Error(`Uncertain fixture command: ${result.error?.message ?? result.signal ?? 'missing exit'}`);
+
   return result;
 }
 
 function git(root: string, ...args: string[]): string {
   const result = execute(root, 'git', args);
+
   if (result.status !== 0) throw new Error(`Fixture Git failed: ${result.stderr}`);
+
   return result.stdout;
 }
 
@@ -59,6 +64,7 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
   mkdirSync(path.join(pkg, 'src'), { recursive: true });
   mkdirSync(path.join(pkg, 'tooling'));
   mkdirSync(path.join(root, '.githooks'));
+
   for (const file of [
     'git-quality-hooks.ts',
     'function-inventory.ts',
@@ -67,13 +73,16 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
     'babel-syntax.ts',
   ]) {
     const relative = `tooling/${file}`;
+
     if (!profileInputs.has(relative)) copyFileSync(path.join(packageRoot, relative), path.join(pkg, relative));
   }
+
   for (const [relative, bytes] of profileInputs) {
     const target = path.join(pkg, relative);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   }
+
   for (const file of ['pre-commit', 'pre-push'])
     copyFileSync(path.join(repositoryRoot, '.githooks', file), path.join(root, '.githooks', file));
   symlinkSync(
@@ -101,6 +110,7 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
     path.join(pkg, 'tooling/static-fixture.ts'),
     "import { appendFileSync } from 'node:fs'; appendFileSync('.tmp/static-started', 'started\\n'); process.exit(1);\n",
   );
+
   for (const file of maintained)
     writeFileSync(
       path.join(root, file),
@@ -115,18 +125,21 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
   git(root, 'config', 'user.name', 'Fixture');
   git(root, 'add', '.');
   git(root, 'commit', '-qm', 'fixture baseline');
+
   return root;
 }
 
 function withFixture(check: (root: string) => void, profileInputs: ReadonlyMap<string, Buffer> = new Map()): void {
   const root = fixture(profileInputs);
   // Cleanup only follows all observations; failed or uncertain fixtures are retained.
+
   try {
     check(root);
   } catch (error) {
     console.warn(`Retained failed Git fixture: ${root}`);
     throw error;
   }
+
   rmSync(root, { recursive: true, force: true });
 }
 
@@ -137,8 +150,10 @@ function push(root: string, input: string): SpawnSyncReturns<string> {
   const bin = path.join(root, 'runtime-bin');
   mkdirSync(bin, { recursive: true });
   const alias = path.join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
+
   if (!existsSync(alias)) symlinkSync(process.execPath, alias, 'file');
   const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/sh.exe' : 'sh';
+
   return execute(root, shell, ['.githooks/pre-push', 'origin', 'unused'], {
     input,
     env: prependEnvironmentPath(env, bin),
@@ -148,6 +163,7 @@ function push(root: string, input: string): SpawnSyncReturns<string> {
 test('root instruction, sidecar, YAML and attribute drift invalidate checked inputs', () =>
   withFixture((root) => {
     const before = stableInputs(root);
+
     for (const file of maintained.slice(0, 4)) {
       const original = readFileSync(path.join(root, file));
       writeFileSync(path.join(root, file), Buffer.concat([original, Buffer.from('Changed\n')]));
@@ -185,10 +201,12 @@ test('checked input proof preserves captured bytes through Git text and ident co
 
     expect(git(root, 'show', `:${converted}`)).toBe('export const converted = 1;\n');
     expect(git(root, 'show', `:${expanded}`)).toBe("export const expanded = '$Id$';\n");
+
     const files = git(root, 'ls-files', '-z')
       .split('\0')
       .filter((file) => file && file !== '.gitignore')
       .sort();
+
     expect(stableInputs(root)).toBe(
       JSON.stringify([
         git(root, 'rev-parse', 'HEAD'),
@@ -251,6 +269,7 @@ test('a failed static profile denies push, releases its lock and preserves exist
   const entrypoint = 'tooling/windows-push-profile.ts';
   const profileInputs = new Map([[entrypoint, readFileSync(path.join(packageRoot, entrypoint))]]);
   await captureRuntimeInputClosure(packageRoot, [entrypoint], [], [], profileInputs);
+
   for (const file of releaseSourceProfileFiles('linux-x64'))
     profileInputs.set(file, Buffer.from("throw new Error('Report test must not start');\n"));
   withFixture((root) => {

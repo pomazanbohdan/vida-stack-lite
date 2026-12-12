@@ -52,6 +52,7 @@ test('defined wrong-type model fields refuse instead of being reported as missin
     { ...completeModel, projects: 'invalid' },
     { ...completeModel, projects: [{ ...completeModel.projects[0], title: 42 }] },
   ];
+
   for (const model of invalidModels) {
     expect(validateSetupInput({ ...completeDraft, model })).toMatchObject({
       status: 'refused',
@@ -63,6 +64,7 @@ test('defined wrong-type model fields refuse instead of being reported as missin
 test('complete model round-trips every explicit product value and explicit legacy mapping', () => {
   const result = validateSetupInput(completeDraft);
   expect(result.status).toBe('ready');
+
   if (result.status === 'ready') {
     expect(result.input.projectRoot).toBe(path.resolve('fixture-work-vida'));
     expect(result.input.reconcile).toBe(false);
@@ -79,9 +81,11 @@ test('one and many projects are accepted without choosing or dropping a product'
     prefix: 'POWERS',
     project_root: 'packages/powers',
   };
+
   const modelWithManyProjects = { ...completeModel, projects: [...completeModel.projects, secondProject] };
   const result = validateSetupInput({ ...completeDraft, model: modelWithManyProjects });
   expect(result.status).toBe('ready');
+
   if (result.status === 'ready') expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(modelWithManyProjects));
 });
 
@@ -122,6 +126,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
       { ...completeModel.projects[0], documents: { ...completeModel.projects[0].documents, index: '../outside.md' } },
     ],
   };
+
   expect(validateSetupInput({ ...completeDraft, model: invalidPath })).toMatchObject({
     status: 'refused',
     reason: 'invalid_model',
@@ -136,6 +141,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
       },
     ],
   };
+
   expect(validateSetupInput({ ...completeDraft, model: invalidKind })).toMatchObject({
     status: 'refused',
     reason: 'invalid_model',
@@ -150,6 +156,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
       },
     ],
   };
+
   expect(validateSetupInput({ ...completeDraft, model: invalidHierarchy })).toMatchObject({
     status: 'refused',
     reason: 'invalid_model',
@@ -170,8 +177,10 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
       },
     ],
   };
+
   const invalidAreaResult = validateSetupInput({ ...completeDraft, model: invalidAreaKey });
   expect(invalidAreaResult).toMatchObject({ status: 'refused', reason: 'invalid_model' });
+
   if (invalidAreaResult.status === 'refused') expect(JSON.stringify(invalidAreaResult.issues)).toContain('bad~1area');
 });
 
@@ -227,6 +236,7 @@ test('setup checks mapping targets against projects after the model is complete'
     model: { ...completeModel, repository: { repository_id: completeModel.repository.repository_id } },
     legacyProjectIdMap: { plugin: 'other' },
   };
+
   expect(validateSetupInput(partial)).toEqual({ status: 'missing', pointers: ['/model/repository/prefix'] });
   expect(validateSetupInput({ ...partial, model: completeModel })).toMatchObject({
     status: 'refused',

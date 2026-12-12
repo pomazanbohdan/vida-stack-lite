@@ -20,10 +20,13 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
     'Mutation map descriptor',
     false,
   );
+
   const descriptor: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes!));
+
   if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor))
     throw new Error('Mutation map descriptor is invalid.');
   const read = (key: string): unknown => Reflect.get(descriptor, key);
+
   if (
     !isMutationInputDescriptorSchema(read('schema')) ||
     read('partition') !== partition ||
@@ -31,27 +34,35 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
     !Array.isArray(read('partition_source_inputs'))
   )
     throw new Error('Mutation map descriptor binding is invalid.');
+
   const sourceBinding = mutationPartitionSourceBinding(
     partition,
     read('partition_sources') as string[],
     read('partition_source_inputs') as { path: string; sha256: string }[],
   );
+
   if (!sourceBinding || sourceBinding.fingerprint !== process.env.AGENT_RUNTIME_MUTATION_PARTITION_SOURCE_FINGERPRINT)
     throw new Error('Mutation map Source binding differs from its parent.');
+
   const hashes = Object.fromEntries(
     ['input', 'source', 'test', 'tool'].map((name) => {
       const value = read(`${name}_fingerprint`);
+
       if (
         typeof value !== 'string' ||
         !/^[a-f0-9]{64}$/u.test(value) ||
         value !== process.env[`AGENT_RUNTIME_${name.toUpperCase()}_FINGERPRINT`]
       )
         throw new Error('Mutation map input fingerprints differ from their parent.');
+
       return [`${name}_fingerprint`, value];
     }),
   ) as Pick<MutationMapBinding, 'input_fingerprint' | 'source_fingerprint' | 'test_fingerprint' | 'tool_fingerprint'>;
+
   const runId = process.env.AGENT_RUNTIME_MUTATION_RUN_ID;
+
   if (!runId || !/^[a-f0-9-]{36}$/u.test(runId)) throw new Error('Mutation map run ID is invalid.');
+
   return { run_id: runId, partition, ...hashes, partition_sources: sourceBinding.sourceInputs };
 }
 
@@ -101,6 +112,7 @@ class MutationMapReporter implements Reporter {
       if (this.#plan) throw new Error('Mutation map plan was already captured.');
       const map = mutationPartitionMap(this.#root, this.#binding, event.mutantPlans);
       this.#plan = writeMutationMapArtifact(this.directory, `${this.partition}.map-plan.json`, map);
+
       for (const mutant of map.mutants) this.#identities.set(mutant.local_id, mutant.identity);
       this.#journalFd = openSync(path.join(this.directory, `${this.partition}.map-events.jsonl`), 'wx', 0o600);
     });
@@ -109,6 +121,7 @@ class MutationMapReporter implements Reporter {
   onMutantTested(result: MutantResult): void {
     this.#capture(() => {
       const row = mutationResultMapRow(this.#root, this.#binding, result);
+
       if (
         this.#journalFd === undefined ||
         this.#observed.has(result.id) ||
@@ -116,6 +129,7 @@ class MutationMapReporter implements Reporter {
       )
         throw new Error('Mutation map event has no unique matching plan.');
       const bytes = Buffer.from(JSON.stringify(row) + '\n');
+
       if (this.#journalBytes + bytes.length > 32 * 1024 * 1024)
         throw new Error('Mutation map journal exceeds its byte bound.');
       writeFileSync(this.#journalFd, bytes);
@@ -146,6 +160,7 @@ class MutationMapReporter implements Reporter {
   wrapUp(): void {
     const fd = this.#journalFd;
     this.#journalFd = undefined;
+
     if (fd !== undefined) closeSync(fd);
   }
 }
@@ -153,8 +168,10 @@ class MutationMapReporter implements Reporter {
 function createMutationMapReporter(): Reporter {
   const directory = process.env.AGENT_RUNTIME_MUTATION_DIRECTORY;
   const partition = process.env.AGENT_RUNTIME_MUTATION_PARTITION;
+
   if (!directory || !path.isAbsolute(directory) || !partition || !/^[a-z0-9-]+$/u.test(partition))
     throw new Error('Mutation map reporter requires its parent-issued directory and partition.');
+
   return new MutationMapReporter(directory, partition);
 }
 

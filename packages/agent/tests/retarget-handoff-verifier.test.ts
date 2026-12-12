@@ -24,6 +24,7 @@ const operation = 'handoff-verifier',
   folder = `.agent/work/agent-local-release/${operation}`,
   pending = '.agent/work/agent-local-release/pending.json',
   archive = `.tmp/releases/${operation}/vida-agent-0.1.2.tgz`;
+
 type ReleaseInput = { root: string; operation: string };
 
 function write(root: string, relative: string, bytes: string | Buffer): void {
@@ -56,6 +57,7 @@ async function fixture(
   options: { payloadPin?: string } = {},
 ): Promise<{ root: string; input: ReleaseInput; oldBytes: Buffer; bytes: Buffer }> {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-verifier-'));
+
   const manifest = {
     name: 'vida-agent',
     version,
@@ -64,8 +66,10 @@ async function fixture(
     packageManager: 'bun@1.4.2',
     files: ['bin/*.ts'],
   };
+
   writeJSON(root, 'packages/agent/package.json', manifest);
   write(root, 'packages/agent/lib.js', 'export const inert = 1;\n');
+
   for (const file of [
     'package.json',
     'agent-runtime.config.v1.yaml',
@@ -78,9 +82,11 @@ async function fixture(
     '.github/workflows/agent-native-delivery.yml',
   ])
     write(root, file, '{}\n');
+
   for (const file of ['packages/codex/fixture.ts', 'tests/agent/fixture.ts', '.githooks/fixture.ts'])
     write(root, file, 'export const fixture = true;\n');
   const oldBytes = Buffer.from('retained inert SDK provenance');
+
   const original = {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: operation,
@@ -92,6 +98,7 @@ async function fixture(
     pack_metadata: metadata(oldBytes, [{ path: 'lib.js', size: 1 }]),
     tarball_sha256: digest(oldBytes),
   };
+
   writeJSON(root, folder + '/release.json', original);
   writeJSON(root, pending, {
     schema: original.schema,
@@ -107,6 +114,7 @@ async function fixture(
     entries: [{ path: 'packages/agent/lib.js', sha256: digest('old') }],
   });
   write(root, 'packages/agent/bin/vida-agent.ts', 'export const inert = 1;\n');
+
   for (const file of [
     ...standaloneDiscoveryFiles.filter((file) => file !== 'package.json'),
     'tooling/maintained-source-inventory.ts',
@@ -122,14 +130,19 @@ async function fixture(
   ])
     write(root, 'packages/agent/' + file, 'inert fixture bytes\n');
   write(root, 'packages/agent/.bun-version', '1.4.2\n');
+
   for (const directory of ['instructions', 'templates', 'schemas'])
     write(root, 'packages/agent/' + directory + '/fixture-resource.txt', 'inert fixture resource bytes\n');
+
   const inputs = standaloneBuildInputInventory(path.join(root, 'packages/agent')).map((file) => {
     const bytes = readFileSync(path.join(root, 'packages/agent', file));
+
     return { path: file, bytes: bytes.length, sha256: digest(bytes) };
   });
+
   const asset = Buffer.from('inert bytes; never execute'),
     assetName = 'vida-agent-bun-linux-x64';
+
   const native = {
     schema: 'VidaStandaloneBuild/v1',
     version,
@@ -139,6 +152,7 @@ async function fixture(
     inputs,
     asset: { file: assetName, bytes: asset.length, sha256: digest(asset) },
   };
+
   const contents = {
     ...Object.fromEntries(
       inputs.map((input) => ['package/' + input.path, readFileSync(path.join(root, 'packages/agent', input.path))]),
@@ -147,11 +161,14 @@ async function fixture(
     'package/dist/standalone/manifest.json': JSON.stringify(native),
     ['package/dist/standalone/' + assetName]: asset,
   };
+
   const bytes = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+
   const files = Object.entries(contents).map(([file, value]) => ({
     path: file.slice('package/'.length),
     size: Buffer.byteLength(value),
   }));
+
   write(root, '.tmp/candidate/vida-agent-0.1.2.tgz', bytes);
   writeJSON(root, '.tmp/candidate.json', {
     schema: 'VidaNativeRetargetCandidate/v1',
@@ -161,11 +178,13 @@ async function fixture(
     pack_metadata: metadata(bytes, files),
     source_binding: releaseSourceBinding(root).source_binding,
   });
+
   return { root, input: { root, operation }, oldBytes, bytes };
 }
 
 test('retarget staging rejects a stable payload pin that differs from captured Source', async () => {
   const value = await fixture({ payloadPin: '1.4.3' });
+
   try {
     await assert.rejects(
       stageNativeRetargetCandidate({ root: value.root, operation, candidateFile: '.tmp/candidate.json' }),
@@ -179,6 +198,7 @@ test('retarget staging rejects a stable payload pin that differs from captured S
 
 test('absent plan returns null for an inflight operation without changing its journal', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-verifier-inflight-'));
+
   try {
     const journal = { operation_id: operation, version, status: 'running', pid: 778899 };
     writeJSON(root, folder + '/release.json', journal);
@@ -194,6 +214,7 @@ test('absent plan returns null for an inflight operation without changing its jo
 
 test('completed handoff yields a frozen receipt and changed archive is held read-only', async () => {
   const value = await fixture();
+
   try {
     await stageNativeRetargetCandidate({
       root: value.root,
@@ -201,8 +222,10 @@ test('completed handoff yields a frozen receipt and changed archive is held read
       candidateFile: '.tmp/candidate.json',
     });
     await planReleaseRetarget({ root: value.root, operation, actor: 'isolated human controller' });
+
     const snapshot = (file: string): Buffer | null =>
       existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null;
+
     const incomplete = [
       folder + '/retarget/plan.json',
       folder + '/retarget/state.json',
@@ -212,10 +235,13 @@ test('completed handoff yields a frozen receipt and changed archive is held read
       archive,
       folder + '/retarget/custody/publication.tgz',
     ];
+
     const incompleteBefore = incomplete.map(snapshot);
     await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input));
+
     for (const [index, file] of incomplete.entries()) assert.deepEqual(snapshot(file), incompleteBefore[index]);
     await applyReleaseRetarget(value.input);
+
     const tracked = [
       folder + '/retarget/plan.json',
       folder + '/retarget/state.json',
@@ -225,6 +251,7 @@ test('completed handoff yields a frozen receipt and changed archive is held read
       archive,
       folder + '/retarget/custody/publication.tgz',
     ];
+
     const before = tracked.map(snapshot);
     const proof = await verifyCompletedReleaseRetargetHandoff(value.input);
     assert.ok(proof);
@@ -236,15 +263,18 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     assert.equal(Object.isFrozen(proof), true);
     assert.equal(Object.isFrozen(proof?.previous.pack_metadata), true);
     assert.equal(Object.isFrozen(proof?.current.pack_metadata[0]?.files), true);
+
     for (const [index, file] of tracked.entries()) assert.deepEqual(snapshot(file), before[index]);
 
     const planPath = folder + '/retarget/plan.json';
     const statePath = folder + '/retarget/state.json';
     const planBytes = readFileSync(path.join(value.root, planPath));
     const stateBytes = readFileSync(path.join(value.root, statePath));
+
     const plan = JSON.parse(planBytes.toString('utf8')) as Record<string, unknown> & {
       before: Array<{ sha256: string | null }>;
     };
+
     assert.ok(plan.before[2]);
     plan.before[2].sha256 = digest('false original release pointer');
     const resealedPlan = reseal(plan);
@@ -273,17 +303,20 @@ test('completed handoff yields a frozen receipt and changed archive is held read
 function reseal(value: Record<string, unknown>): Record<string, unknown> & { digest: string } {
   const body = { ...value };
   delete body.digest;
+
   return { ...body, digest: digest(releaseJSON(body)) };
 }
 
 test('inspect preserves a sealed unknown phase read-only and apply keeps the exact phase guard', async () => {
   const value = await fixture();
+
   try {
     await stageNativeRetargetCandidate({ root: value.root, operation, candidateFile: '.tmp/candidate.json' });
     await planReleaseRetarget({ root: value.root, operation, actor: 'isolated human controller' });
 
     const statePath = folder + '/retarget/state.json';
     const rawJSON: unknown = JSON.parse(readFileSync(path.join(value.root, statePath), 'utf8'));
+
     if (
       !isPlainRecord(rawJSON) ||
       Object.keys(rawJSON).sort().join() !==
@@ -299,7 +332,9 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
     write(value.root, statePath, releaseJSON(reseal({ ...rawJSON, phase: 'sealed-unknown-phase' })));
 
     const source = releaseSourceBinding(value.root, true);
+
     if (!source.observations) throw new Error('Fixture Source observation set is missing.');
+
     const protectedFiles = [
       ...new Set([
         ...source.observations.filter((entry) => entry.kind !== 'directory').map((entry) => entry.path),
@@ -313,6 +348,7 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
         ...retargetCustodyCopies(value.root, folder + '/retarget/custody'),
       ]),
     ];
+
     const before = protectedFiles.map((file) =>
       existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
     );
@@ -323,6 +359,7 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
       version,
       qualified: false,
     });
+
     for (const [index, file] of protectedFiles.entries())
       assert.deepEqual(
         existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
@@ -330,6 +367,7 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
       );
 
     await assert.rejects(applyReleaseRetarget(value.input), /repair phase UNKNOWN/);
+
     for (const [index, file] of protectedFiles.entries())
       assert.deepEqual(
         existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
@@ -342,8 +380,10 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
 
 function retargetCustodyCopies(root: string, directory: string): string[] {
   const absolute = path.join(root, directory);
+
   return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
     const child = directory + '/' + entry.name;
+
     return entry.isDirectory() ? retargetCustodyCopies(root, child) : [child];
   });
 }

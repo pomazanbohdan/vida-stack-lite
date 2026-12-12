@@ -12,6 +12,7 @@ export function createInitializationBundle(
 ): string {
   const bundleRoot = path.join(projectRoot, bundleDirectory);
   mkdirSync(bundleRoot, { recursive: true });
+
   for (const entry of entries) {
     cpSync(path.join(packageRoot, entry), path.join(bundleRoot, entry), {
       recursive: true,
@@ -19,5 +20,6 @@ export function createInitializationBundle(
       filter: (source) => isInventorySourceEntry(path.basename(source)),
     });
   }
+
   return bundleRoot;
 }

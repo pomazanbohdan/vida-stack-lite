@@ -38,6 +38,7 @@ test('clean publication holds both existing receipt locks under the live gate', 
     assertGateOnlyUnderInitAdmission(proof, root, workspace);
     await withCleanInitializationPublicationLocks(proof, root, workspace, async () => {
       publishCalls++;
+
       for (const receipt of [RUNTIME_INITIALIZATION_PATH, PROJECT_INITIALIZATION_PATH])
         await Promise.resolve(
           expect(

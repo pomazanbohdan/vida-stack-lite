@@ -13,13 +13,16 @@ import type { ObservedResearchRecordPlan } from '../src/research-decision.ts';
 const OPERATION = 'historical-normalization-resume';
 
 type HistoricalOwnerContext = ReturnType<typeof import('./runtime-config-rebind.ts').inspectHistoricalOwnerContext>;
+
 type ResumeMode = 'inspect' | 'apply' | 'resume';
+
 type ResumeBaseRequest = {
   readonly schema: 'HistoricalNormalizationResumeRequest/v1';
   readonly identity: WorkIdentity;
   readonly attempt: number;
   readonly action_id: string;
 };
+
 type ResumeArgs = {
   readonly mode: ResumeMode;
   readonly projectRoot: string;
@@ -27,6 +30,7 @@ type ResumeArgs = {
   readonly baselineConfig: string;
   readonly request: string;
 };
+
 type ResumeInspection = Record<string, unknown>;
 
 /** @param {Uint8Array} bytes */
@@ -91,6 +95,7 @@ function hasAllowedFileBindingPair(inspection: ResumeInspection, plan: ObservedR
     [plan.record_sha256, plan.changelog_pre_sha256],
     [plan.record_sha256, plan.changelog_sha256],
   ];
+
   return allowedPairs.some(
     ([record, changelog]) => inspection.record_binding === record && inspection.changelog_binding === changelog,
   );
@@ -106,6 +111,7 @@ function validateResumeInspection(
   if (!isInspectionRecord(supplied) || !isInspectionRecord(current)) fail('resume inspection is not an object');
   const suppliedStable = canonicalJsonDigest(withoutFileBindings(supplied));
   const currentStable = canonicalJsonDigest(withoutFileBindings(current));
+
   if (
     suppliedStable !== currentStable ||
     !hasAllowedFileBindingPair(supplied, plan) ||
@@ -125,20 +131,25 @@ function validateInspection(
   if (mode === 'apply') {
     if (canonicalJsonDigest(supplied) !== canonicalJsonDigest(current))
       fail('frozen original configuration, evidence, reserved plan or CAS changed after inspection');
+
     return;
   }
+
   validateResumeInspection(supplied, current, plan, canonicalJsonDigest);
 }
 
 /** @param {string[]} args */
 function parseFlagPairs(args: string[]): Record<string, string> {
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index];
     const value = args[index + 1];
+
     if (!flag?.startsWith('--') || Object.hasOwn(values, flag) || !value) fail('arguments invalid');
     values[flag] = value;
   }
+
   return values;
 }
 
@@ -174,6 +185,7 @@ function validateResumeArgs(values: Record<string, string>): ResumeArgs {
   const nativeSessionHandle = values['--native-session-handle'];
   const baselineConfig = values['--baseline-config'];
   const request = values['--request'];
+
   if (
     !isResumeMode(mode) ||
     typeof projectRoot !== 'string' ||
@@ -185,6 +197,7 @@ function validateResumeArgs(values: Record<string, string>): ResumeArgs {
     !areRepositoryRequests(baselineConfig, request)
   )
     fail('argument values missing');
+
   return { mode, projectRoot, nativeSessionHandle, baselineConfig, request };
 }
 
@@ -192,6 +205,7 @@ function validateResumeArgs(values: Record<string, string>): ResumeArgs {
 function parseArgs(args: string[]): ResumeArgs {
   if (args.length !== 10 || args.length % 2 !== 0)
     fail('requires exact mode, root, original owner, baseline and request arguments');
+
   return validateResumeArgs(parseFlagPairs(args));
 }
 
@@ -216,7 +230,9 @@ function requireHistoricalHostSnapshot(
     fail('current Work, Ledger or maintenance CAS differs from original owner inspection');
   const work = host.work;
   const ledger = host.ledger;
+
   if (!work || !ledger || !host.workVersion || !host.ledgerVersion) fail('current owner snapshot is incomplete');
+
   return { work, ledger, workVersion: host.workVersion, ledgerVersion: host.ledgerVersion };
 }
 
@@ -274,6 +290,7 @@ function requireHistoricalOwnerLease(
   const ticket = findHistoricalOwnerTicket(ledger, lease);
   const claims = findHistoricalOwnerClaims(ledger, base, lease);
   const claim = claims[0];
+
   if (
     !lease ||
     work.execution.status !== 'active' ||
@@ -283,14 +300,17 @@ function requireHistoricalOwnerLease(
     !claim
   )
     fail('original owner claim or retained expiry is not exact');
+
   if (!isExactHistoricalOwnerLease(lease, ticket, claim, nativeSessionHandle, canonicalJsonDigest))
     fail('original owner claim or retained expiry is not exact');
+
   return lease;
 }
 
 /** @param {unknown} value */
 function requireHistoricalIdentity(value: unknown): WorkIdentity {
   exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'], 'identity');
+
   if (
     typeof value.repository_id !== 'string' ||
     typeof value.integrations_digest !== 'string' ||
@@ -299,6 +319,7 @@ function requireHistoricalIdentity(value: unknown): WorkIdentity {
     !value.project_ids.every((projectId) => typeof projectId === 'string')
   )
     fail('request identity values are invalid');
+
   return {
     repository_id: value.repository_id,
     project_ids: value.project_ids,
@@ -315,6 +336,7 @@ function requireHistoricalBase(
 ): ResumeBaseRequest {
   const actionId = rawBase.action_id;
   const attempt = rawBase.attempt;
+
   if (
     rawBase.schema !== 'HistoricalNormalizationResumeRequest/v1' ||
     typeof actionId !== 'string' ||
@@ -326,6 +348,7 @@ function requireHistoricalBase(
     (mode === 'inspect' ? suppliedInspection !== undefined : !suppliedInspection)
   )
     fail('request schema, action or inspection is invalid');
+
   return {
     schema: 'HistoricalNormalizationResumeRequest/v1',
     identity: requireHistoricalIdentity(rawBase.identity),
@@ -345,6 +368,7 @@ function parseHistoricalRequest(
   const suppliedInspection = request.inspection;
   const rawBase = Object.fromEntries(Object.entries(request).filter(([key]) => key !== 'inspection'));
   exactKeys(rawBase, ['schema', 'identity', 'attempt', 'action_id'], 'request');
+
   return { suppliedInspection, base: requireHistoricalBase(rawBase, mode, suppliedInspection) };
 }
 
@@ -362,43 +386,55 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
   const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
   const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+
   const { resumeHistoricalObservedResearchResult, validateObservedResearchRecordPlan } =
     await import('../src/research-decision.ts');
+
   const access: SafeRepositoryAccess = requireSafeRepositoryAccess(root);
   const requestBytes = access.readBytes(values.request, 'historical normalization request');
   const { suppliedInspection, base } = parseHistoricalRequest(requestBytes, mode);
   const originalConfig = await import('../src/config/runtime-config.ts');
   const currentConfig: AgentRuntimeConfig = originalConfig.loadRuntimeConfig(root);
   const databasePath = sessionHandoffDatabasePath(root, currentConfig);
+
   const database = openCliWorkspaceDatabase(
     root,
     databasePath,
     deriveWorkspaceId(currentConfig.repository.repository_id, root),
     mode === 'inspect',
   );
+
   try {
     const workspaceId = deriveWorkspaceId(currentConfig.repository.repository_id, root);
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
+
     const inspectCurrent = (original: HistoricalOwnerContext) => {
       const host = store.readHostStateSnapshot(base.identity);
+
       const { work, ledger, workVersion, ledgerVersion } = requireHistoricalHostSnapshot(
         host,
         original,
         canonicalJsonDigest,
       );
+
       const lease = requireHistoricalOwnerLease(work, ledger, base, values.nativeSessionHandle, canonicalJsonDigest);
       const intake = readAdmittedSessionIntake(root, store, base.identity);
+
       if (intake.native_session_handle !== values.nativeSessionHandle) fail('original native owner handle differs');
       const state = original.journal.state;
+
       if (!state.source_scope || state.work_id !== base.identity.work_id || state.attempt !== base.attempt)
         fail('original Journal scope or attempt differs');
       const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
       const matches = items.filter((item) => item.request.action_id === base.action_id);
+
       if (matches.length !== 1) fail('original action is missing or ambiguous');
       const item = matches[0];
+
       if (!item) fail('original action is missing');
       const observation = item.observation;
       const activation = item.research_activation;
+
       if (
         !item.issue_id ||
         !observation ||
@@ -411,8 +447,10 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
       )
         fail('original action lacks its completed observation or reserved normalization');
       const plan = validateObservedResearchRecordPlan(item.research_normalization);
+
       if (plan.schema !== 'ObservedResearchRecordPlan/v1') fail('only the first reserved research record is supported');
       const binding = plan.binding;
+
       if (
         binding.work_id !== base.identity.work_id ||
         binding.attempt !== base.attempt ||
@@ -432,6 +470,7 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
         fail('reserved normalization binding differs from original owner state');
       const scopeBytes = access.readBytes(work.contracts.scope.path, 'historical accepted scope');
       const acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'historical accepted criteria');
+
       const result = buildObservedResearchResult({
         config: original.config,
         observation,
@@ -443,19 +482,24 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
         scopeBytes,
         acceptanceBytes,
       });
+
       if (result.digest !== plan.result_digest) fail('reserved result differs from its original observation');
       const acceptedScopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
       requireRecord(acceptedScopeValue, 'accepted Source scope');
       const attribution = acceptedScopeValue.attribution;
       requireRecord(attribution, 'accepted Source scope attribution');
+
       if (typeof attribution.pointer !== 'string') fail('accepted Source operation reference is missing');
       const originalOperationReference = attribution.pointer;
+
       const recordBytes = access.fileExists(plan.record_path, 'reserved research record')
         ? access.readBytes(plan.record_path, 'reserved research record')
         : null;
+
       const changelogBytes = access.fileExists(plan.changelog_path, 'research changelog')
         ? access.readBytes(plan.changelog_path, 'research changelog')
         : null;
+
       return {
         original,
         host,
@@ -494,8 +538,10 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
         },
       };
     };
+
     const firstOriginal = inspectHistoricalOwnerContext(root, values.baselineConfig, base.identity, base.attempt);
     const current = inspectCurrent(firstOriginal);
+
     if (mode === 'inspect')
       return {
         status: 'historical_normalization_resume_inspected',
@@ -509,15 +555,18 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
         runtime_acceptance: false,
       };
     validateInspection(mode, suppliedInspection, current.inspection, current.plan, canonicalJsonDigest);
+
     if (!access.readBytes(values.request, 'historical request stability').equals(requestBytes))
       fail('frozen request changed before resume');
     const latestOriginal = inspectHistoricalOwnerContext(root, values.baselineConfig, base.identity, base.attempt);
     const latest = inspectCurrent(latestOriginal);
+
     try {
       validateInspection(mode, suppliedInspection, latest.inspection, latest.plan, canonicalJsonDigest);
     } catch {
       fail('original evidence changed after inspection');
     }
+
     const result = await resumeHistoricalObservedResearchResult({
       root,
       feature: latestOriginal.config.research_decision,
@@ -535,6 +584,7 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
       expectedJournal: latest.inspection.expectedJournal,
       expectedMaintenanceGeneration: latest.inspection.expectedMaintenanceGeneration,
     });
+
     return {
       status: 'historical_normalization_resumed',
       record_path: result.recordPath,

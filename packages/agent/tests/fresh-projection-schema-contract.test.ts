@@ -90,13 +90,16 @@ function expectFreshOperationShape(database: Database): void {
   const indexes = database.query<TableIndex, []>(`PRAGMA index_list(${operationTable})`).all();
   const workIndex = indexes.find((index) => index.name === projectionIndex);
   expect(workIndex).toBeDefined();
+
   if (!workIndex) throw new Error('fresh projection index is missing');
   expect(BigInt(workIndex.unique)).toBe(0n);
   expect(BigInt(workIndex.partial)).toBe(0n);
+
   const workKeys = database
     .query<IndexKey, []>(`PRAGMA index_xinfo(${projectionIndex})`)
     .all()
     .filter((column) => BigInt(column.key) === 1n);
+
   expect(workKeys.map((column) => column.name)).toEqual(['workspace_id', 'work_id', 'operation_id']);
   expect(workKeys.map((column) => BigInt(column.seqno))).toEqual([0n, 1n, 2n]);
   expect(workKeys.every((column) => BigInt(column.desc) === 0n && column.coll === 'BINARY')).toBe(true);
@@ -105,8 +108,10 @@ function expectFreshOperationShape(database: Database): void {
     if (BigInt(index.unique) !== 1n || BigInt(index.partial) !== 0n) return false;
     const name = index.name.replaceAll('"', '""');
     const keys = database.query<RequestIndexKey, []>(`PRAGMA index_info("${name}")`).all();
+
     return keys.map((column) => column.name).join(',') === 'workspace_id,request_id';
   });
+
   expect(requestUnique).toBeDefined();
   expect(
     BigInt(database.query<CountRow, []>(`SELECT COUNT(*) AS count FROM ${operationTable}`).get()?.count ?? -1),
@@ -119,6 +124,7 @@ function expectFreshServiceCustodyShape(database: Database): void {
       "SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master WHERE type='table' AND name='agent_host_service_operation_custody'",
     )
     .all();
+
   expect(actual).toEqual([
     {
       type: 'table',
@@ -236,13 +242,16 @@ describe('fresh task-source work projection schema contract', () => {
       authority_digest: '4'.repeat(64),
       token_digest: '5'.repeat(64),
     });
+
     const database = Database.deserialize(Buffer.from(image.bytes_base64, 'base64'), {
       strict: true,
       safeIntegers: true,
     });
+
     try {
       expectFreshOperationShape(database);
       expectFreshServiceCustodyShape(database);
+
       for (const entry of image.database_schema.filter((item) => item.type === 'table')) {
         const table = entry.name.replaceAll('"', '""');
         const count = database.query<CountRow, []>(`SELECT COUNT(*) AS count FROM "${table}"`).get()?.count;
@@ -255,6 +264,7 @@ describe('fresh task-source work projection schema contract', () => {
 
   test('denies an existing legacy operation table without silently rewriting it', () => {
     const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
     try {
       makeLegacyOperationTable(database);
       const before = schemaSnapshot(database);
@@ -267,6 +277,7 @@ describe('fresh task-source work projection schema contract', () => {
 
   test('rejects a malformed projection and rolls back any attempted index creation', () => {
     const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
     try {
       makeMalformedProjectionTable(database);
       const before = schemaSnapshot(database);
@@ -292,22 +303,26 @@ function sha256(bytes: Uint8Array): string {
 
 function closedImage(database: Database): ClosedDatabaseImage {
   const bytes = Buffer.from(database.serialize());
+
   return { device: 'fixture-device', inode: 'fixture-inode', size: bytes.byteLength, sha256: sha256(bytes), bytes };
 }
 
 function rowsSnapshot(database: Database, tables: readonly string[]): TableRowsSnapshot[] {
   return tables.map((table) => {
     const quoted = '"' + table.replaceAll('"', '""') + '"';
+
     const columns = database
       .query<{ name: string; hidden: number | bigint }, []>('PRAGMA table_xinfo(' + quoted + ')')
       .all()
       .filter((column) => BigInt(column.hidden) === 0n)
       .map((column) => column.name);
+
     const rows = database
       .query(
         'SELECT ' + columns.map((column) => '"' + column.replaceAll('"', '""') + '"').join(',') + ' FROM ' + quoted,
       )
       .values() as SqlValue[][];
+
     return {
       table,
       columns,
@@ -331,13 +346,18 @@ function logicalRowsDigest(snapshots: readonly TableRowsSnapshot[]): string {
     rows: snapshot.rows
       .map((row) => {
         const serialized = canonicalize(row);
+
         if (serialized === undefined) throw new Error('captured row could not be canonicalized');
+
         return serialized;
       })
       .sort(),
   }));
+
   const serialized = canonicalize(parts);
+
   if (serialized === undefined) throw new Error('captured table rows could not be canonicalized');
+
   return sha256(Buffer.from(serialized, 'utf8'));
 }
 
@@ -350,10 +370,12 @@ async function makeMastraImage(): Promise<{
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
   const client = createInMemoryBunSqliteClient(database);
   const storage = new LibSQLStore({ id: 'service-custody-producer-fixture', client });
+
   try {
     await storage.init();
     await client.settle();
     const memory = await storage.getStore('memory');
+
     if (!memory) throw new Error('Mastra memory store is unavailable');
     await memory.saveThread({
       thread: {
@@ -371,6 +393,7 @@ async function makeMastraImage(): Promise<{
     const rows = rowsSnapshot(database, tables);
     expect(rows.some((table) => table.rows.some((row) => row.includes('producer-mastra-thread')))).toBe(true);
     expect(rows.some((table) => table.rows.length > 0)).toBe(true);
+
     return { image: closedImage(database), schema, rows, rowsDigest: logicalRowsDigest(rows) };
   } finally {
     await storage.close();
@@ -385,6 +408,7 @@ function makeHostImage(serviceTable: 'absent' | 'malformed' | 'populated' | 'cor
   rowsDigest: string;
 } {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database
@@ -396,10 +420,12 @@ function makeHostImage(serviceTable: 'absent' | 'malformed' | 'populated' | 'cor
     database
       .query('INSERT INTO producer_blob_integer_fixture VALUES(?,?,?)')
       .run('blob-row', 9007199254740993n, Buffer.from([0, 1, 127, 128, 255]));
+
     if (serviceTable === 'corrupt') {
       database.exec('PRAGMA ignore_check_constraints=ON');
       database.exec('UPDATE producer_blob_integer_fixture SET ordinal=-1');
     }
+
     if (serviceTable === 'malformed') {
       database.exec('CREATE TABLE ' + custodyTable + '(workspace_id TEXT NOT NULL,phase TEXT NOT NULL)');
     } else if (serviceTable === 'populated') {
@@ -424,9 +450,11 @@ function makeHostImage(serviceTable: 'absent' | 'malformed' | 'populated' | 'cor
           null,
         );
     }
+
     const schema = schemaSnapshot(database);
     const tables = schema.filter((entry) => entry.type === 'table').map((entry) => entry.name);
     const rows = rowsSnapshot(database, tables);
+
     return { image: closedImage(database), schema, rows, rowsDigest: logicalRowsDigest(rows) };
   } finally {
     database.close(true);
@@ -452,6 +480,7 @@ function deserialize(bytesBase64: string): Database {
 function expectCustodyChecksAndRestoreEmpty(database: Database): void {
   const table = 'agent_host_service_operation_custody';
   const insert = database.query('INSERT INTO ' + table + ' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+
   const control = [
     'a'.repeat(64),
     'release-worker',
@@ -469,6 +498,7 @@ function expectCustodyChecksAndRestoreEmpty(database: Database): void {
     null,
     null,
   ] as const;
+
   insert.run(...control);
   expect(BigInt(database.query<CountRow, []>('SELECT COUNT(*) AS count FROM ' + table).get()?.count ?? -1)).toBe(1n);
 
@@ -490,24 +520,29 @@ function expectCustodyChecksAndRestoreEmpty(database: Database): void {
     ['positive revision', 5, 0, 'CHECK constraint failed: revision>0'],
     ['positive launch PID', 8, 0, 'CHECK constraint failed: launch_pid IS NULL OR launch_pid>0'],
   ] as const;
+
   for (const [label, index, value, expectedError] of violations) {
     const invalid: (string | number | null)[] = [...control];
     invalid[2] = 'check-invalid-' + label.replaceAll(' ', '-');
     invalid[index] = value;
     database.exec('SAVEPOINT custody_check_case');
+
     try {
       let caught: unknown;
+
       try {
         insert.run(...invalid);
       } catch (error) {
         caught = error;
       }
+
       expect(caught).toBeInstanceOf(Error);
       expect((caught as Error).message).toBe(expectedError);
     } finally {
       database.exec('ROLLBACK TO custody_check_case');
       database.exec('RELEASE custody_check_case');
     }
+
     expect(BigInt(database.query<CountRow, []>('SELECT COUNT(*) AS count FROM ' + table).get()?.count ?? -1)).toBe(1n);
   }
 
@@ -534,15 +569,18 @@ describe('existing storage service custody producer', () => {
     const mastra = await makeMastraImage();
     const hostBefore = Buffer.from(host.image.bytes);
     const mastraBefore = Buffer.from(mastra.image.bytes);
+
     const unified = await prepareUnifiedExistingStorageImage(
       host.image,
       mastra.image,
       binding(host.image, mastra.image),
     );
+
     expect(Buffer.from(host.image.bytes)).toEqual(hostBefore);
     expect(Buffer.from(mastra.image.bytes)).toEqual(mastraBefore);
 
     const merged = deserialize(unified.bytes_base64);
+
     try {
       const mergedSchema = schemaSnapshot(merged);
       expect(
@@ -566,16 +604,19 @@ describe('existing storage service custody producer', () => {
       expect(unified.mastra_rows_digest).toBe(mastra.rowsDigest);
       expectFreshServiceCustodyShape(merged);
       expectCustodyChecksAndRestoreEmpty(merged);
+
       const sentinel = merged
         .query<{ payload: string; digest: string }, []>(
           'SELECT payload,digest FROM vida_workspace_storage_migration WHERE id=1',
         )
         .get();
+
       const sentinelPayload = canonicalize({
         ...binding(host.image, mastra.image),
         host_rows_digest: host.rowsDigest,
         mastra_rows_digest: mastra.rowsDigest,
       });
+
       if (sentinelPayload === undefined)
         throw new Error('independent migration sentinel payload is not canonicalizable');
       expect(sentinel).toEqual({ payload: sentinelPayload, digest: sha256(Buffer.from(sentinelPayload, 'utf8')) });

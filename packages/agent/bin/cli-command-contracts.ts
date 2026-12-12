@@ -1,7 +1,9 @@
 // Pure CLI contracts shared by the public dispatcher, command parsers, and help.
 export function freezeCliDeclaration<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
+
   for (const child of Object.values(value as Record<string, unknown>)) freezeCliDeclaration(child);
+
   return Object.freeze(value);
 }
 
@@ -25,10 +27,13 @@ const configureModeExamples = {
 } satisfies Record<(typeof configureModes)[number], string>;
 
 const cleanInitializationSelection = '--project-root /workspace/app --repository example --project app=.';
+
 const cleanInitializationApproval =
   '--operation-id 00000000-0000-4000-8000-000000000001 --approve-plan ' + 'a'.repeat(64);
+
 const cleanInitializationRecovery =
   '--project-root /workspace/app ' + cleanInitializationApproval + ' --pending-sha256 ' + 'b'.repeat(64);
+
 const cleanInitializationModeExamples = {
   plan: 'vida-agent clean-init plan ' + cleanInitializationSelection,
   inspect: 'vida-agent clean-init inspect --project-root /workspace/app',
@@ -266,6 +271,7 @@ export const cliCommandContracts = freezeCliDeclaration({
 });
 
 type InitOption = (typeof cliCommandContracts.init.options)[number];
+
 export interface InitOptions {
   projects: string[];
   reconcileExisting?: boolean;
@@ -276,34 +282,44 @@ export interface InitOptions {
 }
 
 export const initUsage = `Usage: ${cliCommandContracts.init.syntax}`;
+
 const initOptionByName = new Map<string, InitOption>(
   cliCommandContracts.init.options.map((option) => [option.name, option]),
 );
 
 export function parseInitArguments(args: readonly string[]): InitOptions | undefined {
   const values: InitOptions = { projects: [] };
+
   for (let index = 0; index < args.length; index += 1) {
     const option = initOptionByName.get(args[index] ?? '');
+
     if (!option) return undefined;
+
     if (option.arity === 0) {
       if (values.reconcileExisting) return undefined;
       values.reconcileExisting = true;
       continue;
     }
+
     const value = args[index + 1];
+
     if (typeof value !== 'string' || value === '') return undefined;
+
     if (option.name === '--project') values.projects.push(value);
     else {
       if (Object.hasOwn(values, option.name)) return undefined;
       values[option.name] = value;
     }
+
     index += 1;
   }
+
   return values;
 }
 
 export const cliCommandNames = Object.freeze(Object.keys(cliCommandContracts));
 /** Internal argument counts include the leading --help selector. */
+
 export const cliHelpSelectorLimits: Readonly<{
   default: number;
   commands: Readonly<Record<string, number>>;
@@ -313,6 +329,7 @@ export const cliHelpSelectorLimits: Readonly<{
   commands: { 'reconcile-artifacts': 3, run: 2, 'development-controller': 2, 'clean-init': 2, configure: 2 },
   routes: { 'reconcile-artifacts/runtime-code': 4 },
 });
+
 const cliCommands = new Set(cliCommandNames.filter((name) => !['help', 'instructions', 'version'].includes(name)));
 export const cliCommandSet = Object.freeze({ has: (name: string) => cliCommands.has(name) });
 

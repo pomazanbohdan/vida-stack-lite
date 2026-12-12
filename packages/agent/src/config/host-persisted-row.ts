@@ -54,19 +54,24 @@ interface DecodedPayload {
 
 function sqlText(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`workspace SQL ${label} must be text`);
+
   return value;
 }
 
 function sqlPositiveInteger(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
     throw new Error(`workspace SQL ${label} must be a positive safe integer`);
+
   return value;
 }
 
 function expectedProjection(table: WorkspaceSqlTable): readonly string[] {
   const base = ['workspace_id', 'revision', 'payload', 'digest', 'raw_payload_bytes'];
+
   if (table === 'agent_host_state') return [...base, 'kind', 'id'];
+
   if (table === 'agent_host_mastra_session_ledger') return [...base, 'work_id', 'attempt'];
+
   if (table === 'agent_host_governance') return [...base, 'store_id', 'kind', 'record_key'];
   throw new Error('workspace SQL table is unsupported');
 }
@@ -78,6 +83,7 @@ export function snapshotWorkspaceSqlProjection(
 ): Record<string, unknown> {
   if (!isPlainRecord(input)) throw new Error(`workspace SQL ${table} row is not a plain record`);
   const keys = Reflect.ownKeys(input);
+
   if (
     keys.some((key) => typeof key !== 'string') ||
     keys.sort((a, b) => String(a).localeCompare(String(b))).join('|') !==
@@ -85,17 +91,21 @@ export function snapshotWorkspaceSqlProjection(
   )
     throw new Error(`workspace SQL ${table} projection differs`);
   const row: Record<string, unknown> = {};
+
   for (const key of expected) {
     const descriptor = Object.getOwnPropertyDescriptor(input, key);
+
     if (!descriptor || !Object.hasOwn(descriptor, 'value'))
       throw new Error(`workspace SQL ${table} projection contains an accessor`);
     row[key] = descriptor.value;
   }
+
   return row;
 }
 
 function sqlCounter(value: unknown, label: string): number {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+
   if (typeof value === 'bigint' && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
   throw new Error(`workspace SQL ${label} is invalid`);
 }
@@ -118,8 +128,10 @@ function preflightPersistedJson(database: Database, payload: string, table: stri
     ['node_count', 'max_depth'],
     `${table} JSON structure`,
   );
+
   const nodeCount = sqlCounter(summary.node_count, `${table}.node_count`);
   const maxDepth = sqlCounter(summary.max_depth, `${table}.max_depth`);
+
   if (nodeCount > maxNodes || maxDepth > MAX_CANONICAL_DEPTH)
     throw new Error(`workspace SQL ${table} JSON structural budget exceeded`);
 }
@@ -132,25 +144,32 @@ function decodePayload(
   maxNodes = MAX_CANONICAL_NODES,
 ): DecodedPayload {
   const payload = sqlText(payloadValue, `${table}.payload`);
+
   if (payload.length > MAX_CANONICAL_BYTES) throw new Error(`workspace SQL ${table} payload text is oversized`);
+
   if (!(bytesValue instanceof Uint8Array) || bytesValue.byteLength > MAX_CANONICAL_BYTES)
     throw new Error(`workspace SQL ${table} payload bytes are invalid or oversized`);
   const payloadBytes = new Uint8Array(bytesValue);
   let decodedText: string;
+
   try {
     decodedText = new TextDecoder('utf-8', { fatal: true }).decode(payloadBytes);
   } catch {
     throw new Error(`workspace SQL ${table} payload UTF-8 is invalid`);
   }
+
   const encodedText = new TextEncoder().encode(payload);
+
   if (
     decodedText !== payload ||
     encodedText.byteLength !== payloadBytes.byteLength ||
     !encodedText.every((byte, index) => byte === payloadBytes[index])
   )
     throw new Error(`workspace SQL ${table} payload bytes differ from text`);
+
   if (database) preflightPersistedJson(database, decodedText, table, maxNodes);
   const value: unknown = JSON.parse(decodedText);
+
   return { payload, payloadBytes, value };
 }
 
@@ -179,8 +198,10 @@ function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): Wor
 function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): WorkspaceSqlColumns {
   if (table === 'agent_host_state') {
     if (row.kind !== 'work' && row.kind !== 'ledger') throw new Error('workspace SQL Host state kind is invalid');
+
     return { table, kind: row.kind, id: sqlText(row.id, `${table}.id`) };
   }
+
   if (table === 'agent_host_mastra_session_ledger') {
     return {
       table,
@@ -188,6 +209,7 @@ function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): Wor
       attempt: sqlPositiveInteger(row.attempt, `${table}.attempt`),
     };
   }
+
   return {
     table,
     store_id: sqlText(row.store_id, `${table}.store_id`),
@@ -198,6 +220,7 @@ function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): Wor
 
 function integrityDigest(columns: WorkspaceSqlColumns, revision: number, workspaceId: string, value: unknown): string {
   if (columns.table === 'agent_host_state' && columns.kind === 'ledger') return coordinationLedgerDigest(value);
+
   if (columns.table === 'agent_host_governance')
     return canonicalJsonDigest({
       workspace_id: workspaceId,
@@ -207,6 +230,7 @@ function integrityDigest(columns: WorkspaceSqlColumns, revision: number, workspa
       revision,
       payload: value,
     });
+
   return canonicalJsonDigest(value);
 }
 
@@ -247,13 +271,16 @@ export function decodeWorkspaceSqlRow(
 ): WorkspaceSqlRow {
   const row = snapshotWorkspaceSqlProjection(input, expectedProjection(table), table);
   const workspaceId = sqlText(row.workspace_id, `${table}.workspace_id`);
+
   if (workspaceId !== expectedWorkspace) throw new Error(`workspace SQL ${table} row belongs to another workspace`);
   const revision = sqlPositiveInteger(row.revision, `${table}.revision`);
   const columns = sqlColumns(table, row);
   const payload = decodePayload(row.payload, row.raw_payload_bytes, table, database, persistedNodeLimit(columns));
   const digest = sqlText(row.digest, `${table}.digest`);
+
   if (digest !== integrityDigest(columns, revision, workspaceId, payload.value))
     throw new Error(`workspace SQL ${table} row integrity differs`);
+
   return { workspace_id: workspaceId, revision, digest, ...payload, ...columns };
 }
 
@@ -276,6 +303,7 @@ export function readWorkspaceMastraSqlRow(
       ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
     [workspaceId, workId, attempt],
   );
+
   return row === null ? null : decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database);
 }
 
@@ -292,6 +320,7 @@ export function readLatestWorkspaceMastraSqlRow(
       ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? ORDER BY attempt DESC LIMIT 1',
     [workspaceId, workId],
   );
+
   return row === null ? null : decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database);
 }
 
@@ -303,7 +332,9 @@ export function readSelectedWorkspaceMastraSqlRow(
   attempt?: number,
 ): WorkspaceMastraSqlRow | null {
   if (attempt === undefined) return readLatestWorkspaceMastraSqlRow(database, workspaceId, workId);
+
   if (!Number.isSafeInteger(attempt) || attempt < 1) throw new Error('workspace SQL session attempt is invalid');
+
   return readWorkspaceMastraSqlRow(database, workspaceId, workId, attempt);
 }
 
@@ -321,5 +352,6 @@ export function readWorkspaceStateSqlRow(
       ' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?',
     [workspaceId, kind, id],
   );
+
   return row === null ? null : decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database);
 }

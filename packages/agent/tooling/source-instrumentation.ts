@@ -14,11 +14,13 @@ function enterWithPrivateMethods(path: ProgramPath, visitor: ReturnType<typeof p
       methods.push(method);
     },
   });
+
   try {
     for (const method of methods) {
       method.node.type = 'ClassMethod';
       method.type = 'ClassMethod';
     }
+
     visitor.enter(path);
   } finally {
     for (const method of methods) {
@@ -35,6 +37,7 @@ export function instrumentSource(
   observeOriginalAst?: (ast: unknown) => void,
 ): { code: string; fileCoverage: FileCoverageData } {
   let fileCoverage: FileCoverageData | undefined;
+
   const transformed = transformSync(source, {
     filename: file,
     configFile: false,
@@ -49,6 +52,7 @@ export function instrumentSource(
     plugins: [
       (api) => {
         const visitor = programVisitor(api.types, file, { coverageVariable: '__vidaAgentCoverage__' });
+
         return {
           visitor: {
             Program: {
@@ -65,7 +69,9 @@ export function instrumentSource(
       },
     ],
   });
+
   if (typeof transformed?.code !== 'string' || !fileCoverage)
     throw new Error('Source instrumentation did not produce a fresh coverage map: ' + file);
+
   return { code: transformed.code, fileCoverage: structuredClone(fileCoverage) };
 }

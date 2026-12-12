@@ -16,11 +16,13 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-init-binding-')));
+
   const request = {
     projectRoot: root,
     repository: 'binding-repo',
     projectMappings: ['agent=agent', 'codex=codex', 'powers=powers'],
   };
+
   return { root, request };
 }
 
@@ -39,8 +41,10 @@ test('captures only package facts before consumer targets exist', () => {
 test('fresh gate preparation binds the same executing package facts', async () => {
   const { root, request } = fixture();
   const binding = captureInitializationRuntimeBinding();
+
   for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
   const workspace = deriveWorkspaceId(request.repository, root);
+
   const clean =
     JSON.stringify({
       schema: 'ConsumerCleanInitializationOperation/v1',
@@ -50,6 +54,7 @@ test('fresh gate preparation binds the same executing package facts', async () =
       root,
       workspace_id: workspace,
     }) + '\n';
+
   writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
   await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
     const before = readdirSync(path.join(root, '.agent')).sort();
@@ -67,6 +72,7 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
     const originalAccess = safeAccess.requireSafeRepositoryAccess;
     let altered = 0;
     let unsafeCalls = 0;
+
     const unsafe = new Set([
       'prepareExclusiveCreation',
       'ensureDirectory',
@@ -85,9 +91,12 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
       'withExclusiveLockAsync',
       'compareReserveReplace',
     ]);
+
     const accessSpy = spyOn(safeAccess, 'requireSafeRepositoryAccess').mockImplementation((target) => {
       const access = originalAccess(target);
+
       if (path.resolve(target) !== packageRoot) return access;
+
       return new Proxy(access, {
         get(object, property, receiver) {
           if (typeof property === 'string' && unsafe.has(property))
@@ -95,19 +104,25 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
               unsafeCalls++;
               throw new Error('unsafe test call');
             };
+
           const observed: unknown = Reflect.get(object, property, receiver);
+
           return observed;
         },
       });
     });
+
     const spy = spyOn(runtimeConfig, 'readRuntimePackageResourceBytes').mockImplementation(
       (access, target, label, maxBytes) => {
         const bytes = original(access, target, label, maxBytes);
+
         if (target !== resource || label !== 'initialization resource') return bytes;
         altered++;
+
         return Buffer.concat([bytes, Buffer.from('\n')]);
       },
     );
+
     try {
       expect(() => captureInitializationRuntimeBinding()).toThrow('Executing initialization resource changed');
       expect(altered).toBe(1);
@@ -121,8 +136,10 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
 
 test('prepared route rejects a package directory identity drift before publishing', async () => {
   const { root, request } = fixture();
+
   for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
   const workspace = deriveWorkspaceId(request.repository, root);
+
   const clean =
     JSON.stringify({
       schema: 'ConsumerCleanInitializationOperation/v1',
@@ -132,23 +149,30 @@ test('prepared route rejects a package directory identity drift before publishin
       root,
       workspace_id: workspace,
     }) + '\n';
+
   writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
   await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
     const before = readdirSync(path.join(root, '.agent')).sort();
     const original = safeAccess.requireSafeRepositoryAccess;
     let packageIdentities = 0;
+
     const spy = spyOn(safeAccess, 'requireSafeRepositoryAccess').mockImplementation((target) => {
       const access = original(target);
+
       if (path.resolve(target) !== packageRoot) return access;
+
       return {
         ...access,
         directoryIdentity(name, label) {
           const identity = access.directoryIdentity(name, label);
+
           if (name === '.' && label === 'runtime package' && ++packageIdentities === 2) return identity + '-drift';
+
           return identity;
         },
       };
     });
+
     try {
       expect(() => prepareInitializationUnderAdmission(proof, request, hash(clean))).toThrow(
         'Executing initialization package changed',

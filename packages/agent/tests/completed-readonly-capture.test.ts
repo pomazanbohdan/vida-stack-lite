@@ -32,6 +32,7 @@ test('completed readonly capture denies unadmitted source before observation or 
     }),
   );
   const phases: string[] = [];
+
   const failure: unknown = await rejectionReason(
     runCompletedReadOnlyCapture(
       {
@@ -43,6 +44,7 @@ test('completed readonly capture denies unadmitted source before observation or 
       { onPhase: (phase) => phases.push(phase) },
     ),
   );
+
   expect(failure).toMatchObject({ code: 'ENOENT', path: admissionIntent });
   expect(phases).toEqual([]);
   expect(existsSync(reportPath)).toBe(false);
@@ -64,6 +66,7 @@ test('completed readonly capture rejects an invalid active selector before readi
     }),
   );
   const phases: string[] = [];
+
   const failure: unknown = await rejectionReason(
     runCompletedReadOnlyCapture(
       {
@@ -75,6 +78,7 @@ test('completed readonly capture rejects an invalid active selector before readi
       { onPhase: (phase) => phases.push(phase) },
     ),
   );
+
   expect(failure).toBeInstanceOf(Error);
   expect((failure as Error).message).toContain('selected generation invalid');
   expect(phases).toEqual([]);

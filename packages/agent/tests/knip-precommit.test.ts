@@ -15,12 +15,15 @@ test('accepts the locked native lint helper nested under its wrapper without a f
   const root = fixture();
   const dependencies = mkdtempSync(path.join(tmpdir(), 'vida-isolated-lint-dependencies-'));
   let passed = false;
+
   try {
     const installed = path.resolve(import.meta.dirname, '../node_modules');
+
     for (const entry of readdirSync(installed)) {
       if (entry === 'oxlint-tsgolint' || entry === '@oxlint-tsgolint') continue;
       symlinkSync(path.join(installed, entry), path.join(dependencies, entry), 'junction');
     }
+
     const requireFromPackage = createRequire(path.resolve(import.meta.dirname, '../package.json'));
     const wrapperMetadata = requireFromPackage.resolve('oxlint-tsgolint/package.json');
     const requireFromWrapper = createRequire(wrapperMetadata);
@@ -58,7 +61,9 @@ test('native formatter and checker bypass same-named package scripts without cha
     fmt: 'bun -e "throw new Error(\'shadow formatter must not run\')"',
     check: 'bun -e "throw new Error(\'shadow checker must not run\')"',
   });
+
   let completed = false;
+
   try {
     const index = readFileSync(path.join(root, '.git/index'));
     let guarded = false;
@@ -76,6 +81,7 @@ test('native formatter and checker bypass same-named package scripts without cha
 
 test('accepts a clean staged fixture while preserving a broken unstaged version', async () => {
   const root = fixture();
+
   try {
     const index = readFileSync(path.join(root, '.git/index'));
     const file = path.join(root, 'packages/agent/src/index.ts');
@@ -99,10 +105,13 @@ test.skipIf(process.platform === 'win32')(
     const root = fixture();
     const commandDirectory = mkdtempSync(path.join(tmpdir(), 'vida-bun-only-path-'));
     const originalPath = process.env.PATH;
+
     try {
       const git = Bun.which('git');
+
       if (git === null) throw new Error('git is required by the staged fixture');
       const astGrep = Bun.which('ast-grep');
+
       if (astGrep === null) throw new Error('ast-grep is required by the staged fixture');
       symlinkSync(git, path.join(commandDirectory, 'git'));
       symlinkSync(astGrep, path.join(commandDirectory, 'ast-grep'));
@@ -123,6 +132,7 @@ test.skipIf(process.platform === 'win32')(
 
 test('blocks staged Knip findings and missing pins before later gates, without changing the index', async () => {
   const root = fixture();
+
   try {
     const file = path.join(root, 'packages/agent/src/orphan.ts');
     writeFileSync(file, 'export const orphan = true;\n');
@@ -153,6 +163,7 @@ test('blocks staged Knip findings and missing pins before later gates, without c
 
 test('rejects a parser lock mismatch before invoking the focused-test guard', async () => {
   const root = fixture();
+
   try {
     const file = path.join(root, 'packages/agent/bun.lock');
     const lock = JSON.parse(readFileSync(file, 'utf8')) as { packages: Record<string, unknown[]> };
@@ -176,10 +187,12 @@ test('rejects a parser lock mismatch before invoking the focused-test guard', as
 
 test('rejects a native lint helper without its locked wrapper dependency edge before later gates', async () => {
   const root = fixture();
+
   try {
     const file = path.join(root, 'packages/agent/bun.lock');
     const lock = JSON.parse(readFileSync(file, 'utf8')) as { packages: Record<string, unknown[]> };
     const wrapper = lock.packages['oxlint-tsgolint'];
+
     if (!wrapper) throw new Error('fixture lint wrapper is missing');
     wrapper[2] = { optionalDependencies: {} };
     writeFileSync(file, JSON.stringify(lock));
@@ -201,6 +214,7 @@ test('rejects a native lint helper without its locked wrapper dependency edge be
 
 test('rejects staged native TypeScript helper errors while preserving a valid unstaged version', async () => {
   const root = fixture(['src/index.ts', 'tests/helpers/compiler-input.ts']);
+
   try {
     const helper = 'packages/agent/tests/helpers/compiler-input.ts';
     const helperPath = path.join(root, helper);
@@ -231,6 +245,7 @@ test('rejects staged native TypeScript helper errors while preserving a valid un
 
 test('accepts a valid staged TypeScript helper while preserving an invalid unstaged version', async () => {
   const root = fixture(['src/index.ts', 'tests/helpers/compiler-input.ts']);
+
   try {
     const helper = 'packages/agent/tests/helpers/compiler-input.ts';
     const helperPath = path.join(root, helper);

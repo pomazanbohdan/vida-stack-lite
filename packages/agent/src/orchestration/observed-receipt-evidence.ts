@@ -18,11 +18,13 @@ const relativePath = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*(?:#[A-Za-z0-9._~:/;
 export function validateObservedEvidenceReferences(references: readonly string[]): void {
   if (!Array.isArray(references) || references.length < 1 || references.length > 64)
     throw new Error('observed evidence references are missing or unbounded');
+
   for (const reference of references) {
     if (typeof reference !== 'string' || reference.length < 1 || reference.length > 512)
       throw new Error('observed evidence reference is invalid');
     const locator = reference.includes('://') ? reference.slice(reference.indexOf('://') + 3) : reference;
     const valid = reference.includes('://') ? internalReference.test(reference) : relativePath.test(reference);
+
     if (!valid || reference.includes('\\') || locator.split(/[/#]/).some((part) => part === '.' || part === '..'))
       throw new Error('observed evidence reference is not a safe internal citation');
   }
@@ -43,6 +45,7 @@ export function observedReceiptEvidenceReference(
       item.observation.output_digest === observationDigest &&
       item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
   );
+
   if (
     matches.length !== 1 ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(journal.state.run_id) ||
@@ -50,6 +53,7 @@ export function observedReceiptEvidenceReference(
     !/^[a-f0-9]{64}$/.test(observationDigest)
   )
     throw new Error('receipt evidence has no unique persisted observation');
+
   return `artifact://session-observation/${journal.state.run_id}/${actionId}/${observationDigest}`;
 }
 
@@ -58,8 +62,10 @@ type ObservationMultiplicity = { count: number; malformed: boolean; validatedIte
 /** Count the same broad population as observedReceiptEvidenceReference, including failed/foreign duplicates. */
 function observationMultiplicity(items: readonly MastraLedgerItem[]): ReadonlyMap<string, ObservationMultiplicity> {
   const counts = new Map<string, ObservationMultiplicity>();
+
   for (const item of items) {
     const observation = item.observation;
+
     if (
       item.issue_id === null ||
       !observation ||
@@ -70,6 +76,7 @@ function observationMultiplicity(items: readonly MastraLedgerItem[]): ReadonlyMa
     const key = JSON.stringify([item.request.action_id, observation.output_digest]);
     const entry = counts.get(key) ?? { count: 0, malformed: false, validatedItem: null };
     counts.set(key, entry);
+
     try {
       if (observation.output_digest === canonicalJsonDigest(observation.summary)) {
         entry.count++;
@@ -80,6 +87,7 @@ function observationMultiplicity(items: readonly MastraLedgerItem[]): ReadonlyMa
       entry.malformed = true;
     }
   }
+
   return counts;
 }
 
@@ -90,6 +98,7 @@ function preparationObservationMatches(
   joinedPriorConfigDigest: string | null,
 ): boolean {
   const observation = item.observation;
+
   return Boolean(
     item.issue_id !== null &&
     observation?.status === 'reported_complete' &&
@@ -133,10 +142,12 @@ function appendPreparationJournalEvidence(
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(state.run_id)) return;
   const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
   const counts = observationMultiplicity(items);
+
   for (const item of items) {
     if (!preparationObservationMatches(item, state, work, joinedPriorConfigDigest)) continue;
     const observation = item.observation!;
     const entry = counts.get(JSON.stringify([item.request.action_id, observation.output_digest]));
+
     if (
       entry?.count !== 1 ||
       entry.malformed ||
@@ -171,6 +182,7 @@ export function sourcePreparationJournalEvidence(
 ): ReadonlyMap<string, MastraLedgerItem> {
   validateOriginalPlanningJournal(journal, work, planning);
   const evidence = new Map<string, MastraLedgerItem>();
+
   if (planning) {
     const join =
       successorReceipt &&
@@ -186,8 +198,11 @@ export function sourcePreparationJournalEvidence(
         attempt: journal.state.attempt,
         work,
       });
+
     appendPreparationJournalEvidence(evidence, planning, work, join ? join.prior_config_digest : null);
   }
+
   appendPreparationJournalEvidence(evidence, journal.state, work);
+
   return evidence;
 }

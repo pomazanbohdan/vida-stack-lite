@@ -48,7 +48,9 @@ import type {
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from './helpers/native-database-snapshot.ts';
+
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 type MutableAdmissionInput = Omit<
   LocalWorkAdmissionInput,
   'selection' | 'workItem' | 'sourceAuthorizationPath' | 'intakePath'
@@ -60,6 +62,7 @@ type MutableAdmissionInput = Omit<
   sourceAuthorizationPath?: string;
   intakePath?: string;
 };
+
 const publicRunResultSchema = z
   .object({
     schema: z.literal('VidaAgentRunResult/v1'),
@@ -92,32 +95,46 @@ const publicRunResultSchema = z
     delivery_manifest: z.object({ path: z.string() }).passthrough().nullable(),
   })
   .passthrough();
+
 type PublicRunResult = z.infer<typeof publicRunResultSchema>;
+
 const deniedRunResultSchema = z.object({ status: z.literal('blocked') }).passthrough();
+
 function requireWork(work: WorkState | null): asserts work is WorkState {
   if (!work) throw new Error('Expected the admitted public fixture work state.');
 }
+
 function requireVersion(version: StateVersion | null): StateVersion {
   if (!version) throw new Error('Expected the admitted public fixture state version.');
+
   return version;
 }
+
 function currentWork(snapshot: HostStateSnapshot): WorkState {
   requireWork(snapshot.work);
+
   return snapshot.work;
 }
+
 function listed<T>(values: readonly T[] | undefined, index: number): T {
   const value = values?.[index];
+
   if (value === undefined) throw new Error('Expected the indexed public fixture result.');
+
   return value;
 }
+
 async function expectAsyncReturned<T>(operation: () => Promise<T>): Promise<T> {
   let result: { value: T } | undefined;
   await assert.doesNotReject(async () => {
     result = { value: await operation() };
   });
+
   if (!result) throw new Error('Expected async public fixture operation to fulfill.');
+
   return result.value;
 }
+
 function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-absorption-'));
   writeFileSync(
@@ -134,8 +151,10 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}');
   const config = loadRuntimeConfig(root);
+
   if (publicStore) mkdirSync(path.join(root, config.control.work_root), { recursive: true });
   const workspaceId = publicStore ? deriveWorkspaceId(config.repository.repository_id, root) : 'a'.repeat(64);
+
   const database = openHostStateDatabase(
       root,
       publicStore ? path.posix.join(config.control.work_root, 'session-handoff.v1.sqlite') : 'fixture.sqlite',
@@ -143,9 +162,11 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
     ),
     store = new HostStateStore(database, workspaceId),
     source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md']);
+
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
+
   const selection: MutableAdmissionInput['selection'] = {
     team: 'default-development',
     kind: sourceWriter ? 'feature' : 'research',
@@ -154,8 +175,10 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
     risk_flags: [],
     labels: [],
   };
+
   function prepare(id: string, pointer: string, thread = 'session'): MutableAdmissionInput {
     mkdirSync(path.join(root, '.agent', 'work', id), { recursive: true });
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + id,
@@ -175,6 +198,7 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
       owner: 'fixture',
       created_at: new Date().toISOString(),
     };
+
     const acceptance = {
       schema: 'AcceptanceManifest/v1',
       id: 'acceptance-' + id,
@@ -185,10 +209,13 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
       source_revision: source.digest,
       contracts: [{ id: 'AC-SHARED', definition: 'Preserve unfinished scope', sr: 'SR-SHARED', evidence: ['fixture'] }],
     };
+
     const scopePath = `.agent/work/${id}/scope.json`,
       acceptancePath = `.agent/work/${id}/acceptance.json`;
+
     writeFileSync(path.join(root, scopePath), JSON.stringify(scope));
     writeFileSync(path.join(root, acceptancePath), JSON.stringify(acceptance));
+
     return {
       repositoryRoot: root,
       config,
@@ -217,6 +244,7 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
       changeKind: 'feature',
     };
   }
+
   return {
     root,
     config,
@@ -230,6 +258,7 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
         console.error('Retaining public final assurance fixture after database close failure:', root, error);
         throw error;
       }
+
       if (options?.completed && Number.isFinite(options.deadline) && performance.now() < options.deadline) {
         try {
           rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -247,9 +276,11 @@ function fixture(sourceWriter: boolean = false, publicStore: boolean = false) {
 test('public final assurance commits three synthetic review reverse pairs at a released nonzero maintenance generation', async () => {
   const deadline = performance.now() + 90000;
   const f = fixture(true, true);
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const invoke = (args: string[]) =>
     spawnSync(
       process.execPath,
@@ -262,30 +293,38 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       ],
       { cwd: bundle, encoding: 'utf8', windowsHide: true, timeout: 30000 },
     );
+
   const publicRun = (args: string[]) => {
     const result = expectReturned(() => invoke(args));
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(0);
     expect(typeof result.stdout).toBe('string');
+
     if (typeof result.stdout !== 'string') throw new Error('Public run succeeded without string stdout.');
     const output: unknown = JSON.parse(result.stdout);
+
     return publicRunResultSchema.parse(output);
   };
+
   const denied = (args: string[]) => {
     const result = invoke(args);
     expect(result.status).toBe(1);
     expect(result.error).toBeUndefined();
+
     const lines = result.stderr
       .trim()
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('{"schema":"VidaAgentRunResult/v1"'));
+
     expect(lines).toHaveLength(1);
     const line = lines[0];
+
     if (line === undefined) throw new Error('Public denial result line is absent.');
     const output: unknown = JSON.parse(line);
     expect(deniedRunResultSchema.parse(output).status).toBe('blocked');
   };
+
   try {
     const maintenancePrincipal = 'fixture:maintenance-host',
       maintenanceStore = new HostStateStore(f.database, f.store.workspaceId, undefined, undefined, undefined, {
@@ -309,14 +348,18 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         closure_digest: '4'.repeat(64),
         bundle_digest: '5'.repeat(64),
       });
+
     expect(maintenanceReceipt.fence.generation).toBe(1);
+
     const maintenanceRelease = await expectAsyncReturned(() =>
       maintenanceStore.releaseMaintenanceFence(maintenanceReceipt),
     );
+
     expect(maintenanceRelease.status).toBe('released');
 
     const id = 'assurance-public',
       input = f.prepare(id, 'user:current-correction');
+
     input.selection.kind = 'task';
     input.selection.intent = 'task_execution';
     input.workItem = { ...input.workItem, canonical_kind: 'task', intent: 'task_execution', provider_type: 'Task' };
@@ -360,13 +403,16 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     const work = initial.host.work;
     requireWork(work);
     const runId = work.execution.run_id;
+
     if (!runId) throw new Error('Admitted public fixture has no execution run ID.');
+
     const identity = {
       repository_id: work.binding.repository_id,
       project_ids: work.binding.project_ids,
       integrations_digest: work.binding.integrations_digest,
       work_id: id,
     };
+
     const initialization = {
       schema: 'RuntimeInitialization/v1',
       version: 1,
@@ -383,7 +429,9 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       templates: fixtureInitializationTemplates(f.root, bundle),
       created_at: new Date().toISOString(),
     } satisfies RuntimeInitializationReceipt;
+
     writeFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), JSON.stringify(initialization));
+
     const sourceLease = acquireLocalSourceWriterLease({
       repositoryRoot: f.root,
       config: f.config,
@@ -395,14 +443,18 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       expectedWork: requireVersion(initial.host.workVersion),
       expectedLedger: requireVersion(initial.host.ledgerVersion),
     });
+
     const writerStage = f.config.workflows.task_execution?.stages.find((stage) => stage.id === 'develop_task');
     const writerAssignment = writerStage?.assignments[0];
+
     const writerOperation = f.config.operations.registry.find(
       (entry) => entry.profile === f.config.orchestration.mastra.default_profile && entry.tool === 'runtime.read',
     );
+
     const writerProfile = writerOperation && f.config.agents.profiles[writerOperation.profile];
     const writerRoleInstruction = writerAssignment && f.config.agents.role_instructions[writerAssignment.role];
     const writerLease = sourceLease.work?.lease;
+
     if (
       !writerStage ||
       !writerAssignment ||
@@ -412,6 +464,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       !writerLease
     )
       throw new Error('Configured workflow assignment evidence is unavailable.');
+
     const workContext = {
       schema: 'WorkExecutionContext/v1',
       binding: work.binding,
@@ -434,7 +487,9 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         },
       },
     } satisfies WorkExecutionContext;
+
     const workflowWorkItem = workflowWorkItemSchema.parse(input.workItem);
+
     const assignmentRequest = {
       repositoryRoot: f.root,
       configDigest: runtimeConfigDigest(f.config),
@@ -447,6 +502,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       workContextDigest: canonicalJsonDigest(workContext),
       input: {},
     } satisfies WorkflowAssignmentRequest;
+
     const claimed = f.store.claimWorkflowAttempt({
       identity,
       expectedWork: requireVersion(sourceLease.workVersion),
@@ -461,6 +517,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
           throw new Error('Admitted source writer lease is absent.');
         })(),
     });
+
     const args = [
       '--project-root',
       f.root,
@@ -489,14 +546,19 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     // Synthetic focused history is a fixture precondition, not an observation of native workers.
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), work.lifecycle.scope.allowed_paths);
     const waves = compileDevelopmentWorkflow(f.config, input.selection.team, 'task_execution', []).waves;
+
     const makeItem = (stage: string, index: number = 0): MastraLedgerItem => {
       const wave = waves.findIndex((stages) => stages.some((value) => value.id === stage));
       expect(wave).toBeGreaterThanOrEqual(0);
+
       if (wave < 0) throw new Error('Synthetic fixture stage is absent from the selected workflow: ' + stage);
+
       const action = sessionActionsForWave(f.config, input.selection, input.context, 'task_execution', wave, []).find(
         (action) => action.stage_id === stage && action.assignment_index === index,
       );
+
       if (!action) throw new Error('Synthetic fixture assignment is absent from the selected workflow: ' + stage);
+
       const request = {
         schema: 'VidaSessionRequest/v1',
         run_id: runId,
@@ -510,6 +572,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         scope_digest: work.binding.work_source_revision,
         bindings_manifest_ref: '3'.repeat(64),
       } satisfies SessionBridgeRequest;
+
       const summary =
         stage === 'review_source_prewrite'
           ? JSON.stringify({
@@ -547,6 +610,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
                   evidence_refs: ['local://synthetic-fixture/focused'],
                 })
               : 'Synthetic fixture focused writer outcome';
+
       const observation = {
         schema: 'VidaSessionObservation/v1',
         action_id: action.action_id,
@@ -559,18 +623,23 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         evidence_refs: ['local://synthetic-fixture/focused'],
         ...(stage === 'develop_task' ? { host_attempt_id: claimed.attempt.attempt_id, changed_paths: [] } : {}),
       } satisfies SessionBridgeObservation;
+
       return { request, issue_id: observation.issue_id, observation };
     };
+
     const focused: MastraLedgerItem[] = [
       makeItem('develop_task'),
       makeItem('validate_focused', 0),
       makeItem('validate_focused', 1),
       makeItem('test_task'),
     ];
+
     const focusedWriter = listed(focused, 0);
+
     if (!focusedWriter.observation) throw new Error('Synthetic focused writer observation is absent.');
     f.store.completeWorkflowAttempt(claimed, focusedWriter.observation);
     const writerAttempt = listed(currentWork(f.store.readHostStateSnapshot(identity)).execution.assignment_attempts, 0);
+
     const invocation = {
       operation: writerOperation,
       authentication: {
@@ -599,6 +668,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       workContext,
       input: {},
     } satisfies TrustedWorkflowAssignment;
+
     const writerWithReservation: MastraLedgerItem = {
       ...focusedWriter,
       host_reservation: {
@@ -614,7 +684,9 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         authorization: null,
       },
     };
+
     focused.splice(0, 1, writerWithReservation);
+
     const journal = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: f.store.workspaceId,
@@ -629,10 +701,12 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         items: [item],
       })),
     };
+
     f.database
       .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
       .run(f.store.workspaceId, id, 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
     const originalJournal = f.store.readWorkSessionJournal(identity);
+
     if (!originalJournal) throw new Error('Expected the committed synthetic session journal.');
     const originalVersion = requireVersion(originalJournal.version);
     const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
@@ -654,6 +728,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         updated_at: new Date().toISOString(),
       }),
     );
+
     const doc = {
       repository_root: f.root,
       repository_id: work.binding.repository_id,
@@ -662,10 +737,12 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       source_revision: work.binding.work_source_revision,
       scope_paths: ['AGENT.sidecar.md'],
     };
+
     const baselineClear = await expectAsyncReturned(() => executeDocumentationClearOperation(doc, 'baseline'));
     expect(typeof baselineClear.path).toBe('string');
     const clear = await expectAsyncReturned(() => executeDocumentationClearOperation(doc, 'closeout'));
     expect(typeof clear.path).toBe('string');
+
     const mechanics: Record<string, string[]> = {
       source_plan: ['scope_acceptance_trace', 'verification_rollback'],
       platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
@@ -673,6 +750,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
       documentation_validation: ['current_inventory', 'current_clear'],
     };
+
     const prerequisites = Object.entries(mechanics).map(([kind, labels]) => {
       const file = `.agent/work/${id}/${kind}.json`;
       writeFileSync(
@@ -700,8 +778,10 @@ test('public final assurance commits three synthetic review reverse pairs at a r
           gaps: [],
         }),
       );
+
       return { kind, path: file };
     });
+
     const preparationPath = `.agent/work/${id}/preparation.json`;
     writeFileSync(
       path.join(f.root, preparationPath),
@@ -731,6 +811,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       }),
     );
     const preparation = path.join(f.root, preparationPath);
+
     const withVersion = (version: StateVersion, ...tail: string[]) => [
       ...args,
       ...tail,
@@ -739,8 +820,10 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       '--expected-digest',
       version.digest,
     ];
+
     const sourceFile = path.join(f.root, 'AGENT.sidecar.md'),
       originalSource = readFileSync(sourceFile);
+
     writeFileSync(sourceFile, 'Synthetic source drift');
     const beforeDriftDenial = f.store.readHostStateSnapshot(identity);
     const beforeDriftAssurance = f.store.readFinalAssurance(identity, 1);
@@ -760,11 +843,14 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     expect(preparedReferences.length).toBeGreaterThan(retainedReferences.length);
     expect(() => validateLifecycleReferencePreservation(retainedReferences, preparedReferences)).not.toThrow();
     expect(response.assurance_status).toBe('ready');
+
     const directHostBefore = f.store.readHostStateSnapshot(identity),
       directJournal = f.store.readWorkSessionJournal(identity),
       existingAssurance = f.store.readFinalAssurance(identity, 1);
+
     if (!directJournal || !existingAssurance || !directHostBefore.workVersion || !directHostBefore.ledgerVersion)
       throw new Error('Expected persisted public preparation state before direct retry.');
+
     const directInput = {
       root: f.root,
       config: f.config,
@@ -773,13 +859,17 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       journal: { ...directJournal, resume_status: mastraLedgerStatus(directJournal.state) },
       preparationPath,
     };
+
     const packetReference = currentWork(directHostBefore).lifecycle.references.find(
       (reference) => reference.kind === 'review_packet' && reference.disposition === 'current',
     );
+
     if (!packetReference) throw new Error('Expected the current public assurance packet reference.');
+
     const packetFile = path.join(f.root, packetReference.path),
       packetBefore = readFileSync(packetFile),
       directRetry = expectReturned(() => prepareFinalAssurance(directInput));
+
     expect(directRetry.version).toEqual(response.state_version);
     expect(directRetry).toEqual(existingAssurance);
     const alternatePreparationPath = preparationPath + '.alias.json';
@@ -789,11 +879,14 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     );
     // A stale initial read models publication becoming visible only at the
     // second read. Reuse must preserve the same binding at either boundary.
+
     for (const selectedPreparation of [preparationPath, alternatePreparationPath]) {
       const staleAssurance = spyOn(f.store, 'readFinalAssurance').mockReturnValueOnce(null);
       let reuseFailure: { error: unknown } | undefined;
+
       try {
         const retry = () => prepareFinalAssurance({ ...directInput, preparationPath: selectedPreparation });
+
         if (selectedPreparation === preparationPath) expect(expectReturned(retry)).toEqual(existingAssurance);
         else expect(retry).toThrow('existing assurance requires normal correction/revalidation');
         expect(staleAssurance).toHaveBeenCalledTimes(2);
@@ -805,6 +898,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
           [
             () => {
               staleAssurance.mockRestore();
+
               return undefined;
             },
           ],
@@ -812,6 +906,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         );
       }
     }
+
     expect(f.store.readWorkSessionJournal(identity)).toEqual(directJournal);
     const packetValue: unknown = JSON.parse(packetBefore.toString('utf8'));
     assert.equal(canonicalJson(packetValue), canonicalJson(directRetry.state.packet));
@@ -824,6 +919,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
 
     writeFileSync(sourceFile, 'Synthetic source drift after assurance publication');
     let driftFailure: { error: unknown } | undefined;
+
     try {
       expect(() => prepareFinalAssurance(directInput)).toThrow(
         'GAP-FINAL-ASSURANCE-001: current source differs from accepted focused evidence',
@@ -836,12 +932,14 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         [
           () => {
             writeFileSync(sourceFile, originalSource);
+
             return undefined;
           },
         ],
         driftFailure,
       );
     }
+
     expect(readFileSync(sourceFile)).toEqual(originalSource);
     const directHostAfterDrift = f.store.readHostStateSnapshot(identity);
     expect(directHostAfterDrift.work).toEqual(directHostBefore.work);
@@ -858,20 +956,27 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     response = publicRun(withVersion(response.state_version, '--issue-wave', 'true'));
     expect(response.status).toBe('assurance_wave_issued');
     expect(response.issued_actions).toHaveLength(3);
+
     const initialAssuranceVersion = response.state_version,
       packet = listed(response.issued_actions, 0).packet,
       reviews: Array<Extract<FinalAssuranceReport, { schema: 'FinalAssuranceReview/v1' }>> = [];
+
     expect(packet.role).toBe('correctness-validator');
+
     const checks = {
       scope_and_trace: 'pass',
       tests_security_rollback: 'pass',
       evidence_invalidation_binding: 'pass',
     } satisfies Extract<FinalAssuranceReport, { schema: 'FinalAssuranceReview/v1' }>['checks'];
+
     const reportFile = path.join(f.root, '.agent/work/' + id + '/synthetic-assurance-report.json');
+
     const report = (value: unknown, version: StateVersion = response.state_version): PublicRunResult => {
       writeFileSync(reportFile, JSON.stringify(value));
+
       return publicRun(withVersion(version, '--report', reportFile));
     };
+
     for (const [index, action] of (response.issued_actions ?? []).entries())
       reviews.push({
         schema: 'FinalAssuranceReview/v1',
@@ -926,11 +1031,15 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     expect(response.status).toBe('assurance_wave_issued');
     expect(response.issued_actions).toHaveLength(3);
     const reverseActions = response.issued_actions;
+
     if (!reverseActions) throw new Error('Public reverse action list is absent.');
+
     const reverses = reverseActions.map((action) => {
       const prior = reviews.find((review) => review.perspective === action.perspective);
+
       if (!prior) throw new Error('Public reverse action has no matching review.');
       const { schema: _schema, perspective: _perspective, findings: _findings, ...binding } = prior;
+
       return {
         ...binding,
         schema: 'FinalAssuranceReverse/v1',
@@ -942,16 +1051,19 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         review_issue_id: prior.issue_id,
       };
     });
+
     for (const reverse of reverses.slice(0, 2)) {
       response = report(reverse);
       expect(response.status).toBe('assurance_reported');
       expect(currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.phase).toBe('VERIFY');
     }
     // A changed CLEAR artifact cannot publish DELIVERY. The six reports stay durable.
+
     const clearFile = path.join(f.root, clear.path),
       clearBytes = readFileSync(clearFile),
       clearValue: unknown = JSON.parse(clearBytes.toString('utf8')),
       badClear = z.object({ work_id: z.string() }).passthrough().parse(clearValue);
+
     badClear.work_id = 'synthetic-foreign-work';
     writeFileSync(clearFile, JSON.stringify(badClear));
     const finalReverse = listed(reverses, 2);
@@ -972,27 +1084,39 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     expect(response.status).toBe('delivery');
     expect(response.runtime_acceptance).toBe('pending_attributable_user_testing');
     expect(response.delivery_gap).toBeNull();
+
     const deliveredHost = f.store.readHostStateSnapshot(identity),
       final = currentWork(deliveredHost),
       current = final.lifecycle.references.filter((ref) => ref.disposition === 'current');
+
     expect(final.lifecycle.phase).toBe('DELIVERY');
     expect(final.execution.run_id).toBe(runId);
+
     const eight = current.filter((ref) =>
       ['review_receipt', 'reverse_validation', 'documentation_clear', 'delivery_manifest'].includes(ref.kind),
     );
+
     expect(eight).toHaveLength(8);
+
     const published = eight.map((reference) => {
       const file = path.join(f.root, reference.path),
         bytes = readFileSync(file);
+
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(reference.sha256);
+
       return { file, bytes };
     });
+
     const reviewedAssurance = f.store.readFinalAssurance(identity, 1);
+
     if (!reviewedAssurance) throw new Error('Expected persisted reviewed final assurance.');
+
     const sourceReferences = expectReturned(() =>
       finalAssuranceReceiptReferences(f.root, final, reviewedAssurance.state),
     );
+
     assert.equal(canonicalJson(eight), canonicalJson(sourceReferences));
+
     for (const { file, bytes } of published) expect(readFileSync(file)).toEqual(bytes);
     const afterReferences = f.store.readHostStateSnapshot(identity);
     expect(afterReferences.work).toEqual(deliveredHost.work);
@@ -1012,6 +1136,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
       [
         () => {
           f.close({ completed, deadline });
+
           return undefined;
         },
       ],
@@ -1025,9 +1150,11 @@ test('direct Source preparation recovers interrupted packet publication from the
   const f = await createFailedFinalCorrectionFixture('passing');
   let completed = false;
   let bodyFailure: { error: unknown } | undefined;
+
   try {
     const before = f.store.readHostStateSnapshot(f.identity),
       journal = f.store.readWorkSessionJournal(f.identity);
+
     if (!journal || !before.workVersion || !before.ledgerVersion)
       throw new Error('Expected fresh persisted Host and Journal state before direct preparation.');
     assert.ok(journal.state.source_scope);
@@ -1037,10 +1164,12 @@ test('direct Source preparation recovers interrupted packet publication from the
       snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), currentWork(before).lifecycle.scope.allowed_paths)
         .digest,
     );
+
     const reports = journal.state.completed.flatMap((wave) => wave.items),
       validators = reports.filter((item) => item.request.stage_id === 'validate_focused'),
       tester = reports.filter((item) => item.request.stage_id === 'test_task'),
       writer = reports.find((item) => item.request.stage_id === 'develop_task');
+
     expect(validators).toHaveLength(2);
     expect(validators.every((item) => item.observation?.status === 'reported_complete')).toBe(true);
     expect(validators.every((item) => item.issue_id === item.observation?.issue_id)).toBe(true);
@@ -1050,6 +1179,7 @@ test('direct Source preparation recovers interrupted packet publication from the
     expect(
       validators.map((item) => {
         const value: unknown = JSON.parse(item.observation!.summary);
+
         const verdict = z
           .object({
             schema: z.literal('VidaValidatorVerdict/v1'),
@@ -1059,7 +1189,9 @@ test('direct Source preparation recovers interrupted packet publication from the
           })
           .strict()
           .parse(value);
+
         expect(verdict.evidence_refs).toEqual(item.observation!.evidence_refs);
+
         return verdict.verdict;
       }),
     ).toEqual(['pass', 'pass']);
@@ -1078,6 +1210,7 @@ test('direct Source preparation recovers interrupted packet publication from the
     expect(currentWork(before).execution.assignment_attempts[0]?.status).toBe('completed');
 
     expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
+
     const preparation = {
       root: f.root,
       config: f.config,
@@ -1086,14 +1219,19 @@ test('direct Source preparation recovers interrupted packet publication from the
       journal: { ...journal, resume_status: mastraLedgerStatus(journal.state) },
       preparationPath: f.preparationPath,
     };
+
     const rows = nativeDatabaseSnapshotReader(f.database);
     const projectPlanTransition = f.store.projectLifecycleTransition.bind(f.store);
     const planInterruption = new Error('Controlled interruption after preparation references and before EXECUTE.');
+
     const planBoundary = spyOn(f.store, 'projectLifecycleTransition').mockImplementation((...args) => {
       if (args[1] === 'EXECUTE') throw planInterruption;
+
       return projectPlanTransition(...args);
     });
+
     let planFailure: { error: unknown } | undefined;
+
     try {
       assert.throws(
         () => prepareFinalAssurance(preparation),
@@ -1107,26 +1245,33 @@ test('direct Source preparation recovers interrupted packet publication from the
         [
           () => {
             planBoundary.mockRestore();
+
             return undefined;
           },
         ],
         planFailure,
       );
     }
+
     const plannedHost = f.store.readHostStateSnapshot(f.identity);
     expect(currentWork(plannedHost).lifecycle.phase).toBe('PLAN');
     expect(currentWork(plannedHost).lifecycle.seal).toBeNull();
     expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
     const plannedRows = rows();
     let beforeExecuteRetry: ReturnType<typeof rows> | undefined;
+
     const projectTransition = f.store.projectLifecycleTransition.bind(f.store),
       sealInterruption = new Error('Controlled interruption after implementation seal publication.'),
       transition = spyOn(f.store, 'projectLifecycleTransition').mockImplementation((work, target, action, context) => {
         if (target === 'EXECUTE') beforeExecuteRetry = rows();
+
         if (target === 'VERIFY') throw sealInterruption;
+
         return projectTransition(work, target, action, context);
       });
+
     let transitionFailure: { error: unknown } | undefined;
+
     try {
       assert.throws(
         () => prepareFinalAssurance(preparation),
@@ -1140,14 +1285,17 @@ test('direct Source preparation recovers interrupted packet publication from the
         [
           () => {
             transition.mockRestore();
+
             return undefined;
           },
         ],
         transitionFailure,
       );
     }
+
     const sealedHost = f.store.readHostStateSnapshot(f.identity),
       sealedWork = currentWork(sealedHost);
+
     expect(beforeExecuteRetry).toEqual(plannedRows);
     expect(sealedWork.lifecycle.phase).toBe('EXECUTE');
     expect(sealedWork.lifecycle.seal?.implementation_fingerprint).toBe(journal.state.source_scope.digest);
@@ -1160,11 +1308,14 @@ test('direct Source preparation recovers interrupted packet publication from the
       ),
     ).toBe(true);
     expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
+
     const interruption = new Error('Controlled interruption before assurance CAS.'),
       publication = spyOn(f.store, 'compareAndSwapFinalAssurance').mockImplementationOnce(() => {
         throw interruption;
       });
+
     let interruptedFailure: { error: unknown } | undefined;
+
     try {
       assert.throws(
         () => prepareFinalAssurance(preparation),
@@ -1179,26 +1330,32 @@ test('direct Source preparation recovers interrupted packet publication from the
         [
           () => {
             publication.mockRestore();
+
             return undefined;
           },
         ],
         interruptedFailure,
       );
     }
+
     expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
+
     const interruptedHost = f.store.readHostStateSnapshot(f.identity),
       interruptedWork = currentWork(interruptedHost),
       interruptedPacket = interruptedWork.lifecycle.references.find(
         (reference) => reference.kind === 'review_packet' && reference.disposition === 'current',
       );
+
     expect(interruptedWork.lifecycle.phase).toBe('VERIFY');
     assert.ok(interruptedPacket?.path);
     const retainedPacket = readFileSync(path.join(f.root, interruptedPacket.path));
     expect(createHash('sha256').update(retainedPacket).digest('hex')).toBe(interruptedPacket.sha256);
     const prepared = expectReturned(() => prepareFinalAssurance(preparation));
+
     const persisted = f.store.readFinalAssurance(f.identity, 1),
       after = f.store.readHostStateSnapshot(f.identity),
       work = currentWork(after);
+
     expect(persisted).toEqual(prepared);
     expect(persisted).not.toBeNull();
     expect(prepared.state.packet.work_id).toBe(f.identity.work_id);
@@ -1206,12 +1363,16 @@ test('direct Source preparation recovers interrupted packet publication from the
     expect(prepared.state.packet.scope_id).toBe(work.binding.scope_id);
     expect(prepared.state.packet.implementation_fingerprint).toBe(journal.state.source_scope.digest);
     expect(work.lifecycle.phase).toBe('VERIFY');
+
     const packetReference = work.lifecycle.references.find(
       (reference) => reference.kind === 'review_packet' && reference.disposition === 'current',
     );
+
     assert.ok(packetReference?.path);
+
     const packetBytes = readFileSync(path.join(f.root, packetReference.path)),
       packetValue: unknown = JSON.parse(packetBytes.toString('utf8'));
+
     expect(createHash('sha256').update(packetBytes).digest('hex')).toBe(packetReference.sha256);
     expect(canonicalJson(packetValue)).toBe(canonicalJson(prepared.state.packet));
     expect(packetBytes).toEqual(retainedPacket);
@@ -1227,6 +1388,7 @@ test('direct Source preparation recovers interrupted packet publication from the
       [
         () => {
           f.close(completed);
+
           return undefined;
         },
       ],
@@ -1245,6 +1407,7 @@ test.each([
     const f = await createFailedFinalCorrectionFixture(outcome, { capturePlanningTrace: true });
     let completed = false;
     let bodyFailure: { error: unknown } | undefined;
+
     try {
       const preparation = {
         root: f.root,
@@ -1254,6 +1417,7 @@ test.each([
         journal: f.journal,
         preparationPath: f.preparationPath,
       };
+
       assert.ok(f.tracedHost);
       assert.ok(f.plannedHost);
       assert.ok(f.tracedPlanHost);
@@ -1261,12 +1425,15 @@ test.each([
       expect(currentWork(f.tracedHost).lifecycle.phase).toBe('TRACE');
       expect(currentWork(f.tracedPlanHost).lifecycle.phase).toBe('TRACE');
       expect(currentWork(f.plannedHost).lifecycle.phase).toBe('PLAN');
+
       const beforeRace = f.store.readHostStateSnapshot(f.identity),
         journalBeforeRace = f.store.readWorkSessionJournal(f.identity);
+
       for (const staleHost of [f.admittedHost, f.tracedHost, f.plannedHost]) {
         expect(staleHost.workVersion).not.toEqual(beforeRace.workVersion);
         const staleRead = spyOn(f.store, 'readHostStateSnapshot').mockReturnValueOnce(staleHost);
         let raceFailure: { error: unknown } | undefined;
+
         try {
           expect(() => prepareLifecycleForCorrection(preparation)).toThrow('state compare-and-swap conflict');
         } catch (error) {
@@ -1277,18 +1444,22 @@ test.each([
             [
               () => {
                 staleRead.mockRestore();
+
                 return undefined;
               },
             ],
             raceFailure,
           );
         }
+
         expect(f.store.readHostStateSnapshot(f.identity)).toEqual(beforeRace);
         expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBeforeRace);
       }
+
       const tracedPlan = currentWork(f.tracedPlanHost).lifecycle.references.find(
         (reference) => reference.kind === 'source_plan' && reference.disposition === 'current',
       );
+
       assert.ok(tracedPlan);
       const currentPreparation: unknown = JSON.parse(readFileSync(path.join(f.root, f.preparationPath), 'utf8'));
       const nativePlanPreparation = finalAssurancePreparationSchema.parse(currentPreparation);
@@ -1308,11 +1479,15 @@ test.each([
       const staleTraceRead = spyOn(f.store, 'readHostStateSnapshot').mockReturnValueOnce(f.tracedPlanHost);
       const projectTrace = f.store.projectLifecycleTransition.bind(f.store);
       let attemptedTraceTarget: string | undefined;
+
       const traceTransition = spyOn(f.store, 'projectLifecycleTransition').mockImplementation((...args) => {
         attemptedTraceTarget = args[1];
+
         return projectTrace(...args);
       });
+
       let staleTraceFailure: { readonly error: unknown } | undefined;
+
       try {
         expect(() =>
           prepareLifecycleForCorrection({ ...preparation, preparationPath: staleTracePreparationPath }),
@@ -1325,24 +1500,29 @@ test.each([
           [
             () => {
               staleTraceRead.mockRestore();
+
               return undefined;
             },
             () => {
               traceTransition.mockRestore();
+
               return undefined;
             },
           ],
           staleTraceFailure,
         );
       }
+
       expect(attemptedTraceTarget).toBe('PLAN');
       expect(beforeTraceRows()).toEqual(traceRows);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(beforeRace);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBeforeRace);
       const prepared = expectReturned(() => prepareLifecycleForCorrection(preparation));
+
       const persisted = f.store.readHostStateSnapshot(f.identity),
         currentJournal = f.store.readWorkSessionJournal(f.identity),
         work = currentWork(persisted);
+
       if (!currentJournal) throw new Error('Expected the persisted failed-final fixture Journal.');
       expect(work.lifecycle.phase).toBe('VERIFY');
       expect(work.lifecycle.assurance.correction_count).toBe(0);
@@ -1360,9 +1540,11 @@ test.each([
       const all = [...f.journal.state.items, ...f.journal.state.completed.flatMap((wave) => wave.items)],
         failed = all.filter((item) => item.observation?.status === 'reported_failed'),
         writer = all.find((item) => item.request.stage_id === 'develop_task');
+
       expect(failed).toHaveLength(expectedFailedCount);
       expect(failed.every((item) => item.request.stage_id === failedStage)).toBe(true);
       expect(failed.every((item) => item.observation?.issue_id === item.issue_id)).toBe(true);
+
       if (outcome === 'failed-tester') {
         expect(
           all.filter(
@@ -1371,16 +1553,19 @@ test.each([
         ).toHaveLength(2);
         expect(all.some((item) => item.request.stage_id === 'prepare_delivery')).toBe(false);
         const tester = failed[0];
+
         if (!tester?.observation) throw new Error('Expected the persisted failed tester observation.');
         const verdict: unknown = JSON.parse(tester.observation.summary);
         expect(verdict).toMatchObject({ schema: 'VidaTesterVerdict/v1', status: 'fail' });
       }
+
       expect(writer?.observation?.status).toBe('reported_complete');
       expect(writer?.host_reservation).toBeDefined();
       expect(writer?.observation?.host_attempt_id).toBe(writer?.host_reservation?.receipt.attempt.attempt_id);
       expect(f.preparationPath).toBe(`.agent/work/${f.identity.work_id}/preparation.json`);
 
       if (!prepared.workVersion || !prepared.ledgerVersion) throw new Error('Expected persisted preparation versions.');
+
       const issued = f.store.authorizeCorrectiveExecution({
           identity: f.identity,
           attempt: 1,
@@ -1393,38 +1578,50 @@ test.each([
         }),
         authorizedHost = f.store.readHostStateSnapshot(f.identity),
         authorizedJournal = f.store.readWorkSessionJournal(f.identity);
+
       if (!authorizedHost.work || !authorizedHost.workVersion || !authorizedHost.ledgerVersion)
         throw new Error('Expected the persisted Host correction authorization.');
+
       if (!authorizedJournal) throw new Error('Expected the persisted corrective Journal.');
+
       const authorizedWork = authorizedHost.work,
         journal = authorizedJournal,
         execution = journal.state.corrective_execution;
+
       if (!execution) throw new Error('Expected the persisted corrective Journal execution.');
+
       if (!authorizedWork.execution.run_id) throw new Error('Expected the persisted base run identity.');
+
       const correctiveJournal = {
         ...journal,
         resume_status: mastraLedgerStatus(journal.state),
       };
+
       const journals = readCorrectivePacketJournals(f.root, authorizedWork, correctiveJournal);
       const originalPlanning = journals.planning;
       expect(journals.predecessor).toBe(originalPlanning);
       assert.equal(canonicalJson(originalPlanning), canonicalJson(f.journal.state));
       expect(originalPlanning.corrective_execution ?? null).toBeNull();
       expect(originalPlanning.run_id).toBe(authorizedWork.execution.run_id);
+
       const originalRecovery = authorizedWork.lifecycle.references.find(
         (reference) => reference.kind === 'recovery' && reference.artifact_schema === 'CorrectiveExecutionRecovery/v1',
       );
+
       assert.ok(originalRecovery);
       const recoveryBytes = readFileSync(path.join(f.root, originalRecovery.path));
       expect(createHash('sha256').update(recoveryBytes).digest('hex')).toBe(originalRecovery.sha256);
       const recoveryInput: unknown = JSON.parse(recoveryBytes.toString('utf8'));
+
       const recoveryHeader = z
         .object({ generation: z.literal(1) })
         .passthrough()
         .parse(recoveryInput);
+
       const foreignGenerationBytes = Buffer.from(JSON.stringify({ ...recoveryHeader, generation: 2 }));
       const foreignGenerationPath = `.agent/work/${f.identity.work_id}/negative-generation-recovery.json`;
       writeFileSync(path.join(f.root, foreignGenerationPath), foreignGenerationBytes, { flag: 'wx' });
+
       const foreignGenerationWork: WorkState = {
         ...authorizedWork,
         lifecycle: {
@@ -1440,6 +1637,7 @@ test.each([
           ),
         },
       };
+
       const recoveryRows = nativeDatabaseSnapshotReader(f.database);
       const beforeForeignGeneration = recoveryRows();
       expect(() => readCorrectivePacketJournals(f.root, foreignGenerationWork, correctiveJournal)).toThrow(
@@ -1466,6 +1664,7 @@ test.each([
           correctiveJournal,
         ),
       ).toThrow('immutable original planning recovery missing');
+
       const authorityPath = path.join(f.root, execution.authorization.path),
         authorityBytes = readFileSync(authorityPath),
         persistedAuthority: unknown = JSON.parse(authorityBytes.toString('utf8')),
@@ -1479,6 +1678,7 @@ test.each([
             },
             root,
           );
+
       expect(execution).toEqual(issued);
       const actualAuthority = validateCurrentAuthority(f.root);
       assert.deepEqual(actualAuthority, persistedAuthority);
@@ -1524,6 +1724,7 @@ test.each([
           ),
         },
       };
+
       expect(() => validateCurrentAuthority(f.root, withoutAuthority)).toThrow(
         'consumed Host correction authority missing',
       );
@@ -1554,6 +1755,7 @@ test.each([
       let tamperFailure: unknown;
       let restorationFailed = false;
       let restorationFailure: unknown;
+
       try {
         writeFileSync(authorityPath, Buffer.concat([authorityBytes, Buffer.from([0x20])]));
         expect(() => validateCurrentAuthority(f.root)).toThrow('corrective authority bytes differ');
@@ -1568,16 +1770,21 @@ test.each([
           restorationFailure = error;
         }
       }
+
       if (tamperFailed && restorationFailed)
         throw new AggregateError(
           [tamperFailure, restorationFailure],
           'Corrective authority tamper and restoration failed.',
         );
+
       if (tamperFailed) throw tamperFailure;
+
       if (restorationFailed) throw restorationFailure;
       expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+
       const afterTamperHost = f.store.readHostStateSnapshot(f.identity),
         afterTamperJournal = f.store.readWorkSessionJournal(f.identity);
+
       expect(afterTamperHost).toEqual(authorizedHost);
       expect(afterTamperJournal).toEqual(authorizedJournal);
       assert.deepEqual(validateCurrentAuthority(f.root), persistedAuthority);
@@ -1590,6 +1797,7 @@ test.each([
         [
           () => {
             f.close(completed);
+
             return undefined;
           },
         ],

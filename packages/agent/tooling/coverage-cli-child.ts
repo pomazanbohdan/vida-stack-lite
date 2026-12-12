@@ -17,6 +17,7 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 
 type Digest = { path: string; sha256: string };
+
 export type CliCoverageManifest = {
   schema: string;
   run_id: string;
@@ -31,6 +32,7 @@ export type CliCoverageManifest = {
   tool_inputs: readonly Digest[];
   execution_scope?: unknown;
 };
+
 export type CliCoverageContext = {
   root: string;
   snapshot: string;
@@ -38,8 +40,11 @@ export type CliCoverageContext = {
   manifest: CliCoverageManifest;
   manifest_sha256: string;
 };
+
 type Reference = { path: string; sha256: string };
+
 type Output = Reference & { bytes: number };
+
 type CliChildObservation = {
   id: string;
   subject_role: string;
@@ -56,6 +61,7 @@ type CliChildObservation = {
   stderr: Output;
   process_group_state?: 'gone' | 'present' | 'unknown';
 };
+
 export type CliChildLaunch = {
   schema: 'VidaBunCoverageCliLaunch/v1';
   subject_role: string;
@@ -79,6 +85,7 @@ export type CliChildLaunch = {
   prepared?: CliPreparedBinding;
   work_item_inputs?: Digest[];
 };
+
 type CliPreparedBinding = {
   id: string;
   argv: string[];
@@ -90,6 +97,7 @@ type CliPreparedBinding = {
   stdout: Output;
   prepared_output?: Record<string, unknown>;
 };
+
 type CliPreparedIssueTarget =
   | {
       role: 'intake';
@@ -107,6 +115,7 @@ type CliPreparedIssueTarget =
 const source = 'bin/development-controller.ts';
 const test = 'tests/development-controller.test.ts';
 const publicSources = ['bin/repair-work-state.ts', 'bin/scope.ts', 'bin/vida-agent.ts'];
+
 const publicTests = [
   'tests/scope-help-parity.test.ts',
   'tests/scoped-source-snapshot.test.ts',
@@ -114,18 +123,21 @@ const publicTests = [
   'tests/automatic-work-absorption.test.ts',
   'tests/admitted-runtime-canonical-intake.test.ts',
 ];
+
 const toolchainSources = ['bin/bun.ts'];
 const toolchainTests = ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts'];
 const workItemEntrypoint = 'bin/vida-agent.ts';
 const declaredWorkItemContour = 'bun-work-items';
 const workItemSources = [workItemEntrypoint, 'bin/work-item.ts'];
 const workItemTests = ['tests/work-item-cli.test.ts'];
+
 const workItemCombinedSources = [
   ...workItemSources,
   'src/work-items/catalog.ts',
   'src/work-items/key.ts',
   'src/work-items/store.ts',
 ];
+
 const workItemCombinedTests = [
   ...workItemTests,
   'tests/local-work-item-fixture-custody.test.ts',
@@ -134,10 +146,12 @@ const workItemCombinedTests = [
   'tests/local-work-item-store.test.ts',
   'tests/work-item-catalog.test.ts',
 ];
+
 const preload = 'tooling/bun-coverage-preload.ts';
 const launchEnvironment = 'VIDA_BUN_COVERAGE_CLI_LAUNCH';
 const maxProofBytes = 4 * 1024 * 1024;
 const preparedChildTimeoutMs = 60_000;
+
 export const preparedCliInputRoles = [
   'runtime-config',
   'runtime-initialization',
@@ -146,9 +160,11 @@ export const preparedCliInputRoles = [
   'acceptance',
   'selected-source',
 ] as const;
+
 export const issueCliInputRoles = ['runtime-config', 'runtime-initialization', 'intake', 'selected-source'] as const;
 const runOperationRoles = new Set(['run-admission-prepared', 'run-issue-wave']);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+
 const filePattern =
   /^cli\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(?:launch\.json|receipt\.json|terminal\.json|stdout\.log|stderr\.log)$/u;
 
@@ -192,6 +208,7 @@ const documentationClearSources = [
   'src/documentation/clear-checkpoint-validator.ts',
   'bin/documentation-clear.ts',
 ];
+
 const documentationClearTests = [
   'tests/documentation-clear.test.ts',
   'tests/documentation-transition-proof.test.ts',
@@ -306,6 +323,7 @@ const cliProfiles = [
 
 function capturedCliEntry(manifest: CliCoverageManifest, subject: CliSubject): Digest {
   const selected = manifest.sources.find((entry) => entry.path === subject.source);
+
   if (selected) return selected;
   assert.ok(
     subject.workItem &&
@@ -319,16 +337,20 @@ function capturedCliEntry(manifest: CliCoverageManifest, subject: CliSubject): D
     module && tool?.sha256 === module.sha256,
     'WorkItem CLI launcher is not bound to matching module and tool inputs.',
   );
+
   return module;
 }
 
 function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
   if (focusedControllerCliCoverage(manifest))
     return { role: 'controller-inspect', source, argument: 'inspect', exit_code: 1 };
+
   if (manifest.schema !== 'VidaBunCoverageRun/v2' || manifest.test_selection.mode !== 'focused-diagnostic')
     return undefined;
+
   if (manifest.test_selection.contour === 'bun-clean-initialization') {
     const partition = mutationPartitions().find((entry) => entry.name === 'bun-clean-initialization');
+
     if (
       partition?.sources?.includes('bin/clean-init.ts') &&
       partition.tests?.includes('tests/clean-initialization-cli.test.ts') &&
@@ -341,8 +363,10 @@ function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
       samePaths(manifest.test_selection.tests, partition.tests)
     )
       return { role: 'clean-init-help', source: 'bin/clean-init.ts', argument: '--help', exit_code: 0 };
+
     return undefined;
   }
+
   for (const profile of cliProfiles)
     if (
       manifest.test_selection.contour === profile.contour &&
@@ -355,24 +379,32 @@ function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
       samePaths(manifest.test_selection.tests, profile.tests)
     ) {
       if (profile.contour === declaredWorkItemContour) capturedCliEntry(manifest, profile.subject);
+
       return profile.subject;
     }
+
   return undefined;
 }
 
 function cliSubjects(manifest: CliCoverageManifest): CliSubject[] {
   const subject = cliSubject(manifest);
+
   if (!subject) return [];
+
   if (subject.role === 'clean-init-help')
     return [subject, { role: 'clean-init-no-mode', source: subject.source, exit_code: 1 }];
+
   if (subject.workItem) return workItemSubjects;
+
   if (subject.source === installerContour.source) return installerSubjects;
+
   if (subject.source === 'bin/documentation-clear.ts')
     return [
       subject,
       { role: 'documentation-invalid-mode', source: subject.source, exit_code: 1 },
       { role: 'documentation-help', source: subject.source, exit_code: 0 },
     ];
+
   if (subject.source === 'bin/bun.ts')
     return [
       subject,
@@ -384,6 +416,7 @@ function cliSubjects(manifest: CliCoverageManifest): CliSubject[] {
         expired_clock: true,
       },
     ];
+
   return subject.source === 'bin/vida-agent.ts'
     ? [
         subject,
@@ -416,22 +449,28 @@ function proofRecord(value: unknown): Record<string, unknown> {
     typeof value === 'object' && value !== null && !Array.isArray(value),
     'CLI coverage proof must be an object.',
   );
+
   return value as Record<string, unknown>;
 }
 
 function validPreparedArgv(context: CliCoverageContext, value: unknown): value is string[] {
   if (!Array.isArray(value) || value.length !== 25 || value.some((entry) => typeof entry !== 'string')) return false;
   const args = value as string[];
+
   if (args[0] !== path.join(context.root, 'bin/run.ts')) return false;
   const options = new Map<string, string>();
+
   for (let index = 1; index < args.length; index += 2) {
     const flag = args[index];
     const argument = args[index + 1];
+
     if (!flag?.startsWith('--') || argument === undefined || options.has(flag)) return false;
     options.set(flag, argument);
   }
+
   const root = options.get('--project-root');
   const intake = options.get('--intake');
+
   return Boolean(
     root &&
     path.isAbsolute(root) &&
@@ -455,9 +494,12 @@ function validPreparedArgv(context: CliCoverageContext, value: unknown): value i
 function validIssueArgv(context: CliCoverageContext, value: unknown, prepared: unknown): value is string[] {
   if (!Array.isArray(value)) return false;
   const values = value as unknown[];
+
   if (values.length !== 29 || !values.every((entry: unknown) => typeof entry === 'string')) return false;
+
   if (!isRecord(prepared) || !validPreparedArgv(context, prepared.argv)) return false;
   const argv = values as string[];
+
   return (
     isDeepStrictEqual(argv.slice(0, 23), prepared.argv.slice(0, 23)) &&
     argv[23] === '--expected-revision' &&
@@ -473,16 +515,19 @@ function validIssueArgv(context: CliCoverageContext, value: unknown, prepared: u
 function cliTemporaryRoot(context: CliCoverageContext): string {
   const scope = context.manifest.execution_scope;
   const captured = isRecord(scope) ? scope.cli_fixture_temporary_root : undefined;
+
   if (captured === undefined) return path.resolve(tmpdir());
   assert.ok(
     typeof captured === 'string' && path.isAbsolute(captured) && path.resolve(captured) === captured,
     'CLI fixture temporary root is not canonical.',
   );
+
   return captured;
 }
 
 function workItemFixtureRoot(context: CliCoverageContext): string {
   assert.match(context.manifest.run_id, idPattern);
+
   return path.join(cliTemporaryRoot(context), 'vida-work-item-cli-' + context.manifest.run_id);
 }
 
@@ -497,8 +542,11 @@ function workItemArgv(context: CliCoverageContext, scenario: WorkItemScenario): 
     '--project',
     scenario.project ?? 'agent',
   ];
+
   if (scenario.duplicateProject) args.push('--project', 'codex');
+
   if (scenario.mode !== 'inspect') args.push('--request', scenario.escapedRequest ? '../request.json' : 'request.json');
+
   return args;
 }
 
@@ -511,9 +559,12 @@ function nativeArgv(
   subject: CliSubject | undefined = cliSubject(context.manifest),
 ): string[] {
   assert.ok(subject, 'CLI coverage requires an exact supported selection.');
+
   if (subject.source === 'bin/documentation-clear.ts') {
     assert.match(context.manifest.run_id, idPattern);
+
     if (subject.role === 'documentation-help') return [path.join(context.root, subject.source), '--help'];
+
     return [
       path.join(context.root, subject.source),
       '--mode',
@@ -530,6 +581,7 @@ function nativeArgv(
       'revision-one',
     ];
   }
+
   return [
     '--no-env-file',
     '--no-install',
@@ -560,11 +612,13 @@ function proofPath(
   file: 'launch.json' | 'receipt.json' | 'terminal.json' | 'stdout.log' | 'stderr.log',
 ): string {
   assert.match(id, idPattern, 'CLI launch ID is invalid.');
+
   return `cli/${id}/${file}`;
 }
 
 function proofBytes(directory: string, relative: string): Buffer {
   assert.match(relative, filePattern, 'CLI proof path is not canonical.');
+
   return boundedCliFile(directory, relative, maxProofBytes, 'CLI proof');
 }
 
@@ -578,8 +632,10 @@ function boundedCliFile(directory: string, relative: string, maximum: number, la
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   assert.ok(opened.ok, label + ' is not a bounded regular owned file.');
   let failure: { error: unknown } | undefined;
+
   try {
     return readFileDescriptorBoundedSync(opened.fd, maximum);
   } catch (error) {
@@ -599,13 +655,17 @@ function boundedCliFile(directory: string, relative: string, maximum: number, la
 
 function workItemInputPaths(scenario: WorkItemScenario): string[] {
   const files = ['agent-runtime.config.v1.yaml', '.agent/runtime-initialization.v1.json'];
+
   if (scenario.mode !== 'inspect' && !scenario.escapedRequest) files.push('request.json');
+
   if (scenario.pendingCleanInit) files.push('.agent/consumer-clean-initialization.pending.v1.json');
+
   return files;
 }
 
 function captureWorkItemInputs(cwd: string, scenario: WorkItemScenario): Digest[] {
   assert.equal(realpathSync(cwd), cwd, 'WorkItem CLI fixture root is not canonical.');
+
   return workItemInputPaths(scenario).map((file) => ({
     path: file,
     sha256: sha256(boundedCliFile(cwd, file, file === 'request.json' ? 32_768 : maxProofBytes, 'WorkItem CLI input')),
@@ -619,6 +679,7 @@ function assertWorkItemInputs(value: unknown, scenario: WorkItemScenario): void 
     inputs.map((row) => row.path),
     workItemInputPaths(scenario),
   );
+
   for (const input of inputs) {
     assert.equal(typeof input.sha256, 'string');
     assert.match(String(input.sha256), /^[a-f0-9]{64}$/u);
@@ -629,6 +690,7 @@ function writeProof(context: CliCoverageContext, relative: string, bytes: Buffer
   assert.ok(bytes.length <= maxProofBytes, 'CLI proof exceeds its byte limit.');
   assert.match(relative, filePattern);
   writeFileSync(path.join(context.directory, relative), bytes, { flag: 'wx', mode: 0o600 });
+
   return { path: relative, sha256: sha256(bytes) };
 }
 
@@ -657,17 +719,21 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   const originalArgv = row.original_argv;
   assert.ok(Array.isArray(originalArgv), 'Foreign focused CLI subject.');
   const args: readonly unknown[] = originalArgv;
+
   const validArgv =
     subject.role === 'run-issue-wave'
       ? validIssueArgv(context, args, row.prepared)
       : subject.role === 'run-admission-prepared'
         ? validPreparedArgv(context, args)
         : isDeepStrictEqual(args, nativeArgv(context, subject));
+
   assert.ok(validArgv, 'Foreign focused CLI subject.');
+
   const checkedPrepared =
     subject.role === 'run-issue-wave'
       ? checkedPreparedBinding(context, row.prepared, String(row.id), subjects)
       : undefined;
+
   assert.deepEqual(row.effective_argv, ['--preload', path.join(context.snapshot, preload), ...args]);
   assert.equal(row.original_encoding, 'utf8');
   assert.equal(row.capture_encoding, 'buffer');
@@ -675,20 +741,24 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.equal(typeof row.environment_sha256, 'string');
   assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
   assert.ok(isRecord(row.native_options));
+
   if (subject.workItem) {
     assert.deepEqual(row.native_options, workItemNativeOptions(String(row.cwd)));
     assertWorkItemInputs(row.work_item_inputs, subject.workItem);
   } else assert.equal(row.work_item_inputs, undefined);
+
   if (subject.source === 'bin/clean-init.ts')
     assert.ok(
       isDeepStrictEqual(row.native_options, { encoding: 'utf8', windowsHide: true, timeout: 4000 }),
       'Clean-init CLI native options differ.',
     );
+
   if (subject.source === 'bin/documentation-clear.ts')
     assert.ok(
       isDeepStrictEqual(row.native_options, { cwd: context.root, encoding: 'utf8', timeout: 30_000 }),
       'CLEAR CLI native options differ.',
     );
+
   if (runOperationRoles.has(subject.role)) {
     assert.ok(typeof row.native_options.detached === 'boolean');
     assert.deepEqual(row.native_options, {
@@ -712,8 +782,10 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
     assert.equal(row.budget_ms, null);
     assert.equal(row.deadline_ms, null);
   }
+
   const checkedRow = row as CliChildLaunch;
   const launch = checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
+
   return { launch, subject };
 }
 
@@ -722,6 +794,7 @@ export function preparedCliOutputHasRepositorySourceWriter(value: unknown): bool
   const nextActions = preparedOutput.next_actions;
   assert.ok(Array.isArray(nextActions), 'Prepared CLI ready actions are invalid.');
   let hasRepositorySourceWriter = false;
+
   for (const value of nextActions) {
     const nextAction = proofRecord(value);
     const action = proofRecord(nextAction.action);
@@ -731,6 +804,7 @@ export function preparedCliOutputHasRepositorySourceWriter(value: unknown): bool
     );
     hasRepositorySourceWriter ||= action.mutation_scope === 'repository_source';
   }
+
   return hasRepositorySourceWriter;
 }
 
@@ -740,11 +814,13 @@ export function assertRunOperationModulesLoaded(
   loaded: ReadonlySet<string>,
 ): void {
   const operationModules = ['bin/workspace-database-cli.ts'];
+
   if (
     role === 'run-admission-prepared' ||
     (role === 'run-issue-wave' && preparedCliOutputHasRepositorySourceWriter(preparedOutput))
   )
     operationModules.push('src/orchestration/local-work-admission.ts');
+
   for (const file of operationModules)
     assert.ok(loaded.has(file), `Prepared run operation module was not loaded (${role}): ${file}`);
 }
@@ -761,16 +837,20 @@ function checkedPreparedBinding(
   assert.match(id, idPattern);
   assert.notEqual(id, issueId, 'An issue cannot use itself as preparation.');
   assert.ok(validPreparedArgv(context, binding.argv));
+
   const rawLaunch = proofRecord(
     JSON.parse(referencedBytes(context, binding.launch, proofPath(id, 'launch.json')).toString('utf8')),
   );
+
   assert.equal(rawLaunch.subject_role, 'run-admission-prepared');
   const { launch } = checkedLaunch(context, rawLaunch, subjects);
   assert.equal(launch.id, id);
   assert.deepEqual(binding.argv, launch.original_argv);
+
   const terminal = proofRecord(
     JSON.parse(referencedBytes(context, binding.terminal, proofPath(id, 'terminal.json')).toString('utf8')),
   );
+
   assert.equal(terminal.id, id);
   assert.equal(terminal.subject_role, 'run-admission-prepared');
   assert.equal(terminal.parent_pid, launch.parent_pid);
@@ -790,12 +870,14 @@ function checkedPreparedBinding(
   assert.ok(Array.isArray(preparedOutput.next_actions) && preparedOutput.next_actions.length > 0);
   preparedCliOutputHasRepositorySourceWriter(preparedOutput);
   const readyActionIds: string[] = [];
+
   for (const value of preparedOutput.next_actions) {
     const action = proofRecord(value);
     const request = proofRecord(action.request);
     assert.equal(typeof request.action_id, 'string');
     readyActionIds.push(String(request.action_id));
   }
+
   assert.equal(new Set(readyActionIds).size, readyActionIds.length, 'Prepared CLI ready-wave action IDs repeat.');
   assert.deepEqual(terminal.parent_inputs_before, terminal.parent_inputs_after);
   assert.deepEqual(binding.inputs, terminal.parent_inputs_after);
@@ -806,9 +888,11 @@ function checkedPreparedBinding(
     [...preparedCliInputRoles].sort((left, right) => left.localeCompare(right)),
   );
   assert.equal(new Set(inputs.map((row) => row.path)).size, inputs.length);
+
   const receipt = proofRecord(
     JSON.parse(referencedBytes(context, binding.receipt, proofPath(id, 'receipt.json')).toString('utf8')),
   );
+
   assert.equal(receipt.id, id);
   assert.equal(receipt.subject_role, 'run-admission-prepared');
   assert.equal(receipt.run_id, context.manifest.run_id);
@@ -819,6 +903,7 @@ function checkedPreparedBinding(
   const issueTargets = preparedIssueTargets(binding.argv as string[], inputs);
   assert.ok(Array.isArray(binding.issue_targets));
   assert.deepEqual(binding.issue_targets, issueTargets, 'Prepared issue targets differ from the checked work binding.');
+
   return {
     ...(binding as CliPreparedBinding),
     issue_targets: issueTargets,
@@ -828,9 +913,11 @@ function checkedPreparedBinding(
 
 export function readCliCoverageLaunch(context: CliCoverageContext): CliChildLaunch | undefined {
   const file = process.env[launchEnvironment];
+
   if (file === undefined) return undefined;
   const relative = path.relative(context.directory, file).replaceAll(path.sep, '/');
   const raw = proofRecord(JSON.parse(proofBytes(context.directory, relative).toString('utf8')));
+
   if (
     runOperationRoles.has(String(raw.subject_role)) &&
     (process.platform === 'win32' || !isRecord(raw.native_options) || raw.native_options.detached !== true)
@@ -843,21 +930,25 @@ export function readCliCoverageLaunch(context: CliCoverageContext): CliChildLaun
   assert.equal(process.cwd(), launch.cwd);
   assert.equal((process.env.BUN_OPTIONS ?? '').trim(), '');
   assert.equal(cliCoverageEnvironmentSha256(process.env), launch.environment_sha256);
+
   if (subject.workItem)
     assert.deepEqual(
       captureWorkItemInputs(launch.cwd, subject.workItem),
       launch.work_item_inputs,
       'WorkItem CLI fixture inputs changed before child startup.',
     );
+
   if (runOperationRoles.has(subject.role)) {
     assert.equal(process.env.VIDA_PINNED_COMMAND_BUDGET_MS, launch.budget_ms);
     assert.equal(process.env.VIDA_PINNED_COMMAND_DEADLINE_MS, launch.deadline_ms);
     assert.ok(Number(launch.deadline_ms) > Date.now());
   }
+
   if (subject.expired_clock) {
     assert.equal(process.env.VIDA_PINNED_COMMAND_BUDGET_MS, '4000');
     assert.equal(process.env.VIDA_PINNED_COMMAND_DEADLINE_MS, '1');
   }
+
   return launch;
 }
 
@@ -926,6 +1017,7 @@ function preparedInputSnapshot(
 ): Record<string, unknown>[] {
   assert.equal(realpathSync(root), root);
   const captured = new Map<string, { bytes: Buffer; row: Record<string, unknown> }>();
+
   const identity = (stat: import('node:fs').BigIntStats) => ({
     dev: String(stat.dev),
     ino: String(stat.ino),
@@ -935,12 +1027,15 @@ function preparedInputSnapshot(
     mtime: String(stat.mtimeNs),
     ctime: String(stat.ctimeNs),
   });
+
   let totalBytes = 0;
+
   const capture = (role: string, file: string) => {
     const relative = path.relative(root, file);
     assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
     assert.ok(!captured.has(role));
     assert.ok(![...captured.values()].some(({ row }) => row.path === file));
+
     const opened = openRootFileSync({
       rootPath: root,
       absolutePath: file,
@@ -950,8 +1045,10 @@ function preparedInputSnapshot(
       rejectSymlinks: true,
       allowedType: 'file',
     });
+
     assert.ok(opened.ok, 'Prepared input is not a bounded regular owned file.');
     let failure: { error: unknown } | undefined;
+
     try {
       const before = identity(fstatSync(opened.fd, { bigint: true }));
       const bytes = readFileDescriptorBoundedSync(opened.fd, maxProofBytes);
@@ -963,6 +1060,7 @@ function preparedInputSnapshot(
       assert.ok(totalBytes <= maxProofBytes, 'Prepared input byte bound exceeded.');
       const row = { role, path: file, realpath: file, identity: before, bytes: bytes.length, sha256: sha256(bytes) };
       captured.set(role, { bytes, row });
+
       return bytes;
     } catch (error) {
       failure = { error };
@@ -978,24 +1076,30 @@ function preparedInputSnapshot(
       );
     }
   };
+
   const resolved = (value: unknown) => {
     assert.equal(typeof value, 'string');
     const relative = String(value);
     assert.ok(!path.isAbsolute(relative));
+
     return path.resolve(root, relative);
   };
+
   if (targets) {
     assert.equal(targets.length, issueCliInputRoles.length);
     assert.deepEqual(
       targets.map((row) => String(row.role)).sort((left, right) => left.localeCompare(right)),
       [...issueCliInputRoles].sort((left, right) => left.localeCompare(right)),
     );
+
     for (const target of targets) {
       assert.equal(typeof target.path, 'string');
       capture(String(target.role), String(target.path));
     }
+
     return [...captured.values()].map(({ row }) => row);
   }
+
   const intakePath = valueAfterArg(argv, '--intake');
   assert.ok(intakePath && path.isAbsolute(intakePath));
   const intake = proofRecord(JSON.parse(capture('intake', intakePath).toString('utf8')));
@@ -1005,11 +1109,13 @@ function preparedInputSnapshot(
   capture('selected-source', resolved(scope.implementation_paths[0]));
   capture('runtime-config', path.join(root, 'agent-runtime.config.v1.yaml'));
   capture('runtime-initialization', path.join(root, '.agent', 'runtime-initialization.v1.json'));
+
   return [...captured.values()].map(({ row }) => row);
 }
 
 function valueAfterArg(argv: readonly string[], name: string): string | undefined {
   const index = argv.indexOf(name);
+
   return index < 0 ? undefined : argv[index + 1];
 }
 
@@ -1027,6 +1133,7 @@ function preparedIssueTargets(
   assert.ok(Number.isSafeInteger(intake.bytes) && Number(intake.bytes) > 0);
   assert.ok(typeof intake.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(intake.sha256));
   const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
+
   return issueCliInputRoles.map((role) => {
     if (role === 'intake')
       return {
@@ -1042,6 +1149,7 @@ function preparedIssueTargets(
       };
     const input = inputs.find((row) => row.role === role);
     assert.ok(input && typeof input.path === 'string');
+
     return { role, path: input.path };
   });
 }
@@ -1049,10 +1157,13 @@ function preparedIssueTargets(
 function nextWorkItemSubject(context: CliCoverageContext, args: unknown, index: number): CliSubject | undefined {
   if (!Array.isArray(args)) return undefined;
   const entry = args.indexOf(path.join(context.root, 'bin/vida-agent.ts'));
+
   if (entry < 0 || args[entry + 1] !== 'work-item') return undefined;
+
   if (args.length === entry + 3 && args[entry + 2] === '--help') return undefined;
   const subject = workItemSubjects[index];
   assert.ok(subject && isDeepStrictEqual(args, nativeArgv(context, subject)), 'Unexpected WorkItem CLI scenario.');
+
   return subject;
 }
 
@@ -1077,15 +1188,19 @@ export function createCliCoverageObserver(
   let preparedProcessGroupState: 'gone' | 'present' | 'unknown' | undefined;
   let preparedNativeResult: SpawnSyncReturns<string | Buffer> | undefined;
   let preparedBinding: CliPreparedBinding | undefined;
+
   function spawnSync(...call: unknown[]): SpawnSyncReturns<string | Buffer> {
     const [command, args, settings] = call;
     const prepared = preparedArmed;
+
     if (prepared) {
       assert.ok(!preparedActive, 'Nested prepared CLI launch.');
       preparedArmed = false;
       preparedActive = true;
     }
+
     let preparedInputFailure: Error | undefined;
+
     try {
       const subject = subjects[0]?.workItem
         ? command === process.execPath
@@ -1104,16 +1219,20 @@ export function createCliCoverageObserver(
                   ? args.includes(path.join(context.root, source))
                   : JSON.stringify(args) === JSON.stringify(nativeArgv(context, candidate))),
           );
+
       if (!subject) {
         if (prepared) {
           preparedActive = false;
           throw new Error('Armed prepared CLI launch has a foreign command or argv.');
         }
+
         return Reflect.apply(otherSpawn, actual, call) as SpawnSyncReturns<string | Buffer>;
       }
+
       const key = subjectKey(subject);
       assert.ok(!launches.has(key), 'Duplicate focused CLI launch.');
       launches.add(key);
+
       if (!runOperationRoles.has(subject.role)) assert.deepEqual(args, nativeArgv(context, subject));
       const options = proofRecord(settings);
       const { env: requestedEnvironment, ...nativeOptions } = options;
@@ -1135,6 +1254,7 @@ export function createCliCoverageObserver(
               : { encoding: 'utf8', windowsHide: true, timeout: 4000 },
         'CLI observation requires the unchanged bounded native invocation.',
       );
+
       if (runOperationRoles.has(subject.role)) {
         assert.ok(
           Number.isSafeInteger(options.timeout) &&
@@ -1142,9 +1262,11 @@ export function createCliCoverageObserver(
             Number(options.timeout) <= preparedChildTimeoutMs,
         );
       }
+
       const expectedEnvironment = subject.expired_clock
         ? { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: '4000', VIDA_PINNED_COMMAND_DEADLINE_MS: '1' }
         : undefined;
+
       if (runOperationRoles.has(subject.role)) {
         assert.ok(isRecord(requestedEnvironment));
         assert.equal(requestedEnvironment.VIDA_PINNED_COMMAND_BUDGET_MS, String(options.timeout));
@@ -1156,12 +1278,15 @@ export function createCliCoverageObserver(
           'CLI observation requires the exact scenario environment.',
         );
       }
+
       let preparedBefore: Record<string, unknown>[] | undefined;
       let preparedAfter: Record<string, unknown>[] | undefined;
+
       const issueTargets =
         subject.role === 'run-issue-wave'
           ? preparedBinding && preparedIssueTargets(preparedBinding.argv, preparedBinding.inputs)
           : undefined;
+
       if (runOperationRoles.has(subject.role)) {
         try {
           preparedBefore = preparedInputSnapshot(
@@ -1169,6 +1294,7 @@ export function createCliCoverageObserver(
             String(valueAfterArg(args as string[], '--project-root')),
             issueTargets,
           );
+
           if (subject.role === 'run-issue-wave') {
             assert.ok(preparedBinding && issueTargets);
             assert.deepEqual(
@@ -1181,21 +1307,26 @@ export function createCliCoverageObserver(
           throw new Error('Prepared CLI input snapshot failed before dispatch.', { cause: error });
         }
       }
+
       const cwd = typeof options.cwd === 'string' ? options.cwd : process.cwd();
       const workItemInputs = subject.workItem && captureWorkItemInputs(cwd, subject.workItem);
       const id = randomUUID();
       mkdirSync(path.join(context.directory, 'cli', id), { recursive: true, mode: 0o700 });
+
       const effectiveEnvironment: NodeJS.ProcessEnv = runOperationRoles.has(subject.role)
         ? (requestedEnvironment as NodeJS.ProcessEnv)
         : (expectedEnvironment ?? process.env);
+
       const env: NodeJS.ProcessEnv = {
         ...effectiveEnvironment,
         [launchEnvironment]: path.join(context.directory, proofPath(id, 'launch.json')),
       };
+
       assert.equal((env.BUN_OPTIONS ?? '').trim(), '');
       const tool = context.manifest.tool_inputs.find((item) => item.path === preload);
       assert.ok(tool);
       const originalArgv = [...(args as string[])];
+
       const launch: CliChildLaunch = {
         schema: 'VidaBunCoverageCliLaunch/v1',
         id,
@@ -1221,15 +1352,18 @@ export function createCliCoverageObserver(
           : {}),
         ...(workItemInputs ? { work_item_inputs: workItemInputs } : {}),
       };
+
       if (subject.role !== 'run-admission-prepared') checkedLaunch(context, launch, subjects);
       const launchReference = writeProof(context, proofPath(id, 'launch.json'), jsonBytes(launch));
       let result: SpawnSyncReturns<string | Buffer>;
+
       try {
         result = Reflect.apply(original, actual, [
           command,
           launch.effective_argv,
           { ...options, encoding: launch.capture_encoding, env },
         ]) as SpawnSyncReturns<string | Buffer>;
+
         if (runOperationRoles.has(subject.role)) preparedNativeResult = result;
       } catch (error) {
         try {
@@ -1251,11 +1385,13 @@ export function createCliCoverageObserver(
           );
         } catch (evidenceError) {
           throw new AggregateError([error, evidenceError], 'Native CLI launch and terminal evidence failed.', {
-            cause: error,
+            cause: evidenceError,
           });
         }
+
         throw error;
       }
+
       if (runOperationRoles.has(subject.role)) {
         try {
           preparedAfter = preparedInputSnapshot(
@@ -1268,6 +1404,7 @@ export function createCliCoverageObserver(
           preparedInputFailure = new Error('Prepared CLI input snapshot failed after native call.', { cause: error });
         }
       }
+
       const processGroupState =
         runOperationRoles.has(subject.role) &&
         nativeOptions.detached === true &&
@@ -1277,16 +1414,20 @@ export function createCliCoverageObserver(
           : runOperationRoles.has(subject.role)
             ? 'unknown'
             : undefined;
+
       if (runOperationRoles.has(subject.role)) preparedProcessGroupState = processGroupState;
       const captureAvailable = Buffer.isBuffer(result.stdout) && Buffer.isBuffer(result.stderr);
       const stdout = Buffer.from(result.stdout ?? '');
       const stderr = Buffer.from(result.stderr ?? '');
+
       const output = (file: 'stdout.log' | 'stderr.log', bytes: Buffer): Output => ({
         ...writeProof(context, proofPath(id, file), bytes),
         bytes: bytes.length,
       });
+
       const stdoutReference = output('stdout.log', stdout);
       const stderrReference = output('stderr.log', stderr);
+
       const terminal = {
         schema: 'VidaBunCoverageCliTerminal/v1',
         id,
@@ -1310,7 +1451,9 @@ export function createCliCoverageObserver(
         stdout: stdoutReference,
         stderr: stderrReference,
       };
+
       const terminalReference = writeProof(context, proofPath(id, 'terminal.json'), jsonBytes(terminal));
+
       if (preparedInputFailure) throw preparedInputFailure;
       const receiptPath = proofPath(id, 'receipt.json');
       observations.push({
@@ -1329,6 +1472,7 @@ export function createCliCoverageObserver(
         stderr: stderrReference,
         ...(processGroupState === undefined ? {} : { process_group_state: processGroupState }),
       });
+
       if (subject.role === 'run-admission-prepared') {
         assert.ok(terminal.complete && processGroupState === 'gone' && preparedBefore);
         preparedBinding = {
@@ -1341,6 +1485,7 @@ export function createCliCoverageObserver(
           stdout: observations.at(-1)!.stdout,
         };
       }
+
       return {
         ...result,
         stdout: Buffer.isBuffer(result.stdout) ? result.stdout.toString('utf8') : result.stdout,
@@ -1350,13 +1495,14 @@ export function createCliCoverageObserver(
     } catch (error) {
       if (preparedInputFailure && error !== preparedInputFailure)
         throw new AggregateError([preparedInputFailure, error], 'Prepared CLI diagnostics and evidence failed.', {
-          cause: preparedInputFailure,
+          cause: error,
         });
       throw error;
     } finally {
       if (prepared) preparedActive = false;
     }
   }
+
   const armPrepared = () => {
     assert.ok(subjects.some((subject) => subject.role === 'run-admission-prepared'));
     assert.ok(!preparedArmed && !preparedActive, 'Prepared CLI observation is already armed or active.');
@@ -1365,6 +1511,7 @@ export function createCliCoverageObserver(
     assert.ok(!launches.has('run-admission-prepared'), 'Duplicate focused CLI launch.');
     preparedArmed = 'run-admission-prepared';
   };
+
   const armIssue = () => {
     assert.ok(subjects.some((subject) => subject.role === 'run-issue-wave'));
     assert.ok(preparedBinding, 'Issue CLI coverage requires the observed preparation.');
@@ -1374,6 +1521,7 @@ export function createCliCoverageObserver(
     preparedProcessGroupState = undefined;
     preparedArmed = 'run-issue-wave';
   };
+
   Object.assign(
     spawnSync,
     subjects.some((subject) => subject.role === 'run-admission-prepared')
@@ -1385,6 +1533,7 @@ export function createCliCoverageObserver(
         }
       : {},
   );
+
   return {
     spawnSync,
     armPrepared,
@@ -1396,9 +1545,11 @@ export function createCliCoverageObserver(
       assert.equal(preparedActive, false, 'Prepared CLI observation did not settle.');
       assert.equal(launches.size, subjects.length, 'Focused CLI launches were not all observed.');
       assert.equal(observations.length, subjects.length, 'Focused CLI observation is incomplete.');
+
       return subjects.map((subject) => {
         const observation = observations.find((row) => row.subject_role === subject.role);
         assert.ok(observation, 'Focused CLI subject observation is missing: ' + subject.role);
+
         return observation;
       });
     },
@@ -1410,6 +1561,7 @@ function referencedBytes(context: CliCoverageContext, value: unknown, relative: 
   assert.equal(reference.path, relative);
   const bytes = proofBytes(context.directory, relative);
   assert.equal(reference.sha256, sha256(bytes), 'CLI proof bytes differ from the parent observation.');
+
   return bytes;
 }
 
@@ -1421,25 +1573,31 @@ export function cliCoverageChildMaps(
   validateLoaded: (rows: unknown[]) => Set<string>,
 ): Record<string, unknown>[] {
   const subjects = cliSubjects(context.manifest);
+
   if (subjects.length === 0) {
     assert.equal(raw, undefined, 'Unselected coverage cannot carry CLI child counters.');
+
     return [];
   }
+
   assert.equal(parentSuiteExitCode, 0, 'CLI counters require a passing parent suite.');
   assert.ok(Array.isArray(raw) && raw.length === subjects.length, 'Focused CLI proof must be unique and complete.');
   const admittedSubjects = new Set<string>();
   const admittedIds = new Set<string>();
+
   return raw.map((value: unknown) => {
     const observation = proofRecord(value);
     assert.equal(typeof observation.id, 'string');
     const id = String(observation.id);
     assert.ok(!admittedIds.has(id), 'Duplicate focused CLI proof.');
     admittedIds.add(id);
+
     const { launch, subject } = checkedLaunch(
       context,
       JSON.parse(referencedBytes(context, observation.launch, proofPath(id, 'launch.json')).toString('utf8')),
       subjects,
     );
+
     const key = subjectKey(subject);
     assert.ok(!admittedSubjects.has(key), 'Duplicate focused CLI subject.');
     admittedSubjects.add(key);
@@ -1450,10 +1608,13 @@ export function cliCoverageChildMaps(
     assert.equal(observation.signal, null);
     assert.equal(observation.error_observed, false);
     assert.equal(observation.complete, true);
+
     const terminal = proofRecord(
       JSON.parse(referencedBytes(context, observation.terminal, proofPath(id, 'terminal.json')).toString('utf8')),
     );
+
     assert.equal(terminal.schema, 'VidaBunCoverageCliTerminal/v1');
+
     for (const key of [
       'id',
       'subject_role',
@@ -1470,9 +1631,11 @@ export function cliCoverageChildMaps(
       assert.deepEqual(terminal[key], observation[key], 'CLI terminal and parent receipt differ.');
     assert.equal(terminal.error, null);
     assert.equal(terminal.capture_available, true);
+
     const receipt = proofRecord(
       JSON.parse(referencedBytes(context, observation.receipt, proofPath(id, 'receipt.json')).toString('utf8')),
     );
+
     if (runOperationRoles.has(subject.role)) {
       assert.equal(
         receipt.pinned_budget_ms,
@@ -1513,6 +1676,7 @@ export function cliCoverageChildMaps(
       const payloads = new Map<string, { path: string; bytes: Buffer; sha256: string }>();
       const payloadKeys = new Set<string>();
       let uniqueBytes = 0;
+
       for (const value of inputEvidence.payloads) {
         const payload = proofRecord(value);
         assert.equal(typeof payload.id, 'string');
@@ -1531,12 +1695,16 @@ export function cliCoverageChildMaps(
         assert.ok(uniqueBytes <= maxProofBytes);
         payloads.set(String(payload.id), { path: String(payload.path), bytes, sha256: String(payload.sha256) });
       }
+
       assert.equal(uniqueBytes, limits.unique_bytes);
+
       const requiredRoles: readonly string[] =
         subject.role === 'run-issue-wave' ? issueCliInputRoles : preparedCliInputRoles;
+
       const rows = parentInputs.map((value) => proofRecord(value));
       const byRole = new Map(rows.map((row) => [String(row.role), row]));
       assert.deepEqual([...byRole.keys()].sort(), [...requiredRoles].sort());
+
       if (subject.role === 'run-issue-wave') {
         const issueTargets = launch.prepared!.issue_targets;
         assert.ok(Array.isArray(issueTargets));
@@ -1546,7 +1714,9 @@ export function cliCoverageChildMaps(
           'Issue snapshots do not match their exact prepared targets.',
         );
       }
+
       const streams = new Map<string, { row: Record<string, unknown>; bytes: Buffer }>();
+
       for (const streamValue of inputEvidence.streams) {
         const stream = proofRecord(streamValue);
         const id = String(stream.id);
@@ -1565,23 +1735,30 @@ export function cliCoverageChildMaps(
         assert.equal(stream.identity && isDeepStrictEqual(stream.identity, parent.identity), true);
         assert.equal(stream.bytes, parent.bytes);
         assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
+
         const chunks = (stream.payload_ids as unknown[]).map((payloadId) => {
           const payload = payloads.get(String(payloadId));
           assert.ok(payload && payload.path === stream.path);
+
           return payload.bytes;
         });
+
         const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
         assert.equal(bytes.length, stream.bytes);
+
         const hash =
           chunks.length === 1 ? payloads.get(String((stream.payload_ids as unknown[])[0]))!.sha256 : sha256(bytes);
+
         assert.equal(hash, stream.sha256);
         assert.equal(stream.sha256, parent.sha256);
         streams.set(id, { row: stream, bytes });
       }
+
       assert.ok(Array.isArray(inputEvidence.operations));
       assert.equal(inputEvidence.operations.length, limits.operations);
       const usedPayloads = new Set<string>();
       const readState = new Map<string, { next: number; payloadIds: string[]; eof: boolean }>();
+
       for (let index = 0; index < inputEvidence.operations.length; index++) {
         const operation = proofRecord(inputEvidence.operations[index]);
         assert.equal(operation.sequence, index + 1);
@@ -1593,10 +1770,12 @@ export function cliCoverageChildMaps(
         assert.equal(operation.role, stream.row.role);
         assert.equal(operation.read_method, stream.row.read_method);
         let state = readState.get(streamId);
+
         if (!state) {
           state = { next: 0, payloadIds: [], eof: false };
           readState.set(streamId, state);
         }
+
         assert.equal(state.eof, false);
         assert.equal(operation.file_position, state.next, 'Prepared CLI read position is discontinuous.');
         assert.ok(
@@ -1606,10 +1785,12 @@ export function cliCoverageChildMaps(
         assert.equal(Number.isSafeInteger(operation.buffer_offset) && Number(operation.buffer_offset) >= 0, true);
         assert.equal(Number.isSafeInteger(operation.bytes_read) && Number(operation.bytes_read) >= 0, true);
         assert.ok(Number.isSafeInteger(operation.requested_count) && Number(operation.requested_count) >= 0);
+
         if (stream.row.read_method === 'readFileSync' || stream.row.read_method === 'readFileDescriptorBoundedSync') {
           assert.equal(state.next, 0, 'Prepared readFileSync input was partially consumed before the full read.');
           assert.equal(operation.requested_position, null);
           assert.equal(operation.buffer_offset, 0);
+
           if (stream.row.read_method === 'readFileSync') assert.equal(operation.requested_count, stream.row.bytes);
           else
             assert.ok(
@@ -1622,11 +1803,13 @@ export function cliCoverageChildMaps(
             stream.row.bytes,
             'Prepared CLI read byte count differs from its payload.',
           );
+
           if (stream.row.read_method === 'readFileSync') assert.equal(operation.eof, true);
           else {
             assert.equal(operation.eof, false);
             assert.equal(operation.complete_result, true);
           }
+
           const payloadId = String(operation.payload_id);
           const payload = payloads.get(payloadId);
           assert.ok(
@@ -1640,7 +1823,9 @@ export function cliCoverageChildMaps(
           state.eof = true;
           continue;
         }
+
         assert.ok(Number(operation.requested_count) >= Number(operation.bytes_read));
+
         if (operation.bytes_read === 0) {
           assert.equal(operation.eof, true);
           assert.equal(operation.payload_id, null);
@@ -1664,13 +1849,16 @@ export function cliCoverageChildMaps(
           usedPayloads.add(payloadId);
         }
       }
+
       for (const [id, stream] of streams) {
         const state = readState.get(id);
         assert.ok(state?.eof);
         assert.deepEqual(state.payloadIds, stream.row.payload_ids);
         assert.equal(state.next, stream.row.bytes);
       }
+
       assert.deepEqual([...usedPayloads].sort(), [...payloads.keys()].sort());
+
       for (const role of requiredRoles)
         assert.ok(
           [...streams.values()].some(({ row }) => row.role === role),
@@ -1679,6 +1867,7 @@ export function cliCoverageChildMaps(
       const consumed = new Map([...streams.values()].map(({ row, bytes }) => [String(row.role), bytes]));
       const root = valueAfterArg(launch.original_argv, '--project-root');
       assert.ok(root && path.isAbsolute(root) && path.resolve(root) === root);
+
       const rolePath = (role: string) => {
         const row = byRole.get(role);
         assert.ok(row && typeof row.path === 'string');
@@ -1690,13 +1879,17 @@ export function cliCoverageChildMaps(
         assert.equal(identity.nlink, '1');
         assert.equal(identity.size, String(row.bytes));
         assert.ok(Number.isSafeInteger(row.bytes) && Number(row.bytes) > 0);
+
         return row.path;
       };
+
       const selectedPath = (value: unknown) => {
         assert.equal(typeof value, 'string');
         assert.ok(!path.isAbsolute(String(value)));
+
         return path.resolve(root, String(value));
       };
+
       assert.equal(
         rolePath('runtime-config'),
         path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -1709,6 +1902,7 @@ export function cliCoverageChildMaps(
           ? launch.prepared!.issue_targets?.find((row) => row.role === 'intake')?.path
           : valueAfterArg(launch.original_argv, '--intake'),
       );
+
       if (subject.role === 'run-issue-wave') {
         assert.ok(
           raw.some(
@@ -1723,7 +1917,9 @@ export function cliCoverageChildMaps(
           'Issue ancestry is not the independently admitted prepared observation.',
         );
       }
+
       const intake = proofRecord(JSON.parse(consumed.get('intake')!.toString('utf8')));
+
       if (subject.role === 'run-admission-prepared') {
         const scope = proofRecord(JSON.parse(consumed.get('scope')!.toString('utf8')));
         assert.equal(rolePath('scope'), selectedPath(intake.scope_path));
@@ -1738,15 +1934,18 @@ export function cliCoverageChildMaps(
           const ancestor = launch.prepared!.inputs.find((row) => row.role === role);
           assert.equal(ancestor?.path, selectedPath(intake[field]));
         }
+
         assert.equal(
           rolePath('selected-source'),
           launch.prepared!.inputs.find((row) => row.role === 'selected-source')?.path,
         );
       }
+
       assert.equal(observation.process_group_state, 'gone', 'Prepared CLI owned process group is not gone.');
       assert.equal(terminal.process_group_state, 'gone');
       assert.equal(launch.native_options.detached, true);
     }
+
     assert.equal(launch.id, id);
     assert.equal(launch.parent_pid, parentPid);
     assert.equal(receipt.schema, 'VidaBunCoverageCliChild/v1');
@@ -1769,11 +1968,13 @@ export function cliCoverageChildMaps(
     const stderr = referencedBytes(context, observation.stderr, proofPath(id, 'stderr.log'));
     assert.equal(proofRecord(observation.stdout).bytes, stdout.length);
     assert.equal(proofRecord(observation.stderr).bytes, stderr.length);
+
     if (subject.workItem) {
       const blocked = subject.workItem.status === 'blocked';
       assert.equal((blocked ? stdout : stderr).length, 0);
       const result = proofRecord(JSON.parse((blocked ? stderr : stdout).toString('utf8')));
       assert.equal(result.status, subject.workItem.status, 'WorkItem CLI result differs from its scenario.');
+
       if (subject.workItem.message) {
         const detail = blocked ? result.message : result.reason;
         assert.equal(detail, subject.workItem.message, 'WorkItem CLI result detail differs from its scenario.');
@@ -1841,11 +2042,14 @@ export function cliCoverageChildMaps(
       const sql = proofRecord(receipt.consumed_sql);
       const inputs = proofRecord(receipt.consumed_inputs);
       assert.ok(Array.isArray(sql.operations) && Array.isArray(sql.host_opens) && Array.isArray(inputs.operations));
+
       const statCount = sql.host_opens.reduce((sum: number, value: unknown) => {
         const host = proofRecord(value);
         assert.ok(Array.isArray(host.stat_observations));
+
         return sum + host.stat_observations.length;
       }, 0);
+
       assert.equal(limits.operations, inputs.operations.length + sql.operations.length + statCount);
       assert.ok(
         Number.isSafeInteger(limits.operations) && Number(limits.operations) > 0 && Number(limits.operations) <= 4096,
@@ -1911,6 +2115,7 @@ export function cliCoverageChildMaps(
           : { status: 'blocked', message: 'vida work-state repair: kind, mode or absolute project root missing' },
       );
     }
+
     const expectedExternalInputs =
       subject.role === 'run-issue-wave'
         ? [
@@ -1923,14 +2128,18 @@ export function cliCoverageChildMaps(
             },
           ]
         : [];
+
     assert.deepEqual(receipt.external_module_inputs, expectedExternalInputs);
     assert.ok(Array.isArray(receipt.loaded_inputs));
     const loaded = validateLoaded(receipt.loaded_inputs);
+
     for (const test of context.manifest.tests)
       assert.ok(!loaded.has(test), 'CLI child loaded a selected Bun Test file: ' + test);
     assert.ok(loaded.has(preload) && loaded.has('tooling/coverage-cli-child.ts'));
     const sources = cliCoverageSources(context, launch);
+
     for (const file of sources) assert.ok(loaded.has(file), 'CLI counter Source was not loaded: ' + file);
+
     if (subject.role === 'documentation-help')
       for (const file of [
         'bin/cli-metadata.ts',
@@ -1939,13 +2148,16 @@ export function cliCoverageChildMaps(
         'bin/reconcile-cli-contracts.ts',
       ])
         assert.ok(loaded.has(file), 'Documentation help metadata module was not loaded: ' + file);
+
     if (subject.role === 'run-help') {
       for (const file of ['bin/cli-metadata.ts', 'bin/run-cli-options.ts', 'bin/cli-command-contracts.ts'])
         assert.ok(loaded.has(file), 'Run help metadata module was not loaded: ' + file);
       assert.ok(!loaded.has('bin/workspace-database-cli.ts'), 'Run help loaded operation-only runtime modules.');
     }
+
     if (runOperationRoles.has(subject.role))
       assertRunOperationModulesLoaded(subject.role, launch.prepared?.prepared_output, loaded);
+
     if (subject.role === 'run-issue-wave')
       for (const file of ['src/host-state.ts', 'src/config/workspace-database-raw.ts'])
         assert.ok(loaded.has(file), 'Issue SQL observation module was not captured: ' + file);
@@ -1955,6 +2167,7 @@ export function cliCoverageChildMaps(
       sources.map((file) => path.join(context.root, file)),
       'Foreign or unloaded CLI Source counter.',
     );
+
     return coverage;
   });
 }

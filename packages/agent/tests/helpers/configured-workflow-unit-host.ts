@@ -23,6 +23,7 @@ export type ApprovalConsumer = (
 ) => unknown;
 
 type AttemptPort = NonNullable<TrustedHostServices['workflowAttempts']>;
+
 type MutableAttemptPort = { -readonly [Key in keyof AttemptPort]: AttemptPort[Key] };
 
 export type AttemptFixture = Omit<
@@ -60,15 +61,19 @@ export type AttemptFixture = Omit<
 /** Per-call controlled attempt adapter for isolated workflow unit/adapter cases. */
 export function createControlledWorkflowAttemptFixture(): AttemptFixture {
   const records = new Map<string, WorkflowAttemptReceipt>();
+
   const previewReceipt = (invocation: TrustedWorkflowAssignment, requestDigest: string): WorkflowAttemptReceipt => {
     const { binding, permit } = invocation.workContext;
+
     const assignmentId = canonicalJsonDigest({
       binding,
       stage: invocation.stage.id,
       index: invocation.assignmentIndex,
     });
+
     const { ticket_id, thread_id, generation } = permit.lease;
     const lease = { ticket_id, thread_id, generation };
+
     return {
       identity: {
         repository_id: binding.repository_id,
@@ -100,6 +105,7 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
       },
     };
   };
+
   return {
     attemptCount: () => records.size,
     approvalPolicy: null,
@@ -115,19 +121,25 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
       requestDigest: string,
     ): Promise<WorkflowAttemptReceipt> {
       const { binding, permit } = invocation.workContext;
+
       const assignmentId = canonicalJsonDigest({
         binding,
         stage: invocation.stage.id,
         index: invocation.assignmentIndex,
       });
+
       const prior = records.get(assignmentId);
+
       if (prior) {
         if (prior.attempt.request_digest !== requestDigest || prior.attempt.status !== 'completed')
           throw new Error('attempt requires reconciliation');
+
         return { ...prior, workVersion: { revision: permit.checkpoint_revision, digest: permit.checkpoint_digest } };
       }
+
       const receipt = previewReceipt(invocation, requestDigest);
       records.set(assignmentId, receipt);
+
       return receipt;
     },
     async claimWorkflowAssignmentWithApproval(
@@ -137,19 +149,25 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
     ): Promise<WorkflowAttemptApprovalAuthorization> {
       const preview = previewReceipt(invocation, requestDigest);
       const prior = records.get(preview.attempt.assignment_id);
+
       if (prior?.attempt.status === 'completed')
         return { receipt: await this.claimWorkflowAssignment(invocation, requestDigest), approval: null };
+
       if (prior) throw new Error('attempt requires reconciliation');
       let approved = false;
       await this.approvalPolicy?.({ ...invocation, attempt: preview.attempt }, action, requestDigest, async () => {
         if (approved) throw new Error('workflow approval callback replay');
         approved = true;
+
         return true;
       });
+
       if (!approved) throw new Error('workflow approval consumer did not invoke the authorization callback');
       const receipt = await this.claimWorkflowAssignment(invocation, requestDigest);
       const projectId = invocation.workContext.binding.project_ids[0];
+
       if (!projectId) throw new Error('configured workflow fixture requires a project id');
+
       const approval: WorkflowApprovalConsumptionRecord = {
         schema: 'EdictumWorkflowApprovalConsumption/v1',
         store_id: 'fixture-store',
@@ -167,12 +185,14 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
         approval_expires_at: null,
         attempt_id: receipt.attempt.attempt_id,
       };
+
       return { receipt, approval };
     },
     async beginWorkflowAttemptEffect(
       authorization: WorkflowAttemptApprovalAuthorization,
     ): Promise<WorkflowAttemptApprovalAuthorization> {
       if (authorization.approval?.status !== 'reserved') throw new Error('approval reservation invalid');
+
       return {
         ...authorization,
         approval: { ...authorization.approval, status: 'commit_unknown', terminal_at: new Date().toISOString() },
@@ -183,6 +203,7 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
       result: unknown,
     ): Promise<WorkflowAttemptApprovalAuthorization> {
       if (authorization.approval?.status !== 'commit_unknown') throw new Error('approval outcome invalid');
+
       return {
         receipt: await this.completeWorkflowAttempt(authorization.receipt, result),
         approval: {
@@ -209,12 +230,15 @@ export function createControlledWorkflowAttemptFixture(): AttemptFixture {
         ...receipt,
         attempt: { ...receipt.attempt, status: 'completed', result, result_digest: canonicalJsonDigest(result) },
       };
+
       records.set(receipt.attempt.assignment_id, completed);
+
       return completed;
     },
     async markWorkflowAttemptUncertain(receipt: WorkflowAttemptReceipt): Promise<WorkflowAttemptReceipt> {
       const uncertain: WorkflowAttemptReceipt = { ...receipt, attempt: { ...receipt.attempt, status: 'uncertain' } };
       records.set(receipt.attempt.assignment_id, uncertain);
+
       return uncertain;
     },
   };
@@ -243,6 +267,7 @@ export function createControlledWorkExecutionContext(input: {
   >;
 }): WorkExecutionContext {
   const { config, integrationsDigest, contextState, invocation } = input;
+
   const binding = {
     repository_id: config.repository.repository_id,
     project_ids: [...config.projects.map((entry) => entry.project_id)].sort(),
@@ -264,6 +289,7 @@ export function createControlledWorkExecutionContext(input: {
     schema_digest: 'd'.repeat(64),
     runtime_code_digest: 'e'.repeat(64),
   };
+
   return {
     schema: 'WorkExecutionContext/v1',
     binding,
@@ -290,6 +316,7 @@ export function createControlledWorkExecutionContext(input: {
 
 export function controlledWorkContextDigest(context: WorkExecutionContext): string {
   const lease = context.permit.lease;
+
   return canonicalJsonDigest({
     binding: context.binding,
     lease: {

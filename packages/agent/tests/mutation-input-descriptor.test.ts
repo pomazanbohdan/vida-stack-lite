@@ -15,36 +15,45 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 
 const roots: string[] = [];
 const savedEnvironment = new Map<string, string | undefined>();
+
 afterEach(() => {
   for (const [name, value] of savedEnvironment) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
+
   savedEnvironment.clear();
+
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 function fixture(executedTests = ['tests/a.test.ts']) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'mutation-input-descriptor-'));
   roots.push(root);
+
   const write = (file: string, contents: string) => {
     const absolute = path.join(root, file);
     mkdirSync(path.dirname(absolute), { recursive: true });
     writeFileSync(absolute, contents);
+
     return { path: file, sha256: sha256(contents) };
   };
+
   const tests = ['tests/a.test.ts', 'tests/b.test.ts'];
   const testInputs = [...tests, 'tests/helpers/fixture.ts'].map((file) => write(file, `// ${file}\n`));
   const toolInputs = [write('tooling/runner.ts', '// runner\n')];
   const sourceInputs = [{ path: 'src/a.ts', sha256: sha256('original source') }];
   const binding = mutationPartitionSourceBinding('one', ['src/a.ts'], sourceInputs);
+
   if (!binding) throw new Error('Fixture source binding is invalid.');
   const selection = { mode: 'full-current-test-set' as const, tests };
+
   const fingerprints = {
     source_fingerprint: sha256(JSON.stringify(sourceInputs)),
     test_fingerprint: testSelectionFingerprint(selection, testInputs),
     tool_fingerprint: sha256(JSON.stringify(toolInputs)),
   };
+
   const descriptor = {
     schema: 'MutationInputDescriptor/v3',
     partition: 'one',
@@ -64,6 +73,7 @@ function fixture(executedTests = ['tests/a.test.ts']) {
       }),
     ),
   };
+
   for (const [name, value] of Object.entries({
     AGENT_RUNTIME_TEST_FINGERPRINT: descriptor.test_fingerprint,
     AGENT_RUNTIME_TOOL_FINGERPRINT: descriptor.tool_fingerprint,
@@ -72,6 +82,7 @@ function fixture(executedTests = ['tests/a.test.ts']) {
     savedEnvironment.set(name, process.env[name]);
     process.env[name] = value;
   }
+
   return {
     root,
     descriptor,
@@ -91,6 +102,7 @@ function fixture(executedTests = ['tests/a.test.ts']) {
     },
     verify: async (value: unknown = descriptor) => {
       write('one.inputs.json', JSON.stringify(value));
+
       return verifyInputDescriptor(
         root,
         root,
@@ -125,21 +137,25 @@ test('mutation runner accepts a partition subset bound to the full captured test
 
 test('v4 binds the complete partition selection without a global SDK prerequisite', async () => {
   const input = fixture(['tests/b.test.ts', 'tests/a.test.ts']);
+
   const selection = {
     mode: 'focused-diagnostic' as const,
     contour: input.descriptor.partition,
     sources: input.descriptor.partition_sources,
     tests: [...input.descriptor.tests].sort(),
   };
+
   const descriptor = { ...input.descriptor, schema: 'MutationInputDescriptor/v4', test_selection: selection };
   descriptor.test_fingerprint = testSelectionFingerprint(selection, descriptor.test_inputs);
   descriptor.input_fingerprint = qualityFingerprint(descriptor);
   process.env.AGENT_RUNTIME_TEST_FINGERPRINT = descriptor.test_fingerprint;
   process.env.AGENT_RUNTIME_INPUT_FINGERPRINT = descriptor.input_fingerprint;
   let passed = false;
+
   try {
     expect((await input.verify(descriptor)).rejection).toBeNull();
     expect(descriptor.tests).toEqual(['tests/b.test.ts', 'tests/a.test.ts']);
+
     for (const replacement of [
       { ...selection, contour: 'foreign' },
       { ...selection, sources: [] },
@@ -157,6 +173,7 @@ test('v4 binds the complete partition selection without a global SDK prerequisit
       process.env.AGENT_RUNTIME_INPUT_FINGERPRINT = altered.input_fingerprint;
       expect((await input.verify(altered)).rejection).not.toBeNull();
     }
+
     expect((await input.verify({ ...descriptor, schema: 'MutationInputDescriptor/v3' })).rejection).not.toBeNull();
     passed = true;
   } finally {
@@ -170,6 +187,7 @@ test('v4 binds the complete partition selection without a global SDK prerequisit
 test('mutation input verification rejects drift beyond the first read batch and permits only restored bytes', async () => {
   const input = fixture();
   const { descriptor } = input;
+
   for (let index = 0; index < 12; index++)
     descriptor.test_inputs.push(
       input.write(`tests/helpers/batch-${String(index).padStart(2, '0')}.ts`, `// fixture ${index}\n`),
@@ -211,6 +229,7 @@ test('per-test capture pilot is explicit and retains the complete declared parti
       report: 'main-config.json',
     },
   ];
+
   const ordinary = selectMutationPartitions([], partitions);
   expect(ordinary).toEqual({ scope: 'full', inventory: false, partitions });
   const capture = selectMutationPartitions(['--pilot-per-test-capture', 'main-runtime-core'], partitions);
@@ -232,6 +251,7 @@ test('per-test capture pilot is explicit and retains the complete declared parti
 test('per-test capture descriptor requires the explicit parent mode and mode-bound fingerprint', async () => {
   const input = fixture();
   input.bindTools();
+
   const descriptor = {
     ...input.descriptor,
     per_test_capture: 'diagnostic-v2',
@@ -244,6 +264,7 @@ test('per-test capture descriptor requires the explicit parent mode and mode-bou
       'diagnostic-v2',
     ),
   };
+
   const parentMode = 'AGENT_MUTATION_PARENT_PER_TEST_CAPTURE';
   savedEnvironment.set(parentMode, process.env[parentMode]);
   process.env[parentMode] = 'diagnostic-v2';
@@ -288,13 +309,16 @@ test('mutation tool identity resolves repository inputs at the parent-bound repo
 test('mutation context copies verified bytes into exclusive per-invocation roots and detects drift', async () => {
   const input = fixture();
   const repository = path.join(input.root, 'parent-repository');
+
   const contextFiles = [
     'AGENTS.md',
     'AGENT.sidecar.md',
     'agent-runtime.config.v1.yaml',
     'docs/agent-instructions/documentation-policy.v1.json',
   ];
+
   const captured: Record<string, Buffer> = {};
+
   for (const file of contextFiles) {
     const absolute = path.join(repository, file);
     mkdirSync(path.dirname(absolute), { recursive: true });
@@ -304,6 +328,7 @@ test('mutation context copies verified bytes into exclusive per-invocation roots
     captured[logical] = bytes;
     input.descriptor.tool_inputs.push({ path: logical, sha256: sha256(bytes) });
   }
+
   input.bindTools();
   const variable = 'AGENT_RUNTIME_TEST_REPOSITORY_ROOT';
   savedEnvironment.set(variable, process.env[variable]);
@@ -313,11 +338,14 @@ test('mutation context copies verified bytes into exclusive per-invocation roots
   expect(verified.contextInputs?.size).toBe(4);
   const contextInputs = verified.contextInputs ?? new Map<string, Buffer>();
   writeFileSync(path.join(repository, 'AGENTS.md'), 'changed after verification\n');
+
   const bindings = ['first', 'second'].map((name) =>
     mutationTestContextBinding(path.join(input.root, `${name}.xml`), input.descriptor.tool_inputs),
   );
+
   for (const binding of bindings) {
     expect(binding).not.toBeNull();
+
     if (!binding) throw new Error('Missing test context binding');
     mkdirSync(path.dirname(binding.root));
     await materializeMutationTestContext(binding, contextInputs);
@@ -325,9 +353,11 @@ test('mutation context copies verified bytes into exclusive per-invocation roots
     expect(readFileSync(path.join(binding.root, 'AGENTS.md'), 'utf8')).toBe('captured AGENTS.md\n');
     await expectRejection(materializeMutationTestContext(binding, contextInputs), /EEXIST/);
   }
+
   expect(bindings[0]?.root).not.toBe(bindings[1]?.root);
   expect(await input.verify()).toEqual({ descriptor: null, rejection: 'tool-inputs' });
   const first = bindings[0]!;
+
   if (!first) throw new Error('Missing test context binding');
   writeFileSync(path.join(first.root, 'AGENTS.md'), 'drift\n');
   await expectRejection(assertMutationTestContext(first, captured), /bytes changed/);
@@ -381,6 +411,7 @@ test.each([
 
 test('mutation descriptor rejects legacy schema and partition tests outside the full selection', async () => {
   const input = fixture();
+
   for (const value of [
     { ...input.descriptor, schema: 'MutationInputDescriptor/v2' },
     { ...input.descriptor, tests: ['tests/c.test.ts'] },

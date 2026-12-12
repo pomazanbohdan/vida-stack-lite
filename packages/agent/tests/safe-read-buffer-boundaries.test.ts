@@ -34,11 +34,15 @@ test.skipIf(process.platform !== 'linux')(
     writeFileSync(path.join(root, 'owned-parent.bin'), Buffer.from([0, 255, 4]));
     const originalOpen = fs.openSync;
     let rootOpens = 0;
+
     const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
       if (args[0] === root) rootOpens++;
+
       return originalOpen(...args);
     });
+
     let passed = false;
+
     try {
       const access = requireSafeRepositoryAccess(root);
       const actual = access.readBytes('owned-parent.bin', 'owned parent fixture');
@@ -64,6 +68,7 @@ test.skipIf(process.platform !== 'linux')(
       passed = true;
     } finally {
       opens.mockRestore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`safe-read fixture retained at ${root}`);
     }
@@ -87,18 +92,23 @@ for (const scenario of [
       const target = 'namespace.bin';
       const ownedBytes = Buffer.from([0, 255, 17]);
       const replacementBytes = Buffer.from('replacement namespace');
+
       if (present) writeFileSync(path.join(root, target), ownedBytes);
       const access = requireSafeRepositoryAccess(root);
       const read: ((target: string, label: string) => string | Buffer | boolean | null) | undefined = access[method];
+
       if (!read) throw new Error('Linux stable read capability is unavailable');
       const originalOpen = fs.openSync;
       let rootOpens = 0;
       let targetOpens = 0;
       let replaced = false;
+
       const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
         if (args[0] === root) rootOpens++;
+
         if (typeof args[0] === 'string' && args[0].endsWith('/' + target)) targetOpens++;
         const fd = originalOpen(...args);
+
         if (!replaced && typeof args[0] === 'string' && args[0].endsWith('/.' + target + '.cas.lock')) {
           replaced = true;
           // Actual directory descriptors retain the moved inode; only pathname consumers see the replacement.
@@ -106,9 +116,12 @@ for (const scenario of [
           fs.mkdirSync(root);
           writeFileSync(path.join(root, target), replacementBytes);
         }
+
         return fd;
       });
+
       let passed = false;
+
       try {
         const result = read.call(access, target, 'locked namespace fixture');
         expect(replaced).toBe(true);
@@ -126,10 +139,12 @@ for (const scenario of [
         expect(fs.readFileSync(path.join(root, target))).toEqual(replacementBytes);
         expect(fs.readdirSync(root)).toEqual([target]);
         expect(fs.readdirSync(retainedRoot)).toEqual(present ? [target] : []);
+
         if (present) expect(fs.readFileSync(path.join(retainedRoot, target))).toEqual(ownedBytes);
         passed = true;
       } finally {
         opens.mockRestore();
+
         if (passed) {
           rmSync(root, { recursive: true, force: true });
           rmSync(retainedRoot, { recursive: true, force: true });
@@ -148,6 +163,7 @@ function interceptTargetRead(
   const originalRead = fs.readSync;
   const originalStat = fs.fstatSync;
   const identity = fs.statSync(target);
+
   return spyOn(fs, 'readSync').mockImplementation(
     (
       fd: number,
@@ -166,12 +182,15 @@ function interceptTargetRead(
             position ?? null,
           );
         const options = offsetOrOptions ?? {};
+
         return originalRead(fd, buffer, {
           ...options,
           length: Math.min(options.length ?? buffer.byteLength - (options.offset ?? 0), limit ?? Infinity),
         });
       };
+
       const descriptor = originalStat(fd);
+
       return descriptor.dev === identity.dev && descriptor.ino === identity.ino ? fault(read, buffer) : read();
     },
   );
@@ -186,15 +205,19 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'rea
       const initial = Buffer.from('protected');
       const changed = Buffer.from('changed!!');
       const readFailed = scenario === 'read-error' || scenario === 'read-enoent';
+
       const failure = Object.assign(new Error('stable target read failed'), {
         code: scenario === 'read-enoent' ? 'ENOENT' : 'EIO',
       });
+
       if (scenario !== 'appeared') writeFileSync(target, initial);
       const originalOpen = fs.openSync;
       let rootOpens = 0;
       let faulted = false;
+
       const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
         if (args[0] === root) rootOpens++;
+
         try {
           return originalOpen(...args);
         } catch (error) {
@@ -208,47 +231,62 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'rea
             faulted = true;
             writeFileSync(target, changed);
           }
+
           throw error;
         }
       });
+
       const reads =
         scenario === 'appeared'
           ? undefined
           : interceptTargetRead(target, (read) => {
               const count = read();
+
               if (!faulted && count > 0) {
                 faulted = true;
+
                 if (scenario === 'disappeared') rmSync(target);
                 else if (scenario === 'changed') writeFileSync(target, changed);
                 else throw failure;
               }
+
               return count;
             });
+
       let passed = false;
+
       try {
         const access = requireSafeRepositoryAccess(root);
         const stableRead = access.readStableBytes;
+
         if (!stableRead) throw new Error('Linux stable read capability is unavailable');
         let caught: unknown;
+
         try {
           stableRead.call(access, 'drift.bin', 'same-parent stable fixture');
         } catch (error) {
           caught = error;
         }
+
         expect(faulted).toBe(true);
+
         if (readFailed) expect(caught).toBe(failure);
         else {
           expect(caught).toBeInstanceOf(Error);
+
           if (!(caught instanceof Error)) throw new Error('stable read did not reject the drift');
           expect(caught.message).toContain(`scoped source ${scenario} during snapshot`);
         }
+
         expect(rootOpens).toBe(1);
         expect(fs.readdirSync(root)).toEqual(scenario === 'disappeared' ? [] : ['drift.bin']);
+
         if (scenario !== 'disappeared') expect(fs.readFileSync(target)).toEqual(readFailed ? initial : changed);
         passed = true;
       } finally {
         reads?.mockRestore();
         opens.mockRestore();
+
         if (passed) rmSync(root, { recursive: true, force: true });
         else console.error(`stable-read drift fixture retained at ${root}`);
       }
@@ -265,16 +303,21 @@ test.skipIf(process.platform !== 'linux')(
     let quarantineOpens = 0;
     let ownerReads = 0;
     const state: { reads?: ReturnType<typeof interceptTargetRead> } = {};
+
     const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
       if (typeof args[0] === 'string' && /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
         quarantineOpens++;
+
       return originalOpen(...args);
     });
+
     let passed = false;
+
     try {
       requireSafeRepositoryAccess(root).withExclusiveLock('owned-resource', 'owned removal fixture', () => {
         state.reads = interceptTargetRead(owner, (read) => {
           ownerReads++;
+
           return read();
         });
       });
@@ -286,6 +329,7 @@ test.skipIf(process.platform !== 'linux')(
     } finally {
       state.reads?.mockRestore();
       opens.mockRestore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`safe-read fixture retained at ${root}`);
     }
@@ -297,12 +341,15 @@ test.skipIf(process.platform !== 'linux')(
   () => {
     const root = createRepositoryFixture();
     const originalStat = fs.lstatSync;
+
     const foreignPayload = JSON.stringify({
       schema: 'SafeRepositoryAccessLock/v1',
       owner_pid: 2147483647,
       label: 'changed owner',
     });
+
     let changed = false;
+
     const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
       if (
         !changed &&
@@ -312,9 +359,12 @@ test.skipIf(process.platform !== 'linux')(
         changed = true;
         writeFileSync(args[0], foreignPayload);
       }
+
       return originalStat(...args);
     }) as typeof fs.lstatSync);
+
     let passed = false;
+
     try {
       const access = requireSafeRepositoryAccess(root);
       expect(access.withExclusiveLock('owned-resource', 'changed ownership fixture', () => 'completed')).toBe(
@@ -326,6 +376,7 @@ test.skipIf(process.platform !== 'linux')(
       passed = true;
     } finally {
       stats.mockRestore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`safe-read fixture retained at ${root}`);
     }
@@ -344,16 +395,22 @@ test.skipIf(process.platform !== 'linux')('stale lock reclamation reuses its pin
   const originalOpen = fs.openSync;
   let quarantineOpens = 0;
   let ownerReads = 0;
+
   const reads = interceptTargetRead(owner, (read) => {
     ownerReads++;
+
     return read();
   });
+
   const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
     if (typeof args[0] === 'string' && /[.]stale-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
       quarantineOpens++;
+
     return originalOpen(...args);
   });
+
   let passed = false;
+
   try {
     expect(
       requireSafeRepositoryAccess(root).withExclusiveLock('stale-resource', 'stale removal fixture', () => 'reclaimed'),
@@ -365,6 +422,7 @@ test.skipIf(process.platform !== 'linux')('stale lock reclamation reuses its pin
   } finally {
     reads.mockRestore();
     opens.mockRestore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`safe-read fixture retained at ${root}`);
   }
@@ -374,6 +432,7 @@ for (const scenario of ['release', 'stale', 'guard']) {
   test.skipIf(process.platform !== 'linux')(`lock ${scenario} denies actual FIFO replacement without blocking`, () => {
     const root = createRepositoryFixture();
     let passed = false;
+
     try {
       const child = spawnSync(
         process.execPath,
@@ -392,6 +451,7 @@ for (const scenario of ['release', 'stale', 'guard']) {
           env: { PATH: process.env.PATH ?? '' },
         },
       );
+
       if (child.error || child.signal || child.status !== 0)
         console.error(
           JSON.stringify({
@@ -432,16 +492,21 @@ test.skipIf(process.platform !== 'linux')('readBytes bounds backing storage thro
   const backingStores = new Set<ArrayBufferLike>();
   let storageBytes = 0;
   let intercepted = 0;
+
   const reads = interceptTargetRead(target, (read, buffer) => {
     intercepted++;
+
     if (!backingStores.has(buffer.buffer)) {
       backingStores.add(buffer.buffer);
       storageBytes += buffer.buffer.byteLength;
       expect(storageBytes).toBeLessThanOrEqual(expected.byteLength + 65536);
     }
+
     return read(16);
   });
+
   let passed = false;
+
   try {
     const actual = requireSafeRepositoryAccess(root).readBytes('fragmented-storage.bin', 'fragmented storage fixture');
     expect(actual).toEqual(expected);
@@ -451,6 +516,7 @@ test.skipIf(process.platform !== 'linux')('readBytes bounds backing storage thro
     passed = true;
   } finally {
     reads.mockRestore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`safe-read fixture retained at ${root}`);
   }
@@ -460,6 +526,7 @@ test.skipIf(process.platform !== 'linux')('Git marker probes remain advisory and
   const root = createRepositoryFixture();
   const marker = path.join(root, '.git');
   let passed = false;
+
   try {
     const access = requireSafeRepositoryAccess(root);
     expect(access.fileExists('.git', 'absent Git marker')).toBe(false);
@@ -504,11 +571,15 @@ test.skipIf(process.platform !== 'linux')('readBytes reaches EOF through thousan
   const expected = Buffer.alloc(maximumReadBytes, 0xa7);
   writeFileSync(target, expected);
   let intercepted = 0;
+
   const reads = interceptTargetRead(target, (read) => {
     intercepted += 1;
+
     return read(1024);
   });
+
   let passed = false;
+
   try {
     const actual = requireSafeRepositoryAccess(root).readBytes('short-syscalls.bin', 'short syscall fixture');
     expect(actual.byteLength).toBe(expected.byteLength);
@@ -517,6 +588,7 @@ test.skipIf(process.platform !== 'linux')('readBytes reaches EOF through thousan
     passed = true;
   } finally {
     reads.mockRestore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`safe-read fixture retained at ${root}`);
   }
@@ -529,15 +601,20 @@ test.skipIf(process.platform !== 'linux')('readBytes includes growth after its i
   const appended = Buffer.from([0, 255, 31, 0, 7]);
   writeFileSync(target, initial);
   let grew = false;
+
   const reads = interceptTargetRead(target, (read) => {
     const count = read();
+
     if (!grew) {
       fs.appendFileSync(target, appended);
       grew = true;
     }
+
     return count;
   });
+
   let passed = false;
+
   try {
     const actual = requireSafeRepositoryAccess(root).readBytes('growing.bin', 'growth fixture');
     expect(grew).toBe(true);
@@ -545,6 +622,7 @@ test.skipIf(process.platform !== 'linux')('readBytes includes growth after its i
     passed = true;
   } finally {
     reads.mockRestore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`safe-read fixture retained at ${root}`);
   }
@@ -557,14 +635,18 @@ test.skipIf(process.platform !== 'linux')(
     const target = path.join(root, 'growing-over-cap.bin');
     writeFileSync(target, Buffer.alloc(maximumReadBytes, 0x25));
     let grew = false;
+
     const reads = interceptTargetRead(target, (read) => {
       if (!grew) {
         fs.appendFileSync(target, Buffer.from([0x26]));
         grew = true;
       }
+
       return read();
     });
+
     let passed = false;
+
     try {
       expect(() => requireSafeRepositoryAccess(root).readBytes('growing-over-cap.bin', 'growing cap fixture')).toThrow(
         'growing cap fixture exceeds the bounded repository read size',
@@ -574,6 +656,7 @@ test.skipIf(process.platform !== 'linux')(
       passed = true;
     } finally {
       reads.mockRestore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`safe-read fixture retained at ${root}`);
     }
@@ -589,20 +672,27 @@ test.skipIf(process.platform !== 'linux')(
     writeFileSync(target, expected);
     const failure = Object.assign(new Error('injected target read failure'), { code: 'EIO' });
     let readCount = 0;
+
     const reads = interceptTargetRead(target, (read) => {
       readCount += 1;
+
       if (readCount === 2) throw failure;
+
       return read();
     });
+
     let passed = false;
+
     try {
       const access = requireSafeRepositoryAccess(root);
       let caught: unknown;
+
       try {
         access.readBytes('read-error.bin', 'read failure fixture');
       } catch (error) {
         caught = error;
       }
+
       expect(caught).toBe(failure);
       expect(readCount).toBe(2);
       reads.mockRestore();
@@ -611,6 +701,7 @@ test.skipIf(process.platform !== 'linux')(
       passed = true;
     } finally {
       reads.mockRestore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`safe-read fixture retained at ${root}`);
     }
@@ -620,6 +711,7 @@ test.skipIf(process.platform !== 'linux')(
 test.skipIf(process.platform !== 'linux')('readBytes returns an empty file as an empty Buffer', () => {
   const root = createRepositoryFixture();
   let passed = false;
+
   try {
     writeFileSync(path.join(root, 'empty.bin'), Buffer.alloc(0));
     const actual = requireSafeRepositoryAccess(root).readBytes('empty.bin', 'empty boundary fixture');
@@ -636,6 +728,7 @@ test.skipIf(process.platform !== 'linux')('readBytes returns an empty file as an
 test.skipIf(process.platform !== 'linux')('readBytes preserves short binary files byte for byte', () => {
   const root = createRepositoryFixture();
   let passed = false;
+
   try {
     const expected = Buffer.from([0, 1, 0, 127, 128, 254, 255, 42]);
     writeFileSync(path.join(root, 'short.bin'), expected);
@@ -655,8 +748,10 @@ test.skipIf(process.platform !== 'linux')(
   () => {
     const root = createRepositoryFixture();
     let passed = false;
+
     try {
       const expected = Buffer.alloc(2 * 65536 + 37);
+
       for (let offset = 0; offset < expected.length; offset += 1) expected[offset] = (offset * 131 + 17) & 0xff;
       writeFileSync(path.join(root, 'multichunk.bin'), expected);
       const actual = requireSafeRepositoryAccess(root).readBytes('multichunk.bin', 'multichunk boundary fixture');
@@ -675,6 +770,7 @@ test.skipIf(process.platform !== 'linux')(
 test.skipIf(process.platform !== 'linux')('readBytes admits a file exactly at the 8 MiB bound', () => {
   const root = createRepositoryFixture();
   let passed = false;
+
   try {
     const expected = Buffer.alloc(maximumReadBytes, 0xa5);
     writeFileSync(path.join(root, 'exact-limit.bin'), expected);
@@ -695,6 +791,7 @@ test.skipIf(process.platform !== 'linux')(
   () => {
     const root = createRepositoryFixture();
     let passed = false;
+
     try {
       writeFileSync(path.join(root, 'over-limit.bin'), Buffer.alloc(maximumReadBytes + 1, 0x5a));
       const label = 'over-limit boundary fixture';
@@ -719,16 +816,20 @@ test.skipIf(process.platform !== 'linux')(
     writeFileSync(target, Buffer.alloc(limit, 0xa7));
     let observedBytes = 0;
     let grew = false;
+
     const reads = interceptTargetRead(target, (read) => {
       if (!grew) {
         grew = true;
         // Mutate the owned inode after its descriptor-size admission, before the actual syscall.
         fs.appendFileSync(target, Buffer.alloc(limit, 0xa7));
       }
+
       const count = read();
       observedBytes += count;
+
       return count;
     });
+
     try {
       const access = requireSafeRepositoryAccess(root);
       expect(() => access.readCapturedBytes('capture-growth.bin', 'capture growth', limit)).toThrow(
@@ -782,20 +883,28 @@ function withObservedProcState(
   ): string | Buffer {
     if (target === `/proc/${process.pid}/stat` && options === 'utf8') {
       procReads++;
+
       if (outcome instanceof Error) throw outcome;
+
       return outcome;
     }
+
     if (typeof options === 'string') return originalRead(target, options);
+
     if (options == null) return originalRead(target, options);
+
     return originalRead(target, options);
   }
+
   const reads = spyOn(fs, 'readFileSync').mockImplementation(observedRead);
   let passed = false;
+
   try {
     check(root, owner, () => procReads);
     passed = true;
   } finally {
     reads.mockRestore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`proc-state fixture retained at ${root}`);
   }
@@ -829,6 +938,7 @@ test.skipIf(process.platform !== 'linux')(
       Object.assign(new Error('proc lookup denied'), { code: 'EACCES' }),
       Object.assign(new Error('proc read failed'), { code: 'EIO' }),
     ];
+
     for (const outcome of denied) {
       withObservedProcState(outcome, (root, owner) => {
         const bytes = fs.readFileSync(owner);
@@ -856,6 +966,7 @@ async function withRoot(run: (root: string) => void | Promise<void>): Promise<vo
   const root = mkdtempSync(path.join(tmpdir(), 'vida-package-capture-'));
   const retainedRoot = root + '-retained';
   let observedSuccess = false;
+
   try {
     await run(root);
     observedSuccess = true;
@@ -865,6 +976,7 @@ async function withRoot(run: (root: string) => void | Promise<void>): Promise<vo
       rmSync(retainedRoot, { recursive: true, force: true });
     } else {
       process.stderr.write('Retained failed or uncertain package-capture fixture: ' + root + '\n');
+
       if (existsSync(retainedRoot))
         process.stderr.write('Retained original package-capture root: ' + retainedRoot + '\n');
     }
@@ -873,8 +985,10 @@ async function withRoot(run: (root: string) => void | Promise<void>): Promise<vo
 
 function capture(root: string, target: string, limit?: number): Buffer {
   const access = requireSafeRepositoryAccess(root);
+
   if (typeof access.readVerifiedCaptureBytes !== 'function')
     throw new Error('Linux verified capture capability is absent');
+
   return access.readVerifiedCaptureBytes(target, 'package capture candidate', limit);
 }
 
@@ -897,12 +1011,15 @@ async function raceCapture(
     stdoutLimitBytes: 8192,
     stderrLimitBytes: 8192,
   });
+
   expect(child.closeObserved).toBe(true);
   expect(child.timedOut).toBe(false);
   expect(child.exitCode, subprocessFailure('verified capture ' + race + ' race child', child)).toBe(0);
   const value: unknown = JSON.parse(child.stdout.toString('utf8'));
+
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Verified capture child result must be an object.');
+
   return value as Record<string, unknown>;
 }
 
@@ -918,6 +1035,7 @@ linuxTest('verified capture returns BOM-identical bytes, accepts 8 MiB, rejects 
     const before = readdirSync(root).sort();
     const syncs = spyOn(fs, 'fsyncSync');
     const writes = spyOn(fs, 'writeSync');
+
     try {
       expect(capture(root, 'module.ts')).toEqual(expected);
       expect(capture(root, 'edge.bin')).toEqual(edge);
@@ -1037,19 +1155,23 @@ for (const race of ['rename', 'inplace', 'ancestor', 'root'] as const) {
     withRoot(async (root) => {
       assertCaptureAvailable(root);
       const directory = race === 'ancestor' ? path.join(root, 'nested') : root;
+
       if (race === 'ancestor') mkdirSync(directory);
       const file = path.join(directory, 'module.ts');
       writeFileSync(file, Buffer.alloc(256 * 1024, 0x41));
       const originalInode = lstatSync(file, { bigint: true }).ino;
       const result = await raceCapture(root, race);
+
       const reason =
         race === 'rename'
           ? 'changed during capture'
           : race === 'inplace'
             ? 'changed during capture'
             : 'root or parent-chain identity changed during capture';
+
       expect(result).toMatchObject({ schema: 'VerifiedCaptureRace/v1', race, denied: true, mutation_applied: true });
       expect(result.denial_message).toContain(reason);
+
       if (race === 'rename') {
         expect(readFileSync(path.join(root, 'renamed-original.ts'))).toEqual(Buffer.alloc(256 * 1024, 0x41));
         expect(readFileSync(file)).toEqual(Buffer.alloc(256 * 1024, 0x42));

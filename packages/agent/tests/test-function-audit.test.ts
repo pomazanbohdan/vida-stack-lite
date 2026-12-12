@@ -17,10 +17,12 @@ import { functionInventory } from '../tooling/function-inventory.ts';
 
 function symlinksSupported(): boolean {
   const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-symlink-probe-'));
+
   try {
     const target = path.join(root, 'target.txt');
     writeFileSync(target, 'probe');
     symlinkSync(target, path.join(root, 'link.txt'));
+
     return true;
   } catch {
     return false;
@@ -42,19 +44,25 @@ function runSourcesFixture(
   helpers: Record<string, string> = {},
 ) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-'));
+
   try {
     mkdirSync(path.join(root, 'src'));
     mkdirSync(path.join(root, 'tests'));
+
     for (const [file, contents] of Object.entries(sourceFiles)) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       writeFileSync(path.join(root, file), contents);
     }
+
     for (const [name, contents] of Object.entries(tests)) writeFileSync(path.join(root, 'tests', name), contents);
+
     for (const [file, contents] of Object.entries(helpers)) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       writeFileSync(path.join(root, file), contents);
     }
+
     if (matrix !== undefined) writeFileSync(path.join(root, 'matrix.json'), JSON.stringify(matrix));
+
     return auditSources({
       root,
       sourcePaths: Object.keys(sourceFiles),
@@ -70,6 +78,7 @@ describe('function test audit', () => {
   test('repository tooling resolution requires an explicit bounded ancestor and adds no product functions', () => {
     const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repository-'));
     const root = path.join(repository, 'packages/agent');
+
     try {
       mkdirSync(path.join(root, 'src'), { recursive: true });
       mkdirSync(path.join(root, 'tests'));
@@ -111,6 +120,7 @@ describe('function test audit', () => {
   test('repository barrel reexports resolve back to the captured package function identity', () => {
     const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repository-reexport-'));
     const root = path.join(repository, 'packages/agent');
+
     try {
       mkdirSync(path.join(root, 'src'), { recursive: true });
       mkdirSync(path.join(root, 'tests'));
@@ -124,12 +134,14 @@ describe('function test audit', () => {
         path.join(root, 'tests/repository.test.ts'),
         `import { test, expect } from 'bun:test'; import { run } from '../../../tooling/agent/barrel.js'; test('run', () => expect(run()).toBe(1));`,
       );
+
       const report = auditSources({
         root,
         resolutionRoot: repository,
         sourcePaths: ['src/subject.ts'],
         testPaths: ['tests/repository.test.ts'],
       });
+
       expect(report.status).toBe('reported');
       expect(report.functions).toHaveLength(1);
       expect(report.functions[0]?.testStatus).toBe('present');
@@ -153,31 +165,38 @@ describe('function test audit', () => {
       for (const forbidden of ['file-link', 'directory-link', 'outside']) {
         const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repo-denial-'));
         const root = path.join(repository, 'packages/agent');
+
         try {
           mkdirSync(path.join(root, 'src'), { recursive: true });
           mkdirSync(path.join(root, 'tests'));
           mkdirSync(path.join(repository, 'tooling/other'), { recursive: true });
           writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() {}');
           writeFileSync(path.join(repository, 'tooling/other/run.ts'), 'export function run() {}');
+
           if (forbidden === 'directory-link')
             symlinkSync(path.join(repository, 'tooling/other'), path.join(repository, 'tooling/agent'), 'dir');
           else {
             mkdirSync(path.join(repository, 'tooling/agent'));
+
             if (forbidden === 'file-link')
               symlinkSync(path.join(repository, 'tooling/other/run.ts'), path.join(repository, 'tooling/agent/run.ts'));
           }
+
           const importPath =
             forbidden === 'outside' ? '../../../tooling/other/run.js' : '../../../tooling/agent/run.js';
+
           writeFileSync(
             path.join(root, 'tests/denial.test.ts'),
             `import { test } from 'bun:test'; import { run } from '${importPath}'; test('run', () => run());`,
           );
+
           const report = auditSources({
             root,
             resolutionRoot: repository,
             sourcePaths: ['src/subject.ts'],
             testPaths: ['tests/denial.test.ts'],
           });
+
           expect(report.status).toBe('unknown');
           expect(report.inputHashes.resolution).toEqual({});
           expect(report.functions).toHaveLength(1);
@@ -190,6 +209,7 @@ describe('function test audit', () => {
   );
   test('non-native host adapter retains bounded read-only audit captures', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-portable-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'tests'));
@@ -199,11 +219,14 @@ describe('function test audit', () => {
         `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js'; test('target', () => expect(target()).toBe(1));`,
       );
       const moduleUrl = new URL('../tooling/test-function-audit.ts', import.meta.url).href;
+
       const script = `Object.defineProperty(process, 'platform', {value: 'darwin'});
         const {auditSources} = await import(${JSON.stringify(moduleUrl)});
         const report = auditSources({root: ${JSON.stringify(root)}, sourcePaths: ['src/subject.ts'], testPaths: ['tests/subject.test.ts']});
         process.stdout.write(JSON.stringify({status: report.status, diagnostics: report.diagnostics, row: report.functions[0]}));`;
+
       const child = spawnSync(process.execPath, ['--eval', script], { cwd: root, encoding: 'utf8', timeout: 10000 });
+
       if (child.status !== 0) process.stderr.write(child.stderr);
       expect(child.error).toBeUndefined();
       expect(child.signal).toBeNull();
@@ -222,6 +245,7 @@ describe('function test audit', () => {
     for (const kind of ['source', 'test']) {
       const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-selected-links-'));
       const outside = mkdtempSync(path.join(os.tmpdir(), 'function-audit-outside-links-'));
+
       try {
         mkdirSync(path.join(root, 'src'));
         mkdirSync(path.join(root, 'tests'));
@@ -251,13 +275,16 @@ describe('function test audit', () => {
   test('selected source and test bytes require lossless UTF-8 before hashes or evidence', () => {
     for (const invalid of ['source', 'test']) {
       const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-selected-bytes-'));
+
       try {
         mkdirSync(path.join(root, 'src'));
         mkdirSync(path.join(root, 'tests'));
         const source = Buffer.from('export function target() { return 1; } //');
+
         const testSource = Buffer.from(
           `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js'; test('target', () => expect(target()).toBe(1)); //`,
         );
+
         writeFileSync(
           path.join(root, 'src/subject.ts'),
           invalid === 'source' ? Buffer.concat([source, Buffer.from([0xff])]) : source,
@@ -286,6 +313,7 @@ describe('function test audit', () => {
       undefined,
       { 'tests/helpers/run.ts': 'export function run( {' },
     );
+
     expect(report.status).toBe('unknown');
     expect(report.analysis.resolutionAstParses).toBe(1);
     expect(report.diagnostics.some((issue) => issue.code === 'resolution-input')).toBe(true);
@@ -296,9 +324,11 @@ describe('function test audit', () => {
     (directory) => {
       const jsonFile = directory + '/data.json';
       const sources = { 'src/subject.ts': 'export function target() {}' };
+
       const tests = {
         'data.test.ts': `import { test, expect } from 'bun:test'; import data from '../${jsonFile}' with { type: 'json' }; test('data', () => expect(data.value).toBe(1));`,
       };
+
       const report = runSourcesFixture(sources, tests, undefined, { [jsonFile]: '{"value":1}' });
       expect(report.status).toBe('reported');
       expect(report.functions).toHaveLength(1);
@@ -309,6 +339,7 @@ describe('function test audit', () => {
       const invalid = runSourcesFixture(sources, tests, undefined, { [jsonFile]: '{' });
       expect(invalid.status).toBe('unknown');
       expect(invalid.diagnostics.some((issue) => issue.code === 'resolution-json-invalid')).toBe(true);
+
       const named = runSourcesFixture(
         sources,
         {
@@ -317,6 +348,7 @@ describe('function test audit', () => {
         undefined,
         { [jsonFile]: '{"value":1}' },
       );
+
       expect(named.status).toBe('unknown');
       expect(named.functions[0]?.cases).toEqual([]);
     },
@@ -324,6 +356,7 @@ describe('function test audit', () => {
 
   test('invalid UTF-8 JSON bytes cannot be normalized into a trusted resolution input', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-json-bytes-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'tests'));
@@ -347,6 +380,7 @@ describe('function test audit', () => {
       'fixture.test.ts': `import { target } from '../src/subject.js'; export function fixture() { return target(); }`,
       'consumer.test.ts': `import { test, expect } from 'bun:test'; import { fixture } from './fixture.test.js'; test('fixture', () => expect(fixture()).toBe(1));`,
     });
+
     expect(report.status).toBe('reported');
     expect(report.functions).toHaveLength(1);
     expect(report.functions[0]?.cases).toEqual([]);
@@ -361,13 +395,16 @@ describe('function test audit', () => {
   });
   test('resolves captured helper exports without adding functions or inferring helper-mediated execution', () => {
     const sources = { 'src/subject.ts': 'export function target() { return 1; }' };
+
     const tests = {
       'helper.test.ts': `import { test, expect } from 'bun:test'; import { run } from './helpers/barrel.js'; test('helper', () => { expect(run()).toBe(1); });`,
     };
+
     const helpers = {
       'tests/helpers/barrel.ts': `export { run } from './run.js';`,
       'tests/helpers/run.ts': `import { target } from '../../src/subject.js'; export function run() { return target(); }`,
     };
+
     const report = runSourcesFixture(sources, tests, undefined, helpers);
     expect(report.diagnostics).toEqual([]);
     expect(report.status).toBe('reported');
@@ -382,10 +419,12 @@ describe('function test audit', () => {
       resolutionHashes: 2,
     });
     expect(buildQueue(report).every((job) => job.kind !== 'blocked')).toBe(true);
+
     const changed = runSourcesFixture(sources, tests, undefined, {
       ...helpers,
       'tests/helpers/run.ts': helpers['tests/helpers/run.ts'] + '\n// revised helper',
     });
+
     expect(changed.inputHashes.config).not.toBe(report.inputHashes.config);
     expect(changed.inputHashes.sources).toEqual(report.inputHashes.sources);
     expect(changed.inputHashes.tests).toEqual(report.inputHashes.tests);
@@ -412,6 +451,7 @@ describe('function test audit', () => {
         undefined,
         helper,
       );
+
       expect(report.status).toBe('unknown');
       expect(report.diagnostics.some((issue) => issue.code === 'source-export-unresolved')).toBe(true);
       expect(buildQueue(report).every((job) => job.kind === 'blocked')).toBe(true);
@@ -420,6 +460,7 @@ describe('function test audit', () => {
 
   test.skipIf(!canCreateSymlinks)('helper symlinks cannot escape the bounded resolution input tree', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-link-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'tests'));
@@ -448,6 +489,7 @@ describe('function test audit', () => {
       undefined,
       { 'tests/helpers/run.ts': 'export default interface Run {}' },
     );
+
     expect(report.status).toBe('unknown');
     expect(report.diagnostics.some((issue) => issue.code === 'source-export-unresolved')).toBe(true);
     expect(buildQueue(report).every((job) => job.kind === 'blocked')).toBe(true);
@@ -460,6 +502,7 @@ describe('function test audit', () => {
         'values.test.ts': `import { test, expect } from 'bun:test'; import { arrow, renamed } from '../src/subject.js'; test('arrow', () => expect(arrow()).toBe(1)); test('renamed', () => expect(renamed()).toBe(2));`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(report.functions.map((row) => row.cases.map((item) => item.name))).toEqual([['arrow'], ['renamed']]);
   });
@@ -474,6 +517,7 @@ describe('function test audit', () => {
         'values.test.ts': `import { test, expect } from 'bun:test'; import { limit } from '../src/barrel.js'; test('limit', () => expect(limit).toBe(64));`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(report.functions).toHaveLength(1);
     expect(report.functions[0]?.cases).toEqual([]);
@@ -491,6 +535,7 @@ describe('function test audit', () => {
           'barrel.test.ts': `import { test, expect } from 'bun:test'; import { run } from '../src/barrel.js'; test('run', () => expect(run()).toBe(1));`,
         },
       );
+
       expect(report.status).toBe(typeOnly ? 'unknown' : 'reported');
       expect(report.functions[0]?.cases.map((item) => item.name)).toEqual(typeOnly ? [] : ['run']);
     }
@@ -506,6 +551,7 @@ class Typed implements InlineShape { n = 1; }
 const shape: Model.Shape = new Typed();
 test('typed assertion', () => { const value: Shape = shape; expect(value.n).toBe(1); });`,
     });
+
     expect(report.status).toBe('reported');
     expect(report.diagnostics).toEqual([]);
     expect(report.functions[0]?.testStatus).toBe('no-direct-reference');
@@ -519,6 +565,7 @@ import { target, missing } from '../src/subject.js';
 test('wrapped call', () => { expect((target as () => number)()).toBe(1); expect(target<number>()).toBe(1); expect(target() satisfies number).toBe(1); });
 test('missing wrapped call', () => { expect((missing as () => number)()).toBe(1); });`,
     });
+
     expect(report.status).toBe('unknown');
     expect(report.diagnostics.some((issue) => issue.message.includes(':missing.'))).toBe(true);
     expect(report.functions[0]?.cases.map((item) => item.name)).toEqual(['wrapped call']);
@@ -535,6 +582,7 @@ import { target } from '../src/subject.js';
 test('direct source reference', () => { const view = <section />; void view; expect(target()).toBe(1); });`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(report.diagnostics).toEqual([]);
     expect(report.functions).toHaveLength(1);
@@ -557,6 +605,7 @@ import { identity } from '../src/subject.js';
 test('generic identity', () => expect(identity<number>(1)).toBe(1));`,
       },
     );
+
     expect(valid.status).toBe('reported');
     expect(valid.diagnostics).toEqual([]);
     expect(valid.functions[0]).toMatchObject({ name: 'binding:identity', testStatus: 'present' });
@@ -574,6 +623,7 @@ test('generic identity', () => expect(identity<number>(1)).toBe(1));`,
 import type { target as erased } from '../src/subject.js';
 test('invalid runtime use', () => { expect(erased()).toBe(1); });`,
     });
+
     expect(report.status).toBe('unknown');
     expect(report.diagnostics.some((issue) => issue.code === 'source-export-unresolved')).toBe(true);
     expect(report.functions[0]?.cases).toEqual([]);
@@ -583,6 +633,7 @@ test('invalid runtime use', () => { expect(erased()).toBe(1); });`,
     const report = runFixture('export function target() { throw new Error("denied"); }', {
       'throw.test.ts': `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js'; test('denies', () => { expect(() => target()).toThrow('denied'); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual(['denies']);
     expect(report.functions[0]?.evidence).toBe('direct-import-call');
@@ -600,12 +651,14 @@ test('unknown matcher', () => { check(() => target()).toInvent(); });
 test('function reference', () => { const invoke = () => target(); check(invoke).toThrowError(); });
 test('shadowed expect', () => { const check = (callback: () => unknown) => ({ toThrowError() {} }); check(() => target()).toThrowError(); });`,
     });
+
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual([
       'plain alias matcher',
       'modified alias matcher',
     ]);
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.evidence).toBe('direct-import-call');
+
     for (const name of ['plain alias matcher', 'modified alias matcher'])
       expect(report.cases.find((item) => item.name === name)?.assertion).toBe(true);
   });
@@ -627,6 +680,7 @@ test('direct Node assertion', () => { assert.equal(target(), 1); });
 test('shadowed expectation alias', () => { const check = (value: number) => value; check(target()); });`,
       },
     );
+
     const assertions = new Map(report.cases.map(({ name, assertion }) => [name, assertion]));
     expect(assertions).toEqual(
       new Map([
@@ -654,6 +708,7 @@ import { strict as check } from 'node:assert';
 import { target } from '../src/subject.ts';
 test('named strict assertion', () => { check(target()); });`,
     });
+
     expect(report.cases[0]?.assertion).toBe(true);
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual(['named strict assertion']);
@@ -667,10 +722,12 @@ test('named strict assertion', () => { check(target()); });`,
       { body: `const invoke = () => target(); expect(invoke).toThrow();`, assertion: true },
       { body: `fc.property(() => { expect(target()).toBe(1); });`, assertion: false },
     ];
+
     for (const example of examples) {
       const report = runFixture('export function target() { return 1; }', {
         'callback.test.ts': `import { test, expect } from 'bun:test'; import { strict as foreign } from 'node:assert'; import * as fc from 'fast-check'; import { target } from '../src/subject.js'; test('callback', () => { ${example.body} });`,
       });
+
       expect(report.functions[0]?.testStatus).toBe('unresolved');
       expect(report.functions[0]?.cases).toEqual([]);
       expect(report.cases[0]?.assertion).toBe(example.assertion);
@@ -681,22 +738,27 @@ test('named strict assertion', () => { check(target()); });`,
     expect(configurationFiles).toContain('tooling/function-inventory.ts');
     expect(configurationFiles).toContain('tooling/babel-syntax.ts');
     expect(configurationFiles).toContain('node_modules/bun-types/test.d.ts');
+
     const baseline = configurationDigest(['src/subject.ts'], ['tests/subject.test.mjs'], {
       'tooling/function-inventory.ts': 'a'.repeat(64),
       'node_modules/bun-types/test.d.ts': 'b'.repeat(64),
     });
+
     const changedImplementation = configurationDigest(['src/subject.ts'], ['tests/subject.test.mjs'], {
       'tooling/function-inventory.ts': 'c'.repeat(64),
       'node_modules/bun-types/test.d.ts': 'b'.repeat(64),
     });
+
     const changedTypes = configurationDigest(['src/subject.ts'], ['tests/subject.test.mjs'], {
       'tooling/function-inventory.ts': 'd'.repeat(64),
       'node_modules/bun-types/test.d.ts': 'b'.repeat(64),
     });
+
     const changedMatcherDeclarations = configurationDigest(['src/subject.ts'], ['tests/subject.test.mjs'], {
       'tooling/function-inventory.ts': 'a'.repeat(64),
       'node_modules/bun-types/test.d.ts': 'e'.repeat(64),
     });
+
     expect(changedImplementation).not.toBe(baseline);
     expect(changedTypes).not.toBe(baseline);
     expect(changedMatcherDeclarations).not.toBe(baseline);
@@ -709,6 +771,7 @@ test('named strict assertion', () => { check(target()); });`,
         'subject.test.mjs': `import { test, expect } from 'bun:test';\nimport { target as increment } from '../src/subject.ts';\ntest('target works', () => { expect(increment(1)).toBe(2); });\n// target();\nconst note = 'untouched';`,
       },
     );
+
     expect(report.functions.find((row) => row.identity.endsWith('#fn:target#0'))?.testStatus).toBe('present');
     expect(report.functions.find((row) => row.identity.endsWith('#fn:untouched#0'))?.testStatus).toBe(
       'no-direct-reference',
@@ -727,6 +790,7 @@ test('named strict assertion', () => { check(target()); });`,
         'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/index.js'; test('through index', () => { expect(target()).toBe(1); });`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(report.functions.find((row) => row.name === 'fn:publicTarget')?.cases[0]?.name).toBe('through index');
   });
@@ -742,6 +806,7 @@ test('named strict assertion', () => { check(target()); });`,
         'target.test.mjs': `import { test } from 'bun:test';\nimport { target } from '../src/index.js'; test('cyclic export', () => { target(); });`,
       },
     );
+
     expect(report.status).toBe('unknown');
     expect(report.diagnostics.some((entry) => entry.code === 'source-export-unresolved')).toBe(true);
   });
@@ -750,6 +815,7 @@ test('named strict assertion', () => { check(target()); });`,
     const report = runFixture('export function target() { return 1; }\nexport function callback() { return 2; }', {
       'indirect.test.mjs': `import { test, expect } from 'bun:test';\nimport { target, callback } from '../src/subject.ts';\ntest('misleading target callback', () => { const target = () => 1; expect(target()).toBe(1); const cb = callback; expect(cb).toBeDefined(); });`,
     });
+
     expect(report.functions.find((row) => row.identity.endsWith('#fn:target#0'))?.testStatus).toBe(
       'no-direct-reference',
     );
@@ -763,6 +829,7 @@ test('named strict assertion', () => { check(target()); });`,
     const report = runFixture('export function build() { return (value: number) => value + 1; }', {
       'build.test.mjs': `import { test, expect } from 'bun:test';\nimport { build } from '../src/subject.ts'; test('build returns a callback', () => { expect(build()(1)).toBe(2); });`,
     });
+
     const callback = report.functions.find((row) => row.identity.includes('/closure:'));
     expect(callback?.testStatus).toBe('unresolved');
     expect(
@@ -774,14 +841,19 @@ test('named strict assertion', () => { check(target()); });`,
     const aliased = runFixture('export function target() { return 1; }', {
       'alias.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target as run } from '../src/subject.ts'; caseTest('alias works', () => { check(run()).toBe(1); });`,
     });
+
     expect(aliased.functions[0]?.testStatus).toBe('present');
+
     const namespaced = runFixture('export function target() { return 1; }', {
       'namespace.test.mjs': `import * as bun from 'bun:test';\nimport * as subject from '../src/subject.ts'; bun.test('namespace works', () => { bun.expect(subject.target()).toBe(1); });`,
     });
+
     expect(namespaced.functions[0]?.testStatus).toBe('present');
+
     const fake = runFixture('export function target() { return 1; }', {
       'fake.test.mjs': `import { target } from '../src/subject.ts'; function test(_name, callback) { callback(); } function expect(value) { return { toBe: () => value }; } test('fake target', () => { expect(target()).toBe(1); });`,
     });
+
     expect(fake.functions[0]?.testStatus).toBe('unresolved');
   });
 
@@ -792,6 +864,7 @@ test('named strict assertion', () => { check(target()); });`,
         const subject: Subject = await import('../src/subject.ts');
         test('direct dynamic namespace', () => { expect(subject.target(1)).toBe(2); expect(subject['target'](2)).toBe(3); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'direct dynamic namespace' }]);
     expect(report.functions[0]?.patterns.status).toBe('unreviewed');
@@ -809,6 +882,7 @@ test('named strict assertion', () => { check(target()); });`,
       undefined,
       { 'tests/subject-barrel.ts': `export { target as run } from '../src/subject.ts';` },
     );
+
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'dynamic barrel' }]);
     expect(report.analysis).toMatchObject({ resolutionAstParses: 1, resolutionHashes: 1 });
@@ -822,12 +896,15 @@ test('named strict assertion', () => { check(target()); });`,
         test('outer namespace', () => expect(subject.target()).toBe(1));
         test('shadow namespace', () => { const subject = { target: () => 7 }; expect(subject.target()).toBe(7); });`,
     });
+
     expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'outer namespace' }]);
+
     const deferred = runFixture('export function target() { return 1; }', {
       'dynamic.test.ts': `import { test, expect } from 'bun:test';
         const subject = await import('../src/subject.ts');
         test('deferred namespace', () => { const later = () => subject.target(); expect(typeof later).toBe('function'); });`,
     });
+
     expect(deferred.functions[0]?.testStatus).toBe('unresolved');
     expect(deferred.functions[0]?.cases).toEqual([]);
   });
@@ -857,11 +934,13 @@ test('named strict assertion', () => { check(target()); });`,
       `import { mock as fake } from 'bun:test'; fake.module('../src/subject.js', () => ({ target: () => 1 })); const subject = await import('../src/subject.ts');`,
       `import * as bun from 'bun:test'; bun.mock.module('../src/subject.ts', () => ({ target: () => 1 })); const subject = await import('../src/subject.ts');`,
     ];
+
     for (const setup of setups) {
       const report = runFixture('export function target() { return 1; }', {
         'dynamic.test.ts': `import { test, expect } from 'bun:test'; ${setup}
           test('unsupported namespace', () => expect(subject.target()).toBe(1));`,
       });
+
       expect(report.functions[0]?.testStatus).not.toBe('present');
       expect(report.functions[0]?.cases).toEqual([]);
     }
@@ -875,6 +954,7 @@ test('named strict assertion', () => { check(target()); });`,
         function unrelated(subject: number) { subject++; }
         test('outer namespace', () => expect(subject.target()).toBe(1));`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'outer namespace' }]);
   });
@@ -886,12 +966,14 @@ test('named strict assertion', () => { check(target()); });`,
       `const other = {}; other[subject.target()] = 7;`,
       `let local; ({ value: [local = subject.target()] } = { value: [] });`,
     ];
+
     for (const setup of setups) {
       const report = runFixture('export function target() { return 1; }', {
         'dynamic.test.ts': `import { test, expect } from 'bun:test';
           const subject = await import('../src/subject.ts'); ${setup}
           test('read-only namespace', () => expect(subject.target()).toBe(1));`,
       });
+
       expect(report.functions[0]?.testStatus).toBe('present');
       expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'read-only namespace' }]);
     }
@@ -906,12 +988,14 @@ test('named strict assertion', () => { check(target()); });`,
       `subject.target! = () => 1;`,
       `({ value: (subject!.target as (() => number)) } = { value: () => 1 });`,
     ];
+
     for (const write of writes) {
       const report = runFixture('export function target() { return 1; }', {
         'dynamic.test.ts': `import { test, expect } from 'bun:test';
           const subject = await import('../src/subject.ts'); ${write}
           test('written namespace', () => expect(subject.target()).toBe(1));`,
       });
+
       expect(report.functions[0]?.testStatus).not.toBe('present');
       expect(report.functions[0]?.cases).toEqual([]);
     }
@@ -928,6 +1012,7 @@ test('named strict assertion', () => { check(target()); });`,
           const subject = await import('../src/subject.ts'); ${loop}
           test('outer namespace', () => expect(subject.target()).toBe(1));`,
       });
+
       expect(report.functions[0]?.testStatus).toBe('present');
       expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'outer namespace' }]);
     }
@@ -945,6 +1030,7 @@ test('named strict assertion', () => { check(target()); });`,
         undefined,
         { [`tests/${modulePath.replace(/\.js$/u, '.ts')}`]: `export { target } from '../src/subject.ts';` },
       );
+
       expect(report.functions[0]?.testStatus).not.toBe('present');
       expect(report.functions[0]?.cases).toEqual([]);
       expect(report.analysis.resolutionAstParses).toBe(0);
@@ -954,6 +1040,7 @@ test('named strict assertion', () => { check(target()); });`,
   test('does not resolve dot-prefixed bare static imports or reexports as local source', () => {
     const source = { 'src/subject.ts': 'export function target() { return 1; }' };
     const bareHelper = { 'tests/.subject.ts': `export { target } from '../src/subject.ts';` };
+
     const imported = runSourcesFixture(
       source,
       {
@@ -963,8 +1050,10 @@ test('named strict assertion', () => { check(target()); });`,
       undefined,
       bareHelper,
     );
+
     expect(imported.functions[0]?.testStatus).not.toBe('present');
     expect(imported.analysis.resolutionAstParses).toBe(0);
+
     const reexported = runSourcesFixture(
       source,
       {
@@ -974,6 +1063,7 @@ test('named strict assertion', () => { check(target()); });`,
       undefined,
       { ...bareHelper, 'tests/barrel.ts': `export { target } from '.subject.js';` },
     );
+
     expect(reexported.functions[0]?.testStatus).not.toBe('present');
     expect(reexported.analysis.resolutionAstParses).toBe(1);
   });
@@ -982,6 +1072,7 @@ test('named strict assertion', () => { check(target()); });`,
     const report = runFixture('export default function target(value: number) { return value + 1; }', {
       'default.test.mjs': `import { test, expect } from 'bun:test';\nimport run from '../src/subject.ts'; test('default export', () => { expect(run(1)).toBe(2); });`,
     });
+
     expect(report.functions).toHaveLength(1);
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.cases[0]?.name).toBe('default export');
@@ -999,16 +1090,19 @@ test('constructs explicit', () => { expect(new Local()).toBeInstanceOf(Local); }
 test('constructs implicit', () => { expect(new Empty()).toBeInstanceOf(Empty); });`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(report.diagnostics).toEqual([]);
     const constructor = report.functions.find((row) => row.name === 'method:constructor');
     expect(constructor?.cases.map((item) => item.name)).toEqual(['constructs explicit']);
     expect(constructor?.testStatus).toBe('present');
+
     for (const name of ['run', 'other']) {
       const method = report.functions.find((row) => row.name === `method:${name}`);
       expect(method?.cases).toEqual([]);
       expect(method?.testStatus).toBe('unresolved');
     }
+
     expect(report.functions).toHaveLength(3);
   });
 
@@ -1018,13 +1112,16 @@ test('constructs implicit', () => { expect(new Empty()).toBeInstanceOf(Empty); }
 test('enum shadow', () => { enum target { Value = 1 }; expect(target.Value).toBe(1); });
 test('namespace shadow', () => { namespace target { export const Value = 1; } expect(target.Value).toBe(1); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('no-direct-reference');
     expect(report.functions[0]?.cases).toEqual([]);
+
     const independent = runFixture('export function target() { return 1; }', {
       'runtime-expression.test.ts': `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js';
 test('enum initializer', () => { enum Local { Value = target() }; expect(Local.Value).toBe(1); });
 test('unshadowed', () => { expect(target()).toBe(1); });`,
     });
+
     expect(independent.functions[0]?.cases.map((item) => item.name)).toEqual(['enum initializer', 'unshadowed']);
   });
 
@@ -1038,6 +1135,7 @@ test('unshadowed', () => { expect(target()).toBe(1); });`,
         'invalid-export.test.ts': `import { test, expect } from 'bun:test'; import { target, Subject } from '../src/barrel.js'; test('invalid', () => { expect(target()).toBe(1); expect(new Subject()).toBeTruthy(); });`,
       },
     );
+
     expect(report.status).toBe('unknown');
     expect(report.functions.every((row) => row.cases.length === 0)).toBe(true);
   });
@@ -1054,12 +1152,14 @@ test('namespace', () => { expect(new Models.Named()).toBeTruthy(); });
 test('deferred', () => { const build = () => new Models.Named(); expect(build).toBeFunction(); });`,
       },
     );
+
     expect(report.status).toBe('reported');
     expect(
       report.functions
         .filter((row) => row.name === 'method:constructor')
         .map((row) => row.cases.map((item) => item.name)),
     ).toEqual([['default'], ['namespace']]);
+
     const ambiguous = runSourcesFixture(
       {
         'src/a.ts': 'export class Subject { constructor() {} }',
@@ -1070,6 +1170,7 @@ test('deferred', () => { const build = () => new Models.Named(); expect(build).t
         'ambiguous.test.ts': `import { test, expect } from 'bun:test'; import { Subject } from '../src/barrel.js'; test('ambiguous', () => { expect(new Subject()).toBeTruthy(); });`,
       },
     );
+
     expect(ambiguous.status).toBe('unknown');
     expect(ambiguous.functions.every((row) => row.cases.length === 0)).toBe(true);
   });
@@ -1078,6 +1179,7 @@ test('deferred', () => { const build = () => new Models.Named(); expect(build).t
     const report = runFixture('export class Subject { run() { return 1; } }', {
       'class.test.mjs': `import { test, expect } from 'bun:test';\nimport { Subject } from '../src/subject.ts'; test('class method', () => { expect(new Subject().run()).toBe(1); });`,
     });
+
     const method = report.functions.find((row) => row.identity.includes('class:Subject/method:run#'));
     expect(method?.testStatus).toBe('unresolved');
     expect(method?.evidence).toBe('unresolved-private-or-indirect');
@@ -1090,10 +1192,13 @@ test('deferred', () => { const build = () => new Models.Named(); expect(build).t
     const report = runFixture('export function target() { return 1; }', {
       'shadow.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target } from '../src/subject.ts'; function unrelated(caseTest, check) { caseTest('ignored', () => check(target())); } caseTest('shadowed parameter', ({ target }) => { check(target()).toBe(1); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('unresolved');
+
     const unrelated = runFixture('export function target() { return 1; }', {
       'shadow.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target } from '../src/subject.ts'; function unrelated(caseTest, check) { caseTest('ignored', () => check(target())); } caseTest('real case', () => { check(target()).toBe(1); });`,
     });
+
     expect(unrelated.functions[0]?.testStatus).toBe('present');
   });
 
@@ -1107,6 +1212,7 @@ test('catch', () => { try { throw 2; } catch (target) { const expect = () => ({ 
 { const target = () => 2; const test = (name, callback) => callback(); test('local test', () => target()); }
 test('outside block', () => { expect(target()).toBe(1); });`,
     });
+
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual(['block', 'loop', 'catch', 'outside block']);
     expect(report.cases.map(({ name, assertion }) => ({ name, assertion }))).toEqual(
       ['block', 'loop', 'catch', 'outside block'].map((name) => ({ name, assertion: true })),
@@ -1121,6 +1227,7 @@ import { target } from '../src/subject.js';
 function outer(target, expect) { test('inherited shadow', () => { expect(target()).toBe(1); }); }
 test('block var', () => { { var target = () => 2; } expect(target()).toBe(2); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('no-direct-reference');
     expect(report.functions[0]?.cases).toEqual([]);
     expect(report.cases.map(({ name, assertion }) => ({ name, assertion }))).toEqual([
@@ -1137,6 +1244,7 @@ test('switch discriminant', () => { switch (expect(target()).toBe(1)) { case 1: 
 test('destructuring initializer', () => { const { [target()]: value = target(), target: local } = {}; expect(target()).toBe(1); });
 test('default callback parameter', (value = target()) => { var target = () => 2; expect(value).toBe(1); });`,
     });
+
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual([
       'switch discriminant',
       'destructuring initializer',
@@ -1155,6 +1263,7 @@ class Subject { #method(target, expect) { test('private method shadows', () => {
 const Derived = class target extends target { method() { test('class self', () => { expect(target()).toBe(1); }); } };
 test('outside self names', () => { expect(target()).toBe(1); });`,
     });
+
     expect(report.functions[0]?.cases.map(({ name }) => name)).toEqual(['outside self names']);
     expect(report.cases.find(({ name }) => name === 'method shadows')?.assertion).toBe(false);
     expect(report.cases.find(({ name }) => name === 'private method shadows')?.assertion).toBe(false);
@@ -1163,21 +1272,25 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('uses one Source AST per inventory and export index across many tests', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-multiple-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'tests'));
       writeFileSync(path.join(root, 'src', 'one.ts'), 'export function target() { return 1; }');
       writeFileSync(path.join(root, 'src', 'two.ts'), 'export function other() { return 3; }');
+
       for (const name of ['one', 'two', 'three'])
         writeFileSync(
           path.join(root, 'tests', `${name}.test.mjs`),
           `import { test, expect } from 'bun:test';\nimport { target } from '../src/one.ts'; test('${name}', () => { expect(target()).toBe(1); });`,
         );
+
       const report = auditSources({
         root,
         sourcePaths: ['src/one.ts', 'src/two.ts'],
         testPaths: ['tests/one.test.mjs', 'tests/two.test.mjs', 'tests/three.test.mjs'],
       });
+
       expect(report.status).toBe('reported');
       expect(report.analysis).toEqual({
         sourceInventoryCalls: 2,
@@ -1199,6 +1312,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       inner = class Inner { compute(value: boolean) { return value ?? false; } };
     }
     export const nested = (value: number) => value > 0 ? value : -value;`;
+
     const parsed = parse(source, { sourceType: 'module', plugins: ['typescript'] });
     const expected = functionInventory(source, 'src/parity.ts');
     const actual = functionInventory(source, 'src/parity.ts', parsed);
@@ -1212,6 +1326,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       'skip.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test.skip('target', () => target());`,
       'broken.test.mjs': `import { test } from 'bun:test'; test('broken', () => {`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('unresolved');
     expect(report.diagnostics.some((entry) => entry.file === 'tests/broken.test.mjs')).toBe(true);
     expect(report.status).toBe('unknown');
@@ -1224,6 +1339,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('ambiguous target', () => { expect(target()).toBe(1); });`,
       },
     );
+
     expect(report.functions.filter((row) => row.name === 'fn:first' || row.name === 'fn:second')).toHaveLength(2);
     expect(report.functions.every((row) => row.testStatus === 'unresolved')).toBe(true);
     expect(report.status).toBe('unknown');
@@ -1236,6 +1352,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const report = runFixture('export function target(value: number) { return value; }', {
       'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target zero one boundary', () => { expect(target(0)).toBe(0); expect(target(1)).toBe(1); });`,
     });
+
     expect(report.functions[0]?.testStatus).toBe('present');
     expect(report.functions[0]?.patterns.status).toBe('unreviewed');
     expect(report.functions[0]?.patterns.present).toEqual([]);
@@ -1246,7 +1363,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('verified behavior', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const report = runFixture(
       source,
       { 'target.test.mjs': testText },
@@ -1278,6 +1397,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         ],
       },
     );
+
     expect(report.functions[0]?.patterns.status).toBe('reviewed');
     expect(report.functions[0]?.patterns.present).toContain('contract');
     expect(report.functions[0]?.patterns.missing).toContain('persistence');
@@ -1287,7 +1407,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const source = 'export function target() { return 1; }';
     const base = runFixture(source, {});
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const report = runFixture(
       source,
       {},
@@ -1299,6 +1421,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         functions: [{ identity: row.identity, cases: [] }],
       },
     );
+
     const queued = buildQueue(report)[0];
     expect(report.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(report.functions[0]?.patterns.status).toBe('unreviewed');
@@ -1308,13 +1431,17 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('rejects a partial matrix row that drops another direct asserted case', () => {
     const source = 'export function target() { return 1; }';
+
     const tests = {
       'first.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.js'; test('first direct case', () => { expect(target()).toBe(1); });`,
       'second.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.js'; test('second direct case', () => { expect(target()).toBe(1); });`,
     };
+
     const base = runFixture(source, tests);
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const incomplete = runFixture(source, tests, {
       schemaVersion: 1,
       configHash: base.inputHashes.config,
@@ -1327,6 +1454,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     });
+
     expect(incomplete.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(incomplete.status).toBe('unknown');
     expect(incomplete.functions[0]?.patterns.status).toBe('unreviewed');
@@ -1335,14 +1463,18 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('rejects same-name cases before a matrix can combine their evidence', () => {
     const source = 'export function target() { return 1; }';
+
     const tests = {
       'duplicate.test.mjs':
         `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts';\n` +
         `test('same name', () => { target(); }); test('same name', () => { expect(true).toBe(true); });`,
     };
+
     const base = runFixture(source, tests);
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const report = runFixture(source, tests, {
       schemaVersion: 1,
       configHash: base.inputHashes.config,
@@ -1355,6 +1487,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     });
+
     expect(report.diagnostics.some((entry) => entry.code === 'duplicate-test-case-name')).toBe(true);
     expect(report.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(report.functions[0]?.patterns.status).toBe('unreviewed');
@@ -1365,7 +1498,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('verified behavior', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const fn = base.functions[0];
+
     if (!fn) throw new Error('Target function was not inventoried.');
+
     const matrix: Record<string, unknown> = {
       schemaVersion: 1,
       configHash: base.inputHashes.config,
@@ -1378,6 +1513,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     };
+
     const stale = runFixture(source, { 'target.test.mjs': testText }, matrix);
     expect(stale.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(buildQueue(stale).every((job) => job.kind === 'blocked')).toBe(true);
@@ -1385,6 +1521,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     matrix.sourceHashes = base.inputHashes.sources;
     const functionRows = matrix.functions as Array<Record<string, unknown>>;
     const duplicate = functionRows[0];
+
     if (!duplicate) throw new Error('Matrix function row was not created.');
     functionRows.push(duplicate);
     const duplicateReport = runFixture(source, { 'target.test.mjs': testText }, matrix);
@@ -1395,6 +1532,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const report = runFixture('export function first() { return 1; }\nexport function second() { return 2; }', {
       'shared.test.mjs': `import { test, expect } from 'bun:test';\nimport { first, second } from '../src/subject.ts'; test('both', () => { expect(first()).toBe(1); expect(second()).toBe(2); });`,
     });
+
     const left = buildQueue(report, 2);
     const right = buildQueue(report, 2);
     expect(left).toEqual(right);
@@ -1417,6 +1555,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         'z.test.mjs': `import { test, expect } from 'bun:test'; import { separate } from '../src/subject.ts'; test('separate', () => { expect(separate()).toBe(4); });`,
       },
     );
+
     const first = buildQueue(report, 2);
     const second = buildQueue(report, 2);
     const groupedFiles = first[0]?.functions.flatMap((row) => row.scope.testFiles as string[]) ?? [];
@@ -1438,7 +1577,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const states = {
       contract: 'present',
       zombies: 'present',
@@ -1449,6 +1590,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       unknown: 'present',
       auth: 'present',
     } as const;
+
     const reviewed = runFixture(
       source,
       { 'target.test.mjs': testText },
@@ -1465,6 +1607,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         ],
       },
     );
+
     expect(reviewed.functions[0]?.patterns.status).toBe('reviewed');
     expect(buildQueue(reviewed)).toEqual([]);
   });
@@ -1474,7 +1617,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { first, second } from '../src/subject.ts'; test('both', () => { expect(first()).toBe(1); expect(second()).toBe(2); });`;
     const base = runFixture(source, { 'shared.test.mjs': testText });
     const first = base.functions.find((row) => row.name === 'fn:first');
+
     if (!first) throw new Error('First function was not inventoried.');
+
     const matrix = {
       schemaVersion: 1,
       configHash: base.inputHashes.config,
@@ -1502,6 +1647,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     };
+
     const report = runFixture(source, { 'shared.test.mjs': testText }, matrix);
     const jobs = buildQueue(report);
     expect(jobs).toHaveLength(1);
@@ -1514,7 +1660,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const profile = {
       schemaVersion: 2,
       configHash: base.inputHashes.config,
@@ -1555,6 +1703,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     };
+
     const reviewed = runFixture(source, { 'target.test.mjs': testText }, profile);
     expect(reviewed.status).toBe('reported');
     expect(reviewed.functions[0]?.patterns.status).toBe('reviewed');
@@ -1567,7 +1716,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const profile = (reason: string | undefined) => ({
       schemaVersion: 2,
       configHash: base.inputHashes.config,
@@ -1610,6 +1761,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         },
       ],
     });
+
     const inherited = runFixture(source, { 'target.test.mjs': testText }, profile(undefined));
     expect(inherited.functions[0]?.reviewedCases?.[0]?.justification).toBe('Scenario has no authorization boundary.');
     expect(buildQueue(inherited)[0]?.functions[0]?.requiredScenarios[0]?.justification).toBe(
@@ -1629,19 +1781,24 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       { 'target.test.mjs': testText },
       profile('Changed exact-case applicability rationale.'),
     );
+
     expect(buildQueue(changedReason)[0]?.jobId).not.toBe(buildQueue(reviewed)[0]?.jobId);
   });
 
   test('invalidates only queue jobs whose effective profile slice changes', () => {
     const source = 'export function first() { return 1; }\nexport function second() { return 2; }';
+
     const tests = {
       'first.test.mjs': `import { test, expect } from 'bun:test';\nimport { first } from '../src/subject.ts'; test('first', () => { expect(first()).toBe(1); });`,
       'second.test.mjs': `import { test, expect } from 'bun:test';\nimport { second } from '../src/subject.ts'; test('second', () => { expect(second()).toBe(2); });`,
     };
+
     const base = runFixture(source, tests);
     const first = base.functions.find((row) => row.name === 'fn:first');
     const second = base.functions.find((row) => row.name === 'fn:second');
+
     if (!first || !second) throw new Error('Expected both functions to be inventoried.');
+
     const states = {
       contract: 'missing',
       zombies: 'present',
@@ -1652,6 +1809,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       unknown: 'present',
       auth: 'present',
     } as const;
+
     const matrix = (rationale: string) => ({
       schemaVersion: 1,
       configHash: base.inputHashes.config,
@@ -1666,6 +1824,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         { identity: second.identity, cases: [{ file: 'tests/second.test.mjs', name: 'second', patterns: states }] },
       ],
     });
+
     const before = buildQueue(runFixture(source, tests, matrix('Risk priority based on external dependencies.')));
     const after = buildQueue(runFixture(source, tests, matrix('Risk priority based on stable input boundaries.')));
     expect(before).toHaveLength(2);
@@ -1677,6 +1836,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const report = runFixture('export function target() { return 1; }', {
       'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`,
     });
+
     const before = structuredClone(report.analysis);
     const draft = draftPatternProfiles(report);
     expect(report.analysis).toEqual(before);
@@ -1685,6 +1845,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     expect(draft.testHashes).toEqual(report.inputHashes.tests);
     expect(draft.profiles[0]?.patterns).toEqual({});
     expect(draft.functions[0]?.cases[0]?.scenario).toBe(draft.scenarios[0]?.id);
+
     const reviewed = runFixture(
       'export function target() { return 1; }',
       {
@@ -1692,6 +1853,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       },
       draft as unknown as Record<string, unknown>,
     );
+
     expect(reviewed.status).toBe('reported');
     expect(reviewed.functions[0]?.patterns.status).toBe('unreviewed');
     expect(buildQueue(reviewed)[0]?.kind).toBe('review');
@@ -1702,7 +1864,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
     const row = base.functions[0];
+
     if (!row) throw new Error('Target function was not inventoried.');
+
     const profile = {
       schemaVersion: 2,
       configHash: base.inputHashes.config,
@@ -1714,6 +1878,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         { identity: row.identity, cases: [{ file: 'tests/target.test.mjs', name: 'target ok', scenario: 'case' }] },
       ],
     };
+
     const invalid = runFixture(source, { 'target.test.mjs': testText }, profile);
     expect(invalid.status).toBe('unknown');
     expect(buildQueue(invalid).every((job) => job.kind === 'blocked')).toBe(true);
@@ -1746,6 +1911,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('CLI binds the same captured manifest that selected its Source scope', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-manifest-capture-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'bin'));
@@ -1770,20 +1936,24 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         });`,
       );
       const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
+
       const child = spawnSync(process.execPath, ['--preload', preload, script, '--queue=json'], {
         cwd: root,
         encoding: 'utf8',
         timeout: 10000,
       });
+
       if (child.status !== 0) process.stderr.write(child.stderr);
       expect(child.error).toBeUndefined();
       expect(child.signal).toBeNull();
       expect(child.status).toBe(0);
       expect(child.stderr).toBe('');
+
       const report = JSON.parse(child.stdout) as {
         functions: Array<{ file: string }>;
         inputHashes: { resolution: Record<string, string> };
       };
+
       expect(report.functions.map((row) => row.file)).toEqual(['src/first.ts']);
       expect(report.inputHashes.resolution['package.json']).toBe(createHash('sha256').update(initial).digest('hex'));
       expect(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))).toEqual(JSON.parse(changed));
@@ -1794,18 +1964,21 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('file CLI resolves declared Source exports without inventorying unrelated functions or reading their implementation imports', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-source-cli-'));
+
     try {
       for (const directory of ['src', 'bin', 'tests']) mkdirSync(path.join(root, directory));
       const subject = 'src/subject.ts';
       const bridge = 'src/bridge.ts';
       const other = 'src/other.ts';
       const testFile = 'tests/links.test.ts';
+
       const resolutionInputs = Object.entries({
         'package.json': JSON.stringify({ name: 'audit-fixture', files: ['src/**'], bin: {} }),
         [bridge]:
           "import { implementation } from './implementation.js'; import { target } from './subject.js'; export { target as exposed };",
         [other]: 'export function target() { return 2; }',
       });
+
       for (const [file, content] of resolutionInputs) writeFileSync(path.join(root, file), content);
       writeFileSync(path.join(root, subject), 'export function target() { return 1; }');
       writeFileSync(path.join(root, 'src/implementation.ts'), 'export const implementation = 0;');
@@ -1814,16 +1987,20 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         "import { test, expect } from 'bun:test'; import { exposed } from '../src/bridge.js'; import { target } from '../src/other.js'; test('selected alias', () => expect(exposed()).toBe(1)); test('other target', () => expect(target()).toBe(2));",
       );
       const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
+
       const invoke = (exitCode: number): unknown => {
         const result = spawnSync(process.execPath, [script, '--source=' + subject, '--format=json'], {
           cwd: root,
           encoding: 'utf8',
         });
+
         expect(result.stderr).toBe('');
         expect(result.status).toBe(exitCode);
         const report: unknown = JSON.parse(result.stdout);
+
         return report;
       };
+
       expect(invoke(0)).toMatchObject({
         status: 'reported',
         functions: [{ file: subject, cases: [{ file: testFile, name: 'selected alias' }] }],
@@ -1871,6 +2048,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
   test('queue CLI prints a plan without writing files or starting workers', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-cli-'));
+
     try {
       mkdirSync(path.join(root, 'src'));
       mkdirSync(path.join(root, 'bin'));
@@ -1886,10 +2064,12 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       );
       const before = readdirSync(root, { recursive: true }).sort((a, b) => String(a).localeCompare(String(b)));
       const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
+
       const child = spawnSync(process.execPath, [script, '--source=src/subject.ts', '--queue=json', '--workers=2'], {
         cwd: root,
         encoding: 'utf8',
       });
+
       expect(child.status).toBe(0);
       const result = JSON.parse(child.stdout) as { queue: Array<{ workerHint: string }> };
       expect(result.queue.at(0)?.workerHint).toBe('worker-1');

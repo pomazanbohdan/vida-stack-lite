@@ -14,6 +14,7 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
     const f = await createFailedFinalCorrectionFixture('passing', terminal ? {} : { stopAfterDeliveryIssue: true });
     let completed = false;
     let failure: { error: unknown } | undefined;
+
     try {
       const { host, journal } = f.store.readWorkSessionSnapshot(f.identity, 1);
       assert.ok(host.work?.lease && host.workVersion && host.ledgerVersion && journal);
@@ -22,6 +23,7 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
       assert.ok(ticket?.expires_at);
       const readRows = nativeDatabaseSnapshotReader(f.database);
       const rows = readRows();
+
       const request = {
         identity: f.identity,
         attempt: 1,
@@ -32,15 +34,20 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
         expectedJournal: journal.version,
         expectedMaintenanceGeneration: host.maintenanceGeneration,
       };
+
       const read = () => f.store.inspectExpiredTerminalAssurance(request);
+
       if (terminal) {
         expect(read).toThrow('terminal assurance expired execution owner differs');
         expect(readRows()).toEqual(rows);
       }
+
       const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+
       try {
         if (terminal) {
           const queries = spyOn(f.database, 'query');
+
           try {
             expect(read()).toMatchObject({
               runId: journal.state.run_id,
@@ -50,13 +57,16 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
               validationReports: 2,
               testReports: 1,
             });
+
             const gateReads = queries.mock.calls.filter(([sql]) =>
               sql.endsWith(' FROM agent_host_reconciliation WHERE workspace_id=?'),
             ).length;
+
             expect(gateReads).toBe(1);
           } finally {
             queries.mockRestore();
           }
+
           expect(readRows()).toEqual(rows);
           expect(() =>
             f.store.inspectExpiredTerminalAssurance({
@@ -74,6 +84,7 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
           const enginePath = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
           const heldEnginePath = enginePath + '.held-for-refusal';
           renameSync(enginePath, heldEnginePath);
+
           try {
             expect(read).toThrow(
               'Terminal assurance evidence: persisted engine and Journal do not prove the same success',
@@ -82,8 +93,10 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
           } finally {
             renameSync(heldEnginePath, enginePath);
           }
+
           const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
           const source = readFileSync(sourcePath);
+
           try {
             writeFileSync(sourcePath, Buffer.concat([source, Buffer.from('\nchanged scoped Source\n')]));
             expect(read).toThrow('Terminal assurance evidence: scoped Source differs');
@@ -95,11 +108,13 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
           expect(journal.state.items.some((item) => item.issue_id !== null && item.observation === null)).toBe(true);
           expect(read).toThrow('Terminal assurance evidence: Journal is not terminal');
         }
+
         expect(readRows()).toEqual(rows);
         expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
       } finally {
         clock.mockRestore();
       }
+
       completed = true;
     } catch (error) {
       failure = { error };
@@ -109,6 +124,7 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
         [
           () => {
             f.close(completed);
+
             return undefined;
           },
         ],

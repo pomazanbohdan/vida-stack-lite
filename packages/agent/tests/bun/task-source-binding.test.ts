@@ -26,14 +26,17 @@ function isUnknownArray(value: unknown): value is unknown[] {
 const sourceRoot = path.resolve(path.join(path.parse(process.cwd()).root, 'task-source-fixture'));
 const hostRoot = path.resolve(path.join(path.parse(process.cwd()).root, 'host-fixture'));
 const hostCommonDir = path.join(hostRoot, '.git');
+
 const sourceScopeBody: Omit<TaskSourceBinding['source_scope'], 'digest'> = {
   schema: 'ScopedSourceSnapshot/v1',
   entries: [{ path: 'products/agent/src/index.ts', exists: true, bytes: 3, sha256: 'a'.repeat(64) }],
 };
+
 const sourceScope: TaskSourceBinding['source_scope'] = {
   ...sourceScopeBody,
   digest: canonicalJsonDigest(sourceScopeBody),
 };
+
 const expectedHost: TaskSourceBindingRequest['expected_host'] = {
   work: { revision: 4, digest: 'b'.repeat(64) },
   ledger: { revision: 95, digest: 'c'.repeat(64) },
@@ -101,12 +104,14 @@ describe('TaskSourceBinding/v1', () => {
     const slashCommonDir = hostCommonDir.replaceAll('\\', '/');
     expect(gitObservation(hostRoot, slashCommonDir, 'main', 'a'.repeat(40)).common_dir).toBe(hostCommonDir);
     const hostGit = gitObservation(hostRoot, hostCommonDir, 'main', 'a'.repeat(40));
+
     const defaultBinding = createTaskSourceBinding({
       request: taskRequest,
       source_scope: sourceScope,
       canonical_host_common_dir: hostGit.common_dir,
       git: hostGit,
     });
+
     expect(defaultBinding.source_root).toBe(hostRoot);
   });
 
@@ -114,6 +119,7 @@ describe('TaskSourceBinding/v1', () => {
     const hostGit = gitObservation(hostRoot, hostCommonDir, 'main', 'a'.repeat(40));
     const sourceGit = gitObservation(sourceRoot, hostGit.common_dir, 'codex/task-source', 'b'.repeat(40));
     const taskRequest = request({ source_root: sourceRoot });
+
     const binding = createTaskSourceBinding({
       request: taskRequest,
       source_scope: sourceScope,
@@ -150,6 +156,7 @@ describe('TaskSourceBinding/v1', () => {
 
   test('requires canonical branch refs for create and adopt and binds the observed branch', () => {
     const proposalOperations: readonly TaskSourceBindingRequest['operation'][] = ['propose-create', 'propose-adopt'];
+
     for (const operation of proposalOperations) {
       expect(() => validateTaskSourceBindingRequest(request({ operation }))).toThrow(/branch ref is required/);
       const taskRequest = request({ operation, branch_ref: 'refs/heads/codex/task-source' });
@@ -219,6 +226,7 @@ describe('TaskSourceBinding/v1', () => {
   test('matches report IDs, operation and Host CAS to the exact request without granting authority', () => {
     const taskRequest = request({ source_root: sourceRoot });
     const binding = bindingFor(taskRequest, sourceRoot);
+
     const report: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: taskRequest.operation,
@@ -229,6 +237,7 @@ describe('TaskSourceBinding/v1', () => {
       status: 'observed',
       binding,
     };
+
     expect(validateTaskSourceBindingExchange(taskRequest, report)).toEqual(report);
     expect(() => validateTaskSourceBindingExchange(taskRequest, { ...report, request_id: 'foreign-request' })).toThrow(
       /request ID/,
@@ -257,6 +266,7 @@ describe('TaskSourceBinding/v1', () => {
       binding: null,
       reason: 'native outcome is uncertain',
     };
+
     expect(validateTaskSourceBindingExchange(taskRequest, unknown).status).toBe('unknown');
     expect(() => validateTaskSourceBindingReport({ ...unknown, binding })).toThrow(/require a binding/);
   });
@@ -265,24 +275,33 @@ describe('TaskSourceBinding/v1', () => {
     const parsedSchema: unknown = JSON.parse(
       readFileSync(new URL('../../schemas/task-source-binding.v1.schema.json', import.meta.url), 'utf8'),
     );
+
     if (!isPlainRecord(parsedSchema)) throw new Error('task-source binding schema must be an object');
     const defs = parsedSchema['$defs'];
+
     if (!isPlainRecord(defs)) throw new Error('task-source binding schema definitions must be an object');
     const expectedHostSchema = defs['expectedHost'];
     const taskSourceRequestSchema = defs['taskSourceRequest'];
     const taskSourceReportSchema = defs['taskSourceReport'];
+
     if (!isPlainRecord(expectedHostSchema)) throw new Error('expected Host schema must be an object');
+
     if (!isPlainRecord(taskSourceRequestSchema)) throw new Error('task-source request schema must be an object');
+
     if (!isPlainRecord(taskSourceReportSchema)) throw new Error('task-source report schema must be an object');
     const requestConditions = taskSourceRequestSchema['allOf'];
     const bindingConditions = parsedSchema['allOf'];
+
     if (!isUnknownArray(requestConditions) || !isPlainRecord(requestConditions[0]))
       throw new Error('task-source request schema condition must be an object');
+
     if (!isUnknownArray(bindingConditions) || !isPlainRecord(bindingConditions[0]))
       throw new Error('task-source binding schema condition must be an object');
     const requestCondition = requestConditions[0]['then'];
     const bindingCondition = bindingConditions[0]['then'];
+
     if (!isPlainRecord(requestCondition)) throw new Error('task-source request schema branch must be an object');
+
     if (!isPlainRecord(bindingCondition)) throw new Error('task-source binding schema branch must be an object');
     const schema = parsedSchema;
     expect(schema.$id).toBe('TaskSourceBinding/v1');

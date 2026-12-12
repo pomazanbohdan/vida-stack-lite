@@ -14,22 +14,28 @@ const originalInventoryExports = Object.freeze({ ...runtimeInventory });
 
 test('runtime package paths reuse the owned access and preserve live inventory parity', () => {
   const access = runtimeConfig.runtimePackageAccess();
+
   const expected = runtimeInventory
     .runtimeExecutableInventory(access.repository_root, 'source')
     .map((file) => 'runtime-package/' + file);
+
   let accessCalls = 0;
+
   const observedAccess = {
     ...access,
     fileExists(target: string, label: string): boolean {
       accessCalls += 1;
+
       return access.fileExists(target, label);
     },
     listFiles(target: string, label: string): readonly string[] {
       accessCalls += 1;
+
       return access.listFiles(target, label);
     },
     readBytes(target: string, label: string): Buffer {
       accessCalls += 1;
+
       return access.readBytes(target, label);
     },
   };
@@ -45,21 +51,26 @@ test('runtime package paths reuse the owned access and preserve live inventory p
 
 test('runtime package paths reject a wrong root before calling its access methods', () => {
   const unrelatedRoot = mkdtempSync(path.join(tmpdir(), 'runtime-package-access-reuse-'));
+
   try {
     const safeAccess = safeRepositoryAccess.requireSafeRepositoryAccess(unrelatedRoot);
     let accessReads = 0;
+
     const countedAccess = {
       ...safeAccess,
       fileExists(target: string, label: string): boolean {
         accessReads += 1;
+
         return safeAccess.fileExists(target, label);
       },
       listFiles(target: string, label: string): readonly string[] {
         accessReads += 1;
+
         return safeAccess.listFiles(target, label);
       },
       readBytes(target: string, label: string): Buffer {
         accessReads += 1;
+
         return safeAccess.readBytes(target, label);
       },
     };
@@ -92,10 +103,13 @@ test('runtime package fallback selects dist paths through the owned root', async
       ...originalFsExports,
       existsSync(target: Parameters<typeof fsNamespace.existsSync>[0]): boolean {
         const candidate = path.resolve(String(target));
+
         if (candidate === packageManifestProbe) {
           packageProbeCalls.push(candidate);
+
           return false;
         }
+
         return originalFsExports.existsSync(target);
       },
     }));
@@ -103,6 +117,7 @@ test('runtime package fallback selects dist paths through the owned root', async
       ...originalInventoryExports,
       runtimeExecutableInventory(root: string, shape?: 'source' | 'dist'): readonly string[] {
         inventoryCalls.push({ root, shape });
+
         return logicalFiles;
       },
     }));
@@ -110,6 +125,7 @@ test('runtime package fallback selects dist paths through the owned root', async
     const isolated = (await import(
       `../src/config/runtime-config.ts?runtime-package-layout=${randomUUID()}`
     )) as typeof runtimeConfig;
+
     expect(isolated.runtimePackageCodePaths('runtime-package', access)).toEqual([
       'runtime-package/package.json',
       'runtime-package/dist/src/runtime.js',
@@ -132,16 +148,20 @@ test('runtime package fallback selects dist paths through the owned root', async
       cleanupErrors.push(error);
     }
   }
+
   try {
     mock.restore();
   } catch (error) {
     cleanupErrors.push(error);
   }
+
   if (bodyFailed && cleanupErrors.length)
     throw new AggregateError(
       [bodyError, ...cleanupErrors],
       'Runtime package layout test and module restoration failed',
     );
+
   if (bodyFailed) throw bodyError;
+
   if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Runtime package layout module restoration failed');
 });

@@ -10,22 +10,27 @@ const { repositoryRoot, config, context: projectContext } = configuredTestContex
 const authorize = createConfiguredProjectAuthorizer(repositoryRoot, config);
 const repositoryId = projectContext.repository_id;
 const projectId = projectContext.project_ids[0];
+
 if (projectId === undefined) throw new Error('Configured test context requires a project');
 
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
+
   return () => {
     state = (state * 1664525 + 1013904223) >>> 0;
+
     return state / 0x1_0000_0000;
   };
 }
 
 test('nested canonical JSON retains wire equivalence and legal shared references (cases=256)', () => {
   const random = seeded(20261003);
+
   for (let index = 0; index < 256; index += 1) {
     const shared = { text: `case-${index}-ї`, number: Math.floor(random() * 10000), fraction: random() };
     const value = { z: [shared, null, true, { nested: [shared, false] }], a: shared };
     const serialized = canonicalize(value);
+
     if (serialized === undefined) throw new Error('Canonical JSON value did not serialize');
     assert.equal(canonicalJson(value), serialized, `seed=20261003 case=${index}`);
     assert.equal(canonicalJsonDigest(value), canonicalJsonDigest(JSON.parse(serialized)));
@@ -34,6 +39,7 @@ test('nested canonical JSON retains wire equivalence and legal shared references
       enumerable: true,
       get() {
         reads += 1;
+
         return 'unsafe';
       },
     });
@@ -46,6 +52,7 @@ test('configured Cedar remains default-deny for deterministic role and scope com
   const random = seeded(20260817);
   const actions = ['read', 'invoke', 'write', 'approve'] as const;
   const roles = ['researcher', 'developer-orchestrator', 'operator', 'delivery-agent'] as const;
+
   for (let index = 0; index < 256; index += 1) {
     const action = actions[Math.floor(random() * actions.length)]!;
     const role = roles[Math.floor(random() * roles.length)]!;
@@ -55,6 +62,7 @@ test('configured Cedar remains default-deny for deterministic role and scope com
     const principal = samePrincipal ? 'principal-1' : 'principal-other';
     const tenant = sameTenant ? repositoryId : 'other-repository';
     const project = sameProject ? projectId : 'other-project';
+
     const request = {
       principal,
       role,
@@ -66,6 +74,7 @@ test('configured Cedar remains default-deny for deterministic role and scope com
       registryHash: projectContext.registry_hash,
       ...(action === 'read' ? {} : { operationHash: 'a'.repeat(64) }),
     };
+
     const identity = Object.freeze({
       schema: 'TrustedProjectIdentity/v1',
       source: 'authenticated-context',
@@ -75,11 +84,13 @@ test('configured Cedar remains default-deny for deterministic role and scope com
       project: projectId,
       registry_hash: projectContext.registry_hash,
     });
+
     const permittedAction =
       action === 'read' ||
       action === 'invoke' ||
       (action === 'write' && role === 'developer-orchestrator') ||
       (action === 'approve' && role === 'operator');
+
     const expected = samePrincipal && sameTenant && sameProject && permittedAction;
     const result = authorize(request, identity, projectContext);
     assert.equal(result.decision, expected ? 'allow' : 'deny', `seed=20260817 case=${index}`);
@@ -88,6 +99,7 @@ test('configured Cedar remains default-deny for deterministic role and scope com
 
 test('workflow selection and compiled graph are deterministic (cases=256)', () => {
   const random = seeded(20260818);
+
   const cases = [
     {
       kind: 'research',
@@ -107,8 +119,10 @@ test('workflow selection and compiled graph are deterministic (cases=256)', () =
     { kind: 'bug', intent: 'bug_fix', workflow: 'bug_fix' },
     { kind: 'task', intent: 'task_execution', workflow: 'task_execution' },
   ] as const;
+
   for (let index = 0; index < 256; index += 1) {
     const item = cases[Math.floor(random() * cases.length)]!;
+
     const first = selectWorkflow(config, {
       team: 'default-development',
       kind: item.kind,
@@ -117,6 +131,7 @@ test('workflow selection and compiled graph are deterministic (cases=256)', () =
       risk_flags: [],
       labels: [],
     });
+
     const second = selectWorkflow(config, {
       team: 'default-development',
       kind: item.kind,
@@ -125,6 +140,7 @@ test('workflow selection and compiled graph are deterministic (cases=256)', () =
       risk_flags: [],
       labels: [],
     });
+
     assert.equal(first.workflow_id, item.workflow, `seed=20260818 case=${index}`);
     assert.equal(second.workflow_id, item.workflow, `seed=20260818 repeat=${index}`);
     const compiled = compileDevelopmentWorkflow(config, 'default-development', first.workflow_id);
@@ -134,6 +150,7 @@ test('workflow selection and compiled graph are deterministic (cases=256)', () =
 
 test('repository path resolution rejects generated escape and normalization attacks (cases=256)', () => {
   const random = seeded(20260819);
+
   const attacks = [
     '../outside',
     '/absolute',
@@ -146,6 +163,7 @@ test('repository path resolution rejects generated escape and normalization atta
     'folder/name ',
     'folder/file~1.txt',
   ];
+
   for (let index = 0; index < 256; index += 1) {
     const attack = attacks[Math.floor(random() * attacks.length)]!;
     assert.throws(() => resolveConfigPath(repositoryRoot, attack), /repository-relative|unsafe path|ambiguous|segment/);

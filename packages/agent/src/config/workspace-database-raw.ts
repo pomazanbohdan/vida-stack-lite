@@ -7,6 +7,7 @@ export interface WorkspaceDatabaseFileIdentity {
   readonly dev: bigint;
   readonly ino: bigint;
 }
+
 const openedFileIdentities = new WeakMap<Database, WorkspaceDatabaseFileIdentity>();
 const pendingDatabaseCloses = new Map<Database, (database: Database) => void>();
 
@@ -23,7 +24,9 @@ function finishWorkspaceDatabaseWork<T>(
     if (!outcome.ok) throw new AggregateError([outcome.error, closeOutcome.error], message);
     throw closeOutcome.error;
   }
+
   if (!outcome.ok) throw outcome.error;
+
   return outcome.value;
 }
 
@@ -47,12 +50,14 @@ export function finishWorkspaceDatabaseClose<T, Owner = Database>(
   message: string,
 ): T {
   let closeOutcome: DatabaseWorkOutcome<void>;
+
   try {
     close(database);
     closeOutcome = { ok: true, value: undefined };
   } catch (error) {
     closeOutcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseWork(outcome, closeOutcome, message);
 }
 
@@ -64,12 +69,14 @@ export async function finishWorkspaceDatabaseCloseAsync<T, Owner = Database>(
   message: string,
 ): Promise<T> {
   let closeOutcome: DatabaseWorkOutcome<void>;
+
   try {
     await close(database);
     closeOutcome = { ok: true, value: undefined };
   } catch (error) {
     closeOutcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseWork(outcome, closeOutcome, message);
 }
 
@@ -81,11 +88,13 @@ export function withWorkspaceDatabaseClose<T, Owner = Database>(
   message: string,
 ): T {
   let outcome: DatabaseWorkOutcome<T>;
+
   try {
     outcome = { ok: true, value: work() };
   } catch (error) {
     outcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseClose(database, outcome, close, message);
 }
 
@@ -97,11 +106,13 @@ export async function withWorkspaceDatabaseCloseAsync<T, Owner = Database>(
   message: string,
 ): Promise<T> {
   let outcome: DatabaseWorkOutcome<T>;
+
   try {
     outcome = { ok: true, value: await work() };
   } catch (error) {
     outcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseCloseAsync(database, outcome, close, message);
 }
 
@@ -119,14 +130,17 @@ export function forgetWorkspaceDatabaseClose(database: Database): void {
 /** Cleanup grants no open, migration or execution rights; stop before a new owner if any retry fails. */
 export function retryPendingWorkspaceDatabaseCloses(): void {
   const errors: unknown[] = [];
+
   for (const [database, retry] of [...pendingDatabaseCloses]) {
     if (pendingDatabaseCloses.get(database) !== retry) continue;
+
     try {
       retry(database);
     } catch (error) {
       errors.push(error);
     }
   }
+
   if (errors.length || pendingDatabaseCloses.size)
     throw new AggregateError(errors, 'pending workspace database closes remain unresolved');
 }
@@ -142,6 +156,7 @@ export function closeNativeWorkspaceDatabase(
     pendingOwner === undefined || pendingOwner === retry,
     'pending close belongs to another cleanup owner',
   );
+
   try {
     database.close(true);
     forgetWorkspaceDatabaseClose(database);
@@ -155,6 +170,7 @@ export function closeNativeWorkspaceDatabase(
 export function workspaceDatabaseFileIdentity(database: Database): WorkspaceDatabaseFileIdentity {
   const identity = openedFileIdentities.get(database);
   requireDatabase(identity !== undefined, 'connection has no verified existing-file identity');
+
   return identity;
 }
 
@@ -185,6 +201,7 @@ export function queryWorkspaceRowUnknown(
 function regularDatabase(file: string): WorkspaceDatabaseFileIdentity {
   const info = lstatSync(file, { bigint: true });
   requireDatabase(info.isFile() && !info.isSymbolicLink() && info.nlink === 1n, 'unsafe existing file');
+
   return { dev: info.dev, ino: info.ino };
 }
 
@@ -231,11 +248,13 @@ export function openUnadmittedWorkspaceDatabase(
   checkSidecars(file);
   const database = new Database(file, { create: false, readonly, readwrite: !readonly, strict: true, safeIntegers });
   let transferred = false;
+
   try {
     if (capture) {
       transferred = true;
       capture(database);
     }
+
     const after = regularDatabase(file);
     requireDatabase(
       before.dev === after.dev &&
@@ -244,22 +263,27 @@ export function openUnadmittedWorkspaceDatabase(
       'file or parent changed during open',
     );
     checkSidecars(file);
+
     const main = database
       .query<{ name: string; file: string }, []>('PRAGMA database_list')
       .all()
       .find((entry) => entry.name === 'main');
+
     requireDatabase(main?.file === file, 'opened database identity differs');
     database.exec('PRAGMA busy_timeout=1000');
     openedFileIdentities.set(database, Object.freeze(before));
+
     return database;
   } catch (error) {
     // Capture grants cleanup custody only; it does not bypass any identity or admission guard.
     if (transferred) throw error;
+
     try {
       closeNativeWorkspaceDatabase(database);
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Workspace database open and close failed');
+      throw new AggregateError([error, cleanup], 'Workspace database open and close failed', { cause: cleanup });
     }
+
     throw error;
   }
 }

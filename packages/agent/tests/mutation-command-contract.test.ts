@@ -27,13 +27,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('Survived census preserves baseline skips and rejects newly changed skip outcomes', () => {
   const file = 'tests/one.test.ts';
+
   const rows = (second: string) =>
     `<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="${second === 'skipped' ? 1 : 0}"><testsuite file="${file}" tests="2" assertions="1" failures="0" skipped="${second === 'skipped' ? 1 : 0}"><testcase name="first" file="${file}" assertions="1"/><testcase name="second" file="${file}" assertions="0">${second === 'skipped' ? '<skipped/>' : ''}</testcase></testsuite></testsuites>`;
+
   const observe = (xml: string) => {
     const cases: MutationJUnitCase[] = [];
     const outcome = junitOutcome(xml, [file], [], [], (row) => cases.push(row));
+
     return { cases, outcome };
   };
+
   const baselineWithIntentionalSkip = observe(rows('skipped'));
   const unchanged = observe(rows('skipped'));
   const allPassingBaseline = observe(rows('passed'));
@@ -59,10 +63,12 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
   expect(mutationJUnitCaseCensusMatches([composed, decomposed], [decomposed, composed])).toBe(true);
   expect(mutationJUnitCaseCensusMatches([composed], [decomposed])).toBe(false);
   const sameHumanTitle = { ...first, name: '[mutation-body:81] [mutation-file:abc] [mutation-body:human] case' };
+
   const renumberedHumanTitle = {
     ...first,
     name: '[mutation-body:7] [mutation-file:abc] [mutation-body:human] case',
   };
+
   expect(mutationJUnitCaseCensusMatches([sameHumanTitle], [sameHumanTitle])).toBe(true);
   expect(mutationJUnitCaseCensusMatches([sameHumanTitle], [renumberedHumanTitle])).toBe(false);
   expect(
@@ -76,9 +82,11 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
 test('ambient per-test capture flags leave the complete selected test argv unchanged', () => {
   const rawBefore = process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
   const parentBefore = process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
+
   try {
     process.env.AGENT_MUTATION_PER_TEST_CAPTURE = '1';
     process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE = 'diagnostic-v2';
+
     const partition: MutationPartition = {
       name: 'one',
       environment: 'bun',
@@ -86,9 +94,11 @@ test('ambient per-test capture flags leave the complete selected test argv uncha
       tests: ['tests/a.test.ts', 'tests/b.test.ts'],
       report: 'one.json',
     };
+
     const selection = selectMutationPartitions([], [partition]);
     expect(selection.scope).toBe('full');
     expect(selection.partitions).toEqual([partition]);
+
     const logs = {
       stdout: '/reports/run.stdout.log',
       stderr: '/reports/run.stderr.log',
@@ -96,6 +106,7 @@ test('ambient per-test capture flags leave the complete selected test argv uncha
       adapterDirectory: '/reports/run.adapters',
       testContext: null,
     };
+
     const ordinaryEnvironment = mutationTestEnvironment(logs);
     expect(Object.hasOwn(ordinaryEnvironment, 'AGENT_MUTATION_PER_TEST_CAPTURE')).toBe(false);
     expect(Object.hasOwn(ordinaryEnvironment, 'AGENT_MUTATION_PARENT_PER_TEST_CAPTURE')).toBe(false);
@@ -120,6 +131,7 @@ test('ambient per-test capture flags leave the complete selected test argv uncha
   } finally {
     if (rawBefore === undefined) delete process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
     else process.env.AGENT_MUTATION_PER_TEST_CAPTURE = rawBefore;
+
     if (parentBefore === undefined) delete process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
     else process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE = parentBefore;
   }
@@ -137,6 +149,7 @@ test('mutation timeout envelopes preserve per-test limits and leave room for com
   expect(strykerConfig.timeoutFactor).toBe(mutationLimits.mutantTimeoutFactor);
   expect(strykerConfig.timeoutMS).toBe(mutationLimits.mutantOverheadMs);
   expect(strykerConfig.dryRunTimeoutMinutes * 60_000).toBe(mutationLimits.dryRunEnvelopeMs);
+
   for (const value of Object.values(mutationLimits)) {
     expect(Number.isSafeInteger(value)).toBe(true);
     expect(value).toBeGreaterThan(0);
@@ -151,13 +164,16 @@ test('mutation selection preserves the complete default and exact declared pilot
     tests: ['tests/one.test.ts'],
     report: 'one.json',
   };
+
   const partitions = [runnable, { ...runnable, name: 'two' }];
+
   for (const args of [[], ['--inventory']]) {
     const selected = selectMutationPartitions(args, partitions);
     expect(selected.scope).toBe('full');
     expect(selected.inventory).toBe(args.length === 1);
     expect(selected.partitions).toBe(partitions);
   }
+
   const pilot = selectMutationPartitions(['--pilot-partition', 'one'], partitions);
   expect(pilot.scope).toBe('partition-pilot');
   expect(pilot.inventory).toBe(false);
@@ -176,6 +192,7 @@ test('mutation selection denies ambiguous, malformed and non-runnable pilot scop
     tests: ['tests/one.test.ts'],
     report: 'one.json',
   };
+
   for (const args of [
     ['--pilot-partition'],
     ['--pilot-partition', ''],
@@ -191,6 +208,7 @@ test('mutation selection denies ambiguous, malformed and non-runnable pilot scop
     expect(() => selectMutationPartitions(args, [runnable])).toThrow();
   const noReport = { ...runnable };
   delete noReport.report;
+
   for (const partitions of [
     [runnable, runnable],
     [{ ...runnable, environment: 'static' }],
@@ -246,7 +264,9 @@ interface MutationInventory {
 
 function isMutationInventory(value: unknown): value is MutationInventory {
   if (!isRecord(value) || value.schema !== 'CandidateMutationInventory/v1') return false;
+
   if (value.test_repository_root !== null && typeof value.test_repository_root !== 'string') return false;
+
   for (const key of [
     'expected_sources',
     'unassigned_sources',
@@ -257,8 +277,10 @@ function isMutationInventory(value: unknown): value is MutationInventory {
     'pending_partition_sources',
   ]) {
     const items: unknown = value[key];
+
     if (!Array.isArray(items) || !items.every((item: unknown) => typeof item === 'string')) return false;
   }
+
   return (
     Array.isArray(value.invalid_overlaps) &&
     Array.isArray(value.partitions) &&
@@ -319,6 +341,7 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
       attempts: [{ signal: 'SIGTERM', target: 'process-group', outcome: 'sent' }],
     },
   });
+
   const unknownResults: Array<{ label: string; result: MutationRunnerResult }> = [
     { label: 'unobserved timeout', result: unobservedTimeout },
     { label: 'signal with direct exit status', result: runnerResult({ signalCode: 'SIGTERM' }) },
@@ -343,6 +366,7 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
 
   for (const { label, result } of unknownResults) {
     const launches: string[] = [];
+
     const runs = await runStrykerPartitions(
       [
         { name: 'unknown', report: 'unknown.json' },
@@ -351,6 +375,7 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
       async (partition, recordRun) => {
         launches.push(partition.name);
         recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result });
+
         return true;
       },
     );
@@ -363,6 +388,7 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
 
 test('mutation partition scheduling preserves reports after a known nonzero runner exit', async () => {
   const launches: string[] = [];
+
   const knownFailure = runnerResult({
     exitCode: 1,
     observed_exit_code: 1,
@@ -384,6 +410,7 @@ test('mutation partition scheduling preserves reports after a known nonzero runn
     async (partition, recordRun) => {
       launches.push(partition.name);
       recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result: knownFailure });
+
       return true;
     },
   );
@@ -396,6 +423,7 @@ test('mutation partition scheduling preserves reports after a known nonzero runn
 test('mutation partition scheduling preserves an explicitly stopped recorded run', async () => {
   const result = runnerResult({ exitCode: null, spawn_error: 'input-drift' });
   const launches: string[] = [];
+
   const runs = await runStrykerPartitions(
     [
       { name: 'stopped', report: 'stopped.json' },
@@ -404,6 +432,7 @@ test('mutation partition scheduling preserves an explicitly stopped recorded run
     async (partition, recordRun) => {
       launches.push(partition.name);
       recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result });
+
       return false;
     },
   );
@@ -434,8 +463,10 @@ test('mutation partition scheduling propagates callback exceptions', async () =>
 
 test('mutation partition scheduling launches nothing for an empty selection', async () => {
   let launches = 0;
+
   const runs = await runStrykerPartitions([], async () => {
     launches += 1;
+
     return true;
   });
 
@@ -466,9 +497,12 @@ test('mutation partition descriptor binds the owned source list to its captured 
     { path: 'src/b.ts', sha256: 'b'.repeat(64) },
     { path: 'src/c.ts', sha256: 'c'.repeat(64) },
   ];
+
   const binding = mutationPartitionSourceBinding('owned-partition', ['src/b.ts', 'src/a.ts'], allSourceInputs);
   expect(binding).not.toBeNull();
+
   if (!binding) throw new Error('Expected a complete partition source binding.');
+
   const descriptor = {
     schema: 'MutationInputDescriptor/v3',
     partition: 'owned-partition',
@@ -476,12 +510,14 @@ test('mutation partition descriptor binds the owned source list to its captured 
     partition_source_inputs: binding.sourceInputs,
     partition_source_fingerprint: binding.fingerprint,
   };
+
   const expected = {
     partition: 'owned-partition',
     sources: binding.sources,
     sourceInputs: binding.sourceInputs,
     fingerprint: binding.fingerprint,
   };
+
   expect(mutationPartitionSourceBindingMatches(descriptor, expected)).toBe(true);
   expect(mutationPartitionSourceBindingMatches({ ...descriptor, schema: 'MutationInputDescriptor/v4' }, expected)).toBe(
     true,
@@ -493,6 +529,7 @@ test('mutation partition descriptor binds the owned source list to its captured 
     isMutationInputDescriptorSchema({
       toString() {
         coerced++;
+
         return 'MutationInputDescriptor/v4';
       },
     }),
@@ -544,11 +581,13 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
   });
+
   expect(result.error).toBeUndefined();
   // Inventory success describes assignment and runner selection, not mutation results.
   expect(result.status).toBe(0);
 
   const inventory: unknown = JSON.parse(result.stdout);
+
   if (!isMutationInventory(inventory)) throw new Error('Mutation inventory report shape is invalid.');
   const maintained = maintainedSourceInventory(root);
   expect(inventory.schema).toBe('CandidateMutationInventory/v1');
@@ -569,6 +608,7 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
   expect(inventory.zero_mutant_sources.every((source) => inventory.expected_sources.includes(source))).toBe(true);
 
   const owners = new Map<string, string[]>();
+
   for (const partition of inventory.partitions)
     for (const source of partition.sources) owners.set(source, [...(owners.get(source) ?? []), partition.name]);
 
@@ -578,10 +618,13 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
   expect(owners.get('src/config/project-upgrade.ts')).toEqual(['bun-project-upgrade-lifecycle']);
 
   expect([...owners.keys()].sort()).toEqual([...inventory.expected_sources].sort());
+
   for (const source of inventory.expected_sources) {
     const assignments = owners.get(source) ?? [];
+
     if (source === 'src/config/safe-repository-access.ts') expect(assignments.sort()).toEqual(['linux', 'windows']);
     else expect(assignments).toHaveLength(1);
   }
+
   for (const source of maintained.publicBinSources) expect(owners.get(source)).toHaveLength(1);
 });

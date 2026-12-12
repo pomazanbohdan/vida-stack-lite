@@ -6,13 +6,16 @@ import { readResource, resourceDirectory } from '../bin/standalone-resources.ts'
 import { ownedDirectoryIdentity } from './owned-staging.ts';
 
 type Dependency = Readonly<{ path: string; bytes: Uint8Array }>;
+
 type ReadRequest = Readonly<{ module: string; root: string; files: readonly string[] }>;
 
 function listDependencyFiles(root: string, relative: string, files: string[]): void {
   for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
     const name = relative + '/' + entry.name;
+
     if (name === 'node_modules/.bin') continue;
     assert.ok(!entry.isSymbolicLink(), 'Production payload contains a link');
+
     if (entry.isDirectory()) listDependencyFiles(root, name, files);
     else {
       assert.ok(entry.isFile(), 'Production payload must contain regular files');
@@ -55,22 +58,29 @@ export async function captureStandaloneDependencies(root: string): Promise<reado
   const files: string[] = [];
   listDependencyFiles(root, 'node_modules', files);
   files.sort();
+
   if (!identity || files.length < 4) return readFiles(root, files);
   const chunkSize = Math.ceil(files.length / 4);
   const batches: Promise<readonly Dependency[]>[] = [];
+
   for (let offset = 0; offset < files.length; offset += chunkSize)
     batches.push(readDependencyBatch(root, files.slice(offset, offset + chunkSize)));
+
   const captured = (await Promise.allSettled(batches)).flatMap((batch) => {
     if (batch.status === 'rejected') throw batch.reason;
+
     return batch.value;
   });
+
   assert.deepEqual(ownedDirectoryIdentity(root), identity, 'Standalone dependency stage changed');
   const current: string[] = [];
   listDependencyFiles(root, 'node_modules', current);
   assert.deepEqual(current.sort(), files, 'Standalone dependency inventory changed');
+
   return captured;
 }
 
 const request = workerData as ReadRequest | null;
+
 if (!isMainThread && parentPort && request?.module === import.meta.url)
   parentPort.postMessage(readFiles(request.root, request.files));

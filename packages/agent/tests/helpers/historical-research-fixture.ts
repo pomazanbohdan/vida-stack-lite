@@ -22,6 +22,7 @@ import { lifecycleFor } from './delivered-work-continuation-fixture.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 
 type FixtureWorkItem = Parameters<typeof buildObservedResearchResult>[0]['workItem'];
+
 type HistoricalResearchFixtureOptions = {
   readonly onRoot?: (root: string) => void;
   readonly config?: ReturnType<typeof loadRuntimeConfig>;
@@ -38,6 +39,7 @@ type HistoricalResearchFixtureOptions = {
 };
 
 type HistoricalResearchActivationMode = 'research' | 'synthesis';
+
 type HistoricalResearchFixtureFoundation = {
   readonly root: string;
   readonly config: ReturnType<typeof loadRuntimeConfig>;
@@ -55,6 +57,7 @@ type HistoricalResearchFixtureFoundation = {
   readonly write: (relative: string, bytes: string | Uint8Array) => void;
   readonly dispose: () => void;
 };
+
 type HistoricalResearchReportFixture = HistoricalResearchFixtureFoundation & {
   readonly observation: SessionBridgeObservation;
   readonly result: ResearchResult;
@@ -88,6 +91,7 @@ function createHistoricalResearchFixtureInternal(
   );
   writeFileSync(path.join(root, 'AGENTS.md'), '# Synthetic test policy\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Synthetic test source map\n');
+
   const config = overrides.config ?? loadRuntimeConfig(root),
     sourceRevision = overrides.binding?.source_revision ?? 'b'.repeat(64),
     actionId = overrides.request?.action_id ?? overrides.binding?.action_id ?? 'a'.repeat(64),
@@ -97,8 +101,11 @@ function createHistoricalResearchFixtureInternal(
     scopeId = overrides.binding?.scope_id ?? 'scope-1',
     threadId = overrides.binding?.lease_thread_id ?? 'thread-1',
     workflowId = overrides.request?.workflow_id ?? 'information_research_light';
+
   const firstProject = config.projects[0];
+
   if (!firstProject) throw new Error('historical research fixture requires a configured project');
+
   const workItem: FixtureWorkItem = overrides.workItem ?? {
     schema: 'WorkItem/v1',
     id: workId,
@@ -112,6 +119,7 @@ function createHistoricalResearchFixtureInternal(
     provider: 'internal',
     provider_type: 'local',
   };
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: scopeId,
@@ -130,6 +138,7 @@ function createHistoricalResearchFixtureInternal(
     owner: 'fixture-owner',
     created_at: timestamp,
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: 'acceptance-1',
@@ -140,10 +149,12 @@ function createHistoricalResearchFixtureInternal(
     source_revision: sourceRevision,
     contracts: [{ id: 'AC-1', definition: 'Answer the research question.', sr: 'SR-1', evidence: ['source audit'] }],
   };
+
   const scopeBytes = overrides.scopeBytes ? Buffer.from(overrides.scopeBytes) : Buffer.from(JSON.stringify(scope)),
     acceptanceBytes = overrides.acceptanceBytes
       ? Buffer.from(overrides.acceptanceBytes)
       : Buffer.from(JSON.stringify(acceptance));
+
   const binding: ObservedResearchBinding = {
     work_id: workId,
     attempt: 1,
@@ -161,6 +172,7 @@ function createHistoricalResearchFixtureInternal(
     lease_generation: 1,
     ...overrides.binding,
   };
+
   const workBinding = {
     repository_id: config.repository.repository_id,
     project_ids: config.projects.map((project) => project.project_id),
@@ -182,6 +194,7 @@ function createHistoricalResearchFixtureInternal(
     runtime_code_digest: 'a'.repeat(64),
     schema_digest: 'c'.repeat(64),
   };
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: deriveWorkspaceId(config.repository.repository_id, root),
@@ -212,10 +225,12 @@ function createHistoricalResearchFixtureInternal(
     },
     artifacts: [],
   };
+
   const feature = overrides.feature ?? config.research_decision,
     activationPhase = activationMode === 'synthesis' ? 'plan' : 'trace',
     activationLane = activationMode === 'synthesis' ? 'synthesizer' : 'researcher',
     activationArtifactKind = activationMode === 'synthesis' ? 'synthesis' : 'research';
+
   const resolved = resolveInstructionActivation(
     {
       intent: 'research_intent',
@@ -233,6 +248,7 @@ function createHistoricalResearchFixtureInternal(
     },
     { root, write_cache: false },
   );
+
   const activationInputBody: Omit<ActivationUse, 'digest'> = {
     schema: 'InstructionActivationUse/v1',
     use_id: `use-${actionId.slice(0, 40)}`,
@@ -255,11 +271,14 @@ function createHistoricalResearchFixtureInternal(
     pointer: 'WORK.md',
     timestamp,
   };
+
   const defaultActivationUse: ActivationUse = {
     ...activationInputBody,
     digest: canonicalJsonDigest(activationInputBody),
   };
+
   const activationUse = overrides.activationUse ?? defaultActivationUse;
+
   const request: SessionBridgeRequest = overrides.request ?? {
     schema: 'VidaSessionRequest/v1',
     run_id: binding.run_id,
@@ -273,6 +292,7 @@ function createHistoricalResearchFixtureInternal(
     scope_digest: sourceRevision,
     bindings_manifest_ref: 'e'.repeat(64),
   };
+
   const historyPath = path.posix.join(feature.paths.activation_history, workId, 'instruction-activation-history.jsonl'),
     historyBytes = canonicalJson(activationUse) + '\n',
     activationBody: Omit<ObservedActivationUseWritePlan, 'digest'> = {
@@ -287,13 +307,16 @@ function createHistoricalResearchFixtureInternal(
       ...activationBody,
       digest: canonicalJsonDigest(activationBody),
     };
+
   const write = (relative: string, bytes: string | Uint8Array): void => {
     const target = path.join(root, ...relative.split('/'));
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   };
+
   if (activationMode === 'synthesis') {
     write(historyPath, historyBytes);
+
     return {
       root,
       config,
@@ -312,6 +335,7 @@ function createHistoricalResearchFixtureInternal(
       dispose: () => rmSync(root, { recursive: true, force: true }),
     };
   }
+
   const sourceRefs: readonly ResearchSourceRef[] = [
     {
       source_id: 'source-one',
@@ -336,6 +360,7 @@ function createHistoricalResearchFixtureInternal(
       digest: null,
     },
   ];
+
   const output = {
     schema: 'VidaResearchObservationOutput/v1',
     topic: overrides.topic ?? 'bounded research',
@@ -381,6 +406,7 @@ function createHistoricalResearchFixtureInternal(
     },
     readiness: 'ready',
   };
+
   const summary = JSON.stringify(output),
     observation: SessionBridgeObservation = {
       schema: 'VidaSessionObservation/v1',
@@ -393,6 +419,7 @@ function createHistoricalResearchFixtureInternal(
       output_digest: canonicalJsonDigest(summary),
       evidence_refs: sourceRefs.map((entry) => entry.source_id),
     };
+
   const result =
     overrides.result ??
     buildObservedResearchResult({
@@ -406,6 +433,7 @@ function createHistoricalResearchFixtureInternal(
       acceptanceBytes,
       workItem,
     });
+
   const topicSlug = String(result.topic)
       .normalize('NFKD')
       .toLowerCase()
@@ -419,9 +447,12 @@ function createHistoricalResearchFixtureInternal(
       feature.paths.research_records,
       `${safeTopic}--${digest({ work_item_id: result.work_item_id, scope_id: result.scope_id, source_revision: result.source_revision }).slice(0, 16)}.research.json`,
     );
+
   const canonicalResult: unknown = JSON.parse(canonicalJson(result));
+
   const recordBytes = JSON.stringify(canonicalResult, null, 2) + '\n',
     recordSha = sha(recordBytes);
+
   const eventBody = {
     work_item_id: workId,
     logical_edit_id: 'ResearchResult/v1:' + recordPath,
@@ -429,6 +460,7 @@ function createHistoricalResearchFixtureInternal(
     before: null,
     after: recordSha,
   };
+
   const event = {
     schema: 'DocumentationChangeEvent/v1',
     event_id: 'documentation-event-' + digest(eventBody),
@@ -445,7 +477,9 @@ function createHistoricalResearchFixtureInternal(
     pointer: result.pointer,
     timestamp: result.updated_at,
   };
+
   const changelogBytes = canonicalJson(event) + '\n';
+
   const researchBody: Omit<ObservedResearchRecordPlan, 'digest'> = {
     schema: 'ObservedResearchRecordPlan/v1',
     binding,
@@ -459,10 +493,12 @@ function createHistoricalResearchFixtureInternal(
     changelog_sha256: sha(changelogBytes),
     before_digest: null,
   };
+
   const plan: ObservedResearchRecordPlan = { ...researchBody, digest: canonicalJsonDigest(researchBody) };
   write(recordPath, recordBytes);
   write(plan.changelog_path, changelogBytes);
   write(historyPath, historyBytes);
+
   return {
     root,
     config,

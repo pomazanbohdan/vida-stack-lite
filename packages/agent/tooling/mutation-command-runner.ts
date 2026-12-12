@@ -29,14 +29,17 @@ const perTestCaptureFile = 'per-test-coverage.json';
 const activeMutant = process.env.__STRYKER_ACTIVE_MUTANT__;
 
 type MutationInputDigest = { path: string; sha256: string };
+
 export type MutationDescriptorTestSelection =
   | { mode: 'full-current-test-set'; tests: string[] }
   | { mode: 'focused-diagnostic'; contour: string; sources: string[]; tests: string[] };
+
 export function isMutationInputDescriptorSchema(
   value: unknown,
 ): value is 'MutationInputDescriptor/v3' | 'MutationInputDescriptor/v4' {
   return value === 'MutationInputDescriptor/v3' || value === 'MutationInputDescriptor/v4';
 }
+
 type MutationInputDescriptor = {
   partition: string;
   partition_sources: string[];
@@ -60,6 +63,7 @@ type MutationInputDescriptor = {
       test_selection: Extract<MutationDescriptorTestSelection, { mode: 'focused-diagnostic' }>;
     }
 );
+
 type MutationRunnerConfig = {
   root: string;
   partition: string;
@@ -70,7 +74,9 @@ type MutationRunnerConfig = {
   sourceFingerprint: string;
   runId: string;
 };
+
 type MutationProcessResult = import('./mutation-evidence.ts').MutationProcessResult;
+
 type RunnerLogs = {
   stdout: string;
   stderr: string;
@@ -78,6 +84,7 @@ type RunnerLogs = {
   adapterDirectory: string;
   testContext: ReturnType<typeof mutationTestContextBinding>;
 };
+
 type RunnerIdentity = Awaited<ReturnType<typeof collectExecutionIdentity>>;
 
 function digest(value: string): string {
@@ -93,12 +100,15 @@ export function mutationPartitionSourceBinding(
     return null;
   const orderedSources = [...sources].sort();
   const inputByPath = new Map<string, MutationInputDigest>();
+
   for (const rawEntry of sourceInputs as readonly unknown[]) {
     if (!inputDigest(rawEntry)) return null;
     const entry = rawEntry;
+
     if ((!entry.path.startsWith('src/') && !entry.path.startsWith('bin/')) || inputByPath.has(entry.path)) return null;
     inputByPath.set(entry.path, entry);
   }
+
   if (
     new Set(orderedSources).size !== orderedSources.length ||
     orderedSources.some(
@@ -109,7 +119,9 @@ export function mutationPartitionSourceBinding(
     return null;
   const scopedInputs = orderedSources.map((source) => inputByPath.get(source) as MutationInputDigest);
   const canonical = canonicalJson({ partition, sources: orderedSources, source_inputs: scopedInputs });
+
   if (canonical === undefined) return null;
+
   return { sources: orderedSources, sourceInputs: scopedInputs, fingerprint: sha256(canonical) };
 }
 
@@ -118,6 +130,7 @@ export function mutationPartitionSourceBindingMatches(
   expected: { partition: string; sources: string[]; sourceInputs: MutationInputDigest[]; fingerprint: string },
 ): boolean {
   if (!record(value) || !isMutationInputDescriptorSchema(value.schema)) return false;
+
   if (
     !Array.isArray(value.partition_sources) ||
     !value.partition_sources.every((source) => typeof source === 'string') ||
@@ -125,11 +138,13 @@ export function mutationPartitionSourceBindingMatches(
     !value.partition_source_inputs.every(inputDigest)
   )
     return false;
+
   const actualBinding = mutationPartitionSourceBinding(
     expected.partition,
     value.partition_sources,
     value.partition_source_inputs,
   );
+
   return (
     value.partition === expected.partition &&
     canonicalJson(value.partition_sources) === canonicalJson(expected.sources) &&
@@ -141,25 +156,32 @@ export function mutationPartitionSourceBindingMatches(
 
 function required(value: string | undefined, name: string): string {
   if (!value) throw new Error(`Mutation runner is missing ${name}.`);
+
   return value;
 }
 
 function selectedTests(value: string): string[] {
   const tests = [];
+
   for (const entry of value.split(',')) {
     const file = entry.trim();
+
     if (file) tests.push(file);
   }
+
   if (!tests.length) throw new Error('Mutation runner received an invalid test selection.');
+
   for (const file of tests)
     if (!/^tests(?:\/[\w.-]+(?:\/[\w.-]+)*)?$/u.test(file))
       throw new Error('Mutation runner received an invalid test selection.');
+
   return tests;
 }
 
 export function mutationRunnerEvidencePaths(reportDirectory: string, partition: string, mutantId: string | undefined) {
   const key = mutantId === undefined ? 'dry-run' : digest(mutantId);
   const basename = `${partition}-${key}`;
+
   return {
     junit: path.join(reportDirectory, `${basename}.xml`),
     receipt: path.join(reportDirectory, `${basename}.receipt.json`),
@@ -172,13 +194,17 @@ export function mutationRunnerEvidencePaths(reportDirectory: string, partition: 
 
 async function readBoundedRunnerFile(file: string, allowEmpty: boolean): Promise<Buffer | null> {
   const original = await lstat(file, { bigint: true });
+
   if (!runnerFileWithinBound(original, allowEmpty)) return null;
   const noFollow = constants.O_NOFOLLOW ?? 0;
   const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | noFollow);
+
   try {
     const opened = await handle.stat({ bigint: true });
+
     if (!sameRunnerFile(opened, original)) return null;
     const bytes = await readRunnerBytes(handle, Number(original.size));
+
     return bytes && sameRunnerFile(await handle.stat({ bigint: true }), original) ? bytes : null;
   } finally {
     await handle.close();
@@ -192,11 +218,14 @@ function runnerFileWithinBound(info: BigIntStats, allowEmpty: boolean): boolean 
 async function readRunnerBytes(handle: FileHandle, size: number): Promise<Buffer | null> {
   const bytes = Buffer.alloc(size);
   let position = 0;
+
   while (position < bytes.length) {
     const { bytesRead } = await handle.read(bytes, position, bytes.length - position, position);
+
     if (bytesRead === 0) return null;
     position += bytesRead;
   }
+
   return bytes;
 }
 
@@ -215,7 +244,9 @@ function sameRunnerFile(current: BigIntStats, original: BigIntStats): boolean {
 async function junitDigest(file: string, allowEmpty = false): Promise<{ sha256: string; bytes: number } | null> {
   try {
     const bytes = await readBoundedRunnerFile(file, allowEmpty);
+
     if (!bytes) return null;
+
     return { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
   } catch {
     return null;
@@ -224,13 +255,16 @@ async function junitDigest(file: string, allowEmpty = false): Promise<{ sha256: 
 
 export async function durableCreateMutationEvidence(target: string, contents: string | Buffer): Promise<void> {
   const handle = await open(target, 'wx', 0o600);
+
   try {
     await handle.writeFile(contents);
     await handle.sync();
   } finally {
     await handle.close();
   }
+
   const directory = await open(path.dirname(target), 'r');
+
   try {
     await directory.sync();
   } finally {
@@ -247,11 +281,14 @@ function errorCode(error: unknown): string {
 async function readInputDescriptor(reportDirectory: string, partition: string): Promise<unknown> {
   const file = path.join(reportDirectory, `${partition}.inputs.json`);
   const info = await lstat(file);
+
   if (!info.isFile() || info.isSymbolicLink() || info.size < 1 || info.size > junitLimit)
     throw new Error('Mutation input descriptor is missing or outside its size bound.');
   const bytes = await readFile(file);
+
   if (bytes.length !== info.size) throw new Error('Mutation input descriptor changed while reading.');
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   return parsed;
 }
 
@@ -270,6 +307,7 @@ function safeInputPath(value: string): boolean {
 
 function inputDigestHasExactKeys(value: Record<string, unknown>): boolean {
   const keys = Object.keys(value).sort();
+
   return keys.length === 2 && keys[0] === 'path' && keys[1] === 'sha256';
 }
 
@@ -287,10 +325,12 @@ function inputDigest(value: unknown): value is MutationInputDigest {
 function inputDigests(value: unknown): value is MutationInputDigest[] {
   if (!Array.isArray(value) || value.length === 0) return false;
   let previous = '';
+
   for (const entry of value) {
     if (!inputDigest(entry) || (previous && previous >= entry.path)) return false;
     previous = entry.path;
   }
+
   return true;
 }
 
@@ -310,8 +350,10 @@ function descriptorHasExactKeys(value: Record<string, unknown>): boolean {
     'tool_fingerprint',
     'tool_inputs',
   ].sort();
+
   const keys = Object.keys(value).sort();
   const optionalCapture = [...expected, 'per_test_capture'].sort();
+
   return (
     (keys.length === expected.length && keys.every((key, index) => key === expected[index])) ||
     (keys.length === optionalCapture.length && keys.every((key, index) => key === optionalCapture[index]))
@@ -322,9 +364,12 @@ function descriptorSelectionShape(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { test_selection: Record<string, unknown> } {
   const selection = value.test_selection;
+
   if (!record(selection)) return false;
+
   if (value.schema === 'MutationInputDescriptor/v3')
     return Object.keys(selection).sort().join(',') === 'mode,tests' && selection.mode === 'full-current-test-set';
+
   return (
     value.schema === 'MutationInputDescriptor/v4' &&
     Object.keys(selection).sort().join(',') === 'contour,mode,sources,tests' &&
@@ -344,9 +389,11 @@ export function descriptorHasValidSelection(
   if (!descriptorSelectionShape(value)) return false;
   const tests = value.tests;
   const selection = value.test_selection;
+
   if (!Array.isArray(selection.tests) || !selection.tests.length) return false;
   const boundPaths = new Set(value.test_inputs.map((entry) => entry.path));
   let previous = '';
+
   for (const test of selection.tests) {
     if (
       typeof test !== 'string' ||
@@ -358,7 +405,9 @@ export function descriptorHasValidSelection(
       return false;
     previous = test;
   }
+
   const selected = new Set(selection.tests);
+
   return (
     typeof value.partition === 'string' &&
     Array.isArray(tests) &&
@@ -411,10 +460,12 @@ function descriptorMatchesParent(
   sourceFingerprint: string,
 ): boolean {
   const parentCapture = process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
+
   const captureMatches =
     parentCapture === undefined
       ? descriptor.per_test_capture === undefined
       : parentCapture === 'diagnostic-v2' && descriptor.per_test_capture === parentCapture;
+
   return (
     captureMatches &&
     descriptor.partition === partition &&
@@ -430,8 +481,10 @@ function descriptorMatchesParent(
 
 async function verifyDescriptorFiles(root: string, entries: MutationInputDigest[]): Promise<Map<string, Buffer>> {
   const contextInputs = new Map<string, Buffer>();
+
   for (let offset = 0; offset < entries.length; offset += 8) {
     const batch = entries.slice(offset, offset + 8);
+
     const results = await Promise.allSettled(
       batch.map(async (entry) => {
         const packageRoot = entry.path.startsWith('_repository/')
@@ -440,30 +493,41 @@ async function verifyDescriptorFiles(root: string, entries: MutationInputDigest[
               'packages/agent',
             )
           : root;
+
         const absolute = capturedModuleAbsolutePath(packageRoot, entry.path);
         const info = await lstat(absolute);
+
         if (!info.isFile() || info.isSymbolicLink()) throw new Error('Mutation input is not a regular file.');
         const contents = await readFile(absolute);
+
         if (contents.length !== info.size || sha256(contents) !== entry.sha256)
           throw new Error('Mutation input differs from its parent snapshot.');
+
         return contents;
       }),
     );
+
     for (let index = 0; index < batch.length; index++) {
       const result = results[index]!;
+
       if (result.status === 'rejected') throw result.reason;
       const entry = batch[index]!;
+
       if (repositoryTestContextRelativePath(entry.path) !== null) contextInputs.set(entry.path, result.value);
     }
   }
+
   return contextInputs;
 }
 
 export function mutationTestContextBinding(junitPath: string, tools: readonly MutationInputDigest[]) {
   const inputs = tools.filter((entry) => repositoryTestContextRelativePath(entry.path) !== null);
+
   if (!inputs.length) return null;
+
   if (inputs.length !== repositoryTestContextFiles.length || !junitPath.endsWith('.xml'))
     throw new Error('Mutation test context binding is incomplete.');
+
   return {
     root: path.resolve(junitPath.slice(0, -4) + '.adapters', 'configured-test-context'),
     inputs,
@@ -475,11 +539,14 @@ export async function materializeMutationTestContext(
   captured: ReadonlyMap<string, Buffer>,
 ): Promise<void> {
   if (binding === null) return;
+
   if (captured.size !== repositoryTestContextFiles.length)
     throw new Error('Mutation test context capture is incomplete.');
   await mkdir(binding.root, { mode: 0o700 });
+
   for (const file of repositoryTestContextFiles) {
     const bytes = captured.get(`${repositoryTestContextInputPrefix}/${file}`);
+
     if (!bytes) throw new Error('Mutation test context capture is incomplete.');
     const target = path.join(binding.root, file);
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -497,28 +564,36 @@ export async function assertMutationTestContext(
   // These empty directories are created by the admitted-development-packet test
   // fixture under its configured test root. They are explicit optional outputs:
   // no file or unlisted descendant is admitted by this inventory.
+
   const fixtureOutputDirectories = [
     '.planning',
     '.planning/agent-flow',
     'docs/agent-instructions/research',
     'docs/agent-instructions/research/records',
   ];
+
   const allowed = new Set([...requiredFiles, ...requiredDirectories, ...fixtureOutputDirectories]);
+
   const actual = (await readdir(binding.root, { recursive: true }))
     .map((file) => file.split(path.sep).join('/'))
     .sort();
+
   if (
     requiredFiles.some((file) => !actual.includes(file)) ||
     requiredDirectories.some((directory) => !actual.includes(directory)) ||
     actual.some((entry) => !allowed.has(entry))
   )
     throw new Error('Mutation test context layout changed.');
+
   for (const directory of [...requiredDirectories, ...fixtureOutputDirectories]) {
     if (!actual.includes(directory)) continue;
     const info = await lstat(path.join(binding.root, directory));
+
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Mutation test context layout changed.');
   }
+
   const bytes = await readQualityInputs(binding.root, repositoryTestContextFiles);
+
   for (const file of repositoryTestContextFiles)
     if (!bytes.get(file)?.equals(captured[`${repositoryTestContextInputPrefix}/${file}`]!))
       throw new Error('Mutation test context bytes changed.');
@@ -526,7 +601,9 @@ export async function assertMutationTestContext(
 
 function descriptorFingerprintsMatch(descriptor: MutationInputDescriptor): boolean {
   const toolJson = canonicalJson(descriptor.tool_inputs);
+
   if (toolJson === undefined) throw new Error('Mutation input fingerprints are not serializable.');
+
   return (
     testSelectionFingerprint(descriptor.test_selection, descriptor.test_inputs) === descriptor.test_fingerprint &&
     sha256(toolJson) === descriptor.tool_fingerprint
@@ -556,15 +633,19 @@ export async function verifyInputDescriptor(
   contextInputs?: Map<string, Buffer>;
 }> {
   let stage: InputRejection = 'descriptor-read';
+
   try {
     const value = await readInputDescriptor(reportDirectory, partition);
     stage = 'descriptor-shape';
+
     if (!mutationInputDescriptor(value)) throw new Error('Mutation input descriptor shape is invalid.');
     stage = 'parent-binding';
+
     if (!descriptorMatchesParent(value, partition, tests, sources, partitionSourceFingerprint, sourceFingerprint))
       throw new Error('Mutation input descriptor does not match its parent partition.');
     stage = 'source-binding';
     const expectedBinding = mutationPartitionSourceBinding(partition, sources, value.partition_source_inputs);
+
     if (
       !expectedBinding ||
       !mutationPartitionSourceBindingMatches(value, {
@@ -582,13 +663,16 @@ export async function verifyInputDescriptor(
     await verifyDescriptorFiles(root, value.test_inputs);
     stage = 'tool-inputs';
     const contextInputs = await verifyDescriptorFiles(root, value.tool_inputs);
+
     if (
       (contextInputs.size > 0 || value.test_inputs.some((entry) => entry.path === 'tests/configured-context.ts')) &&
       contextInputs.size !== repositoryTestContextFiles.length
     )
       throw new Error('Configured test context inputs are absent.');
     stage = 'fingerprint';
+
     if (!descriptorFingerprintsMatch(value)) throw new Error('Mutation input descriptor fingerprint is invalid.');
+
     return { descriptor: value, rejection: null, contextInputs };
   } catch {
     return { descriptor: null, rejection: stage };
@@ -601,7 +685,9 @@ export function mutationTestEnvironment(
   nativeCliAssertion = false,
 ): Record<string, string> {
   const environment: Record<string, string> = {};
+
   for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') environment[name] = value;
+
   for (const name of [
     'VIDA_QUALITY_IMAGE_MANIFEST',
     'VIDA_QUALITY_IMAGE_SHA256',
@@ -622,10 +708,14 @@ export function mutationTestEnvironment(
   delete environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
   delete environment.AGENT_MUTATION_NATIVE_CLI_ASSERTION;
   delete environment.AGENT_MUTATION_CLI_TOKEN;
+
   if (nativeCliAssertion) environment.AGENT_MUTATION_NATIVE_CLI_ASSERTION = '1';
+
   if (perTestCapture === 'diagnostic-v2') environment.AGENT_MUTATION_PER_TEST_CAPTURE = '1';
   delete environment.AGENT_RUNTIME_TEST_CONTEXT_ROOT;
+
   if (logs.testContext !== null) environment.AGENT_RUNTIME_TEST_CONTEXT_ROOT = logs.testContext.root;
+
   return environment;
 }
 
@@ -639,8 +729,10 @@ async function executeChild(
 ): Promise<MutationProcessResult> {
   if (!inputsMatch)
     return { exitCode: null, signal: null, spawnError: 'input-drift', timedOut: false, processCustody: null };
+
   try {
     await materializeMutationTestContext(logs.testContext, contextInputs);
+
     return await executeMutationCommand(command, process.cwd(), mutationLimits.commandMs, {
       stdoutFile: logs.stdout,
       stderrFile: logs.stderr,
@@ -659,6 +751,7 @@ async function persistReceipt(
 ): Promise<void> {
   const junit = await junitDigest(junitPath);
   const bodyEvents = await junitDigest(logs.bodyEvents, true);
+
   const receipt = {
     ...receiptData,
     command_deadline_ms: mutationLimits.commandMs,
@@ -673,12 +766,15 @@ async function persistReceipt(
     stdout_capture: capturedStream(receiptData, 'stdout'),
     stderr_capture: capturedStream(receiptData, 'stderr'),
   };
+
   await durableCreateMutationEvidence(receiptPath, `${JSON.stringify(receipt)}\n`);
 }
 
 function capturedStream(receipt: Record<string, unknown>, stream: 'stdout' | 'stderr'): Record<string, unknown> | null {
   const output = receipt.output_capture;
+
   if (!record(output) || !record(output[stream])) return null;
+
   return output[stream];
 }
 
@@ -693,21 +789,26 @@ function runnerConfig(): MutationRunnerConfig {
   const tests = selectedTests(required(process.env.AGENT_RUNTIME_MUTATION_TESTS, 'tests'));
   const rawSources = required(process.env.AGENT_RUNTIME_MUTATION_SOURCES, 'sources');
   const sources: unknown = JSON.parse(rawSources);
+
   if (!Array.isArray(sources) || !sources.length || sources.some((source) => typeof source !== 'string'))
     throw new Error('Mutation runner received an invalid source selection.');
   const orderedSources = [...(sources as string[])].sort();
+
   if (
     new Set(orderedSources).size !== orderedSources.length ||
     orderedSources.some((source) => !safeInputPath(source)) ||
     JSON.stringify(orderedSources) !== rawSources
   )
     throw new Error('Mutation runner received an invalid source selection.');
+
   const partitionSourceFingerprint = required(
     process.env.AGENT_RUNTIME_MUTATION_PARTITION_SOURCE_FINGERPRINT,
     'partition source fingerprint',
   );
+
   const sourceFingerprint = required(process.env.AGENT_RUNTIME_SOURCE_FINGERPRINT, 'source fingerprint');
   const runId = required(process.env.AGENT_RUNTIME_MUTATION_RUN_ID, 'run ID');
+
   if (
     !/^[a-z0-9-]+$/u.test(partition) ||
     !/^[0-9a-f-]{36}$/u.test(runId) ||
@@ -715,6 +816,7 @@ function runnerConfig(): MutationRunnerConfig {
     !/^[0-9a-f]{64}$/u.test(sourceFingerprint)
   )
     throw new Error('Mutation runner received an invalid partition or run ID.');
+
   return {
     root,
     partition,
@@ -796,6 +898,7 @@ async function run(): Promise<void> {
   const config = runnerConfig();
   const paths = mutationRunnerEvidencePaths(config.reportDirectory, config.partition, activeMutant);
   const command = buildMutationTestCommand(process.execPath, config.tests, paths.junit);
+
   const { descriptor, rejection, contextInputs } = await verifyInputDescriptor(
     config.root,
     config.reportDirectory,
@@ -805,6 +908,7 @@ async function run(): Promise<void> {
     config.partitionSourceFingerprint,
     config.sourceFingerprint,
   );
+
   const logs: RunnerLogs = {
     stdout: paths.stdout,
     stderr: paths.stderr,
@@ -812,6 +916,7 @@ async function run(): Promise<void> {
     adapterDirectory: paths.adapterDirectory,
     testContext: mutationTestContextBinding(paths.junit, descriptor?.tool_inputs ?? []),
   };
+
   await durableCreateMutationEvidence(paths.bodyEvents, '');
   await mkdir(paths.adapterDirectory, { mode: 0o700 });
   const identity = await runnerIdentity(config.root, config.tests, command, descriptor);
@@ -819,6 +924,7 @@ async function run(): Promise<void> {
   // Only the unmutated baseline can supply a complete diagnostic capture.
   // Mutants retain fail-fast execution and their existing assertion evidence.
   const perTestCapture = activeMutant === undefined ? descriptor?.per_test_capture : undefined;
+
   let processResult = await executeChild(
     command,
     descriptor !== null,
@@ -827,19 +933,24 @@ async function run(): Promise<void> {
     perTestCapture,
     descriptor?.schema === 'MutationInputDescriptor/v4',
   );
+
   let afterIdentity: RunnerIdentity;
+
   try {
     afterIdentity = await runnerIdentity(config.root, config.tests, command, descriptor);
+
     if (identity.bun_executable_sha256 !== afterIdentity.bun_executable_sha256)
       processResult = { ...processResult, spawnError: 'bun-executable-changed' };
   } catch {
     processResult = { ...processResult, spawnError: 'bun-executable-after-check-failed' };
     afterIdentity = identity;
   }
+
   const captureDigest =
     perTestCapture === 'diagnostic-v2'
       ? await junitDigest(path.join(paths.adapterDirectory, perTestCaptureFile))
       : null;
+
   const receipt = runnerReceipt(
     config,
     config.tests,
@@ -858,9 +969,11 @@ async function run(): Promise<void> {
           sha256: captureDigest.sha256,
         },
   );
+
   await persistReceipt(paths.receipt, paths.junit, logs, { ...receipt, input_rejection: rejection });
   setRunnerExitCode(processResult);
   const custody = processResult.processCustody;
+
   if (custody?.terminationObserved === false && !custody.unrefCalled) process.exit(1);
 }
 

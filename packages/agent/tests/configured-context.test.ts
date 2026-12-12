@@ -26,50 +26,69 @@ import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 
 const sourceRoot =
   process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
+
 const fixtureConfig = parseDocument(readFileSync(path.join(sourceRoot, 'agent-runtime.config.v1.yaml'), 'utf8'));
 const sources = fixtureConfig.getIn(['knowledge', 'sources'], true);
 const bundle = fixtureConfig.getIn(['runtime', 'bundle']);
+
 if (fixtureConfig.errors.length !== 0 || !isSeq(sources) || typeof bundle !== 'string')
   throw Error('configured context fixture requires a runtime bundle and a knowledge source list');
 
 const root = mkdtempSync(path.join(tmpdir(), 'vida-configured-context-'));
 const packageRoot = runtimePackageAccess().repository_root;
+
 mkdirSync(path.join(packageRoot, '.tmp'), { recursive: true });
+
 const packageResourceDirectory = mkdtempSync(path.join(packageRoot, '.tmp/configured-context-'));
 const packageResourcePath = path.join(packageResourceDirectory, 'context.txt');
 const packageResourceContents = Buffer.from('Package owned context bytes.\nУкраїна.\n');
+
 writeFileSync(packageResourcePath, packageResourceContents);
+
 const packageResourceRelative = path.relative(packageRoot, packageResourcePath).split(path.sep).join('/');
 const packageResourceLocation = `${bundle}/${packageResourceRelative}`;
+
 sources.add({
   id: 'candidate-testing',
   kind: 'local',
   location: 'docs/context.md',
   title: 'Repository owned test resource',
 });
+
 sources.add({
   id: 'package-fixture',
   kind: 'local',
   location: packageResourceLocation,
   title: 'Package owned test resource',
 });
+
 writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), fixtureConfig.toString());
+
 mkdirSync(path.join(root, 'docs'), { recursive: true });
+
 mkdirSync(path.join(root, '.codex/skills/clio'), { recursive: true });
+
 writeFileSync(path.join(root, 'docs/context.md'), '# Fixture source\nCurrent test context.\n');
+
 writeFileSync(path.join(root, '.codex/skills/clio/SKILL.md'), '# Fixture skill\nUse only the selected test source.\n');
+
 writeFileSync(path.join(root, 'AGENTS.md'), '# Fixture instructions\nRead the fixture sidecar.\n');
+
 writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Fixture source map\nSelected Source: docs/context.md\n');
+
 afterAll(() => {
   if (!path.resolve(root).startsWith(path.resolve(tmpdir(), 'vida-configured-context-')))
     throw Error('owned context fixture cleanup target differs');
   rmSync(root, { recursive: true, force: true });
+
   if (!path.resolve(packageResourceDirectory).startsWith(path.resolve(packageRoot, '.tmp/configured-context-')))
     throw Error('owned package context fixture cleanup target differs');
   rmSync(packageResourceDirectory, { recursive: true, force: true });
 });
+
 const config = loadRuntimeConfig(root);
 const nativePackageTest = test.skipIf(process.platform !== 'linux');
+
 const base: ConfiguredContextRequest = {
   work_id: 'context-test',
   attempt: 1,
@@ -82,18 +101,24 @@ describe('configured local context', () => {
     const shared = Buffer.from('before');
     let reads = 0;
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
       const access = originalRequire(requestedRoot);
+
       if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
+
       return {
         ...access,
         readBytes(target: string, label: string): Buffer {
           if (path.resolve(root, target) !== path.join(root, 'docs/context.md')) return access.readBytes(target, label);
+
           if (++reads === 2) shared.write('after!');
+
           return shared;
         },
       };
     });
+
     try {
       expect(() =>
         buildConfiguredContext(root, config, { ...base, source_ids: ['candidate-testing'], skill_refs: [] }),
@@ -106,10 +131,12 @@ describe('configured local context', () => {
 
   test('is stable, sorted and explicit about unfetched official references', () => {
     const first = buildConfiguredContext(root, config, base);
+
     const second = buildConfiguredContext(root, config, {
       ...base,
       source_ids: [...base.source_ids].reverse(),
     });
+
     expect(first).toEqual(second);
     expect(first.entries.map((entry) => [entry.kind, entry.id])).toEqual([
       ['local', 'candidate-testing'],
@@ -117,16 +144,20 @@ describe('configured local context', () => {
       ['skill', '.codex/skills/clio/SKILL.md'],
     ]);
     const officialEntry = first.entries.find((entry) => entry.id === 'a2a-1');
+
     if (!officialEntry) throw Error('official context entry is missing');
     expect(officialEntry).toMatchObject({ status: 'unfetched_reference', sha256: null, bytes: null, content: null });
+
     for (const entry of [first.entries[0], first.entries[2]]) {
       if (!entry) throw Error('expected local context entry is missing');
       expect(entry.status).toBe('local_excerpt');
       expect(entry.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(entry.bytes).toBeGreaterThan(0);
+
       if (entry.content === null) throw Error('local context content is missing');
       expect(entry.content.length).toBeLessThanOrEqual(8192);
     }
+
     const { digest, ...body } = first;
     expect(digest).toBe(canonicalJsonDigest(body));
   });
@@ -136,6 +167,7 @@ describe('configured local context', () => {
     writeFileSync(path.join(root, 'docs/context.md'), largeSource);
     const result = buildConfiguredContext(root, config, { ...base, source_ids: ['candidate-testing'], skill_refs: [] });
     const entry = result.entries[0];
+
     if (!entry) throw new Error('large configured context entry is missing');
     expect(entry.truncated).toBe(true);
     expect(entry.content).toHaveLength(8192);
@@ -148,31 +180,39 @@ describe('configured local context', () => {
 
   nativePackageTest('reads the selected package resource twice and binds exact bytes without sidecar writes', () => {
     const packageAccess = runtimePackageAccess();
+
     const direct = readRuntimePackageResourceBytes(
       packageAccess,
       packageResourceRelative,
       'configured context direct fixture',
       64 * 1024,
     );
+
     expect(direct).toEqual(packageResourceContents);
     const beforeEntries = readdirSync(packageResourceDirectory).sort();
+
     const observations: Array<{
       readonly method: string;
       readonly target: string;
       readonly maxBytes: number | undefined;
     }> = [];
+
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
       const access = originalRequire(requestedRoot);
+
       if (path.resolve(requestedRoot) !== path.resolve(packageRoot)) return access;
       const readVerifiedCaptureBytes = access.readVerifiedCaptureBytes;
       const readStableBytes = access.readStableBytes;
+
       return {
         ...access,
         ...(readVerifiedCaptureBytes
           ? {
               readVerifiedCaptureBytes: function (target: string, label: string, maxBytes?: number): Buffer {
                 observations.push({ method: 'verified', target, maxBytes });
+
                 return readVerifiedCaptureBytes.call(access, target, label, maxBytes);
               },
             }
@@ -181,24 +221,29 @@ describe('configured local context', () => {
           ? {
               readStableBytes: function (target: string, label: string): Buffer | null {
                 observations.push({ method: 'stable', target, maxBytes: undefined });
+
                 return readStableBytes.call(access, target, label);
               },
             }
           : {}),
         readBytes(target: string, label: string): Buffer {
           observations.push({ method: 'cas', target, maxBytes: undefined });
+
           return access.readBytes(target, label);
         },
       };
     });
+
     const writes = spyOn(fs, 'writeSync');
     const syncs = spyOn(fs, 'fsyncSync');
+
     try {
       const result = buildConfiguredContext(root, config, {
         ...base,
         source_ids: ['package-fixture'],
         skill_refs: [],
       });
+
       const entry = result.entries.find((candidate) => candidate.id === 'package-fixture');
       expect(entry).toMatchObject({
         location: packageResourceLocation,
@@ -250,6 +295,7 @@ describe('configured local context', () => {
     writeFileSync(ownerPath, '{"schema":"retained"}');
     const ownerBytes = readFileSync(ownerPath);
     const ownerIdentity = lstatSync(ownerPath, { bigint: true });
+
     try {
       expect(() =>
         buildConfiguredContext(root, config, { ...base, source_ids: ['package-fixture'], skill_refs: [] }),
@@ -284,16 +330,20 @@ describe('configured local context', () => {
     () => {
       const missingSkill = '.codex/skills/missing-case/SKILL.md';
       let failure: unknown;
+
       try {
         buildConfiguredContext(root, config, { ...base, skill_refs: [missingSkill] });
       } catch (error) {
         failure = error;
       }
+
       expect(failure).toBeInstanceOf(Error);
+
       if (!(failure instanceof Error)) throw Error('Expected a missing configured context error');
       expect(failure.message).toBe(`configured context ${missingSkill} is missing`);
       const cause = failure.cause;
       expect(cause).toBeInstanceOf(Error);
+
       if (!(cause instanceof Error)) throw Error('Expected the original filesystem cause');
       expect(Reflect.get(cause, 'code')).toBe('ENOENT');
     },
@@ -303,6 +353,7 @@ describe('configured local context', () => {
     const invalidSkill = '.codex/skills/nonregular-case/SKILL.md';
     const invalidSkillPath = path.join(root, invalidSkill);
     mkdirSync(invalidSkillPath, { recursive: true });
+
     try {
       expect(() => buildConfiguredContext(root, config, { ...base, skill_refs: [invalidSkill] })).toThrow(
         /configured context \.codex\/skills\/nonregular-case\/SKILL\.md must be a regular single-link file/,

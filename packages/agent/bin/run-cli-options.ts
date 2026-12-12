@@ -31,6 +31,7 @@ type RunScalarOptionField =
   | 'task_source_operation'
   | 'task_source_request'
   | 'task_source_report';
+
 export const runScalarOptionFields: Readonly<Record<string, RunScalarOptionField>> = freezeCliDeclaration({
   '--project-root': 'project_root',
   '--repository': 'repository',
@@ -63,6 +64,7 @@ export const runScalarOptionFields: Readonly<Record<string, RunScalarOptionField
   '--task-source-request': 'task_source_request',
   '--task-source-report': 'task_source_report',
 });
+
 export const runRepeatedOptions = freezeCliDeclaration(['--project', '--scope-path']);
 export const runTaskSourceOperations = freezeCliDeclaration(['prepare', 'inspect', 'issue', 'report', 'recover']);
 
@@ -76,6 +78,7 @@ const specialPathLabels: Readonly<Record<string, string>> = Object.freeze({
   '--baseline-config': 'REL',
   '--context-history': 'REL',
 });
+
 type SpecialModeContract = {
   selector: string;
   options: string[];
@@ -83,6 +86,7 @@ type SpecialModeContract = {
   optional?: string[];
   conflicts?: string[];
 };
+
 const specialModeContracts: SpecialModeContract[] = [
   {
     selector: '--continue-initial-source',
@@ -230,17 +234,20 @@ const specialModeContracts: SpecialModeContract[] = [
     conflicts: ['--report', '--issue-wave', '--prepare-assurance', '--recover-expired-lease'],
   },
 ];
+
 export const runSpecialModeOptions = freezeCliDeclaration(
   specialModeContracts.map((contract) => ({
     ...contract,
     syntax: `${contract.selector} true ${contract.options
       .map((name) => {
         const argument = `${name} ${name === '--mode' ? (contract.modes?.join('|') ?? 'MODE') : (specialPathLabels[name] ?? 'VALUE')}`;
+
         return contract.optional?.includes(name) ? `[${argument}]` : argument;
       })
       .join(' ')}`,
   })),
 );
+
 export const runSpecialSelectors = freezeCliDeclaration(runSpecialModeOptions.map(({ selector }) => selector));
 
 export const runRequiredFields: readonly RunScalarOptionField[] = freezeCliDeclaration([
@@ -254,6 +261,7 @@ export const runRequiredFields: readonly RunScalarOptionField[] = freezeCliDecla
   'intent',
   'workflow',
 ]);
+
 export const runRequirementGroups = freezeCliDeclaration([
   ['--project-root'],
   ['--repository'],
@@ -267,6 +275,7 @@ export const runRequirementGroups = freezeCliDeclaration([
   ['--project'],
   ['--scope-digest', '--scope-path'],
 ]);
+
 export const runChangingFields: readonly RunScalarOptionField[] = freezeCliDeclaration([
   'issue_wave',
   'report',
@@ -276,6 +285,7 @@ export const runChangingFields: readonly RunScalarOptionField[] = freezeCliDecla
   'recover_expired_lease',
   'renew_lease',
 ]);
+
 type RunOptionDetail = {
   type: string;
   required?: boolean;
@@ -284,6 +294,7 @@ type RunOptionDetail = {
   requiredFor?: string;
   repeatable?: boolean;
 };
+
 const runOptionDetailsByField: Readonly<Record<string, RunOptionDetail>> = freezeCliDeclaration({
   project_root: { type: 'canonical absolute path', required: true },
   repository: { type: 'lowercase repository identifier', required: true },

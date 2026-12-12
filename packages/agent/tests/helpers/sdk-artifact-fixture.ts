@@ -13,6 +13,7 @@ export function sdkArtifactFixture(
     path: `dist/src/${file}`,
     bytes: Buffer.from(`export const member${index} = ${index};\n`),
   }));
+
   const selectedInputs = new Map<string, Buffer>([
     ['.bun-version', Buffer.from(`${Bun.version}\n`)],
     ['bun.lock', Buffer.from('lock fixture\n')],
@@ -22,16 +23,19 @@ export function sdkArtifactFixture(
     ['src/trusted-host.ts', Buffer.from('export const trustedHost = true;\n')],
     ['tooling/build-package.ts', Buffer.from('export const builder = true;\n')],
   ]);
+
   for (const [relative, bytes] of selectedInputs) {
     const destination = path.join(root, relative);
     mkdirSync(path.dirname(destination), { recursive: true });
     writeFileSync(destination, bytes);
   }
+
   for (const output of outputs) {
     const destination = path.join(root, output.path);
     mkdirSync(path.dirname(destination), { recursive: true });
     writeFileSync(destination, output.bytes);
   }
+
   const receipt = () => ({
     schema: identity.schema,
     ...(identity.purpose === undefined ? {} : { purpose: identity.purpose }),
@@ -48,15 +52,19 @@ export function sdkArtifactFixture(
     dependency_custody:
       'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
   });
+
   const writeReceipt = (value = receipt()) => {
     mkdirSync(path.join(root, 'dist'), { recursive: true });
     writeFileSync(path.join(root, 'dist/sdk-formation.json'), JSON.stringify(value) + '\n');
   };
+
   writeReceipt();
+
   const artifacts = () =>
     new Map<string, Buffer>([
       ['dist/sdk-formation.json', Buffer.from(JSON.stringify(receipt()) + '\n')],
       ...outputs.map(({ path: file, bytes }) => [file, Buffer.from(bytes)] as const),
     ]);
+
   return { outputs, selectedInputs, receipt, writeReceipt, artifacts };
 }

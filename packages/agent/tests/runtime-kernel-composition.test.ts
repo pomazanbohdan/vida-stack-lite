@@ -18,8 +18,10 @@ import { HostStateStore } from '../src/host-state.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`Expected ${label}.`);
+
   return value;
 }
 
@@ -29,6 +31,7 @@ function invokeUntrusted(
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
   const result: unknown = Reflect.apply(target, receiver, args);
+
   return result;
 }
 
@@ -36,6 +39,7 @@ describe('direct maintained-source completeness', () => {
   test('runtime kernel composes issued hosts and exposes timed reads', async () => {
     const { repositoryRoot, context: project } = configuredTestContext();
     const projectBinding = required(project.project_bindings[0], 'a configured project binding');
+
     const resolveIdentity = (): TrustedProjectIdentity =>
       Object.freeze({
         schema: 'TrustedProjectIdentity/v1',
@@ -46,6 +50,7 @@ describe('direct maintained-source completeness', () => {
         project: projectBinding.project_id,
         registry_hash: project.registry_hash,
       });
+
     expect(nativeNoFollowAvailable).toBe(true);
     const caseDeadline = performance.now() + 5_000;
     const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-kernel-host-'));
@@ -59,6 +64,7 @@ describe('direct maintained-source completeness', () => {
       database.exec('PRAGMA synchronous=FULL');
       const governanceCapability = new HostStateStore(database, 'a'.repeat(64)).governanceCapability;
       const events: RuntimeTimingEvent[] = [];
+
       const host = createRuntimeKernelHost({
         repositoryRoot,
         repositoryId: project.repository_id,
@@ -76,6 +82,7 @@ describe('direct maintained-source completeness', () => {
           },
         },
       });
+
       const kernelCreation = createRuntimeKernel(repositoryRoot, host);
       await Promise.resolve(expect(kernelCreation).resolves.toBeDefined());
       const kernel = await kernelCreation;
@@ -110,15 +117,18 @@ describe('direct maintained-source completeness', () => {
             intent: fixture.intent,
           }),
         );
+
         expect(() => {
           throw failure;
         }).toThrow(/denied|approval|Cedar ingress/i);
       }
+
       const crossAuthorization = {
         ...fixture.intent.authorization,
         tenant: 'other-tenant',
         resourceTenant: 'other-tenant',
       };
+
       const crossOperationHash = expectReturned(() =>
         computeWriteOperationHash({
           operation: fixture.intent.operation,
@@ -126,12 +136,15 @@ describe('direct maintained-source completeness', () => {
           ...crossAuthorization,
         }),
       );
+
       expect(crossOperationHash).toMatch(/^[a-f0-9]{64}$/);
+
       const crossIntent = {
         ...fixture.intent,
         authorization: crossAuthorization,
         approval: { ...fixture.intent.approval, tenant: 'other-tenant', operation_hash: crossOperationHash },
       };
+
       {
         const failure = await rejectionReason(
           kernel.runGovernedWrite({
@@ -146,16 +159,19 @@ describe('direct maintained-source completeness', () => {
             intent: crossIntent,
           }),
         );
+
         expect(() => {
           throw failure;
         }).toThrow(/canonical Cedar|identity|denied|approval/i);
       }
+
       expect(kernel.schema).toBe('RuntimeKernel/v1');
       expect(kernel.repositoryRoot).toBe(repositoryRoot);
       expect(Object.isFrozen(kernel)).toBe(true);
       await Promise.resolve(
         expect(kernel.evaluateGovernance('runtime.write', {})).resolves.toHaveProperty('decision', 'deny'),
       );
+
       const bindingDefaults = {
         repositoryRoot,
         repositoryId: project.repository_id,
@@ -167,17 +183,20 @@ describe('direct maintained-source completeness', () => {
         runtimeRevision: () => ({ sourceRevision: 'source-1', currentRevision: 1 }),
         casWriter: () => ({ applied: true }),
       } satisfies RuntimeKernelHostBindings;
+
       const requiredHostFields: readonly (readonly [keyof RuntimeKernelHostBindings, string])[] = [
         ['resolveIdentity', 'runtime kernel host identity resolver is required'],
         ['verifyApproval', 'runtime kernel host approval verifier is required'],
         ['runtimeRevision', 'runtime kernel host revision provider is required'],
         ['casWriter', 'runtime kernel host CAS writer is required'],
       ];
+
       for (const [field, message] of requiredHostFields) {
         const incomplete: Partial<RuntimeKernelHostBindings> = { ...bindingDefaults };
         Reflect.deleteProperty(incomplete, field);
         expect(() => invokeUntrusted(createRuntimeKernelHost, [incomplete])).toThrow(message);
       }
+
       expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...bindingDefaults, repositoryRoot: null }])).toThrow(
         'runtime kernel host repository root is required',
       );
@@ -206,26 +225,31 @@ describe('direct maintained-source completeness', () => {
           throw failure;
         }).toThrow('runtime kernel requires an opaque host capability');
       }
+
       {
         const failure = await rejectionReason(invokeUntrusted(createRuntimeKernel, [repositoryRoot, () => undefined]));
         expect(() => {
           throw failure;
         }).toThrow('runtime kernel requires an opaque host capability');
       }
+
       {
         const failure = await rejectionReason(invokeUntrusted(createRuntimeKernel, [repositoryRoot, 1]));
         expect(() => {
           throw failure;
         }).toThrow('runtime kernel requires an opaque host capability');
       }
+
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(events.map((event) => event.operation)).toContain('createRuntimeKernel');
+
       for (const bindings of [
         { ...bindingDefaults, repositoryRoot: '' },
         { ...bindingDefaults, repositoryId: '' },
         { ...bindingDefaults, projectIds: [] },
       ])
         expect(() => invokeUntrusted(createRuntimeKernelHost, [bindings])).toThrow();
+
       const otherRootHost = createRuntimeKernelHost({
         repositoryRoot: packageRoot,
         repositoryId: 'x',
@@ -237,12 +261,14 @@ describe('direct maintained-source completeness', () => {
         runtimeRevision: () => ({ sourceRevision: 'x', currentRevision: 1 }),
         casWriter: () => null,
       });
+
       {
         const failure = await rejectionReason(createRuntimeKernel(repositoryRoot, otherRootHost));
         expect(() => {
           throw failure;
         }).toThrow(/different repository/);
       }
+
       caseSucceeded = true;
     } catch (error) {
       bodyFailure = { error };
@@ -257,11 +283,15 @@ describe('direct maintained-source completeness', () => {
               console.error(`Retained runtime kernel fixture: ${temporaryRoot}`);
               throw error;
             }
+
             if (!caseSucceeded || bodyFailure !== undefined || performance.now() >= caseDeadline) {
               console.error(`Retained runtime kernel fixture: ${temporaryRoot}`);
+
               return undefined;
             }
+
             rmSync(temporaryRoot, { recursive: true, force: true });
+
             return 'removed';
           },
         ],

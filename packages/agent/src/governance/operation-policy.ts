@@ -106,6 +106,7 @@ class GovernanceToolError extends Error {
 function isErrorResult(result: unknown): boolean {
   if (result !== null && typeof result === 'object' && !Array.isArray(result))
     return Boolean((result as Record<string, unknown>).is_error);
+
   return typeof result === 'string' && /^(error:|fatal:)/i.test(result);
 }
 
@@ -132,14 +133,18 @@ export class OperationPolicyGuard {
     toolName(tool);
     const rules: PolicyRuleResult[] = [];
     const denyReasons: string[] = [];
+
     if (!Object.hasOwn(this.#policy.tools, tool)) denyReasons.push('tool is not configured: ' + tool);
+
     if (tool === 'runtime.write') {
       let message: string | null = null;
+
       try {
         this.#validateWrite(args);
       } catch (error) {
         message = error instanceof Error ? error.message : String(error);
       }
+
       rules.push(
         Object.freeze({
           ruleId: 'anonymous',
@@ -152,8 +157,10 @@ export class OperationPolicyGuard {
           policyError: false,
         }),
       );
+
       if (message !== null) denyReasons.push(message);
     }
+
     return Object.freeze({
       decision: denyReasons.length ? 'deny' : 'allow',
       toolName: tool,
@@ -176,13 +183,17 @@ export class OperationPolicyGuard {
     const snapshot = freezeJsonValue(JSON.parse(canonicalJson(args))) as Record<string, unknown>;
     // Serialize admission, not the effect. Reserve capacity before releasing the queue.
     const admitted = this.#enqueueAdmission(() => this.#admit(tool, snapshot));
+
     return admitted.then(async () => {
       let succeeded = false;
+
       try {
         const raw = await execute(snapshot);
         const output: unknown = freezeJsonValue(JSON.parse(canonicalJson(raw)));
+
         if (isErrorResult(output)) throw new GovernanceToolError(output);
         succeeded = true;
+
         return output;
       } finally {
         this.#inFlight -= 1;
@@ -205,8 +216,11 @@ export class OperationPolicyGuard {
     const admitted = this.#queue.then(action);
     this.#queue = admitted.then(
       () => undefined,
-      () => undefined,
+      () => {
+        /* admission queue tail never rejects so later admissions still run; the caller receives the failure via the returned promise */ return undefined;
+      },
     );
+
     return admitted;
   }
 
@@ -218,11 +232,14 @@ export class OperationPolicyGuard {
   async #admit(tool: string, args: Record<string, unknown>): Promise<void> {
     await this.#recordAttempt();
     const evaluation = await this.evaluate(tool, args);
+
     if (evaluation.decision !== 'allow')
       throw new GovernanceDenied(evaluation.denyReasons.join('; '), 'precondition', 'anonymous');
+
     if ((await this.#session.executionCount()) + this.#inFlight >= this.#policy.maxToolCalls)
       throw new GovernanceDenied('governed write session execution limit reached', 'operation_limit', 'max_tool_calls');
     const toolLimit = this.#policy.maxCallsPerTool[tool];
+
     if (
       toolLimit !== undefined &&
       (await this.#session.toolExecutionCount(tool)) + (this.#runningTools.get(tool) ?? 0) >= toolLimit

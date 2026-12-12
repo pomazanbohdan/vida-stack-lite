@@ -19,16 +19,20 @@ const repositoryRoot = join(packageRoot, '..', '..');
 
 function inputs() {
   const template = parseRuntimeConfigYaml(readFileSync(join(repositoryRoot, 'agent-runtime.config.v1.yaml'), 'utf8'));
+
   const proposed: unknown = parse(
     readFileSync(join(packageRoot, 'docs/decisions/configuration/project-config.proposed.yaml'), 'utf8'),
   );
+
   if (!isPlainRecord(proposed)) throw new Error('Product model proposal must be a mapping');
+
   const model = productModelSchema.parse({
     schema: 'ProductModel/v1',
     version: 1,
     repository: proposed.repository,
     projects: proposed.projects,
   });
+
   return { template, model };
 }
 
@@ -37,6 +41,7 @@ describe('AgentRuntimeConfig/v1 product model', () => {
     const { template, model } = inputs();
     const config = applyProductModelToRuntimeConfig(template, model);
     const protectedPaths = consumerCleanInitializationProtectedPaths(config);
+
     for (const project of model.projects) {
       for (const value of [
         project.project_root,
@@ -67,6 +72,7 @@ describe('AgentRuntimeConfig/v1 product model', () => {
   it('requires a complete explicit project map when template ids differ and preserves provider metadata', () => {
     const { template, model } = inputs();
     const renameProjectReference = (projectId: string): string => (projectId === 'codex' ? 'plugin' : projectId);
+
     const renamedTemplate = {
       ...template,
       integrations: {
@@ -88,6 +94,7 @@ describe('AgentRuntimeConfig/v1 product model', () => {
         projects: binding.projects.map(renameProjectReference),
       })),
     };
+
     expect(() => applyProductModelToRuntimeConfig(renamedTemplate, model)).toThrow(
       /complete explicit legacy project mapping/,
     );
@@ -96,9 +103,11 @@ describe('AgentRuntimeConfig/v1 product model', () => {
         legacy_project_id_map: { plugin: 'codex', absent: 'codex' },
       }),
     ).toThrow(/unknown project/);
+
     const config = applyProductModelToRuntimeConfig(renamedTemplate, model, {
       legacy_project_id_map: { plugin: 'codex' },
     });
+
     expect(config.schema).toBe('AgentRuntimeConfig/v1');
     expect(config.repository.prefix).toBe(model.repository.prefix);
     expect(config.integrations.providers.map(({ project_id }) => project_id).sort()).toEqual([
@@ -107,21 +116,26 @@ describe('AgentRuntimeConfig/v1 product model', () => {
       'powers',
     ]);
     const pluginProvider = template.integrations.providers.find(({ project_id }) => project_id === 'codex');
+
     if (pluginProvider === undefined) throw new Error('Template codex provider is missing');
     expect(config.integrations.providers.find(({ project_id }) => project_id === 'codex')).toEqual({
       ...pluginProvider,
       project_id: 'codex',
     });
+
     const expectedProjects = model.projects.map((project) => {
       const legacyId = project.project_id === 'codex' ? 'plugin' : project.project_id;
       const previous = renamedTemplate.projects.find(({ project_id }) => project_id === legacyId);
+
       if (previous === undefined) throw new Error('Template project is missing: ' + legacyId);
+
       return {
         ...project,
         delivery_group: previous.delivery_group,
         ...(previous.path_overrides === undefined ? {} : { path_overrides: previous.path_overrides }),
       };
     });
+
     expect(config.projects).toEqual(expectedProjects);
   });
 
@@ -156,11 +170,13 @@ describe('AgentRuntimeConfig/v1 product model', () => {
     const emitted = applyProductModelToRuntimeConfig(template, model);
     const components = splitRuntimeConfig(emitted);
     expect(components.project.schema).toBe('VidaProjectConfig/v1');
+
     const composed = parseProjectConfiguration({
       project: stringify(components.project),
       agents: stringify(components.agents),
       flows: stringify(components.flows),
     });
+
     expect(productModelForRuntimeConfig(composed.config)).toEqual(model);
   });
 

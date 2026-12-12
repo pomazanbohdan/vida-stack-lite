@@ -37,6 +37,7 @@ async function approveDelivery(root: string): Promise<string> {
   const plan = checkedCliObject(await planDelivery(root), 'profile delivery plan');
   expect(plan.status).toBe('planned');
   expect(plan.operation_path).toBe(deliveryOperation);
+
   return requiredCliString(plan, 'plan_digest', 'profile delivery approval');
 }
 
@@ -60,10 +61,12 @@ test('delivered profile adopts only the authored receipt and preserves historica
   await expectRejection(configureProfile(profilePlanArgs(f.root, configPath)), 'unchanged baseline YAML and receipt');
   const approval = await approveDelivery(f.root);
   const operationPath = path.join(f.root, deliveryOperation);
+
   const planned = checkedCliObject(
     parseFixtureJson(readFileSync(operationPath, 'utf8')),
     'planned profile delivery operation',
   );
+
   expect(planned).toMatchObject({ schema: 'SourceDeliveryConfigRebindOperation/v1', phase: 'planned' });
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(path.join(f.root, receiptPath))).toEqual(originalReceipt);
@@ -72,6 +75,7 @@ test('delivered profile adopts only the authored receipt and preserves historica
     await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
     'applied profile delivery',
   );
+
   expect(completed.status).toBe('applied');
   expect(readFileSync(authored, 'utf8')).toBe(f.target);
   expect(statSync(authored, { bigint: true })).toMatchObject({
@@ -133,6 +137,7 @@ test('delivered profile keeps the pre-receipt fence until resume presents the ex
     await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
     'resumed profile delivery',
   );
+
   expect(resumed.status).toBe('applied');
   expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
   expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
@@ -164,10 +169,12 @@ test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released']
 
 test('delivered profile rejects an ambiguous or retagged fenced standard operation', async () => {
   const f = fixture({ sourceMode: true });
+
   const planned = checkedCliObject(
     await configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
     'planned standard profile',
   );
+
   const approval = requiredCliString(planned, 'plan_digest', 'standard profile approval');
   await expectRejection(interruptApply(f.root, approval, 'fenced'), 'injected profile apply interruption');
   const ordinaryPath = path.join(f.root, standardOperation);
@@ -199,9 +206,11 @@ test('delivered profile rejects an ambiguous or retagged fenced standard operati
   rmSync(deliveredPath);
   renameSync(ordinaryPath + '.before', ordinaryPath);
   f.put(configPath, f.oldYaml);
+
   const resumed = checkedCliObject(
     await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
     'resumed original profile',
   );
+
   expect(resumed.status).toBe('applied');
 }, 30_000);

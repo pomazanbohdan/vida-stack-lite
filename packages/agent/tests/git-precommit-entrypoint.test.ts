@@ -13,6 +13,7 @@ function installedHookFixture(entries?: readonly string[]): string {
   const pkg = path.join(root, 'packages/agent');
   // The real gate implementation is an installed external input, like its tools.
   // Staged Source/config are the small fixture graph, not a copy of product suites.
+
   for (const directory of ['node_modules', 'tooling']) {
     rmSync(path.join(pkg, directory), { recursive: true });
     symlinkSync(
@@ -21,6 +22,7 @@ function installedHookFixture(entries?: readonly string[]): string {
       process.platform === 'win32' ? 'junction' : 'dir',
     );
   }
+
   mkdirSync(path.join(root, '.githooks'));
   copyFileSync(path.join(repositoryRoot, '.githooks/pre-commit'), path.join(root, '.githooks/pre-commit'));
   chmodSync(path.join(root, '.githooks/pre-commit'), 0o755);
@@ -42,6 +44,7 @@ function installedHookFixture(entries?: readonly string[]): string {
   const bin = path.join(root, 'runtime-bin');
   mkdirSync(bin);
   symlinkSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun'), 'file');
+
   return root;
 }
 
@@ -99,6 +102,7 @@ const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
 
 test('checked-in pre-commit accepts valid staged bytes while retaining broken unstaged bytes and unrelated data', () => {
   const root = installedHookFixture();
+
   try {
     const relative = 'packages/agent/src/index.ts';
     const file = path.join(root, relative);
@@ -112,6 +116,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     fixtureGit(root, ['add', '--', 'unrelated.txt']);
     writeFileSync(path.join(root, 'unrelated.txt'), 'unstaged unrelated bytes\n');
     writeFileSync(path.join(root, 'untracked.txt'), 'untracked bytes\n');
+
     const result = spawnSync('git', ['commit', '-qm', 'accept staged snapshot'], {
       cwd: root,
       env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
@@ -119,6 +124,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
       timeout: 30_000,
       windowsHide: true,
     });
+
     if (result.error || result.signal || result.status === null)
       throw new Error(`Uncertain commit: ${result.error?.message ?? result.signal}`);
     expect(result.status).toBe(0);
@@ -132,15 +138,18 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     console.warn(`Retained failed pre-commit fixture: ${root}`);
     throw error;
   }
+
   rmSync(root, { recursive: true, force: true });
 }, 40_000);
 
 for (const [name, relative, body, diagnostic] of cases)
   test(`checked-in pre-commit rejects ${name} without changing staged or worktree bytes`, () => {
     const root = installedHookFixture(relative === 'src/index.ts' ? undefined : ['src/index.ts', relative]);
+
     try {
       const file = path.join(root, 'packages/agent', relative);
       writeFileSync(file, body);
+
       if (name !== 'unformatted staged TypeScript') formatPrecommitFixture(root, [relative]);
       const stagedBody = readFileSync(file, 'utf8');
       fixtureGit(root, ['add', '--', `packages/agent/${relative}`]);
@@ -148,7 +157,9 @@ for (const [name, relative, body, diagnostic] of cases)
       // Object/mode custody here complements the direct gate's raw-index proof.
       const index = fixtureGit(root, ['ls-files', '--stage', '-z']);
       const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+
       if (head.status !== 0 || head.error || head.signal) throw new Error('Cannot observe fixture HEAD');
+
       const result = spawnSync('git', ['commit', '-qm', 'must reject'], {
         cwd: root,
         env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
@@ -156,6 +167,7 @@ for (const [name, relative, body, diagnostic] of cases)
         timeout: 30_000,
         windowsHide: true,
       });
+
       if (result.error || result.signal || result.status === null)
         throw new Error(`Uncertain commit: ${result.error?.message ?? result.signal}`);
       expect(result.status).not.toBe(0);
@@ -169,5 +181,6 @@ for (const [name, relative, body, diagnostic] of cases)
       console.warn(`Retained failed pre-commit fixture: ${root}`);
       throw error;
     }
+
     rmSync(root, { recursive: true, force: true });
   }, 40_000);

@@ -5,6 +5,7 @@ import { check, type IProperty, type Parameters } from 'fast-check';
 export function assertProperty<T>(property: IProperty<T>, parameters?: Parameters<T>): void {
   const result = check(property, parameters);
   const observation = process.env.VIDA_BUN_FUZZ_RESULT_FILE;
+
   if (observation) {
     try {
       appendFileSync(
@@ -26,7 +27,9 @@ export function assertProperty<T>(property: IProperty<T>, parameters?: Parameter
       process.stderr.write('VIDA property observation unavailable: ' + String(error) + '\n');
     }
   }
+
   if (!result.failed && !result.interrupted) return;
+
   const replay = JSON.stringify({
     seed: result.seed,
     path: result.counterexamplePath,
@@ -35,7 +38,9 @@ export function assertProperty<T>(property: IProperty<T>, parameters?: Parameter
     shrinks: result.numShrinks,
     interrupted: result.interrupted,
   });
+
   process.stderr.write(`VIDA property replay: ${replay}\n`);
+
   if (result.failed && result.errorInstance !== null) throw result.errorInstance;
   throw new Error(`Property check did not complete: ${replay}`);
 }

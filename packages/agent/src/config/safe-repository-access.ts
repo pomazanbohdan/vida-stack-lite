@@ -33,6 +33,7 @@ import {
   fsSafePackageManifest,
   fsSafePackageTreeSha256ByNativeTarget,
 } from './fs-safe-attestation.js';
+
 type LinuxNativeBinding = {
   readonly cloneFileExclusive: (sourceFd: number, targetRootFd: number, targetRelPath: string) => number;
   readonly renameNoReplace: (
@@ -48,6 +49,7 @@ type LinuxNativeBinding = {
     targetRelPath: string,
   ) => void;
 };
+
 type WindowsNativeBinding = {
   readonly renameNoReplace: (
     sourceRootFd: number,
@@ -84,22 +86,27 @@ type WindowsNativeBinding = {
     ownsPosition?: boolean,
   ) => Promise<{ readonly bytes: number; readonly digest: string }>;
 };
+
 type Thunk<T> = () => T;
+
 const choose = <T>(condition: unknown, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
 const all = (...values: readonly unknown[]): boolean => values.every(Boolean);
 const any = (...values: readonly unknown[]): boolean => values.some(Boolean);
+
 const reject = (condition: unknown, message: string): void =>
   choose(
     condition,
     () => fail(message),
     () => undefined,
   );
+
 const moduleRequire = createRequire(import.meta.url);
 const fsSafePackageMaxBytes = 64 * 1024 * 1024;
 const maxRepositoryReadBytes = 8 * 1024 * 1024;
 const boundedReadChunkBytes = 64 * 1024;
 const staleLockAgeMs = 30_000;
 /** A read admission denial while a writer or reclaim owner holds the exact lock namespace. */
+
 export class SafeRepositoryLockContentionError extends Error {
   readonly code: 'SAFE_REPOSITORY_LOCK_CONTENTION' | 'EEXIST';
   constructor(label: string, cause?: Error, message?: string) {
@@ -155,59 +162,75 @@ function readFsSafePackageFile(root: string, relative: string): Buffer {
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   if (!opened.ok) fail('fs-safe package file is unsafe: ' + relative);
+
   try {
     return readFileSync(opened.fd);
   } finally {
     closeSync(opened.fd);
   }
 }
+
 function resolveFsSafePackageRoot(): string {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
+
   const metadata = JSON.parse(readFsSafePackageFile(root, 'package.json').toString('utf8')) as {
     name?: unknown;
     version?: unknown;
   };
+
   reject(
     any(metadata.name !== '@openclaw/fs-safe', metadata.version !== fsSafeVersion),
     'fs-safe package identity is invalid',
   );
+
   return root;
 }
+
 function fsSafeNativeTarget(): string {
   const report = (
     process.platform === 'linux'
       ? (process as NodeJS.Process & { report?: { getReport?: () => unknown } }).report?.getReport?.()
       : undefined
   ) as { header?: { glibcVersionRuntime?: string } } | undefined;
+
   const libc = ['musl', 'gnu'][Number(Boolean(report?.header?.glibcVersionRuntime))]!;
+
   const targets: Readonly<Record<string, string>> = {
     'win32-x64': 'win32-x64-msvc',
     'linux-x64': 'linux-x64-' + libc,
     'linux-arm64': 'linux-arm64-' + libc,
   };
+
   const target = targets[process.platform + '-' + process.arch];
   reject(!target, 'fs-safe native target is unsupported');
+
   return target!;
 }
+
 function resolveFsSafeNativePackageRoot(root: string, nativeTarget: string): string {
   const name = '@openclaw/fs-safe-' + nativeTarget;
   const packageRequire = createRequire(path.join(root, 'dist', 'native.js'));
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
+
   const metadata = JSON.parse(readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8')) as {
     name?: unknown;
     version?: unknown;
     main?: unknown;
   };
+
   reject(
     any(metadata.name !== name, metadata.version !== fsSafeVersion, metadata.main !== 'fs-safe-native.node'),
     'fs-safe native package identity is invalid',
   );
   reject(entry !== path.join(nativeRoot, 'fs-safe-native.node'), 'fs-safe native entry is invalid');
+
   return nativeRoot;
 }
+
 function windowsCheckReadRoot(directory: string, fd: number, label: string): void {
   assertAncestorChain(directory, label);
   const byPath = lstatSync(directory, { bigint: true });
@@ -224,8 +247,10 @@ function windowsCheckReadRoot(directory: string, fd: number, label: string): voi
     label + ' root changed',
   );
 }
+
 function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: WindowsNativeBinding): string {
   const nativeRoot = resolveFsSafeNativePackageRoot(root, nativeTarget);
+
   const files = [
     ...fsSafePackageManifest.map((relative) => ({ root, relative, logical: relative })),
     ...['package.json', 'fs-safe-native.node'].map((relative) => ({
@@ -234,11 +259,13 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
       logical: 'native/' + nativeTarget + '/' + relative,
     })),
   ].sort((left, right) => (left.logical < right.logical ? -1 : Number(left.logical > right.logical)));
+
   const digest = createHash('sha256');
   let totalBytes = 0;
   const label = 'fs-safe package attestation';
   let packageFd: number | undefined;
   let nativeFd: number | undefined;
+
   try {
     if (binding) {
       assertAncestorChain(root, label);
@@ -246,19 +273,23 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
       packageFd = windowsOpenRoot(root, label).fd;
       nativeFd = windowsOpenRoot(nativeRoot, label).fd;
     }
+
     files.forEach((file) => {
       let bytes: Buffer;
+
       if (!binding) {
         bytes = readFsSafePackageFile(file.root, file.relative);
       } else {
         const rootFd = file.root === root ? packageFd! : nativeFd!;
         bytes = windowsReadPinnedFile(file.root, rootFd, file.relative, binding, label, fsSafePackageMaxBytes, false);
       }
+
       totalBytes += bytes.byteLength;
       reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
       const fileHash = createHash('sha256').update(bytes).digest('hex');
       digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
     });
+
     if (binding) {
       windowsCheckReadRoot(root, packageFd!, label);
       windowsCheckReadRoot(nativeRoot, nativeFd!, label);
@@ -270,27 +301,37 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
       if (packageFd !== undefined) closeSync(packageFd);
     }
   }
+
   return digest.digest('hex');
 }
+
 const fsSafePackageRoot = resolveFsSafePackageRoot();
 const fsSafePackageNativeTarget = fsSafeNativeTarget();
+
 const fsSafePackageAttested =
   fsSafePackageTreeHash(fsSafePackageRoot, fsSafePackageNativeTarget) ===
   fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+
 function matchesAttestedNativeBinding(binding: unknown, packageStillAttested: boolean): boolean {
   if (!packageStillAttested || !binding) return false;
   const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+
   return binding === moduleRequire(path.join(nativeRoot, 'fs-safe-native.node'));
 }
+
 function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'linux') return undefined;
+
   const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
     getNativeBinding?: () => LinuxNativeBinding | undefined;
   };
+
   const binding = nativeModule.getNativeBinding?.();
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+
   const packageStillAttested =
     expected !== undefined && fsSafePackageTreeHash(fsSafePackageRoot, fsSafePackageNativeTarget) === expected;
+
   const available = all(
     process.platform === 'linux',
     packageStillAttested,
@@ -299,8 +340,10 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
     typeof binding?.renameNoReplace === 'function',
     typeof binding?.renameReplace === 'function',
   );
+
   return [undefined, binding][Number(available)];
 }
+
 const windowsNativeMethods = [
   'renameNoReplace',
   'renameReplace',
@@ -316,6 +359,7 @@ function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unkn
 
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
 let qualifiedWindowsMethods: readonly unknown[] | undefined;
+
 interface QualifiedWindowsModules {
   readonly jsKey: string;
   readonly nativeKey: string;
@@ -324,6 +368,7 @@ interface QualifiedWindowsModules {
   readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
   readonly getter: () => WindowsNativeBinding | undefined;
 }
+
 let qualifiedWindowsModules: QualifiedWindowsModules | undefined;
 
 function windowsModuleEntriesCurrent(modules: QualifiedWindowsModules): boolean {
@@ -342,11 +387,13 @@ function matchesWindowsNativeBinding(
 ): boolean {
   if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
   const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+
   return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
 }
 
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   const expectedMethods = qualifiedWindowsMethods;
+
   if (
     !fsSafePackageAttested ||
     process.platform !== 'win32' ||
@@ -357,9 +404,12 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   )
     return undefined;
   const modules = qualifiedWindowsModules;
+
   if (!windowsModuleEntriesCurrent(modules)) return undefined;
   const binding = modules.getter.call(modules.exports);
+
   if (!binding || binding !== qualifiedWindowsBinding) return undefined;
+
   if (
     windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
     !windowsModuleEntriesCurrent(modules) ||
@@ -369,31 +419,42 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
     getFsSafeNativeConfig().mode === 'off'
   )
     return undefined;
+
   return binding;
 }
+
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
   const modules = qualifiedWindowsModules;
+
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+
   const nativeModule =
     modules?.exports ??
     (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
+
   const getter =
     modules?.getter ??
     (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+
   if (typeof getter !== 'function') return undefined;
   const binding = getter.call(nativeModule);
+
   if (!binding) return undefined;
   const methods = windowsNativeMethodValues(binding);
+
   if (methods.some((method) => typeof method !== 'function')) return undefined;
+
   if (
     qualifiedWindowsBinding &&
     (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
   )
     return undefined;
+
   if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+
   const packageStillAttested =
     expected !== undefined &&
     fsSafePackageTreeHash(
@@ -401,6 +462,7 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       fsSafePackageNativeTarget,
       qualifiedWindowsBinding ? binding : undefined,
     ) === expected;
+
   if (
     !packageStillAttested ||
     getFsSafeNativeConfig().mode === 'off' ||
@@ -409,6 +471,7 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
     (modules !== undefined && !windowsModuleEntriesCurrent(modules))
   )
     return undefined;
+
   if (!qualifiedWindowsBinding) {
     // Only loaded module identities are retained; this does not attest current package bytes.
     try {
@@ -417,6 +480,7 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
       const jsEntry = moduleRequire.cache[jsKey];
       const nativeEntry = moduleRequire.cache[nativeKey];
+
       if (
         Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
         jsEntry?.exports === nativeModule &&
@@ -427,42 +491,53 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       // An unavailable cache identity denies read-only use without changing mutation qualification.
     }
   }
+
   qualifiedWindowsBinding ??= binding;
   qualifiedWindowsMethods ??= methods;
+
   return binding;
 }
+
 function assertFsSafeNativeCreateEnabled(label: string): void {
   reject(
     getFsSafeNativeConfig().mode === 'off',
     label + ' requires the pinned fs-safe native provider to remain enabled',
   );
 }
+
 function assertLinuxNativeProviderCurrent(label: string): void {
   reject(
     !linuxNativeBinding || loadLinuxNativeBinding() !== linuxNativeBinding,
     label + ' requires the currently attested Linux native provider',
   );
 }
+
 export interface ExclusiveRepositoryCreation {
   readonly ensureDirectory: (target: string, label: string) => Promise<string>;
   readonly writeExclusive: (target: string, contents: string, label: string) => Promise<void>;
 }
+
 export interface LargeFileObservation {
   readonly identity: string;
   readonly size: number;
   readonly sha256: string;
 }
+
 export interface VerifiedFileObservation {
   readonly size: number;
   readonly sha256: string;
   readonly version: string;
 }
+
 type CaptureFile = (target: string, label: string, maxBytes?: number) => Buffer;
+
 type ConsumeCaptureChunk = (bytes: Buffer) => void;
+
 type PinnedCapture<T> = {
   readonly read: (fd: number, before: BigIntStats) => T;
   readonly accept?: (result: T, after: BigIntStats) => void;
 };
+
 type VerifiedCaptureFile = CaptureFile & {
   /** Reuse one verified root only while the synchronous capture callback runs. */
   readonly withRoot?: <T>(use: (read: CaptureFile) => T) => T;
@@ -574,9 +649,11 @@ export function repositoryReadOnlyObservation(access: SafeRepositoryAccess): Saf
   const observeFileExists = access.observeFileExists;
   const observeListFiles = access.observeListFiles;
   const verifiedCapture = access.readVerifiedCaptureBytes;
+
   if (observeFileExists === undefined || observeListFiles === undefined || verifiedCapture === undefined)
     fail('safe repository provider does not expose verified read-only observation');
   const readBytes = (target: string, label: string) => verifiedCapture(target, label);
+
   return Object.freeze({
     repository_root: access.repository_root,
     ...(access.observeReadOnlyLargeFile ? { observeLargeFile: access.observeReadOnlyLargeFile } : {}),
@@ -601,6 +678,7 @@ export class SafeRepositoryMoveError extends Error {
     this.code = code;
   }
 }
+
 export interface NativeCompareReserveReplace {
   readonly schema: 'NativeCompareReserveReplace/v1';
   readonly provider: 'linux-proc-fd' | 'fs-safe-windows';
@@ -610,20 +688,24 @@ export interface NativeCompareReserveReplace {
   readonly result_hash: string;
   readonly status: 'applied';
 }
+
 const noFollow = choose(
   Boolean((fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW),
   () => (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW!,
   () => 0,
 );
+
 const directoryFlag = choose(
   Boolean((fsConstants as { O_DIRECTORY?: number }).O_DIRECTORY),
   () => (fsConstants as { O_DIRECTORY?: number }).O_DIRECTORY!,
   () => 0,
 );
+
 const rawNonBlockingFlag = Number((fsConstants as { O_NONBLOCK?: number }).O_NONBLOCK);
 const nonBlockingFlag = [0, rawNonBlockingFlag][Number(Number.isFinite(rawNonBlockingFlag))]!;
 const linuxNativeBinding = loadLinuxNativeBinding();
 const windowsNativeBinding = loadWindowsNativeBinding();
+
 type WindowsDirectoryRename = (
   sourceParentFd: number,
   sourceRel: string,
@@ -632,13 +714,17 @@ type WindowsDirectoryRename = (
   dev: bigint,
   ino: bigint,
 ) => void;
+
 const windowsDirectoryRenameDescriptor =
   windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'renameNoReplaceWithIdentity');
+
 const windowsDirectoryRenameValue: unknown = windowsDirectoryRenameDescriptor?.value;
+
 const windowsDirectoryRename: WindowsDirectoryRename | undefined =
   typeof windowsDirectoryRenameValue === 'function'
     ? (windowsDirectoryRenameValue as WindowsDirectoryRename)
     : undefined;
+
 const linuxHandleProvider = all(
   process.platform === 'linux',
   fsSafePackageAttested,
@@ -647,11 +733,13 @@ const linuxHandleProvider = all(
   existsSync('/proc/self/fd'),
   linuxNativeBinding,
 );
+
 const fsSafeWindowsPackage = {
   name: '@openclaw/fs-safe' as const,
   version: fsSafeVersion,
   integrity: fsSafeIntegrity,
 };
+
 const fsSafeWindowsProvider = all(
   process.platform === 'win32',
   fsSafePackageAttested,
@@ -664,6 +752,7 @@ function lockOwnerPayload(fd: number, label: string): void {
   writeFileSync(fd, JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }), 'utf8');
   fsyncSync(fd);
 }
+
 function publishOwnedLockPayload(fd: number, label: string): void {
   try {
     lockOwnerPayload(fd, label);
@@ -672,14 +761,19 @@ function publishOwnedLockPayload(fd: number, label: string): void {
     try {
       closeQuietly(fd);
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Lock owner payload and descriptor close failed');
+      throw new AggregateError([error, cleanupError], 'Lock owner payload and descriptor close failed', {
+        cause: cleanupError,
+      });
     }
+
     throw error;
   }
 }
+
 function lockOwnerPid(fd: number): number | null {
   const value: unknown = JSON.parse(readBoundedBuffer(fd, 'lock owner', maxRepositoryReadBytes, true).toString('utf8'));
   const record = value as { schema?: unknown; owner_pid?: unknown };
+
   return choose(
     all(
       Boolean(value),
@@ -696,9 +790,11 @@ function lockOwnerPid(fd: number): number | null {
 // Linux proc stat field 3 is the state; comm may itself contain spaces and ')'.
 // Only the complete, PID-bound 52-field ABI record proves zombie exit.
 // Unknown ABI extensions and malformed terminators remain alive/unknown.
+
 function isExitedLinuxProcess(pid: number, value: string): boolean {
   const prefix = `${pid} (`;
   const boundary = value.lastIndexOf(') ');
+
   return (
     value.length <= 8192 &&
     value.startsWith(prefix) &&
@@ -717,33 +813,43 @@ function linuxProcessIsAlive(pid: number): boolean {
 
 function processIsAlive(pid: number): boolean {
   if (process.platform === 'linux') return linuxProcessIsAlive(pid);
+
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
+
 type ReclaimGuardOwner = { readonly owner_pid: number; readonly owner_token: string };
+
 type ReclaimGuardOwnerState = {
   readonly present: boolean;
   readonly owner: ReclaimGuardOwner | null;
   readonly mtimeMs: number;
 };
+
 type ReclaimGuard = {
   readonly parentFd: number;
   readonly guardName: string;
   readonly ownerToken: string;
 };
+
 type LockRemovalPredicate = (stats: BigIntStats, ownerPid: number | null) => boolean;
+
 const reclaimGuardOwnerFile = 'owner.json';
 const reclaimGuardSchema = 'SafeRepositoryAccessReclaimGuard/v1';
+
 function reclaimGuardPath(parentFd: number, guardName: string): string {
   return childPath(parentFd, guardName);
 }
+
 function reclaimGuardOwnerPath(guardPath: string): string {
   return guardPath + '/' + reclaimGuardOwnerFile;
 }
+
 function statMtimeMilliseconds(stats: BigIntStats): number {
   const wholeMilliseconds = stats.mtimeNs / 1_000_000n;
   const fractionalNanoseconds = stats.mtimeNs % 1_000_000n;
@@ -752,39 +858,48 @@ function statMtimeMilliseconds(stats: BigIntStats): number {
     wholeMilliseconds > safeBound || wholeMilliseconds < -safeBound,
     'file timestamp exceeds the safe millisecond range',
   );
+
   return Number(wholeMilliseconds) + Number(fractionalNanoseconds) / 1_000_000;
 }
+
 function reclaimGuardStats(parentFd: number, guardName: string, label: string): BigIntStats | null {
   try {
     const stats = lstatSync(reclaimGuardPath(parentFd, guardName), { bigint: true });
     reject(any(stats.isSymbolicLink(), !stats.isDirectory()), label + ' reclaim guard is unsafe');
+
     return stats;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 }
+
 function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOwnerState {
   const ownerPath = reclaimGuardOwnerPath(guardPath);
   let ownerStats: BigIntStats;
+
   try {
     ownerStats = lstatSync(ownerPath, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { present: false, owner: null, mtimeMs: 0 };
     throw error;
   }
+
   reject(
     any(ownerStats.isSymbolicLink(), !ownerStats.isFile(), ownerStats.nlink !== 1n, ownerStats.size > 4096n),
     label + ' reclaim guard owner is unsafe',
   );
   const fd = openSync(ownerPath, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
   try {
     const opened = fstatSync(fd, { bigint: true });
     reject(!sameFileIdentity(ownerStats, opened), label + ' reclaim guard owner identity changed');
+
     try {
       const value: unknown = JSON.parse(readBoundedText(fd, label + ' reclaim guard owner'));
       const record = value as { schema?: unknown; owner_pid?: unknown; owner_token?: unknown };
       const validToken = typeof record.owner_token === 'string' && record.owner_token.length === 36;
+
       const valid = all(
         value !== null,
         typeof value === 'object',
@@ -794,6 +909,7 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
         Number(record.owner_pid) > 0,
         validToken,
       );
+
       return {
         present: true,
         owner: valid ? { owner_pid: record.owner_pid as number, owner_token: record.owner_token as string } : null,
@@ -808,59 +924,77 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
     closeQuietly(fd);
   }
 }
+
 function restoreReclaimedEntry(native: LinuxNativeBinding, parentFd: number, fromName: string, toName: string): void {
   Result.fromThrowable(() => native.renameNoReplace(parentFd, fromName, parentFd, toName))().mapErr((error) => {
     throw new SafeRepositoryLockRestoreError(fromName, toName, error);
   });
 }
+
 function withReclaimedEntryCleanup<T>(operation: () => T, cleanup: () => void): T {
   const result = Result.fromThrowable(operation)();
   const cleaned = Result.fromThrowable(cleanup)();
+
   if (result.isErr() && cleaned.isErr()) {
     const failures = new AggregateError([result.error, cleaned.error], 'Owned entry operation and cleanup failed', {
       cause: result.error,
     });
+
     throw cleaned.error instanceof SafeRepositoryLockRestoreError
       ? new SafeRepositoryLockRestoreError('quarantined entry', 'original namespace', failures)
       : failures;
   }
+
   if (cleaned.isErr()) throw cleaned.error;
+
   if (result.isErr()) throw result.error;
+
   return result.value;
 }
 
 type ReclaimGuardPhase = 'admission' | 'release';
+
 function denyReclaimGuard(name: string, label: string, phase: ReclaimGuardPhase, quarantineName?: string): never {
   if (phase === 'release') throw new SafeRepositoryLockReleaseError(name);
+
   if (quarantineName !== undefined) throw new SafeRepositoryLockPendingQuarantineError(label, quarantineName);
   throw new SafeRepositoryLockContentionError(label);
 }
+
 function rejectRetainedLockQuarantine(parentFd: number, name: string, label: string, phase: ReclaimGuardPhase): void {
   const prefix = '.' + name + '.';
   const suffix = /^(?:[a-f0-9-]{36}[.]reclaimed|reclaim[.][a-f0-9-]{36}[.](?:reclaimed|released))$/u;
+
   const retained = readdirSync(childPath(parentFd, '.')).find(
     (entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)),
   );
+
   if (retained !== undefined) denyReclaimGuard(name, label, phase, retained);
 }
 
 function staleReclaimGuardStats(parentFd: number, name: string, label: string): BigIntStats | null {
   const guardName = name + '.reclaim';
   const current = reclaimGuardStats(parentFd, guardName, label);
+
   if (!current) return null;
   const guardPath = reclaimGuardPath(parentFd, guardName);
   let guardFd = -1;
+
   try {
     guardFd = openSync(guardPath, fsConstants.O_RDONLY | directoryFlag | noFollow);
     const opened = fstatSync(guardFd, { bigint: true });
+
     if (!sameFileIdentity(current, opened)) return null;
     const pinnedGuardPath = childPath(guardFd, '.');
     const entries = readdirSync(pinnedGuardPath);
+
     if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return null;
     const ownerState = readReclaimGuardOwner(pinnedGuardPath, label);
     const referenceTime = Math.max(statMtimeMilliseconds(opened), ownerState.mtimeMs);
+
     if (!ownerState.owner || Date.now() - referenceTime < staleLockAgeMs || processIsAlive(ownerState.owner.owner_pid))
       return null;
+
     return current;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -869,15 +1003,18 @@ function staleReclaimGuardStats(parentFd: number, name: string, label: string): 
     if (guardFd >= 0) closeQuietly(guardFd);
   }
 }
+
 function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string): boolean {
   const guardName = name + '.reclaim';
   const current = staleReclaimGuardStats(parentFd, name, label);
+
   if (!current) return false;
   const native = linuxNativeBinding;
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guardName + '.' + randomUUID() + '.reclaimed';
   let moved = false;
   let removed = false;
+
   return withReclaimedEntryCleanup(
     () => {
       try {
@@ -887,13 +1024,17 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
         throw error;
       }
+
       const quarantinePath = reclaimGuardPath(parentFd, quarantineName);
       const movedStats = reclaimGuardStats(parentFd, quarantineName, label);
+
       if (!movedStats || !sameFileIdentity(current, movedStats)) return false;
       const entries = readdirSync(quarantinePath);
+
       if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return false;
       const ownerState = readReclaimGuardOwner(quarantinePath, label);
       const referenceTime = Math.max(statMtimeMilliseconds(movedStats), ownerState.mtimeMs);
+
       if (
         !ownerState.owner ||
         Date.now() - referenceTime < staleLockAgeMs ||
@@ -904,6 +1045,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
       rmdirSync(quarantinePath);
       removed = true;
       fsyncSync(parentFd);
+
       return true;
     },
     () => {
@@ -915,15 +1057,18 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
     },
   );
 }
+
 function mkdirReclaimGuard(parentFd: number, guardName: string): boolean {
   try {
     mkdirSync(reclaimGuardPath(parentFd, guardName), 0o700);
+
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
   }
 }
+
 function acquireReclaimGuard(
   parentFd: number,
   name: string,
@@ -932,14 +1077,17 @@ function acquireReclaimGuard(
 ): ReclaimGuard | null {
   rejectRetainedLockQuarantine(parentFd, name, label, phase);
   const guardName = name + '.reclaim';
+
   if (!mkdirReclaimGuard(parentFd, guardName)) {
     if (!reclaimStaleReclaimGuard(parentFd, name, label) || !mkdirReclaimGuard(parentFd, guardName)) return null;
   }
+
   const guardPath = reclaimGuardPath(parentFd, guardName);
   const ownerPath = reclaimGuardOwnerPath(guardPath);
   const ownerToken = randomUUID();
   let ownerFd = -1;
   let ownerCreated = false;
+
   try {
     ownerFd = openSync(ownerPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
     ownerCreated = true;
@@ -957,12 +1105,15 @@ function acquireReclaimGuard(
     closeQuietly(ownerFd);
     ownerFd = -1;
     const guardFd = openSync(guardPath, fsConstants.O_RDONLY | directoryFlag | noFollow);
+
     try {
       fsyncSync(guardFd);
     } finally {
       closeQuietly(guardFd);
     }
+
     fsyncSync(parentFd);
+
     return { parentFd, guardName, ownerToken };
   } catch (error) {
     choose(
@@ -986,14 +1137,17 @@ function acquireReclaimGuard(
     throw error;
   }
 }
+
 function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
   const current = reclaimGuardStats(guard.parentFd, guard.guardName, label);
+
   if (!current) return;
   const native = linuxNativeBinding;
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guard.guardName + '.' + randomUUID() + '.released';
   let moved = false;
   let removed = false;
+
   return withReclaimedEntryCleanup(
     () => {
       try {
@@ -1003,12 +1157,16 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
         throw error;
       }
+
       const quarantinePath = reclaimGuardPath(guard.parentFd, quarantineName);
       const movedStats = reclaimGuardStats(guard.parentFd, quarantineName, label);
+
       if (!movedStats || !sameFileIdentity(current, movedStats)) return;
       const entries = readdirSync(quarantinePath);
+
       if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return;
       const ownerState = readReclaimGuardOwner(quarantinePath, label);
+
       if (
         !ownerState.owner ||
         ownerState.owner.owner_pid !== process.pid ||
@@ -1029,14 +1187,19 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
     },
   );
 }
+
 function requireReclaimGuard(parentFd: number, name: string, label: string, phase: ReclaimGuardPhase): ReclaimGuard {
   return acquireReclaimGuard(parentFd, name, label, phase) ?? denyReclaimGuard(name, label, phase);
 }
+
 function lockReclaimGuardExists(parentFd: number, name: string, label: string): boolean {
   rejectRetainedLockQuarantine(parentFd, name, label, 'admission');
+
   if (reclaimStaleReclaimGuard(parentFd, name, label)) return false;
+
   return reclaimGuardStats(parentFd, name + '.reclaim', label) !== null;
 }
+
 function withPinnedLockRead<T>(
   quarantinePath: string,
   pinnedReadFd: number | undefined,
@@ -1044,6 +1207,7 @@ function withPinnedLockRead<T>(
 ): T {
   // A borrowed descriptor stays with its caller; this scope closes only its own read.
   const fd = pinnedReadFd ?? openSync(quarantinePath, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
   try {
     return operation(fd);
   } finally {
@@ -1062,13 +1226,16 @@ function moveAndRemovePinnedLock(
 ): boolean {
   const native = linuxNativeBinding;
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
+
   const quarantineStem =
     Buffer.byteLength(name, 'utf8') <= 207
       ? name
       : 'vida-quarantine-' + createHash('sha256').update(name, 'utf8').digest('hex');
+
   const quarantineName = '.' + quarantineStem + '.' + randomUUID() + '.reclaimed';
   let moved = false;
   let removed = false;
+
   return withReclaimedEntryCleanup(
     () => {
       try {
@@ -1078,11 +1245,14 @@ function moveAndRemovePinnedLock(
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
         throw error;
       }
+
       const quarantinePath = childPath(parentFd, quarantineName);
+
       return withPinnedLockRead(quarantinePath, pinnedReadFd, (quarantineFd) => {
         const movedStats = fstatSync(quarantineFd, { bigint: true });
         const pathStats = lstatSync(quarantinePath, { bigint: true });
         const owner = readOwner ? lockOwnerPid(quarantineFd) : null;
+
         const stillPinned = all(
           sameFileIdentity(expected, movedStats),
           sameFileIdentity(movedStats, pathStats),
@@ -1090,13 +1260,16 @@ function moveAndRemovePinnedLock(
           movedStats.nlink === 1n,
           predicate(movedStats, owner),
         );
+
         if (!stillPinned) return false;
         const beforeUnlink = lstatSync(quarantinePath, { bigint: true });
+
         if (!all(sameFileIdentity(movedStats, beforeUnlink), beforeUnlink.nlink === 1n, !beforeUnlink.isSymbolicLink()))
           return false;
         unlinkSync(quarantinePath);
         removed = true;
         fsyncSync(parentFd);
+
         return true;
       });
     },
@@ -1109,23 +1282,29 @@ function moveAndRemovePinnedLock(
     },
   );
 }
+
 function reclaimStaleLock(parentFd: number, name: string, label: string, removal: Thunk<boolean>): boolean {
   const guard = requireReclaimGuard(parentFd, name, label, 'admission');
+
   return withReclaimedEntryCleanup(removal, () => releaseReclaimGuard(guard, label));
 }
+
 function removeStaleLock(parentFd: number, name: string, label: string): boolean {
   const target = childPath(parentFd, name);
   let before: BigIntStats;
+
   try {
     before = lstatSync(target, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
+
   return choose(
     all(before.isFile(), before.nlink === 1n, Date.now() - statMtimeMilliseconds(before) >= staleLockAgeMs),
     () => {
       const fd = openSync(target, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
       try {
         const opened = fstatSync(fd, { bigint: true });
         const owner = lockOwnerPid(fd);
@@ -1133,6 +1312,7 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
         reject(any(owner === null, processIsAlive(owner as number)), 'lock owner is alive');
         // Only eligible dead-owner candidates contend for the reclaim namespace.
         // Quarantine still rechecks the pinned identity, age and owner before removal.
+
         return reclaimStaleLock(parentFd, name, label, () =>
           moveAndRemovePinnedLock(
             parentFd,
@@ -1157,7 +1337,9 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
     () => false,
   );
 }
+
 type OpenedExclusiveLock = { fd: number; parentFd: number; name: string };
+
 function openExclusiveLockAt(parentFd: number, name: string, label: string): OpenedExclusiveLock {
   const target = childPath(parentFd, name);
   choose(
@@ -1182,9 +1364,11 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
   );
   const guard = requireReclaimGuard(parentFd, name, label, 'admission');
   let ownedFd: number | undefined;
+
   const fd = withReclaimedEntryCleanup(
     () => {
       let createdFd: number;
+
       try {
         createdFd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
       } catch (error) {
@@ -1192,21 +1376,26 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
           throw new SafeRepositoryLockContentionError(label, error);
         throw error;
       }
+
       ownedFd = createdFd;
+
       try {
         publishOwnedLockPayload(createdFd, label);
       } catch (error) {
         ownedFd = undefined;
         throw error;
       }
+
       return createdFd;
     },
     () => {
       const released = Result.fromThrowable(() => releaseReclaimGuard(guard, label))();
+
       if (released.isErr()) {
         if (ownedFd === undefined) throw released.error;
         const closed = Result.fromThrowable(() => closeQuietly(ownedFd as number))();
         ownedFd = undefined;
+
         if (closed.isErr())
           throw new AggregateError([released.error, closed.error], 'Lock guard release and descriptor close failed', {
             cause: released.error,
@@ -1215,17 +1404,22 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
       }
     },
   );
+
   ownedFd = undefined;
+
   return { fd, parentFd, name };
 }
+
 function openExclusiveLock(root: string, target: string, label: string): OpenedExclusiveLock {
   const parent = openParent(root, safeRelative(root, target, label), label);
   const opened = { succeeded: false };
+
   return withReclaimedEntryCleanup(
     () => {
       const lockName = resourceLockName(parent.name);
       const lock = openExclusiveLockAt(parent.fd, lockName, label);
       opened.succeeded = true;
+
       return lock;
     },
     () =>
@@ -1236,25 +1430,31 @@ function openExclusiveLock(root: string, target: string, label: string): OpenedE
       ),
   );
 }
+
 function resourceLockName(resourceName: string): string {
   // Leave 56 bytes for the longest reclaim-guard quarantine component.
   const sidecar = resourceName + '.lock';
+
   return Buffer.byteLength(sidecar, 'utf8') <= 199
     ? sidecar
     : '.vida-resource-lock-' + createHash('sha256').update(resourceName, 'utf8').digest('hex') + '.lock';
 }
+
 function releaseExclusiveLock(parentFd: number, name: string, fd: number): void {
   const guard = requireReclaimGuard(parentFd, name, 'exclusive lock release', 'release');
+
   return withReclaimedEntryCleanup(
     () => {
       const owner = fstatSync(fd, { bigint: true });
       let currentFd: number;
+
       try {
         currentFd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
       } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
         throw error;
       }
+
       withReclaimedEntryCleanup(
         () =>
           choose(
@@ -1281,6 +1481,7 @@ function releaseExclusiveLock(parentFd: number, name: string, fd: number): void 
     () => releaseReclaimGuard(guard, 'exclusive lock release'),
   );
 }
+
 function readBoundedBuffer(
   fd: number,
   label: string,
@@ -1294,15 +1495,19 @@ function readBoundedBuffer(
   const chunks: Buffer[] = [];
   let total = 0;
   let used = 0;
+
   while (true) {
     const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
     total += bytesRead;
     used += bytesRead;
     reject(total > limit, label + ' exceeds the bounded repository read size');
+
     if (bytesRead === 0) {
       if (used > 0) chunks.push(buffer.subarray(0, used));
+
       return Buffer.concat(chunks, total);
     }
+
     if (used === buffer.length) {
       chunks.push(buffer);
       buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
@@ -1310,6 +1515,7 @@ function readBoundedBuffer(
     }
   }
 }
+
 function digestPinnedFile(
   fd: number,
   before: BigIntStats,
@@ -1321,6 +1527,7 @@ function digestPinnedFile(
   const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
   const hash = createHash('sha256');
   let offset = 0;
+
   while (offset < size) {
     const count = readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), null);
     reject(count === 0, label + ' ended before the observed file size');
@@ -1329,32 +1536,42 @@ function digestPinnedFile(
     consume?.(chunk);
     offset += count;
   }
+
   reject(readSync(fd, buffer, 0, 1, null) !== 0, label + ' file grew during capture');
+
   return {
     size,
     sha256: hash.digest('hex'),
     version: [before.dev, before.ino, before.nlink, before.size, before.mtimeNs, before.ctimeNs].join('/'),
   };
 }
+
 function readExactPrefix(fd: number, label: string, length: number): Buffer {
   const prefix = Buffer.allocUnsafe(captureReadLimit(length));
   let offset = 0;
+
   while (offset < prefix.length) {
     const read = readSync(fd, prefix, offset, prefix.length - offset, null);
     reject(read === 0, label + ' prefix is shorter than requested');
     offset += read;
   }
+
   return prefix;
 }
+
 function readBoundedText(fd: number, label: string): string {
   return readBoundedBuffer(fd, label).toString('utf8');
 }
+
 function assertAncestorChain(root: string, label: string): void {
   let cursor = path.resolve(root);
+
   const chain = Array.from({ length: 64 }, () => {
     cursor = path.dirname(cursor);
+
     return cursor;
   });
+
   chain
     .filter((cursor, index) => any(index === 0, chain[index - 1] !== cursor))
     .forEach((cursor) => {
@@ -1362,6 +1579,7 @@ function assertAncestorChain(root: string, label: string): void {
       reject(any(stats.isSymbolicLink(), !stats.isDirectory()), label + ' has an unsafe ancestor: ' + cursor);
     });
 }
+
 function safeRelative(root: string, target: string, label: string): string[] {
   reject(any(/[<>"|?*]/.test(root), /[<>"|?*]/.test(target)), label + ' contains Win32-forbidden filename characters');
   reject(any(/\p{Cc}/u.test(root), /\p{Cc}/u.test(target)), label + ' contains control characters');
@@ -1386,28 +1604,36 @@ function safeRelative(root: string, target: string, label: string): string[] {
     ),
     label + ' contains an unsafe path segment',
   );
+
   return segments;
 }
+
 function closeQuietly(fd: number): void {
   closeSync(fd);
 }
+
 function regularFile(stats: BigIntStats, label: string): void {
   reject(any(!stats.isFile(), stats.nlink !== 1n), `${label} must be a regular single-link file`);
 }
+
 function boundedStatSize(stats: BigIntStats, limit: number, label: string): number {
   const maximum = BigInt(limit);
   reject(stats.size > maximum, label + ' exceeds the bounded repository read size');
+
   return Number(stats.size);
 }
+
 function directoryHandle(root: string, label: string): number {
   reject(!linuxHandleProvider, `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
   const fd = openSync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
+
   try {
     reject(
       realpathSync(`/proc/self/fd/${fd}`) !== path.resolve(root),
       `${label} root identity changed during no-follow open`,
     );
+
     return fd;
   } finally {
     choose(
@@ -1417,16 +1643,21 @@ function directoryHandle(root: string, label: string): number {
     );
   }
 }
+
 function childPath(fd: number, segment: string): string {
   return `/proc/self/fd/${fd}/${segment}`;
 }
+
 function openParent(root: string, segments: readonly string[], label: string): { fd: number; name: string } {
   reject(segments.length < 1, `${label} target is empty`);
+
   const fd = walkDirectories(root, segments.slice(0, -1), label, (parentFd, segment) =>
     openSync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
   );
+
   return { fd, name: segments.at(-1)! };
 }
+
 function walkDirectories(
   root: string,
   segments: readonly string[],
@@ -1434,9 +1665,11 @@ function walkDirectories(
   openNext: (parentFd: number, segment: string) => number,
 ): number {
   let currentFd = directoryHandle(root, label);
+
   try {
     for (const segment of segments) {
       let nextFd = -1;
+
       try {
         nextFd = openNext(currentFd, segment);
         closeQuietly(currentFd);
@@ -1444,15 +1677,19 @@ function walkDirectories(
         if (nextFd >= 0) closeQuietly(nextFd);
         throw error;
       }
+
       currentFd = nextFd;
     }
+
     const result = currentFd;
     currentFd = -1;
+
     return result;
   } finally {
     if (currentFd >= 0) closeQuietly(currentFd);
   }
 }
+
 function openFile(
   root: string,
   segments: readonly string[],
@@ -1464,8 +1701,10 @@ function openFile(
   const parent = openParent(root, segments, label);
   const extra = Number(nonBlocking) * nonBlockingFlag;
   const opened = { fd: -1, parentFd: parent.fd };
+
   try {
     opened.fd = openSync(childPath(parent.fd, parent.name), flags | noFollow | extra, mode);
+
     return opened;
   } finally {
     choose(
@@ -1475,8 +1714,11 @@ function openFile(
     );
   }
 }
+
 type CaptureFileIdentity = Pick<BigIntStats, 'dev' | 'ino' | 'mode' | 'nlink' | 'size' | 'ctimeNs' | 'mtimeNs'>;
+
 type CaptureDirectoryIdentity = Pick<BigIntStats, 'dev' | 'ino' | 'mode'>;
+
 const captureFileFields = [
   'dev',
   'ino',
@@ -1486,6 +1728,7 @@ const captureFileFields = [
   'ctimeNs',
   'mtimeNs',
 ] as const satisfies readonly (keyof CaptureFileIdentity)[];
+
 const captureDirectoryFields = ['dev', 'ino', 'mode'] as const satisfies readonly (keyof CaptureDirectoryIdentity)[];
 
 function sameCaptureMetadata<Field extends keyof BigIntStats>(
@@ -1495,6 +1738,7 @@ function sameCaptureMetadata<Field extends keyof BigIntStats>(
 ): boolean {
   return fields.every((field) => left[field] === right[field]);
 }
+
 function observedFileIdentity(stats: BigIntStats, label: string): string {
   reject(!stats.isFile() || stats.isSymbolicLink(), label + ' must be a regular file');
   reject(
@@ -1505,11 +1749,14 @@ function observedFileIdentity(stats: BigIntStats, label: string): string {
     stats.ino === 0n || (process.platform === 'win32' && stats.dev === 0n) || stats.birthtimeNs <= 0n,
     label + ' identity is unavailable',
   );
+
   return JSON.stringify({ birthtime_ns: String(stats.birthtimeNs), dev: String(stats.dev), ino: String(stats.ino) });
 }
+
 function assertObservedFileIdentity(expected: string, stats: BigIntStats, label: string): void {
   reject(observedFileIdentity(stats, label) !== expected, label + ' file identity changed');
 }
+
 function linuxObserveFileIdentity(root: string, target: string, label: string): string {
   assertFsSafeNativeCreateEnabled(label);
   assertLinuxNativeProviderCurrent(label);
@@ -1517,6 +1764,7 @@ function linuxObserveFileIdentity(root: string, target: string, label: string): 
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
   let fd = -1;
+
   try {
     const parentStats = fstatSync(parent.fd, { bigint: true });
     assertCaptureIdle(parent.fd, parent.name, label);
@@ -1535,6 +1783,7 @@ function linuxObserveFileIdentity(root: string, target: string, label: string): 
     );
     assertFsSafeNativeCreateEnabled(label);
     assertLinuxNativeProviderCurrent(label);
+
     return identity;
   } finally {
     try {
@@ -1544,6 +1793,7 @@ function linuxObserveFileIdentity(root: string, target: string, label: string): 
     }
   }
 }
+
 function captureDirectoryChain(
   root: string,
   directories: readonly string[],
@@ -1551,6 +1801,7 @@ function captureDirectoryChain(
 ): CaptureDirectoryIdentity[] {
   const chain: CaptureDirectoryIdentity[] = [];
   let rootRecorded = false;
+
   const finalFd = walkDirectories(root, directories, label, (parentFd, segment) => {
     if (!rootRecorded) {
       const rootStat = fstatSync(parentFd, { bigint: true });
@@ -1558,36 +1809,44 @@ function captureDirectoryChain(
       chain.push(rootStat);
       rootRecorded = true;
     }
+
     const childFd = openSync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow);
+
     try {
       const stats = fstatSync(childFd, { bigint: true });
       reject(!stats.isDirectory(), label + ' ancestor must be a directory');
       chain.push(stats);
+
       return childFd;
     } catch (error) {
       closeQuietly(childFd);
       throw error;
     }
   });
+
   try {
     if (!rootRecorded) {
       const rootStat = fstatSync(finalFd, { bigint: true });
       reject(!rootStat.isDirectory(), label + ' root must be a directory');
       chain.push(rootStat);
     }
+
     return chain;
   } finally {
     closeQuietly(finalFd);
   }
 }
+
 function assertCaptureIdle(parentFd: number, targetName: string, label: string): void {
   const lockName = linuxCasLockName(targetName);
+
   if (linuxFileExistsAtParent(parentFd, lockName))
     throw new SafeRepositoryLockContentionError(
       label,
       undefined,
       `safe repository access unavailable: ${label} has an active CAS writer`,
     );
+
   if (reclaimGuardStats(parentFd, lockName + '.reclaim', label) !== null)
     throw new SafeRepositoryLockContentionError(
       label,
@@ -1597,12 +1856,14 @@ function assertCaptureIdle(parentFd: number, targetName: string, label: string):
   rejectRetainedLockQuarantine(parentFd, lockName, label, 'admission');
   rejectLinuxOrphanBackups(parentFd, targetName, label);
 }
+
 function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string, capture: PinnedCapture<T>): T {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
   let fd = -1;
+
   try {
     const openedParent = fstatSync(parent.fd, { bigint: true });
     assertCaptureIdle(parent.fd, parent.name, label);
@@ -1632,6 +1893,7 @@ function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string
         !sameCaptureMetadata(openedParent, afterChain.at(-1)!, captureDirectoryFields),
       label + ' root or parent-chain identity changed during capture',
     );
+
     return captured;
   } finally {
     try {
@@ -1650,6 +1912,7 @@ function linuxReadVerifiedCaptureBytes(
   prefixLength?: number,
 ): Buffer {
   const maximum = captureReadLimit(limit);
+
   return linuxCaptureVerifiedFile(root, target, label, {
     read: (fd, before) =>
       prefixLength === undefined
@@ -1665,12 +1928,14 @@ function linuxReadVerifiedCaptureBytes(
 
 function readBytesUnlocked(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
   const parent = openParent(root, safeRelative(root, target, label), label);
+
   try {
     return readBytesAtParent(parent.fd, parent.name, label, { limit });
   } finally {
     closeQuietly(parent.fd);
   }
 }
+
 function readBytesAtParent(
   parentFd: number,
   name: string,
@@ -1690,59 +1955,74 @@ function readBytesAtParent(
   { limit = maxRepositoryReadBytes, allowMissing = false }: { limit?: number; allowMissing?: boolean } = {},
 ): Buffer | null {
   let fd: number;
+
   try {
     fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
   } catch (error) {
     if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+
   try {
     const stats = fstatSync(fd, { bigint: true });
     regularFile(stats, label);
+
     return readBoundedBuffer(fd, label, limit, false, boundedStatSize(stats, limit, label));
   } finally {
     closeQuietly(fd);
   }
 }
+
 function linuxCasLockName(targetName: string): string {
   return resourceLockName('.' + targetName + '.cas');
 }
+
 function linuxCasSiblingStem(targetName: string): string {
   // Reserve UUID, suffix and the longest cleanup quarantine component.
   return Buffer.byteLength(targetName, 'utf8') <= 153
     ? targetName
     : 'vida-cas-' + createHash('sha256').update(targetName, 'utf8').digest('hex');
 }
+
 function linuxOrphanBackupNames(parentFd: number, targetName: string): string[] {
   const siblingStem = linuxCasSiblingStem(targetName);
   const candidates: Array<readonly [string, string]> = [[targetName, 'cas-old']];
+
   if (siblingStem !== targetName) candidates.push([siblingStem, 'cas-old-hashed']);
+
   const patterns = candidates.map(([stem, suffix]) => {
     const escaped = stem.replace(/[\^$.*+?()[\]{}|]/g, '\\$&');
+
     return new RegExp('^[.]' + escaped + '[.][0-9a-f-]{36}[.]' + suffix + '$');
   });
+
   return readdirSync(childPath(parentFd, '.')).filter((name) => patterns.some((pattern) => pattern.test(name)));
 }
+
 function rejectLinuxOrphanBackups(parentFd: number, targetName: string, label: string): void {
   reject(
     linuxOrphanBackupNames(parentFd, targetName).length > 0,
     label + ' is blocked by an unresolved private backup; target recovery is required',
   );
 }
+
 type LinuxCasLock = {
   readonly parentFd: number;
   readonly name: string;
   readonly lockName: string;
   readonly lockFd: number;
 };
+
 function acquireLinuxCasLock(root: string, target: string, label: string): LinuxCasLock {
   const parent = openParent(root, safeRelative(root, target, label), label);
   const opened = { succeeded: false };
+
   return withReclaimedEntryCleanup(
     () => {
       const lockName = linuxCasLockName(parent.name);
       const lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
       opened.succeeded = true;
+
       return { parentFd: parent.fd, name: parent.name, lockName, lockFd };
     },
     () =>
@@ -1753,9 +2033,11 @@ function acquireLinuxCasLock(root: string, target: string, label: string): Linux
       ),
   );
 }
+
 function releaseLinuxCasLock(lock: LinuxCasLock, release: boolean): void {
   finalizeOwnedLock(lock.parentFd, lock.lockName, lock.lockFd, release, []);
 }
+
 function finalizeOwnedLock(
   parentFd: number,
   name: string,
@@ -1770,6 +2052,7 @@ function finalizeOwnedLock(
       failures.push(error);
     }
   }
+
   for (const fd of [lockFd, parentFd]) {
     try {
       closeQuietly(fd);
@@ -1777,11 +2060,14 @@ function finalizeOwnedLock(
       failures.push(error);
     }
   }
+
   if (failures.length === 1) throw failures[0];
+
   if (failures.length > 1) {
     throw new AggregateError(failures, 'Owned lock operation or cleanup failed', { cause: failures[0] });
   }
 }
+
 function withLinuxCasLocks<T>(
   root: string,
   targets: readonly { readonly target: string; readonly label: string }[],
@@ -1790,10 +2076,12 @@ function withLinuxCasLocks<T>(
   const ordered = targets
     .map((item) => ({ ...item, key: safeRelative(root, item.target, item.label).join('/') }))
     .sort((left, right) => left.key.localeCompare(right.key));
+
   const locks: LinuxCasLock[] = [];
   const lockKeys = new Set<string>();
   const failures: unknown[] = [];
   let result!: T;
+
   try {
     for (const item of ordered) {
       if (lockKeys.has(item.key)) continue;
@@ -1802,10 +2090,12 @@ function withLinuxCasLocks<T>(
       lockKeys.add(item.key);
       rejectLinuxOrphanBackups(lock.parentFd, lock.name, item.label);
     }
+
     result = operation(locks);
   } catch (error) {
     failures.push(error);
   }
+
   for (const lock of locks.reverse()) {
     try {
       releaseLinuxCasLock(lock, true);
@@ -1813,38 +2103,50 @@ function withLinuxCasLocks<T>(
       failures.push(error);
     }
   }
+
   if (failures.length === 1) throw failures[0];
+
   if (failures.length > 1) {
     const cleanup = failures[1];
     throw new AggregateError(failures, cleanup instanceof Error ? cleanup.message : 'Linux CAS lock cleanup failed');
   }
+
   return result;
 }
+
 function readText(root: string, target: string, label: string): string {
   return readBytes(root, target, label).toString('utf8');
 }
+
 function readBytes(root: string, target: string, label: string): Buffer {
   return withLinuxCasLocks(root, [{ target, label }], (locks) => {
     // The single target is acquired before invoking the callback; acquisition failure never calls it.
     const lock = locks[0]!;
+
     return readBytesAtParent(lock.parentFd, lock.name, label);
   });
 }
 
 function linuxReadStableBytes(root: string, target: string, label: string): Buffer | null {
   let acquired = false;
+
   try {
     return withLinuxCasLocks(root, [{ target, label }], (locks) => {
       acquired = true;
       const lock = locks[0]!;
       const first = readBytesAtParent(lock.parentFd, lock.name, label, { allowMissing: true });
+
       if (first === null) {
         reject(linuxFileExistsAtParent(lock.parentFd, lock.name), 'scoped source appeared during snapshot');
+
         return null;
       }
+
       const second = readBytesAtParent(lock.parentFd, lock.name, label, { allowMissing: true });
+
       if (second === null) fail('scoped source disappeared during snapshot');
       reject(!first.equals(second), 'scoped source changed during snapshot');
+
       return first;
     });
   } catch (error) {
@@ -1854,44 +2156,58 @@ function linuxReadStableBytes(root: string, target: string, label: string): Buff
         linuxFileExists(root, target, label) || linuxFileExists(root, target, label),
         'scoped source appeared during snapshot',
       );
+
       return null;
     }
+
     throw error;
   }
 }
+
 function openOrCreateDirectoryAt(parentFd: number, segment: string): number {
   const target = childPath(parentFd, segment);
+
   try {
     return openSync(target, fsConstants.O_RDONLY | directoryFlag | noFollow);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+
     try {
       mkdirSync(target, 0o700);
     } catch (mkdirError) {
       if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') throw mkdirError;
     }
+
     fsyncSync(parentFd);
+
     return openSync(target, fsConstants.O_RDONLY | directoryFlag | noFollow);
   }
 }
+
 function ensureDirectory(root: string, target: string, label: string): string {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
   const fd = walkDirectories(root, segments, label, openOrCreateDirectoryAt);
   closeQuietly(fd);
+
   return path.resolve(root, target);
 }
+
 function openDirectory(root: string, target: string, label: string): number {
   const segments = target === '.' ? [] : safeRelative(root, target, label);
+
   return walkDirectories(root, segments, label, (parentFd, segment) =>
     openSync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
   );
 }
+
 function linuxDirectoryIdentity(root: string, target: string, label: string): string {
   const fd = openDirectory(root, target, label);
+
   try {
     const stats = fstatSync(fd, { bigint: true });
     reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
+
     return JSON.stringify({
       birthtime_ns: String(stats.birthtimeNs),
       dev: String(stats.dev),
@@ -1902,6 +2218,7 @@ function linuxDirectoryIdentity(root: string, target: string, label: string): st
     closeQuietly(fd);
   }
 }
+
 function windowsDirectoryIdentity(root: string, target: string, label: string): string {
   const absolute = target === '.' ? root : fsSafeAbsolute(root, target, label);
   assertNoSymlinkParentsSync({
@@ -1913,6 +2230,7 @@ function windowsDirectoryIdentity(root: string, target: string, label: string): 
   });
   const stats = lstatSync(absolute, { bigint: true });
   reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
+
   return JSON.stringify({
     birthtime_ns: String(stats.birthtimeNs),
     dev: String(stats.dev),
@@ -1920,6 +2238,7 @@ function windowsDirectoryIdentity(root: string, target: string, label: string): 
     mode: String(stats.mode),
   });
 }
+
 function directoryIdentity(root: string, target: string, label: string): string {
   return choose(
     linuxHandleProvider,
@@ -1927,20 +2246,26 @@ function directoryIdentity(root: string, target: string, label: string): string 
     () => windowsDirectoryIdentity(root, target, label),
   );
 }
+
 function repositoryContentBytes(contents: string | Uint8Array, label: string): Buffer {
   reject(typeof contents !== 'string' && !(contents instanceof Uint8Array), label + ' content type is invalid');
+
   return typeof contents === 'string' ? Buffer.from(contents, 'utf8') : Buffer.from(contents);
 }
+
 function boundedContentBytes(contents: string | Uint8Array, label: string): Buffer {
   const bytes = repositoryContentBytes(contents, label);
   reject(
     bytes.length > maxRepositoryReadBytes,
     label + ' replacement content exceeds the bounded repository read size',
   );
+
   return bytes;
 }
+
 function writeExclusiveUnlocked(root: string, target: string, contents: string | Uint8Array, label: string): void {
   const bytes = boundedContentBytes(contents, label);
+
   const opened = openFile(
     root,
     safeRelative(root, target, label),
@@ -1948,6 +2273,7 @@ function writeExclusiveUnlocked(root: string, target: string, contents: string |
     fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
     0o600,
   );
+
   try {
     writeFileSync(opened.fd, bytes);
     fsyncSync(opened.fd);
@@ -1957,21 +2283,27 @@ function writeExclusiveUnlocked(root: string, target: string, contents: string |
     closeQuietly(opened.parentFd);
   }
 }
+
 function writeExclusive(root: string, target: string, contents: string | Uint8Array, label: string): void {
   withLinuxCasLocks(root, [{ target, label }], () => writeExclusiveUnlocked(root, target, contents, label));
 }
+
 function withExclusiveLock<T>(root: string, target: string, label: string, operation: () => T): T {
   const opened = openExclusiveLock(root, target, label);
   const failures: unknown[] = [];
   let result!: T;
+
   try {
     result = operation();
   } catch (error) {
     failures.push(error);
   }
+
   finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, true, failures);
+
   return result;
 }
+
 async function withExclusiveLockAsync<T>(
   root: string,
   target: string,
@@ -1981,33 +2313,42 @@ async function withExclusiveLockAsync<T>(
   const opened = openExclusiveLock(root, target, label);
   const failures: unknown[] = [];
   let result!: T;
+
   try {
     result = await operation();
   } catch (error) {
     failures.push(error);
   }
+
   finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, true, failures);
+
   return result;
 }
+
 function rawHash(value: string | Buffer): string {
   const bytes = choose<Buffer>(
     typeof value === 'string',
     () => Buffer.from(value as string, 'utf8'),
     () => value as Buffer,
   );
+
   return createHash('sha256').update(bytes).digest('hex');
 }
+
 function writeCopiedChunk(fd: number, buffer: Buffer, bytes: number, position: number, label: string): void {
   let written = 0;
+
   while (written < bytes) {
     const count = writeSync(fd, buffer, written, bytes - written, position + written);
     reject(count <= 0, label + ' exclusive copy made no write progress');
     written += count;
   }
 }
+
 function copyBoundedDescriptors(sourceFd: number, targetFd: number, label: string): void {
   let position = 0;
   const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
+
   while (true) {
     const bytes = readSync(
       sourceFd,
@@ -2016,29 +2357,36 @@ function copyBoundedDescriptors(sourceFd: number, targetFd: number, label: strin
       Math.min(buffer.length, maxRepositoryReadBytes - position + 1),
       position,
     );
+
     reject(
       position + bytes > maxRepositoryReadBytes,
       label + ' exclusive copy exceeds the bounded repository read size',
     );
+
     if (bytes === 0) return;
     writeCopiedChunk(targetFd, buffer, bytes, position, label);
     position += bytes;
   }
 }
+
 function copyFileExclusiveAt(sourceFd: number, parentFd: number, name: string, label: string): number {
   const sourceStats = fstatSync(sourceFd, { bigint: true });
   regularFile(sourceStats, label + ' copy source');
   boundedStatSize(sourceStats, maxRepositoryReadBytes, label + ' copy source');
+
   const fd = openSync(
     childPath(parentFd, name),
     fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
     0o600,
   );
+
   const created = fstatSync(fd, { bigint: true });
+
   try {
     regularFile(created, label + ' copy target');
     copyBoundedDescriptors(sourceFd, fd, label);
     fsyncSync(fd);
+
     return fd;
   } catch (error) {
     try {
@@ -2053,11 +2401,14 @@ function copyFileExclusiveAt(sourceFd: number, parentFd: number, name: string, l
     } finally {
       closeQuietly(fd);
     }
+
     throw error;
   }
 }
+
 function readableClonedFile(fd: number, parentFd: number, name: string, label: string): number {
   let opened = -1;
+
   try {
     const cloned = fstatSync(fd, { bigint: true });
     regularFile(cloned, label + ' clone target');
@@ -2066,6 +2417,7 @@ function readableClonedFile(fd: number, parentFd: number, name: string, label: s
     const current = fstatSync(opened, { bigint: true });
     regularFile(current, label + ' clone target');
     reject(!sameFileIdentity(cloned, current), label + ' clone target identity changed');
+
     return opened;
   } catch (error) {
     if (opened >= 0) closeQuietly(opened);
@@ -2074,6 +2426,7 @@ function readableClonedFile(fd: number, parentFd: number, name: string, label: s
     closeQuietly(fd);
   }
 }
+
 function cloneOrCopyExclusive(
   native: LinuxNativeBinding,
   sourceFd: number,
@@ -2082,16 +2435,21 @@ function cloneOrCopyExclusive(
   label: string,
 ): number {
   let clonedFd: number;
+
   try {
     clonedFd = native.cloneFileExclusive(sourceFd, parentFd, name);
   } catch (error) {
     // fs-safe treats reflink as optional acceleration; all copies retain exclusive descriptor-bound creation.
     const unavailable = ['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV'];
+
     if (!unavailable.includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+
     return copyFileExclusiveAt(sourceFd, parentFd, name, label);
   }
+
   return readableClonedFile(clonedFd, parentFd, name, label);
 }
+
 function verifyLinuxTargetPath(
   parentFd: number,
   name: string,
@@ -2101,6 +2459,7 @@ function verifyLinuxTargetPath(
 ): void {
   const target = childPath(parentFd, name);
   const fd = openSync(target, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
   try {
     const opened = fstatSync(fd, { bigint: true });
     const pathStats = lstatSync(target, { bigint: true });
@@ -2118,6 +2477,7 @@ function verifyLinuxTargetPath(
     closeQuietly(fd);
   }
 }
+
 function replaceAtomicLinux(root: string, target: string, expectedHash: string, contents: string, label: string): void {
   const native = linuxNativeBinding;
   reject(!native, label + ' requires the attested Linux descriptor-bound replacement primitive');
@@ -2136,11 +2496,13 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
   let operationFailed = false;
   let operationError: unknown;
   let recoveryError: unknown;
+
   try {
     lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
     recoverLinuxOrphanBackup(native as LinuxNativeBinding, parent.fd, name, expectedHash, desiredHash, label);
     const currentFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
     const initialStats = fstatSync(currentFd, { bigint: true });
+
     try {
       const stats = initialStats;
       regularFile(stats, label);
@@ -2150,6 +2512,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
         label + ' expected content hash is stale',
       );
       const backupFd = cloneOrCopyExclusive(native as LinuxNativeBinding, currentFd, parent.fd, backupName, label);
+
       try {
         backupIdentity = fstatSync(backupFd, { bigint: true });
         regularFile(backupIdentity, label + ' private backup');
@@ -2160,10 +2523,12 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
       } finally {
         closeQuietly(backupFd);
       }
+
       fsyncSync(parent.fd);
     } finally {
       closeQuietly(currentFd);
     }
+
     tempFd = openSync(
       childPath(parent.fd, tempName),
       fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
@@ -2181,6 +2546,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     tempFd = -1;
     fsyncSync(parent.fd);
     const afterFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
     try {
       const afterStats = fstatSync(afterFd, { bigint: true });
       regularFile(afterStats, label);
@@ -2192,6 +2558,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     } finally {
       closeQuietly(afterFd);
     }
+
     reject(
       !backupIdentity ||
         !moveAndRemovePinnedLock(
@@ -2210,6 +2577,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     operationError = error;
   } finally {
     let recoveryComplete = lockFd < 0;
+
     if (lockFd >= 0) {
       try {
         if (tempFd >= 0) {
@@ -2235,6 +2603,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
             tempFd = -1;
           }
         }
+
         if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
           try {
             recoverLinuxOrphanBackup(native as LinuxNativeBinding, parent.fd, name, expectedHash, desiredHash, label);
@@ -2242,6 +2611,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
             recoveryError ??= error;
           }
         }
+
         recoveryComplete =
           recoveryError === undefined &&
           linuxOrphanBackupNames(parent.fd, name).length === 0 &&
@@ -2265,15 +2635,19 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
       closeQuietly(parent.fd);
     }
   }
+
   if (operationFailed && recoveryError !== undefined)
     throw new AggregateError(
       [operationError, recoveryError],
       recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
       { cause: operationError },
     );
+
   if (operationFailed) throw operationError;
+
   if (recoveryError !== undefined) throw recoveryError;
 }
+
 function recoverLinuxOrphanBackup(
   native: LinuxNativeBinding,
   parentFd: number,
@@ -2291,11 +2665,13 @@ function recoverLinuxOrphanBackup(
       reject(names.length > 1, label + ' has multiple private backups and recovery is ambiguous');
       const backupName = names[0]!;
       const backupFd = openSync(childPath(parentFd, backupName), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
       try {
         const backupIdentity = fstatSync(backupFd, { bigint: true });
         regularFile(backupIdentity, label + ' private backup');
         const backupSize = boundedStatSize(backupIdentity, maxRepositoryReadBytes, label + ' private backup');
         const checkFd = openSync(childPath(parentFd, backupName), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
         try {
           reject(
             any(
@@ -2307,15 +2683,18 @@ function recoverLinuxOrphanBackup(
         } finally {
           closeQuietly(checkFd);
         }
+
         const targetHash = Result.fromThrowable(
           () => {
             const targetFd = openSync(
               childPath(parentFd, targetName),
               fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
             );
+
             try {
               const targetStats = fstatSync(targetFd, { bigint: true });
               regularFile(targetStats, label);
+
               return rawHash(readBoundedBuffer(targetFd, label));
             } finally {
               closeQuietly(targetFd);
@@ -2333,6 +2712,7 @@ function recoverLinuxOrphanBackup(
               },
             ),
         );
+
         reject(
           all(targetHash !== null, targetHash !== expectedHash, targetHash !== desiredHash),
           label + ' orphan backup recovery is ambiguous; the target is not the expected or committed content',
@@ -2341,6 +2721,7 @@ function recoverLinuxOrphanBackup(
           targetHash === null,
           () => {
             const restoredFd = cloneOrCopyExclusive(native, backupFd, parentFd, targetName, label);
+
             try {
               fsyncSync(restoredFd);
               const restoredStats = fstatSync(restoredFd, { bigint: true });
@@ -2357,10 +2738,12 @@ function recoverLinuxOrphanBackup(
           },
           () => undefined,
         );
+
         const currentBackupFd = openSync(
           childPath(parentFd, backupName),
           fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
         );
+
         try {
           reject(
             !sameFileIdentity(backupIdentity, fstatSync(currentBackupFd, { bigint: true })),
@@ -2388,12 +2771,15 @@ function recoverLinuxOrphanBackup(
     },
   );
 }
+
 function fsSafeRelative(root: string, target: string, label: string): string {
   return safeRelative(root, target, label).join(path.sep);
 }
+
 function fsSafeAbsolute(root: string, target: string, label: string): string {
   return path.resolve(root, fsSafeRelative(root, target, label));
 }
+
 function fsSafeOpen(
   root: string,
   target: string,
@@ -2409,19 +2795,24 @@ function fsSafeOpen(
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   const success = opened as { ok: true; fd: number; stat: Stats };
   const failure = opened as { ok: false; reason: string };
   reject(!opened.ok, `${label} fs-safe boundary rejected the target (${failure.reason})`);
+
   return { fd: success.fd, stat: success.stat };
 }
+
 function fsSafeReadBytes(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
   const opened = fsSafeOpen(root, target, label, limit);
+
   try {
     return readBoundedBuffer(opened.fd, label, limit);
   } finally {
     closeQuietly(opened.fd);
   }
 }
+
 function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boolean {
   return (
     sameFileIdentity(left, right) &&
@@ -2432,6 +2823,7 @@ function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boole
     left.mtimeNs === right.mtimeNs
   );
 }
+
 function windowsCapturePinnedFile<T>(
   root: string,
   rootFd: number,
@@ -2442,6 +2834,7 @@ function windowsCapturePinnedFile<T>(
   capture: PinnedCapture<T>,
 ): T {
   const absolute = path.join(root, relative);
+
   const checkPath = () => {
     windowsCheckReadRoot(root, rootFd, label);
     assertNoSymlinkParentsSync({
@@ -2452,15 +2845,18 @@ function windowsCapturePinnedFile<T>(
       messagePrefix: label,
     });
   };
+
   checkPath();
   let parentFd = rootFd;
   let fileFd: number | undefined;
   const parentRelative = path.dirname(relative);
+
   try {
     if (singleLink && parentRelative !== '.') {
       parentFd = binding.openBeneath(rootFd, parentRelative, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
       windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
     }
+
     fileFd = binding.openBeneath(
       parentFd,
       parentFd === rootFd ? relative : path.basename(relative),
@@ -2482,6 +2878,7 @@ function windowsCapturePinnedFile<T>(
     const captured = capture.read(fileFd, before);
     const after = fstatSync(fileFd, { bigint: true });
     checkPath();
+
     if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
     const afterPath = lstatSync(absolute, { bigint: true });
     reject(
@@ -2493,6 +2890,7 @@ function windowsCapturePinnedFile<T>(
       label + ' file changed: ' + relative,
     );
     capture.accept?.(captured, after);
+
     return captured;
   } finally {
     try {
@@ -2502,6 +2900,7 @@ function windowsCapturePinnedFile<T>(
     }
   }
 }
+
 function windowsReadPinnedFile(
   root: string,
   rootFd: number,
@@ -2516,6 +2915,7 @@ function windowsReadPinnedFile(
     read: (fd, before) => {
       if (prefixLength !== undefined) return readExactPrefix(fd, label, prefixLength);
       reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
+
       return readBoundedBuffer(fd, label, limit, false, Number(before.size));
     },
     accept: (bytes, after) => {
@@ -2526,6 +2926,7 @@ function windowsReadPinnedFile(
     },
   });
 }
+
 function withWindowsReadRoot<T>(
   root: string,
   target: string,
@@ -2534,17 +2935,21 @@ function withWindowsReadRoot<T>(
 ): T {
   const relative = safeRelative(root, target, label).join('/');
   const binding = liveQualifiedWindowsBinding();
+
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
   const rootFd = windowsOpenRoot(root, label).fd;
+
   try {
     const result = use(rootFd, relative, binding);
     reject(liveQualifiedWindowsBinding() !== binding, label + ' Windows native provider changed during read');
+
     return result;
   } finally {
     closeSync(rootFd);
   }
 }
+
 function windowsReadBytes(
   root: string,
   target: string,
@@ -2556,22 +2961,28 @@ function windowsReadBytes(
     windowsReadPinnedFile(root, fd, relative, binding, label, limit, true, prefixLength),
   );
 }
+
 function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFile) => T): T {
   const label = 'verified capture sequence';
   const binding = liveQualifiedWindowsBinding();
+
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
   const rootFd = windowsOpenRoot(root, label).fd;
   let active = true;
+
   try {
     const result = use((target, purpose, limit = maxRepositoryReadBytes) => {
       reject(!active || liveQualifiedWindowsBinding() !== binding, purpose + ' verified capture is unavailable');
       const relative = safeRelative(root, target, purpose).join('/');
       const bytes = windowsReadPinnedFile(root, rootFd, relative, binding, purpose, captureReadLimit(limit), true);
       reject(liveQualifiedWindowsBinding() !== binding, purpose + ' Windows native provider changed during read');
+
       return bytes;
     });
+
     windowsCheckReadRoot(root, rootFd, label);
+
     return result;
   } finally {
     active = false;
@@ -2591,9 +3002,11 @@ function fsSafeAssertDirectory(root: string, target: string, label: string): voi
   const stats = lstatSync(absolutePath);
   reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
 }
+
 function windowsNativeOpenFlags(flags: number): number {
   return flags | ((fsConstants as { O_CLOEXEC?: number }).O_CLOEXEC ?? 0);
 }
+
 function windowsOpenRoot(root: string, label: string): { readonly fd: number; readonly stat: Stats } {
   const opened = openRootFileSync({
     absolutePath: root,
@@ -2603,12 +3016,16 @@ function windowsOpenRoot(root: string, label: string): { readonly fd: number; re
     rejectSymlinks: true,
     allowedType: 'directory',
   });
+
   if (!opened.ok) fail(label + ' root boundary rejected: ' + opened.reason);
+
   return { fd: opened.fd, stat: opened.stat };
 }
+
 function windowsNativeRelative(root: string, target: string, label: string): string {
   return safeRelative(root, target, label).join('/');
 }
+
 function windowsOpenParent(
   root: string,
   target: string,
@@ -2624,6 +3041,7 @@ function windowsOpenParent(
   const rootHandle = windowsOpenRoot(root, label);
   let parentFd = rootHandle.fd;
   const parentRelative = segments.slice(0, -1).join('/');
+
   try {
     if (parentRelative.length > 0)
       parentFd = windowsNativeBinding!.openBeneath(
@@ -2631,6 +3049,7 @@ function windowsOpenParent(
         parentRelative,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
       ).fd;
+
     return { rootFd: rootHandle.fd, parentFd, parentRelative, basename: segments.at(-1)! };
   } catch (error) {
     if (parentFd !== rootHandle.fd) closeQuietly(parentFd);
@@ -2638,6 +3057,7 @@ function windowsOpenParent(
     throw error;
   }
 }
+
 function windowsCloseParent(opened: { readonly rootFd: number; readonly parentFd: number }): void {
   try {
     if (opened.parentFd !== opened.rootFd) closeQuietly(opened.parentFd);
@@ -2645,21 +3065,26 @@ function windowsCloseParent(opened: { readonly rootFd: number; readonly parentFd
     closeQuietly(opened.rootFd);
   }
 }
+
 const maxLargeFileBytes = 64 * 1024 * 1024;
 
 function windowsLargeProvider(label: string): WindowsNativeBinding {
   assertFsSafeNativeCreateEnabled(label);
   const binding = loadWindowsNativeBinding();
+
   if (!binding || binding !== windowsNativeBinding)
     fail(label + ' requires the currently attested Windows native provider');
+
   return binding;
 }
 
 function windowsReadOnlyMetadataProvider(label: string): WindowsNativeBinding {
   assertFsSafeNativeCreateEnabled(label);
   const binding = liveQualifiedWindowsBinding();
+
   if (!binding || binding !== windowsNativeBinding)
     fail(label + ' requires the live qualified Windows native provider');
+
   return binding;
 }
 
@@ -2667,23 +3092,29 @@ function windowsLargeChain(root: string, target: string, label: string): readonl
   const segments = safeRelative(root, target, label);
   const directories: string[] = [];
   let cursor = path.resolve(root);
+
   while (true) {
     directories.push(cursor);
     const next = path.dirname(cursor);
+
     if (next === cursor) break;
     cursor = next;
   }
+
   cursor = path.resolve(root);
+
   for (const segment of segments.slice(0, -1)) {
     cursor = path.join(cursor, segment);
     directories.push(cursor);
   }
+
   return directories.map((directory) => {
     const stats = lstatSync(directory, { bigint: true });
     reject(
       !stats.isDirectory() || stats.isSymbolicLink() || stats.dev === 0n || stats.ino === 0n || stats.birthtimeNs <= 0n,
       label + ' directory identity unavailable',
     );
+
     return JSON.stringify([
       directory,
       String(stats.dev),
@@ -2701,8 +3132,10 @@ function sameLargeChain(left: readonly string[], right: readonly string[]): bool
 function windowsDirectoryProvider(label: string): { binding: WindowsNativeBinding; rename: WindowsDirectoryRename } {
   const binding = windowsLargeProvider(label);
   const descriptor = Object.getOwnPropertyDescriptor(binding, 'renameNoReplaceWithIdentity');
+
   if (!windowsDirectoryRename || !descriptor || descriptor.value !== windowsDirectoryRename)
     fail(label + ' requires the original qualified directory rename capability');
+
   return { binding, rename: windowsDirectoryRename };
 }
 
@@ -2711,6 +3144,7 @@ function windowsDirectoryStatIdentity(stats: BigIntStats, label: string): string
     !stats.isDirectory() || stats.isSymbolicLink() || stats.dev === 0n || stats.ino === 0n || stats.birthtimeNs <= 0n,
     label + ' directory identity unavailable',
   );
+
   return JSON.stringify({
     birthtime_ns: String(stats.birthtimeNs),
     dev: String(stats.dev),
@@ -2721,12 +3155,14 @@ function windowsDirectoryStatIdentity(stats: BigIntStats, label: string): string
 
 function windowsDirectoryEntry(root: string, target: string, label: string): string | null {
   const absolute = fsSafeAbsolute(root, target, label);
+
   try {
     lstatSync(absolute, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+
   return windowsDirectoryIdentity(root, target, label);
 }
 
@@ -2753,14 +3189,17 @@ async function windowsMoveDirectoryNoReplace(
   );
   let attempted = false;
   let completed = false;
+
   try {
     const sourceBefore = windowsDirectoryEntry(root, fromPath, label);
     const targetBefore = windowsDirectoryEntry(root, toPath, label);
+
     if (sourceBefore === null && targetBefore === expected) {
       const sourceChain = windowsLargeChain(root, fromPath, label);
       const targetChain = windowsLargeChain(root, toPath, label);
       const parent = windowsOpenParent(root, toPath, label);
       let recoveryFd: number | undefined;
+
       try {
         const rootStat = fstatSync(parent.rootFd, { bigint: true });
         const parentStat = fstatSync(parent.parentFd, { bigint: true });
@@ -2786,6 +3225,7 @@ async function windowsMoveDirectoryNoReplace(
           label + ' recovery changed',
         );
         windowsDirectoryProvider(label);
+
         return 'already_moved';
       } finally {
         try {
@@ -2795,6 +3235,7 @@ async function windowsMoveDirectoryNoReplace(
         }
       }
     }
+
     reject(sourceBefore !== expected || targetBefore !== null, label + ' source/target conflict');
     const fromChain = windowsLargeChain(root, fromPath, label);
     const toChain = windowsLargeChain(root, toPath, label);
@@ -2802,6 +3243,7 @@ async function windowsMoveDirectoryNoReplace(
     let to: ReturnType<typeof windowsOpenParent> | undefined;
     let fd: number | undefined;
     let targetFd: number | undefined;
+
     try {
       to = windowsOpenParent(root, toPath, label);
       const fromRoot = fstatSync(from.rootFd, { bigint: true });
@@ -2811,6 +3253,7 @@ async function windowsMoveDirectoryNoReplace(
       fd = provider.binding.openBeneath(from.parentFd, from.basename, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
       const stat = fstatSync(fd, { bigint: true });
       const native = provider.binding.fstatIdentity(fd);
+
       const check = (): void => {
         reject(
           !native.isDirectory ||
@@ -2839,6 +3282,7 @@ async function windowsMoveDirectoryNoReplace(
           label + ' directory or parent changed',
         );
       };
+
       check();
       const current = windowsDirectoryProvider(label);
       reject(current.binding !== provider.binding || current.rename !== provider.rename, label + ' provider changed');
@@ -2876,6 +3320,7 @@ async function windowsMoveDirectoryNoReplace(
         label + ' post-move proof failed',
       );
       windowsDirectoryProvider(label);
+
       return 'moved';
     } finally {
       try {
@@ -2898,6 +3343,7 @@ async function windowsMoveDirectoryNoReplace(
         windowsDirectoryProvider(label);
         const fromChain = windowsLargeChain(root, fromPath, label);
         const toChain = windowsLargeChain(root, toPath, label);
+
         if (
           windowsDirectoryEntry(root, fromPath, label) === expected &&
           windowsDirectoryEntry(root, toPath, label) === null &&
@@ -2916,6 +3362,7 @@ async function windowsMoveDirectoryNoReplace(
           throw probeError;
       }
     }
+
     throw new SafeRepositoryMoveError(
       'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
       label + (attempted || completed ? ' move requires reconciliation' : ' state requires reconciliation'),
@@ -2942,6 +3389,7 @@ async function windowsWithLargeFile<T>(
   const chain = windowsLargeChain(root, target, label);
   const parent = windowsOpenParent(root, target, label);
   let fd: number | undefined;
+
   try {
     const rootStats = fstatSync(parent.rootFd, { bigint: true });
     const parentStats = fstatSync(parent.parentFd, { bigint: true });
@@ -2990,6 +3438,7 @@ async function windowsWithLargeFile<T>(
         !sameFileIdentity(parentStats, lstatSync(path.dirname(absolute), { bigint: true })),
       label + ' directory changed during hashing',
     );
+
     return use({ identity, size: Number(before.size), sha256: digest.digest }, parent, fd, before, chain);
   } finally {
     try {
@@ -3012,6 +3461,7 @@ async function windowsMoveLargeFileNoReplace(
   label: string,
 ): Promise<'moved' | 'already_moved'> {
   windowsLargeProvider(label);
+
   if (!expected) fail(label + ' invalid expected observation');
   const { identity, size, sha256 } = expected;
   reject(
@@ -3031,9 +3481,11 @@ async function windowsMoveLargeFileNoReplace(
   reject(fromPath.toLowerCase() === toPath.toLowerCase(), label + ' source and target must differ');
   let effectAttempted = false;
   let effectCompleted = false;
+
   try {
     const fromExists = fsSafeFileExists(root, fromPath, label);
     const toExists = fsSafeFileExists(root, toPath, label);
+
     if (!fromExists && toExists) {
       const result = await windowsWithLargeFile(root, toPath, label, (observation) => observation);
       reject(
@@ -3041,13 +3493,16 @@ async function windowsMoveLargeFileNoReplace(
         label + ' recovery identity conflict',
       );
       windowsLargeProvider(label);
+
       return 'already_moved';
     }
+
     reject(!fromExists || toExists, label + ' source/target state is conflicting');
     await windowsWithLargeFile(root, fromPath, label, (observation, from, fd, before, chain) => {
       reject(!sameLargeObservation(observation, snapshot), label + ' source observation differs');
       const toChain = windowsLargeChain(root, toPath, label);
       const to = windowsOpenParent(root, toPath, label);
+
       try {
         const targetParent = fstatSync(to.parentFd, { bigint: true });
         const targetRoot = fstatSync(to.rootFd, { bigint: true });
@@ -3079,11 +3534,13 @@ async function windowsMoveLargeFileNoReplace(
       label + ' post-move verification failed',
     );
     windowsLargeProvider(label);
+
     return 'moved';
   } catch (error) {
     try {
       if (!effectCompleted && !fsSafeFileExists(root, toPath, label) && fsSafeFileExists(root, fromPath, label)) {
         const current = await windowsWithLargeFile(root, fromPath, label, (observation) => observation);
+
         if (sameLargeObservation(current, snapshot) && !fsSafeFileExists(root, toPath, label)) {
           windowsLargeProvider(label);
           throw new SafeRepositoryMoveError(
@@ -3097,6 +3554,7 @@ async function windowsMoveLargeFileNoReplace(
       if (probeError instanceof SafeRepositoryMoveError && probeError.code === 'SAFE_REPOSITORY_MOVE_NOT_APPLIED')
         throw probeError;
     }
+
     throw new SafeRepositoryMoveError(
       'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
       label +
@@ -3105,6 +3563,7 @@ async function windowsMoveLargeFileNoReplace(
     );
   }
 }
+
 function windowsObserveFileIdentity(
   root: string,
   target: string,
@@ -3113,6 +3572,7 @@ function windowsObserveFileIdentity(
 ): string {
   const binding = provider(label);
   const absolute = fsSafeAbsolute(root, target, label);
+
   const checkParents = () => {
     assertAncestorChain(root, label);
     assertNoSymlinkParentsSync({
@@ -3123,16 +3583,20 @@ function windowsObserveFileIdentity(
       messagePrefix: label,
     });
   };
+
   const directoryKey = (stats: BigIntStats): string => {
     reject(
       !stats.isDirectory() || stats.isSymbolicLink() || stats.dev === 0n || stats.ino === 0n || stats.birthtimeNs <= 0n,
       label + ' directory identity is unavailable',
     );
+
     return JSON.stringify([String(stats.dev), String(stats.ino), String(stats.birthtimeNs)]);
   };
+
   checkParents();
   const opened = windowsOpenParent(root, target, label);
   let fd: number | undefined;
+
   try {
     const rootKey = directoryKey(fstatSync(opened.rootFd, { bigint: true }));
     const parentKey = directoryKey(fstatSync(opened.parentFd, { bigint: true }));
@@ -3155,6 +3619,7 @@ function windowsObserveFileIdentity(
       label + ' root or parent changed',
     );
     reject(provider(label) !== binding, label + ' provider changed during identity observation');
+
     return identity;
   } finally {
     try {
@@ -3164,35 +3629,45 @@ function windowsObserveFileIdentity(
     }
   }
 }
+
 function windowsWriteAll(fd: number, bytes: Buffer): void {
   let offset = 0;
+
   while (offset < bytes.byteLength) {
     const written = writeSync(fd, bytes, offset, bytes.byteLength - offset);
     reject(written <= 0, 'native Windows write made no progress');
     offset += written;
   }
 }
+
 function windowsEnsureDirectory(root: string, target: string, label: string): string {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+
   if (path.resolve(root, target) === path.resolve(root)) {
     assertAncestorChain(root, label);
+
     return path.resolve(root);
   }
+
   const relative = windowsNativeRelative(root, target, label);
   const opened = windowsOpenRoot(root, label);
+
   try {
     if (relative.length > 0) windowsNativeBinding!.mkdirBeneath(opened.fd, relative, 0o700);
     windowsDirectoryIdentity(root, target, label);
+
     return path.resolve(root, target);
   } finally {
     closeQuietly(opened.fd);
   }
 }
+
 function windowsWriteExclusive(root: string, target: string, contents: string | Uint8Array, label: string): void {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
   const opened = windowsOpenParent(root, target, label);
   let fd: number | undefined;
+
   try {
     fd = windowsNativeBinding!.openBeneath(
       opened.parentFd,
@@ -3208,6 +3683,7 @@ function windowsWriteExclusive(root: string, target: string, contents: string | 
     windowsCloseParent(opened);
   }
 }
+
 function windowsReplaceAtomicUnlocked(
   root: string,
   target: string,
@@ -3220,13 +3696,16 @@ function windowsReplaceAtomicUnlocked(
   const opened = windowsOpenParent(root, target, label);
   const tempName = '.' + opened.basename + '.' + randomUUID() + '.native.tmp';
   let tempFd: number | undefined;
+
   try {
     const currentFd = windowsNativeBinding!.openBeneath(
       opened.parentFd,
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_RDONLY),
     ).fd;
+
     let currentIdentity: BigIntStats;
+
     try {
       currentIdentity = fstatSync(currentFd, { bigint: true });
       reject(
@@ -3237,6 +3716,7 @@ function windowsReplaceAtomicUnlocked(
     } finally {
       closeQuietly(currentFd);
     }
+
     tempFd = windowsNativeBinding!.openBeneath(
       opened.parentFd,
       tempName,
@@ -3250,6 +3730,7 @@ function windowsReplaceAtomicUnlocked(
       label + ' staging must be a regular single-link file',
     );
     const inputChanged = label + ' replacement input identity or content changed';
+
     for (const [name, identity] of [
       [opened.basename, currentIdentity],
       [tempName, stagedIdentity],
@@ -3259,6 +3740,7 @@ function windowsReplaceAtomicUnlocked(
         name,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
       ).fd;
+
       try {
         const actual = fstatSync(fd, { bigint: true });
         reject(
@@ -3272,19 +3754,23 @@ function windowsReplaceAtomicUnlocked(
         closeQuietly(fd);
       }
     }
+
     try {
       windowsNativeBinding!.renameReplace(opened.parentFd, tempName, opened.parentFd, opened.basename);
     } catch (error) {
       throw new Error(
         `${label} replacement outcome unknown; retry prohibited until authoritative reconciliation: ${String(error)}`,
+        { cause: error },
       );
     }
+
     try {
       const resultFd = windowsNativeBinding!.openBeneath(
         opened.parentFd,
         opened.basename,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
       ).fd;
+
       try {
         const resultIdentity = fstatSync(resultFd, { bigint: true });
         reject(
@@ -3301,6 +3787,7 @@ function windowsReplaceAtomicUnlocked(
     } catch (error) {
       throw new Error(
         `${label} replacement outcome unknown; retry prohibited until authoritative reconciliation: ${String(error)}`,
+        { cause: error },
       );
     }
   } finally {
@@ -3309,6 +3796,7 @@ function windowsReplaceAtomicUnlocked(
     windowsCloseParent(opened);
   }
 }
+
 function windowsReplaceAtomic(
   root: string,
   target: string,
@@ -3318,6 +3806,7 @@ function windowsReplaceAtomic(
 ): void {
   fail(label + ' synchronous replacement unavailable on Windows: safe lock cleanup requires an async root handle');
 }
+
 async function windowsReplaceAtomicAsync(
   root: string,
   target: string,
@@ -3337,31 +3826,38 @@ async function windowsReplaceAtomicAsync(
     lockRoot,
   );
 }
+
 function windowsRemoveFile(root: string, target: string, label: string): void {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   fail(label + ' is unavailable on Windows: pinned native provider has no parent-handle delete primitive');
 }
+
 function windowsWithExclusiveLock<T>(root: string, target: string, label: string, _operation: () => T): T {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   fail(label + ' synchronous lock unavailable on Windows: safe cleanup requires an async root handle');
 }
+
 function windowsLockDisappearanceError(error: unknown): boolean {
   if (error instanceof FsSafeError) return error.code === 'path-mismatch';
   const denial = error as NodeJS.ErrnoException | null;
+
   return all(
     denial?.code === 'EPERM',
     denial?.syscall === 'stat',
     /^[a-z]:\\\$Extend\\\$Deleted\\[^\\]+$/i.test(denial?.path ?? ''),
   );
 }
+
 async function windowsLockIsAbsent(root: FsSafeRoot, relative: string, error: unknown): Promise<boolean> {
   if (!windowsLockDisappearanceError(error)) return false;
+
   try {
     return !(await root.exists(relative + '.lock'));
   } catch {
     return false;
   }
 }
+
 async function windowsWithExclusiveLockAsync<T>(
   root: string,
   target: string,
@@ -3381,6 +3877,7 @@ async function windowsWithExclusiveLockAsync<T>(
     requireDirectories: true,
     messagePrefix: label + ' lock acquisition',
   });
+
   const trustedRoot =
     lockRoot ??
     (await createFsSafeRoot(root, {
@@ -3389,7 +3886,9 @@ async function windowsWithExclusiveLockAsync<T>(
       mkdir: false,
       mode: 0o600,
     }));
+
   let entered = false;
+
   try {
     return await withFileLock(
       absolute,
@@ -3405,6 +3904,7 @@ async function windowsWithExclusiveLockAsync<T>(
       },
       async () => {
         entered = true;
+
         return await operation();
       },
     );
@@ -3416,6 +3916,7 @@ async function windowsWithExclusiveLockAsync<T>(
     throw error;
   }
 }
+
 function windowsMoveNoReplaceAsync(
   root: string,
   source: string,
@@ -3429,21 +3930,28 @@ function windowsMoveNoReplaceAsync(
     const sourcePath = windowsNativeRelative(root, source, label + ' source');
     const targetPath = windowsNativeRelative(root, target, label + ' target');
     reject(sourcePath === targetPath, label + ' source and target must differ');
+
     const probe = (): 'source' | 'target' | 'conflict' => {
       const sourceExists = fsSafeFileExists(root, sourcePath, label + ' source probe');
       const targetExists = fsSafeFileExists(root, targetPath, label + ' target probe');
+
       if (sourceExists && !targetExists)
         return rawHash(fsSafeReadBytes(root, sourcePath, label + ' source probe')) === expectedHash
           ? 'source'
           : 'conflict';
+
       if (!sourceExists && targetExists)
         return rawHash(fsSafeReadBytes(root, targetPath, label + ' target probe')) === expectedHash
           ? 'target'
           : 'conflict';
+
       return 'conflict';
     };
+
     const before = probe();
+
     if (before === 'target') return 'already_moved';
+
     if (before !== 'source')
       throw new SafeRepositoryMoveError(
         'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
@@ -3453,6 +3961,7 @@ function windowsMoveNoReplaceAsync(
     const to = windowsOpenParent(root, targetPath, label + ' target');
     let sourceFd: number | undefined;
     let targetFd: number | undefined;
+
     try {
       sourceFd = windowsNativeBinding!.openBeneath(
         from.parentFd,
@@ -3468,16 +3977,19 @@ function windowsMoveNoReplaceAsync(
         rawHash(readBoundedBuffer(sourceFd, label + ' source')) !== expectedHash,
         label + ' source digest changed',
       );
+
       try {
         windowsNativeBinding!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
       } catch (error) {
         const after = probe();
+
         if (after === 'target')
           throw new SafeRepositoryMoveError(
             'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
             label + ' move may have occurred, but destination identity was not verified; reconcile before retry',
             { cause: error },
           );
+
         if (after === 'source')
           throw new SafeRepositoryMoveError(
             'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
@@ -3490,6 +4002,7 @@ function windowsMoveNoReplaceAsync(
           { cause: error },
         );
       }
+
       targetFd = windowsNativeBinding!.openBeneath(
         to.parentFd,
         to.basename,
@@ -3504,10 +4017,12 @@ function windowsMoveNoReplaceAsync(
           rawHash(readBoundedBuffer(targetFd, label + ' target')) !== expectedHash,
         label + ' moved target failed source identity or digest verification',
       );
+
       return 'moved';
     } catch (error) {
       if (error instanceof SafeRepositoryMoveError) throw error;
       const after = probe();
+
       if (after === 'source')
         throw new SafeRepositoryMoveError(
           'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
@@ -3523,6 +4038,7 @@ function windowsMoveNoReplaceAsync(
       );
     } finally {
       if (targetFd !== undefined) closeQuietly(targetFd);
+
       if (sourceFd !== undefined) closeQuietly(sourceFd);
       windowsCloseParent(from);
       windowsCloseParent(to);
@@ -3541,15 +4057,18 @@ function fsSafeFileExists(root: string, target: string, label: string): boolean 
     requireDirectories: true,
     messagePrefix: label,
   });
+
   try {
     const stats = lstatSync(absolutePath);
     reject(stats.isSymbolicLink(), label + ' target is a symlink');
+
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
 }
+
 function fsSafeListFiles(root: string, target: string, label: string): readonly string[] {
   // The already-qualified repository root is a valid read-only listing target.
   const absolutePath = target === '.' ? root : fsSafeAbsolute(root, target, label);
@@ -3562,12 +4081,16 @@ function fsSafeListFiles(root: string, target: string, label: string): readonly 
   });
   const stats = lstatSync(absolutePath);
   reject(any(!stats.isDirectory(), stats.isSymbolicLink()), label + ' must be a real directory');
+
   return readdirSync(absolutePath);
 }
+
 function linuxFileExistsAtParent(parentFd: number, name: string): boolean {
   let fd = -1;
+
   try {
     fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -3576,14 +4099,17 @@ function linuxFileExistsAtParent(parentFd: number, name: string): boolean {
     if (fd >= 0) closeQuietly(fd);
   }
 }
+
 function linuxFileExistsUnlocked(root: string, target: string, label: string): boolean {
   const absolute = path.resolve(root, target);
   const relative = path.relative(root, absolute);
   const segments = relative.toLowerCase() === '.git' ? ['.git'] : safeRelative(root, target, label);
   let parentFd = -1;
+
   try {
     const parent = openParent(root, segments, label);
     parentFd = parent.fd;
+
     return linuxFileExistsAtParent(parent.fd, parent.name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -3592,13 +4118,16 @@ function linuxFileExistsUnlocked(root: string, target: string, label: string): b
     if (parentFd >= 0) closeQuietly(parentFd);
   }
 }
+
 function linuxFileExists(root: string, target: string, label: string): boolean {
   // The canonical root marker is advisory metadata, never a product CAS target.
   // Probe it without writing a sidecar; all metadata byte/descendant access stays denied.
   if (target === '.git') return linuxFileExistsUnlocked(root, target, label);
+
   try {
     return withLinuxCasLocks(root, [{ target, label }], (locks) => {
       const lock = locks[0]!;
+
       return linuxFileExistsAtParent(lock.parentFd, lock.name);
     });
   } catch (error) {
@@ -3606,21 +4135,26 @@ function linuxFileExists(root: string, target: string, label: string): boolean {
     throw error;
   }
 }
+
 function linuxListFiles(root: string, target: string, label: string): readonly string[] {
   if (target === '.') return linuxObserveListFiles(root, target, label);
   const segments = safeRelative(root, target, label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
+
   try {
     directoryFd = openSync(childPath(parent.fd, parent.name), fsConstants.O_RDONLY | directoryFlag | noFollow);
+
     return readdirSync('/proc/self/fd/' + directoryFd);
   } finally {
     if (directoryFd >= 0) closeQuietly(directoryFd);
     closeQuietly(parent.fd);
   }
 }
+
 function linuxObserveEntry(parentFd: number, name: string, label: string): BigIntStats | null {
   let fd = -1;
+
   try {
     try {
       fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
@@ -3628,27 +4162,34 @@ function linuxObserveEntry(parentFd: number, name: string, label: string): BigIn
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
+
     const opened = fstatSync(fd, { bigint: true });
     const named = lstatSync(childPath(parentFd, name), { bigint: true });
     reject(!sameFileIdentity(opened, named), label + ' pathname changed during observation');
+
     return opened;
   } finally {
     if (fd >= 0) closeQuietly(fd);
   }
 }
+
 function sameObservedEntry(left: BigIntStats | null, right: BigIntStats | null): boolean {
   return left === null || right === null ? left === right : sameCaptureMetadata(left, right, captureFileFields);
 }
+
 function sameDirectoryEntries(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const first = [...left].sort();
   const second = [...right].sort();
+
   return first.every((entry, index) => entry === second[index]);
 }
+
 function linuxObserveFileExists(root: string, target: string, label: string): boolean {
   const segments = target === '.git' ? ['.git'] : safeRelative(root, target, label);
   let beforeChain: CaptureDirectoryIdentity[];
   let parent: { fd: number; name: string };
+
   try {
     beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     parent = openParent(root, segments, label);
@@ -3656,12 +4197,15 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
+
   try {
     const openedParent = fstatSync(parent.fd, { bigint: true });
+
     if (target !== '.git') assertCaptureIdle(parent.fd, parent.name, label);
     const before = linuxObserveEntry(parent.fd, parent.name, label);
     const after = linuxObserveEntry(parent.fd, parent.name, label);
     reject(!sameObservedEntry(before, after), label + ' changed during observation');
+
     if (target !== '.git') assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     reject(
@@ -3670,19 +4214,23 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
         !sameCaptureMetadata(openedParent, afterChain.at(-1)!, captureDirectoryFields),
       label + ' root or parent-chain identity changed during observation',
     );
+
     return before !== null;
   } finally {
     closeQuietly(parent.fd);
   }
 }
+
 function linuxObserveListFiles(root: string, target: string, label: string): readonly string[] {
   const observeRoot = target === '.';
   const segments = observeRoot ? ['.'] : safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
+
   try {
     const openedParent = fstatSync(parent.fd, { bigint: true });
+
     if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     directoryFd = openSync(childPath(parent.fd, parent.name), fsConstants.O_RDONLY | directoryFlag | noFollow);
     const before = fstatSync(directoryFd, { bigint: true });
@@ -3700,6 +4248,7 @@ function linuxObserveListFiles(root: string, target: string, label: string): rea
         !sameDirectoryEntries(entries, repeatedEntries),
       label + ' directory entries changed during observation',
     );
+
     if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     reject(
@@ -3708,24 +4257,29 @@ function linuxObserveListFiles(root: string, target: string, label: string): rea
         !sameCaptureMetadata(openedParent, afterChain.at(-1)!, captureDirectoryFields),
       label + ' root or parent-chain identity changed during observation',
     );
+
     return entries;
   } finally {
     if (directoryFd >= 0) closeQuietly(directoryFd);
     closeQuietly(parent.fd);
   }
 }
+
 function linuxRemoveFile(root: string, target: string, label: string): void {
   const segments = safeRelative(root, target, label);
   let parentFd = -1;
+
   try {
     const parent = openParent(root, segments, label);
     parentFd = parent.fd;
     const lockName = linuxCasLockName(parent.name);
     let lockFd = -1;
+
     try {
       lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
       rejectLinuxOrphanBackups(parent.fd, parent.name, label);
       let targetFd = -1;
+
       try {
         targetFd = openSync(childPath(parent.fd, parent.name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
         const stats = fstatSync(targetFd, { bigint: true });
@@ -3758,6 +4312,7 @@ function linuxRemoveFile(root: string, target: string, label: string): void {
     if (parentFd >= 0) closeQuietly(parentFd);
   }
 }
+
 async function linuxMoveNoReplaceAsync(
   root: string,
   source: string,
@@ -3770,6 +4325,7 @@ async function linuxMoveNoReplaceAsync(
   const sourceSegments = safeRelative(root, source, label + ' source');
   const targetSegments = safeRelative(root, target, label + ' target');
   reject(sourceSegments.join('/') === targetSegments.join('/'), label + ' source and target must differ');
+
   return withLinuxCasLocks(
     root,
     [
@@ -3779,11 +4335,15 @@ async function linuxMoveNoReplaceAsync(
     () => {
       const probe = (candidate: string): string | null => {
         if (!linuxFileExistsUnlocked(root, candidate, label + ' hash probe')) return null;
+
         return rawHash(readBytesUnlocked(root, candidate, label + ' hash probe'));
       };
+
       const sourceBefore = probe(source);
       const targetBefore = probe(target);
+
       if (sourceBefore === null && targetBefore === expectedHash) return 'already_moved';
+
       if (sourceBefore !== expectedHash || targetBefore !== null)
         throw new SafeRepositoryMoveError(
           'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
@@ -3793,6 +4353,7 @@ async function linuxMoveNoReplaceAsync(
       const to = openParent(root, targetSegments, label + ' target');
       let sourceFd = -1;
       let targetFd = -1;
+
       try {
         sourceFd = openSync(childPath(from.fd, from.name), fsConstants.O_RDONLY | noFollow);
         const sourceStats = fstatSync(sourceFd, { bigint: true });
@@ -3801,17 +4362,20 @@ async function linuxMoveNoReplaceAsync(
           rawHash(readBoundedBuffer(sourceFd, label + ' source')) !== expectedHash,
           label + ' source digest changed',
         );
+
         try {
           linuxNativeBinding!.renameNoReplace(from.fd, from.name, to.fd, to.name);
         } catch (error) {
           const sourceAfter = probe(source);
           const targetAfter = probe(target);
+
           if (sourceAfter === null && targetAfter === expectedHash)
             throw new SafeRepositoryMoveError(
               'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
               label + ' move may have occurred, but destination identity was not verified; reconcile before retry',
               { cause: error },
             );
+
           if (sourceAfter === expectedHash && targetAfter === null)
             throw new SafeRepositoryMoveError(
               'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
@@ -3824,6 +4388,7 @@ async function linuxMoveNoReplaceAsync(
             { cause: error },
           );
         }
+
         targetFd = openSync(childPath(to.fd, to.name), fsConstants.O_RDONLY | noFollow);
         const targetStats = fstatSync(targetFd, { bigint: true });
         regularFile(targetStats, label + ' target');
@@ -3836,19 +4401,23 @@ async function linuxMoveNoReplaceAsync(
           label + ' moved target digest differs',
         );
         fsyncSync(from.fd);
+
         if (!sameFileIdentity(fstatSync(from.fd, { bigint: true }), fstatSync(to.fd, { bigint: true })))
           fsyncSync(to.fd);
+
         return 'moved';
       } catch (error) {
         if (error instanceof SafeRepositoryMoveError) throw error;
         const sourceAfter = probe(source);
         const targetAfter = probe(target);
+
         if (sourceAfter === null && targetAfter === expectedHash)
           throw new SafeRepositoryMoveError(
             'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
             label + ' move occurred but post-move verification or durability failed',
             { cause: error },
           );
+
         if (sourceAfter === expectedHash && targetAfter === null)
           throw new SafeRepositoryMoveError(
             'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
@@ -3862,6 +4431,7 @@ async function linuxMoveNoReplaceAsync(
         );
       } finally {
         if (targetFd >= 0) closeQuietly(targetFd);
+
         if (sourceFd >= 0) closeQuietly(sourceFd);
         closeQuietly(from.fd);
         closeQuietly(to.fd);
@@ -3873,6 +4443,7 @@ async function linuxMoveNoReplaceAsync(
 function windowsAccess(root: string): SafeRepositoryAccess {
   let initialIdentity: string | undefined;
   let handle: Promise<FsSafeRoot> | undefined;
+
   const checkCreateCapability = (): void => {
     reject(!loadWindowsNativeBinding(), 'Windows exclusive creation requires the live pinned native provider');
     assertAncestorChain(root, 'exclusive-create root');
@@ -3880,6 +4451,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     reject(initialIdentity !== undefined && identity !== initialIdentity, 'exclusive-create root identity changed');
     initialIdentity ??= identity;
   };
+
   const createHandle = async (): Promise<FsSafeRoot> => {
     if (!handle) {
       checkCreateCapability();
@@ -3890,8 +4462,10 @@ function windowsAccess(root: string): SafeRepositoryAccess {
         mode: 0o600,
       });
     }
+
     return handle;
   };
+
   const checkParents = (target: string, label: string): string => {
     const relative = fsSafeRelative(root, target, label);
     assertNoSymlinkParentsSync({
@@ -3901,8 +4475,10 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       requireDirectories: false,
       messagePrefix: label,
     });
+
     return relative;
   };
+
   return {
     schema: 'SafeRepositoryAccess/v1',
     provider: 'fs-safe-windows',
@@ -3926,6 +4502,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     prepareExclusiveCreation: async () => {
       await createHandle();
       checkCreateCapability();
+
       return Object.freeze({
         ensureDirectory: async (target: string, label: string) => {
           const opened = await createHandle();
@@ -3934,6 +4511,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
           await opened.mkdir(relative);
           checkCreateCapability();
           fsSafeAssertDirectory(root, target, label);
+
           return path.resolve(root, relative);
         },
         writeExclusive: async (target: string, contents: string, label: string) => {
@@ -4008,6 +4586,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
+
       return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
     },
     withExclusiveLock: (target, label, operation) => windowsWithExclusiveLock(root, target, label, operation),
@@ -4015,10 +4594,12 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
+
       return windowsWithExclusiveLockAsync(root, target, label, operation, opened);
     },
     compareReserveReplace: (target, expectedHash, contents, label) => {
       windowsReplaceAtomic(root, target, expectedHash, contents, label);
+
       return {
         schema: 'NativeCompareReserveReplace/v1',
         provider: 'fs-safe-windows',
@@ -4031,6 +4612,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     },
   };
 }
+
 function compareReserveReplace(
   provider: 'linux-proc-fd' | 'fs-safe-windows',
   containment: 'kernel-atomic' | 'best-effort',
@@ -4040,6 +4622,7 @@ function compareReserveReplace(
   replace: () => void,
 ): NativeCompareReserveReplace {
   replace();
+
   return {
     schema: 'NativeCompareReserveReplace/v1',
     provider,
@@ -4050,13 +4633,16 @@ function compareReserveReplace(
     status: 'applied',
   };
 }
+
 function captureReadLimit(limit: number): number {
   reject(
     !Number.isSafeInteger(limit) || limit <= 0 || limit > maxRepositoryReadBytes,
     'capture read bound must be a positive safe integer no greater than 8 MiB',
   );
+
   return limit;
 }
+
 function canonicalRepositoryRoot(repositoryRoot: string): string {
   reject(
     any(typeof repositoryRoot !== 'string', !path.isAbsolute(repositoryRoot)),
@@ -4064,8 +4650,10 @@ function canonicalRepositoryRoot(repositoryRoot: string): string {
   );
   const resolved = path.resolve(repositoryRoot);
   reject(resolved !== repositoryRoot, 'safe repository access requires a canonical repository root');
+
   return resolved;
 }
+
 function linuxAccess(root: string): SafeRepositoryAccess {
   return {
     schema: 'SafeRepositoryAccess/v1',
@@ -4083,6 +4671,7 @@ function linuxAccess(root: string): SafeRepositoryAccess {
     assertAvailable: () => undefined,
     prepareExclusiveCreation: async () => {
       linuxDirectoryIdentity(root, '.', 'exclusive-create root');
+
       return Object.freeze({
         ensureDirectory: async (target: string, label: string) => ensureDirectory(root, target, label),
         writeExclusive: async (target: string, contents: string, label: string) =>
@@ -4123,12 +4712,14 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       assertLinuxNativeProviderCurrent(label);
       const identity = linuxDirectoryIdentity(root, '.', label);
       const bytes = boundedContentBytes(contents, label);
+
       const opened = await createFsSafeRoot(root, {
         symlinks: 'reject',
         hardlinks: 'reject',
         mkdir: false,
         mode: 0o600,
       });
+
       reject(linuxDirectoryIdentity(root, '.', label) !== identity, label + ' root changed during atomic-create setup');
       const relative = fsSafeRelative(root, target, label);
       assertFsSafeNativeCreateEnabled(label);
@@ -4155,27 +4746,36 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       ),
   };
 }
+
 export function detectSafeRepositoryAccess(repositoryRoot: string): SafeRepositoryAccess {
   const root = canonicalRepositoryRoot(repositoryRoot);
   reject(!safeRepositoryProviderAvailable, 'a native component-wise no-follow provider is not available on this host');
+
   const provider = ['fs-safe-windows', 'linux-proc-fd'][Number(Boolean(linuxHandleProvider))] as
     | 'fs-safe-windows'
     | 'linux-proc-fd';
+
   const factories = { 'fs-safe-windows': windowsAccess, 'linux-proc-fd': linuxAccess };
+
   return factories[provider](root);
 }
+
 export function requireSafeRepositoryAccess(repositoryRoot: string): SafeRepositoryAccess {
   const access = detectSafeRepositoryAccess(repositoryRoot);
   access.assertAvailable();
+
   return access;
 }
 /** Nullable exact text image for CAS/dependency capture; invalid UTF-8 is never substituted. */
+
 export function readRepositoryTextImage(access: SafeRepositoryAccess, target: string, label: string): string | null {
   const bytes = access.readStableBytes
     ? access.readStableBytes(target, label)
     : access.fileExists(target, label)
       ? access.readBytes(target, label)
       : null;
+
   return bytes === null ? null : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
+
 export const safeRepositoryProviderAvailable = linuxHandleProvider || fsSafeWindowsProvider;

@@ -37,6 +37,7 @@ function cleanupAfterPass(root: string, check: () => void): void {
     console.warn(`Retained failed coverage custody fixture: ${root}`);
     throw error;
   }
+
   rmSync(root, { recursive: true, force: true });
 }
 
@@ -52,6 +53,7 @@ function producer(shard_id: string, root: string, source: string, maximum_durati
 
 async function waitFor(check: () => boolean, timeoutMs = 1_500): Promise<void> {
   const deadline = performance.now() + timeoutMs;
+
   while (!check()) {
     if (performance.now() >= deadline) throw new Error('Timed out waiting for native producer handshake.');
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -65,12 +67,14 @@ function readMarker(root: string, name: string): string {
 test('supervisor accounts for every prepared native producer', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     // This count assertion is intentionally first: the public stub returns no outcomes.
     const group = await superviseCoverageProducers(
       [producer('one', root, 'process.exit(0);'), producer('two', root, 'process.exit(0);')],
       executionBudget(4_000, 250),
     );
+
     expect(group.outcomes).toHaveLength(2);
     expect(() => assertCoverageShardOutcomesKnown(group)).not.toThrow();
     passed = true;
@@ -83,9 +87,11 @@ test('supervisor accounts for every prepared native producer', async () => {
 test('supervisor rejects invalid group descriptors before any native launch', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const launch = producer('one', root, "require('node:fs').writeFileSync('unexpected.marker', 'launched')");
     let logFdReads = 0;
+
     const changingLogFd = {
       ...launch,
       shard_id: 'changing-log-fd',
@@ -93,6 +99,7 @@ test('supervisor rejects invalid group descriptors before any native launch', as
         return ++logFdReads <= 3 ? 0 : -1;
       },
     };
+
     for (const launches of [
       [],
       [launch, launch],
@@ -109,6 +116,7 @@ test('supervisor rejects invalid group descriptors before any native launch', as
       );
       expect(existsSync(path.join(root, 'unexpected.marker'))).toBe(false);
     }
+
     passed = true;
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
@@ -119,8 +127,10 @@ test('supervisor rejects invalid group descriptors before any native launch', as
 test('native producers overlap after a parent handshake and report exact terminal outcomes', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const gate = path.join(root, 'release');
+
     const source = (id: string, status: number) => `
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -130,6 +140,7 @@ while (!existsSync(path.join(root, 'release'))) await Bun.sleep(5);
 writeFileSync(path.join(root, '${id}.done'), String(process.pid));
 process.exit(${status});
 `;
+
     const launches = [producer('pass', root, source('pass', 0)), producer('fail', root, source('fail', 7))];
     const pending = superviseCoverageProducers(launches, executionBudget(4_500, 300));
     await waitFor(() => existsSync(path.join(root, 'pass.ready')) && existsSync(path.join(root, 'fail.ready')));
@@ -179,14 +190,17 @@ process.exit(${status});
 test('a timed out producer stays accounted alongside a held sibling', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const gate = path.join(root, 'release-sibling');
     const held = `import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; writeFileSync(path.join(root,'held.ready'),String(process.pid)); while(!existsSync(path.join(root,'release-sibling'))) await Bun.sleep(5); writeFileSync(path.join(root,'held.done'),'done');`;
     const timeout = `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'timeout.ready'),String(process.pid)); await Bun.sleep(1000);`;
+
     const pending = superviseCoverageProducers(
       [producer('timeout', root, timeout, 100), producer('held', root, held)],
       executionBudget(4_500, 300),
     );
+
     await waitFor(() => existsSync(path.join(root, 'timeout.ready')) && existsSync(path.join(root, 'held.ready')));
     await new Promise((resolve) => setTimeout(resolve, 250));
     let settled = false;
@@ -229,6 +243,7 @@ test('a timed out producer stays accounted alongside a held sibling', async () =
 test('a real signal termination is terminal but never proves resource safety', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const script = `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'signal.pid'),String(process.pid)); process.kill(process.pid,'SIGTERM');`;
     const group = await superviseCoverageProducers([producer('signaled', root, script)], executionBudget(4_000, 250));
@@ -257,6 +272,7 @@ test('a real signal termination is terminal but never proves resource safety', a
 test('live bounded grandchild keeps resource disposition unknown after its producer exits', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const child = `import { spawn } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; const ready=path.join(root,'grandchild.ready'); const gate=path.join(root,'grandchild.release'); const done=path.join(root,'grandchild.done'); const code=\`const fs=require('node:fs'); const path=require('node:path'); const ready=\${JSON.stringify(path.join(root,'grandchild.ready'))}; const gate=\${JSON.stringify(path.join(root,'grandchild.release'))}; const done=\${JSON.stringify(path.join(root,'grandchild.done'))}; fs.writeFileSync(ready,'ready'); const deadline=Date.now()+1200; const tick=()=>{if(fs.existsSync(gate)||Date.now()>=deadline){fs.writeFileSync(done,'done');return;} setTimeout(tick,5);}; tick();\`; const grandchild=spawn(process.execPath,['-e',code],{stdio:'ignore',env:{...process.env,BUN_OPTIONS:''}}); grandchild.unref(); writeFileSync(path.join(root,'grandchild.pid'),String(grandchild.pid)); while(!existsSync(ready)) await Bun.sleep(5);`;
     const group = await superviseCoverageProducers([producer('parent', root, child)], executionBudget(4_000, 250));
@@ -281,6 +297,7 @@ test('live bounded grandchild keeps resource disposition unknown after its produ
 test('an exhausted shared budget records unattempted launches without creating markers', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const launches = [
       producer(
@@ -294,6 +311,7 @@ test('an exhausted shared budget records unattempted launches without creating m
         `import { writeFileSync } from 'node:fs'; writeFileSync('never-two.marker','launched')`,
       ),
     ];
+
     const group = await superviseCoverageProducers(launches, executionBudget(1_000, 0, performance.now() - 1));
     expect(() => assertCoverageShardOutcomesKnown(group)).toThrow('coverage shard outcome is UNKNOWN');
     expect(group.outcomes).toHaveLength(2);
@@ -320,6 +338,7 @@ test('an exhausted shared budget records unattempted launches without creating m
 test('an async missing cwd remains UNKNOWN and a held sibling must terminate before disposition', async () => {
   const root = fixture();
   let passed = false;
+
   try {
     const gate = path.join(root, 'release-sibling');
     const held = `import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; writeFileSync(path.join(root,'sibling.ready'),String(process.pid)); while(!existsSync(path.join(root,'release-sibling'))) await Bun.sleep(5); writeFileSync(path.join(root,'sibling.done'),'done');`;
@@ -377,6 +396,7 @@ test('only a qualified explicit not-started spawn failure may release producer r
   const missing = spawnSync(path.join(tmpdir(), 'vida-coverage-custody-missing-executable-v937'), [], {
     encoding: 'utf8',
   });
+
   expect(missing.pid).toBe(0);
   expect(missing.status).toBeNull();
   expect(missing.signal).toBeNull();
@@ -440,8 +460,10 @@ test('operation outcome admits PASS only with complete direct success, validated
     directProducerAccounted: true,
     resourceSafeToAdvance: false as const,
   };
+
   const second = { ...first, shard_id: 'two', producer_pid: 102 };
   const group = { outcomes: [first, second], reservationSafeToRelease: true, resourceSafeToAdvance: false as const };
+
   const result = buildCoverageRunOutcome({
     run_id: 'run-1',
     selection: { mode: 'current', fingerprint: 'selection-sha' },
@@ -454,6 +476,7 @@ test('operation outcome admits PASS only with complete direct success, validated
     quality_complete: true,
     quality_passed: true,
   });
+
   expect(result).toMatchObject({
     status: 'PASS',
     retention_required: true,
@@ -576,6 +599,7 @@ test('operation outcome admits PASS only with complete direct success, validated
       quality_passed: true,
     }).status,
   ).not.toBe('PASS');
+
   const cleanupFailure = buildCoverageRunOutcome({
     run_id: 'run-1',
     selection: { mode: 'current', fingerprint: 'selection-sha' },
@@ -589,6 +613,7 @@ test('operation outcome admits PASS only with complete direct success, validated
     quality_passed: true,
     original_error: undefined,
   });
+
   expect(cleanupFailure.status).toBe('UNKNOWN');
   expect(Object.hasOwn(cleanupFailure, 'original_error')).toBe(true);
   expect(cleanupFailure.original_error_diagnostic?.kind).toBe('undefined');
@@ -607,6 +632,7 @@ test('operation outcome keeps timeout unknown, SIGKILL, and unattempted accounti
     directProducerAccounted: true,
     resourceSafeToAdvance: false as const,
   };
+
   const result = buildCoverageRunOutcome({
     run_id: 'run-2',
     selection: { mode: 'current', fingerprint: null },
@@ -620,6 +646,7 @@ test('operation outcome keeps timeout unknown, SIGKILL, and unattempted accounti
     quality_passed: null,
     original_error: new Error('producer budget ended'),
   });
+
   expect(result).toMatchObject({ status: 'UNKNOWN', retention_required: true });
   expect(result.launched_count).toBe(1);
   expect(result.unattempted_count).toBe(1);
@@ -636,6 +663,7 @@ test('operation outcome keeps timeout unknown, SIGKILL, and unattempted accounti
       message: 'producer budget ended',
     },
   });
+
   const blocked = buildCoverageRunOutcome({
     run_id: 'run-3',
     selection: { mode: 'current', fingerprint: null },
@@ -647,6 +675,7 @@ test('operation outcome keeps timeout unknown, SIGKILL, and unattempted accounti
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(blocked).toMatchObject({
     status: 'BLOCKED',
     launched_count: 0,
@@ -664,6 +693,7 @@ test('operation outcome serializes bounded diagnostics without traversing hostil
       },
     },
   );
+
   const result = buildCoverageRunOutcome({
     run_id: 'run-4',
     selection: { mode: 'current', fingerprint: null },
@@ -676,6 +706,7 @@ test('operation outcome serializes bounded diagnostics without traversing hostil
     quality_passed: null,
     original_error: hostile,
   });
+
   expect(result.original_error).toBe(hostile);
   expect(result.original_error_diagnostic).toEqual({ kind: 'object', name: null, message: null, code: null });
   expect(() => JSON.stringify(result)).not.toThrow();
@@ -695,6 +726,7 @@ test('operation outcome uses an explicit timeout observation independently from 
     resourceSafeToAdvance: false as const,
     timeout_observed: true,
   };
+
   const result = buildCoverageRunOutcome({
     run_id: 'run-5',
     selection: { mode: 'current', fingerprint: null },
@@ -707,6 +739,7 @@ test('operation outcome uses an explicit timeout observation independently from 
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(result.producer_observations).toEqual([
     { shard_id: 'timed', timeout_observed: true, sigkill_observed: false, unknown: true },
   ]);
@@ -739,6 +772,7 @@ test('direct typecheck and quality phase observations stay separate from Bun tes
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(typecheckFailure.status).toBe('FAIL');
   expect(typecheckFailure.phase_producer_observations).toMatchObject([{ phase: 'typecheck', pid: 201, status: 2 }]);
   expect(typecheckFailure.launched_count).toBe(0);
@@ -771,6 +805,7 @@ test('direct typecheck and quality phase observations stay separate from Bun tes
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(timedQuality.status).toBe('UNKNOWN');
   expect(timedQuality.phase_producer_observations).toMatchObject([
     { phase: 'quality', pid: 202, signal: 'SIGKILL', error: { code: 'ETIMEDOUT' }, timeout_observed: true },
@@ -805,6 +840,7 @@ test('direct typecheck and quality phase observations stay separate from Bun tes
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(missingTypecheck.status).toBe('UNKNOWN');
   expect(missingTypecheck.phase_producer_observations[0]).toMatchObject({
     pid: 0,
@@ -841,6 +877,7 @@ test('direct typecheck and quality phase observations stay separate from Bun tes
     quality_complete: true,
     quality_passed: false,
   });
+
   expect(qualityFailure.status).toBe('FAIL');
 });
 
@@ -857,9 +894,11 @@ test('known report rejection fails while filesystem errors remain unknown', () =
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(reportRejected).toMatchObject({ status: 'FAIL', report_rejected: true, report_validated: null });
 
   const filesystemError = Object.assign(new Error('coverage report could not be read'), { code: 'EIO' });
+
   const unknown = buildCoverageRunOutcome({
     run_id: 'report-io-unknown',
     selection: { mode: 'current', fingerprint: 'selection-sha' },
@@ -872,6 +911,7 @@ test('known report rejection fails while filesystem errors remain unknown', () =
     quality_complete: false,
     quality_passed: null,
   });
+
   expect(unknown).toMatchObject({
     status: 'UNKNOWN',
     report_rejected: false,
@@ -929,6 +969,7 @@ test('coverage lock acquisition owns a private lock file that its exact handle c
     const record: unknown = JSON.parse(bytes);
     expect(record).toMatchObject({ schema: 'VidaBunCoverageLock/v1', pid: process.pid });
     expect(bytes.endsWith('\n')).toBe(true);
+
     if (process.platform !== 'win32') expect(lstatSync(lockPath).mode & 0o777).toBe(0o600);
     expect(releaseCoverageRunLock(lock)).toBe(true);
     expect(existsSync(lockPath)).toBe(false);
@@ -967,6 +1008,7 @@ test.each(['acquire-write', 'release-mismatch', 'release-stat'] as const)(
     const outputRoot = fixture();
     cleanupAfterPass(outputRoot, () => {
       const marker = 'coverage lock close fault qualified';
+
       const result = spawnSync(
         process.execPath,
         [
@@ -1054,6 +1096,7 @@ test.each(['acquire-write', 'release-mismatch', 'release-stat'] as const)(
           env: { ...process.env, LOCK_CASE_ROOT: outputRoot, LOCK_CASE_MODE: mode },
         },
       );
+
       requireSynchronousChildSuccess(result, marker);
       expect(result.stdout.trim()).toBe(marker);
     });
@@ -1071,6 +1114,7 @@ test.each(['file', 'directory', 'symlink', 'hardlink'] as const)(
       renameSync(lockPath, originalPath);
       const replacementBytes = Buffer.from('replacement custody\n');
       const targetPath = path.join(outputRoot, 'replacement-target');
+
       if (replacement === 'file') writeFileSync(lockPath, replacementBytes);
       else if (replacement === 'directory') mkdirSync(lockPath);
       else if (replacement === 'hardlink') linkSync(originalPath, lockPath);
@@ -1082,6 +1126,7 @@ test.each(['file', 'directory', 'symlink', 'hardlink'] as const)(
 
       expect(() => releaseCoverageRunLock(lock)).toThrow(/no longer identifies the owned lock/);
       expect(readFileSync(originalPath, 'utf8')).toContain('VidaBunCoverageLock/v1');
+
       if (replacement === 'file') expect(readFileSync(lockPath)).toEqual(replacementBytes);
       else if (replacement === 'directory') expect(lstatSync(lockPath).isDirectory()).toBe(true);
       else if (replacement === 'hardlink') {

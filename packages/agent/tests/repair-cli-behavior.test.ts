@@ -49,16 +49,21 @@ const repository = path.resolve(bundle, '../..');
 const timestamp = new Date(Date.now() - 60_000).toISOString();
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex');
+
 const sealed = <T extends Record<string, unknown>>(body: T): T & { digest: string } => ({
   ...body,
   digest: canonicalJsonDigest(body),
 });
+
 const roots: string[] = [];
 const originalFsExports = { ...fs };
 const databases: Database[] = [];
 const phaseBudget = executionBudget(undefined, 1_000);
+
 type PhaseBudget = ReturnType<typeof phaseBudget.child>;
+
 type ReconcileOptions = Parameters<typeof executeReconcileArtifacts>[1];
+
 let repairOutcomeUnknown = false;
 let caseName: string | undefined;
 
@@ -77,71 +82,90 @@ function expectStringArray(actual: unknown, expected: readonly string[]): void {
 
 function parseRecord(bytes: string, description: string): Record<string, unknown> {
   const value: unknown = JSON.parse(bytes);
+
   if (!isRecord(value)) throw new Error(`${description} must be a JSON object`);
+
   return value;
 }
 
 function recordField(value: unknown, key: string, description: string): Record<string, unknown> {
   if (!isRecord(value) || !isRecord(value[key])) throw new Error(`${description}.${key} must be an object`);
+
   return value[key];
 }
 
 function valueField(value: unknown, key: string, description: string): unknown {
   if (!isRecord(value) || !(key in value)) throw new Error(`${description}.${key} is missing`);
+
   return value[key];
 }
 
 function stringField(value: unknown, key: string, description: string): string {
   if (!isRecord(value) || typeof value[key] !== 'string') throw new Error(`${description}.${key} must be a string`);
+
   return value[key];
 }
 
 function numberField(value: unknown, key: string, description: string): number {
   if (!isRecord(value) || typeof value[key] !== 'number' || !Number.isSafeInteger(value[key]))
     throw new Error(`${description}.${key} must be a safe integer`);
+
   return value[key];
 }
 
 function sqlRow(database: Database, query: string, description: string): Record<string, unknown> {
   const value: unknown = database.query(query).get();
+
   if (!isRecord(value)) throw new Error(`${description} row is missing or malformed`);
+
   return value;
 }
 
 function maintenanceStatus(store: HostStateStore): string {
   const fence = store.readMaintenanceFence();
+
   if (!fence) throw new Error('maintenance fence row is missing');
+
   return fence.status;
 }
 
 function childStderr(value: unknown): string {
   if (!isRecord(value)) throw new Error('child result is missing');
+
   if (typeof value.stderr === 'string') return value.stderr;
+
   if (Buffer.isBuffer(value.stderr)) return value.stderr.toString('utf8');
   throw new Error('child stderr is missing or malformed');
 }
 
 function arrayField(value: unknown, key: string, description: string): unknown[] {
   if (!isRecord(value) || !Array.isArray(value[key])) throw new Error(`${description}.${key} must be an array`);
+
   return value[key];
 }
 
 function arrayItem(value: unknown, index: number, description: string): unknown {
   if (!Array.isArray(value)) throw new Error(`${description} must be an array`);
   const item: unknown = value[index];
+
   if (item === undefined) throw new Error(`${description} item ${index} is missing`);
+
   return item;
 }
 
 function arrayRecord(value: unknown, index: number, description: string): Record<string, unknown> {
   const item = arrayItem(value, index, description);
+
   if (!isRecord(item)) throw new Error(`${description} item ${index} must be an object`);
+
   return item;
 }
 
 function firstItem<T>(values: readonly T[], description: string): T {
   const value = values[0];
+
   if (value === undefined) throw new Error(`${description} is empty`);
+
   return value;
 }
 
@@ -182,12 +206,14 @@ function checkedObservation(value: unknown, description: string): ObservationWit
   if (!isRecord(value) || typeof value.summary !== 'string' || typeof value.output_digest !== 'string')
     throw new Error(`${description} summary or output digest is missing`);
   expect(value.output_digest).toBe(canonicalJsonDigest(value.summary));
+
   return { ...value, summary: value.summary, output_digest: value.output_digest };
 }
 
 function researchPlan(value: unknown): ResearchPlan {
   if (!isRecord(value) || !Array.isArray(value.changes)) throw new Error('research repair plan shape invalid');
   const rawChanges: unknown[] = value.changes;
+
   const changes = rawChanges.map((change) => {
     if (
       !isRecord(change) ||
@@ -197,6 +223,7 @@ function researchPlan(value: unknown): ResearchPlan {
       typeof change.path !== 'string'
     )
       throw new Error('research repair change shape invalid');
+
     return {
       new_source_id: change.new_source_id,
       after: change.after,
@@ -204,18 +231,21 @@ function researchPlan(value: unknown): ResearchPlan {
       path: change.path,
     };
   });
+
   return { changes };
 }
 
 function synthesisPlan(value: unknown): SynthesisPlan {
   if (!isRecord(value) || !Array.isArray(value.targets)) throw new Error('synthesis repair plan shape invalid');
   const rawTargets: unknown[] = value.targets;
+
   const targets = rawTargets.map((target): SynthesisPlanTarget => {
     if (!isRecord(target)) throw new Error('synthesis repair target shape invalid');
     const observation = checkedObservation(target.after_observation, 'synthesis repair observation');
     const evidenceRefs = observation.evidence_refs;
     const workRow = target.work_row;
     const journalRow = target.journal_row;
+
     if (
       typeof target.after_record !== 'string' ||
       typeof target.path !== 'string' ||
@@ -230,6 +260,7 @@ function synthesisPlan(value: unknown): SynthesisPlan {
       typeof journalRow.payload !== 'string'
     )
       throw new Error('synthesis repair target shape invalid');
+
     return {
       after_record: target.after_record,
       after_observation: {
@@ -247,8 +278,10 @@ function synthesisPlan(value: unknown): SynthesisPlan {
       journal_row: { payload: journalRow.payload },
     };
   });
+
   if (typeof value.changelog_after !== 'string' || typeof value.changelog_before !== 'string')
     throw new Error('synthesis repair changelog shape invalid');
+
   return { targets, changelog_after: value.changelog_after, changelog_before: value.changelog_before };
 }
 
@@ -260,16 +293,21 @@ function observationCorrectionPlan(value: unknown): ObservationCorrectionPlan {
     !isStringArray(value.project_ids)
   )
     throw new Error('synthesis observation correction plan shape invalid');
+
   const originalObservation = checkedObservation(
     value.original_item.observation,
     'synthesis observation correction original observation',
   );
+
   const rawPredecessorRefs: unknown[] = value.predecessor_refs;
+
   const predecessorRefs = rawPredecessorRefs.map((entry) => {
     if (!isRecord(entry) || typeof entry.result_id !== 'string' || typeof entry.digest !== 'string')
       throw new Error('synthesis observation predecessor shape invalid');
+
     return { result_id: entry.result_id, digest: entry.digest };
   });
+
   return {
     original_item: { observation: originalObservation },
     predecessor_refs: predecessorRefs,
@@ -283,11 +321,13 @@ function parseRecords(bytes: string, description: string): Record<string, unknow
     .split('\n')
     .map((line) => parseRecord(line, description));
 }
+
 function report(stage: string, started: number, detail: Record<string, unknown> = {}): void {
   process.stderr.write(
     JSON.stringify({ stage, case: caseName, elapsed_ms: performance.now() - started, ...detail }) + '\n',
   );
 }
+
 function test(name: string, execute: (budget: PhaseBudget) => Promise<void>, timeoutMs = 5_000): void {
   return baseTest(
     name,
@@ -295,6 +335,7 @@ function test(name: string, execute: (budget: PhaseBudget) => Promise<void>, tim
       if (repairOutcomeUnknown) throw Error('Prior repair child outcome prevents fixture reuse.');
       caseName = name;
       const started = performance.now();
+
       try {
         return await execute(phaseBudget.child(timeoutMs, 250));
       } finally {
@@ -304,11 +345,15 @@ function test(name: string, execute: (budget: PhaseBudget) => Promise<void>, tim
     timeoutMs,
   );
 }
+
 async function runReconcileArtifacts(args: string[], options?: ReconcileOptions) {
   const started = performance.now();
+
   try {
     const result: unknown = await executeReconcileArtifacts(args, options);
+
     if (!isRecord(result)) throw new Error('repair CLI result must be an object');
+
     return result;
   } finally {
     report('repair operation', started, {
@@ -319,7 +364,9 @@ async function runReconcileArtifacts(args: string[], options?: ReconcileOptions)
 }
 
 type RepairFileOwner = 'plan' | 'lock' | 'journal' | 'pending';
+
 type Fault = { readonly value: unknown };
+
 interface RepairFilesystemFaults {
   readonly owner: RepairFileOwner;
   readonly openCollision?: string;
@@ -333,12 +380,18 @@ interface RepairFilesystemFaults {
 
 function fileOwner(file: string, root: string): RepairFileOwner | null {
   const absolute = path.resolve(file);
+
   if (!absolute.startsWith(`${path.resolve(root)}${path.sep}`)) return null;
   const name = path.basename(absolute);
+
   if (name === 'repair-plan.v1.json') return 'plan';
+
   if (name === 'repair-lock.v1.json') return 'lock';
+
   if (name === 'repair-journal.v1.jsonl') return 'journal';
+
   if (name.includes('.pending-')) return 'pending';
+
   return null;
 }
 
@@ -352,6 +405,7 @@ async function injectRepairFilesystemFaults(
   const descriptors = new Map<number, string>();
   const events: string[] = [];
   let renameInjected = false;
+
   const replacement = {
     ...originalFsExports,
     lstatSync: ((...args: Parameters<typeof fs.lstatSync>) => {
@@ -359,6 +413,7 @@ async function injectRepairFilesystemFaults(
         events.push('lstat');
         throw faults.lstat.value;
       }
+
       return Reflect.apply(originalFsExports.lstatSync, originalFsExports, args) as ReturnType<typeof fs.lstatSync>;
     }) as typeof fs.lstatSync,
     openSync: ((...args: Parameters<typeof fs.openSync>) => {
@@ -366,24 +421,31 @@ async function injectRepairFilesystemFaults(
         originalFsExports.writeFileSync(args[0], faults.openCollision, { flag: 'wx' });
         events.push('open-collision');
       }
+
       const fd = Reflect.apply(originalFsExports.openSync, originalFsExports, args) as number;
+
       if (fileOwner(String(args[0]), root) !== null) descriptors.set(fd, String(args[0]));
+
       return fd;
     }) as typeof fs.openSync,
     writeFileSync: ((...args: Parameters<typeof fs.writeFileSync>) => {
       const target = typeof args[0] === 'number' ? descriptors.get(args[0]) : undefined;
+
       if (target && fileOwner(target, root) === faults.owner && faults.write) {
         events.push('write');
         throw faults.write.value;
       }
+
       return Reflect.apply(originalFsExports.writeFileSync, originalFsExports, args) as void;
     }) as typeof fs.writeFileSync,
     fsyncSync: ((...args: Parameters<typeof fs.fsyncSync>) => {
       const target = descriptors.get(args[0]);
+
       if (target && fileOwner(target, root) === faults.owner && faults.fsync) {
         events.push('fsync');
         throw faults.fsync.value;
       }
+
       return Reflect.apply(originalFsExports.fsyncSync, originalFsExports, args) as void;
     }) as typeof fs.fsyncSync,
     closeSync: ((...args: Parameters<typeof fs.closeSync>) => {
@@ -391,6 +453,7 @@ async function injectRepairFilesystemFaults(
       const owner = target ? fileOwner(target, root) : null;
       Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
       descriptors.delete(args[0]);
+
       if (owner === faults.owner && faults.close) {
         events.push('close');
         throw faults.close.value;
@@ -401,10 +464,12 @@ async function injectRepairFilesystemFaults(
         events.push('unlink');
         throw faults.unlink.value;
       }
+
       return Reflect.apply(originalFsExports.unlinkSync, originalFsExports, args) as void;
     }) as typeof fs.unlinkSync,
     renameSync: ((...args: Parameters<typeof fs.renameSync>) => {
       Reflect.apply(originalFsExports.renameSync, originalFsExports, args);
+
       if (!renameInjected && fileOwner(String(args[0]), root) === faults.owner && faults.afterRename !== undefined) {
         renameInjected = true;
         originalFsExports.writeFileSync(args[0], faults.afterRename, { flag: 'wx' });
@@ -412,7 +477,9 @@ async function injectRepairFilesystemFaults(
       }
     }) as typeof fs.renameSync,
   };
+
   await mock.module('node:fs', () => replacement);
+
   return {
     events,
     async restore() {
@@ -436,6 +503,7 @@ async function repairCallOutcome(call: () => Promise<unknown>): Promise<RepairCa
 function flattenRepairErrors(error: unknown): unknown[] {
   if (!(error instanceof AggregateError) || !Array.isArray(error.errors)) return [error];
   const entries: unknown[] = error.errors;
+
   return entries.flatMap(flattenRepairErrors);
 }
 
@@ -448,19 +516,24 @@ function expectRepairFailures(outcome: RepairCallOutcome, expected: readonly unk
 
 function retainRepairFixture(root: string, reason: string): void {
   const index = roots.indexOf(root);
+
   if (index >= 0) roots.splice(index, 1);
   console.error(`repair fixture retained (${reason}): ${root}`);
 }
 
 afterEach(() => {
   const started = performance.now();
+
   if (repairOutcomeUnknown) {
     report('repair fixture retained', started, { roots: roots.length, databases: databases.length });
+
     return;
   }
+
   for (const database of databases.splice(0)) closeWorkspaceDatabaseWithAdmission(database);
   report('repair databases closed', started);
   const cleanup = performance.now();
+
   for (const root of roots.splice(0)) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -472,6 +545,7 @@ afterEach(() => {
       }
     }
   }
+
   report('repair fixture cleanup', cleanup);
 });
 
@@ -483,6 +557,7 @@ function fixture() {
   roots.push(root);
   mkdirSync(path.join(root, '.git'));
   const copiedBundle = path.join(root, 'packages/agent');
+
   for (const relative of ['agent-runtime.config.v1.yaml', 'AGENTS.md', 'AGENT.sidecar.md'])
     writeFileSync(path.join(root, relative), readFileSync(path.join(contextRoot, relative)));
   cpSync(bundle, copiedBundle, {
@@ -517,6 +592,7 @@ function fixture() {
   const workspace = deriveWorkspaceId(config.repository.repository_id, root);
   const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['packages/agent/TESTING.md']);
   report('repair fresh fixture', started);
+
   return { root, config, records, changelog, workspace, source };
 }
 
@@ -542,6 +618,7 @@ const activation = {
   | 'registry_digest'
   | 'source_digests'
 >;
+
 const completeness = {
   status: 'pass',
   required_questions: ['Which source?'],
@@ -556,6 +633,7 @@ const completeness = {
     live_check: null,
   },
 };
+
 function research(context: ReturnType<typeof fixture>, id: string, locator: string, workId = 'work-repair') {
   return sealed({
     schema: 'ResearchResult/v1',
@@ -629,13 +707,16 @@ function research(context: ReturnType<typeof fixture>, id: string, locator: stri
     updated_at: timestamp,
   });
 }
+
 function writeResearch(context: ReturnType<typeof fixture>, results: ReturnType<typeof research>[]): string[] {
   return results.map((result) => {
     const relative = `${context.records}/${result.result_id}.research.json`;
     writeFileSync(path.join(context.root, relative), json(result));
+
     return relative;
   });
 }
+
 const planning = (context: ReturnType<typeof fixture>, mode: string, extra: string[] = []): string[] => [
   '--mode',
   mode,
@@ -663,14 +744,17 @@ test('research identity dispatcher plans exact rewrites and rejects dependencies
   expect(await runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile]))).toMatchObject({
     status: 'planned',
   });
+
   const plan = researchPlan(
     parseRecord(
       readFileSync(path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json'), 'utf8'),
       'research repair plan',
     ),
   );
+
   const newIds = plan.changes.map((change) => change.new_source_id);
   expect(new Set(newIds).size).toBe(2);
+
   for (const change of plan.changes) {
     const transformed = parseRecord(change.after, 'transformed research result');
     expect(
@@ -703,6 +787,7 @@ test('research identity dispatcher plans exact rewrites and rejects dependencies
     ).toEqual([change.new_source_id, 'related']);
     expect(recordField(transformed, 'recommendation', 'research result').evidence_refs).toEqual([change.new_source_id]);
   }
+
   const before = paths.map((relative) => readFileSync(path.join(context.root, relative), 'utf8'));
   const dependent = synthesis(context, results);
   writeFileSync(path.join(context.root, `${context.records}/dependent.synthesis.json`), json(dependent));
@@ -743,6 +828,7 @@ test('research identity default CLI reports malformed parser inputs through publ
     '--records',
     path.join(root, 'records.json'),
   ]);
+
   await Promise.resolve(expect(invalidRepairId).rejects.toThrow('mode, root or repair id invalid'));
 
   const relativeRoot = executeReconcileArtifacts([
@@ -759,18 +845,21 @@ test('research identity default CLI reports malformed parser inputs through publ
     '--records',
     path.join(root, 'records.json'),
   ]);
+
   await Promise.resolve(expect(relativeRoot).rejects.toThrow('mode, root or repair id invalid'));
 });
 
 for (const missingOption of ['--project-root', '--repair-id'] as const) {
   test(`research identity repair rejects missing ${missingOption} before project effects`, async () => {
     const root = path.join(tmpdir(), `artifact-repair-missing-option-${randomUUID()}`);
+
     const args = [
       '--mode',
       'inspect',
       ...(missingOption === '--project-root' ? [] : ['--project-root', root]),
       ...(missingOption === '--repair-id' ? [] : ['--repair-id', 'repair-test']),
     ];
+
     expect(fs.existsSync(root)).toBe(false);
     await expectRejection(executeReconcileArtifacts(args), 'vida repair artifacts: mode, root or repair id invalid');
     expect(fs.existsSync(root)).toBe(false);
@@ -783,19 +872,24 @@ for (const cutoffPresent of [false, true]) {
     const selectorPath = path.join(context.root, '.agent/active-runtime-selector.v1.json');
     const selectorBefore = readFileSync(selectorPath);
     const cutoffPath = path.join(context.root, '.agent/cutover/test-setup/cutoff-witness.json');
+
     if (cutoffPresent) {
       mkdirSync(path.dirname(cutoffPath), { recursive: true });
       // Presence alone denies restore; these bytes grant no cutoff authority.
       writeFileSync(cutoffPath, 'untrusted cutoff marker\n');
     }
+
     const cutoffBefore = cutoffPresent ? readFileSync(cutoffPath) : undefined;
     const repairRoot = path.join(context.root, '.agent/work/repair-test');
     const databasePath = path.resolve(context.root, sessionHandoffDatabaseRelativePath(context.config));
     const restoreArgs = ['--mode', 'restore', '--project-root', context.root, '--repair-id', 'repair-test'];
+
     const expectedMessage = cutoffPresent
       ? 'vida repair artifacts: restore is forbidden after the first-work cutoff; resume forward'
       : 'vida reconcile artifacts: pre-cutoff restore requires a separately bound undo plan';
+
     await expectRejection(runReconcileArtifacts(restoreArgs), expectedMessage);
+
     const child = boundedSpawnSync(
       spawnSync,
       process.execPath,
@@ -803,6 +897,7 @@ for (const cutoffPresent of [false, true]) {
       { cwd: bundle, encoding: 'utf8', windowsHide: true, timeout: 15_000, budget, diagnostics: true },
       'research repair restore guard',
     );
+
     if (commandOutcomeUnknown(child)) repairOutcomeUnknown = true;
     requireTerminalCommand(child, 'research repair restore guard');
     expect(child.status).toBe(1);
@@ -812,6 +907,7 @@ for (const cutoffPresent of [false, true]) {
     expect(readFileSync(selectorPath)).toEqual(selectorBefore);
     expect(fs.existsSync(repairRoot)).toBe(false);
     expect(fs.existsSync(databasePath)).toBe(false);
+
     if (cutoffBefore !== undefined) expect(readFileSync(cutoffPath)).toEqual(cutoffBefore);
     else expect(fs.existsSync(cutoffPath)).toBe(false);
   });
@@ -864,6 +960,7 @@ test('research identity dispatcher fails closed on third-party post-plan bytes',
   await runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile]));
   const firstPath = firstItem(paths, 'research result paths');
   const secondPath = paths[1];
+
   if (!secondPath) throw new Error('second research result path is missing');
   const beforeSecond = readFileSync(path.join(context.root, secondPath), 'utf8');
   writeFileSync(path.join(context.root, firstPath), 'third-party bytes\n');
@@ -884,12 +981,14 @@ test('research identity dispatcher publishes both transformed records and exactl
   const recordsFile = path.join(context.root, 'records.json');
   writeFileSync(recordsFile, json(paths));
   await runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile]));
+
   const plan = researchPlan(
     parseRecord(
       readFileSync(path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json'), 'utf8'),
       'research repair plan',
     ),
   );
+
   const result = await runReconcileArtifacts([
     '--mode',
     'apply',
@@ -898,7 +997,9 @@ test('research identity dispatcher publishes both transformed records and exactl
     '--repair-id',
     'repair-test',
   ]);
+
   expect(result.status).toBe('complete');
+
   for (const change of plan.changes) {
     expect(readFileSync(path.join(context.root, change.path), 'utf8')).toBe(change.after);
     const transformed = parseRecord(change.after, 'transformed research result');
@@ -910,6 +1011,7 @@ test('research identity dispatcher publishes both transformed records and exactl
       ),
     ).toEqual([change.new_source_id]);
   }
+
   const events = parseRecords(readFileSync(path.join(context.root, context.changelog), 'utf8'), 'lineage event');
   expect(events.map((event) => event.document_id)).toEqual(results.map((record) => record.result_id));
   expect(events.every((event) => event.schema === 'DocumentationChangeEvent/v1')).toBe(true);
@@ -969,6 +1071,7 @@ function insert(
     .query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
     .run(...values);
 }
+
 function persisted(
   context: ReturnType<typeof fixture>,
   results: ReturnType<typeof research>[],
@@ -981,17 +1084,20 @@ function persisted(
     sessionHandoffDatabaseRelativePath(context.config),
     context.workspace,
   );
+
   databases.push(database);
   new HostStateStore(database, context.workspace);
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT, work_id TEXT, attempt INTEGER, revision INTEGER, payload TEXT, digest TEXT, PRIMARY KEY(workspace_id,work_id,attempt))',
   );
+
   const project = loadProjectSetContext(
     context.root,
     context.config,
     context.config.repository.repository_id,
     projectIds,
   );
+
   const binding = {
     repository_id: project.repository_id,
     project_ids: [...projectIds],
@@ -1013,17 +1119,22 @@ function persisted(
     schema_digest: '4'.repeat(64),
     runtime_code_digest: '5'.repeat(64),
   } satisfies WorkState['binding'];
+
   const identityKey = JSON.stringify([
     binding.repository_id,
     projectIds,
     binding.integrations_digest,
     binding.lifecycle_work_id,
   ]);
+
   const pathToRecord = `${context.records}/synthesis-test.synthesis.json`;
+
   if (record) validateResearchSynthesis(record);
+
   const observationSummary = record
     ? JSON.stringify(record)
     : JSON.stringify({ schema: 'VidaSynthesisObservationOutput/v1' });
+
   const observation = observationSchema.parse({
     schema: 'VidaSessionObservation/v1',
     action_id: 'e'.repeat(64),
@@ -1035,12 +1146,16 @@ function persisted(
     output_digest: canonicalJsonDigest(observationSummary),
     evidence_refs: ['shared'],
   });
+
   const workflowId = 'implementation_change';
   const workflow = context.config.workflows[workflowId];
+
   if (!workflow) throw new Error('synthesis fixture workflow is missing');
   const stage = workflow.stages.find((entry) => entry.kind === 'synthesize');
+
   if (!stage) throw new Error('synthesis fixture stage is missing');
   const synthesisAssignment = firstItem(stage.assignments, 'synthesis assignments');
+
   const item: {
     request: SessionBridgeRequest;
     issue_id: string;
@@ -1064,7 +1179,9 @@ function persisted(
     issue_id: observation.issue_id,
     observation,
   };
+
   const artifacts: WorkArtifactReference[] = [];
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: context.workspace,
@@ -1120,7 +1237,9 @@ function persisted(
     },
     artifacts,
   };
+
   const completed: MastraSessionLedgerState['completed'][number][] = [];
+
   const state: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: context.workspace,
@@ -1132,6 +1251,7 @@ function persisted(
     items: [item],
     completed,
   };
+
   const observedBinding = (actionId: string, issueId: string) => ({
     work_id: state.work_id,
     attempt: state.attempt,
@@ -1148,6 +1268,7 @@ function persisted(
     lease_thread_id: 'thread-test',
     lease_generation: 1,
   });
+
   const activated = (request: {
     action_id: string;
     issue_id: string;
@@ -1163,6 +1284,7 @@ function persisted(
       pointer: 'TEST-SETUP',
       timestamp,
     } satisfies Omit<ActivationUse, 'digest'>);
+
     const plan = sealed({
       schema: 'ObservedActivationUseWritePlan/v1',
       binding: observedBinding(request.action_id, request.issue_id),
@@ -1171,12 +1293,15 @@ function persisted(
       history_pre_sha256: null,
       history_sha256: sha(canonicalJson(use) + '\n'),
     } satisfies Omit<ObservedActivationUseWritePlan, 'digest'>);
+
     return {
       use,
       plan,
     };
   };
+
   item.research_activation = activated({ action_id: item.request.action_id, issue_id: item.issue_id });
+
   const normalizedPlan = (
     recordPath: string,
     recordSha: string,
@@ -1197,11 +1322,14 @@ function persisted(
       changelog_sha256: sha('\n'),
       before_digest: null,
     };
+
     return sealed(plan);
   };
+
   const releasedTicketId = 'ticket-test-released';
   const releasedClaimId = 'claim-test-released';
   const releasedResources = ['execution:work-repair'];
+
   const coordinationLedger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: context.workspace,
@@ -1275,9 +1403,12 @@ function persisted(
     rebinds: [],
     retirements: [],
   };
+
   const checkedCoordinationLedger = validateCoordinationLedgerV1(coordinationLedger);
+
   if (!checkedCoordinationLedger.ok) throw new Error('repair fixture CoordinationLedger is invalid');
   writeResearch(context, results);
+
   if (record && normalized) {
     writeFileSync(path.join(context.root, pathToRecord), json(record));
     const recordSha = sha(json(record));
@@ -1293,7 +1424,9 @@ function persisted(
       ac_ids: binding.ac_ids,
     });
   }
+
   const researchStage = workflow.stages.find((entry) => entry.produces.includes('ResearchResult/v1'));
+
   if (!researchStage) throw new Error('research fixture stage is missing');
   const researchAssignment = firstItem(researchStage.assignments, 'research assignments');
   completed.push({
@@ -1302,6 +1435,7 @@ function persisted(
       const recordPath = `${context.records}/${result.result_id}.research.json`;
       const recordSha = sha(json(result));
       const researchSummary = 'Completed research fixture observation.';
+
       const researchObservation = observationSchema.parse({
         schema: 'VidaSessionObservation/v1',
         action_id: String(index + 1).repeat(64),
@@ -1313,6 +1447,7 @@ function persisted(
         output_digest: canonicalJsonDigest(researchSummary),
         evidence_refs: ['shared'],
       });
+
       artifacts.push({
         schema: 'ResearchResult/v1',
         artifact_id: result.result_id,
@@ -1323,6 +1458,7 @@ function persisted(
         scope_id: binding.scope_id,
         ac_ids: binding.ac_ids,
       });
+
       return {
         request: requestSchema.parse({
           schema: 'VidaSessionRequest/v1',
@@ -1345,12 +1481,15 @@ function persisted(
     }),
   });
   const ledger: CoordinationLedger = coordinationLedger;
+
   const writeRows = () => {
     database.exec('DELETE FROM agent_host_state; DELETE FROM agent_host_mastra_session_ledger');
+
     const rows: readonly [string, string, number, unknown][] = [
       ['work', identityKey, work.revision, work],
       ['ledger', 'shared', ledger.revision, ledger],
     ];
+
     for (const [kind, id, revision, value] of rows)
       insert(
         database,
@@ -1365,8 +1504,10 @@ function persisted(
       [context.workspace, 'work-repair', 1, 1, canonicalJson(state), canonicalJsonDigest(state)],
     );
   };
+
   writeRows();
   closeWorkspaceDatabaseWithAdmission(database);
+
   return { item, work, state, ledger, identityKey, pathToRecord };
 }
 
@@ -1384,6 +1525,7 @@ function addSecondSynthesisRepairTarget(
   writeFileSync(path.join(context.root, relativePath), recordBytes);
   const actionId = sha(`${workId}:${record.bundle_id}`);
   const issueId = randomUUID();
+
   const observation = observationSchema.parse({
     schema: 'VidaSessionObservation/v1',
     action_id: actionId,
@@ -1395,11 +1537,13 @@ function addSecondSynthesisRepairTarget(
     output_digest: canonicalJsonDigest(JSON.stringify(record)),
     evidence_refs: ['shared'],
   });
+
   const request = requestSchema.parse({
     ...stored.item.request,
     action_id: actionId,
     run_id: 'run-repair-2',
   });
+
   const normalization = sealed({
     schema: 'ObservedSynthesisRecordPlan/v1' as const,
     binding: {
@@ -1428,7 +1572,9 @@ function addSecondSynthesisRepairTarget(
     changelog_sha256: sha('\n'),
     before_digest: null,
   });
+
   const item: MastraLedgerItem = { request, issue_id: issueId, observation, research_normalization: normalization };
+
   const state: MastraSessionLedgerState = {
     ...stored.state,
     work_id: workId,
@@ -1436,6 +1582,7 @@ function addSecondSynthesisRepairTarget(
     items: [item],
     completed: [],
   };
+
   const artifact: WorkArtifactReference = {
     schema: 'ResearchSynthesis/v1',
     artifact_id: record.bundle_id,
@@ -1446,6 +1593,7 @@ function addSecondSynthesisRepairTarget(
     scope_id: stored.work.binding.scope_id,
     ac_ids: stored.work.binding.ac_ids,
   };
+
   const work: WorkState = {
     ...stored.work,
     binding: {
@@ -1457,12 +1605,14 @@ function addSecondSynthesisRepairTarget(
     execution: { ...stored.work.execution, run_id: request.run_id },
     artifacts: [artifact],
   };
+
   const identityKey = JSON.stringify([
     work.binding.repository_id,
     work.binding.project_ids,
     work.binding.integrations_digest,
     workId,
   ]);
+
   const database = new Database(path.join(context.root, '.agent/work/session-handoff.v1.sqlite'));
   databases.push(database);
   insert(
@@ -1478,15 +1628,18 @@ function addSecondSynthesisRepairTarget(
     [context.workspace, workId, 1, 1, canonicalJson(state), canonicalJsonDigest(state)],
   );
   closeWorkspaceDatabaseWithAdmission(database);
+
   return relativePath;
 }
 
 test('synthesis qualification dispatcher freezes qualified observation and rejects active owners before any write', async () => {
   const context = fixture();
+
   const results = [
     research(context, 'research-a', 'same-source.md'),
     research(context, 'research-b', 'same-source.md'),
   ];
+
   const record = synthesis(context, results, 'work-repair', 'synthesis-test', [
     {
       conflict_id: 'conflict-1',
@@ -1495,11 +1648,14 @@ test('synthesis qualification dispatcher freezes qualified observation and rejec
       status: 'reconciled',
     },
   ]);
+
   const stored = persisted(context, results, record);
+
   const secondResults = [
     research(context, 'research-a-2', 'same-source.md', 'work-repair-2'),
     research(context, 'research-b-2', 'same-source.md', 'work-repair-2'),
   ];
+
   const secondRecord = synthesis(context, secondResults, 'work-repair-2', 'synthesis-test-2');
   const secondPath = addSecondSynthesisRepairTarget(context, stored, secondResults, secondRecord);
   const secondBefore = readFileSync(path.join(context.root, secondPath), 'utf8');
@@ -1513,15 +1669,18 @@ test('synthesis qualification dispatcher freezes qualified observation and rejec
       runReconcileArtifacts(planning(context, 'plan', ['--kind', 'synthesis-qualification'])),
     ),
   ).toMatchObject({ status: 'planned' });
+
   const plan = synthesisPlan(
     parseRecord(
       readFileSync(path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json'), 'utf8'),
       'synthesis repair plan',
     ),
   );
+
   expect(plan.targets.map((target) => target.path)).toEqual([stored.pathToRecord, secondPath].sort());
   expect(plan.targets).toHaveLength(2);
   const target = plan.targets.find((candidate) => candidate.path === stored.pathToRecord);
+
   if (!target) throw new Error('primary synthesis repair target is missing');
   const afterRecord = parseRecord(target.after_record, 'repaired synthesis record');
   const findings = arrayField(afterRecord, 'findings', 'repaired synthesis record');
@@ -1557,6 +1716,7 @@ test('synthesis observation dispatcher plans the real provenance collision and p
   const results = [research(context, 'research-a', 'source-a.md'), research(context, 'research-b', 'source-b.md')];
   const projectIds = ['agent', 'codex'];
   const stored = persisted(context, results, synthesis(context, results), false, projectIds);
+
   const args = (mode: string): string[] => [
     '--kind',
     'synthesis-observation-correction',
@@ -1585,21 +1745,27 @@ test('synthesis observation dispatcher plans the real provenance collision and p
     '--timestamp',
     timestamp,
   ];
+
   const database = new Database(path.join(context.root, '.agent/work/session-handoff.v1.sqlite'));
   databases.push(database);
+
   const hostRowsBefore = database
     .query('SELECT kind,id,revision,payload,digest FROM agent_host_state ORDER BY kind,id')
     .all();
+
   const sessionRowsBefore = database
     .query('SELECT work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger')
     .all();
+
   const replaceWork = (work: WorkState): void => {
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work' AND id=?")
       .run(canonicalJson(work), canonicalJsonDigest(work), stored.identityKey);
   };
+
   for (const status of ['started', 'uncertain'] as const) {
     const lease = { ticket_id: 'ticket-test', thread_id: 'thread-test', generation: 1 };
+
     const assignment_id = canonicalJsonDigest({
       binding: stored.work.binding,
       run_id: stored.work.execution.run_id,
@@ -1607,7 +1773,9 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       stage_id: stored.item.request.stage_id,
       assignment_index: stored.item.request.assignment_index,
     });
+
     const request_digest = canonicalJsonDigest(stored.item.request);
+
     const attempt: WorkState['execution']['assignment_attempts'][number] = {
       assignment_id,
       attempt_id: canonicalJsonDigest({ assignment_id, request_digest, lease, previous_attempt_id: null }),
@@ -1623,16 +1791,20 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       result_digest: null,
       reconciliation: null,
     };
+
     replaceWork({
       ...stored.work,
       execution: { ...stored.work.execution, assignment_attempts: [attempt] },
     });
+
     const hostBefore = database
       .query('SELECT kind,id,revision,payload,digest FROM agent_host_state ORDER BY kind,id')
       .all();
+
     const sessionBefore = database
       .query('SELECT work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger')
       .all();
+
     await Promise.resolve(
       expect(runReconcileArtifacts(args('inspect'))).rejects.toThrow(
         'owner, wave, result or native effect differs from correction scope',
@@ -1650,7 +1822,9 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       ),
     ).toThrow();
   }
+
   replaceWork(stored.work);
+
   for (const projectIds of ['agent,agent', 'codex,agent']) {
     const invalidProjects = args('inspect');
     invalidProjects[invalidProjects.indexOf('--projects') + 1] = projectIds;
@@ -1671,6 +1845,7 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       ),
     ).toThrow();
   }
+
   expect(await expectAsyncReturned(() => runReconcileArtifacts(args('inspect')))).toMatchObject({
     status: 'correctable_current_v1',
     retained_native_outcome: 'reported_complete',
@@ -1680,6 +1855,7 @@ test('synthesis observation dispatcher plans the real provenance collision and p
     status: 'planned',
     retained_native_outcome: 'reported_complete',
   });
+
   const plan = observationCorrectionPlan(
     parseRecord(
       readFileSync(
@@ -1689,6 +1865,7 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       'synthesis observation correction plan',
     ),
   );
+
   expect(plan.original_item.observation).toEqual(stored.item.observation);
   expect(plan.predecessor_refs).toEqual(results.map(({ result_id, digest }) => ({ result_id, digest })));
   expect(plan.project_ids).toEqual(projectIds);
@@ -1702,20 +1879,25 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       'ledger item',
     ),
   ).toEqual(stored.item.observation);
+
   const hostBeforeWrongIssue = database
     .query('SELECT kind,id,revision,payload,digest FROM agent_host_state ORDER BY kind,id')
     .all();
+
   const sessionBeforeWrongIssue = database
     .query('SELECT work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger')
     .all();
+
   const wrongIssue = args('inspect');
   wrongIssue[wrongIssue.indexOf('--issue-id') + 1] = 'foreign-issue';
   await Promise.resolve(expect(runReconcileArtifacts(wrongIssue)).rejects.toThrow('correction scope'));
+
   const unchanged = sqlRow(
     database,
     'SELECT payload FROM agent_host_mastra_session_ledger',
     'Mastra session ledger after denial',
   );
+
   expect(stringField(unchanged, 'payload', 'Mastra session ledger after denial')).toBe(
     stringField(row, 'payload', 'Mastra session ledger'),
   );
@@ -1741,11 +1923,13 @@ test('synthesis observation dispatcher plans the real provenance collision and p
       ]),
     ).rejects.toThrow('declared source changed'),
   );
+
   const unchangedAfterDrift = sqlRow(
     database,
     'SELECT payload FROM agent_host_mastra_session_ledger',
     'Mastra session ledger after source drift',
   );
+
   expect(stringField(unchangedAfterDrift, 'payload', 'Mastra session ledger after source drift')).toBe(
     stringField(row, 'payload', 'Mastra session ledger'),
   );
@@ -1755,12 +1939,15 @@ test('synthesis observation dispatcher plans the real provenance collision and p
 
 test('synthesis qualification dispatcher applies its database projection and replays the same receipt', async () => {
   const context = fixture();
+
   const results = [
     research(context, 'research-a', 'same-source.md'),
     research(context, 'research-b', 'same-source.md'),
   ];
+
   const stored = persisted(context, results, synthesis(context, results));
   await runReconcileArtifacts(planning(context, 'plan', ['--kind', 'synthesis-qualification']));
+
   const apply = [
     '--kind',
     'synthesis-qualification',
@@ -1771,21 +1958,26 @@ test('synthesis qualification dispatcher applies its database projection and rep
     '--repair-id',
     'repair-test',
   ];
+
   expect(await runReconcileArtifacts(apply)).toMatchObject({ status: 'applied' });
   const database = new Database(path.join(context.root, '.agent/work/session-handoff.v1.sqlite'));
   databases.push(database);
   const work = sqlRow(database, "SELECT payload,revision FROM agent_host_state WHERE kind='work'", 'work state');
+
   const journal = sqlRow(
     database,
     'SELECT payload,revision FROM agent_host_mastra_session_ledger',
     'Mastra session ledger',
   );
+
   expect(numberField(work, 'revision', 'work state')).toBe(2);
   expect(numberField(journal, 'revision', 'Mastra session ledger')).toBe(2);
+
   const written = parseRecord(
     readFileSync(path.join(context.root, stored.pathToRecord), 'utf8'),
     'repaired synthesis record',
   );
+
   expectStringArray(
     valueField(
       arrayRecord(arrayField(written, 'findings', 'synthesis record'), 0, 'synthesis findings'),
@@ -1810,14 +2002,17 @@ test('synthesis qualification dispatcher applies its database projection and rep
 
 test('synthesis qualification database CAS rejects a journal revision changed after file publication', async (budget: PhaseBudget) => {
   const context = fixture();
+
   const results = [
     research(context, 'research-a', 'same-source.md'),
     research(context, 'research-b', 'same-source.md'),
   ];
+
   const stored = persisted(context, results, synthesis(context, results));
   const priorPath = `${context.records}/prior.txt`;
   const priorBytes = 'TEST SETUP prior source bytes\n';
   writeFileSync(path.join(context.root, priorPath), priorBytes);
+
   const priorEvent = {
     schema: 'DocumentationChangeEvent/v1',
     event_id: 'documentation-event-prior',
@@ -1834,6 +2029,7 @@ test('synthesis qualification database CAS rejects a journal revision changed af
     pointer: 'TEST-SETUP-prior',
     timestamp,
   };
+
   const lineagePrefix = canonicalJson(priorEvent) + '\n';
   writeFileSync(path.join(context.root, context.changelog), lineagePrefix);
   await runReconcileArtifacts(planning(context, 'plan', ['--kind', 'synthesis-qualification']));
@@ -1842,16 +2038,19 @@ test('synthesis qualification database CAS rejects a journal revision changed af
   const plan = synthesisPlan(frozenPlan);
   const database = new Database(path.join(context.root, '.agent/work/session-handoff.v1.sqlite'));
   databases.push(database);
+
   const workBefore = sqlRow(
     database,
     "SELECT payload,revision FROM agent_host_state WHERE kind='work'",
     'work state before CAS',
   );
+
   const journalBefore = sqlRow(
     database,
     'SELECT payload,revision FROM agent_host_mastra_session_ledger',
     'journal before CAS',
   );
+
   const args = [
     '--kind',
     'synthesis-qualification',
@@ -1862,6 +2061,7 @@ test('synthesis qualification database CAS rejects a journal revision changed af
     '--repair-id',
     'repair-test',
   ];
+
   await Promise.resolve(
     expect(
       runReconcileArtifacts(args, {
@@ -1875,11 +2075,13 @@ test('synthesis qualification database CAS rejects a journal revision changed af
   expect(
     sqlRow(database, "SELECT payload,revision FROM agent_host_state WHERE kind='work'", 'work state after CAS'),
   ).toEqual(workBefore);
+
   const journalAfter = sqlRow(
     database,
     'SELECT payload,revision FROM agent_host_mastra_session_ledger',
     'journal after CAS',
   );
+
   expect(stringField(journalAfter, 'payload', 'journal after CAS')).toBe(
     stringField(journalBefore, 'payload', 'journal before CAS'),
   );
@@ -1922,10 +2124,12 @@ test('synthesis qualification database CAS rejects a journal revision changed af
     },
   ]);
   expect(readFileSync(path.join(context.root, priorPath), 'utf8')).toBe(priorBytes);
+
   const phases = readFileSync(path.join(context.root, '.agent/work/repair-test/repair-journal.v1.jsonl'), 'utf8')
     .trim()
     .split('\n')
     .map((line) => stringField(parseRecord(line, 'repair journal event'), 'phase', 'repair journal event'));
+
   expect(phases).toEqual(['record_0', 'changelog']);
   const savedPlanBytes = readFileSync(path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json'), 'utf8');
   expect(savedPlanBytes).toBe(frozenPlanBytes);
@@ -1946,6 +2150,7 @@ test('synthesis qualification database CAS rejects a journal revision changed af
       work_id: 'work-repair',
     }),
   ).toThrow('working access blocked by maintenance fence');
+
   const resumed = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -1963,6 +2168,7 @@ test('synthesis qualification database CAS rejects a journal revision changed af
     { cwd: bundle, encoding: 'utf8', windowsHide: true, timeout: 15_000, budget, diagnostics: true },
     'repair synthesis qualification resume',
   );
+
   if (commandOutcomeUnknown(resumed)) repairOutcomeUnknown = true;
   requireTerminalCommand(resumed, 'repair synthesis qualification resume');
   expect(resumed.status).toBe(1);
@@ -1986,12 +2192,14 @@ test('research identity dispatcher resumes an interrupted exact two-record publi
   const recordsFile = path.join(context.root, 'records.json');
   writeFileSync(recordsFile, json(paths));
   await runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile]));
+
   const plan = researchPlan(
     parseRecord(
       readFileSync(path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json'), 'utf8'),
       'research repair plan',
     ),
   );
+
   const args = ['--mode', 'apply', '--project-root', context.root, '--repair-id', 'repair-test'];
   await Promise.resolve(
     expect(
@@ -2004,13 +2212,16 @@ test('research identity dispatcher resumes an interrupted exact two-record publi
   );
   const firstChange = firstItem(plan.changes, 'research repair changes');
   const secondChange = plan.changes[1];
+
   if (!secondChange) throw new Error('research repair plan is missing its second change');
   const firstPath = firstItem(paths, 'research result paths');
   const secondPath = paths[1];
+
   if (!secondPath) throw new Error('second research result path is missing');
   expect(readFileSync(path.join(context.root, firstPath), 'utf8')).toBe(firstChange.after);
   expect(readFileSync(path.join(context.root, secondPath), 'utf8')).toBe(secondChange.before);
   expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
+
   const resumed = await runReconcileArtifacts([
     '--mode',
     'resume',
@@ -2019,7 +2230,9 @@ test('research identity dispatcher resumes an interrupted exact two-record publi
     '--repair-id',
     'repair-test',
   ]);
+
   expect(resumed.status).toBe('complete');
+
   for (const change of plan.changes)
     expect(readFileSync(path.join(context.root, change.path), 'utf8')).toBe(change.after);
   const events = parseRecords(readFileSync(path.join(context.root, context.changelog), 'utf8'), 'lineage event');
@@ -2038,12 +2251,15 @@ test('research identity dispatcher resumes an interrupted exact two-record publi
 
 test('synthesis qualification dispatcher resumes partial publication without duplicating lineage', async () => {
   const context = fixture();
+
   const results = [
     research(context, 'research-a', 'same-source.md'),
     research(context, 'research-b', 'same-source.md'),
   ];
+
   persisted(context, results, synthesis(context, results));
   await runReconcileArtifacts(planning(context, 'plan', ['--kind', 'synthesis-qualification']));
+
   const args = [
     '--kind',
     'synthesis-qualification',
@@ -2054,6 +2270,7 @@ test('synthesis qualification dispatcher resumes partial publication without dup
     '--repair-id',
     'repair-test',
   ];
+
   await Promise.resolve(
     expect(
       runReconcileArtifacts(args, {
@@ -2110,6 +2327,7 @@ test('synthesis observation dispatcher prepares a new issue while keeping the or
     '--timestamp',
     timestamp,
   ]);
+
   const args = [
     '--kind',
     'synthesis-observation-correction',
@@ -2120,35 +2338,42 @@ test('synthesis observation dispatcher prepares a new issue while keeping the or
     '--correction-id',
     'correction-test',
   ];
+
   expect(await runReconcileArtifacts(args)).toMatchObject({
     status: 'prepared',
     retained_native_outcome: 'reported_complete',
   });
   const database = new Database(path.join(context.root, '.agent/work/session-handoff.v1.sqlite'));
   databases.push(database);
+
   const journal = sqlRow(
     database,
     'SELECT payload,revision FROM agent_host_mastra_session_ledger',
     'Mastra session ledger after correction',
   );
+
   const journalState = parseRecord(
     stringField(journal, 'payload', 'Mastra session ledger after correction'),
     'Mastra session ledger',
   );
+
   expect(arrayRecord(arrayField(journalState, 'items', 'Mastra session ledger'), 0, 'ledger items')).toEqual({
     request: stored.item.request,
     issue_id: null,
     observation: null,
   });
+
   const correction = sqlRow(
     database,
     'SELECT payload FROM agent_host_synthesis_observation_correction',
     'synthesis correction row',
   );
+
   const correctionState = parseRecord(
     stringField(correction, 'payload', 'synthesis correction row'),
     'synthesis correction row',
   );
+
   expect(
     recordField(
       recordField(correctionState, 'original_item', 'synthesis correction row'),
@@ -2158,11 +2383,13 @@ test('synthesis observation dispatcher prepares a new issue while keeping the or
   ).toEqual(stored.item.observation);
   args[args.indexOf('--mode') + 1] = 'resume';
   expect(await runReconcileArtifacts(args)).toMatchObject({ status: 'already_prepared' });
+
   const journalReplay = sqlRow(
     database,
     'SELECT payload FROM agent_host_mastra_session_ledger',
     'journal replay after correction',
   );
+
   expect(stringField(journalReplay, 'payload', 'journal replay after correction')).toBe(
     stringField(journal, 'payload', 'Mastra session ledger after correction'),
   );
@@ -2175,6 +2402,7 @@ function researchIdentityRepairFixture() {
   const recordsFile = path.join(context.root, 'records.json');
   writeFileSync(recordsFile, json(paths));
   const beforeRecords = paths.map((relative) => readFileSync(path.join(context.root, relative), 'utf8'));
+
   return { context, paths, recordsFile, beforeRecords };
 }
 
@@ -2191,11 +2419,14 @@ test('public research repair retains non-ENOENT lock probe failure after acquiri
   const databasePath = path.resolve(context.root, sessionHandoffDatabaseRelativePath(context.config));
   const accessError = Object.assign(new Error('injected repair lock probe denial'), { code: 'EACCES' });
   retainRepairFixture(context.root, 'unknown maintenance fence after lock probe denial');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'lock',
     lstat: { value: accessError },
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
@@ -2210,6 +2441,7 @@ test('public research repair retains non-ENOENT lock probe failure after acquiri
   expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
   expect(fs.existsSync(path.join(context.root, '.agent/work/repair-test/repair-journal.v1.jsonl'))).toBe(false);
   const observer = new Database(databasePath);
+
   try {
     expect(maintenanceStatus(new HostStateStore(observer, context.workspace))).toBe('held');
   } finally {
@@ -2223,12 +2455,15 @@ test('public research repair plan retains write and real-close failures at first
   const writeError = new Error('injected initial plan write failure');
   const closeError = new Error('injected initial plan close failure');
   retainRepairFixture(context.root, 'initial plan write/close afterimage');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'plan',
     write: { value: writeError },
     close: { value: closeError },
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() =>
       runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile])),
@@ -2254,12 +2489,15 @@ test('public research repair lock retains undefined write and real-close failure
   const lockPath = path.join(context.root, '.agent/work/repair-test/repair-lock.v1.json');
   const closeError = new Error('injected research repair lock close failure');
   retainRepairFixture(context.root, 'repair lock write/close afterimage');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'lock',
     write: { value: undefined },
     close: { value: closeError },
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
@@ -2288,12 +2526,15 @@ test('public research repair journal retains fsync and real-close failures after
   const fsyncError = new Error('injected research repair journal fsync failure');
   const closeError = new Error('injected research repair journal close failure');
   retainRepairFixture(context.root, 'repair journal fsync/close afterimage');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'journal',
     fsync: { value: fsyncError },
     close: { value: closeError },
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
@@ -2329,6 +2570,7 @@ test('public research repair preserves record-phase and admitted database close 
   retainRepairFixture(context.root, 'record-phase and admitted database close afterimage');
   let closeSpy: { mockRestore(): void } | undefined;
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() =>
       runReconcileArtifacts(repairApplyArgs(context.root), {
@@ -2344,6 +2586,7 @@ test('public research repair preserves record-phase and admitted database close 
               events.push('source_close');
               throw closeError;
             }
+
             Reflect.apply(originalClose, this, [force]);
           });
           throw bodyError;
@@ -2369,6 +2612,7 @@ test('public research repair preserves record-phase and admitted database close 
   expect(fs.existsSync(path.join(context.root, '.agent/work/repair-test/repair-lock.v1.json'))).toBe(true);
 
   const observer = new Database(sourceDatabasePath);
+
   try {
     expect(maintenanceStatus(new HostStateStore(observer, context.workspace))).toBe('held');
   } finally {
@@ -2387,13 +2631,16 @@ test('public research repair pending cleanup retains write, real-close and unlin
   const closeError = new Error('injected research replacement close failure');
   const unlinkError = new Error('injected pending-file cleanup failure');
   retainRepairFixture(context.root, 'pending replacement cleanup failure');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'pending',
     write: { value: pendingWriteError },
     close: { value: closeError },
     unlink: { value: unlinkError },
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
@@ -2407,9 +2654,11 @@ test('public research repair pending cleanup retains write, real-close and unlin
   expect(paths.map((relative) => readFileSync(path.join(context.root, relative), 'utf8'))).toEqual(beforeRecords);
   expect(fs.existsSync(path.join(context.root, '.agent/work/repair-test/repair-journal.v1.jsonl'))).toBe(false);
   expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
+
   const pendingFiles = fs
     .readdirSync(path.dirname(path.join(context.root, firstChange.path)))
     .filter((name) => name.startsWith(`${path.basename(firstChange.path)}.pending-`));
+
   expect(pendingFiles).toHaveLength(1);
   expect(
     fs.readFileSync(
@@ -2430,17 +2679,22 @@ test('public research repair preserves a foreign pending file when exclusive cre
   const change = firstItem(plan.changes, 'research repair changes');
   const foreignBytes = 'foreign pending owner bytes';
   retainRepairFixture(context.root, 'foreign pending file exclusive-creation denial');
+
   const filesystem = await injectRepairFilesystemFaults(context.root, {
     owner: 'pending',
     openCollision: foreignBytes,
   });
+
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
     await filesystem.restore();
   }
+
   expect(filesystem.events).toEqual(['open-collision']);
+
   if (!outcome.threw || !isRecord(outcome.error)) throw new Error('exclusive creation denial is missing');
   expect(outcome.error.code).toBe('EEXIST');
   const directory = path.dirname(path.join(context.root, change.path));
@@ -2463,12 +2717,15 @@ test('public research repair releases pending-path ownership when rename consume
   retainRepairFixture(context.root, 'foreign pending-path afterimage after successful rename');
   const filesystem = await injectRepairFilesystemFaults(context.root, { owner: 'pending', afterRename: foreignBytes });
   let outcome: RepairCallOutcome;
+
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
   } finally {
     await filesystem.restore();
   }
+
   expect(filesystem.events).toEqual(['rename-then-foreign']);
+
   if (outcome.threw) throw outcome.error;
   expect(isRecord(outcome.value) && outcome.value.status).toBe('complete');
   const directory = path.dirname(path.join(context.root, change.path));
@@ -2477,6 +2734,7 @@ test('public research repair releases pending-path ownership when rename consume
   expect(readFileSync(path.join(directory, firstItem(pending, 'foreign pending afterimages')), 'utf8')).toBe(
     foreignBytes,
   );
+
   for (const item of plan.changes) expect(readFileSync(path.join(context.root, item.path), 'utf8')).toBe(item.after);
   expect(parseRecords(readFileSync(path.join(context.root, context.changelog), 'utf8'), 'lineage events')).toHaveLength(
     2,

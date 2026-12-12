@@ -95,24 +95,30 @@ import { fixtureInitializationTemplates } from './helpers/runtime-initialization
 
 const workspace = 'a'.repeat(64);
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const identity: WorkIdentity = {
   repository_id: 'vida-agent',
   project_ids: ['agent'],
   integrations_digest: '1'.repeat(64),
   work_id: 'work-1',
 };
+
 let root!: string;
 let database!: Database;
 let store!: HostStateStore;
+
 type FixtureHostSnapshot = HostStateSnapshot & {
   readonly work: WorkState;
   readonly ledger: CoordinationLedger;
   readonly workVersion: StateVersion;
   readonly ledgerVersion: StateVersion;
 };
+
 type FixtureJournal = MastraSessionLedgerState & { readonly source_scope: ScopedSourceSnapshot };
+
 function requireFixtureHostSnapshot(snapshot: HostStateSnapshot): FixtureHostSnapshot {
   assert.ok(snapshot.work && snapshot.ledger && snapshot.workVersion && snapshot.ledgerVersion);
+
   return {
     maintenanceGeneration: snapshot.maintenanceGeneration,
     work: snapshot.work,
@@ -121,12 +127,15 @@ function requireFixtureHostSnapshot(snapshot: HostStateSnapshot): FixtureHostSna
     ledgerVersion: snapshot.ledgerVersion,
   };
 }
+
 function openFixtureDatabase(repositoryRoot: string, databasePath: string, workspaceId: string): Database {
   const databaseRelativePath = path.relative(repositoryRoot, databasePath).replaceAll('\\', '/');
   assert.ok(databaseRelativePath && !path.isAbsolute(databaseRelativePath));
   assert.ok(!databaseRelativePath.includes('\\'));
+
   return openHostStateDatabase(repositoryRoot, databaseRelativePath, workspaceId);
 }
+
 interface TaskSourceHostIdentityFixture {
   readonly fixtureRoot: string;
   readonly hostRoot: string;
@@ -135,6 +144,7 @@ interface TaskSourceHostIdentityFixture {
   readonly hostBytes: Buffer<ArrayBuffer>;
   readonly outsideBytes: Buffer<ArrayBuffer> | null;
 }
+
 function withTaskSourceHostIdentityFixture(
   action: (fixture: TaskSourceHostIdentityFixture) => void,
   includeOutsideDatabase = false,
@@ -144,12 +154,15 @@ function withTaskSourceHostIdentityFixture(
     hostDatabasePath = path.join(hostRoot, 'host.sqlite'),
     outsideRoot = includeOutsideDatabase ? path.join(fixtureRoot, 'outside') : null,
     outsideDatabasePath = outsideRoot ? path.join(outsideRoot, 'host.sqlite') : null;
+
   let bodySucceeded = false;
+
   try {
     for (const databasePath of outsideDatabasePath ? [hostDatabasePath, outsideDatabasePath] : [hostDatabasePath]) {
       mkdirSync(path.dirname(databasePath), { recursive: true });
       const database = new Database(databasePath);
       let failure: { error: unknown } | undefined;
+
       try {
         database.exec('CREATE TABLE fixture(value TEXT)');
       } catch (error) {
@@ -160,6 +173,7 @@ function withTaskSourceHostIdentityFixture(
           [
             () => {
               database.close();
+
               return undefined;
             },
           ],
@@ -167,6 +181,7 @@ function withTaskSourceHostIdentityFixture(
         );
       }
     }
+
     action({
       fixtureRoot,
       hostRoot,
@@ -183,6 +198,7 @@ function withTaskSourceHostIdentityFixture(
     if (bodySucceeded) rmSync(fixtureRoot, { recursive: true, force: true });
   }
 }
+
 interface ActionRow {
   readonly operation_id: string;
   readonly request_id: string;
@@ -190,6 +206,7 @@ interface ActionRow {
   readonly payload: string;
   readonly digest: string;
 }
+
 let initial!: FixtureHostSnapshot;
 let journal!: FixtureJournal;
 let request!: TaskSourceBindingRequest;
@@ -200,14 +217,17 @@ function makeWorkAndLedger(
   sourceScopeOverride?: ScopedSourceSnapshot,
 ) {
   const resource = 'file:src/task.ts';
+
   const scopeBody: Omit<ScopedSourceSnapshot, 'digest'> = {
     schema: 'ScopedSourceSnapshot/v1',
     entries: [{ path: 'src/task.ts', exists: true, bytes: 3, sha256: '2'.repeat(64) }],
   };
+
   const sourceScope: ScopedSourceSnapshot = sourceScopeOverride ?? {
     ...scopeBody,
     digest: canonicalJsonDigest(scopeBody),
   };
+
   const binding = {
     repository_id: workIdentity.repository_id,
     project_ids: [...workIdentity.project_ids],
@@ -229,7 +249,9 @@ function makeWorkAndLedger(
     schema_digest: '8'.repeat(64),
     runtime_code_digest: '9'.repeat(64),
   } satisfies WorkState['binding'];
+
   const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
   const claim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-work-1',
@@ -243,6 +265,7 @@ function makeWorkAndLedger(
     created_at: new Date().toISOString(),
     renewed_at: new Date().toISOString(),
   } satisfies CoordinationLedger['claims'][number];
+
   const ticket = {
     schema: 'CoordinationTicket/v1',
     ticket_id: 'ticket-work-1',
@@ -263,8 +286,10 @@ function makeWorkAndLedger(
     blocked_resources: [],
     created_at: new Date().toISOString(),
   } satisfies CoordinationLedger['tickets'][number];
+
   const lifecycleReferences: WorkState['lifecycle']['references'][number][] = [];
   const artifacts: WorkState['artifacts'][number][] = [];
+
   const work = {
     schema: 'WorkState/v1',
     workspace_id: selectedWorkspace,
@@ -320,6 +345,7 @@ function makeWorkAndLedger(
     },
     artifacts,
   } satisfies WorkState;
+
   return {
     expectedWork: null,
     expectedLedger: null,
@@ -372,6 +398,7 @@ function operationRequest(overrides: Partial<TaskSourceBindingRequest> = {}): Ta
 function makeConfiguredFixtureRoot() {
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-task-source-real-host-')),
     runtimeRoot = path.join(repositoryRoot, 'runtime');
+
   mkdirSync(runtimeRoot, { recursive: true });
   // Package resources resolve through the executing package, not this consumer root.
   mkdirSync(path.join(repositoryRoot, 'docs', 'agent-instructions'), { recursive: true });
@@ -396,25 +423,32 @@ function makeConfiguredFixtureRoot() {
       updated_at: '2026-10-07T00:00:00.000Z',
     }),
   );
+
   const configText = readFileSync(path.join(packageRoot, 'templates', 'agent-runtime.config.template.v1.yaml'), 'utf8')
     .replaceAll('{{BUNDLE}}', 'runtime')
     .replaceAll('{{REPOSITORY}}', 'task-source-fixture')
     .replaceAll('{{REPOSITORY_PREFIX}}', 'TASKSOURCEFIXTURE')
     .replaceAll('{{PROJECT}}', 'agent')
     .replaceAll('{{PRODUCT_PREFIX}}', 'AGENT');
+
   writeFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'), configText);
+
   const config = loadRuntimeConfig(repositoryRoot),
     configuredProject = config.projects[0];
+
   assert.ok(configuredProject);
+
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [
     configuredProject.project_id,
   ]);
+
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
     initializationSchema = readRuntimePackageResourceBytes(
       runtimePackageAccess(),
       'schemas/runtime-initialization.v1.schema.json',
       'TaskSource configured fixture initialization schema',
     );
+
   mkdirSync(path.join(repositoryRoot, '.agent'), { recursive: true });
   writeFileSync(
     path.join(repositoryRoot, '.agent', 'runtime-initialization.v1.json'),
@@ -433,6 +467,7 @@ function makeConfiguredFixtureRoot() {
       created_at: new Date().toISOString(),
     }),
   );
+
   return { repositoryRoot, config, project };
 }
 
@@ -454,11 +489,13 @@ function makePrewriterHostFixture({
     workflowId = 'task_execution',
     workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
     projectId = project.project_ids.at(0);
+
   assert.ok(projectId);
   const teamId = Object.keys(config.teams).find((id) => config.teams[id]?.enabled);
   assert.ok(teamId);
   const workflow = config.workflows[workflowId];
   assert.ok(workflow);
+
   const workIdentity: WorkIdentity = {
       repository_id: project.repository_id,
       project_ids: [...project.project_ids],
@@ -469,6 +506,7 @@ function makePrewriterHostFixture({
     scopePath = '.agent/scope.json',
     acceptancePath = '.agent/acceptance.json',
     sessionDatabasePath = sessionHandoffDatabasePath(repositoryRoot, config);
+
   let configuredDatabase!: Database;
   let ledger!: ReturnType<typeof openConfiguredMastraSessionLedger>;
   mkdirSync(path.dirname(taskSourcePath), { recursive: true });
@@ -477,6 +515,7 @@ function makePrewriterHostFixture({
   mkdirSync(path.join(repositoryRoot, '.git'), { recursive: true });
   writeFileSync(taskSourcePath, 'Current source for readonly planning.\n');
   const taskScope = snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), ['src/task.ts']);
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: 'scope-' + workId,
@@ -496,6 +535,7 @@ function makePrewriterHostFixture({
     owner: 'source-plan-report-test',
     created_at: '2026-10-07T00:00:00.000Z',
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: 'acceptance-' + workId,
@@ -513,10 +553,13 @@ function makePrewriterHostFixture({
       },
     ],
   };
+
   const scopeBytes = Buffer.from(canonicalJson(scope)),
     acceptanceBytes = Buffer.from(canonicalJson(acceptance));
+
   writeFileSync(path.join(repositoryRoot, scopePath), scopeBytes);
   writeFileSync(path.join(repositoryRoot, acceptancePath), acceptanceBytes);
+
   const seed = makeWorkAndLedger(workIdentity, workspaceId, taskScope),
     work = seed.nextWork,
     workItem = {
@@ -532,9 +575,12 @@ function makePrewriterHostFixture({
       risk_flags: packetRiskFlags,
       labels: [],
     } satisfies LocalWorkAdmissionInput['workItem'];
+
   work.lease.thread_id = threadId;
+
   const seedTicket = seed.nextLedger.tickets[0],
     seedClaim = seed.nextLedger.claims[0];
+
   assert.ok(seedTicket && seedClaim);
   seedTicket.thread_id = threadId;
   seedClaim.thread_id = threadId;
@@ -551,12 +597,14 @@ function makePrewriterHostFixture({
     allowed_resources: ['file:src/task.ts'],
     config_digest: runtimeConfigDigest(config),
   });
+
   const runtimeCodePaths = runtimePackageCodePaths(config.runtime.bundle),
     runtimeCodeDigest = snapshotRuntimePackageSources(
       runtimePackageAccess(),
       config.runtime.bundle,
       runtimeCodePaths,
     ).digest;
+
   work.binding.runtime_code_digest = runtimeCodeDigest;
   Object.assign(work.contracts.scope, {
     schema: scope.schema,
@@ -622,6 +670,7 @@ function makePrewriterHostFixture({
       disposition: 'current',
     },
   ];
+
   if (includeSourceAuthorization) {
     const writerStage = workflow.stages.find(
       (candidate) =>
@@ -630,7 +679,9 @@ function makePrewriterHostFixture({
           (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
         ),
     );
+
     assert.ok(writerStage);
+
     const authorization = {
         schema: 'LocalSourceWriteAuthorization/v1',
         action: 'source.write',
@@ -646,6 +697,7 @@ function makePrewriterHostFixture({
       },
       authorizationPath = `.agent/work/${workId}/local-source-write-authorization.v1.json`,
       authorizationBytes = Buffer.from(canonicalJson(authorization));
+
     mkdirSync(path.dirname(path.join(repositoryRoot, authorizationPath)), { recursive: true });
     writeFileSync(path.join(repositoryRoot, authorizationPath), authorizationBytes);
     work.lifecycle.references.push({
@@ -666,6 +718,7 @@ function makePrewriterHostFixture({
       disposition: 'current',
     });
   }
+
   const intakePath = `.agent/work/${workId}/local-session-intake.v1.json`,
     intakeBytes = Buffer.from(
       canonicalJson({
@@ -675,6 +728,7 @@ function makePrewriterHostFixture({
         native_session_handle: threadId,
       }),
     );
+
   mkdirSync(path.dirname(path.join(repositoryRoot, intakePath)), { recursive: true });
   writeFileSync(path.join(repositoryRoot, intakePath), intakeBytes);
   work.artifacts = [
@@ -692,6 +746,7 @@ function makePrewriterHostFixture({
   seedTicket.contour_keys = ['tenant:local', 'project:local/' + projectId, 'file:src/task.ts'];
   configuredDatabase = openFixtureDatabase(repositoryRoot, sessionDatabasePath, workspaceId);
   assert.ok(configuredDatabase);
+
   const store = new HostStateStore(
     configuredDatabase,
     workspaceId,
@@ -701,6 +756,7 @@ function makePrewriterHostFixture({
     undefined,
     repositoryRoot,
   );
+
   store.compareAndSwapHostState({
     expectedWork: null,
     expectedLedger: null,
@@ -711,6 +767,7 @@ function makePrewriterHostFixture({
   let stage: (typeof config.workflows)[string]['stages'][number] | undefined;
   let actions: readonly SessionAgentAction[] | undefined;
   let waveIndex = 0;
+
   for (; waveIndex < 12 && !actions; waveIndex++) {
     const candidate = sessionActionsForWave(
       config,
@@ -720,13 +777,17 @@ function makePrewriterHostFixture({
       waveIndex,
       [],
     );
+
     const prewriter = candidate.filter((action) => action.stage_id === 'review_source_prewrite');
+
     if (prewriter.length > 0) {
       stage = workflow.stages.find((item) => item.id === 'review_source_prewrite');
       actions = prewriter;
     }
   }
+
   assert.ok(stage && actions && waveIndex !== 12, 'Configured Source prewriter wave was not found.');
+
   const selection = {
     team: teamId,
     kind: 'task',
@@ -735,12 +796,16 @@ function makePrewriterHostFixture({
     risk_flags: packetRiskFlags,
     labels: [],
   } satisfies WorkItemSelection;
+
   let synthesisAction: SessionAgentAction | undefined;
+
   for (let synthWave = 0; synthWave < 12 && !synthesisAction; synthWave++)
     synthesisAction = sessionActionsForWave(config, selection, context, workflowId, synthWave, []).find(
       (action) => action.stage_id === 'synthesize_task',
     );
+
   if (!synthesisAction) throw new Error('Configured task synthesis wave was not found.');
+
   const requests = actions.map((action) =>
       buildSessionBridgeRequest({
         runId: work.execution.run_id,
@@ -803,6 +868,7 @@ function makePrewriterHostFixture({
         },
       ],
     } satisfies MastraSessionLedgerState;
+
   configuredDatabase.exec(
     'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
@@ -811,6 +877,7 @@ function makePrewriterHostFixture({
     .run(workspaceId, workId, 1, 1, canonicalJson(initialJournal), canonicalJsonDigest(initialJournal));
   ledger = openConfiguredMastraSessionLedger(repositoryRoot);
   assert.ok(ledger);
+
   return {
     ...fixture,
     workId,
@@ -825,6 +892,7 @@ function makePrewriterHostFixture({
       try {
         ledger.close();
         closeWorkspaceDatabaseWithAdmission(configuredDatabase);
+
         if (retainRoot || (deadline !== undefined && performance.now() >= deadline))
           console.warn(`Retained task-source fixture root after incomplete case: ${repositoryRoot}`);
         else rmSync(repositoryRoot, { recursive: true, force: true });
@@ -879,6 +947,7 @@ function preparationRecord(
               evidence_ref: 'security-review.md',
             },
           ];
+
   return {
     schema: 'LifecyclePreparationObservation/v1',
     record_id: 'report-' + action.action_id,
@@ -914,6 +983,7 @@ function acceptedPreparationObservation(
 ): SessionBridgeObservation {
   const summary = canonicalJson(record),
     evidenceRefs = record.evidence_refs;
+
   return {
     schema: 'VidaSessionObservation/v1',
     action_id: action.action_id,
@@ -930,24 +1000,31 @@ function acceptedPreparationObservation(
 function fixtureActionForRole(fixture: ReturnType<typeof makePrewriterHostFixture>, role: string): SessionAgentAction {
   const action = fixture.actions.find((candidate) => candidate.role === role);
   assert.ok(action, `Configured action for ${role} was not found.`);
+
   return action;
 }
 
 function hostWork(snapshot: HostStateSnapshot): WorkState {
   assert.ok(snapshot.work);
+
   return snapshot.work;
 }
 
 function requiredJournalVersion(journalSnapshot: ReturnType<HostStateStore['readWorkSessionJournal']>): StateVersion {
   assert.ok(journalSnapshot);
+
   return journalSnapshot.version;
 }
+
 function requiredSourceScope(state: MastraSessionLedgerState): ScopedSourceSnapshot {
   assert.ok(state.source_scope);
+
   return state.source_scope;
 }
+
 function requiredLedgerIssueId(item: MastraLedgerItem): string {
   assert.ok(item.issue_id);
+
   return item.issue_id;
 }
 
@@ -995,6 +1072,7 @@ function isStringArray(value: unknown): value is readonly string[] {
 
 function sourceRootFor(requestValue: TaskSourceBindingRequest): string {
   assert.ok(requestValue.source_root);
+
   return requestValue.source_root;
 }
 
@@ -1006,6 +1084,7 @@ function operationResult(value: Readonly<Record<string, unknown>>): OperationRes
     !(value.state_version === null || isStateVersion(value.state_version))
   )
     throw new Error('Host returned an invalid task source operation result.');
+
   return {
     ...value,
     schema: 'TaskSourceBindingOperationResult/v1',
@@ -1024,6 +1103,7 @@ function actionResult(value: Readonly<Record<string, unknown>>): ActionResult {
     !(value.command_argv === null || isCommandArgv(value.command_argv))
   )
     throw new Error('Host returned an invalid task source action result.');
+
   return {
     ...value,
     schema: 'TaskSourceBindingActionResult/v1',
@@ -1036,8 +1116,10 @@ function actionResult(value: Readonly<Record<string, unknown>>): ActionResult {
 
 function retainedActionResult(value: Readonly<Record<string, unknown>>): RetainedActionResult {
   const result = actionResult(value);
+
   if (result.action === null || result.state_version === null)
     throw new Error('Host action result does not retain its action and state version.');
+
   return { ...result, action: result.action, state_version: result.state_version };
 }
 
@@ -1045,6 +1127,7 @@ const verifyCurrent: Parameters<HostStateStore['prepareTaskSourceBindingOperatio
   journal: currentJournal,
 }) => {
   assert.ok(currentJournal.source_scope);
+
   return {
     source_authorization_sha256: 'c'.repeat(64),
     source_scope_digest: currentJournal.source_scope.digest,
@@ -1055,8 +1138,10 @@ function prepare(candidate: typeof request = request) {
   const result = operationResult(
     store.prepareTaskSourceBindingOperation({ request: candidate, identity, verifyCurrent }),
   );
+
   if (result.status !== 'prepared' || result.operation === null || result.state_version === null)
     throw new Error('Host did not prepare the task source operation.');
+
   return {
     ...result,
     status: 'prepared',
@@ -1109,6 +1194,7 @@ function reportAction(input: {
 }
 
 type PolicyVerifier = TaskSourceMutationPolicyVerifier['verify'];
+
 type PolicyDecision = Awaited<ReturnType<PolicyVerifier>>;
 
 function setPolicyStore(policyVerifier: PolicyVerifier) {
@@ -1180,12 +1266,14 @@ describe('persisted TaskSource binding operations', () => {
     database = openFixtureDatabase(root, path.join(root, 'host.sqlite'), workspace);
     store = new HostStateStore(database, workspace);
     const seed = makeWorkAndLedger();
+
     const initialSnapshot = store.compareAndSwapHostState({
       expectedWork: seed.expectedWork,
       expectedLedger: seed.expectedLedger,
       nextWork: seed.nextWork,
       nextLedger: seed.nextLedger,
     });
+
     assert.ok(initialSnapshot.work);
     assert.ok(initialSnapshot.work.execution.run_id);
     assert.ok(initialSnapshot.ledger);
@@ -1248,9 +1336,11 @@ describe('persisted TaskSource binding operations', () => {
       operation: prepared.operation,
       state_version: prepared.state_version,
     });
+
     const operationCount = database
       .query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_task_source_binding_operation')
       .get();
+
     assert.ok(operationCount);
     expect(operationCount.count).toBe(1);
   });
@@ -1258,12 +1348,14 @@ describe('persisted TaskSource binding operations', () => {
   test('Source mutation policy DTO is Host-computed from the prepared CAS, active lease and fixed Git action', () => {
     request = operationRequest({ source_root: path.join(root, 'task-source') });
     const prepared = prepare();
+
     const dto = createTaskSourceMutationPolicyRequest({
       repositoryRoot: root,
       operation: prepared.operation,
       preparedStateVersion: prepared.state_version,
       hostSnapshot: initial,
     });
+
     expect(dto).toMatchObject({
       schema: 'TaskSourceMutationPolicyRequest/v1',
       action: 'source.write',
@@ -1290,6 +1382,7 @@ describe('persisted TaskSource binding operations', () => {
 
   test('source snapshots use only a current typed binding and preserve canonical-root behavior without one', () => {
     const taskRequest = operationRequest({ source_root: path.join(root, 'task-source') });
+
     const binding = createTaskSourceBinding({
       request: taskRequest,
       source_scope: journal.source_scope,
@@ -1302,6 +1395,7 @@ describe('persisted TaskSource binding operations', () => {
         cwd: sourceRootFor(taskRequest),
       },
     });
+
     expect(
       resolveTaskSourceFileRoot({
         canonicalHostRoot: root,
@@ -1348,12 +1442,15 @@ describe('persisted TaskSource binding operations', () => {
     ).toThrow(/differs from the admitted file context/);
 
     const calls: Parameters<HostStateStore['snapshotCurrentTaskSourceSources']>[] = [];
+
     const sourceStore: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'> = {
       snapshotCurrentTaskSourceSources(...args) {
         calls.push(args);
+
         return journal.source_scope;
       },
     };
+
     expect(
       snapshotAdmittedTaskSources({
         store: sourceStore,
@@ -1379,6 +1476,7 @@ describe('persisted TaskSource binding operations', () => {
     expect(() => prepare(operationRequest({ branch_ref: 'refs/heads/codex/changed' }))).toThrow(/retry changed/);
     const expectedWork = request.expected_host.work;
     assert.ok(expectedWork);
+
     const stale = operationRequest({
       operation_id: 'task-source-op-stale',
       request_id: 'task-source-request-stale',
@@ -1387,16 +1485,21 @@ describe('persisted TaskSource binding operations', () => {
         work: { revision: expectedWork.revision, digest: 'd'.repeat(64) },
       },
     });
+
     expect(() => prepare(stale)).toThrow(/compare-and-swap conflict/);
+
     const foreign = operationRequest({
       operation_id: 'task-source-op-foreign',
       request_id: 'task-source-request-foreign',
       thread_id: 'foreign-thread',
     });
+
     expect(() => prepare(foreign)).toThrow(/active Host owner/);
+
     const operationCount = database
       .query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_task_source_binding_operation')
       .get();
+
     assert.ok(operationCount);
     expect(operationCount.count).toBe(1);
     expect(inspect()).toEqual(operationBeforeDenials);
@@ -1409,13 +1512,16 @@ describe('persisted TaskSource binding operations', () => {
         "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_operation'",
       )
       .get();
+
     expect(before).toBeNull();
     expect(inspect()).toMatchObject({ status: 'not_found', operation: null, state_version: null });
+
     const after = database
       .query<{ name: string }, []>(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_operation'",
       )
       .get();
+
     expect(after).toBeNull();
 
     const missing = path.join(root, 'missing-host', 'session-handoff.v1.sqlite');
@@ -1426,12 +1532,15 @@ describe('persisted TaskSource binding operations', () => {
 
   test('missing Host work denies preparation before creating the operation table', () => {
     const emptyRoot = mkdtempSync(path.join(tmpdir(), 'vida-task-source-empty-'));
+
     const emptyDatabase = openFixtureDatabase(
       emptyRoot,
       path.join(emptyRoot, 'empty.sqlite'),
       deriveWorkspaceId(identity.repository_id, emptyRoot),
     );
+
     let failure: { error: unknown } | undefined;
+
     try {
       const emptyStore = new HostStateStore(emptyDatabase, workspace);
       expect(() =>
@@ -1469,6 +1578,7 @@ describe('persisted TaskSource binding operations', () => {
     let evaluations = 0;
     setPolicyStore(async (input) => {
       evaluations++;
+
       return allowTaskSourcePolicy(input);
     });
     prepare();
@@ -1494,6 +1604,7 @@ describe('persisted TaskSource binding operations', () => {
 
     const hooks = path.join(root, 'fixture-empty-hooks');
     mkdirSync(hooks);
+
     const git = (argv: readonly string[]) => {
       const result = spawnSync('git', ['-c', 'core.hooksPath=' + hooks, ...argv], {
         cwd: root,
@@ -1501,10 +1612,13 @@ describe('persisted TaskSource binding operations', () => {
         windowsHide: true,
         timeout: 15000,
       });
+
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr);
+
       return result.stdout;
     };
+
     git(['init', '--quiet']);
     git([
       '-c',
@@ -1544,6 +1658,7 @@ describe('persisted TaskSource binding operations', () => {
 
       setPolicyStore(async (input) => allowTaskSourcePolicy(input));
       const issued = await issue(request);
+
       if (pendingStatus === 'unknown') {
         reportAction({
           request,
@@ -1562,6 +1677,7 @@ describe('persisted TaskSource binding operations', () => {
           },
         });
       }
+
       if (pendingStatus === 'malformed_reported') {
         // Fault injection in the isolated fixture: a terminal label without a retained result.
         const malformed = { ...issued.action, status: 'reported', revision: issued.state_version.revision + 1 };
@@ -1577,10 +1693,13 @@ describe('persisted TaskSource binding operations', () => {
             request.operation_id,
           );
       }
+
       let observedReport: TaskSourceBindingReport | undefined;
+
       if (pendingStatus === 'reported_observed') {
         mkdirSync(path.join(root, '.git'));
         mkdirSync(sourceRootFor(request), { recursive: true });
+
         const binding = createTaskSourceBinding({
           request,
           source_scope: journal.source_scope,
@@ -1593,6 +1712,7 @@ describe('persisted TaskSource binding operations', () => {
             cwd: sourceRootFor(request),
           },
         });
+
         observedReport = {
           schema: 'TaskSourceBindingReport/v1',
           operation: request.operation,
@@ -1604,12 +1724,14 @@ describe('persisted TaskSource binding operations', () => {
           binding,
         };
         assert.ok(observedReport);
+
         const reported = reportAction({
           request,
           identity,
           expectedActionStateVersion: issued.state_version,
           report: observedReport,
         });
+
         expect(
           reportAction({
             request,
@@ -1619,8 +1741,10 @@ describe('persisted TaskSource binding operations', () => {
           }),
         ).toEqual(reported);
       }
+
       const latestHost = store.readHostStateSnapshot(identity);
       assert.ok(latestHost.workVersion && latestHost.ledgerVersion);
+
       const second = operationRequest({
         operation_id: 'task-source-op-2',
         request_id: 'task-source-request-2',
@@ -1633,6 +1757,7 @@ describe('persisted TaskSource binding operations', () => {
           maintenance_generation: latestHost.maintenanceGeneration,
         },
       });
+
       prepare(second);
       const beforeDeniedIssue = store.readWorkspaceSnapshot();
       await Promise.resolve(
@@ -1648,12 +1773,15 @@ describe('persisted TaskSource binding operations', () => {
       expect(inspectAction(second)).toMatchObject({
         status: 'prepared',
       });
+
       const actionCount = database
         .query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_task_source_binding_action')
         .get();
+
       assert.ok(actionCount);
       expect(actionCount.count).toBe(1);
       expect(issued.status).toBe('issued');
+
       if (pendingStatus === 'malformed_reported') {
         await Promise.resolve(
           expect(issue(request)).rejects.toThrow(/^task source action status differs from its retained report pair$/),
@@ -1672,6 +1800,7 @@ describe('persisted TaskSource binding operations', () => {
     setPolicyStore(async (input) => allowTaskSourcePolicy(input));
     prepare();
     const issued = await issue(request);
+
     const unknown: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: request.operation,
@@ -1683,15 +1812,18 @@ describe('persisted TaskSource binding operations', () => {
       binding: null,
       reason: 'caller outcome was not retained',
     };
+
     const first = reportAction({
       request,
       identity,
       expectedActionStateVersion: issued.state_version,
       report: unknown,
     });
+
     expect(first.status).toBe('unknown');
     assert.ok(first.state_version);
     expect((await issue(request)).command_argv).toBeNull();
+
     const recoveredReport: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: request.operation,
@@ -1713,12 +1845,14 @@ describe('persisted TaskSource binding operations', () => {
         },
       }),
     };
+
     const recovered = reportAction({
       request,
       identity,
       expectedActionStateVersion: first.state_version,
       report: recoveredReport,
     });
+
     expect(recovered).toMatchObject({
       status: 'reported',
       action: { report: unknown, recovery_report: { status: 'observed' } },
@@ -1740,7 +1874,9 @@ describe('persisted TaskSource binding operations', () => {
       const historyRoot = mkdtempSync(path.join(tmpdir(), 'vida-historical-task-source-')),
         historyWorkspace = deriveWorkspaceId(identity.repository_id, historyRoot),
         historyDatabase = openFixtureDatabase(historyRoot, path.join(historyRoot, 'host.sqlite'), historyWorkspace);
+
       let failure: { error: unknown } | undefined;
+
       try {
         const alternate = path.join(historyRoot, 'task-tree');
         mkdirSync(path.join(historyRoot, '.git'));
@@ -1748,6 +1884,7 @@ describe('persisted TaskSource binding operations', () => {
         mkdirSync(path.join(alternate, 'src'), { recursive: true });
         writeFileSync(path.join(historyRoot, 'src/task.ts'), 'Original source.\n');
         writeFileSync(path.join(alternate, 'src/task.ts'), 'Original source.\n');
+
         const originalScope = snapshotDeclaredSources(requireSafeRepositoryAccess(historyRoot), ['src/task.ts']),
           historyStore = new HostStateStore(
             historyDatabase,
@@ -1768,6 +1905,7 @@ describe('persisted TaskSource binding operations', () => {
             nextLedger: seed.nextLedger,
           }),
           historyJournal = { ...journal, workspace_id: historyWorkspace, source_scope: originalScope };
+
         historyDatabase.exec(
           'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
         );
@@ -1782,6 +1920,7 @@ describe('persisted TaskSource binding operations', () => {
             canonicalJson(historyJournal),
             canonicalJsonDigest(historyJournal),
           );
+
         const historyRequest = operationRequest({
           operation_id: 'historical-source-op',
           request_id: 'historical-source-request',
@@ -1794,6 +1933,7 @@ describe('persisted TaskSource binding operations', () => {
             maintenance_generation: originalHost.maintenanceGeneration,
           },
         });
+
         historyStore.prepareTaskSourceBindingOperation({
           request: historyRequest,
           identity,
@@ -1802,6 +1942,7 @@ describe('persisted TaskSource binding operations', () => {
             source_scope_digest: originalScope.digest,
           }),
         });
+
         const issued = await issueOn(historyStore, historyRequest, identity),
           readInput = {
             identity,
@@ -1810,7 +1951,9 @@ describe('persisted TaskSource binding operations', () => {
             canonicalHostRoot: historyRoot,
             paths: ['src/task.ts'],
           };
+
         expect(() => historyStore.snapshotHistoricalTaskSourceSources(readInput)).toThrow(/issued or unknown/);
+
         const binding = createTaskSourceBinding({
           request: historyRequest,
           source_scope: originalScope,
@@ -1823,6 +1966,7 @@ describe('persisted TaskSource binding operations', () => {
             cwd: alternate,
           },
         });
+
         reportOn(historyStore, {
           request: historyRequest,
           identity,
@@ -1841,6 +1985,7 @@ describe('persisted TaskSource binding operations', () => {
         });
         writeFileSync(path.join(historyRoot, 'src/task.ts'), 'Different canonical-root source.\n');
         writeFileSync(path.join(alternate, 'src/task.ts'), 'Observed alternate-tree postimage.\n');
+
         const before = historyStore.readWorkspaceSnapshot(),
           expected = snapshotDeclaredSources(requireSafeRepositoryAccess(alternate), ['src/task.ts']),
           stateRowsBefore = historyDatabase
@@ -1861,6 +2006,7 @@ describe('persisted TaskSource binding operations', () => {
               'SELECT work_id,operation_id,successor_work_revision,payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? ORDER BY work_id,successor_work_revision',
             )
             .all(historyWorkspace);
+
         expect(transitionRowsBefore.length).toBeGreaterThan(0);
         expect(historyStore.snapshotHistoricalTaskSourceSources(readInput)).toEqual(expected);
         expect(() => historyStore.snapshotHistoricalTaskSourceSources({ ...readInput, threadId: 'foreign' })).toThrow(
@@ -1870,6 +2016,7 @@ describe('persisted TaskSource binding operations', () => {
           historyStore.snapshotHistoricalTaskSourceSources({ ...readInput, paths: ['src/extra.ts'] }),
         ).toThrow(/scope/);
         expect(historyStore.readWorkspaceSnapshot()).toEqual(before);
+
         if (fault === 'orphan_action')
           historyDatabase
             .query('DELETE FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?')
@@ -1880,13 +2027,16 @@ describe('persisted TaskSource binding operations', () => {
           historyDatabase
             .query('DELETE FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?')
             .run(historyWorkspace, historyRequest.operation_id);
+
         const expectedFault =
           fault === 'missing_preparation_table'
             ? /no such table: agent_host_task_source_binding_operation|preparation storage/
             : fault === 'orphan_action'
               ? /joined prepared payload is missing/
               : /orphan|preparation storage|effect record/;
+
         expect(() => historyStore.snapshotHistoricalTaskSourceSources(readInput)).toThrow(expectedFault);
+
         if (fault === 'missing_preparation_table' || fault === 'orphan_action') {
           expect(
             historyDatabase
@@ -1999,6 +2149,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
     hostSourcePath = path.join(hostRoot, 'src', 'task.ts'),
     taskSourcePath = path.join(taskRoot, 'src', 'task.ts'),
     databasePath = sessionHandoffDatabasePath(hostRoot, config);
+
   assert.ok(projectId);
   assert.ok(teamId);
   const workflow = config.workflows[workflowId];
@@ -2007,6 +2158,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
   let sessionLedger: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined;
   let bodyFailure: { error: unknown } | undefined;
   let databaseClosesComplete = true;
+
   try {
     mkdirSync(path.dirname(hostSourcePath), { recursive: true });
     mkdirSync(path.dirname(taskSourcePath), { recursive: true });
@@ -2014,6 +2166,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
     mkdirSync(path.join(hostRoot, '.git'), { recursive: true });
     writeFileSync(hostSourcePath, 'Host source bytes stay here.\n');
     writeFileSync(taskSourcePath, 'TaskSource working bytes.\n');
+
     const hostBytesBefore = readFileSync(hostSourcePath),
       taskBytes = readFileSync(taskSourcePath),
       taskScope = snapshotDeclaredSources(requireSafeRepositoryAccess(taskRoot), ['src/task.ts']),
@@ -2025,6 +2178,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         work_id: workId,
       },
       workspaceId = deriveWorkspaceId(config.repository.repository_id, hostRoot);
+
     expect(taskScope.digest).not.toBe(hostScope.digest);
     expect(taskBytes.toString('utf8')).not.toBe(hostBytesBefore.toString('utf8'));
 
@@ -2041,6 +2195,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       risk_flags: ['high'],
       labels: [],
     });
+
     const selection = {
       team: teamId,
       kind: 'task',
@@ -2049,6 +2204,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       risk_flags: ['high'],
       labels: [],
     } satisfies WorkItemSelection;
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'task-source-integration-scope',
@@ -2068,6 +2224,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       owner: 'task-source-integration-test',
       created_at: '2026-10-07T00:00:00.000Z',
     };
+
     const acceptance = {
       schema: 'AcceptanceManifest/v1',
       id: 'task-source-integration-acceptance',
@@ -2085,17 +2242,21 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         },
       ],
     };
+
     const scopeBytes = Buffer.from(JSON.stringify(scope)),
       acceptanceBytes = Buffer.from(JSON.stringify(acceptance)),
       scopePath = '.agent/scope.json',
       acceptancePath = '.agent/acceptance.json';
+
     mkdirSync(path.join(hostRoot, '.agent'), { recursive: true });
     writeFileSync(path.join(hostRoot, scopePath), scopeBytes);
     writeFileSync(path.join(hostRoot, acceptancePath), acceptanceBytes);
 
     const writerStage = workflow.stages.find((stage) => stage.kind === 'develop'),
       writerAssignment = writerStage?.assignments[0];
+
     assert.ok(writerStage && writerAssignment);
+
     const authorization = {
       schema: 'LocalSourceWriteAuthorization/v1',
       action: 'source.write',
@@ -2109,10 +2270,13 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       implementation_paths: ['src/task.ts'],
       native_session_handle: threadId,
     };
+
     const authorizationPath = '.agent/work/task-source-authorization.json',
       authorizationBytes = Buffer.from(JSON.stringify(authorization));
+
     mkdirSync(path.dirname(path.join(hostRoot, authorizationPath)), { recursive: true });
     writeFileSync(path.join(hostRoot, authorizationPath), authorizationBytes);
+
     const authorizationReference = {
       schema: 'LifecycleArtifactReference/v1',
       kind: 'execution_approval',
@@ -2133,9 +2297,12 @@ test('configured inspect and admitted packet/result read current TaskSource byte
 
     const seed = makeWorkAndLedger(workIdentity, workspaceId, taskScope),
       work = seed.nextWork;
+
     work.lease.thread_id = threadId;
+
     const ticket = seed.nextLedger.tickets[0],
       claim = seed.nextLedger.claims[0];
+
     assert.ok(ticket && claim);
     ticket.thread_id = threadId;
     claim.thread_id = threadId;
@@ -2182,6 +2349,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
     });
     ticket.contour_keys = ['tenant:local', 'project:local/' + projectId, 'file:src/task.ts'];
     configuredDatabase = openFixtureDatabase(hostRoot, databasePath, workspaceId);
+
     const configuredStore = new HostStateStore(
       configuredDatabase,
       workspaceId,
@@ -2198,13 +2366,16 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         }),
       },
     );
+
     const hostBefore = configuredStore.compareAndSwapHostState({
       expectedWork: null,
       expectedLedger: null,
       nextWork: work,
       nextLedger: seed.nextLedger,
     });
+
     assert.ok(hostBefore.workVersion && hostBefore.ledgerVersion);
+
     const journal = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: workspaceId,
@@ -2216,18 +2387,21 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       items: [],
       completed: [],
     };
+
     configuredDatabase.exec(
       'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
     );
     configuredDatabase
       .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
       .run(workspaceId, workId, 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
+
     const expectedHost = {
       work: hostBefore.workVersion,
       ledger: hostBefore.ledgerVersion,
       journal: { attempt: 1, version: { revision: 1, digest: canonicalJsonDigest(journal) } },
       maintenance_generation: hostBefore.maintenanceGeneration,
     };
+
     const sourceRequest: TaskSourceBindingRequest = {
       schema: 'TaskSourceBindingRequest/v1',
       operation: 'propose-create',
@@ -2245,6 +2419,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       config_digest: runtimeConfigDigest(config),
       project_context_digest: project.project_context_digest,
     };
+
     const requestPath = '.agent/work/task-source-request.json';
     writeFileSync(path.join(hostRoot, requestPath), JSON.stringify(sourceRequest));
     configuredStore.prepareTaskSourceBindingOperation({
@@ -2252,6 +2427,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       identity: workIdentity,
       verifyCurrent: ({ journal: currentJournal }) => {
         const sourceScope = requiredSourceScope(currentJournal);
+
         return {
           source_authorization_sha256: authorizationReference.sha256,
           source_scope_digest: sourceScope.digest,
@@ -2259,6 +2435,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       },
     });
     const issued = await issueOn(configuredStore, sourceRequest, workIdentity);
+
     const binding = createTaskSourceBinding({
       request: sourceRequest,
       source_scope: taskScope,
@@ -2271,6 +2448,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         cwd: taskRoot,
       },
     });
+
     const sourceReport: TaskSourceBindingReport = {
       schema: 'TaskSourceBindingReport/v1',
       operation: sourceRequest.operation,
@@ -2281,12 +2459,14 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       status: 'observed',
       binding,
     };
+
     reportOn(configuredStore, {
       request: sourceRequest,
       identity: workIdentity,
       expectedActionStateVersion: issued.state_version,
       report: sourceReport,
     });
+
     const inspected = await expectAsyncReturned(() =>
       executeTaskSourceBindingOperation({
         repositoryRoot: hostRoot,
@@ -2294,6 +2474,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         requestPath,
       }),
     );
+
     if (!isRecord(inspected.source_execution_context) || typeof inspected.source_execution_context.cwd !== 'string')
       throw new Error('TaskSource inspect did not return a valid source execution context.');
     expect(inspected.source_execution_context).toMatchObject({
@@ -2310,18 +2491,22 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         source_scope_digest: taskScope.digest,
       },
     });
+
     const contextBytes = requireSafeRepositoryAccess(inspected.source_execution_context.cwd).readBytes(
       'src/task.ts',
       'test SourceExecutionContext consumer',
     );
+
     expect(contextBytes).toEqual(taskBytes);
 
     const renewFromBoundSource = (allowWriterChanges = false) => {
       const current = configuredStore.readHostStateSnapshot(workIdentity),
         currentJournal = configuredStore.readWorkSessionJournal(workIdentity),
         currentWork = hostWork(current);
+
       assert.ok(currentWork.lease);
       assert.ok(current.workVersion && current.ledgerVersion && currentJournal);
+
       return configuredStore.renewActiveLocalLease({
         identity: workIdentity,
         attempt: 1,
@@ -2339,10 +2524,12 @@ test('configured inspect and admitted packet/result read current TaskSource byte
           expect(currentDatabase.inTransaction).toBe(true);
           const observed = snapshotDeclaredSources(requireSafeRepositoryAccess(sourceRoot), ['src/task.ts']);
           const sourceScope = requiredSourceScope(state);
+
           if (!allowWriterChanges && observed.digest !== sourceScope.digest) throw Error('unauthorized Source drift');
         },
       });
     };
+
     renewFromBoundSource();
     const beforeIllegalDrift = configuredStore.readHostStateSnapshot(workIdentity);
     writeFileSync(taskSourcePath, 'Unreported external Source change.\n');
@@ -2352,15 +2539,19 @@ test('configured inspect and admitted packet/result read current TaskSource byte
 
     const currentHost = configuredStore.readHostStateSnapshot(workIdentity),
       synthStage = workflow.stages.find((stage) => stage.produces.includes('DevelopmentTaskPacket/v1'));
+
     assert.ok(synthStage);
+
     const currentWork = hostWork(currentHost),
       currentLease = currentWork.lease;
+
     assert.ok(currentLease && currentHost.ledger && currentHost.workVersion && currentHost.ledgerVersion);
     const runId = currentWork.execution.run_id;
     assert.ok(runId);
     const leaseTicket = currentHost.ledger.tickets.find((ticket) => ticket.ticket_id === currentLease.ticket_id);
     assert.ok(leaseTicket?.expires_at);
     let synthesisAction: SessionAgentAction | undefined;
+
     for (let waveIndex = 0; waveIndex < 10 && !synthesisAction; waveIndex++)
       synthesisAction = sessionActionsForWave(
         config,
@@ -2371,6 +2562,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         [],
       ).find((action) => action.stage_id === synthStage.id);
     assert.ok(synthesisAction);
+
     const synthesisRequest = buildSessionBridgeRequest({
         runId,
         workflowId,
@@ -2425,9 +2617,11 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         acceptanceBytes,
         configuredContext: null,
       });
+
     expect(packet.code_evidence_refs).toContain('src/task.ts');
 
     let developer: SessionAgentAction | undefined;
+
     for (let waveIndex = 0; waveIndex < 10 && !developer; waveIndex++) {
       const action = sessionActionsForWave(
         config,
@@ -2437,10 +2631,13 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         waveIndex,
         [],
       ).find((entry) => entry.stage_kind === 'develop');
+
       if (action) developer = action;
     }
+
     assert.ok(developer);
     const attemptId = 'task-source-writer-attempt';
+
     const developerRequest = buildSessionBridgeRequest({
       runId,
       workflowId,
@@ -2455,6 +2652,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       }),
       priorResults: [],
     });
+
     const developerSummary = 'Wrote the admitted TaskSource file.',
       developerObservation = {
         schema: 'VidaSessionObservation/v1',
@@ -2471,13 +2669,17 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       } satisfies SessionBridgeObservation,
       developerStage = workflow.stages.find((stage) => stage.id === developer.stage_id),
       developerAssignment = developerStage?.assignments[developer.assignment_index];
+
     assert.ok(developerStage && developerAssignment && currentWork.lease && currentHost.workVersion);
+
     const operation = config.operations.registry.find(
         (entry) => entry.profile === config.orchestration.mastra.default_profile && entry.tool === 'runtime.read',
       ),
       profile = operation && config.agents.profiles[operation.profile],
       roleInstruction = config.agents.role_instructions[developer.role];
+
     assert.ok(operation && profile && roleInstruction);
+
     const assignmentRequest: WorkflowAssignmentRequest = {
         repositoryRoot: hostRoot,
         configDigest: runtimeConfigDigest(config),
@@ -2601,11 +2803,13 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         sourceStore: configuredStore,
         ledger: finalLedger,
       });
+
     expect(result.implementation_fingerprint).toBe(taskScope.digest);
     expect(result.implementation_fingerprint).not.toBe(hostScope.digest);
     expect(readFileSync(hostSourcePath)).toEqual(hostBytesBefore);
 
     sessionLedger = openConfiguredMastraSessionLedger(hostRoot);
+
     const writerContext = { work_id: workId, attempt: 1, scope_digest: taskScope.digest },
       writerRequest = buildSessionBridgeRequest({
         runId: work.execution.run_id,
@@ -2617,6 +2821,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         configuredContext: configuredContextForStage(hostRoot, config, workflowId, developer.stage_id, writerContext),
         priorResults: [],
       });
+
     const preparedWriter = sessionLedger.sync(
       workId,
       1,
@@ -2625,9 +2830,12 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       [writerRequest],
       taskScope,
     );
+
     const writerHost = configuredStore.readHostStateSnapshot(workIdentity),
       writerLease = hostWork(writerHost).lease;
+
     assert.ok(writerHost.workVersion && writerHost.ledgerVersion && writerLease);
+
     const writerReceipt = configuredStore.claimWorkflowAttempt({
       identity: workIdentity,
       expectedWork: writerHost.workVersion,
@@ -2637,6 +2845,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       requestDigest: canonicalJsonDigest(writerRequest),
       lease: writerLease,
     });
+
     const writerAssignmentRequest: WorkflowAssignmentRequest = {
         ...assignmentRequest,
         input: writerRequest,
@@ -2653,14 +2862,17 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         receipt: writerReceipt,
         requestDigest: canonicalJsonDigest(writerAssignmentRequest),
       };
+
     const issuedWriter = sessionLedger.issueWave(workId, 1, preparedWriter.version, {
       [writerRequest.action_id]: reservation,
     });
+
     writeFileSync(taskSourcePath, 'Authorized writer postimage.\n');
     renewFromBoundSource(true);
     const writerIssue = issuedWriter.state.items[0];
     assert.ok(writerIssue);
     const writerIssueId = requiredLedgerIssueId(writerIssue);
+
     const updatedScope = snapshotDeclaredSources(requireSafeRepositoryAccess(taskRoot), ['src/task.ts']),
       writerSummary = 'Wrote the authorized TaskSource file.',
       writerObservation = {
@@ -2676,14 +2888,17 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         host_attempt_id: writerReceipt.attempt.attempt_id,
         changed_paths: ['src/task.ts'],
       } satisfies SessionBridgeObservation;
+
     assert.ok(writerObservation.issue_id);
     configuredStore.completeWorkflowAttempt(writerReceipt, writerObservation);
+
     const nextWriterJournal: MastraSessionLedgerState = {
       ...issuedWriter.state,
       schema: 'MastraSessionLedger/v1',
       source_scope: updatedScope,
       items: issuedWriter.state.items.map((item) => ({ ...item, observation: writerObservation })),
     };
+
     configuredStore.commitCompletedSourceReport({
       identity: workIdentity,
       attempt: 1,
@@ -2707,15 +2922,19 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       updatedScope,
     );
     renewFromBoundSource();
+
     const actionRow = configuredDatabase
       .query<ActionRow, [string, string]>(
         'SELECT operation_id,request_id,revision,payload,digest FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
       )
       .get(workspaceId, sourceRequest.operation_id);
+
     assert.ok(actionRow);
     const malformedActionValue: unknown = JSON.parse(actionRow.payload);
+
     if (!isRecord(malformedActionValue) || !isRecord(malformedActionValue.prepared_state_version))
       throw new Error('Task source action fixture has no prepared state version.');
+
     const malformedAction = {
       ...malformedActionValue,
       prepared_state_version: {
@@ -2723,8 +2942,10 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         digest: '0'.repeat(64),
       },
     };
+
     const malformedPayload = canonicalJson(malformedAction),
       malformedDigest = canonicalJsonDigest(malformedAction);
+
     configuredDatabase
       .query(
         'UPDATE agent_host_task_source_binding_action SET payload=?,digest=? WHERE workspace_id=? AND operation_id=?',
@@ -2779,13 +3000,16 @@ test('configured inspect and admitted packet/result read current TaskSource byte
         () => {
           if (bodyFailure !== undefined || !databaseClosesComplete) {
             console.warn(`Retained task-source fixture root after failed or uncertain case: ${hostRoot}`);
+
             return databaseClosesComplete ? undefined : 'indeterminate';
           }
+
           if (
             path.basename(hostRoot).startsWith('vida-task-source-real-host-') &&
             path.dirname(hostRoot) === tmpdir()
           ) {
             rmSync(hostRoot, { recursive: true, force: true });
+
             return 'removed';
           }
         },
@@ -2804,6 +3028,7 @@ test.each(['prepare', 'issue'] as const)(
       databasePath = sessionHandoffDatabasePath(repositoryRoot, config),
       databaseRelativePath = path.relative(repositoryRoot, databasePath).replaceAll('\\', '/'),
       requestPath = '.agent/work/task-source-close-fault-request.json';
+
     let closeSpy: { mockRestore(): void } | undefined;
     let execSpy: { mockRestore(): void } | undefined;
     let issueSpy: { mockRestore(): void } | undefined;
@@ -2812,6 +3037,7 @@ test.each(['prepare', 'issue'] as const)(
     const gateHandles: Database[] = [];
     let issueBodyError: unknown;
     let passed = false;
+
     try {
       mkdirSync(path.dirname(databasePath), { recursive: true });
       const setupDatabase = openFixtureDatabase(repositoryRoot, databasePath, workspaceId);
@@ -2822,6 +3048,7 @@ test.each(['prepare', 'issue'] as const)(
       const schemaDatabase = openFixtureDatabase(repositoryRoot, databasePath, workspaceId);
       initializeTaskSourceBindingWorkProjectionSchema(schemaDatabase);
       closeWorkspaceDatabaseWithAdmission(schemaDatabase);
+
       const databaseBefore = readFileSync(databasePath),
         request: TaskSourceBindingRequest = {
           schema: 'TaskSourceBindingRequest/v1',
@@ -2844,8 +3071,10 @@ test.each(['prepare', 'issue'] as const)(
           config_digest: runtimeConfigDigest(config),
           project_context_digest: project.project_context_digest,
         };
+
       mkdirSync(path.dirname(path.join(repositoryRoot, requestPath)), { recursive: true });
       writeFileSync(path.join(repositoryRoot, requestPath), canonicalJson(request));
+
       const closeError = new Error('injected admitted Host native close failure'),
         originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close,
         originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec,
@@ -2855,6 +3084,7 @@ test.each(['prepare', 'issue'] as const)(
         ) as HostStateStore['issueTaskSourceBindingOperation'],
         gatePath = path.join(repositoryRoot, '.vida/storage-admission.v1.sqlite'),
         closeHandles: Database[] = [];
+
       assert.ok(existsSync(gatePath), 'fixture setup must bootstrap the native admission gate before injection');
       closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
@@ -2862,8 +3092,10 @@ test.each(['prepare', 'issue'] as const)(
       ): void {
         if (path.resolve(this.filename) === databasePath) {
           closeHandles.push(this);
+
           if (closeHandles.length === 1) throw closeError;
         }
+
         originalClose.call(this, force);
       });
       execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function <ParamsType extends SQLQueryBindings[]>(
@@ -2876,10 +3108,13 @@ test.each(['prepare', 'issue'] as const)(
           sourceHandles.push(this);
           sourceHandle = sourceHandles[0];
         }
+
         if (path.resolve(this.filename) === gatePath && sql.trim().toUpperCase() === 'BEGIN DEFERRED')
           gateHandles.push(this);
+
         return originalExec.call(this, sql, ...bindings);
       });
+
       if (mode === 'issue')
         issueSpy = spyOn(HostStateStore.prototype, 'issueTaskSourceBindingOperation').mockImplementation(function (
           this: HostStateStore,
@@ -2901,19 +3136,25 @@ test.each(['prepare', 'issue'] as const)(
         (error: unknown) => error,
       );
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('TaskSource prepare did not preserve both failures');
       expect(failure.errors).toHaveLength(2);
+
       const bodyError: unknown = failure.errors[0],
         cleanupError: unknown = failure.errors[1];
+
       expect(bodyError).toBeInstanceOf(Error);
       expect(bodyError).toHaveProperty('code', 'GAP-HOST-STATE-001');
+
       if (mode === 'prepare')
         expect(bodyError).toHaveProperty('message', 'task source preparation Host work is missing');
       else {
         expect(bodyError).toHaveProperty('message', 'task source operation must be prepared before issue');
         expect(issueBodyError).toBe(bodyError);
       }
+
       expect(cleanupError).toBeInstanceOf(AggregateError);
+
       if (!(cleanupError instanceof AggregateError)) throw new Error('Native close failure was not retained');
       expect(cleanupError.errors).toEqual([closeError]);
       expect(cleanupError.errors[0]).toBe(closeError);
@@ -2921,6 +3162,7 @@ test.each(['prepare', 'issue'] as const)(
       expect(gateHandles.at(-1)).toBeInstanceOf(Database);
       const admittedSource = sourceHandle;
       const admittedGate = gateHandles.at(-1);
+
       if (!admittedSource || !admittedGate) throw new Error('Admitted source or its paired gate was not captured');
       expect(closeHandles).toEqual([admittedSource]);
       expect(admittedSource.query<{ value: number }, []>('SELECT 1 AS value').get()?.value).toBe(1);
@@ -2952,11 +3194,13 @@ test.each(['prepare', 'issue'] as const)(
       closeSpy?.mockRestore();
       execSpy?.mockRestore();
       issueSpy?.mockRestore();
+
       try {
         retryPendingWorkspaceDatabaseCloses();
       } catch {
         // Preserve the fixture if the registered close owner still cannot settle.
       }
+
       if (passed) rmSync(repositoryRoot, { recursive: true, force: true });
     }
   },
@@ -2970,23 +3214,30 @@ test.each([
   async (firstRole, secondRole) => {
     const reportOrder = [firstRole, secondRole];
     const fixture = makePrewriterHostFixture();
+
     try {
       let journal = fixture.ledger.resume(fixture.workId, 1);
       assert.ok(journal);
+
       const issued = fixture.ledger.issueWave(fixture.workId, 1, journal.version),
         items = new Map(issued.state.items.map((item) => [item.request.role, item]));
+
       journal = issued;
       expect([...items.keys()].sort()).toEqual(['security-prewriter', 'source-planner']);
       let planObservation: ReturnType<typeof acceptedPreparationObservation> | undefined;
+
       for (const role of reportOrder) {
         const item = items.get(role);
         assert.ok(item);
+
         const action = fixtureActionForRole(fixture, role),
           kind = role === 'source-planner' ? 'source_plan' : 'implementation_policy',
           record = preparationRecord(fixture, action, kind),
           observation = acceptedPreparationObservation(action, record, requiredLedgerIssueId(item));
+
         if (role === 'source-planner') planObservation = observation;
         journal = fixture.ledger.report(fixture.workId, 1, journal.version, observation, fixture.taskScope);
+
         const host = fixture.store.readHostStateSnapshot(fixture.workIdentity),
           currentPlans = hostWork(host).lifecycle.references.filter(
             (reference) => reference.kind === 'source_plan' && reference.disposition === 'current',
@@ -2994,6 +3245,7 @@ test.each([
           currentPolicies = hostWork(host).lifecycle.references.filter(
             (reference) => reference.kind === 'implementation_policy' && reference.disposition === 'current',
           );
+
         if (role === 'security-prewriter' && reportOrder[0] === 'security-prewriter') {
           expect(hostWork(host).lifecycle.phase).toBe('INTAKE');
           expect(currentPlans).toHaveLength(0);
@@ -3008,14 +3260,17 @@ test.each([
           expect(currentPolicies).toHaveLength(1);
         }
       }
+
       assert.ok(planObservation);
       const retry = fixture.ledger.report(fixture.workId, 1, issued.version, planObservation, fixture.taskScope);
       const afterRetry = fixture.store.readHostStateSnapshot(fixture.workIdentity);
       expect(retry.version).toEqual(journal.version);
       expect(hostWork(afterRetry).lifecycle.phase).toBe('PLAN');
+
       const sourcePlans = hostWork(afterRetry).lifecycle.references.filter(
         (reference) => reference.kind === 'source_plan',
       );
+
       assert.ok(sourcePlans[0]);
       expect(sourcePlans).toHaveLength(1);
       expect(
@@ -3034,16 +3289,20 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
   let bodyError: unknown;
   let cleanupError: unknown;
   let cleanupFailed = false;
+
   try {
     const admitted = fixture.store.readHostStateSnapshot(fixture.workIdentity),
       admittedWork = hostWork(admitted),
       admittedLedger = admitted.ledger;
+
     assert.ok(admittedLedger && admitted.workVersion && admitted.ledgerVersion);
+
     const traced = fixture.store.projectLifecycleTransition(
       admittedWork,
       'TRACE',
       'Trace the accepted source plan against the current scope and acceptance.',
     );
+
     const traceSnapshot = fixture.store.compareAndSwapHostState({
       expectedWork: admitted.workVersion,
       expectedLedger: admitted.ledgerVersion,
@@ -3051,13 +3310,17 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
       nextWork: traced,
       nextLedger: { ...admittedLedger, revision: admittedLedger.revision + 1 },
     });
+
     expect(hostWork(traceSnapshot).lifecycle.phase).toBe('TRACE');
 
     const journal = fixture.ledger.resume(fixture.workId, 1);
     assert.ok(journal);
+
     const issued = fixture.ledger.issueWave(fixture.workId, 1, journal.version),
       planner = issued.state.items.find((item) => item.request.role === 'source-planner');
+
     assert.ok(planner);
+
     const action = fixtureActionForRole(fixture, 'source-planner'),
       record = preparationRecord(fixture, action, 'source_plan'),
       observation = acceptedPreparationObservation(action, record, requiredLedgerIssueId(planner));
@@ -3066,13 +3329,16 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
     const originalReadWorkspaceSnapshot = reportHost.readWorkspaceSnapshot.bind(reportHost);
     let workspaceReads = 0;
     let racedHost: HostStateSnapshot | undefined;
+
     const workspaceRead = spyOn(reportHost, 'readWorkspaceSnapshot').mockImplementation(() => {
       const captured = originalReadWorkspaceSnapshot();
       workspaceReads += 1;
+
       if (workspaceReads === 1) {
         const beforeRace = fixture.store.readHostStateSnapshot(fixture.workIdentity),
           raceWork = hostWork(beforeRace),
           raceLedger = beforeRace.ledger;
+
         assert.ok(raceLedger && beforeRace.workVersion && beforeRace.ledgerVersion);
         racedHost = fixture.store.compareAndSwapHostState({
           expectedWork: beforeRace.workVersion,
@@ -3086,9 +3352,12 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
           nextLedger: { ...raceLedger, revision: raceLedger.revision + 1 },
         });
       }
+
       return captured;
     });
+
     let reportError: unknown;
+
     try {
       fixture.ledger.report(fixture.workId, 1, issued.version, observation, fixture.taskScope);
     } catch (error) {
@@ -3126,39 +3395,50 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
   } catch (error) {
     bodyError = error;
   }
+
   try {
     fixture.close({ retainRoot: !completed, deadline });
   } catch (error) {
     cleanupError = error;
     cleanupFailed = true;
   }
+
   if (cleanupFailed)
     throw new AggregateError(completed ? [cleanupError] : [bodyError, cleanupError], 'Prewriter race cleanup failed');
+
   if (!completed) throw bodyError;
 }, 5_000);
 
 test('low lifecycle risk still attaches security policy when the admitted packet has the high flag', async () => {
   const fixture = makePrewriterHostFixture({ lifecycleRisk: 'low', packetRiskFlags: ['high'] });
+
   try {
     const journal = fixture.ledger.resume(fixture.workId, 1);
     assert.ok(journal);
+
     const issued = fixture.ledger.issueWave(fixture.workId, 1, journal.version),
       items = new Map(issued.state.items.map((item) => [item.request.role, item]));
+
     expect([...items.keys()].sort()).toEqual(['security-prewriter', 'source-planner']);
     let current = issued;
+
     for (const role of ['source-planner', 'security-prewriter']) {
       const item = items.get(role);
       assert.ok(item);
+
       const action = fixtureActionForRole(fixture, role),
         kind = role === 'source-planner' ? 'source_plan' : 'implementation_policy',
         record = preparationRecord(fixture, action, kind),
         observation = acceptedPreparationObservation(action, record, requiredLedgerIssueId(item));
+
       current = fixture.ledger.report(fixture.workId, 1, current.version, observation, fixture.taskScope);
     }
+
     const host = fixture.store.readHostStateSnapshot(fixture.workIdentity),
       policies = hostWork(host).lifecycle.references.filter(
         (reference) => reference.kind === 'implementation_policy' && reference.disposition === 'current',
       );
+
     expect(hostWork(host).lifecycle.risk).toBe('low');
     expect(policies).toHaveLength(1);
     assert.ok(policies[0]);
@@ -3176,18 +3456,22 @@ test('low lifecycle risk still attaches security policy when the admitted packet
 test('public run awaits configured TaskSource policy and serializes the persisted Host issue result', async () => {
   const fixture = makePrewriterHostFixture({ includeSourceAuthorization: true });
   let completed = false;
+
   try {
     const journal = fixture.ledger.resume(fixture.workId, 1);
     assert.ok(journal);
     const issuedPrewriter = fixture.ledger.issueWave(fixture.workId, 1, journal.version);
     let currentJournal = issuedPrewriter;
+
     for (const role of ['source-planner', 'security-prewriter']) {
       const item = issuedPrewriter.state.items.find((entry) => entry.request.role === role);
       assert.ok(item);
+
       const action = fixtureActionForRole(fixture, role),
         kind = role === 'source-planner' ? 'source_plan' : 'implementation_policy',
         record = preparationRecord(fixture, action, kind),
         observation = acceptedPreparationObservation(action, record, requiredLedgerIssueId(item));
+
       currentJournal = fixture.ledger.report(fixture.workId, 1, currentJournal.version, observation, fixture.taskScope);
     }
 
@@ -3239,6 +3523,7 @@ test('public run awaits configured TaskSource policy and serializes the persiste
         config_digest: runtimeConfigDigest(config),
         project_context_digest: project.project_context_digest,
       };
+
     mkdirSync(path.dirname(initializationPath), { recursive: true });
     writeFileSync(initializationPath, canonicalJson(initialization));
     mkdirSync(path.dirname(path.join(repositoryRoot, requestPath)), { recursive: true });
@@ -3261,8 +3546,10 @@ test('public run awaits configured TaskSource policy and serializes the persiste
         requestPath,
       ]),
       wire: unknown = JSON.parse(JSON.stringify(issued));
+
     if (!isRecord(prepared) || prepared.status !== 'task_source_prepare')
       throw new Error('Public run did not return a task-source preparation result.');
+
     if (!isRecord(issued) || !isRecord(wire) || !isRecord(wire.operation) || !isRecord(wire.operation.action))
       throw new Error('Public run did not return a task-source issue result.');
     expect(prepared.status).toBe('task_source_prepare');
@@ -3291,8 +3578,10 @@ test('public run awaits configured TaskSource policy and serializes the persiste
       },
     });
     expect(typeof wire.operation.action.issue_id).toBe('string');
+
     const reportPath = `.agent/work/${workId}/task-source-binding-report.json`,
       reportAbsolutePath = path.join(repositoryRoot, reportPath);
+
     mkdirSync(path.dirname(reportAbsolutePath), { recursive: true });
     writeFileSync(reportAbsolutePath, '{');
     const beforeRejectedReportState = fixture.store.readHostStateSnapshot(workIdentity);
@@ -3312,18 +3601,23 @@ test('public run awaits configured TaskSource policy and serializes the persiste
 
 test('a reported GAP source plan is retained in TRACE and does not advance lifecycle or attach policy', async () => {
   const fixture = makePrewriterHostFixture();
+
   try {
     const journal = fixture.ledger.resume(fixture.workId, 1);
     assert.ok(journal);
+
     const issued = fixture.ledger.issueWave(fixture.workId, 1, journal.version),
       planner = issued.state.items.find((item) => item.request.role === 'source-planner');
+
     assert.ok(planner);
+
     const plannerAction = fixtureActionForRole(fixture, 'source-planner'),
       gapRecord = preparationRecord(fixture, plannerAction, 'source_plan', 'gap'),
       observation = acceptedPreparationObservation(plannerAction, gapRecord, requiredLedgerIssueId(planner)),
       reported = fixture.ledger.report(fixture.workId, 1, issued.version, observation, fixture.taskScope),
       host = fixture.store.readHostStateSnapshot(fixture.workIdentity),
       reference = hostWork(host).lifecycle.references.find((entry) => entry.kind === 'source_plan');
+
     const reportedPlanner = reported.state.items.find((item) => item.request.role === 'source-planner');
     assert.ok(reportedPlanner);
     expect(reportedPlanner.observation).toEqual(observation);

@@ -1,7 +1,9 @@
 // Pinned published runtime closure and native packages; registry SRI evidence in WORK.
 export const fsSafeVersion = '0.28.2' as const;
+
 export const fsSafeIntegrity =
   'sha512-E427wECKcxzy57PdDCaK4jAextCkmgq5RL8SF4osJZuSRSad/re2ES+t4toyWDpt652FsrGL/cGLmMOOmkPreg==';
+
 export const fsSafePackageManifest = [
   'dist/absolute-path.js',
   'dist/advanced.js',
@@ -335,6 +337,7 @@ export const fsSafePackageManifest = [
   'dist/write-queue.js',
   'package.json',
 ] as const;
+
 export const fsSafePackageTreeSha256ByNativeTarget: Readonly<Record<string, string>> = {
   'win32-x64-msvc': '5efc821144a295d1213f183caa29949b6a8488d621cfb95f56d713217c88da75',
   'linux-x64-gnu': '6f2a5b0616d51cec39ea353ddb81e7bc66774fee6517b639f9ef5b7e7644ac0f',

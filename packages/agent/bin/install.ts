@@ -1,7 +1,9 @@
 import { projectMappings } from './project-mapping-contract.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 import { installerProtectedFiles } from './cli-metadata.ts';
+
 export { installerProtectedFiles } from './cli-metadata.ts';
+
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, type Stats } from 'node:fs';
 import path from 'node:path';
@@ -13,6 +15,7 @@ const [manifestPath, ...protectedPaths] = installerProtectedFiles;
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const nodeProbeOptions = { encoding: 'utf8', timeout: 30_000, windowsHide: true } as const;
+
 const dependencyResolutionProgram =
   "import { statSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; for (const dependency of JSON.parse(process.argv[1])) { if (!statSync(fileURLToPath(import.meta.resolve(dependency))).isFile()) throw new Error('Dependency entrypoint must be a file.'); }";
 
@@ -24,13 +27,16 @@ function isSingleLinkFile(info: Stats | undefined): boolean {
 function packedLockfilePath(root: string): string {
   directoryChain(root);
   const lockfile = path.join(root, 'bun.lock');
+
   if (lstatSync(lockfile, { throwIfNoEntry: false })) return 'bun.lock';
   const embedded = path.join(root, 'dist', 'portable', 'bun.lock');
   directoryChain(path.dirname(embedded));
   const stat = lstatSync(embedded, { throwIfNoEntry: false });
+
   if (!isSingleLinkFile(stat)) {
     throw new Error('Portable bundle is missing its lockfile.');
   }
+
   return 'dist/portable/bun.lock';
 }
 
@@ -38,13 +44,16 @@ function packedLockfilePath(root: string): string {
 export function readPortableLock(root: string = bundleRoot): Buffer {
   const file = path.join(root, packedLockfilePath(root));
   const info = lstatSync(file);
+
   if (!isSingleLinkFile(info)) throw new Error('Installer lockfile must be a regular unlinked file.');
+
   return readFileSync(file);
 }
 
 /** @param {string} directory */
 function requireDirectory(directory: string): void {
   const stat = lstatSync(directory);
+
   if (!stat.isDirectory()) throw new Error('Installer requires non-link directories.');
 }
 
@@ -54,7 +63,9 @@ function directoryChain(directory: string): void {
   const suffix = absolute.slice(path.parse(absolute).root.length);
   let current = absolute;
   requireDirectory(current);
+
   if (suffix.length === 0) return;
+
   for (const _segment of suffix.split(path.sep)) {
     current = path.dirname(current);
     requireDirectory(current);
@@ -65,20 +76,26 @@ function directoryChain(directory: string): void {
 function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
   const hasher = new Bun.CryptoHasher('sha256');
   const length = Buffer.alloc(8);
+
   const read = (relative: string): Buffer => {
     const file = path.join(root, relative === 'bun.lock' ? packedLockfilePath(root) : relative);
     directoryChain(path.dirname(file));
     const stat = lstatSync(file);
+
     if (!isSingleLinkFile(stat)) {
       throw new Error('Installer input must be a regular unlinked file: ' + relative);
     }
+
     const bytes = readFileSync(file);
     length.writeBigUInt64BE(BigInt(bytes.length));
     hasher.update(length).update(bytes);
+
     return bytes;
   };
+
   const manifest = read(manifestPath);
   protectedPaths.forEach(read);
+
   return { fingerprint: hasher.digest('hex'), manifest };
 }
 
@@ -86,6 +103,7 @@ interface InstallEngines {
   node: string | undefined;
   npm: string | undefined;
 }
+
 interface InstallManifest {
   engines: InstallEngines | undefined;
   dependencyNames: string[];
@@ -104,28 +122,37 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 /** @param {Record<string, unknown>} value @returns {InstallEngines|undefined} */
 function readManifestEngines(value: Record<string, unknown>): InstallEngines | undefined {
   const rawEngines = value.engines;
+
   if (rawEngines === undefined) return;
+
   if (!isRecord(rawEngines)) throw new Error('package.json engines must contain an object.');
   const { node, npm } = rawEngines;
+
   if ((node !== undefined && typeof node !== 'string') || (npm !== undefined && typeof npm !== 'string')) {
     throw new Error('package.json engines.node and engines.npm must be strings.');
   }
+
   return { node, npm };
 }
 
 /** @param {Record<string, unknown>} value @returns {string[]} */
 function readManifestDependencies(value: Record<string, unknown>): string[] {
   const dependencies = value.dependencies;
+
   if (dependencies === undefined) return [];
+
   if (!isStringRecord(dependencies))
     throw new Error('package.json dependencies must map package names to version strings.');
+
   return Object.keys(dependencies);
 }
 
 /** @param {Buffer} bytes @returns {InstallManifest} */
 function readInstallManifest(bytes: Buffer): InstallManifest {
   const value: unknown = JSON.parse(bytes.toString('utf8'));
+
   if (!isRecord(value)) throw new Error('package.json must contain an object.');
+
   return {
     engines: readManifestEngines(value),
     dependencyNames: readManifestDependencies(value),
@@ -137,14 +164,17 @@ interface InstallValues {
   '--project-root'?: string;
   '--repository'?: string;
 }
+
 interface InstallArguments {
   check: boolean;
   init: string[];
 }
+
 interface InstallIdentity {
   projectRoot: string;
   repository: string;
 }
+
 type InstallOption = (typeof cliCommandContracts.install.options)[number];
 
 function invalidInstallArguments(): Error {
@@ -158,6 +188,7 @@ function recordInstallOption(
   option: InstallOption | undefined,
 ): void {
   if (option?.arity !== 1 || !value) throw invalidInstallArguments();
+
   if ('repeatable' in option) {
     values.projects.push(value);
   } else {
@@ -171,15 +202,19 @@ function collectInstallArguments(args: readonly string[]): { values: InstallValu
   const values = { projects: [] };
   let check = false;
   const argumentsToRead = args.values();
+
   for (const key of argumentsToRead) {
     const option = cliCommandContracts.install.options.find(({ name }) => name === key);
+
     if (option?.arity === 0) {
       if (check) throw invalidInstallArguments();
       check = true;
       continue;
     }
+
     recordInstallOption(values, argumentsToRead.next().value, option);
   }
+
   return { values, check };
 }
 
@@ -188,9 +223,11 @@ function validateInstallCombination(values: InstallValues, check: boolean): Inst
   if (Object.keys(values).length === 1 && values.projects.length === 0) return;
   const projectRoot = values['--project-root'];
   const repository = values['--repository'];
+
   if (check || !projectRoot || !repository || values.projects.length === 0) {
     throw new Error('Initialization arguments must be all present, without --check.');
   }
+
   return { projectRoot, repository };
 }
 
@@ -203,6 +240,7 @@ function requireInstallProjectRoot(projectRoot: string): void {
 /** @param {InstallIdentity} identity */
 function validateInstallIdentity({ projectRoot, repository }: InstallIdentity): void {
   requireInstallProjectRoot(projectRoot);
+
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(repository))
     throw new Error('Repository must be a lowercase slug of 1–64 characters.');
 }
@@ -214,6 +252,7 @@ function initializationArgv(identity: InstallIdentity | undefined, projects: rea
   validateInstallIdentity(identity);
   projectMappings(projects);
   directoryChain(projectRoot);
+
   return [
     '--project-root',
     projectRoot,
@@ -227,6 +266,7 @@ function initializationArgv(identity: InstallIdentity | undefined, projects: rea
 function argumentsFor(args: readonly string[]): InstallArguments {
   const { values, check } = collectInstallArguments(args);
   const identity = validateInstallCombination(values, check);
+
   return { check, init: initializationArgv(identity, values.projects) };
 }
 
@@ -297,16 +337,22 @@ function installBunProtocol(
   const pin = readPin(root);
   checkManifest(root, pin);
   const bunVersion = process.versions.bun;
+
   if (bunVersion !== pin) {
     throw new Error(`Bun version must equal package.json and .bun-version: ${pin}`);
   }
+
   const executable = options.bunExecutable ?? process.execPath;
+
   if (!path.isAbsolute(executable)) throw new Error('Bun executable must be an absolute path.');
+
   const unchanged = () => {
     if (snapshot(root).fingerprint !== before)
       throw new Error('Installer inputs changed; stop and reconcile before retrying.');
   };
+
   unchanged();
+
   if (check)
     return {
       status: 'prerequisites_valid',
@@ -320,6 +366,7 @@ function installBunProtocol(
     };
   const run = options.runBun ?? runPinnedBun;
   const bunOptions = bunInstallOptions(root, executable, options);
+
   const dependencyCheck = run(
     [
       '--no-env-file',
@@ -331,17 +378,22 @@ function installBunProtocol(
     ],
     bunOptions,
   );
+
   requireSuccess({ status: dependencyCheck }, 'Bun dependency entrypoint check');
   unchanged();
+
   if (init.length) {
     let status: number;
+
     try {
       status = run([path.join(root, 'bin/init.ts'), ...init], bunOptions);
     } finally {
       unchanged();
     }
+
     requireSuccess({ status }, 'Project initialization');
   }
+
   return {
     status: 'bun_dependencies_valid',
     bun_pin: pin,
@@ -356,6 +408,7 @@ function checkNodeDependencyEntries(root: string, node: string, manifest: Instal
     ['--input-type=module', '--eval', dependencyResolutionProgram, JSON.stringify(manifest.dependencyNames)],
     { cwd: root, ...nodeProbeOptions },
   );
+
   if (dependencyCheck.error || dependencyCheck.signal || dependencyCheck.status !== 0)
     throw new Error(
       'Cannot find module for a declared npm dependency: ' +
@@ -370,16 +423,20 @@ function checkNodeDependencyEntries(root: string, node: string, manifest: Instal
 export function install(args: readonly string[], options: InstallOptions = {}): Record<string, unknown> {
   const embedded = standaloneRuntime();
   const root = path.resolve(options.root ?? embedded?.root ?? bundleRoot);
+
   if (embedded && root !== embedded.root) throw new Error('Embedded installer package root differs.');
   const { check, init } = argumentsFor(args);
   const { fingerprint: before, manifest: manifestBytes } = snapshot(root);
   const manifest = readInstallManifest(manifestBytes);
+
   if (embedded) {
     const unchanged = () => {
       if (snapshot(root).fingerprint !== before)
         throw new Error('Installer inputs changed; stop and reconcile before retrying.');
     };
+
     unchanged();
+
     if (check)
       return {
         status: 'prerequisites_valid',
@@ -387,8 +444,10 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
         runtime: 'embedded',
         initialization: 'not_requested',
       };
+
     if (init.length) {
       let status: number;
+
       try {
         status = runPinnedBun([path.join(root, 'bin/init.ts'), ...init], {
           root,
@@ -398,8 +457,10 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
       } finally {
         unchanged();
       }
+
       requireSuccess({ status }, 'Project initialization');
     }
+
     return {
       status: 'embedded_runtime_valid',
       bun_pin: readPin(root),
@@ -407,35 +468,46 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
       runtime_activation: 'not_performed',
     };
   }
+
   if (options.node === undefined && options.nodeVersion === undefined) {
     return installBunProtocol(root, before, manifest, check, init, options);
   }
+
   const nodeVersion = options.nodeVersion ?? process.versions.node;
   const requiredNode = manifest.engines?.node;
   const requiredNpm = manifest.engines?.npm;
+
   if (nodeVersion !== requiredNode || !stableVersion.test(nodeVersion)) {
     throw new Error('Node version must equal package.json engines.node: ' + requiredNode);
   }
+
   const npmMajor = /^(0|[1-9]\d*)\.x$/.exec(String(requiredNpm));
+
   if (!npmMajor) throw new Error('package.json engines.npm must declare one major as N.x.');
   const pin = readPin(root);
   checkManifest(root, pin);
   const node = options.node ?? process.execPath;
   const npmCli = findNpmCli(node);
+
   const probe = (options.spawn ?? spawnSync)(node, [npmCli, '--version'], {
     cwd: root,
     ...nodeProbeOptions,
   });
+
   requireSuccess(probe, 'Node-adjacent npm prerequisite check');
   const npmVersion = String(probe.stdout).trim();
+
   if (!stableVersion.test(npmVersion) || npmVersion.split('.')[0] !== npmMajor[1]) {
     throw new Error('npm version must satisfy package.json engines.npm: ' + requiredNpm);
   }
+
   const unchanged = () => {
     if (snapshot(root).fingerprint !== before)
       throw new Error('Installer inputs changed; stop and reconcile before retrying.');
   };
+
   unchanged();
+
   if (check)
     return {
       status: 'prerequisites_valid',
@@ -451,14 +523,17 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
   const bunOptions = installBunOptions(root, npmCli, node, options.bunExecutable, options.bunTimeoutMs ?? 300_000);
   let status: number;
   unchanged();
+
   if (init.length) {
     try {
       status = run([path.join(root, 'bin/init.ts'), ...init], bunOptions);
     } finally {
       unchanged();
     }
+
     requireSuccess({ status }, 'Project initialization');
   }
+
   return {
     status: 'npm_dependencies_valid',
     bun_pin: pin,
@@ -482,6 +557,7 @@ export async function main({
       console.log(JSON.stringify(cliMetadataResult(['install', '--help'], {})));
       exit.exit(0);
     }
+
     console.log(JSON.stringify(install(args, options)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

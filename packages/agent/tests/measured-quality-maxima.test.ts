@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { measuredMaxima, pushedHead, validateFreshQualityReports } from '../tooling/git-quality-hooks.js';
 
 const inventory = new Map([['src/subject.ts:0:20', 2]]);
+
 function report() {
   return {
     schema: 'VidaCrapBudgetReport/v1',
@@ -32,6 +33,7 @@ test('accepts finite frozen ceilings exactly at the measured function boundary',
 function freshReports(coverageRunId = 'fixture-run') {
   const crap = report();
   const coverage = { schema: 'VidaBunCoverageReport/v2', run_id: coverageRunId };
+
   return {
     crapReportBytes: Buffer.from(JSON.stringify(crap)),
     coverageReportBytes: Buffer.from(JSON.stringify(coverage)),
@@ -51,11 +53,13 @@ test('joins fresh coverage and CRAP reports by exact run id and hashes validated
   });
   expect(summary.crap_report_sha256).toHaveLength(64);
   expect(summary.coverage_report_sha256).toHaveLength(64);
+
   const changed = validateFreshQualityReports({
     ...input,
     crapReportBytes: Buffer.concat([input.crapReportBytes, Buffer.from('\n')]),
     coverageReportBytes: Buffer.concat([input.coverageReportBytes, Buffer.from('\n')]),
   });
+
   expect(changed.crap_report_sha256).not.toBe(summary.crap_report_sha256);
   expect(changed.coverage_report_sha256).not.toBe(summary.coverage_report_sha256);
 });
@@ -100,14 +104,17 @@ test('pre-push counts current HEAD refs and ignores deletion for both object for
     const deletion = '(delete) ' + zero + ' refs/heads/old ' + head;
     expect(pushedHead(row + '\r\n' + row + '\n' + deletion + '\n', head)).toBe(2);
   }
+
   expect(pushedHead('', 'a'.repeat(40))).toBe(0);
 });
 
 test('pre-push rejects malformed ref rows and any non-current live local object', () => {
   const head = 'a'.repeat(40);
   const zero = '0'.repeat(40);
+
   for (const row of ['one two three', 'one two three four five', 'ref bad remote ' + zero]) {
     expect(() => pushedHead(row, head)).toThrow(/Malformed pre-push ref row/);
   }
+
   expect(() => pushedHead('ref ' + 'b'.repeat(40) + ' remote ' + zero, head)).toThrow(/current HEAD/);
 });

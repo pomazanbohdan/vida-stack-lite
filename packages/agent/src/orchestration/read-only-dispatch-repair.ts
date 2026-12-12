@@ -25,6 +25,7 @@ export interface ActivationEvidence {
   readonly use: ActivationUse;
   readonly plan: ObservedActivationUseWritePlan;
 }
+
 export interface ReadOnlyDispatchRepairInput {
   readonly repositoryRoot: string;
   readonly config: AgentRuntimeConfig;
@@ -39,6 +40,7 @@ export interface ReadOnlyDispatchRepairInput {
   readonly actor: string;
   readonly timestamp: string;
 }
+
 export interface ReadOnlyDispatchRepairPlan {
   readonly schema: 'VidaReadOnlyDispatchRepairPlan/v2';
   readonly repair_id: string;
@@ -73,15 +75,19 @@ export interface ReadOnlyDispatchRepairPlan {
 export const requireRepair: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw new Error(`vida read-only dispatch repair: ${message}`);
 };
+
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const workIdentifier = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const hash = /^[a-f0-9]{64}$/;
+
 function isBoundedDispatchIdentity(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 256;
 }
+
 function configuredValue<T>(values: Record<string, T>, key: string | undefined): T | undefined {
   return key === undefined ? undefined : values[key];
 }
+
 function requireCompleteHostSnapshot(host: HostStateSnapshot): asserts host is HostStateSnapshot & {
   work: WorkState;
   ledger: CoordinationLedger;
@@ -90,25 +96,32 @@ function requireCompleteHostSnapshot(host: HostStateSnapshot): asserts host is H
 } {
   requireRepair(host.work && host.ledger && host.workVersion && host.ledgerVersion, 'Host snapshot is incomplete');
 }
+
 function isSortedUniqueProjectIds(value: unknown): value is string[] {
   if (!Array.isArray(value) || value.length === 0) return false;
   let previous;
+
   for (const id of value) {
     if (typeof id !== 'string' || (previous !== undefined && previous >= id)) return false;
     previous = id;
   }
+
   return true;
 }
+
 export function isActivationEvidence(value: unknown): value is ActivationEvidence {
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== 'plan|use') return false;
+
   try {
     validateActivationUse(value.use);
     validateObservedActivationUseWritePlan(value.plan);
+
     return true;
   } catch {
     return false;
   }
 }
+
 function committedActivation(
   root: string,
   config: AgentRuntimeConfig,
@@ -119,16 +132,19 @@ function committedActivation(
   attempt: number,
 ) {
   if (!item.research_activation) return true;
+
   try {
     const use = validateActivationUse(item.research_activation.use);
     const plan = validateObservedActivationUseWritePlan(item.research_activation.plan);
     const bind = plan.binding;
     const ticket = ledger.tickets.find((entry) => entry.ticket_id === bind.lease_ticket_id);
+
     const expectedPath = path.posix.join(
       config.research_decision.paths.activation_history,
       state.work_id,
       'instruction-activation-history.jsonl',
     );
+
     if (
       plan.history_path !== expectedPath ||
       plan.use_digest !== use.digest ||
@@ -151,14 +167,17 @@ function committedActivation(
     )
       return false;
     readHistoricalObservedActivationUse({ root, feature: config.research_decision, plan, use });
+
     return true;
   } catch {
     return false;
   }
 }
+
 function deterministicIssueId(binding: unknown) {
   const hex = canonicalJsonDigest(binding).slice(0, 32);
   const variant = ((parseInt(hex.charAt(16), 16) & 3) | 8).toString(16);
+
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -211,10 +230,12 @@ export function buildReadOnlyDispatchRepairPlan({
   );
   requireRepair(isSortedUniqueProjectIds(projectIds), 'project set must be exact sorted unique IDs');
   const configDigest = runtimeConfigDigest(config);
+
   const project =
     projectContext === undefined
       ? loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds)
       : validateProjectContextBinding(projectContext, repositoryRoot);
+
   requireRepair(
     project.repository_id === config.repository.repository_id &&
       canonicalJsonDigest(project.project_ids) === canonicalJsonDigest(projectIds) &&
@@ -308,10 +329,12 @@ export function buildReadOnlyDispatchRepairPlan({
     'issued source or configuration binding differs',
   );
   const access = requireSafeRepositoryAccess(repositoryRoot);
+
   const freshSource = snapshotDeclaredSources(
     access,
     state.source_scope.entries.map((entry) => entry.path),
   );
+
   requireRepair(
     freshSource.digest === state.source_scope.digest,
     'declared source drift requires a full new research wave',
@@ -320,6 +343,7 @@ export function buildReadOnlyDispatchRepairPlan({
     state.items.every((entry) => isReusableReadOnlyReport(entry, item, request)),
     'completed research reports cannot be reused under current binding',
   );
+
   const body: Omit<ReadOnlyDispatchRepairPlan, 'digest'> = {
     schema: 'VidaReadOnlyDispatchRepairPlan/v2',
     repair_id: repairId,
@@ -349,5 +373,6 @@ export function buildReadOnlyDispatchRepairPlan({
     maintenance_generation: host.maintenanceGeneration,
     status: 'prepared',
   };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }

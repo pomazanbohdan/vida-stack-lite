@@ -1,4 +1,5 @@
 export const RUNTIME_TIMING_THRESHOLD_MS = 2_000;
+
 export const RUNTIME_TIMING_OPERATIONS = [
   'createRuntimeKernel',
   'readConfig',
@@ -6,10 +7,13 @@ export const RUNTIME_TIMING_OPERATIONS = [
   'evaluateGovernance',
   'runGovernedWrite',
 ] as const;
+
 export type RuntimeTimingOperation = (typeof RUNTIME_TIMING_OPERATIONS)[number];
+
 export interface RuntimeClock {
   readonly monotonicNs: () => bigint;
 }
+
 export interface RuntimeTimingEvent {
   readonly schema: 'RuntimeTiming/v1';
   readonly operation: RuntimeTimingOperation;
@@ -26,6 +30,7 @@ export interface RuntimeTimingEvent {
   readonly error_code?: RuntimeErrorCode;
   readonly clock_error?: 'CLOCK_READ_FAILED' | 'CLOCK_REGRESSION';
 }
+
 type RuntimeErrorCode =
   | 'VALIDATION_ERROR'
   | 'DENIED'
@@ -33,36 +38,46 @@ type RuntimeErrorCode =
   | 'CONFIG_CHANGED'
   | 'CAS_FAILURE'
   | 'UNEXPECTED_ERROR';
+
 export interface RuntimeTimingSink {
   readonly record: (event: RuntimeTimingEvent) => void | PromiseLike<void>;
 }
+
 export interface RuntimeTimingOptions {
   readonly clock?: RuntimeClock;
   readonly sink?: RuntimeTimingSink;
   readonly thresholdMs?: number;
   readonly optimizationReason?: string;
 }
+
 class SystemClock implements RuntimeClock {
   readonly monotonicNs = process.hrtime.bigint.bind(process.hrtime);
 }
+
 const systemClock: RuntimeClock = Object.freeze(new SystemClock());
 const emptyText = Array.prototype.toString.bind([]) as () => string;
 let callSequence = 0n;
+
 function isObjectLike(error: unknown): boolean {
   return ['object', 'function'].includes(typeof error);
 }
+
 function defined<T>(values: readonly (T | undefined)[]): T {
   return values.find((value): value is T => value !== undefined) as T;
 }
+
 function reject(conditions: readonly boolean[], message: string): void {
   conditions.filter(Boolean).forEach(() => {
     throw new Error(message);
   });
 }
+
 function nextCallId(): string {
   callSequence += 1n;
+
   return `runtime-call-${callSequence.toString()}`;
 }
+
 async function readClock(clock: RuntimeClock): Promise<{ value: bigint; error?: 'CLOCK_READ_FAILED' }> {
   return Promise.resolve()
     .then(() => clock.monotonicNs())
@@ -70,30 +85,39 @@ async function readClock(clock: RuntimeClock): Promise<{ value: bigint; error?: 
       const bigint = typeof value === 'bigint';
       const safeValue = [0n, value][Number(bigint)]!;
       const valid = [bigint, safeValue >= 0n].every(Boolean);
+
       return [{ value: 0n, error: 'CLOCK_READ_FAILED' as const }, { value }][Number(valid)]!;
     })
     .catch(() => ({ value: 0n, error: 'CLOCK_READ_FAILED' as const }));
 }
+
 async function safeStringProperty(error: unknown, property: 'message' | 'code'): Promise<string> {
   const objectLike = isObjectLike(error);
+
   const read = (): string => {
     const descriptor = Object.getOwnPropertyDescriptor(error as object, property);
     const emptyDescriptor = Object.create(null) as object;
     const descriptorObject = defined<object>([descriptor, emptyDescriptor]);
+
     const valid = [
       Object.hasOwn(descriptorObject, 'value'),
       typeof (descriptorObject as { value?: unknown }).value === 'string',
     ].every(Boolean);
+
     const text = [emptyText(), (descriptorObject as { value: string }).value][Number(valid)]!;
+
     return text.slice(0, 256).toLowerCase();
   };
+
   return Promise.resolve().then([emptyText, read][Number(objectLike)]!).catch(emptyText);
 }
+
 async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
   const text = (): Promise<string> => Promise.resolve((error as string).slice(0, 256).toLowerCase());
   const message = await [() => safeStringProperty(error, 'message'), text][Number(typeof error === 'string')]!();
   const code = await safeStringProperty(error, 'code');
   const details = `${code} ${message}`;
+
   const rules: readonly [RuntimeErrorCode, readonly string[]][] = [
     ['DENIED', ['denied', 'authorization', 'approval']],
     ['CONFIG_CHANGED', ['config', 'topology']],
@@ -101,13 +125,18 @@ async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
     ['HOST_GAP', ['host', 'capability', 'native']],
     ['VALIDATION_ERROR', ['invalid', 'required', 'rejected']],
   ];
+
   const match = rules.find(([, terms]) => terms.some((term) => details.includes(term)));
+
   return defined([match?.[0], 'UNEXPECTED_ERROR' as const]);
 }
+
 function elapsedMilliseconds(elapsedNs: bigint): number {
   const elapsedNumber = Number(elapsedNs);
+
   return [() => Number.MAX_VALUE, () => elapsedNumber / 1_000_000][Number(Number.isFinite(elapsedNumber))]!();
 }
+
 function defaultSink(): RuntimeTimingSink {
   return Object.freeze({
     record: (event: RuntimeTimingEvent) => {
@@ -116,11 +145,15 @@ function defaultSink(): RuntimeTimingSink {
     },
   });
 }
+
 function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
   void Promise.resolve()
     .then(() => sink.record(event))
-    .catch(() => undefined);
+    .catch(() => {
+      /* timing emission is observational; a failing sink must not fail the operation being timed */ return undefined;
+    });
 }
+
 async function finish(
   operation: RuntimeTimingOperation,
   callId: string,
@@ -140,6 +173,7 @@ async function finish(
   const elapsedMs = elapsedMilliseconds(elapsedNs);
   const optimizationRequired = [!regressed, elapsedMs >= thresholdMs].every(Boolean);
   const errorClock = defined([clockError, 'CLOCK_REGRESSION' as const]);
+
   const event: RuntimeTimingEvent = {
     schema: 'RuntimeTiming/v1',
     operation,
@@ -161,14 +195,18 @@ async function finish(
     outcome,
     ...Object.fromEntries([['error_code', await errorCode(failure)]].filter(() => outcome === 'error')),
   } as RuntimeTimingEvent;
+
   emit(sink, event);
 }
+
 export function defaultRuntimeClock(): RuntimeClock {
   return systemClock;
 }
+
 export function defaultRuntimeTimingSink(): RuntimeTimingSink {
   return defaultSink();
 }
+
 export async function invokeTimed<T>(
   operation: RuntimeTimingOperation,
   action: () => T | Promise<T>,
@@ -183,11 +221,13 @@ export async function invokeTimed<T>(
   const optimizationReason = defined([options.optimizationReason, `runtime call exceeded ${thresholdMs}ms`]);
   const callId = nextCallId();
   const started = await readClock(clock);
+
   return Promise.resolve()
     .then(action)
     .then(
       async (value) => {
         await finish(operation, callId, started, sink, thresholdMs, optimizationReason, 'success', undefined, clock);
+
         return value;
       },
       async (error) => {

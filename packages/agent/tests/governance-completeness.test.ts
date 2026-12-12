@@ -42,14 +42,19 @@ import { withWorkspaceDatabaseCloseAsync } from '../src/config/workspace-databas
 import { nativeNoFollowAvailable } from '../src/config/host-capability.ts';
 import { expectAsyncReturned, expectRejection, expectReturned } from './helpers/expect-rejection.ts';
 import * as repositoryAccess from '../src/config/safe-repository-access.ts';
+
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
 const repositoryRoot = await createInitializedRepositoryRoot();
 const config = loadRuntimeConfig(repositoryRoot);
 const selectedProject = config.projects[0];
+
 if (selectedProject === undefined) throw new Error('initialized governance fixture has no project');
+
 const project = loadProjectContext(repositoryRoot, config, config.repository.repository_id, selectedProject.project_id);
 const projectBinding = project.project_bindings.find((binding) => binding.project_id === selectedProject.project_id);
+
 if (projectBinding === undefined) throw new Error('test project binding is missing');
+
 const projectId = projectBinding.project_id;
 const tenantId = projectBinding.integration_binding.tenant_id;
 let sequence = 0;
@@ -68,6 +73,7 @@ async function createInitializedRepositoryRoot(): Promise<string> {
     repository: 'governance-completeness-fixture',
     projectMappings: ['governance=.'],
   });
+
   return root;
 }
 
@@ -75,6 +81,7 @@ function evidence() {
   sequence += 1;
   const operation = 'repository.write';
   const payload = { path: `agent-runtime-new/quality-${sequence}.txt`, value: 'updated' };
+
   const authorization = {
     principal: 'principal-1',
     role: 'developer-orchestrator',
@@ -85,12 +92,15 @@ function evidence() {
     resourceProject: projectId,
     registryHash: project.registry_hash,
   } satisfies GovernedWriteIntent['authorization'];
+
   const operationHash = computeWriteOperationHash({
     operation,
     payload,
     ...authorization,
   });
+
   const approvedAt = new Date(Date.now() - 1_000).toISOString();
+
   const approval = {
     decision: 'approved',
     decision_id: `approval-${sequence}`,
@@ -101,9 +111,12 @@ function evidence() {
     approved_at: approvedAt,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
   } satisfies GovernedWriteIntent['approval'];
+
   const intent: GovernedWriteIntent = { operation, payload, authorization, approval };
   const receipt = toAuthorizationReceipt({ ...authorization, operationHash }, `decision-${sequence}`, approvedAt);
+
   if (receipt === undefined) throw new Error('test authorization receipt could not be created');
+
   const verifiedApproval = {
     ...approval,
     verified: true,
@@ -111,7 +124,9 @@ function evidence() {
     verification_id: `verification-${sequence}`,
     verified_at: approvedAt,
   } satisfies VerifiedApprovalEvidence;
+
   const request = buildGovernedWriteRequest(intent, receipt, verifiedApproval);
+
   const envelope = {
     schema: 'RuntimeEnvelope/v1',
     kind: 'governed-write',
@@ -120,6 +135,7 @@ function evidence() {
     expectedRevision: 1,
     payload: { operation },
   };
+
   return { envelope, intent, operationHash, receipt, request, verifiedApproval };
 }
 
@@ -143,6 +159,7 @@ function bindings(
   // prove physical Cedar or approval authority, or a database write effect.
   const { reservationStore, ...bindingOverrides } = overrides;
   const store = reservationStore ?? createTestOperationReservationStore(repositoryRoot, `quality-store-${sequence}`);
+
   return {
     repositoryRoot,
     verifyApproval: () => fixture.verifiedApproval,
@@ -167,6 +184,7 @@ async function expectGovernanceDenied(promise: Promise<unknown>): Promise<void> 
     () => null,
     (candidate: unknown) => candidate,
   );
+
   expect(isGovernanceDenied(error)).toBe(true);
 }
 
@@ -214,15 +232,19 @@ describe('governed write completeness', () => {
       },
       () => undefined,
     );
+
     expect((await guard.evaluate('runtime.read', {})).decision).toBe('allow');
     expect((await guard.evaluate('runtime.write', {})).decision).toBe('deny');
     await expectRejection(guard.evaluate('invalid/name', {}), /tool name is invalid/);
 
     const args = { value: 'captured-before-effect' };
+
     const completed = guard.run('runtime.read', args, async (snapshot) => {
       expect(Object.isFrozen(snapshot)).toBe(true);
+
       return { accepted: snapshot.value };
     });
+
     args.value = 'caller-mutated-after-admission';
     expect(await expectAsyncReturned(() => completed)).toEqual({ accepted: 'captured-before-effect' });
 
@@ -236,14 +258,17 @@ describe('governed write completeness', () => {
           () => null,
           (candidate: unknown) => candidate,
         );
+
       expect(error).toMatchObject({ name: 'EdictumToolError', message: expectedMessage });
     }
+
     const limited: unknown = await guard
       .run('runtime.read', {}, () => ({ accepted: true }))
       .then(
         () => null,
         (candidate: unknown) => candidate,
       );
+
     expect(limited).toMatchObject({ name: 'EdictumDenied', decisionSource: 'operation_limit' });
   });
 
@@ -263,6 +288,7 @@ describe('governed write completeness', () => {
     });
 
     const validationFailure: unknown = 'write arguments are malformed';
+
     const writeValidation = new OperationPolicyGuard(
       {
         policyVersion: 'write-validation-v1',
@@ -275,20 +301,24 @@ describe('governed write completeness', () => {
         throw validationFailure;
       },
     );
+
     expect(await expectAsyncReturned(() => writeValidation.evaluate('runtime.write', {}))).toMatchObject({
       decision: 'deny',
       rules: [{ passed: false, message: 'write arguments are malformed' }],
     });
     let unconfiguredEffectCalls = 0;
+
     const unconfiguredError: unknown = await writeValidation
       .run('runtime.read', {}, () => {
         unconfiguredEffectCalls += 1;
+
         return { accepted: true };
       })
       .then(
         () => null,
         (error: unknown) => error,
       );
+
     expect(unconfiguredError).toMatchObject({ name: 'EdictumDenied', decisionSource: 'precondition' });
     expect(unconfiguredEffectCalls).toBe(0);
 
@@ -302,6 +332,7 @@ describe('governed write completeness', () => {
       },
       () => undefined,
     );
+
     expect(await expectAsyncReturned(() => uncappedTool.run('runtime.read', {}, () => ({ count: 1 })))).toEqual({
       count: 1,
     });
@@ -321,24 +352,31 @@ describe('governed write completeness', () => {
     );
     // Preparation denials consume attempts under either interpretation of the
     // equality boundary; the following tool call is strictly beyond the limit.
+
     for (let index = 0; index < 2; index += 1) {
       const preparationError = new GovernanceDenied('preparation denied', 'precondition', 'preparation');
+
       const denied: unknown = await attemptLimited.rejectPreparation(preparationError).then(
         () => null,
         (error: unknown) => error,
       );
+
       expect(denied).toBeInstanceOf(GovernanceDenied);
     }
+
     let deniedEffectCalls = 0;
+
     const attemptError: unknown = await attemptLimited
       .run('runtime.read', {}, () => {
         deniedEffectCalls += 1;
+
         return { accepted: true };
       })
       .then(
         () => null,
         (error: unknown) => error,
       );
+
     expect(attemptError).toMatchObject({ name: 'EdictumDenied', decisionSource: 'attempt_limit' });
     expect(deniedEffectCalls).toBe(0);
 
@@ -352,18 +390,24 @@ describe('governed write completeness', () => {
       },
       () => undefined,
     );
+
     let globalEffects = 0;
+
     const globalEffect = () => {
       globalEffects += 1;
+
       return { accepted: true };
     };
+
     expect(await expectAsyncReturned(() => globalLimited.run('runtime.read', {}, globalEffect))).toEqual({
       accepted: true,
     });
+
     const globalError: unknown = await globalLimited.run('runtime.read', {}, globalEffect).then(
       () => null,
       (error: unknown) => error,
     );
+
     expect(globalError).toMatchObject({ name: 'EdictumDenied', decisionName: 'max_tool_calls' });
     expect(globalEffects).toBe(1);
 
@@ -377,34 +421,43 @@ describe('governed write completeness', () => {
       },
       () => undefined,
     );
+
     let enterEffect: () => void = () => undefined;
     let releaseEffect: () => void = () => undefined;
+
     const effectEntered = new Promise<void>((resolve) => {
       enterEffect = resolve;
     });
+
     const effectReleased = new Promise<void>((resolve) => {
       releaseEffect = resolve;
     });
+
     const first = concurrentLimit.run('runtime.read', {}, async () => {
       enterEffect();
       await effectReleased;
+
       return { accepted: true };
     });
+
     let deniedConcurrentEffects = 0;
     await withWorkspaceDatabaseCloseAsync(
       first,
       async () => {
         const entered = await Promise.race([effectEntered.then(() => true), first.then(() => false)]);
         expect(entered).toBe(true);
+
         const concurrentError: unknown = await concurrentLimit
           .run('runtime.read', {}, () => {
             deniedConcurrentEffects += 1;
+
             return { accepted: true };
           })
           .then(
             () => null,
             (error: unknown) => error,
           );
+
         expect(concurrentError).toMatchObject({
           name: 'EdictumDenied',
           decisionName: 'max_calls_per_tool:runtime.read',
@@ -439,6 +492,7 @@ describe('governed write completeness', () => {
         },
       },
     };
+
     expect(() => compileConfiguredEdictumWorkflow(unsupported)).toThrow(/unsupported Edictum sandbox allowlist/);
   });
   test('classifies only runtime governance denials as denials', () => {
@@ -476,24 +530,29 @@ describe('governed write completeness', () => {
       const fixture = evidence();
       const store = createTestOperationReservationStore(repositoryRoot, `quality-store-${sequence}`);
       let context: Parameters<GovernanceBindings['casWriter']>[1] | undefined;
+
       const guard = createTestGovernanceGuard(
         bindings(fixture, {
           reservationStore: store,
           casWriter: (_request, commitContext) => {
             context = commitContext;
+
             return { applied: true, nested: ['ok', 1] };
           },
         }),
       );
+
       await Promise.resolve(
         expect(runGovernedWrite(guard, wrapped(fixture))).resolves.toEqual({ applied: true, nested: ['ok', 1] }),
       );
+
       if (context === undefined) throw new Error('CAS commit context was not captured');
       expect(context.operation_hash).toBe(fixture.operationHash);
       expect(context.request_digest).toMatch(/^[a-f0-9]{64}$/);
       expect(context.source_revision).toBe('quality-source');
       expect(context.expected_revision).toBe(1);
       const completedReservation = await store.inspect(fixture.operationHash);
+
       if (completedReservation === null) throw new Error('completed reservation is missing');
       expect(completedReservation.status).toBe('applied');
       expect(completedReservation.result_digest).toMatch(/^[a-f0-9]{64}$/);
@@ -505,9 +564,11 @@ describe('governed write completeness', () => {
     const fixture = evidence();
     let commitMarked = false;
     let writeCalls = 0;
+
     const store = createTestOperationReservationStore(repositoryRoot, 'quality-store-' + sequence, () => {
       commitMarked = true;
     });
+
     const guard = createTestGovernanceGuard(
       bindings(fixture, {
         reservationStore: store,
@@ -516,10 +577,12 @@ describe('governed write completeness', () => {
         },
         casWriter: () => {
           writeCalls += 1;
+
           return { applied: true };
         },
       }),
     );
+
     await Promise.resolve(
       expect(runGovernedWrite(guard, wrapped(fixture))).rejects.toThrow(
         'runtime configuration changed after composition',
@@ -536,6 +599,7 @@ describe('governed write completeness', () => {
       let commitMarked = false;
       let abortCalls = 0;
       let writeCalls = 0;
+
       const store = createTestOperationReservationStore(
         repositoryRoot,
         'quality-store-' + sequence,
@@ -547,6 +611,7 @@ describe('governed write completeness', () => {
           throw new Error('reservation cleanup failed');
         },
       );
+
       const guard = createTestGovernanceGuard(
         bindings(fixture, {
           reservationStore: store,
@@ -555,10 +620,12 @@ describe('governed write completeness', () => {
           },
           casWriter: () => {
             writeCalls += 1;
+
             return { applied: true };
           },
         }),
       );
+
       await Promise.resolve(
         expect(runGovernedWrite(guard, wrapped(fixture))).rejects.toThrow(
           'runtime configuration changed after composition',
@@ -578,6 +645,7 @@ describe('governed write completeness', () => {
       let configAssertions = 0;
       let abortCalls = 0;
       let writeCalls = 0;
+
       const store = createTestOperationReservationStore(
         repositoryRoot,
         'quality-store-' + sequence,
@@ -587,15 +655,18 @@ describe('governed write completeness', () => {
           throw cleanupError;
         },
       );
+
       const guard = createTestGovernanceGuard(
         bindings(fixture, {
           reservationStore: store,
           assertRuntimeConfigCurrent: () => {
             configAssertions += 1;
+
             if (configAssertions === 6) throw originalError;
           },
           casWriter: () => {
             writeCalls += 1;
+
             return { applied: true };
           },
         }),
@@ -605,12 +676,15 @@ describe('governed write completeness', () => {
         () => null,
         (candidate: unknown) => candidate,
       );
+
       expect(isGovernanceDenied(error)).toBe(true);
+
       if (!isGovernanceDenied(error)) throw new Error('preparation cleanup failure was not a governance denial');
       expect(error.reason).toBe('governed write reservation cleanup failed; retain the current operation');
       expect(error.decisionSource).toBe('preparation');
       expect(error.decisionName).toBe('cleanup');
       expect(error.cause).toBeInstanceOf(AggregateError);
+
       if (!(error.cause instanceof AggregateError)) throw new Error('preparation cleanup causes were not retained');
       expect(error.cause.errors).toEqual([originalError, cleanupError]);
       expect(error.cause.errors[0]).toBe(originalError);
@@ -630,6 +704,7 @@ describe('governed write completeness', () => {
       let revisionCalls = 0;
       let abortCalls = 0;
       let writeCalls = 0;
+
       const store = createTestOperationReservationStore(
         repositoryRoot,
         'quality-store-' + sequence,
@@ -639,16 +714,20 @@ describe('governed write completeness', () => {
           throw cleanupError;
         },
       );
+
       const guard = createTestGovernanceGuard(
         bindings(fixture, {
           reservationStore: store,
           runtimeRevision: () => {
             revisionCalls += 1;
+
             if (revisionCalls === 2) throw originalError;
+
             return { sourceRevision: 'quality-source', currentRevision: 1 };
           },
           casWriter: () => {
             writeCalls += 1;
+
             return { applied: true };
           },
         }),
@@ -658,12 +737,15 @@ describe('governed write completeness', () => {
         () => null,
         (candidate: unknown) => candidate,
       );
+
       expect(isGovernanceDenied(error)).toBe(true);
+
       if (!isGovernanceDenied(error)) throw new Error('execution cleanup failure was not a governance denial');
       expect(error.reason).toBe('governed write reservation cleanup failed; retain the current operation');
       expect(error.decisionSource).toBe('preparation');
       expect(error.decisionName).toBe('cleanup');
       expect(error.cause).toBeInstanceOf(AggregateError);
+
       if (!(error.cause instanceof AggregateError)) throw new Error('execution cleanup causes were not retained');
       expect(error.cause.errors).toEqual([originalError, cleanupError]);
       expect(error.cause.errors[0]).toBe(originalError);
@@ -680,11 +762,13 @@ describe('governed write completeness', () => {
       const fixture = evidence();
       let casReturned = false;
       const store = createTestOperationReservationStore(repositoryRoot, 'quality-store-' + sequence);
+
       const guard = createTestGovernanceGuard(
         bindings(fixture, {
           reservationStore: store,
           casWriter: () => {
             casReturned = true;
+
             return { applied: true };
           },
           assertRuntimeConfigCurrent: () => {
@@ -692,6 +776,7 @@ describe('governed write completeness', () => {
           },
         }),
       );
+
       await Promise.resolve(
         expect(runGovernedWrite(guard, wrapped(fixture))).rejects.toThrow(
           'runtime configuration changed after CAS result',
@@ -705,20 +790,24 @@ describe('governed write completeness', () => {
     let revisionCalls = 0;
     let writeCalls = 0;
     const store = createTestOperationReservationStore(repositoryRoot, `quality-store-${sequence}`);
+
     const guard = createTestGovernanceGuard(
       bindings(fixture, {
         runtimeRevision: () => ({ sourceRevision: 'quality-source', currentRevision: revisionCalls++ === 0 ? 1 : 2 }),
         casWriter: () => {
           writeCalls += 1;
+
           return { applied: true };
         },
         reservationStore: store,
       }),
     );
+
     const error: unknown = await runGovernedWrite(guard, wrapped(fixture)).then(
       () => null,
       (candidate: unknown) => candidate,
     );
+
     const errorMessage = error instanceof Error ? error.message : String(error);
     expect(errorMessage).toMatch(/runtime envelope revision changed during governed write/);
     expect(revisionCalls).toBe(2);
@@ -729,15 +818,18 @@ describe('governed write completeness', () => {
     const fixture = evidence();
     let assertions = 0;
     const store = createTestOperationReservationStore(repositoryRoot, `quality-store-${sequence}`);
+
     const guard = createTestGovernanceGuard(
       bindings(fixture, {
         reservationStore: store,
         assertRuntimeConfigCurrent: () => {
           assertions += 1;
+
           if (assertions === 6) throw new Error('runtime configuration changed after reservation');
         },
       }),
     );
+
     await expectGovernanceDenied(runGovernedWrite(guard, wrapped(fixture)));
     expect(assertions).toBe(6);
     expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'aborted' });
@@ -751,6 +843,7 @@ describe('governed write completeness', () => {
       expect(defaultStore.store_id).toBe('test-governed-writes');
       const defaultFixture = evidence();
       const defaultReservation = await defaultStore.reserve(defaultFixture.operationHash, defaultFixture.request);
+
       if (defaultReservation === null) throw new Error('default test reservation was not created');
       expect(defaultReservation).toMatchObject({ store_id: 'test-governed-writes', status: 'reserved' });
       await defaultStore.abort(defaultReservation);
@@ -759,6 +852,7 @@ describe('governed write completeness', () => {
       const first = await store.reserve(fixture.operationHash, fixture.request);
       expect(first).toMatchObject({ status: 'reserved' });
       expect(await store.reserve(fixture.operationHash, fixture.request)).toBeNull();
+
       if (first === null) throw new Error('reservation was not created');
       await store.markCommitStarted(first);
       expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'commit_unknown' });
@@ -767,6 +861,7 @@ describe('governed write completeness', () => {
 
       const secondFixture = evidence();
       const second = await store.reserve(secondFixture.operationHash, secondFixture.request);
+
       if (second === null) throw new Error('second reservation was not created');
       await store.abort(second);
       expect(await store.inspect(secondFixture.operationHash)).toMatchObject({ status: 'aborted' });
@@ -805,39 +900,48 @@ describe('governed write completeness', () => {
       // or a database write performed by the callback.
       const guardedFixture = evidence();
       let guardedWriteCalls = 0;
+
       const guard = createTestGovernanceGuard(
         bindings(guardedFixture, {
           reservationStore: defaultStore,
           casWriter: (_request, context) => {
             guardedWriteCalls += 1;
+
             return { applied: true, fencing_token: context.fencing_token };
           },
         }),
       );
+
       await Promise.resolve(
         expect(runGovernedWrite(guard, wrapped(guardedFixture))).resolves.toMatchObject({ applied: true }),
       );
       expect(guardedWriteCalls).toBe(1);
       const guardedReservation = await defaultStore.inspect(guardedFixture.operationHash);
+
       if (guardedReservation === null) throw new Error('guarded HostState reservation is missing');
       expect(expectReturned(() => validateHostOperationReservation(guardedReservation))).toEqual(guardedReservation);
       expect(guardedReservation).toMatchObject({ status: 'applied', store_id: 'candidate-governed-writes' });
 
       expect(await store.inspect(firstFixture.operationHash)).toBeNull();
       const first = await store.reserve(firstFixture.operationHash, firstFixture.request);
+
       if (first === null) throw new Error('native reservation was not created');
       expect(expectReturned(() => validateHostOperationReservation(first))).toEqual(first);
+
       for (const storeId of [123, true, null, undefined, {}, ['store']])
         expect(() => validateHostOperationReservation({ ...first, store_id: storeId })).toThrow(
           'durable reservation record is invalid',
         );
       let revisionCoercions = 0;
+
       const nonNumericRevision = {
         valueOf: () => {
           revisionCoercions++;
+
           return 1;
         },
       };
+
       expect(() => validateHostOperationReservation({ ...first, revision: nonNumericRevision })).toThrow(
         'durable reservation record is invalid',
       );
@@ -859,21 +963,25 @@ describe('governed write completeness', () => {
 
       await store.markCommitStarted(first);
       const unknown = await store.inspect(firstFixture.operationHash);
+
       if (unknown === null) throw new Error('commit-unknown reservation is missing');
       expect(expectReturned(() => validateHostOperationReservation(unknown))).toEqual(unknown);
       expect(unknown).toMatchObject({ status: 'commit_unknown', request_digest: first.request_digest });
       const resultDigest = 'b'.repeat(64);
       await store.complete(first, resultDigest);
       const applied = await store.inspect(firstFixture.operationHash);
+
       if (applied === null) throw new Error('applied reservation is missing');
       expect(expectReturned(() => validateHostOperationReservation(applied))).toEqual(applied);
       expect(applied).toMatchObject({ status: 'applied', result_digest: resultDigest });
 
       const secondFixture = evidence();
       const second = await store.reserve(secondFixture.operationHash, secondFixture.request);
+
       if (second === null) throw new Error('second native reservation was not created');
       await store.abort(second);
       const aborted = await store.inspect(secondFixture.operationHash);
+
       if (aborted === null) throw new Error('aborted reservation is missing');
       expect(expectReturned(() => validateHostOperationReservation(aborted))).toEqual(aborted);
       expect(aborted).toMatchObject({ status: 'aborted', request_digest: second.request_digest });
@@ -889,6 +997,7 @@ describe('governed write completeness', () => {
       const reopenedStore = createHostOperationReservationStore(reopenedHost.governanceCapability, storeId);
       const reopenedApplied = await reopenedStore.inspect(firstFixture.operationHash);
       const reopenedAborted = await reopenedStore.inspect(secondFixture.operationHash);
+
       if (reopenedApplied === null || reopenedAborted === null)
         throw new Error('reopened native reservation records are missing');
       expect(expectReturned(() => validateHostOperationReservation(reopenedApplied))).toEqual(reopenedApplied);
@@ -905,11 +1014,14 @@ describe('governed write completeness', () => {
         [
           () => {
             const closeErrors: unknown[] = [];
+
             for (const database of openDatabases) {
               if (closeAttempted.has(database)) {
                 continue;
               }
+
               closeAttempted.add(database);
+
               try {
                 database.close(true);
                 openDatabases.delete(database);
@@ -917,10 +1029,13 @@ describe('governed write completeness', () => {
                 closeErrors.push(error);
               }
             }
+
             if (closeErrors.length > 0)
               throw new AggregateError(closeErrors, 'Native reservation database close failed');
+
             if (!caseSucceeded || bodyFailure !== undefined || performance.now() >= caseDeadline) return undefined;
             rmSync(temporaryRoot, { recursive: true, force: true });
+
             return 'removed';
           },
         ],
@@ -940,6 +1055,7 @@ describe('governed write completeness', () => {
         ['stale source', { sourceRevision: 'stale' }, /stale|denied|governed/i],
         ['stale revision', { expectedRevision: 2 }, /stale|denied|governed/i],
       ];
+
       for (const [label, envelopeOverrides] of cases) {
         const fixture = evidence();
         const guard = createTestGovernanceGuard(bindings(fixture));
@@ -953,6 +1069,7 @@ describe('governed write completeness', () => {
         { authorizeProject: () => ({ decision: 'deny', diagnostics: ['no'] }) },
         { verifyApproval: () => null },
       ];
+
       for (const overrides of variants) {
         const fixture = evidence();
         const guard = createTestGovernanceGuard(bindings(fixture, overrides));
@@ -967,15 +1084,18 @@ describe('governed write completeness', () => {
       for (const result of [undefined, Number.NaN, new Error('cas failed')]) {
         const fixture = evidence();
         const store = createTestOperationReservationStore(repositoryRoot, `quality-store-${sequence}`);
+
         const guard = createTestGovernanceGuard(
           bindings(fixture, {
             reservationStore: store,
             casWriter: () => {
               if (result instanceof Error) throw result;
+
               return result;
             },
           }),
         );
+
         await Promise.resolve(expect(runGovernedWrite(guard, wrapped(fixture))).rejects.toBeDefined());
         expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'commit_unknown' });
       }
@@ -984,9 +1104,11 @@ describe('governed write completeness', () => {
 
   test.skipIf(!nativeNoFollowAvailable)('failed reservation transition aborts before any commit begins', async () => {
     const abortFixture = evidence();
+
     const abortStore = createTestOperationReservationStore(repositoryRoot, 'quality-store-' + sequence, () => {
       throw new Error('transition unavailable');
     });
+
     const abortGuard = createTestGovernanceGuard(bindings(abortFixture, { reservationStore: abortStore }));
     await Promise.resolve(
       expect(runGovernedWrite(abortGuard, wrapped(abortFixture))).rejects.toThrow(/transition unavailable/),
@@ -999,12 +1121,15 @@ describe('governed write completeness', () => {
     async () => {
       const nonRecordRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-terminal-nonrecord-'));
       const invalidDigestRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-terminal-digest-'));
+
       try {
         const nonRecordStore = await createFileOperationReservationStore(nonRecordRoot, 'quality-terminal-nonrecord');
         const nonRecordFixture = evidence();
+
         const nonRecordReservation = await expectAsyncReturned(async () =>
           nonRecordStore.reserve(nonRecordFixture.operationHash, nonRecordFixture.request),
         );
+
         if (nonRecordReservation === null) throw new Error('non-record terminal reservation was not created');
         await expectAsyncReturned(async () => nonRecordStore.markCommitStarted(nonRecordReservation));
         const nonRecordFiles = readdirSync(nonRecordRoot).filter((name) => name.endsWith('.json'));
@@ -1025,10 +1150,13 @@ describe('governed write completeness', () => {
           invalidDigestRoot,
           'quality-terminal-invalid-digest',
         );
+
         const invalidDigestFixture = evidence();
+
         const invalidDigestReservation = await expectAsyncReturned(async () =>
           invalidDigestStore.reserve(invalidDigestFixture.operationHash, invalidDigestFixture.request),
         );
+
         if (invalidDigestReservation === null) throw new Error('invalid-digest reservation was not created');
         // This direct store control has no external effect; complete emits a real applied terminal row.
         await expectAsyncReturned(async () => invalidDigestStore.complete(invalidDigestReservation, 'a'.repeat(64)));
@@ -1039,6 +1167,7 @@ describe('governed write completeness', () => {
         const invalidDigestBaseBytes = readFileSync(invalidDigestPath, 'utf8');
         const emittedAppliedBytes = readFileSync(invalidDigestTerminalPath, 'utf8');
         const emittedApplied: unknown = JSON.parse(emittedAppliedBytes);
+
         if (typeof emittedApplied !== 'object' || emittedApplied === null || Array.isArray(emittedApplied))
           throw new Error('The emitted terminal must be a record.');
         expect(emittedApplied).toMatchObject({
@@ -1067,10 +1196,12 @@ describe('governed write completeness', () => {
     'durable reservation store rejects an obstructed terminal path and retains its reservation bytes',
     async () => {
       const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-reservation-obstruction-'));
+
       try {
         const store = await createFileOperationReservationStore(temporaryRoot, 'quality-obstruction');
         const fixture = evidence();
         const reservation = await store.reserve(fixture.operationHash, fixture.request);
+
         if (reservation === null) throw new Error('obstruction reservation was not created');
         const records = readdirSync(temporaryRoot).filter((name) => name.endsWith('.json'));
         expect(records).toHaveLength(1);
@@ -1107,6 +1238,7 @@ describe('governed write completeness', () => {
       let safeToCleanup = false;
       let pending: { marker: string; beforeWrite: () => Promise<void> } | undefined;
       let intercepted = 0;
+
       try {
         const store = await createFileOperationReservationStore(temporaryRoot, 'quality-peer');
         const peer = await createFileOperationReservationStore(temporaryRoot, 'quality-peer');
@@ -1114,6 +1246,7 @@ describe('governed write completeness', () => {
           ...originalRepositoryAccess,
           requireSafeRepositoryAccess: (...args: Parameters<typeof repositoryAccess.requireSafeRepositoryAccess>) => {
             const access = originalRepositoryAccess.requireSafeRepositoryAccess(...args);
+
             return {
               ...access,
               writeExclusiveAsync: async (...writeArgs: Parameters<typeof access.writeExclusiveAsync>) => {
@@ -1125,11 +1258,13 @@ describe('governed write completeness', () => {
                   // Only scheduling is controlled; the subject observes the real EEXIST.
                   await checkpoint.beforeWrite();
                 }
+
                 return access.writeExclusiveAsync(...writeArgs);
               },
             };
           },
         }));
+
         for (const kind of [
           'same-unknown',
           'same-applied',
@@ -1139,22 +1274,29 @@ describe('governed write completeness', () => {
         ] as const) {
           const fixture = evidence();
           const reservation = await store.reserve(fixture.operationHash, fixture.request);
+
           if (reservation === null) throw new Error('peer fixture reservation was not created');
+
           const filename = readdirSync(temporaryRoot).find((name) => {
             if (!name.endsWith('.json')) return false;
             const value = JSON.parse(readFileSync(path.join(temporaryRoot, name), 'utf8')) as { operation_key: string };
+
             return value.operation_key === fixture.operationHash;
           });
+
           if (filename === undefined) throw new Error('peer fixture reservation file is missing');
           const basePath = path.join(temporaryRoot, filename);
           const baseBytes = readFileSync(basePath);
           const digest = 'a'.repeat(64);
+
           const peerAction = async () => {
             if (kind === 'same-unknown') await peer.markCommitStarted(reservation);
             else if (kind === 'same-aborted' || kind === 'different-status') await peer.abort(reservation);
             else await peer.complete(reservation, kind === 'different-digest' ? 'b'.repeat(64) : digest);
           };
+
           pending = { marker: `${basePath}.terminal`, beforeWrite: peerAction };
+
           const result = Promise.resolve(
             kind === 'same-aborted'
               ? store.abort(reservation)
@@ -1162,6 +1304,7 @@ describe('governed write completeness', () => {
                 ? store.markCommitStarted(reservation)
                 : store.complete(reservation, digest),
           );
+
           if (kind === 'different-status') await expectRejection(result, 'durable reservation terminal state conflict');
           else if (kind === 'different-digest')
             await expectRejection(result, 'durable reservation result digest conflict');
@@ -1178,11 +1321,14 @@ describe('governed write completeness', () => {
                   ? 'aborted'
                   : 'applied',
           });
+
           if (kind === 'different-digest' || kind === 'same-applied')
             expect(observed?.result_digest).toBe(kind === 'different-digest' ? 'b'.repeat(64) : digest);
           // This fixture has no external effect; settle its synthetic unknown outcome.
+
           if (kind === 'same-unknown') await peer.complete(reservation, digest);
         }
+
         expect(intercepted).toBe(5);
         safeToCleanup = true;
       } finally {
@@ -1190,6 +1336,7 @@ describe('governed write completeness', () => {
         await mock.module('../src/config/safe-repository-access.ts', () => originalRepositoryAccess);
         const restored = await import('../src/config/safe-repository-access.ts');
         expect(restored.requireSafeRepositoryAccess).toBe(originalRepositoryAccess.requireSafeRepositoryAccess);
+
         if (safeToCleanup) rmSync(temporaryRoot, { recursive: true, force: true });
         else process.stderr.write(`Retained peer reservation fixture root: ${temporaryRoot}\n`);
       }
@@ -1202,20 +1349,25 @@ describe('governed write completeness', () => {
       const caseDeadline = performance.now() + 5_000;
       const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-reservations-'));
       let safeToCleanup = false;
+
       try {
         const reservationRoot = path.join(temporaryRoot, 'reservations');
         const store = await createFileOperationReservationStore(reservationRoot, 'quality-durable');
         const peerStore = await createFileOperationReservationStore(reservationRoot, 'quality-durable');
+
         const defaultStore = await createFileOperationReservationStore(
           path.join(temporaryRoot, 'default-reservations'),
         );
+
         expect(defaultStore.store_id).toBe('candidate-governed-writes');
         const defaultFixture = evidence();
         const defaultReservation = await defaultStore.reserve(defaultFixture.operationHash, defaultFixture.request);
+
         if (defaultReservation === null) throw new Error('default durable reservation was not created');
         expect(defaultReservation).toMatchObject({ store_id: 'candidate-governed-writes', status: 'reserved' });
         await defaultStore.abort(defaultReservation);
         const defaultAborted = await defaultStore.inspect(defaultFixture.operationHash);
+
         if (defaultAborted === null) throw new Error('default durable aborted reservation is missing');
         expect(defaultAborted).toMatchObject({ status: 'aborted', store_id: 'candidate-governed-writes' });
 
@@ -1225,6 +1377,7 @@ describe('governed write completeness', () => {
         const first = await store.reserve(firstFixture.operationHash, firstFixture.request);
         expect(first).toMatchObject({ operation_key: firstFixture.operationHash, status: 'reserved' });
         expect(await store.reserve(firstFixture.operationHash, firstFixture.request)).toBeNull();
+
         if (first === null) throw new Error('first durable reservation was not created');
         await store.markCommitStarted(first);
         await store.markCommitStarted(first);
@@ -1245,10 +1398,12 @@ describe('governed write completeness', () => {
 
         const secondFixture = evidence();
         const second = await store.reserve(secondFixture.operationHash, secondFixture.request);
+
         if (second === null) throw new Error('second durable reservation was not created');
         await store.abort(second);
         await store.abort(second);
         const aborted = await store.inspect(secondFixture.operationHash);
+
         if (aborted === null) throw new Error('durable aborted reservation is missing');
         expect(aborted).toMatchObject({ status: 'aborted', terminal_revision: second.revision + 1 });
         expect(Object.keys(aborted).sort()).toEqual(
@@ -1268,9 +1423,11 @@ describe('governed write completeness', () => {
 
         const concurrentFixture = evidence();
         const concurrent = await store.reserve(concurrentFixture.operationHash, concurrentFixture.request);
+
         if (concurrent === null) throw new Error('concurrent durable reservation was not created');
         await Promise.all([store.markCommitStarted(concurrent), peerStore.markCommitStarted(concurrent)]);
         const concurrentUnknown = await peerStore.inspect(concurrentFixture.operationHash);
+
         if (concurrentUnknown === null) throw new Error('concurrent commit-unknown terminal is missing');
         expect(concurrentUnknown).toMatchObject({
           operation_key: concurrentFixture.operationHash,
@@ -1290,17 +1447,22 @@ describe('governed write completeness', () => {
         });
 
         const competingTerminalFixture = evidence();
+
         const competingTerminal = await store.reserve(
           competingTerminalFixture.operationHash,
           competingTerminalFixture.request,
         );
+
         if (competingTerminal === null) throw new Error('competing terminal reservation was not created');
+
         const competingTerminalResults = await Promise.allSettled([
           store.abort(competingTerminal),
           peerStore.markCommitStarted(competingTerminal),
         ]);
+
         expect(competingTerminalResults).toHaveLength(2);
         const competingWinner = await peerStore.inspect(competingTerminalFixture.operationHash);
+
         if (competingWinner === null) throw new Error('competing terminal winner is missing');
         expect(competingWinner).toMatchObject({
           schema: 'OperationReservation/v1',
@@ -1314,9 +1476,11 @@ describe('governed write completeness', () => {
         });
         const abortResult = competingTerminalResults[0];
         const commitStartResult = competingTerminalResults[1];
+
         if (competingWinner.status === 'aborted') {
           expect(abortResult.status).toBe('fulfilled');
           expect(commitStartResult.status).toBe('rejected');
+
           if (commitStartResult.status !== 'rejected')
             throw new Error('persisted aborted winner did not reject commit start');
           expect(String(commitStartResult.reason)).toMatch(
@@ -1325,6 +1489,7 @@ describe('governed write completeness', () => {
         } else if (competingWinner.status === 'commit_unknown') {
           expect(abortResult.status).toBe('rejected');
           expect(commitStartResult.status).toBe('fulfilled');
+
           if (abortResult.status !== 'rejected')
             throw new Error('persisted commit-unknown winner did not reject abort');
           expect(String(abortResult.reason)).toMatch(
@@ -1337,25 +1502,32 @@ describe('governed write completeness', () => {
         }
 
         const competingDigestFixture = evidence();
+
         const competingDigest = await store.reserve(
           competingDigestFixture.operationHash,
           competingDigestFixture.request,
         );
+
         if (competingDigest === null) throw new Error('competing digest reservation was not created');
         await store.markCommitStarted(competingDigest);
+
         const digestResults = await Promise.allSettled([
           store.complete(competingDigest, 'f'.repeat(64)),
           peerStore.complete(competingDigest, '0'.repeat(64)),
         ]);
+
         expect(digestResults.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
         const digestLoser = digestResults.find((result) => result.status === 'rejected');
+
         if (digestLoser?.status !== 'rejected')
           throw new Error('competing result digest did not observe a persisted conflict');
         const loserReason: unknown = digestLoser.reason;
         expect(loserReason).toBeInstanceOf(Error);
+
         if (!(loserReason instanceof Error)) throw new Error('competing digest rejection is not an Error');
         expect(loserReason.message).toBe('durable reservation result digest conflict');
         const appliedWinner = await peerStore.inspect(competingDigestFixture.operationHash);
+
         if (appliedWinner === null) throw new Error('competing digest winner is missing');
         expect(appliedWinner).toMatchObject({
           schema: 'OperationReservation/v1',
@@ -1369,6 +1541,7 @@ describe('governed write completeness', () => {
           terminal_revision: competingDigest.revision + 2,
         });
         const appliedDigest = appliedWinner.result_digest;
+
         if (appliedDigest === undefined) throw new Error('competing applied winner has no result digest');
         expect(['f'.repeat(64), '0'.repeat(64)]).toContain(appliedDigest);
         expect(store.inspect('bad-key')).toBeNull();
@@ -1377,6 +1550,7 @@ describe('governed write completeness', () => {
         );
         const blockedFixture = evidence();
         const blocked = await store.reserve(blockedFixture.operationHash, blockedFixture.request);
+
         if (blocked === null) throw new Error('blocked durable reservation was not created');
         expect(store.inspect(blockedFixture.operationHash)).toMatchObject({ status: 'reserved' });
         await store.abort(blocked);
@@ -1387,17 +1561,20 @@ describe('governed write completeness', () => {
         const brokenRootStore = await createFileOperationReservationStore(brokenReservationRoot, 'quality-broken');
         const brokenFixture = evidence();
         const brokenReservation = await brokenRootStore.reserve(brokenFixture.operationHash, brokenFixture.request);
+
         if (brokenReservation === null) throw new Error('broken-root reservation was not created');
         await brokenRootStore.abort(brokenReservation);
         expect(await brokenRootStore.inspect(brokenFixture.operationHash)).toMatchObject({ status: 'aborted' });
         rmSync(brokenReservationRoot, { recursive: true, force: true });
         writeFileSync(brokenReservationRoot, 'blocked', 'utf8');
         let inspectionError: unknown;
+
         try {
           await brokenRootStore.inspect(brokenFixture.operationHash);
         } catch (error) {
           inspectionError = error;
         }
+
         expect(inspectionError).toMatchObject({ code: 'ENOTDIR' });
         await Promise.resolve(
           expect(brokenRootStore.markCommitStarted(brokenReservation)).rejects.toMatchObject({ code: 'ENOTDIR' }),

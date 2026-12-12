@@ -50,6 +50,7 @@ test('validates zero, one and many optional path collection entries', () => {
   expect(validateDocumentationPolicy(zero, zero.source_path).canonical_roots).toEqual([]);
   const one = { ...basePolicy(), canonical_roots: ['docs'] };
   expect(validateDocumentationPolicy(one, one.source_path).canonical_roots).toEqual(['docs']);
+
   const many = {
     ...basePolicy(),
     canonical_roots: ['docs', 'guides'],
@@ -57,6 +58,7 @@ test('validates zero, one and many optional path collection entries', () => {
     excluded_roots: ['docs/archive', 'guides/drafts'],
     relations: ['owns', 'documents'] as DocumentationPolicy['relations'],
   };
+
   expect(validateDocumentationPolicy(many, many.source_path)).toMatchObject(many);
 });
 
@@ -88,12 +90,14 @@ test('rejects invalid timestamps and unsafe paths in every policy path collectio
   expect(() => validateDocumentationPolicy({ ...valid, updated_at: 'yesterday' }, valid.source_path)).toThrow(
     'documentation policy timestamp invalid',
   );
+
   for (const field of ['canonical_roots', 'map_paths', 'excluded_roots'] as const) {
     expect(() => validateDocumentationPolicy({ ...valid, [field]: ['docs/../secret'] }, valid.source_path)).toThrow(
       'documentation path is not safe',
     );
     expect(() => validateDocumentationPolicy({ ...valid, [field]: [17] }, valid.source_path)).toThrow('schema invalid');
   }
+
   expect(() => validateDocumentationPolicy({ ...valid, changelog_path: '../CHANGELOG.md' }, valid.source_path)).toThrow(
     'documentation path is not safe',
   );
@@ -101,6 +105,7 @@ test('rejects invalid timestamps and unsafe paths in every policy path collectio
 
 test('rejects impossible, date-only and timezone-free policy timestamps', () => {
   const valid = basePolicy();
+
   for (const updated_at of [
     '2026-02-31T12:30:00.000Z',
     '2026-02-29T12:30:00.000Z',
@@ -114,6 +119,7 @@ test('rejects impossible, date-only and timezone-free policy timestamps', () => 
 
 test('preserves valid leap-day and explicit-offset policy timestamps exactly', () => {
   const valid = basePolicy();
+
   for (const updated_at of ['2024-02-29T12:30:00.000Z', '2026-10-11T12:30:00+02:00'])
     expect(validateDocumentationPolicy({ ...valid, updated_at }, valid.source_path).updated_at).toBe(updated_at);
 });

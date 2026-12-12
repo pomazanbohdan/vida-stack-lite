@@ -3,6 +3,7 @@ import type { TestCasePlan } from './coverage-test-cases.ts';
 /** Decode captured text as UTF-8 before Bun consumes it; binary loaders retain the exact bytes. */
 export function capturedModuleContents(bytes: Uint8Array, loader: Bun.Loader): string | Uint8Array {
   if (loader === 'file' || loader === 'napi' || loader === 'wasm') return bytes;
+
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
@@ -14,8 +15,10 @@ export function coverageTestMarkerPrefix(runId: string): string {
 export function labelCoverageTestCases(source: string, runId: string, plan: TestCasePlan): string {
   const parts: string[] = [];
   let offset = 0;
+
   for (const site of plan.sites) {
     const { title_start: start, title_end: end } = site;
+
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||
@@ -33,5 +36,6 @@ export function labelCoverageTestCases(source: string, runId: string, plan: Test
     );
     offset = end;
   }
+
   return parts.length ? parts.join('') + source.slice(offset) : source;
 }

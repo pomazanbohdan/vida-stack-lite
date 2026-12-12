@@ -34,15 +34,19 @@ test('public CLI main preserves local exit state for metadata and returns bounde
   const stdout: string[] = [];
   const stderr: string[] = [];
   const stdoutSpy = spyOn(process.stdout, 'write');
+
   try {
     stdoutSpy.mockImplementation((chunk) => {
       stdout.push(String(chunk));
+
       return true;
     });
     const stderrSpy = spyOn(process.stderr, 'write');
+
     try {
       stderrSpy.mockImplementation((chunk) => {
         stderr.push(String(chunk));
+
         return true;
       });
       const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
@@ -50,6 +54,7 @@ test('public CLI main preserves local exit state for metadata and returns bounde
       expect(exit.exitCode).toBeUndefined();
       expect(JSON.parse(stdout.join(''))).toMatchObject({ schema: 'VidaAgentCommandResult/v1', status: 'help' });
       expect(stderr).toEqual([]);
+
       for (const name of ['development-lifecycle', 'development-lifecycle.md']) {
         stdout.length = 0;
         await publicCliMain({ args: ['instructions', '--path', name], exit });
@@ -61,6 +66,7 @@ test('public CLI main preserves local exit state for metadata and returns bounde
         });
         expect(exit.exitCode).toBeUndefined();
       }
+
       for (const args of [
         [],
         ['foreign-command'],
@@ -77,16 +83,19 @@ test('public CLI main preserves local exit state for metadata and returns bounde
         expect(stdout).toEqual([]);
         expect(JSON.parse(stderr.join(''))).toMatchObject({ schema: 'VidaAgentCommandResult/v1', status: 'blocked' });
       }
+
       stdout.length = 0;
       stderr.length = 0;
       const missing: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
       await publicCliMain({ args: ['instructions', '--path', 'developmnt-lifecycle'], exit: missing });
       expect(missing.exitCode).toBe(1);
       expect(stdout).toEqual([]);
+
       const missingResult = JSON.parse(stderr.join('')) as {
         code: string;
         details: { instructions: string[]; nearest?: string };
       };
+
       expect(missingResult.code).toBe('INSTRUCTION_NOT_FOUND');
       expect(missingResult.details.instructions).toContain('development-lifecycle');
       expect(missingResult.details.nearest).toBe('development-lifecycle');
@@ -100,6 +109,7 @@ test('public CLI main preserves local exit state for metadata and returns bounde
 
 test('canonical native public help preserves its terminal result and complete help contract', () => {
   const root = path.resolve(import.meta.dirname, '..');
+
   const child = spawnSync(
     process.execPath,
     [
@@ -111,6 +121,7 @@ test('canonical native public help preserves its terminal result and complete he
     ],
     { encoding: 'utf8', windowsHide: true, timeout: 4000 },
   );
+
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
   expect(child.status).toBe(0);
@@ -120,6 +131,7 @@ test('canonical native public help preserves its terminal result and complete he
 
 test('canonical native scope and repair refusals preserve their exact terminal contracts', () => {
   const root = path.resolve(import.meta.dirname, '..');
+
   for (const [entry, expected] of [
     [
       'scope.ts',
@@ -140,6 +152,7 @@ test('canonical native scope and repair refusals preserve their exact terminal c
       ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), path.join(root, 'bin', entry)],
       { encoding: 'utf8', windowsHide: true, timeout: 4000 },
     );
+
     expect(child.error).toBeUndefined();
     expect(child.signal).toBeNull();
     expect(child.status).toBe(1);
@@ -151,12 +164,15 @@ test('canonical native scope and repair refusals preserve their exact terminal c
 test('callable scope preserves non-Error dependency refusals without changing process exit state', async () => {
   const errors: string[] = [];
   const stderr = spyOn(process.stderr, 'write');
+
   try {
     stderr.mockImplementation((chunk) => {
       errors.push(String(chunk));
+
       return true;
     });
     const config = spyOn(runtimeConfig, 'loadRuntimeConfig');
+
     try {
       config.mockImplementation(() => {
         throw 'scope dependency refusal';
@@ -203,20 +219,25 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
   const before = variables.map((key) => process.env[key]);
   const output: string[] = [];
   const errors: string[] = [];
+
   try {
     writeFileSync(path.join(dataRoot, '.bun-version'), manifest.engines.bun + '\n');
     writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify(manifest));
     mkdirSync(path.join(dataRoot, 'instructions'));
     const stdout = spyOn(process.stdout, 'write');
+
     try {
       stdout.mockImplementation((chunk) => {
         output.push(String(chunk));
+
         return true;
       });
       const stderr = spyOn(process.stderr, 'write');
+
       try {
         stderr.mockImplementation((chunk) => {
           errors.push(String(chunk));
+
           return true;
         });
         process.env.BUN_BE_BUN = '1';
@@ -227,6 +248,7 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
           process.env.VIDA_STANDALONE_ROOT = root;
           const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
           await publicCliMain({ args, exit });
+
           return { stdout: output.join(''), stderr: errors.join(''), exitCode: exit.exitCode };
         });
       } finally {
@@ -241,11 +263,14 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
   } finally {
     for (const [index, key] of variables.entries()) {
       const value = before[index];
+
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   }
+
   const resolved = realpathSync(dataRoot);
+
   if (resolved !== dataRoot || path.dirname(resolved) !== parent)
     throw new Error('Embedded CLI fixture root changed at ' + dataRoot);
   rmSync(dataRoot, { recursive: true, force: true });
@@ -299,6 +324,7 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
   let fault: 'error' | 'signal' | undefined;
   const calls = spyOn(childProcess, 'spawnSync');
   const forwarded = () => calls.mock.calls.filter((call) => Array.isArray(call[1]) && call[1][0] !== '--version');
+
   try {
     calls.mockImplementation(((...call: unknown[]) => {
       if (Array.isArray(call[1]) && call[1][0] === path.join(root, 'bin/scope.ts') && fault !== undefined)
@@ -311,6 +337,7 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
           stdout: Buffer.alloc(0),
           stderr: Buffer.alloc(0),
         };
+
       return Reflect.apply(originalSpawn, childProcess, call) as ReturnType<typeof spawnSync>;
     }) as typeof spawnSync);
     const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
@@ -332,9 +359,11 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
     expect(forwarded()[2]?.[1]).toEqual([path.join(root, 'bin/scope.ts'), '--project-root', 'relative']);
     const errors: string[] = [];
     const stderr = spyOn(process.stderr, 'write');
+
     try {
       stderr.mockImplementation((chunk) => {
         errors.push(String(chunk));
+
         return true;
       });
       fault = 'error';
@@ -361,6 +390,7 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
 test('materialized CLI import still dispatches instructions when its module is not the direct entry', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const entry = pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href;
+
   const source = [
     "import * as fs from 'node:fs'; import { spyOn } from 'bun:test';",
     'const nativeRead = fs.readFileSync; let manifests = 0; let pins = 0;',
@@ -373,18 +403,21 @@ test('materialized CLI import still dispatches instructions when its module is n
     'try { await import(' + JSON.stringify(entry) + '); } finally { read.mockRestore(); }',
     'if (manifests !== 1 || pins !== 1) throw new Error("Unexpected metadata reads: " + JSON.stringify({ manifests, pins }));',
   ].join('\n');
+
   const invoke = (env: NodeJS.ProcessEnv) =>
     spawnSync(
       process.execPath,
       ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', source],
       { encoding: 'utf8', windowsHide: true, timeout: 4000, env },
     );
+
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     BUN_BE_BUN: '1',
     VIDA_STANDALONE_ROOT: root,
     VIDA_STANDALONE_EXECUTABLE: process.execPath,
   };
+
   const child = invoke(env);
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
@@ -408,8 +441,10 @@ test('materialized CLI import still dispatches instructions when its module is n
 
 test('malformed scope argv reports actual public help syntax before configuration access', async () => {
   const help = cliMetadataResult(['scope', '--help'], manifest);
+
   if (!help || typeof help !== 'object' || !('syntax' in help) || typeof help.syntax !== 'string')
     throw new Error('scope help is unavailable');
+
   const malformed: readonly (readonly string[])[] = [
     ['--project-root', '/never-read', '--repository', 'example', '--unknown', 'value'],
     ['--project-root', '/never-read', '--repository'],
@@ -418,6 +453,7 @@ test('malformed scope argv reports actual public help syntax before configuratio
     ['--project-root', '/never-read', '--repository', 'example', '--project', 'agent'],
     ['--project-root', '', '--repository', 'example', '--project', 'agent', '--path', 'src/a.ts'],
   ];
+
   for (const args of malformed) await expectRejection(inspectScope(args), help.syntax);
   const sparse = new Array<string>(2);
   sparse[1] = 'unpaired-value';
@@ -441,6 +477,7 @@ test('malformed scope argv reports actual public help syntax before configuratio
 
 test('duplicate scope paths reject before configuration access', async () => {
   const prefix = ['--project-root', '/never-read', '--repository', 'example', '--project', 'agent'];
+
   for (const paths of [
     ['--path', 'src/a.ts', '--path', 'src/a.ts'],
     ['--path', 'src/a.ts', '--repository-path', 'src/a.ts'],
@@ -469,6 +506,7 @@ test('public scope dispatch reaches the native TypeScript command', () => {
     ],
     { encoding: 'utf8', windowsHide: true },
   );
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(1);
@@ -487,8 +525,10 @@ test.each([
   ['documentation-clear', 'documentation CLEAR arguments invalid'],
 ])('public %s dispatch reaches its command argument guard', (command, message) => {
   const runtimePath = mkdtempSync(path.join(tmpdir(), 'vida-dispatch-runtime-'));
+
   try {
     copyFileSync(process.execPath, path.join(runtimePath, process.platform === 'win32' ? 'bun.exe' : 'bun'));
+
     const result = spawnSync(
       process.execPath,
       [
@@ -506,6 +546,7 @@ test.each([
         env: { ...process.env, PATH: runtimePath + path.delimiter + (process.env.PATH ?? '') },
       },
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(1);
@@ -526,6 +567,7 @@ test('shared CLI declaration freezes nested aliases and preserves supported scal
   }).toThrow();
   expect(declaration.children[0]?.name).toBe('scope');
   expect(declaration.alias).toBe(child);
+
   for (const scalar of [undefined, null, false, 0, 'scope']) expect(freezeCliDeclaration(scalar)).toBe(scalar);
   expect(cliCommandSet.has('scope')).toBe(true);
   expect(cliCommandSet.has('help')).toBe(false);
@@ -538,10 +580,13 @@ test('init and configure help expose bounded full-model input before target acce
     const help: unknown = cliMetadataResult([command, '--help'], manifest);
     expect(help).toMatchObject({ status: 'help', command });
     const text = JSON.stringify(help);
+
     for (const value of ['--product-model', '--input', '32768', 'input_required', 'mutually exclusive'])
       expect(text).toContain(value);
   }
+
   expect(cliCommandContracts.init.example).toContain('--product-model');
+
   for (const file of [
     'bin/init-product-input.ts',
     'bin/init-prompt.ts',
@@ -560,6 +605,7 @@ test('public help rejects surplus selectors instead of silently accepting them',
     ['development-controller', '--help', 'inspect', 'extra'],
     ['reconcile-artifacts', '--help', 'project-upgrade', 'inspect', 'extra'],
   ];
+
   for (const args of malformed) expect(() => cliMetadataResult(args, manifest)).toThrow();
   expect(() => cliMetadataResult(['run', '--help', 'inspect', 'extra'], manifest)).toThrow(
     'run help accepts no surplus selectors',
@@ -568,6 +614,7 @@ test('public help rejects surplus selectors instead of silently accepting them',
   expect(() =>
     cliMetadataResult(['reconcile-artifacts', '--help', 'runtime-code', 'inspect', 'basis', 'extra'], manifest),
   ).toThrow('help accepts at most three nested selectors');
+
   for (const protoName of ['toString', 'constructor', '__proto__']) {
     expect(() => cliMetadataResult(['reconcile-artifacts', '--help', protoName, 'inspect', 'basis'], manifest)).toThrow(
       'reconcile-artifacts help accepts no surplus selectors',
@@ -579,6 +626,7 @@ test('clean-init help selects only the arguments its mode accepts', () => {
   const selection = ['--project-root', '--repository', '--project'];
   const approval = ['--operation-id', '--approve-plan'];
   const recovery = ['--project-root', ...approval, '--pending-sha256'];
+
   const options = {
     plan: [...selection, '--executor-model'],
     inspect: ['--project-root'],
@@ -586,7 +634,9 @@ test('clean-init help selects only the arguments its mode accepts', () => {
     resume: recovery,
     retire: recovery,
   };
+
   const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
+
   for (const [mode, names] of Object.entries(options)) {
     const help = cliMetadataResult(['clean-init', '--help', mode], manifest);
     expect(help).toMatchObject({ status: 'help', command: 'clean-init', mode });
@@ -616,10 +666,12 @@ test('native run option details retain unique contracts and isolate each returne
     values: ['prepare', 'inspect', 'issue', 'report', 'recover'],
     requiredFor: 'task-source mode',
   });
+
   if (!task || !('values' in task) || !Array.isArray(task.values)) throw new Error('task-source enum missing');
   const values: readonly unknown[] = task.values;
   expect(() => Object.defineProperty(values, '0', { value: 'foreign' })).toThrow();
   const attempt = first.find((option) => option.name === '--attempt');
+
   if (!attempt) throw new Error('attempt option missing');
   attempt.name = '--foreign';
   expect(runOptionDetails().find((option) => option.name === '--attempt')).toMatchObject({ required: true });
@@ -629,20 +681,25 @@ test('native run option details retain unique contracts and isolate each returne
 async function assertDirectHelpMetadataClosure(command: string, entry: string): Promise<void> {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-reconcile-help-closure-'));
   let passed = false;
+
   try {
     const packageRoot = path.resolve(import.meta.dirname, '..');
     const entryPath = `bin/${entry}`;
     const inputBytes = await readQualityInputs(packageRoot, [entryPath]);
     await captureRuntimeInputClosure(packageRoot, [entryPath], [], [], inputBytes);
     const files = [...inputBytes.keys()].sort();
+
     for (const file of files) mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+
     for (const file of files) writeFileSync(path.join(root, file), inputBytes.get(file)!);
+
     const child = spawnSync(process.execPath, ['--no-env-file', '--no-install', path.join(root, entryPath), '--help'], {
       cwd: root,
       encoding: 'utf8',
       timeout: 2000,
       env: { PATH: process.env.PATH ?? '' },
     });
+
     if (child.error || child.status !== 0)
       console.error(
         JSON.stringify({
@@ -668,6 +725,7 @@ async function assertDirectHelpMetadataClosure(command: string, entry: string): 
 test('direct reconcile help requires only its metadata closure', async () => {
   await assertDirectHelpMetadataClosure('reconcile-artifacts', 'reconcile-artifacts.ts');
 });
+
 test('direct run help requires only its metadata closure', async () => {
   await assertDirectHelpMetadataClosure('run', 'run.ts');
 });
@@ -677,24 +735,32 @@ test('public command, nested route and compatibility help complete without proje
   const entry = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
   let complete = true;
   let children = 0;
+
   const record = (value: unknown): Record<string, unknown> => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('help object is malformed');
+
     return value as Record<string, unknown>;
   };
+
   const strings = (value: unknown): string[] => {
     if (!Array.isArray(value) || !value.every((item: unknown) => typeof item === 'string'))
       throw new Error('help selector list is malformed');
+
     return value as string[];
   };
+
   const help = (args: string[], executable = entry, metadataArgs = args): Record<string, unknown> => {
     const started = performance.now();
+
     const child = spawnSync(process.execPath, ['--no-env-file', '--no-install', executable, ...args], {
       cwd: root,
       encoding: 'utf8',
       timeout: 2000,
       env: { PATH: process.env.PATH ?? '' },
     });
+
     complete &&= !child.error && child.signal === null && Number.isInteger(child.status);
+
     if (child.error || child.signal || child.status !== 0)
       console.error(
         JSON.stringify({
@@ -717,13 +783,17 @@ test('public command, nested route and compatibility help complete without proje
     expect(result).toMatchObject({ schema: 'VidaAgentCommandResult/v1', status: 'help' });
     expect(readdirSync(root)).toEqual([]);
     children++;
+
     return result;
   };
+
   const withoutAlias = (value: Record<string, unknown>): Record<string, unknown> => {
     const result = { ...value };
     delete result.alias;
+
     return result;
   };
+
   try {
     const rootHelp = help(['--help']);
     expect(help(['help'])).toEqual(rootHelp);
@@ -732,31 +802,39 @@ test('public command, nested route and compatibility help complete without proje
     expect(commands).toEqual([...cliCommandNames]);
     const commandHelp = new Map<string, Record<string, unknown>>();
     const nestedCases = new Map<string, string[][]>();
+
     for (const command of commands.filter((name) => name !== 'help')) {
       const result = help([command, '--help']);
       expect(result.command).toBe(command);
       commandHelp.set(command, result);
       const nested: string[][] = [];
+
       if (command === 'run' || command === 'development-controller') {
         for (const mode of strings(result.modes)) {
           const args = [command, '--help', mode];
           const selected = help(args);
           expect(selected.command).toBe(command);
+
           if (mode === 'task-source' || command === 'development-controller') expect(selected.mode).toBe(mode);
           else expect(selected.selector).toBe(mode);
           nested.push(args);
         }
       }
+
       if (command === 'reconcile-artifacts') {
         if (!Array.isArray(result.kinds) || result.kinds.length === 0) throw new Error('reconcile help has no kinds');
         const seen = new Set<string>();
+
         for (const rawKind of result.kinds) {
           const kind = record(rawKind);
+
           if (typeof kind.kind !== 'string' || !Array.isArray(kind.routes) || kind.routes.length === 0)
             throw new Error('reconcile kind has no public routes');
           expect(help([command, '--help', kind.kind]).kind).toBe(kind.kind);
+
           for (const rawRoute of kind.routes) {
             const route = record(rawRoute);
+
             if (typeof route.mode !== 'string' || (route.basis !== undefined && typeof route.basis !== 'string'))
               throw new Error('reconcile route selectors are malformed');
             const args = [command, '--help', kind.kind, route.mode, ...(route.basis ? [route.basis] : [])];
@@ -767,35 +845,43 @@ test('public command, nested route and compatibility help complete without proje
             expect(selected.kind).toBe(kind.kind);
             expect(selected.mode).toBe(route.mode);
             expect(selected.basis).toBe(route.basis);
+
             for (const field of ['options', 'required', 'optional', 'conflicts', 'conditionalGroups'])
               if (route[field] !== undefined) expect(selected[field]).toEqual(route[field]);
             nested.push(args);
           }
         }
       }
+
       nestedCases.set(command, nested);
     }
+
     if (!Array.isArray(rootHelp.aliases)) throw new Error('root help has no compatibility aliases');
     const aliases = rootHelp.aliases.map(record).filter((alias) => alias.primary === false);
     expect(aliases.length).toBe(Object.keys(manifest.bin).length - 1);
+
     for (const alias of aliases) {
       if (typeof alias.name !== 'string' || typeof alias.command !== 'string') throw new Error('malformed alias');
       const canonical = commandHelp.get(alias.command);
+
       if (!canonical) throw new Error('alias has no canonical command');
       const aliased = help([alias.name, '--help']);
       expect(aliased.alias).toBe(alias.name);
       expect(withoutAlias(aliased)).toEqual(canonical);
       const target = manifest.bin[alias.name as keyof typeof manifest.bin];
+
       if (!target) throw new Error('alias has no package executable');
       expect(
         help(['--help'], fileURLToPath(new URL('../' + target, import.meta.url)), [alias.command, '--help']),
       ).toEqual(canonical);
       const firstNested = nestedCases.get(alias.command)?.[0];
+
       if (firstNested) {
         const nested = help([alias.name, ...firstNested.slice(1)]);
         expect(withoutAlias(nested)).toEqual(record(cliMetadataResult(firstNested, manifest)));
       }
     }
+
     expect(children).toBeGreaterThan(commands.length + aliases.length);
     console.error(
       JSON.stringify({

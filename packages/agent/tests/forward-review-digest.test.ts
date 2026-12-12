@@ -34,6 +34,7 @@ type ReceiptItem = {
   reverse_sha256: string;
   status: 'passed';
 };
+
 const reviewOperation = 'fixture-operation';
 const reviewPlan = 'a'.repeat(64);
 const reviewHash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -42,9 +43,11 @@ const reviewJson = (value: unknown): Buffer => Buffer.from(JSON.stringify(value,
 function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): void {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-review-proof-'));
   let success = false;
+
   try {
     const directory = path.join(root, '.agent/cutover', reviewOperation);
     mkdirSync(directory, { recursive: true });
+
     const items = ['correctness', 'security', 'assurance'].map((kind) => {
       const receipt = reviewJson({
         schema: 'VidaForwardReviewReceipt/v1',
@@ -58,6 +61,7 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
         verdict: 'pass',
         scope_reviewed: 'complete',
       });
+
       const reverse = reviewJson({
         schema: 'VidaForwardReverseValidation/v1',
         operation_id: reviewOperation,
@@ -68,10 +72,12 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
         review_sha256: reviewHash(receipt),
         result: 'pass',
       });
+
       const receiptPath = `.agent/cutover/${reviewOperation}/${kind}.json`;
       const reversePath = `.agent/cutover/${reviewOperation}/${kind}-reverse.json`;
       writeFileSync(path.join(root, receiptPath), receipt);
       writeFileSync(path.join(root, reversePath), reverse);
+
       return {
         kind,
         path: receiptPath,
@@ -81,6 +87,7 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
         status: 'passed' as const,
       };
     });
+
     run(root, items);
     success = true;
   } finally {
@@ -91,11 +98,13 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
 
 function reviewTree(root: string): string[] {
   const entries: string[] = [];
+
   const walk = (relative: string): void => {
     for (const name of readdirSync(path.join(root, relative)).sort()) {
       const file = relative ? `${relative}/${name}` : name;
       const absolute = path.join(root, file);
       const stat = lstatSync(absolute);
+
       if (stat.isSymbolicLink()) entries.push(`link:${file}:${readlinkSync(absolute)}`);
       else if (stat.isDirectory()) {
         entries.push(`directory:${file}`);
@@ -103,7 +112,9 @@ function reviewTree(root: string): string[] {
       } else entries.push(`file:${file}:${readFileSync(absolute).toString('hex')}`);
     }
   };
+
   walk('');
+
   return entries;
 }
 
@@ -123,18 +134,21 @@ function replaceReviewRecord(
   const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
   const bytes = reviewJson({ ...record, ...changes });
   writeFileSync(file, bytes);
+
   if (reverse) item.reverse_sha256 = reviewHash(bytes);
   else {
     item.sha256 = reviewHash(bytes);
     const updated = { ...record, ...changes };
     const reverseFile = path.join(root, item.reverse_path);
     const paired = JSON.parse(readFileSync(reverseFile, 'utf8')) as Record<string, unknown>;
+
     const pairedBytes = reviewJson({
       ...paired,
       actor: updated.actor,
       history_id: updated.history_id,
       review_sha256: item.sha256,
     });
+
     writeFileSync(reverseFile, pairedBytes);
     item.reverse_sha256 = reviewHash(pairedBytes);
   }
@@ -216,8 +230,10 @@ for (const [label, field, value] of [
   test('forward review rejects ' + label + ' without writes', () => {
     withReviewFixture((root, items) => {
       const item = label.startsWith('duplicate') ? items[1]! : items[0]!;
+
       const actual =
         label.startsWith('duplicate') && typeof value === 'string' ? value.replace('security', 'correctness') : value;
+
       replaceReviewRecord(root, item, false, { [field]: actual });
       deniedReview(root, items, 'forward review provenance or reverse binding invalid');
     });

@@ -7,6 +7,7 @@ import type { HostStateStore } from '../src/host-state.js';
 
 test('project initialization binding rejects an untrusted Host before reading or creating repository state', async () => {
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-binding-untrusted-'));
+
   try {
     const failure = await bindProjectInitialization(repositoryRoot, {} as HostStateStore).then(
       () => undefined,

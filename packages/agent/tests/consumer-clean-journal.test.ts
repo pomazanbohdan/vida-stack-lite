@@ -8,6 +8,7 @@ import {
 const digest = 'a'.repeat(64);
 const root = 'C:\\repo';
 const archive = '.agent/clean-initialization-history/op-1/payload';
+
 const preparedFacts = {
   intent: 'opaque',
   rootIdentity: 'root-id',
@@ -44,8 +45,10 @@ function draft() {
     initialization: 'not-started',
   };
 }
+
 function afterArchive(phase: 'initializing' | 'complete') {
   const input = draft();
+
   return {
     ...input,
     phase,
@@ -57,6 +60,7 @@ function afterArchive(phase: 'initializing' | 'complete') {
 function workDraft(count: number, size = 0) {
   const value = draft();
   const names = Array.from({ length: count - 1 }, (_, index) => `file-${String(index).padStart(5, '0')}`);
+
   const work = {
     ...value,
     inventory: [
@@ -80,6 +84,7 @@ function workDraft(count: number, size = 0) {
       },
     ],
   };
+
   return work;
 }
 
@@ -97,11 +102,13 @@ describe('clean initialization journal data', () => {
   test('decodes a retained journal with a canonical POSIX root', () => {
     const input = draft();
     const posixRoot = '/repo';
+
     const record = sealCleanInitializationOperation({
       ...input,
       root: posixRoot,
       request: { ...input.request, projectRoot: posixRoot },
     });
+
     expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(record)))).toEqual(record);
   });
   test('binding is independent of object key order and excludes progress', () => {
@@ -110,11 +117,13 @@ describe('clean initialization journal data', () => {
     const reordered = Object.fromEntries(Object.entries(value).reverse());
     expect(sealCleanInitializationOperation(reordered).binding).toBe(first.binding);
     const progressed = structuredClone(first);
+
     const mutable = progressed as unknown as {
       phase: string;
       moves: { state: string }[];
       containers: { state: string; identity: string | null }[];
     };
+
     mutable.phase = 'archiving';
     mutable.moves[0]!.state = 'issued';
     mutable.containers[0]!.state = 'completed';
@@ -128,6 +137,7 @@ describe('clean initialization journal data', () => {
       enumerable: true,
       get() {
         invoked = true;
+
         return root;
       },
     });
@@ -197,6 +207,7 @@ describe('clean initialization journal data', () => {
     const input = draft();
     const source = 'legacy/agent';
     const target = 'packages/agent';
+
     const projectMove = {
       kind: 'project',
       source,
@@ -205,6 +216,7 @@ describe('clean initialization journal data', () => {
       type: 'directory',
       state: 'not-started',
     };
+
     const value = {
       ...input,
       inventory: [...input.inventory, { type: 'directory', path: source, identity: 'legacy-agent', children: [] }],
@@ -264,6 +276,7 @@ describe('clean initialization journal data', () => {
   test('rejects unsafe names, noncanonical roots and unbound request or archive paths', () => {
     const value = draft();
     const move = value.moves[0]!;
+
     const cases = [
       { record: { ...value, root: 'relative' }, message: 'root is not absolute and normalized' },
       { record: { ...value, request: { ...value.request, projectRoot: 'C:\\other' } }, message: 'request identity' },
@@ -283,6 +296,7 @@ describe('clean initialization journal data', () => {
         message: 'overlapping paths',
       },
     ];
+
     for (const { record, message } of cases)
       expect(() => sealCleanInitializationOperation(record)).toThrow(
         new Error('Invalid clean initialization journal: ' + message),
@@ -293,6 +307,7 @@ describe('clean initialization journal data', () => {
     const value = workDraft(2);
     const directory = value.inventory[0]!;
     const file = value.inventory[1]!;
+
     const cases = [
       {
         inventory: [directory, { ...file, path: '.agent/Work/file-00000' }],
@@ -315,6 +330,7 @@ describe('clean initialization journal data', () => {
       },
       { inventory: [file, directory], message: 'path order' },
     ];
+
     for (const { inventory, message } of cases)
       expect(() => sealCleanInitializationOperation({ ...value, inventory })).toThrow(
         new Error('Invalid clean initialization journal: ' + message),

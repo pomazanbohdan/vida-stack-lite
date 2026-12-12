@@ -51,8 +51,10 @@ const pendingPath = '.agent/consumer-clean-initialization.pending.v1.json';
 const HISTORY_ROOT = '.agent/clean-initialization-history';
 const WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS = 45_000;
 const CLEAN_INIT_CASE_TIMEOUT_MS = process.platform === 'win32' ? WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS : 5_000;
+
 const CLEAN_INIT_READER_CASE_TIMEOUT_MS =
   process.platform === 'win32' ? 75_000 : process.platform === 'linux' ? 10_000 : CLEAN_INIT_CASE_TIMEOUT_MS;
+
 const CLEAN_INIT_FAULT_CASE_TIMEOUT_MS = process.platform === 'win32' ? 180_000 : 120_000;
 
 function assertCleanInitCaseWithinBudget(
@@ -61,6 +63,7 @@ function assertCleanInitCaseWithinBudget(
   budgetMs = CLEAN_INIT_CASE_TIMEOUT_MS,
 ): void {
   const elapsedMs = performance.now() - startedAt;
+
   if (elapsedMs > budgetMs) throw new Error(`${label} exceeded ${budgetMs}ms (${elapsedMs.toFixed(1)}ms)`);
 }
 
@@ -82,6 +85,7 @@ async function makeFixture(
   createHostDatabase = true,
 ) {
   const startedAt = performance.now();
+
   const reportPhase = (phase: string) => {
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
@@ -89,6 +93,7 @@ async function makeFixture(
         JSON.stringify({ phase, elapsed_ms: Number((performance.now() - startedAt).toFixed(2)) }),
       );
   };
+
   const root = await makeFreshRepository(prefix, {
     includeLocalInstructions: false,
     onRoot: (createdRoot) => {
@@ -96,8 +101,10 @@ async function makeFixture(
       onRoot?.(createdRoot);
     },
   });
+
   reportPhase('repository-template-ready');
   const packageRoot = 'packages/agent';
+
   for (const directory of [
     `${packageRoot}/src`,
     `${packageRoot}/docs/agent-instructions`,
@@ -114,11 +121,13 @@ async function makeFixture(
   );
   reportPhase('project-tree-ready');
   const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+
   const config = parse(readFileSync(configPath, 'utf8')) as {
     repository: { code_selectors: string[] };
     paths: { defaults: Record<string, string> };
     projects: Array<Record<string, unknown> & { code_selectors: string[] }>;
   };
+
   config.repository.code_selectors = [`${packageRoot}/src/**`];
   Object.assign(config.paths.defaults, {
     project_root: packageRoot,
@@ -159,13 +168,16 @@ async function makeFixture(
   const current = loadRuntimeConfig(root);
   const workspaceId = deriveWorkspaceId(current.repository.repository_id, root);
   const hostRelative = sessionHandoffDatabaseRelativePath(current);
+
   if (createHostDatabase) {
     mkdirSync(path.dirname(path.join(root, hostRelative)), { recursive: true });
     const host = openHostStateDatabase(root, hostRelative, workspaceId);
     initializeHostDatabaseSchema(host);
     closeWorkspaceDatabaseWithAdmission(host);
   }
+
   reportPhase('runtime-config-and-host-ready');
+
   return {
     root,
     configPath,
@@ -184,9 +196,11 @@ async function assertPublicationRefusesPending(
 ): Promise<void> {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const { relative, bytes } = makePending(fixture);
     writeFileSync(path.join(fixture.root, relative), bytes, { flag: 'w' });
@@ -207,9 +221,11 @@ async function withPendingIntentHostDatabase<T>(
   read: (database: ReturnType<typeof openHostStateDatabase>) => T | Promise<T>,
 ): Promise<T> {
   const expected = Buffer.from(pendingBytes);
+
   const assertPending = () => {
     const current = readFileSync(path.join(root, pendingPath));
     const operation = JSON.parse(current.toString('utf8')) as Record<string, unknown>;
+
     if (
       !current.equals(expected) ||
       operation.schema !== 'ConsumerCleanInitializationOperation/v2' ||
@@ -219,8 +235,10 @@ async function withPendingIntentHostDatabase<T>(
     )
       throw new Error('clean initialization pending intent changed during fixture Host observation');
   };
+
   assertPending();
   const admission = acquireStorageReadAdmission(root, workspaceId, relative);
+
   const database = openExistingWorkspaceDatabaseWithCleanInitializationIntent(
     root,
     relative,
@@ -228,9 +246,11 @@ async function withPendingIntentHostDatabase<T>(
     operationId,
     expected,
   );
+
   let readFailed = false;
   let readError: unknown;
   let result!: T;
+
   try {
     assertPending();
     result = await read(database);
@@ -238,13 +258,19 @@ async function withPendingIntentHostDatabase<T>(
     readFailed = true;
     readError = error;
   }
+
   try {
     closeWorkspaceDatabaseWithAdmission(database);
   } catch (closeError) {
-    if (readFailed) throw new AggregateError([readError, closeError], 'Host reader and owned close both failed');
+    if (readFailed)
+      throw new AggregateError([readError, closeError], 'Host reader and owned close both failed', {
+        cause: closeError,
+      });
     throw closeError;
   }
+
   if (readFailed) throw readError;
+
   return result;
 }
 
@@ -262,6 +288,7 @@ async function readFence(
 
 function recoveryToken(operation: ConsumerCleanInitializationOperationV2): string {
   const domain = 'vida-agent:consumer-clean-initialization-v2:recovery-token:v1';
+
   const input = canonicalJsonImageWithNodeLimit(
     {
       domain,
@@ -273,11 +300,13 @@ function recoveryToken(operation: ConsumerCleanInitializationOperationV2): strin
     0,
     MAX_CANONICAL_NODES,
   ).json;
+
   const hex = createHash('sha256')
     .update(domain + '\0')
     .update(input, 'utf8')
     .digest('hex')
     .slice(0, 32);
+
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -288,20 +317,25 @@ async function finishFixture(root: string, passed: boolean): Promise<void> {
 test('clean-init applies and retires only verified completed state while preserving protected files', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = () => {
     if (performance.now() - startedAt > budgetMs)
       throw new Error('Clean-init apply/retire exceeded full-case 120000ms');
   };
+
   let fixtureRoot: string | undefined;
   let bodyFailed = false;
   let failure: unknown;
+
   try {
     const fixture = await makeFixture('clean-init-apply-retire-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
       assertBudget();
     });
+
     assertBudget();
+
     const protectedFiles = [
       'AGENTS.md',
       'AGENT.sidecar.md',
@@ -309,16 +343,21 @@ test('clean-init applies and retires only verified completed state while preserv
       'packages/agent/src/preserved.ts',
       '.agent/work/preserved.json',
     ];
+
     mkdirSync(path.join(fixture.root, '.agent/work'), { recursive: true });
+
     for (const relative of protectedFiles.filter(
       (entry) => entry.endsWith('preserved.ts') || entry.endsWith('preserved.json'),
     ))
       writeFileSync(path.join(fixture.root, relative), 'protected fixture bytes\n');
+
     const protectedBefore = protectedFiles.map(
       (relative) => [relative, readFileSync(path.join(fixture.root, relative))] as const,
     );
+
     const originalConfig = readFileSync(fixture.configPath);
     const rootArgs = ['--project-root', fixture.root];
+
     const setupArgs = [
       ...rootArgs,
       '--repository',
@@ -326,9 +365,11 @@ test('clean-init applies and retires only verified completed state while preserv
       '--project',
       fixture.request.projectMappings[0]!,
     ];
+
     const plan = (await cleanInitializationResult(['plan', ...setupArgs])) as {
       operation: ConsumerCleanInitializationOperationV2;
     };
+
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
         'C3 clean-init case phase',
@@ -339,11 +380,13 @@ test('clean-init applies and retires only verified completed state while preserv
       );
     assertBudget();
     const operationArgs = ['--operation-id', plan.operation.operation_id, '--approve-plan', plan.operation.binding];
+
     const applied = (await cleanInitializationResult(['apply', ...setupArgs, ...operationArgs])) as {
       status: string;
       operation: ConsumerCleanInitializationOperationV2;
       expectedState: { pending_sha256: string | null };
     };
+
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
         'C3 clean-init case phase',
@@ -365,45 +408,57 @@ test('clean-init applies and retires only verified completed state while preserv
     const receipt = path.join(fixture.root, '.agent/runtime-initialization.v1.json');
     const receiptBefore = readFileSync(receipt);
     const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
+
     const completedFiles = [
       [pending, pendingBytes],
       [fixture.configPath, readFileSync(fixture.configPath)],
       [payloadConfig, originalConfig],
     ] as const;
+
     const expectUnchanged = (receiptBytes = receiptBefore) => {
       for (const [file, bytes] of completedFiles) expect(readFileSync(file)).toEqual(bytes);
       expect(readFileSync(receipt)).toEqual(receiptBytes);
       expect(existsSync(metadata)).toBe(false);
     };
+
     const inspect = ['inspect', ...rootArgs];
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
     let archivedConfigReads = 0;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const access = originalRequire(root);
       const capture = access.readVerifiedCaptureBytes;
+
       if (root !== fixture.root || !capture) return access;
+
       return {
         ...access,
         readVerifiedCaptureBytes(relative, subject, limit) {
           if (relative === archiveConfig) archivedConfigReads++;
+
           return capture.call(access, relative, subject, limit);
         },
       };
     });
+
     try {
       expect(await cleanInitializationResult(inspect)).toEqual(applied);
       expect(archivedConfigReads).toBe(1);
 
       const driftedPending = Buffer.concat([pendingBytes, Buffer.from('\n')]);
       let pendingChanged = false;
+
       const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
         const workspace = deriveWorkspaceId(repository, root);
+
         if (root === fixture.root && !pendingChanged) {
           writeFileSync(pending, driftedPending);
           pendingChanged = true;
         }
+
         return workspace;
       });
+
       try {
         await Promise.resolve(
           expect(cleanInitializationResult(inspect)).rejects.toThrow('exact pending bytes changed'),
@@ -411,6 +466,7 @@ test('clean-init applies and retires only verified completed state while preserv
       } finally {
         workspaceSpy.mockRestore();
       }
+
       expect(pendingChanged).toBe(true);
       expect(readFileSync(pending)).toEqual(driftedPending);
       expect(archivedConfigReads).toBe(1);
@@ -418,6 +474,7 @@ test('clean-init applies and retires only verified completed state while preserv
     } finally {
       accessSpy.mockRestore();
     }
+
     expectUnchanged();
     assertBudget();
 
@@ -433,6 +490,7 @@ test('clean-init applies and retires only verified completed state while preserv
 
     const driftedReceipt = Buffer.concat([receiptBefore, Buffer.from('\n')]);
     writeFileSync(receipt, driftedReceipt);
+
     try {
       await Promise.resolve(
         expect(cleanInitializationResult([...resume, pendingSha])).rejects.toThrow(
@@ -443,16 +501,19 @@ test('clean-init applies and retires only verified completed state while preserv
     } finally {
       writeFileSync(receipt, receiptBefore);
     }
+
     assertBudget();
 
     expect(await cleanInitializationResult([...resume, pendingSha])).toEqual(applied);
     expectUnchanged();
     assertBudget();
+
     const retired = (await cleanInitializationResult(['retire', ...completedArgs, pendingSha])) as {
       status: string;
       operation: ConsumerCleanInitializationOperationV2;
       archive_root: string;
     };
+
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
         'C3 clean-init case phase',
@@ -467,6 +528,7 @@ test('clean-init applies and retires only verified completed state while preserv
     expect(retiredBytes).toEqual(pendingBytes);
     expect(JSON.parse(retiredBytes.toString('utf8'))).toEqual(retired.operation);
     expect(readFileSync(payloadConfig)).toEqual(originalConfig);
+
     for (const [relative, bytes] of protectedBefore)
       expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
     expect(((await cleanInitializationResult(['inspect', ...rootArgs])) as { status: string }).status).toBe('absent');
@@ -477,12 +539,17 @@ test('clean-init applies and retires only verified completed state while preserv
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertBudget();
   } catch (budgetError) {
-    if (bodyFailed) throw new AggregateError([failure, budgetError], 'Clean-init behavior and full-case budget failed');
+    if (bodyFailed)
+      throw new AggregateError([failure, budgetError], 'Clean-init behavior and full-case budget failed', {
+        cause: budgetError,
+      });
     throw budgetError;
   }
+
   if (bodyFailed) throw failure;
 }, 120_000);
 
@@ -501,11 +568,14 @@ async function assertInitialIntentDriftDenial(
   let fixtureRoot: string | undefined;
   let bodyFailed = false;
   let bodyError: unknown;
+
   try {
     const owner = await loadOperationOwner();
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift setup');
     expect(owner).not.toBeNull();
+
     if (!owner) throw new Error('Expected the clean-init operation owner');
+
     const fixture = await makeFixture(
       `clean-init-initial-drift-${collection}-${holdFence ? 'held' : 'unheld'}-`,
       (root) => {
@@ -514,6 +584,7 @@ async function assertInitialIntentDriftDenial(
         assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift root creation');
       },
     );
+
     console.error(`Unit01 drift fixture: ${fixture.root}`);
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift fixture');
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
@@ -524,9 +595,11 @@ async function assertInitialIntentDriftDenial(
     const operation = inspection.operation;
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift inspection');
     expect(operation).not.toBeNull();
+
     if (!operation) return;
     const entry = operation[collection][0];
     expect(entry).toBeDefined();
+
     if (!entry) return;
 
     if (holdFence) {
@@ -536,6 +609,7 @@ async function assertInitialIntentDriftDenial(
       );
       assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift fence acquisition');
     }
+
     const fenceBefore = await readFence(
       fixture.root,
       fixture.hostRelative,
@@ -543,6 +617,7 @@ async function assertInitialIntentDriftDenial(
       operationId,
       pendingBefore,
     );
+
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift Host read');
     expect(fenceBefore?.status ?? null).toBe(holdFence ? 'held' : null);
     mutate(fixture, entry);
@@ -594,43 +669,58 @@ async function assertInitialIntentDriftDenial(
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift case including fixture retention');
   } catch (timeoutError) {
-    if (bodyFailed) throw new AggregateError([bodyError, timeoutError], 'Unit01 drift body and budget both failed');
+    if (bodyFailed)
+      throw new AggregateError([bodyError, timeoutError], 'Unit01 drift body and budget both failed', {
+        cause: timeoutError,
+      });
     throw timeoutError;
   }
+
   if (bodyFailed) throw bodyError;
 }
 
 test('clean-init reviewed publication binds approval and reports pristine intent as planned', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = () => {
     if (performance.now() - startedAt > budgetMs) throw new Error('Reviewed publication exceeded full-case 120000ms');
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const owner = await loadOperationOwner();
     assertBudget();
     expect(owner).not.toBeNull();
+
     if (!owner) throw new Error('Expected clean initialization owner');
+
     const fixture = await makeFixture('clean-init-reviewed-publication-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
       assertBudget();
     });
+
     assertBudget();
+
     const sentinels = [
       'packages/agent/src/preserved.ts',
       'packages/agent/docs/preserved.md',
       'packages/agent/backlogs/preserved.md',
       '.agent/work/preserved.json',
     ];
+
     mkdirSync(path.join(fixture.root, '.agent/work'), { recursive: true });
+
     for (const relative of sentinels) writeFileSync(path.join(fixture.root, relative), 'protected fixture bytes\n');
+
     const observedFiles = [
       'agent-runtime.config.v1.yaml',
       'AGENTS.md',
@@ -638,9 +728,11 @@ test('clean-init reviewed publication binds approval and reports pristine intent
       'docs/agent-instructions/documentation-policy.v1.json',
       ...sentinels,
     ];
+
     const before = observedFiles.map(
       (relative) => [relative, readFileSync(path.join(fixture.root, relative))] as const,
     );
+
     expect(owner.inspectConsumerCleanInitialization(fixture.root).status).toBe('absent');
     const plan = owner.planConsumerCleanInitialization(fixture.request);
     assertBudget();
@@ -648,17 +740,21 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     expect(plan.expectedState).toEqual({ pending_sha256: null });
     expect(plan.operation.inventory.map((entry) => entry.path)).toContain('agent-runtime.config.v1.yaml');
     expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+
     for (const [relative, bytes] of before) expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
+
     const missingTokenAuthorization = {
       operation_id: plan.operation.operation_id,
       plan_binding: plan.operation.binding,
     };
+
     const missingTokenRequest = {
       repositoryRoot: fixture.root,
       operationId: plan.operation.operation_id,
       planBinding: plan.operation.binding,
       expectedState: { pending_sha256: null },
     };
+
     await Promise.resolve(
       expect(
         owner.resumeConsumerCleanInitialization({
@@ -676,6 +772,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
       ).rejects.toThrow(),
     );
     expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+
     const input = {
       operation: plan.operation,
       expectedState: plan.expectedState,
@@ -685,7 +782,9 @@ test('clean-init reviewed publication binds approval and reports pristine intent
         plan_binding: plan.operation.binding,
       },
     };
+
     const extra = { ...input, unexpected: true };
+
     const denied: Array<Parameters<typeof owner.publishReviewedConsumerCleanInitialization>[0]> = [
       { ...input, authorization: { ...input.authorization, action: 'resume' } },
       { ...input, authorization: { ...input.authorization, operation_id: randomUUID() } },
@@ -693,11 +792,13 @@ test('clean-init reviewed publication binds approval and reports pristine intent
       { ...input, expectedState: { pending_sha256: 'a'.repeat(64) } },
       extra,
     ];
+
     for (const request of denied) {
       await Promise.resolve(expect(owner.publishReviewedConsumerCleanInitialization(request)).rejects.toThrow());
       assertBudget();
       expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
     }
+
     const originalConfig = readFileSync(fixture.configPath);
     const driftedConfig = Buffer.concat([originalConfig, Buffer.from('\n# controlled before-image drift\n')]);
     writeFileSync(fixture.configPath, driftedConfig);
@@ -713,6 +814,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     expect(readFileSync(legacyPath)).toEqual(legacyMarker);
     rmSync(legacyPath);
     const fresh = owner.planConsumerCleanInitialization(fixture.request);
+
     const acceptedInput = {
       operation: fresh.operation,
       expectedState: fresh.expectedState,
@@ -722,6 +824,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
         plan_binding: fresh.operation.binding,
       },
     };
+
     const published = await owner.publishReviewedConsumerCleanInitialization(acceptedInput);
     assertBudget();
     const pendingFile = path.join(fixture.root, pendingPath);
@@ -739,6 +842,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     expect(
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, fresh.operation.operation_id, pending),
     ).toBeNull();
+
     for (const [relative, bytes] of before) expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
     expect(owner.inspectConsumerCleanInitialization(fixture.root).status).toBe('planned');
     expect(published.status).toBe('planned');
@@ -746,22 +850,28 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     const changedPending = Buffer.concat([pending, Buffer.from('\n')]);
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
     let pendingChanged = false;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const access = originalRequire(root);
       const capture = access.readVerifiedCaptureBytes;
+
       if (root !== fixture.root || !capture) return access;
+
       return {
         ...access,
         readVerifiedCaptureBytes(target, label, limit) {
           const bytes = capture(target, label, limit);
+
           if (!pendingChanged && label === 'clean initialization input') {
             writeFileSync(pendingFile, changedPending);
             pendingChanged = true;
           }
+
           return bytes;
         },
       };
     });
+
     try {
       await Promise.resolve(
         expect(
@@ -777,6 +887,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     } finally {
       accessSpy.mockRestore();
     }
+
     assertBudget();
     expect(pendingChanged).toBe(true);
     await Promise.resolve(
@@ -813,35 +924,46 @@ test('clean-init reviewed publication binds approval and reports pristine intent
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertBudget();
   } catch (budgetError) {
-    if (failed) throw new AggregateError([failure, budgetError], 'Publication behavior and full-case budget failed');
+    if (failed)
+      throw new AggregateError([failure, budgetError], 'Publication behavior and full-case budget failed', {
+        cause: budgetError,
+      });
     throw budgetError;
   }
+
   if (failed) throw failure;
 }, 120_000);
 
 test('clean-init publication reuses the gate-only admission refusal for constructed .vida data', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = () => {
     if (performance.now() - startedAt > budgetMs)
       throw new Error('Constructed .vida refusal exceeded full-case 120000ms');
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const owner = await loadOperationOwner();
     assertBudget();
     expect(owner).not.toBeNull();
+
     if (!owner) throw new Error('Expected clean initialization owner');
+
     const fixture = await makeFixture('clean-init-vida-refusal-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
       assertBudget();
     });
+
     assertBudget();
     const plan = owner.planConsumerCleanInitialization(fixture.request);
     expect(plan.operation.inventory.map((entry) => entry.path)).toContain('agent-runtime.config.v1.yaml');
@@ -874,30 +996,38 @@ test('clean-init publication reuses the gate-only admission refusal for construc
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertBudget();
   } catch (budgetError) {
     if (failed)
-      throw new AggregateError([failure, budgetError], 'Constructed .vida refusal and full-case budget failed');
+      throw new AggregateError([failure, budgetError], 'Constructed .vida refusal and full-case budget failed', {
+        cause: budgetError,
+      });
     throw budgetError;
   }
+
   if (failed) throw failure;
 }, 120_000);
 
 test('clean-init publication refuses gate-only .vida without a Host database file', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = () => {
     if (performance.now() - startedAt > budgetMs)
       throw new Error('Missing Host database refusal exceeded full-case 120000ms');
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const owner = await loadOperationOwner();
     assertBudget();
     expect(owner).not.toBeNull();
+
     if (!owner) throw new Error('Expected clean initialization owner');
     const fixture = await makeFixture('clean-init-host-db-gate-', undefined, false);
     fixtureRoot = fixture.root;
@@ -905,6 +1035,7 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
     assertBudget();
     expect(existsSync(path.join(fixture.root, fixture.hostRelative))).toBe(false);
     mkdirSync(path.join(fixture.root, '.agent/work'), { recursive: true });
+
     const observedFiles = [
       'agent-runtime.config.v1.yaml',
       '.agent/runtime-initialization.v1.json',
@@ -913,7 +1044,9 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
       'docs/agent-instructions/documentation-policy.v1.json',
       '.agent/work/preserved.json',
     ];
+
     writeFileSync(path.join(fixture.root, '.agent/work/preserved.json'), 'protected fixture bytes\n');
+
     const before = observedFiles.map(
       (relative) =>
         [
@@ -921,6 +1054,7 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
           existsSync(path.join(fixture.root, relative)) ? readFileSync(path.join(fixture.root, relative)) : null,
         ] as const,
     );
+
     const plan = owner.planConsumerCleanInitialization(fixture.request);
     assertBudget();
     expect(plan.status).toBe('planned');
@@ -950,11 +1084,14 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
     expect(existsSync(path.join(fixture.root, HISTORY_ROOT))).toBe(false);
     expect(existsSync(path.join(fixture.root, fixture.hostRelative))).toBe(false);
     const vidaDir = path.join(fixture.root, '.vida');
+
     if (existsSync(vidaDir)) expect(readdirSync(vidaDir).sort()).toEqual(['storage-admission.v1.sqlite']);
+
     for (const [relative, bytes] of before) {
       const current = existsSync(path.join(fixture.root, relative))
         ? readFileSync(path.join(fixture.root, relative))
         : null;
+
       expect(current).toEqual(bytes);
     }
   } catch (error) {
@@ -963,35 +1100,43 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertBudget();
   } catch (budgetError) {
     if (failed)
-      throw new AggregateError([failure, budgetError], 'Missing Host database refusal and full-case budget failed');
+      throw new AggregateError([failure, budgetError], 'Missing Host database refusal and full-case budget failed', {
+        cause: budgetError,
+      });
     throw budgetError;
   }
+
   if (failed) throw failure;
 }, 120_000);
 
 test('clean-init recovers real archive, initializer and retirement lost acknowledgements', async () => {
   const startedAt = performance.now();
   const budgetMs = CLEAN_INIT_FAULT_CASE_TIMEOUT_MS;
+
   const assertBudget = (label: string) => {
     if (performance.now() - startedAt > budgetMs)
       throw new Error(`Clean-init injected-fault case exceeded ${budgetMs}ms during ${label}`);
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
   const injected = new Set<string>();
   let faultStage: 'archive' | 'archive-before' | 'initializer' | 'retire' | null = null;
   let restore: (() => void) | undefined;
+
   try {
     const fixture = await makeFixture('clean-init-injected-fault-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
       assertBudget('fixture allocation');
     });
+
     assertBudget('fixture setup');
     const previousOperationId = '00000000-0000-4000-8000-000000000000';
     const previousArchive = path.join(fixture.root, HISTORY_ROOT, previousOperationId, 'payload', 'prior.txt');
@@ -1001,11 +1146,14 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     const previousReceipt = Buffer.from('retained initialization receipt bytes\n', 'utf8');
     writeFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'), previousReceipt, { flag: 'wx' });
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const nativeAccess = originalRequire(root);
+
       if (path.resolve(root) !== path.resolve(fixture.root)) return nativeAccess;
       const nativeMove = nativeAccess.moveNoReplaceAsync;
       const nativePrepare = nativeAccess.prepareExclusiveCreation;
+
       return {
         ...nativeAccess,
         moveNoReplaceAsync: async (source, target, expectedHash, label) => {
@@ -1014,7 +1162,9 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
             injected.add('archive-before');
             throw new Error('injected failure before native archive move');
           }
+
           const result = await nativeMove.call(nativeAccess, source, target, expectedHash, label);
+
           if (
             (faultStage === 'archive' && label === 'clean initialization file archive') ||
             (faultStage === 'retire' && label === 'retire completed clean initialization metadata')
@@ -1024,14 +1174,17 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
             injected.add(stage);
             throw new Error(`injected lost acknowledgement after real ${stage} move`);
           }
+
           return result;
         },
         prepareExclusiveCreation: async () => {
           const creator = await nativePrepare.call(nativeAccess);
+
           return {
             ...creator,
             writeExclusive: async (target, contents, label) => {
               await creator.writeExclusive(target, contents, label);
+
               if (faultStage === 'initializer' && target === '.agent/runtime-initialization.pending.v1.json') {
                 faultStage = null;
                 injected.add('initializer');
@@ -1042,9 +1195,11 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
         },
       };
     });
+
     restore = () => accessSpy.mockRestore();
 
     const executorModel = 'gpt-6.2-sol';
+
     const planOptions = [
       '--project-root',
       fixture.root,
@@ -1055,9 +1210,11 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       '--executor-model',
       executorModel,
     ];
+
     const plan = (await cleanInitializationResult(['plan', ...planOptions])) as {
       operation: ConsumerCleanInitializationOperationV2;
     };
+
     assertBudget('public plan');
     expect(plan.operation.operation_id).not.toBe(previousOperationId);
     expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
@@ -1066,6 +1223,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       'agent-runtime.config.v1.yaml',
     ]);
     faultStage = 'archive';
+
     const applyArgs = [
       'apply',
       ...planOptions,
@@ -1074,6 +1232,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       '--approve-plan',
       plan.operation.binding,
     ];
+
     await Promise.resolve(expect(cleanInitializationResult(applyArgs)).rejects.toThrow('lost acknowledgement'));
     assertBudget('archive fault');
     expect(injected.has('archive')).toBe(true);
@@ -1082,9 +1241,11 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     expect(pendingOperation.phase).toBe('archiving');
     const moved = pendingOperation.moves.find((entry) => entry.state === 'issued');
     expect(moved).toBeDefined();
+
     if (!moved) throw new Error('lost archive acknowledgement had no issued move');
     expect(existsSync(path.join(fixture.root, moved.source))).toBe(false);
     expect(existsSync(path.join(fixture.root, moved.target))).toBe(true);
+
     const exactFence = await readFence(
       fixture.root,
       fixture.hostRelative,
@@ -1092,6 +1253,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       plan.operation.operation_id,
       pending,
     );
+
     expect(exactFence?.status).toBe('held');
     let hash = createHash('sha256').update(pending).digest('hex');
     expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
@@ -1181,6 +1343,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     expect(pendingOperation.moves.find((entry) => entry.source === moved.source)?.state).toBe('completed');
     const secondMove = pendingOperation.moves.find((entry) => entry.state === 'issued');
     expect(secondMove).toBeDefined();
+
     if (!secondMove) throw new Error('second lost acknowledgement had no issued move');
     expect(secondMove.source).not.toBe(moved.source);
     expect(secondMove.source).toBe('agent-runtime.config.v1.yaml');
@@ -1262,6 +1425,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       plan.operation.operation_id,
       pending,
     );
+
     const project = path.join(fixture.root, 'packages/agent');
     const retainedProject = project + '-identity-drift-retained';
     expect(existsSync(retainedProject)).toBe(false);
@@ -1274,14 +1438,17 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     let observedConfig: Buffer<ArrayBuffer> | undefined;
     let observedReceipt: Buffer<ArrayBuffer> | undefined;
     const nativeFinish = initializationCore.finishPreparedInitializationUnderAdmission;
+
     const nativeRelease = Reflect.get(
       HostStateStore.prototype,
       'releaseMaintenanceFence',
     ) as HostStateStore['releaseMaintenanceFence'];
+
     const finishSpy = spyOn(initializationCore, 'finishPreparedInitializationUnderAdmission').mockImplementation(
       async (...args) => {
         finishCalls += 1;
         const result = await nativeFinish(...args);
+
         if (finishCalls === 1) {
           renameSync(project, retainedProject);
           movedProject = true;
@@ -1289,14 +1456,17 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
           replacement = lstatSync(project);
           expect([replacement.dev, replacement.ino]).not.toEqual([originalProject.dev, originalProject.ino]);
         }
+
         return result;
       },
     );
+
     const identityReleaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(
       async function (this: HostStateStore, receipt) {
         observedTerminal = readFileSync(path.join(fixture.root, pendingPath));
         observedConfig = readFileSync(fixture.configPath);
         observedReceipt = readFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'));
+
         try {
           return await nativeRelease.call(this, receipt);
         } catch (error) {
@@ -1305,7 +1475,9 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
         }
       },
     );
+
     let identityFailure: { error: unknown } | undefined;
+
     try {
       await Promise.resolve(
         expect(
@@ -1348,11 +1520,14 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
           },
           () => {
             if (!movedProject) return;
+
             if (!replacement) throw new Error('Replacement identity is unknown; refusing restoration');
             const current = lstatSync(project);
+
             if (!current.isDirectory() || current.dev !== replacement.dev || current.ino !== replacement.ino)
               throw new Error('Replacement identity changed; refusing restoration');
             const retained = lstatSync(retainedProject);
+
             if (!retained.isDirectory() || retained.dev !== originalProject.dev || retained.ino !== originalProject.ino)
               throw new Error('Retained project identity changed; refusing restoration');
             rmdirSync(project);
@@ -1364,6 +1539,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
         identityFailure,
       );
     }
+
     assertBudget('project identity drift and restoration');
     pending = readFileSync(path.join(fixture.root, pendingPath));
     expect(pending).toEqual(observedTerminal!);
@@ -1381,6 +1557,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
         expect(JSON.parse(drift.toString('utf8'))).toEqual(JSON.parse(before.toString('utf8')));
         writeFileSync(file, drift);
         let primary: { error: unknown } | undefined;
+
         try {
           await Promise.resolve(
             expect(nativeRelease.call(this, receipt)).rejects.toThrow(
@@ -1403,15 +1580,18 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
             primary,
           );
         }
+
         injected.add('release');
         throw new Error('injected failure before native Host fence release');
       },
     );
+
     const restoreAccess = restore;
     restore = () => {
       releaseSpy.mockRestore();
       restoreAccess?.();
     };
+
     const initializingResume = [
       'resume',
       '--project-root',
@@ -1423,6 +1603,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       '--pending-sha256',
       createHash('sha256').update(pending).digest('hex'),
     ];
+
     await Promise.resolve(
       expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
     );
@@ -1432,6 +1613,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     const terminalPending = readFileSync(path.join(fixture.root, pendingPath));
     const terminal = JSON.parse(terminalPending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
     expect(terminal.phase).toBe('complete');
+
     const heldFence = await readFence(
       fixture.root,
       fixture.hostRelative,
@@ -1439,6 +1621,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       plan.operation.operation_id,
       terminalPending,
     );
+
     expect(heldFence?.status).toBe('held');
     const terminalHash = createHash('sha256').update(terminalPending).digest('hex');
     expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
@@ -1457,6 +1640,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
         terminalPending,
       ),
     ).toEqual(heldFence);
+
     const resumed = (await cleanInitializationResult([
       'resume',
       '--project-root',
@@ -1472,6 +1656,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       operation: ConsumerCleanInitializationOperationV2;
       expectedState: { pending_sha256: string };
     };
+
     assertBudget('witnessed resume and terminal release');
     expect(resumed.status).toBe('complete');
     expect(resumed.operation.phase).toBe('complete');
@@ -1506,6 +1691,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
     const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
     expect(existsSync(metadata)).toBe(true);
+
     const retired = (await cleanInitializationResult([
       'retire',
       '--project-root',
@@ -1517,8 +1703,10 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       '--pending-sha256',
       resumed.expectedState.pending_sha256,
     ])) as { status: string; operation: ConsumerCleanInitializationOperationV2 };
+
     expect(retired.status).toBe('retired');
     expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(retired.operation);
+
     const exactRetry = await cleanInitializationResult([
       'retire',
       '--project-root',
@@ -1530,6 +1718,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       '--pending-sha256',
       resumed.expectedState.pending_sha256,
     ]);
+
     expect(exactRetry).toEqual(retired);
     expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
     expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
@@ -1539,14 +1728,20 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     failure = error;
   } finally {
     restore?.();
+
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   try {
     assertBudget('owned wrapper restoration and retained-root recording');
   } catch (budgetError) {
-    if (failed) throw new AggregateError([failure, budgetError], 'C3 fault body and full-case budget failed');
+    if (failed)
+      throw new AggregateError([failure, budgetError], 'C3 fault body and full-case budget failed', {
+        cause: budgetError,
+      });
     throw budgetError;
   }
+
   if (failed) throw failure;
 }, 210_000);
 
@@ -1613,24 +1808,31 @@ function observeAdmittedPendingReads(repositoryRoot: string) {
   let admitted = false;
   let reads = 0;
   const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
   const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
     const access = originalRequire(root);
     const capture = access.readVerifiedCaptureBytes;
+
     if (root !== repositoryRoot || !capture) return access;
+
     return {
       ...access,
       readVerifiedCaptureBytes: Object.assign((...args: Parameters<typeof capture>) => {
         if (admitted && args[0] === pendingPath) reads++;
+
         return capture(...args);
       }, capture),
     };
   });
+
   const admissionSpy = spyOn(cleanInitializationAdmission, 'assertCleanInitializationHostAdmission').mockImplementation(
     (...args) => {
       assertCleanInitializationHostAdmission(...args);
+
       if (args[1] === repositoryRoot) admitted = true;
     },
   );
+
   return {
     get admitted() {
       return admitted;
@@ -1648,15 +1850,18 @@ function observeAdmittedPendingReads(repositoryRoot: string) {
 test('publishes exact v2 bytes and reattaches the same real Host fence without effects', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const sourceBefore = readFileSync(path.join(fixture.root, 'AGENT.sidecar.md'));
     const docsBefore = readFileSync(path.join(fixture.root, 'AGENTS.md'));
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
+
     if (!operation) throw new Error('Expected the published pending operation');
     expect(operation?.operation_id).toBe(operationId);
     expect(operation?.schema).toBe('ConsumerCleanInitializationOperation/v2');
@@ -1667,6 +1872,7 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
 
     const run = async () => {
       const observation = observeAdmittedPendingReads(fixture.root);
+
       try {
         return await owner.withAcquiredConsumerCleanInitialization(
           { repositoryRoot: fixture.root, operationId },
@@ -1675,6 +1881,7 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
             expect(observation.admitted).toBe(true);
             expect(observation.reads).toBe(1);
             expect(Buffer.from(admittedBytes)).toEqual(pendingBefore);
+
             return current.binding;
           },
         );
@@ -1682,7 +1889,9 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
         observation.restore();
       }
     };
+
     expect(await run()).toBe(operation?.binding);
+
     const firstFence = await readFence(
       fixture.root,
       fixture.hostRelative,
@@ -1690,6 +1899,7 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
       operationId,
       pendingBefore,
     );
+
     expect(firstFence).toMatchObject({ status: 'held', generation: 1, revision: 1 });
     expect(await run()).toBe(operation?.binding);
     expect(
@@ -1709,12 +1919,15 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
 
 test('clean-init rejects pending byte drift inside live Host admission', async () => {
   const owner = await loadOperationOwner();
+
   if (!owner) throw new Error('Expected the clean-init operation owner');
   const fixture = await makeFixture('clean-init-admitted-pending-drift-');
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
+
     if (!operation) throw new Error('Expected the published pending operation');
     const pendingFile = path.join(fixture.root, pendingPath);
     const pendingBefore = readFileSync(pendingFile);
@@ -1723,14 +1936,18 @@ test('clean-init rejects pending byte drift inside live Host admission', async (
     const observation = observeAdmittedPendingReads(fixture.root);
     let readsBeforeDrift: number | undefined;
     let callbackEntered = false;
+
     const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
       const id = deriveWorkspaceId(repository, root);
+
       if (observation.admitted && root === fixture.root && readsBeforeDrift === undefined) {
         readsBeforeDrift = observation.reads;
         writeFileSync(pendingFile, drift);
       }
+
       return id;
     });
+
     try {
       await Promise.resolve(
         expect(
@@ -1739,12 +1956,14 @@ test('clean-init rejects pending byte drift inside live Host admission', async (
           }),
         ).rejects.toThrow('exact pending bytes changed'),
       );
+
       if (readsBeforeDrift === undefined) throw new Error('Expected drift after Host admission');
       expect(observation.reads).toBe(readsBeforeDrift + 1);
     } finally {
       workspaceSpy.mockRestore();
       observation.restore();
     }
+
     expect(callbackEntered).toBe(false);
     expect(readFileSync(pendingFile)).toEqual(drift);
     expect(readFileSync(fixture.configPath)).toEqual(configBefore);
@@ -1785,9 +2004,11 @@ test(
   async () => {
     const startedAt = performance.now();
     const owner = await loadOperationOwner();
+
     if (!owner) throw new Error('Clean initialization operation is unavailable');
     const fixture = await makeFixture();
     let passed = false;
+
     try {
       const binding: MaintenanceFenceBinding = {
         schema: 'MaintenanceFenceBinding/v1',
@@ -1799,7 +2020,9 @@ test(
         closure_digest: 'd'.repeat(64),
         bundle_digest: 'e'.repeat(64),
       };
+
       const database = openHostStateDatabase(fixture.root, fixture.hostRelative, fixture.workspaceId);
+
       try {
         new HostStateStore(
           database,
@@ -1813,6 +2036,7 @@ test(
       } finally {
         closeWorkspaceDatabaseWithAdmission(database);
       }
+
       const plan = owner.planConsumerCleanInitialization(fixture.request);
       await Promise.resolve(
         expect(
@@ -1845,13 +2069,16 @@ test(
 test('acquisition refuses a real foreign held Host fence and preserves the pending image', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
     const projectIds = ['fixture'];
+
     const foreignBinding: MaintenanceFenceBinding = {
       schema: 'MaintenanceFenceBinding/v1',
       project_ids: projectIds,
@@ -1862,6 +2089,7 @@ test('acquisition refuses a real foreign held Host fence and preserves the pendi
       closure_digest: 'd'.repeat(64),
       bundle_digest: 'e'.repeat(64),
     };
+
     await withPendingIntentHostDatabase(
       fixture.root,
       fixture.hostRelative,
@@ -1878,9 +2106,11 @@ test('acquisition refuses a real foreign held Host fence and preserves the pendi
           { principal: 'fixture:foreign-fence', projectIds, verify: () => null },
           fixture.root,
         );
+
         store.acquireMaintenanceFence(foreignBinding);
       },
     );
+
     const heldBefore = await readFence(
       fixture.root,
       fixture.hostRelative,
@@ -1888,6 +2118,7 @@ test('acquisition refuses a real foreign held Host fence and preserves the pendi
       operationId,
       pendingBefore,
     );
+
     await Promise.resolve(
       expect(
         owner.withAcquiredConsumerCleanInitialization(
@@ -1909,9 +2140,11 @@ test('acquisition refuses a real foreign held Host fence and preserves the pendi
 test('a changed valid pending binding cannot reattach the held generation', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
@@ -1920,10 +2153,12 @@ test('a changed valid pending binding cannot reattach the held generation', asyn
       async () => 'held',
     );
     const { binding: _binding, ...draft } = operation!;
+
     const changed = sealCleanInitializationOperationV2({
       ...draft,
       protected_paths: [...draft.protected_paths, 'packages/agent/foreign-protected-root'].sort(),
     });
+
     const changedBytes = Buffer.from(JSON.stringify(changed));
     writeFileSync(path.join(fixture.root, pendingPath), changedBytes);
     await Promise.resolve(
@@ -1951,15 +2186,19 @@ test('a changed valid pending binding cannot reattach the held generation', asyn
 test('a remapped configured project refuses acquisition before a Host fence exists', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
+
     const config = parse(readFileSync(fixture.configPath, 'utf8')) as {
       projects: Array<Record<string, unknown>>;
     };
+
     config.projects[0]!.project_root = 'packages/agent/foreign';
     writeFileSync(fixture.configPath, stringify(config));
     await Promise.resolve(
@@ -1983,17 +2222,21 @@ test('a remapped configured project refuses acquisition before a Host fence exis
 test('strict v2 revalidation refuses a pending image bound to another runtime', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     const { binding: _binding, ...draft } = operation!;
+
     const changed = sealCleanInitializationOperationV2({
       ...draft,
       runtime: { ...draft.runtime, version: '0.0.0-foreign-runtime' },
     });
+
     const changedBytes = Buffer.from(JSON.stringify(changed));
     writeFileSync(path.join(fixture.root, pendingPath), changedBytes);
     await Promise.resolve(
@@ -2017,10 +2260,12 @@ test('strict v2 revalidation refuses a pending image bound to another runtime', 
 test('inspect is read-only and rejects a plan copied under another physical root', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
   let otherRoot = '';
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const bytes = readFileSync(path.join(fixture.root, pendingPath));
@@ -2036,6 +2281,7 @@ test('inspect is read-only and rejects a plan copied under another physical root
     passed = true;
   } finally {
     await finishFixture(fixture.root, passed);
+
     if (otherRoot) rmSync(otherRoot, { recursive: true, force: true });
   }
 });
@@ -2043,15 +2289,19 @@ test('inspect is read-only and rejects a plan copied under another physical root
 test('a valid completed operation for the same ID cannot reacquire a fence', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     expect(operation).not.toBeNull();
+
     if (!operation) return;
     const { binding: _binding, ...draft } = operation;
+
     const completed = sealCleanInitializationOperationV2({
       ...draft,
       moves: draft.moves.map((move) => ({ ...move, state: 'completed' })),
@@ -2070,6 +2320,7 @@ test('a valid completed operation for the same ID cannot reacquire a fence', asy
       },
       initialization: 'completed',
     });
+
     const completedBytes = Buffer.from(JSON.stringify(completed));
     writeFileSync(path.join(fixture.root, pendingPath), completedBytes);
     const hostBefore = readFileSync(path.join(fixture.root, fixture.hostRelative));
@@ -2093,14 +2344,17 @@ test('a valid completed operation for the same ID cannot reacquire a fence', asy
 test('a released same-operation Host fence refuses reacquisition through the native owner', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
+
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
     const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     expect(operation).not.toBeNull();
+
     if (!operation) return;
     await owner.withAcquiredConsumerCleanInitialization(
       { repositoryRoot: fixture.root, operationId },
@@ -2108,8 +2362,10 @@ test('a released same-operation Host fence refuses reacquisition through the nat
     );
     const held = await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore);
     expect(held?.status).toBe('held');
+
     if (!held) return;
     const principal = 'vida-agent:consumer-clean-initialization-v2' as const;
+
     const verifier = {
       principal,
       projectIds: held.binding.project_ids,
@@ -2121,7 +2377,9 @@ test('a released same-operation Host fence refuses reacquisition through the nat
         bundle_digest: fence.binding.bundle_digest,
       }),
     };
+
     const token = recoveryToken(operation);
+
     const released = await withPendingIntentHostDatabase(
       fixture.root,
       fixture.hostRelative,
@@ -2138,10 +2396,13 @@ test('a released same-operation Host fence refuses reacquisition through the nat
           verifier,
           fixture.root,
         );
+
         const receipt = store.acquireMaintenanceFenceWithRecordedToken(held.binding, token);
+
         return store.releaseMaintenanceFence(receipt);
       },
     );
+
     expect(released).toMatchObject({ status: 'released', generation: 1, revision: 2 });
     await Promise.resolve(
       expect(
@@ -2165,22 +2426,28 @@ test(
   'a real Host reader blocks callback admission and leaves the exact fence and intent held',
   async () => {
     const startedAt = performance.now();
+
     const assertReaderBudget = (label: string) =>
       assertCleanInitCaseWithinBudget(startedAt, label, CLEAN_INIT_READER_CASE_TIMEOUT_MS);
+
     let fixtureRoot: string | undefined;
     let bodyFailed = false;
     let bodyError: unknown;
     let callbackEntered = false;
+
     try {
       const owner = await loadOperationOwner();
       assertReaderBudget('Unit04 owner load');
       expect(owner).not.toBeNull();
+
       if (!owner) throw new Error('Expected the clean-init operation owner');
+
       const fixture = await makeFixture('clean-init-real-host-reader-', (root) => {
         fixtureRoot = root;
         retainCleanInitFixture(root);
         assertReaderBudget('Unit04 root creation');
       });
+
       console.error(`Unit04 Host-reader fixture: ${fixture.root}`);
       assertReaderBudget('Unit04 fixture setup');
       const sourceBefore = readFileSync(path.join(fixture.root, 'AGENT.sidecar.md'));
@@ -2193,6 +2460,7 @@ test(
         async () => 'held before Host reader',
       );
       assertReaderBudget('Unit04 genuine fence acquisition');
+
       const fenceBefore = await readFence(
         fixture.root,
         fixture.hostRelative,
@@ -2200,9 +2468,11 @@ test(
         operationId,
         pendingBefore,
       );
+
       expect(fenceBefore).toMatchObject({ status: 'held', generation: 1, revision: 1 });
       assertReaderBudget('Unit04 initial fence read');
       let readerDatabase: ReturnType<typeof openHostStateDatabase> | undefined;
+
       try {
         await withPendingIntentHostDatabase(
           fixture.root,
@@ -2219,6 +2489,7 @@ test(
             assertReaderBudget('Unit04 Host connection observation');
             let readerFailed = false;
             let readerError: unknown;
+
             try {
               database.exec('BEGIN DEFERRED');
               expect(database.inTransaction).toBe(true);
@@ -2232,6 +2503,7 @@ test(
                     { repositoryRoot: fixture.root, operationId },
                     async () => {
                       callbackEntered = true;
+
                       return 'must not enter';
                     },
                   ),
@@ -2244,6 +2516,7 @@ test(
               readerFailed = true;
               readerError = error;
             }
+
             try {
               if (database.inTransaction) database.exec('ROLLBACK');
               expect(database.inTransaction).toBe(false);
@@ -2252,15 +2525,18 @@ test(
                 throw new AggregateError(
                   [readerError, rollbackError],
                   'Host reader assertion and owned rollback both failed',
+                  { cause: rollbackError },
                 );
               throw rollbackError;
             }
+
             if (readerFailed) throw readerError;
           },
         );
         assertReaderBudget('Unit04 pending-aware Host database close');
         expect(readerDatabase).toBeDefined();
         const observedDatabase = readerDatabase;
+
         if (!observedDatabase) throw new Error('Expected the pending-aware Host database connection to be observed');
         expect(() => observedDatabase.query('SELECT 1').get()).toThrow();
         assertReaderBudget('Unit04 closed Host connection observation');
@@ -2287,12 +2563,17 @@ test(
     } finally {
       if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
     }
+
     try {
       assertReaderBudget('Unit04 case including rollback and close');
     } catch (timeoutError) {
-      if (bodyFailed) throw new AggregateError([bodyError, timeoutError], 'Unit04 body and budget both failed');
+      if (bodyFailed)
+        throw new AggregateError([bodyError, timeoutError], 'Unit04 body and budget both failed', {
+          cause: timeoutError,
+        });
       throw timeoutError;
     }
+
     if (bodyFailed) throw bodyError;
   },
   CLEAN_INIT_READER_CASE_TIMEOUT_MS,
@@ -2301,9 +2582,11 @@ test(
 test('clean-init journal binds executorModel only when present and refuses invalid grammar', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
+
   if (!owner) return;
   const fixture = await makeFixture('clean-init-executor-model-journal-');
   let passed = false;
+
   try {
     const operationId = '00000000-0000-4000-8000-0000000000aa';
     const plain = captureConsumerCleanInitializationV2(fixture.request, operationId);
@@ -2313,16 +2596,20 @@ test('clean-init journal binds executorModel only when present and refuses inval
     expect(selected.request.executorModel).toBe(model);
     expect(selected.binding).not.toBe(plain.binding);
     expect(selected.operation_id).toBe(plain.operation_id);
+
     const resealed = validateCleanInitializationOperationV2(
       JSON.parse(JSON.stringify(plain)) as Record<string, unknown>,
     );
+
     expect(resealed.binding).toBe(plain.binding);
     expect(Object.hasOwn(resealed.request, 'executorModel')).toBe(false);
     const invalid = ['bad model', '-leading', 'a'.repeat(129), 'model/name?', ' spaced'];
+
     for (const executorModel of invalid) {
       expect(() => owner.planConsumerCleanInitialization({ ...fixture.request, executorModel })).toThrow();
       expect(() => captureConsumerCleanInitializationV2({ ...fixture.request, executorModel }, operationId)).toThrow();
     }
+
     const planned = owner.planConsumerCleanInitialization({ ...fixture.request, executorModel: model }, operationId);
     expect(planned.operation.request.executorModel).toBe(model);
     expect(planned.operation.binding).toBe(selected.binding);
@@ -2335,19 +2622,24 @@ test('clean-init journal binds executorModel only when present and refuses inval
 test('clean-init apply refuses a missing or changed executor model before any effect', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = () => {
     if (performance.now() - startedAt > budgetMs) throw new Error('Executor-model refusal exceeded 120000ms');
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const fixture = await makeFixture('clean-init-executor-model-refusal-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
     });
+
     assertBudget();
     const configBefore = readFileSync(fixture.configPath);
+
     const plan = (await cleanInitializationResult([
       'plan',
       '--project-root',
@@ -2359,8 +2651,10 @@ test('clean-init apply refuses a missing or changed executor model before any ef
       '--executor-model',
       'swe-2-flash-medium',
     ])) as { operation: ConsumerCleanInitializationOperationV2 };
+
     assertBudget();
     expect(plan.operation.request.executorModel).toBe('swe-2-flash-medium');
+
     const applyArgs = [
       'apply',
       '--project-root',
@@ -2374,6 +2668,7 @@ test('clean-init apply refuses a missing or changed executor model before any ef
       '--approve-plan',
       plan.operation.binding,
     ];
+
     await Promise.resolve(expect(cleanInitializationResult(applyArgs)).rejects.toThrow(/binding differs/u));
     assertBudget();
     await Promise.resolve(
@@ -2392,29 +2687,36 @@ test('clean-init apply refuses a missing or changed executor model before any ef
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   if (failed) throw failure;
 }, 120_000);
 
 test('clean-init applies, witnesses and retires the exact executor model target', async () => {
   const startedAt = performance.now();
   const budgetMs = 120_000;
+
   const assertBudget = (label: string) => {
     if (performance.now() - startedAt > budgetMs) throw new Error(`Executor-model apply exceeded 120000ms at ${label}`);
   };
+
   let fixtureRoot: string | undefined;
   let failed = false;
   let failure: unknown;
+
   try {
     const fixture = await makeFixture('clean-init-executor-model-apply-', (root) => {
       fixtureRoot = root;
       retainCleanInitFixture(root);
       assertBudget('fixture allocation');
     });
+
     assertBudget('fixture setup');
+
     const archivedConfig = parse(readFileSync(fixture.configPath, 'utf8')) as {
       integrations: { providers: Array<Record<string, unknown>> };
       projects: Array<Record<string, unknown>>;
     };
+
     const archivedProvider = archivedConfig.integrations.providers[0]!;
     archivedProvider.id = 'local-fixture-archived';
     archivedProvider.namespace = 'fixture-namespace';
@@ -2423,6 +2725,7 @@ test('clean-init applies, witnesses and retires the exact executor model target'
     archivedProject.path_overrides = { tests_root: 'packages/agent/tests' };
     writeFileSync(fixture.configPath, stringify(archivedConfig));
     const model = 'swe-2-flash-medium';
+
     const plan = (await cleanInitializationResult([
       'plan',
       '--project-root',
@@ -2434,8 +2737,10 @@ test('clean-init applies, witnesses and retires the exact executor model target'
       '--executor-model',
       model,
     ])) as { operation: ConsumerCleanInitializationOperationV2 };
+
     assertBudget('plan');
     expect(plan.operation.request.executorModel).toBe(model);
+
     const applied = (await cleanInitializationResult([
       'apply',
       '--project-root',
@@ -2455,6 +2760,7 @@ test('clean-init applies, witnesses and retires the exact executor model target'
       operation: ConsumerCleanInitializationOperationV2;
       expectedState: { pending_sha256: string | null };
     };
+
     assertBudget('apply');
     expect(applied.status).toBe('complete');
     expect(applied.operation.phase).toBe('complete');
@@ -2479,10 +2785,13 @@ test('clean-init applies, witnesses and retires the exact executor model target'
     expect(existsSync(receiptPath)).toBe(true);
     const receipt = JSON.parse(readFileSync(receiptPath, 'utf8')) as { config_digest?: string };
     expect(typeof receipt.config_digest).toBe('string');
+
     const pending = JSON.parse(readFileSync(path.join(fixture.root, pendingPath), 'utf8')) as {
       request?: { executorModel?: string };
     };
+
     expect(pending.request?.executorModel).toBe(model);
+
     const retired = (await cleanInitializationResult([
       'retire',
       '--project-root',
@@ -2494,6 +2803,7 @@ test('clean-init applies, witnesses and retires the exact executor model target'
       '--pending-sha256',
       applied.expectedState.pending_sha256!,
     ])) as { status: string };
+
     assertBudget('retire');
     expect(retired.status).toBe('retired');
     const retiredConfig = loadRuntimeConfig(fixture.root);
@@ -2508,5 +2818,6 @@ test('clean-init applies, witnesses and retires the exact executor model target'
   } finally {
     if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
   }
+
   if (failed) throw failure;
 }, 120_000);

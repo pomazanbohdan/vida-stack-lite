@@ -5,6 +5,7 @@ import path from 'node:path';
 import { assertCandidatePreflight } from '../tooling/preflight.ts';
 
 const temporaryRoots: string[] = [];
+
 const forbiddenPaths = [
   'config/agent-profiles.v1.json',
   'config/authorization/cedar-policy.v1.cedar',
@@ -22,6 +23,7 @@ const forbiddenPaths = [
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'candidate-preflight-'));
   temporaryRoots.push(root);
+
   return root;
 }
 

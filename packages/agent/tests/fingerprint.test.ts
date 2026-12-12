@@ -15,6 +15,7 @@ describe('CandidateFingerprint/v1 digest serialization', () => {
       { path: 'packages/agent/a.ts', mode: 0o644, bytes: 3, sha256: shaAbc },
     ]);
     // file\0path\0mode\0length\0sha256\0\0 followed directly by absence JSON.
+
     expect(digest).toBe('4734c5bd10da0dad2a72eeb71459a043f0cfab338ab5dd010125df74ab7d658a');
   });
 
@@ -28,6 +29,7 @@ describe('CandidateFingerprint/v1 digest serialization', () => {
         sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
       },
     ]);
+
     expect(digest).toBe('d700ede5b3286ac0a47fce4c2b431063aa62a7f485826797f910a3e30fbbc632');
   });
 
@@ -35,9 +37,11 @@ describe('CandidateFingerprint/v1 digest serialization', () => {
     const original = fingerprintDigestForManifest([
       { path: 'packages/agent/a.ts', mode: 0o644, bytes: 3, sha256: shaAbc },
     ]);
+
     const changed = fingerprintDigestForManifest([
       { path: 'packages/agent/a.ts', mode: 0o644, bytes: 3, sha256: shaAbd },
     ]);
+
     expect(changed).toBe('f5cc48ddb1d5d385f307322007ba9208b135308356b2189b7c4b49f8eaeb1153');
     expect(changed).not.toBe(original);
   });
@@ -50,11 +54,13 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
     mkdirSync(candidate, { recursive: true });
     writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'fixture-config\n', { mode: 0o644 });
     chmodSync(path.join(root, 'agent-runtime.config.v1.yaml'), 0o644);
+
     return { root, candidate };
   }
 
   test('captures sorted real file bytes, mode and active authority with the exact digest framing', async () => {
     const { root, candidate } = fixture();
+
     try {
       mkdirSync(path.join(candidate, 'node_modules'));
       writeFileSync(path.join(candidate, 'node_modules/excluded.ts'), 'excluded');
@@ -64,6 +70,7 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
       writeFileSync(path.join(candidate, 'a.ts'), 'abc');
       chmodSync(path.join(candidate, 'a.ts'), 0o755);
       const output = await captureFingerprint(candidate);
+
       const expected = [
         { path: 'agent-runtime.config.v1.yaml', mode: 0o644, text: 'fixture-config\n' },
         { path: 'packages/agent/a.ts', mode: 0o755, text: 'abc' },
@@ -74,11 +81,14 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
         bytes: Buffer.byteLength(text),
         sha256: createHash('sha256').update(text).digest('hex'),
       }));
+
       expect(output.schema).toBe('CandidateFingerprint/v1');
       expect(output.files).toEqual(expected);
+
       const preimage =
         expected.map((entry) => `file\0${entry.path}\0${entry.mode}\0${entry.bytes}\0${entry.sha256}\0\0`).join('') +
         '{"absence":[]}';
+
       expect(output.fingerprint).toBe(createHash('sha256').update(preimage).digest('hex'));
       chmodSync(path.join(candidate, 'a.ts'), 0o644);
       const changedMode = await captureFingerprint(candidate);
@@ -93,6 +103,7 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
 
   test('rejects a package archive rather than silently omitting it', async () => {
     const { root, candidate } = fixture();
+
     try {
       writeFileSync(path.join(candidate, 'generated.tgz'), 'archive');
       await expectRejection(captureFingerprint(candidate), 'fingerprint refuses generated package archive');
@@ -103,6 +114,7 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
 
   test('rejects a symbolic link rather than following it', async () => {
     const { root, candidate } = fixture();
+
     try {
       writeFileSync(path.join(root, 'outside.ts'), 'outside');
       symlinkSync(path.join(root, 'outside.ts'), path.join(candidate, 'linked.ts'));

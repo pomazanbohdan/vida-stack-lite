@@ -9,12 +9,19 @@ import type { MaintenanceFence, MaintenanceFenceBinding, MaintenanceReleaseVerif
 import type { planResearchSourceIdentityRepair } from './repair-research-records.ts';
 
 type OptionValues = Record<string, string>;
+
 type ResearchRepairPlan = ReturnType<typeof planResearchSourceIdentityRepair>;
+
 type ResearchPlannerInput = Parameters<typeof planResearchSourceIdentityRepair>[0];
+
 type RepairHandler = (argv: string[]) => Promise<unknown>;
+
 type ReconcileOptions = { onPhase?: (phase: string) => void };
+
 type JsonRecord = Record<string, unknown>;
+
 type CanonicalJsonDigest = typeof import('../src/contracts/public-ingress.ts').canonicalJsonDigest;
+
 type RuntimeConfig = ReturnType<typeof import('../src/config/runtime-config.ts').loadRuntimeConfig>;
 
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -39,6 +46,7 @@ function isStringArray(value: unknown): value is string[] {
 function researchContract(): NonNullable<(typeof reconcileCliContracts)['research-records']> {
   const contract = reconcileCliContracts['research-records'];
   required(contract, 'research records contract unavailable');
+
   return contract;
 }
 
@@ -53,6 +61,7 @@ function selectedOption(values: OptionValues, key: string): string {
 function parse(args: string[]): OptionValues {
   const value: OptionValues = {};
   const genericContract = researchContract();
+
   for (let i = 0; i < args.length; i += 2) {
     const key = argAt(args, i);
     const optionValue = argAt(args, i + 1);
@@ -66,6 +75,7 @@ function parse(args: string[]): OptionValues {
     );
     value[key] = optionValue;
   }
+
   const mode = selectedOption(value, '--mode');
   required(
     genericContract.modes.includes(mode) &&
@@ -79,18 +89,21 @@ function parse(args: string[]): OptionValues {
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify(expectedOptions.sort()),
     'arguments differ from the declared mode',
   );
+
   if (['inspect', 'plan'].includes(mode)) {
     required(
       value['--actor']?.trim() && value['--timestamp']?.trim() && value['--records'],
       'planning attribution or records missing',
     );
   }
+
   return value;
 }
 
 function regular(file: string): Buffer {
   const info = lstatSync(file);
   required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'unsafe regular file');
+
   return readFileSync(file);
 }
 
@@ -102,9 +115,11 @@ function evidenceComplete(root: string, plan: ResearchRepairPlan): void {
         JSON.stringify({ schema: 'VidaResearchRepairEvent/v1', repair_id: plan.repair_id, phase: 'complete' }),
     'repair journal is not complete',
   );
+
   for (const change of plan.changes) {
     required(sha(regular(path.join(root, change.path))) === change.after_sha256, 'repaired result bytes differ');
   }
+
   required(
     sha(regular(path.join(root, plan.changelog_path))) === plan.changelog_after_sha256,
     'repaired changelog bytes differ',
@@ -126,6 +141,7 @@ function boundMaintenance(
     'active bundle digest unavailable',
   );
   const projectIds = config.projects.map((item) => item.project_id).sort();
+
   const binding: MaintenanceFenceBinding = {
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: projectIds,
@@ -145,12 +161,14 @@ function boundMaintenance(
     }),
     bundle_digest: selector.payload_manifest_sha256,
   };
+
   const verifier: MaintenanceReleaseVerifier = {
     principal: 'vida-agent-local-artifact-repair',
     projectIds,
     verify: async (fence: MaintenanceFence) => {
       if (canonicalJsonDigest(fence.binding) !== canonicalJsonDigest(binding)) return null;
       evidenceComplete(root, plan);
+
       return {
         schema: 'MaintenanceReleaseAuthorization/v1',
         principal: verifier.principal,
@@ -160,6 +178,7 @@ function boundMaintenance(
       };
     },
   };
+
   return { binding, verifier };
 }
 
@@ -167,10 +186,12 @@ function boundMaintenance(
 export async function runReconcileArtifacts(args: string[], { onPhase }: ReconcileOptions = {}): Promise<unknown> {
   const kindIndex = args.indexOf('--kind');
   const kind = kindIndex >= 0 ? args[kindIndex + 1] : undefined;
+
   if (kind !== undefined) {
     const contract = reconcileCliContracts[kind];
     required(contract, 'unsupported artifact repair kind');
     const phaseOptions = onPhase === undefined ? {} : { onPhase };
+
     const handlerTable: Record<string, RepairHandler> = {
       native: async (argv) =>
         (await import('./repair-native-delivery-evidence.ts')).runNativeDeliveryEvidenceRepair(argv, phaseOptions),
@@ -189,33 +210,43 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
       readonlyDispatch: async (argv) =>
         (await import('./reconcile-readonly-dispatch.ts')).runReadOnlyDispatchRepair(argv),
     };
+
     const handlerName = contract.handler;
     required(typeof handlerName === 'string', 'artifact repair handler is unavailable');
     const handler = handlerTable[handlerName];
     required(handler, 'artifact repair handler is unavailable');
+
     return handler(args);
   }
+
   const values = parse(args);
+
   const { finishWorkspaceDatabaseClose, withWorkspaceDatabaseClose: withOwnedClose } =
     await import('../src/config/workspace-database-raw.js');
+
   const { createCliHostStateStore, closeWorkspaceDatabaseWithAdmission, openCliHostStateDatabase } =
     await import('./workspace-database-cli.ts');
+
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+
   const { applyResearchSourceIdentityRepair, planResearchSourceIdentityRepair, parseResearchRepairPlan } =
     await import('./repair-research-records.ts');
+
   const root = path.resolve(selectedOption(values, '--project-root'));
   const access = requireSafeRepositoryAccess(root);
   const config = loadRuntimeConfig(root);
   const repairId = selectedOption(values, '--repair-id');
   const workRoot = path.join(root, '.agent', 'work', repairId);
+
   if (selectedOption(values, '--mode') === 'restore') {
     const selectorValue: unknown = JSON.parse(
       access.readBytes('.agent/active-runtime-selector.v1.json', 'active runtime selector').toString('utf8'),
     );
+
     required(isRecord(selectorValue), 'active selector record unavailable');
     const generation = selectorValue.generation;
     required(isString(generation), 'active selector generation unavailable');
@@ -226,12 +257,15 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     );
     throw new Error('vida reconcile artifacts: pre-cutoff restore requires a separately bound undo plan');
   }
+
   if (['inspect', 'plan'].includes(selectedOption(values, '--mode'))) {
     const recordPathsValue: unknown = JSON.parse(
       regular(path.resolve(selectedOption(values, '--records'))).toString('utf8'),
     );
+
     required(isStringArray(recordPathsValue) && recordPathsValue.length === 2, 'exact two-record input required');
     const recordPaths = recordPathsValue;
+
     const plannerInput: ResearchPlannerInput = {
       root,
       repairId,
@@ -241,7 +275,9 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
       recordsRoot: config.research_decision.paths.research_records,
       changelogPath: config.research_decision.paths.changelog,
     };
+
     const plan = planResearchSourceIdentityRepair(plannerInput);
+
     if (selectedOption(values, '--mode') === 'inspect') {
       return {
         status: 'repairable_current_v1',
@@ -252,6 +288,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
         historical_observations_changed: false,
       };
     }
+
     access.ensureDirectory(`.agent/work/${repairId}`, 'repair work root');
     const file = path.join(workRoot, 'repair-plan.v1.json');
     const fd = openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
@@ -264,6 +301,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
       closeSync,
       'research plan write and descriptor close failed',
     );
+
     return {
       status: 'planned',
       repair_id: repairId,
@@ -271,12 +309,14 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
       changed_paths: plan.changes.map((item) => item.path),
     };
   }
+
   const plan = parseResearchRepairPlan(regular(path.join(workRoot, 'repair-plan.v1.json')));
   required(plan.repair_id === repairId, 'frozen repair identity differs');
   const selectorBytes = access.readBytes('.agent/active-runtime-selector.v1.json', 'active runtime selector');
   const { binding, verifier } = boundMaintenance(root, config, plan, selectorBytes, canonicalJsonDigest);
   const tokenPath = `.agent/work/${repairId}/research-repair-fence-token.txt`;
   let token: string;
+
   if (access.fileExists(tokenPath, 'research repair fence token')) {
     token = access.readText(tokenPath, 'research repair fence token').trim();
     required(
@@ -288,28 +328,34 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     token = randomUUID();
     access.writeExclusive(tokenPath, `${token}\n`, 'research repair fence token');
   }
+
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const database = openCliHostStateDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId);
   let closeOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, verifier, root);
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(binding, token);
     store.assertMaintenanceFence(receipt);
     const lock = path.join(workRoot, 'repair-lock.v1.json');
     let hasLock = false;
+
     try {
       hasLock = lstatSync(lock).isFile();
     } catch (error: unknown) {
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
     }
+
     const result = applyResearchSourceIdentityRepair({
       root,
       repairId,
       resume: hasLock,
       ...(onPhase === undefined ? {} : { onPhase }),
     });
+
     evidenceComplete(root, plan);
     await store.releaseMaintenanceFence(receipt);
+
     return { ...result, maintenance_generation: receipt.fence.generation, selector_sha256: sha(selectorBytes) };
   } catch (error) {
     closeOutcome = { ok: false, error };

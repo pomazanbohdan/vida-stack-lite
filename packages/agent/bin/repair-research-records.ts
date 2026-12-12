@@ -62,13 +62,17 @@ interface DeriveResearchRepairInput {
 }
 
 type RepairPhase = 'record_0' | 'record_1' | 'changelog' | 'complete';
+
 type RecordPhase = 'record_0' | 'record_1';
+
 type Ajv2020Constructor = typeof import('ajv/dist/2020.js').default;
+
 type ResearchSchema = 'ResearchResult/v1' | 'ResearchSynthesis/v1';
 
 const parseUnknown = (source: string): unknown => JSON.parse(source);
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+
 const stable = (value: unknown): string =>
   Array.isArray(value)
     ? `[${value.map(stable).join(',')}]`
@@ -78,13 +82,17 @@ const stable = (value: unknown): string =>
           .map((key) => `${JSON.stringify(key)}:${stable(value[key])}`)
           .join(',')}}`
       : (JSON.stringify(value) ?? 'undefined');
+
 const digest = (value: unknown): string => sha(Buffer.from(stable(value)));
+
 function isMissingFileError(error: unknown): boolean {
   return isRecord(error) && error.code === 'ENOENT';
 }
+
 function fail(message: string): never {
   throw new Error(`vida research repair: ${message}`);
 }
+
 function stat(file: string): ReturnType<typeof lstatSync> | null {
   try {
     return lstatSync(file);
@@ -93,23 +101,32 @@ function stat(file: string): ReturnType<typeof lstatSync> | null {
     throw error;
   }
 }
+
 function projectRoot(root: string): string {
   const absolute = path.resolve(root);
   let current = path.parse(absolute).root;
   const rootInfo = stat(current);
+
   if (!rootInfo?.isDirectory() || rootInfo.isSymbolicLink()) fail('unsafe project root');
+
   for (const part of absolute.slice(current.length).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
     const info = stat(current);
+
     if (!info?.isDirectory() || info.isSymbolicLink()) fail('unsafe project root ancestor');
   }
+
   return absolute;
 }
+
 function bytes(file: string): Buffer {
   const info = stat(file);
+
   if (!info?.isFile() || info.isSymbolicLink()) fail(`unsafe or absent file: ${file}`);
+
   return readFileSync(file);
 }
+
 function at(root: string, relative: string): string {
   if (
     typeof relative !== 'string' ||
@@ -120,30 +137,42 @@ function at(root: string, relative: string): string {
   )
     fail('unsafe relative path');
   let parent = root;
+
   for (const part of relative.split('/').slice(0, -1)) {
     parent = path.join(parent, part);
     const info = stat(parent);
+
     if (!info?.isDirectory() || info.isSymbolicLink()) fail('unsafe parent directory');
   }
+
   return path.join(parent, requiredLeaf(relative.split('/')));
 }
+
 function requiredLeaf(parts: string[]): string {
   const leaf = parts.at(-1);
+
   if (!leaf) fail('unsafe relative path');
+
   return leaf;
 }
+
 function parseRecord(raw: Buffer, schema: string): Record<string, unknown> {
   let value: unknown;
+
   try {
     value = parseUnknown(raw.toString('utf8'));
   } catch {
     fail('invalid JSON record');
   }
+
   if (!isCanonicalResearchRecord(value, raw, schema)) fail('record shape or encoding differs');
   const { digest: actual, ...body } = value;
+
   if (actual !== digest(body)) fail('record digest differs');
+
   return value;
 }
+
 function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string): value is Record<string, unknown> {
   return (
     isRecord(value) &&
@@ -153,12 +182,15 @@ function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string):
     raw.equals(json(value))
   );
 }
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
 function isString(value: unknown): value is string {
   return typeof value === 'string';
 }
+
 function isResearchRepairChange(value: unknown): value is ResearchRepairChange {
   return (
     isRecord(value) &&
@@ -178,8 +210,10 @@ function isResearchRepairChange(value: unknown): value is ResearchRepairChange {
     ].every((key) => isString(value[key]))
   );
 }
+
 function isResearchRepairPlan(value: unknown): value is ResearchRepairPlan {
   if (!isRecord(value)) return false;
+
   const keys = [
     'schema',
     'repair_id',
@@ -197,6 +231,7 @@ function isResearchRepairPlan(value: unknown): value is ResearchRepairPlan {
     'timestamp',
     'digest',
   ];
+
   return (
     Object.keys(value).sort().join(',') === [...keys].sort().join(',') &&
     value.schema === 'VidaResearchSourceIdentityRepairPlan/v1' &&
@@ -221,87 +256,118 @@ function isResearchRepairPlan(value: unknown): value is ResearchRepairPlan {
     value.dependent_synthesis_paths.length === 0
   );
 }
+
 function schemaValidator(runtimeRoot: string, schema: ResearchSchema): (value: unknown) => boolean {
   const runtime = path.resolve(runtimeRoot);
   const require = createRequire(path.join(runtime, 'package.json'));
   const Ajv2020 = ajv2020Constructor(require('ajv/dist/2020'));
   const name = schema === 'ResearchResult/v1' ? 'research-result' : 'research-synthesis';
   const definition = readAjvSchema(path.join(runtime, 'schemas', `${name}.v1.schema.json`));
+
   return new Ajv2020({ strict: false, allErrors: true }).compile(definition);
 }
+
 function ajv2020Constructor(value: unknown): Ajv2020Constructor {
   if (!isAjv2020Module(value)) fail('schema validator is unavailable');
+
   return value.default;
 }
+
 function readAjvSchema(file: string): AnySchema {
   const definition = parseUnknown(bytes(file).toString('utf8'));
+
   if (!isAjvSchema(definition)) fail('current schema definition is invalid');
+
   return definition;
 }
+
 function isAjv2020Module(value: unknown): value is { default: Ajv2020Constructor } {
   return (isRecord(value) || typeof value === 'function') && 'default' in value && typeof value.default === 'function';
 }
+
 function isAjvSchema(value: unknown): value is AnySchema {
   return typeof value === 'boolean' || isRecord(value);
 }
+
 function isYamlModule(value: unknown): value is { parse: (source: string) => unknown } {
   return isRecord(value) && 'parse' in value && typeof value.parse === 'function';
 }
+
 function validateRecord(raw: Buffer, schema: 'ResearchResult/v1', runtimeRoot: string): ResearchResult;
 function validateRecord(raw: Buffer, schema: 'ResearchSynthesis/v1', runtimeRoot: string): ResearchSynthesis;
 function validateRecord(raw: Buffer, schema: ResearchSchema, runtimeRoot: string): ResearchResult | ResearchSynthesis {
   const value = parseRecord(raw, schema);
+
   if (!schemaValidator(runtimeRoot, schema)(value)) fail(`${schema} violates current schema`);
+
   return validateSourceRecord(value, schema);
 }
+
 function validateSourceRecord(
   value: Record<string, unknown>,
   schema: ResearchSchema,
 ): ResearchResult | ResearchSynthesis {
   return schema === 'ResearchResult/v1' ? validateResearchResult(value) : validateResearchSynthesis(value);
 }
+
 function configuredPaths(project: string, runtimeRoot: string): { research_records: string; changelog: string } {
   const require = createRequire(path.join(path.resolve(runtimeRoot), 'package.json'));
   const yamlModule: unknown = require('yaml');
+
   if (!isYamlModule(yamlModule)) fail('runtime configuration parser is unavailable');
   const YAML = yamlModule;
   const config = YAML.parse(bytes(at(project, 'agent-runtime.config.v1.yaml')).toString('utf8'));
   const paths = configuredResearchPaths(config);
   const researchRecords = paths.research_records;
   const changelog = paths.changelog;
+
   if (typeof researchRecords !== 'string' || typeof changelog !== 'string')
     fail('configured research paths unavailable');
   at(project, researchRecords);
   at(project, changelog);
+
   return { research_records: researchRecords, changelog };
 }
+
 function configuredResearchPaths(config: unknown): Record<string, unknown> {
   if (!isRecord(config) || !isRecord(config.research_decision) || !isRecord(config.research_decision.paths))
     fail('configured research paths unavailable');
+
   return config.research_decision.paths;
 }
+
 function dependencyPaths(root: string, recordsRoot: string, resultIds: Set<string>, runtimeRoot: string): string[] {
   const folder = at(root, recordsRoot);
   const info = stat(folder);
+
   if (!info?.isDirectory() || info.isSymbolicLink()) fail('research records directory is unsafe');
   const synthesis: string[] = [];
+
   for (const name of readdirSync(folder)) {
     if (!name.endsWith('.synthesis.json')) continue;
     const value = validateRecord(bytes(path.join(folder, name)), 'ResearchSynthesis/v1', runtimeRoot);
+
     if (value.result_refs?.some((ref) => resultIds.has(ref.result_id))) synthesis.push(name);
   }
+
   return synthesis.sort();
 }
+
 function exactPair<T>(values: T[], message: string): [T, T] {
   const first = values[0];
   const second = values[1];
+
   if (values.length !== 2 || !first || !second) fail(message);
+
   return [first, second];
 }
+
 function replaceReferences(result: ResearchResult, oldId: string, newId: string): ResearchResult {
   const replace = (list: readonly string[]): string[] => list.map((value) => (value === oldId ? newId : value));
   const matches = result.source_refs.filter((item) => item.source_id === oldId);
+
   if (matches.length !== 1) fail('ambiguous source ID within result');
+
   const next = {
     ...result,
     source_refs: result.source_refs.map((item) =>
@@ -314,8 +380,10 @@ function replaceReferences(result: ResearchResult, oldId: string, newId: string)
       ? { ...result.recommendation, evidence_refs: replace(result.recommendation.evidence_refs) }
       : null,
   };
+
   const { digest: _oldDigest, ...body } = next;
   next.digest = digest(body);
+
   return next;
 }
 
@@ -330,6 +398,7 @@ function deriveRepairPlan({
   runtimeRoot,
 }: DeriveResearchRepairInput): ResearchRepairPlan {
   const [firstInput, secondInput] = exactPair(records, 'repair identity or exact two-file contour invalid');
+
   if (
     !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(repairId) ||
     typeof actor !== 'string' ||
@@ -338,12 +407,16 @@ function deriveRepairPlan({
     firstInput.path === secondInput.path
   )
     fail('repair identity or exact two-file contour invalid');
+
   const checkedRecords = records.map(({ path: relative, raw }) => {
     if (!relative.startsWith(`${recordsRoot}/`) || !relative.endsWith('.research.json'))
       fail('repair path escapes configured research records');
+
     return { path: relative, raw, value: validateRecord(raw, 'ResearchResult/v1', runtimeRoot) };
   });
+
   const [first, second] = exactPair(checkedRecords, 'repair records disappeared during validation');
+
   if (
     first.value.work_item_id !== second.value.work_item_id ||
     first.value.scope_id !== second.value.scope_id ||
@@ -352,6 +425,7 @@ function deriveRepairPlan({
   )
     fail('repair records do not share one distinct-result scope');
   const firstSources = new Map(first.value.source_refs.map((item) => [item.source_id, item]));
+
   const conflicts = second.value.source_refs.filter(
     (item) =>
       firstSources.has(item.source_id) &&
@@ -362,19 +436,25 @@ function deriveRepairPlan({
           digest: firstSources.get(item.source_id)?.digest ?? null,
         }),
   );
+
   if (conflicts.length !== 1) fail('expected exactly one source-ID provenance conflict');
   const conflict = conflicts[0];
+
   if (!conflict) throw new Error('vida research repair: source conflict disappeared');
   const oldId = conflict.source_id;
+
   const changes = checkedRecords.map(({ path: relative, raw, value }) => {
     const source = value.source_refs.find((item) => item.source_id === oldId);
+
     if (!source) throw new Error('vida research repair: both results must bind conflicting source ID');
     const identity = { source_kind: source.source_kind, locator: source.locator, digest: source.digest ?? null };
     const newId = `src-${digest(identity)}`;
+
     if (value.source_refs.some((item) => item.source_id === newId && item.source_id !== oldId))
       fail('derived source identity collides with existing source');
     const next = replaceReferences(value, oldId, newId);
     validateRecord(json(next), 'ResearchResult/v1', runtimeRoot);
+
     return {
       path: relative,
       before_sha256: sha(raw),
@@ -388,9 +468,13 @@ function deriveRepairPlan({
       result_id: value.result_id,
     };
   });
+
   const [firstChange, secondChange] = exactPair(changes, 'repair changes disappeared during validation');
+
   if (firstChange.new_source_id === secondChange.new_source_id) fail('new source identities still collide');
+
   if (!changelogBefore.endsWith('\n')) fail('changelog is incomplete');
+
   const events = changes.map((item) => ({
     schema: 'DocumentationChangeEvent/v1',
     event_id: `documentation-event-${digest({ repairId, path: item.path, after: item.after_digest }).slice(0, 48)}`,
@@ -407,9 +491,11 @@ function deriveRepairPlan({
     pointer: `.agent/work/${repairId}/repair-plan.v1.json`,
     timestamp,
   }));
+
   const changelogAfter = changelogBefore + events.map((event) => stable(event) + '\n').join('');
   const schema: ResearchRepairPlan['schema'] = 'VidaResearchSourceIdentityRepairPlan/v1';
   const dependentSynthesisPaths: ResearchRepairPlan['dependent_synthesis_paths'] = [];
+
   const body = {
     schema,
     repair_id: repairId,
@@ -426,6 +512,7 @@ function deriveRepairPlan({
     dependent_synthesis_paths: dependentSynthesisPaths,
     timestamp,
   };
+
   return { ...body, digest: digest(body) };
 }
 
@@ -451,13 +538,17 @@ export function planResearchSourceIdentityRepair({
 }): ResearchRepairPlan {
   const project = projectRoot(root);
   const configured = configuredPaths(project, runtimeRoot);
+
   if (recordsRoot !== configured.research_records || changelogPath !== configured.changelog)
     fail('repair paths differ from current configuration');
+
   if (!Array.isArray(recordPaths) || recordPaths.length !== 2) fail('exact two-file contour required');
   const records = recordPaths.map((relative) => ({ path: relative, raw: bytes(at(project, relative)) }));
   const resultIds = new Set(records.map(({ raw }) => validateRecord(raw, 'ResearchResult/v1', runtimeRoot).result_id));
+
   if (dependencyPaths(project, recordsRoot, resultIds, runtimeRoot).length)
     fail('dependent synthesis exists; this narrow repair cannot update it');
+
   return deriveRepairPlan({
     repairId,
     actor,
@@ -472,7 +563,9 @@ export function planResearchSourceIdentityRepair({
 
 function replaceCas(file: string, beforeSha: string, afterSha: string, content: Buffer): void {
   const current = bytes(file);
+
   if (sha(current) === afterSha) return;
+
   if (sha(current) !== beforeSha) fail(`third-party bytes: ${file}`);
   const pending = `${file}.pending-${randomUUID()}`;
   let owned = false;
@@ -490,9 +583,11 @@ function replaceCas(file: string, beforeSha: string, afterSha: string, content: 
         closeSync,
         'research replacement write and descriptor close failed',
       );
+
       if (sha(bytes(file)) !== beforeSha) fail(`CAS lost: ${file}`);
       renameSync(pending, file);
       owned = false;
+
       if (sha(bytes(file)) !== afterSha) fail(`repair publication failed: ${file}`);
     },
     (file) => {
@@ -501,10 +596,13 @@ function replaceCas(file: string, beforeSha: string, afterSha: string, content: 
     'research replacement and pending cleanup failed',
   );
 }
+
 function journal(file: string, repairId: string, phase: RepairPhase): void {
   const expected: RepairPhase[] = ['record_0', 'record_1', 'changelog', 'complete'];
   const raw = stat(file) ? bytes(file).toString('utf8') : '';
+
   if (raw && !raw.endsWith('\n')) fail('incomplete repair journal');
+
   const events: unknown[] = raw
     ? raw
         .trimEnd()
@@ -513,13 +611,16 @@ function journal(file: string, repairId: string, phase: RepairPhase): void {
           return parseUnknown(line);
         })
     : [];
+
   if (
     events.some((event, index) => !isResearchRepairJournalEvent(event, repairId, expected[index] ?? '')) ||
     events.length > expected.length
   )
     fail('repair journal drift');
   const position = expected.indexOf(phase);
+
   if (position < events.length) return;
+
   if (position !== events.length) fail('repair journal phase gap');
   const fd = openSync(file, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
   withOwnedClose(
@@ -532,6 +633,7 @@ function journal(file: string, repairId: string, phase: RepairPhase): void {
     'research journal append and descriptor close failed',
   );
 }
+
 function isResearchRepairJournalEvent(value: unknown, repairId: string, phase: string): boolean {
   return (
     isRecord(value) &&
@@ -541,16 +643,22 @@ function isResearchRepairJournalEvent(value: unknown, repairId: string, phase: s
   );
 }
 /** Shared exact-byte/digest/shape parser; callers retain their file-access boundary. */
+
 export function parseResearchRepairPlan(raw: Buffer): ResearchRepairPlan {
   const value = parseRecord(raw, 'VidaResearchSourceIdentityRepairPlan/v1');
+
   if (!isResearchRepairPlan(value)) throw new Error('vida research repair: repair plan shape invalid');
+
   return value;
 }
+
 function readResearchRepairPlan(file: string): ResearchRepairPlan {
   return parseResearchRepairPlan(bytes(file));
 }
+
 function repairRecordPhase(index: number): RecordPhase {
   if (index === 0) return 'record_0';
+
   if (index === 1) return 'record_1';
   fail('repair record phase is outside the exact two-record plan');
 }
@@ -577,12 +685,15 @@ export function applyResearchSourceIdentityRepair({
   const project = projectRoot(root);
   const workRoot = at(project, `.agent/work/${repairId}`);
   const plan = readResearchRepairPlan(path.join(workRoot, 'repair-plan.v1.json'));
+
   if (plan.repair_id !== repairId || plan.changes.length !== 2 || plan.dependent_synthesis_paths.length)
     fail('repair plan scope invalid');
   const configured = configuredPaths(project, runtimeRoot);
+
   if (plan.records_root !== configured.research_records || plan.changelog_path !== configured.changelog)
     fail('repair paths differ from current configuration');
   // Treat the durable plan as a proposal, never as authority to name arbitrary files or bytes.
+
   const rebuilt = deriveRepairPlan({
     repairId,
     actor: plan.actor,
@@ -593,17 +704,22 @@ export function applyResearchSourceIdentityRepair({
     changelogBefore: plan.changelog_before,
     runtimeRoot,
   });
+
   if (!json(rebuilt).equals(json(plan))) fail('repair plan differs from deterministic transformation');
   const allowedRoot = at(project, plan.records_root);
   const allowedInfo = stat(allowedRoot);
+
   if (!allowedInfo?.isDirectory() || allowedInfo.isSymbolicLink()) fail('configured research records root is unsafe');
+
   for (const item of plan.changes)
     if (!item.path.startsWith(`${plan.records_root}/`) || item.path === plan.changelog_path)
       fail('repair path escapes research records');
   const allPaths = [plan.changelog_path, ...plan.changes.map((item) => item.path)];
+
   if (new Set(allPaths).size !== allPaths.length) fail('repair path aliases another target');
   const lockPath = path.join(workRoot, 'repair-lock.v1.json');
   const lock = { schema: 'VidaResearchRepairLock/v1', repair_id: repairId, plan_digest: plan.digest };
+
   if (resume) {
     if (!bytes(lockPath).equals(json(lock))) fail('repair lock differs');
   } else {
@@ -618,6 +734,7 @@ export function applyResearchSourceIdentityRepair({
       'research lock write and descriptor close failed',
     );
   }
+
   if (
     dependencyPaths(project, plan.records_root, new Set(plan.changes.map((item) => item.result_id)), runtimeRoot).length
   )
@@ -639,6 +756,7 @@ export function applyResearchSourceIdentityRepair({
   onPhase?.('changelog');
   journal(journalPath, repairId, 'complete');
   onPhase?.('complete');
+
   return {
     schema: 'VidaResearchSourceIdentityRepairResult/v1',
     repair_id: repairId,

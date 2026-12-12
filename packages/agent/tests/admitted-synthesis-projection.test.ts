@@ -112,16 +112,22 @@ test('projects only typed failed validator findings with an observation-bound di
   const { config } = configuredTestContext();
   const workflowId = 'implementation_change';
   const workflow: AgentRuntimeConfig['workflows'][string] | undefined = config.workflows[workflowId];
+
   if (!workflow) throw new Error(`Test configuration requires ${workflowId}`);
+
   const stage = workflow.stages.find(
     (entry) =>
       entry.id === 'validate_parallel' && entry.kind === 'validate' && entry.produces.includes('ValidationReceipt/v1'),
   );
+
   if (!stage) throw new Error('Test configuration requires the focused validation stage');
   const team = config.teams['default-development'];
+
   if (!team) throw new Error('Test configuration requires default-development');
   const project = team.allowed_projects[0];
+
   if (!project) throw new Error('Test configuration requires an allowed development project');
+
   const selection = {
     team: 'default-development',
     kind: 'feature',
@@ -130,9 +136,12 @@ test('projects only typed failed validator findings with an observation-bound di
     risk_flags: ['security'],
     labels: [],
   } satisfies WorkItemSelection;
+
   const compiled = compileDevelopmentWorkflow(config, selection.team, workflowId, selection.risk_flags);
   const waveIndex = compiled.waves.findIndex((wave) => wave.some((candidate) => candidate.id === stage.id));
+
   if (waveIndex < 0) throw new Error('Focused validation stage is not in the configured workflow');
+
   const action = sessionActionsForWave(
     config,
     selection,
@@ -141,16 +150,20 @@ test('projects only typed failed validator findings with an observation-bound di
     waveIndex,
     [],
   ).find((candidate) => candidate.stage_id === stage.id && candidate.role === 'security-data-validator');
+
   if (!action) throw new Error('Configured security validator action is unavailable');
   const actionId = action.action_id;
   const evidenceRefs = ['artifact://validation/current'];
+
   const verdict = {
     schema: 'VidaValidatorVerdict/v1',
     verdict: 'fail',
     findings: ['Security finding: token permissions exceed the admitted scope.'],
     evidence_refs: evidenceRefs,
   };
+
   const summary = JSON.stringify(verdict);
+
   const observation: SessionBridgeObservation = {
     schema: 'VidaSessionObservation/v1',
     action_id: actionId,
@@ -162,6 +175,7 @@ test('projects only typed failed validator findings with an observation-bound di
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: evidenceRefs,
   };
+
   const journal: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: 'workspace-current',

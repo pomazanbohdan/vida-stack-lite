@@ -75,16 +75,22 @@ import {
   type InitialSourceContinuationState,
   type InitialSourceContinuationVerifiedCurrent,
 } from '../../src/orchestration/initial-source-continuation.ts';
+
 type MastraSessionBridgeType = MastraSessionBridge;
+
 type MastraSessionLedgerType = MastraSessionLedger;
+
 const bundle = path.resolve(import.meta.dirname, '../..');
+
 const initialSourceFixtureDocuments: readonly [string, string, string] = [
   'docs/PRODUCT.md',
   'docs/SYSTEM.md',
   'docs/OPERATIONS.md',
 ];
+
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const record = (value: unknown) => JSON.stringify(value) + '\n';
+
 export interface InitialWorkFixture {
   root: string;
   config: AgentRuntimeConfig;
@@ -106,32 +112,39 @@ export interface InitialWorkFixture {
   preparePeerAdmission: (id: string, paths: readonly string[]) => LocalWorkAdmissionInput;
   close: () => Promise<void>;
 }
+
 type InitialWorkResources = Pick<
   InitialWorkFixture,
   'bridge' | 'ledger' | 'database' | 'store' | 'input' | 'originalEngine'
 >;
+
 async function closeInitialWorkResources(f: InitialWorkResources) {
   const errors: unknown[] = [];
   const bridge = f.bridge;
   const ledger = f.ledger;
   const database = f.database;
   f.bridge = f.ledger = f.database = f.store = f.input = f.originalEngine = null;
+
   try {
     if (bridge) await bridge.close();
   } catch (error) {
     errors.push(error);
   }
+
   try {
     if (ledger) ledger.close();
   } catch (error) {
     errors.push(error);
   }
+
   try {
     if (database) database.close(true);
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'Initial Source fixture resource close failed');
 }
 
@@ -139,6 +152,7 @@ export function assertOwnedFixtureParent(root: string) {
   const resolved = path.resolve(root);
   const stat = lstatSync(resolved);
   const real = realpathSync(resolved);
+
   if (
     !stat.isDirectory() ||
     stat.isSymbolicLink() ||
@@ -146,6 +160,7 @@ export function assertOwnedFixtureParent(root: string) {
     !path.basename(real).startsWith('vida-initial-source-owned-')
   )
     throw new Error('unsafe initial-source subprocess fixture root');
+
   return real;
 }
 
@@ -183,35 +198,44 @@ export async function createInitialSourceWorkFixture({
   let ledger: MastraSessionLedgerType | null = null;
   let bridge: MastraSessionBridgeType | null = null;
   const projectId = sourceProject ? 'agent' : 'sample';
+
   const documents: readonly [string, string, string] = sourceProject
     ? ['packages/agent/docs/PRODUCT.md', 'packages/agent/docs/SYSTEM.md', 'packages/agent/docs/OPERATIONS.md']
     : initialSourceFixtureDocuments;
+
   mkdirSync(path.join(root, 'docs'), { recursive: true });
   writeFileSync(path.join(root, 'AGENTS.md'), '# Test instructions\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Test source map\n');
+
   try {
     if (sourceProject) {
       const target = path.join(root, 'packages/agent');
       mkdirSync(target, { recursive: true });
       const manifestFile = process.env.VIDA_QUALITY_IMAGE_MANIFEST;
       const manifest: unknown = manifestFile ? JSON.parse(readFileSync(manifestFile, 'utf8')) : null;
+
       if (manifestFile && !isPlainRecord(manifest)) throw new Error('Source fixture image manifest is malformed');
+
       const files = isPlainRecord(manifest)
         ? runtimeManifestExecutableInventory(manifest.files)
         : runtimeExecutableInventory(bundle);
+
       for (const file of files) {
         const output = path.join(target, file);
         mkdirSync(path.dirname(output), { recursive: true });
         cpSync(path.join(bundle, file), output);
       }
+
       for (const name of ['templates', 'instructions'])
         cpSync(path.join(bundle, name), path.join(target, name), { recursive: true });
       writeFileSync(path.join(root, 'package.json'), record({ private: true, workspaces: ['packages/agent'] }));
     }
+
     for (const [index, relative] of documents.entries()) {
       mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
       writeFileSync(path.join(root, relative), 'accepted document ' + index + '\n');
     }
+
     mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
     writeFileSync(
       path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'),
@@ -221,14 +245,17 @@ export async function createInitialSourceWorkFixture({
             .replaceAll('{{CREATED_AT}}', new Date().toISOString())
         : readFileSync(path.resolve(bundle, '../../docs/agent-instructions/documentation-policy.v1.json')),
     );
+
     let configBytes = readFileSync(path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
       .replaceAll('{{REPOSITORY}}', 'initial-source-repository')
       .replaceAll('{{REPOSITORY_PREFIX}}', 'INITIALSOURCEREPOSITORY')
       .replaceAll('{{PRODUCT_PREFIX}}', projectId === 'agent' ? 'AGENT' : 'SAMPLE')
       .replaceAll('{{PROJECT}}', projectId)
       .replaceAll('{{BUNDLE}}', sourceProject ? 'packages/agent' : 'vida-agent');
+
     if (cooperativeSynthesis) {
       const profile = configBytes.match(/^    researcher:\n(?:      [^\n]*\n)+/mu)?.[0];
+
       if (!profile || !profile.includes('      egress_policy: official_docs\n'))
         throw new Error('Cooperative synthesis fixture profile is unavailable');
       configBytes = configBytes.replace(
@@ -236,10 +263,14 @@ export async function createInitialSourceWorkFixture({
         profile.replace('egress_policy: official_docs', 'egress_policy: none'),
       );
     }
+
     writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configBytes);
+
     if (sourceProject) {
       const initial = loadRuntimeConfig(root);
+
       if (initial.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
+
       const configured: AgentRuntimeConfig = {
         ...initial,
         repository: { ...initial.repository, code_selectors: ['packages/agent/src/**'] },
@@ -256,14 +287,18 @@ export async function createInitialSourceWorkFixture({
           code_selectors: ['packages/agent/src/**'],
         })),
       };
+
       configBytes = stringifyYaml(configured, { aliasDuplicateObjects: false });
       writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configBytes);
     }
+
     if (legacyTaskFrontier) {
       const currentConfig = loadRuntimeConfig(root);
       const task = currentConfig.workflows.task_execution;
+
       if (!task?.stages.some((stage) => stage.id === 'review_source_prewrite'))
         throw new Error('Legacy task fixture requires the current prewriter stage');
+
       const legacyConfig: AgentRuntimeConfig = {
         ...currentConfig,
         workflows: {
@@ -284,13 +319,17 @@ export async function createInitialSourceWorkFixture({
           },
         },
       };
+
       writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), stringifyYaml(legacyConfig));
     }
+
     if (researchSynthesis) {
       const before = loadRuntimeConfig(root);
       const task = before.workflows.task_execution;
+
       if (!task?.stages.some((stage) => stage.id === 'synthesize_task'))
         throw new Error('Research synthesis fixture requires task synthesis');
+
       const configured: AgentRuntimeConfig = {
         ...before,
         workflows: {
@@ -329,14 +368,18 @@ export async function createInitialSourceWorkFixture({
           },
         },
       };
+
       configBytes = stringifyYaml(configured);
       writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configBytes);
     }
+
     if (configure) {
       configBytes = stringifyYaml(configure(loadRuntimeConfig(root)), { aliasDuplicateObjects: false });
       writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configBytes);
     }
+
     const config = loadRuntimeConfig(root);
+
     if (sourceProject) {
       const initialized = await initializeProjectFromBundle(
         {
@@ -347,21 +390,25 @@ export async function createInitialSourceWorkFixture({
         },
         path.join(root, 'packages/agent'),
       );
+
       if (initialized.status !== 'reconciled_existing')
         throw new Error('Source fixture initialization was not adopted');
     } else {
       writeControlledRuntimeInitializationReceipt(root, config);
     }
+
     mkdirSync(path.join(root, config.control.work_root), { recursive: true });
     const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
     ledger = openConfiguredMastraSessionLedger(root);
     database = ledger.sessionProducerBinding().database;
+
     if (beforeAdmission) {
       await beforeAdmission({ database, store: ledger.hostState, config });
       ledger.close();
       ledger = openConfiguredMastraSessionLedger(root);
       database = ledger.sessionProducerBinding().database;
     }
+
     const store = ledger.hostState;
     await bindRuntimeInitialization(root, store);
     const id = 'initial-' + randomUUID();
@@ -373,6 +420,7 @@ export async function createInitialSourceWorkFixture({
     const intakePath = '.agent/work/' + id + '/local-session-intake.v1.json';
     mkdirSync(path.dirname(path.join(root, intakePath)), { recursive: true });
     const originalSource = snapshotDeclaredSources(requireSafeRepositoryAccess(root), documents);
+
     const selection: WorkItemSelection = {
       team: 'default-development',
       kind: 'task',
@@ -381,6 +429,7 @@ export async function createInitialSourceWorkFixture({
       risk_flags: [...riskFlags],
       labels: [],
     };
+
     const workItem: LocalWorkAdmissionInput['workItem'] = {
       schema: 'WorkItem/v1',
       id,
@@ -394,6 +443,7 @@ export async function createInitialSourceWorkFixture({
       provider: 'local',
       provider_type: 'Task',
     };
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + id,
@@ -413,6 +463,7 @@ export async function createInitialSourceWorkFixture({
       owner: 'fixture',
       created_at: new Date().toISOString(),
     };
+
     const acceptance = {
       schema: 'AcceptanceManifest/v1',
       id: 'acceptance-' + id,
@@ -430,8 +481,10 @@ export async function createInitialSourceWorkFixture({
         },
       ],
     };
+
     const runtimeCodePaths = runtimePackageCodePaths(config.runtime.bundle);
     const context: SessionHandoffContext = { work_id: id, attempt: 1, scope_digest: originalSource.digest };
+
     const authorization = {
       schema: 'LocalSourceWriteAuthorization/v1',
       action: 'source.write',
@@ -445,6 +498,7 @@ export async function createInitialSourceWorkFixture({
       implementation_paths: documents,
       native_session_handle: nativeSessionHandle,
     };
+
     writeFileSync(path.join(root, scopePath), record(scope));
     writeFileSync(path.join(root, acceptancePath), record(acceptance));
     writeFileSync(path.join(root, sourceAuthorizationPath), record(authorization));
@@ -463,6 +517,7 @@ export async function createInitialSourceWorkFixture({
         change_kind: 'documentation',
       }),
     );
+
     const input: LocalWorkAdmissionInput = {
       repositoryRoot: root,
       config,
@@ -480,6 +535,7 @@ export async function createInitialSourceWorkFixture({
       risk: 'low',
       changeKind: 'documentation',
     };
+
     const admitted = admitLocalSessionWork(input);
     bridge = await MastraSessionBridge.open({
       repositoryRoot: root,
@@ -493,6 +549,7 @@ export async function createInitialSourceWorkFixture({
     });
     const engine = await bridge.start(admitted.source);
     const admittedWork = admitted.host.work;
+
     if (!admittedWork) throw new Error('Initial Source admission did not create Host Work');
     let fixture: InitialWorkFixture;
     fixture = {
@@ -522,6 +579,7 @@ export async function createInitialSourceWorkFixture({
         const peerSource = snapshotDeclaredSources(requireSafeRepositoryAccess(root), paths);
         const peerRoot = '.agent/work/' + peerId;
         const peerThread = 'fixture-peer:' + peerId;
+
         const peerScope = {
           ...scope,
           scope_id: 'scope-' + peerId,
@@ -532,6 +590,7 @@ export async function createInitialSourceWorkFixture({
           documentation_paths: paths,
           attribution: { thread_id: peerThread, pointer: 'fixture:peer-admission' },
         };
+
         mkdirSync(path.join(root, peerRoot), { recursive: true });
         writeFileSync(path.join(root, peerRoot, 'scope.json'), record(peerScope));
         writeFileSync(
@@ -555,6 +614,7 @@ export async function createInitialSourceWorkFixture({
           }),
         );
         const { intakePath: _intakePath, ...peerBase } = input;
+
         return {
           ...peerBase,
           context: { ...input.context, work_id: peerId, scope_digest: peerSource.digest },
@@ -569,61 +629,73 @@ export async function createInitialSourceWorkFixture({
         await closeInitialWorkResources(fixture);
       },
     };
+
     return fixture;
   } catch (error) {
     const partial = { bridge, ledger, database, store: null, input: null, originalEngine: null };
     bridge = null;
     ledger = null;
     database = null;
+
     try {
       await closeInitialWorkResources(partial);
     } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], 'Initial Source fixture setup and cleanup failed', {
-        cause: error,
+        cause: cleanupError,
       });
     }
+
     throw error;
   }
 }
 
 export function hostStore(f: InitialWorkFixture): HostStateStore {
   if (!f.store) throw new Error('Initial Source fixture Host store is closed');
+
   return f.store;
 }
 
 export function hostLedger(f: InitialWorkFixture): MastraSessionLedgerType {
   if (!f.ledger) throw new Error('Initial Source fixture session ledger is closed');
+
   return f.ledger;
 }
 
 export function hostBridge(f: InitialWorkFixture): MastraSessionBridgeType {
   if (!f.bridge) throw new Error('Initial Source fixture session bridge is closed');
+
   return f.bridge;
 }
 
 export function hostDatabase(f: InitialWorkFixture): BunDatabase {
   if (!f.database) throw new Error('Initial Source fixture database is closed');
+
   return f.database;
 }
 
 export function admittedInput(f: InitialWorkFixture): LocalWorkAdmissionInput {
   if (!f.input) throw new Error('Initial Source fixture admission input is released');
+
   return f.input;
 }
 
 export function originalEngine(f: InitialWorkFixture): SessionBridgeSnapshot {
   if (!f.originalEngine) throw new Error('Initial Source fixture engine snapshot is released');
+
   return f.originalEngine;
 }
 
 export function workLease(work: WorkState) {
   if (!work.lease) throw new Error('Initial Source fixture Work lease is unavailable');
+
   return work.lease;
 }
 
 export function workRunId(work: WorkState) {
   const runId = work.execution.run_id;
+
   if (!runId) throw new Error('Initial Source fixture execution run id is unavailable');
+
   return runId;
 }
 
@@ -634,20 +706,25 @@ export function completeHostState(snapshot: HostStateSnapshot): HostStateSnapsho
   ledgerVersion: StateVersion;
 } {
   const { work, ledger, workVersion, ledgerVersion } = snapshot;
+
   if (!work || !ledger || !workVersion || !ledgerVersion)
     throw new Error('Initial Source fixture Host state is incomplete');
+
   return { ...snapshot, work, ledger, workVersion, ledgerVersion };
 }
 
 export function currentJournal(f: InitialWorkFixture): MastraSessionLedgerSnapshot {
   const journal = hostLedger(f).resume(f.identity.work_id, 1);
+
   if (!journal) throw new Error('Initial Source fixture Journal is unavailable');
+
   return journal;
 }
 
 export function continuationState(f: InitialWorkFixture): InitialSourceContinuationState {
   const host = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
   const journal = currentJournal(f);
+
   return {
     work: host.work,
     ledger: host.ledger,
@@ -666,6 +743,7 @@ function appendAcceptedDocument(f: InitialWorkFixture): void {
 
 export function changeOneAcceptedDocument(f: InitialWorkFixture): ScopedSourceSnapshot {
   appendAcceptedDocument(f);
+
   return snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
 }
 
@@ -675,6 +753,7 @@ function currentInitialRequest(
   sourceScope: ScopedSourceSnapshot,
 ): SessionBridgeRequest {
   const input = admittedInput(f);
+
   return projectCurrentInitialSourceRequest({
     repositoryRoot: f.root,
     config: f.config,
@@ -695,11 +774,13 @@ export function currentProof(
   const input = admittedInput(f);
   const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
   const packageAccess = runtimePackageAccess();
+
   const runtimeScope = snapshotRuntimePackageSources(
     packageAccess,
     f.config.runtime.bundle,
     runtimePackageCodePaths(f.config.runtime.bundle, packageAccess),
   );
+
   const reference = work.lifecycle.references.find(
     (entry) =>
       entry.kind === 'execution_approval' &&
@@ -707,11 +788,14 @@ export function currentProof(
       entry.decision === 'approved' &&
       entry.disposition === 'current',
   );
+
   const intakeReference = work.artifacts.find(
     (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
   );
+
   if (!reference || !intakeReference)
     throw new Error('Initial Source fixture retained approval or intake reference is unavailable');
+
   const engine = readSessionEngineSnapshot({
     repositoryRoot: f.root,
     config: f.config,
@@ -720,7 +804,9 @@ export function currentProof(
     workflowId: 'task_execution',
     runId: workRunId(work),
   });
+
   if (!engine) throw new Error('Initial Source fixture engine snapshot is unavailable');
+
   return {
     configDigest: runtimeConfigDigest(f.config),
     currentRuntimeCodeDigest: runtimeScope.digest,
@@ -737,6 +823,7 @@ export function currentProof(
 export function initialRequest(f: InitialWorkFixture): InitialSourceContinuationRequest {
   const state = continuationState(f);
   const proof = currentProof(f, state);
+
   return {
     schema: 'InitialSourceContinuationRequest/v1',
     identity: f.identity,
@@ -765,10 +852,13 @@ export function expiredOwnerTime(
   ),
 ): number {
   const owner = before.ledger.tickets.find((ticket) => ticket.ticket_id === workLease(before.work).ticket_id);
+
   if (!owner || typeof owner.expires_at !== 'string')
     throw new Error('Initial Source fixture owner lease is unavailable');
   const expiredAt = Date.parse(owner.expires_at) + 1;
+
   if (!Number.isFinite(expiredAt)) throw new Error('Initial Source fixture owner expiry is invalid');
+
   return expiredAt;
 }
 
@@ -777,13 +867,17 @@ export function withExpiredOwner<T>(f: InitialWorkFixture, callback: () => T) {
   const originalNow = Date.now;
   Date.now = () => expiredAt;
   let outcome: { ok: true; value: T } | { ok: false; error: unknown };
+
   try {
     outcome = { ok: true, value: callback() };
   } catch (error) {
     outcome = { ok: false, error };
   }
+
   Date.now = originalNow;
+
   if (!outcome.ok) throw outcome.error;
+
   return outcome.value;
 }
 
@@ -792,9 +886,11 @@ export async function prepareInitialSourceFrontier(f: InitialWorkFixture, fronti
   appendAcceptedDocument(f);
   const request = initialRequest(f);
   const source = request.currentSourceScope;
+
   const receipt = withExpiredOwner(f, () =>
     hostStore(f).continueInitialSource(request, (state) => currentProof(f, state)),
   );
+
   await hostBridge(f).close();
   f.bridge = null;
   const input = admittedInput(f);
@@ -811,12 +907,14 @@ export async function prepareInitialSourceFrontier(f: InitialWorkFixture, fronti
   });
   await bindControlledRuntimeInitialization(f.root, f.config, hostStore(f));
   const prepare = frontier === 'readonly' ? runSynthesisFixtureInProcess : runPreparationFixtureInProcess;
+
   const journal = await prepare(
     initialSourcePreparationInput(f),
     { ledger: hostLedger(f), bridge: hostBridge(f), source },
     initialSourcePhases.enabled
       ? async <T>(phase: string, operation: () => T | Promise<T>): Promise<Awaited<T>> => {
           const started = performance.now();
+
           try {
             return await operation();
           } finally {
@@ -827,6 +925,7 @@ export async function prepareInitialSourceFrontier(f: InitialWorkFixture, fronti
         }
       : undefined,
   );
+
   return { receipt, journal };
 }
 
@@ -846,7 +945,9 @@ function initialSourcePreparationInput(f: InitialWorkFixture) {
 
 export async function advanceInitialSourcePrewriterFixture(f: InitialWorkFixture) {
   const source = currentJournal(f).state.source_scope;
+
   if (!source) throw new Error('Initial Source prewriter fixture Source is unavailable');
+
   return runPrewriterFixtureInProcess(initialSourcePreparationInput(f), {
     ledger: hostLedger(f),
     bridge: hostBridge(f),
@@ -858,8 +959,10 @@ export async function advanceInitialSourcePrewriterFixture(f: InitialWorkFixture
 export async function issueInitialSourceFixtureWriter(f: InitialWorkFixture) {
   const state = continuationState(f);
   const item = state.journal.items[0];
+
   if (state.journal.items.length !== 1 || !item || item.request.stage_id !== 'develop_task' || item.issue_id !== null)
     throw new Error('Initial Source fixture needs one unissued writer frontier');
+
   if (
     initialSourcePhases.enabled &&
     !initialSourcePhases.arm({
@@ -870,6 +973,7 @@ export async function issueInitialSourceFixtureWriter(f: InitialWorkFixture) {
     })
   )
     throw new Error('Initial Source writer fixture phase capture could not be armed');
+
   try {
     const selection = admittedInput(f).selection;
     acquireLocalSourceWriterLease({
@@ -886,14 +990,17 @@ export async function issueInitialSourceFixtureWriter(f: InitialWorkFixture) {
     });
     const execution = await openAdmittedSessionExecution(f.root, hostStore(f), selection.project, f.identity.work_id);
     const capability = execution.composition.workflowExecutionCapability;
+
     if (!capability) throw new Error('Initial Source fixture admitted execution capability is unavailable');
     const configDigest = runtimeConfigDigest(f.config);
+
     const prepared = await prepareWorkflowExecution(capability, {
       repositoryRoot: f.root,
       configDigest,
       teamId: selection.team,
       workItemId: f.identity.work_id,
     });
+
     const reservation = await reserveWorkflowAssignmentForSession(capability, {
       repositoryRoot: f.root,
       configDigest,
@@ -906,12 +1013,16 @@ export async function issueInitialSourceFixtureWriter(f: InitialWorkFixture) {
       workContextDigest: prepared.workContextDigest,
       input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
     });
+
     const issued = hostLedger(f).issueWave(f.identity.work_id, 1, state.journalVersion, {
       [item.request.action_id]: reservation,
     });
+
     const writer = issued.state.items[0];
+
     if (!writer?.issue_id || !writer.host_reservation)
       throw new Error('Initial Source fixture did not persist its native writer reservation');
+
     return {
       journal: issued,
       writer: { request: writer.request, issue_id: writer.issue_id },
@@ -928,37 +1039,45 @@ export async function withInitialSourceCleanup<T>(
   description: string,
 ) {
   let outcome: { ok: true; value: T } | { ok: false; error: unknown };
+
   try {
     outcome = { ok: true, value: await action() };
   } catch (error) {
     outcome = { ok: false, error };
   }
+
   try {
     await cleanup();
   } catch (cleanupError) {
     if (!outcome.ok)
       throw new AggregateError([outcome.error, cleanupError], description + ' and cleanup failed', {
-        cause: outcome.error,
+        cause: cleanupError,
       });
     throw cleanupError;
   }
+
   if (!outcome.ok) throw outcome.error;
+
   return outcome.value;
 }
 
 export function frontierCodeRequest(f: InitialWorkFixture): InitialSourceFrontierCodeRebindRequest {
   const state = continuationState(f);
   const receipt = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
   if (!receipt) throw new Error('Initial Source frontier fixture receipt is unavailable');
   const action = state.journal.items[0];
+
   if (!action) throw new Error('Initial Source readonly frontier action fixture is missing');
   const runtimeCodePaths = [...runtimePackageCodePaths(f.config.runtime.bundle)].sort();
   const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
+
   const newRuntimeCodeDigest = canonicalJsonDigest({
     fixtureOnly: 'trusted-host-seam; not an installed-code claim',
     prior: state.work.binding.runtime_code_digest,
     work: f.identity.work_id,
   });
+
   return {
     schema: 'InitialSourceFrontierCodeRebindRequest/v1',
     identity: f.identity,
@@ -1013,27 +1132,33 @@ export function trustedHostFixtureVerifier(
 ): InitialSourceFrontierCodeRebindVerifyCurrent {
   return (request, state) => {
     const initial = state.initialReceipt;
+
     if (
       request.initialContinuationId !== initial.continuation_id ||
       request.initialContinuationRequestDigest !== initial.request_digest ||
       request.nativeSessionHandle !== initial.request.nativeSessionHandle
     )
       throw new Error('fixture Host verifier: continuation history or owner changed');
+
     if (runtimeConfigDigest(loadRuntimeConfig(f.root)) !== request.configDigest)
       throw new Error('fixture Host verifier: current config changed');
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
+
     if (source.digest !== request.sourceScopeDigest)
       throw new Error('fixture Host verifier: current Source scope changed');
+
     if (
       snapshotRuntimePackageSources(priorRuntimeAccess, f.config.runtime.bundle, request.runtimeCodePaths).digest !==
       request.oldRuntimeCodeDigest
     )
       throw new Error('fixture Host verifier: prior runtime code changed');
     const authorization = initial.request.sourceAuthorizationReference;
+
     if (sha256(readFileSync(path.join(f.root, authorization.path))) !== initial.request.sourceAuthorizationSha256)
       throw new Error('fixture Host verifier: source permission changed');
     // The endpoint proof is an injected Host test seam; it is not verified
     // against installed target bytes and proves no native qualification.
+
     return proof;
   };
 }

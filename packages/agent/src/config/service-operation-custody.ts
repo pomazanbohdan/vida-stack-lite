@@ -12,9 +12,11 @@ import {
 } from './storage-read-admission.js';
 import { openExistingWorkspaceDatabase } from './workspace-database.js';
 import { openUnadmittedWorkspaceDatabase } from './workspace-database-raw.js';
+
 export { serviceOperationLaunchCapabilityMatches } from './service-operation-launch-capability.js';
 
 type ServiceOperationKind = 'release-pack-worker' | 'release-worker';
+
 type ServiceOperationPhase = 'launching' | 'in_flight' | 'unknown' | 'prepared' | 'terminal';
 
 interface ServiceOperationCustody {
@@ -81,7 +83,9 @@ export function serviceOperationCustodySchemaSql(): string {
 function serviceOperationCustodyTable(): string {
   return 'agent_host_service_operation_custody';
 }
+
 const liveHandles = new WeakMap<ServiceOperationHandle, LiveServiceOperationHandle>();
+
 const serviceDatabases = new WeakMap<
   Database,
   { readonly root: string; readonly relative: string; readonly workspaceId: string }
@@ -108,20 +112,25 @@ function isDigest(digest: string | null): boolean {
 function nextRevision(revision: number): number {
   const next = revision + 1;
   requireCustody(Number.isSafeInteger(next), 'custody revision limit reached');
+
   return next;
 }
 
 /** Only the owned initial/merge image producer creates this service table. */
 export function initializeServiceOperationCustodySchema(database: Database): void {
   requireCustody(database instanceof Database && !database.inTransaction, 'schema requires an unshared database');
+
   const existing = database
     .query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
     .get(serviceOperationCustodyTable());
+
   if (!existing) database.exec(serviceOperationCustodySchemaSql());
   assertServiceOperationCustodyReady(database);
+
   const count = database
     .query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM ' + serviceOperationCustodyTable())
     .get()!.count;
+
   requireCustody(BigInt(count) === 0n, 'prepared service table must be empty');
 }
 
@@ -129,6 +138,7 @@ export function assertServiceOperationCustodyReady(database: Database): void {
   const found = database
     .query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE type='table' AND name=?")
     .get(serviceOperationCustodyTable());
+
   requireCustody(found?.sql === serviceOperationCustodySchemaSql(), 'owned service table is absent or differs');
 }
 
@@ -150,12 +160,14 @@ function readRow(database: Database, workspaceId: string, operationId: string): 
         " WHERE workspace_id=? AND operation_id=? AND owner_kind IN ('release-pack-worker','release-worker')",
     )
     .get(workspaceId, operationId);
+
   if (!found) return null;
   const revision = Number(found.revision);
   const result = normalizeHandoffRevision(found, revision);
   assertCustodyRowIdentity(result, workspaceId, operationId);
   assertCustodyRowState(result, revision);
   assertCustodyHandoff(result);
+
   return result;
 }
 
@@ -178,16 +190,21 @@ function normalizeHandoffRevision(
 function runShortTransaction<T>(database: Database, callback: () => T): T {
   requireCustody(!database.inTransaction, 'nested transaction is forbidden');
   database.exec('BEGIN IMMEDIATE');
+
   try {
     const result = callback();
     database.exec('COMMIT');
+
     return result;
   } catch (error) {
     try {
       database.exec('ROLLBACK');
     } catch (rollbackError) {
-      throw new AggregateError([error, rollbackError], 'Service custody transaction and rollback failed.');
+      throw new AggregateError([error, rollbackError], 'Service custody transaction and rollback failed.', {
+        cause: rollbackError,
+      });
     }
+
     throw error;
   }
 }
@@ -196,23 +213,30 @@ function withCleanup<T>(operation: () => T, cleanup: () => void, message: string
   let value: T | undefined;
   let operationFailed = false;
   let operationError: unknown;
+
   try {
     value = operation();
   } catch (error) {
     operationFailed = true;
     operationError = error;
   }
+
   let cleanupFailed = false;
   let cleanupError: unknown;
+
   try {
     cleanup();
   } catch (error) {
     cleanupFailed = true;
     cleanupError = error;
   }
+
   if (operationFailed && cleanupFailed) throw new AggregateError([operationError, cleanupError], message);
+
   if (operationFailed) throw operationError;
+
   if (cleanupFailed) throw cleanupError;
+
   return value as T;
 }
 
@@ -293,6 +317,7 @@ function hasHandoffDigests(found: ServiceOperationCustody): boolean {
 
 function hasHandoffPredecessor(found: ServiceOperationCustody): boolean {
   const revision = found.handoff_from_revision;
+
   return found.handoff_from_phase === 'terminal' && Number.isSafeInteger(revision) && revision! > 0;
 }
 
@@ -321,6 +346,7 @@ function assertServiceDatabaseBinding(database: Database, root: string, relative
 export function openServiceOperationDatabase(root: string, relative: string, workspaceId: string): Database {
   const database = openExistingWorkspaceDatabase(root, relative, workspaceId, false, true);
   serviceDatabases.set(database, { root, relative, workspaceId });
+
   return database;
 }
 
@@ -340,8 +366,10 @@ export function reserveServiceOperationLaunch(
   assertServiceOperationCustodyReady(database);
   const childCapability = randomUUID();
   const capabilityDigest = serviceOperationLaunchCapabilityDigest(childCapability);
+
   const reserved = runShortTransaction(database, () => {
     const prior = readRow(database, workspaceId, operationId);
+
     if (!prior) {
       database
         .query(
@@ -359,6 +387,7 @@ export function reserveServiceOperationLaunch(
         'operation has no exact prepared image available for one-shot launch',
       );
       const revision = nextRevision(prior.revision);
+
       const reserved = database
         .query(
           'UPDATE ' +
@@ -366,13 +395,17 @@ export function reserveServiceOperationLaunch(
             " SET owner_token=?,revision=?,phase='launching',launch_pid=NULL WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase='prepared' AND evidence_digest=?",
         )
         .run(capabilityDigest, revision, workspaceId, kind, operationId, requestDigest, prior.revision, evidenceDigest);
+
       requireCustody(reserved.changes === 1, 'one-shot launch reservation compare-and-swap failed');
     }
+
     const reserved = readRow(database, workspaceId, operationId);
     requireCustody(reserved?.phase === 'launching', 'one-shot launch reservation disappeared');
     requireCustody(reserved.owner_token === capabilityDigest, 'child launch capability reservation differs');
+
     return reserved;
   });
+
   return { ...reserved, child_capability: childCapability };
 }
 
@@ -394,6 +427,7 @@ export function recordServiceOperationLaunchPid(
   assertServiceDatabase(database, workspaceId);
   assertServiceOperationCustodyReady(database);
   const next = nextRevision(revision);
+
   return runShortTransaction(database, () => {
     const recorded = database
       .query(
@@ -402,9 +436,11 @@ export function recordServiceOperationLaunchPid(
           " SET launch_pid=?,revision=? WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase='launching' AND launch_pid IS NULL AND owner_token=?",
       )
       .run(pid, next, workspaceId, kind, operationId, requestDigest, revision, capabilityDigest);
+
     requireCustody(recorded.changes === 1, 'spawned worker pid compare-and-swap failed');
     const row = readRow(database, workspaceId, operationId);
     requireCustody(row?.phase === 'launching' && row.launch_pid === pid, 'spawned worker reservation changed');
+
     return row;
   });
 }
@@ -426,6 +462,7 @@ export function claimReservedServiceOperationLaunch(
   assertServiceDatabase(database, workspaceId);
   assertServiceOperationCustodyReady(database);
   const token = randomUUID();
+
   const revision = runShortTransaction(database, () => {
     const prior = readRow(database, workspaceId, operationId);
     requireCustody(
@@ -433,6 +470,7 @@ export function claimReservedServiceOperationLaunch(
       'worker does not match the exact one-shot launch reservation',
     );
     const revision = nextRevision(prior.revision);
+
     const claimed = database
       .query(
         'UPDATE ' +
@@ -440,9 +478,12 @@ export function claimReservedServiceOperationLaunch(
           " SET owner_token=?,revision=?,phase='in_flight',evidence_digest=NULL,launch_pid=NULL WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase='launching' AND launch_pid=? AND owner_token=?",
       )
       .run(token, revision, workspaceId, kind, operationId, requestDigest, prior.revision, pid, prior.owner_token);
+
     requireCustody(claimed.changes === 1, 'one-shot worker claim compare-and-swap failed');
+
     return revision;
   });
+
   const handle: ServiceOperationHandle = Object.freeze({ database });
   liveHandles.set(handle, {
     database,
@@ -453,6 +494,7 @@ export function claimReservedServiceOperationLaunch(
     owner_token: token,
     revision,
   });
+
   return handle;
 }
 
@@ -466,6 +508,7 @@ export function closeServiceOperationCustody(
   requireCustody(live !== undefined, 'live operation handle is required');
   requireCustody(['unknown', 'prepared', 'terminal'].includes(phase), 'close phase is invalid');
   requireCustody(phase === 'unknown' ? evidenceDigest === null : evidenceDigest !== null, 'phase evidence is invalid');
+
   if (evidenceDigest !== null) validateDigest(evidenceDigest, 'evidence digest');
   const revision = nextRevision(live.revision);
   runShortTransaction(live.database, () => {
@@ -486,8 +529,10 @@ export function closeServiceOperationCustody(
         live.owner_token,
         live.revision,
       );
+
     requireCustody(closed.changes === 1, 'owner compare-and-swap failed');
   });
+
   return revision;
 }
 
@@ -511,6 +556,7 @@ export function readServiceOperationCustodyForOperation(
   validateKey(workspaceId, 'release-worker', operationId);
   assertServiceDatabase(database, workspaceId);
   assertServiceOperationCustodyReady(database);
+
   return readRow(database, workspaceId, operationId);
 }
 
@@ -542,6 +588,7 @@ export async function handoffServiceOperationCustody(
       exclusive.assertActive();
       // Held-owner observation has no write authority before receipt verification.
       const source = openUnadmittedWorkspaceDatabase(root, relative, true, true, exclusive.captureSource);
+
       const prior = withCleanup(
         () => {
           assertServiceOperationCustodyReady(source);
@@ -553,16 +600,19 @@ export async function handoffServiceOperationCustody(
               found.phase === 'terminal',
             'only the exact terminal pack owner can hand off',
           );
+
           return found;
         },
         () => exclusive.closeSource(source),
         'handoff source read and close failed',
       );
+
       const revision = nextRevision(prior.revision);
       const proof = await verifyHandoff(prior);
       requireCustody(proof.phase === 'prepared', 'handoff receipt is not a prepared install image');
       validateDigest(proof.evidence_digest, 'handoff install image digest');
       validateDigest(proof.handoff_digest, 'retarget receipt digest');
+
       const expected: ServiceOperationCustody = {
         ...prior,
         owner_kind: 'release-worker',
@@ -578,6 +628,7 @@ export async function handoffServiceOperationCustody(
         handoff_from_revision: prior.revision,
         handoff_from_evidence_digest: prior.evidence_digest,
       };
+
       exclusive.assertActive();
       const database = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
       withCleanup(
@@ -603,6 +654,7 @@ export async function handoffServiceOperationCustody(
                 prior.revision,
                 prior.evidence_digest,
               );
+
             requireCustody(handedOff.changes === 1, 'same-operation handoff compare-and-swap failed');
             const afterimage = readRow(database, workspaceId, operationId);
             requireCustody(afterimage !== null, 'handed-off owner row disappeared');
@@ -618,6 +670,7 @@ export async function handoffServiceOperationCustody(
     },
   );
   requireCustody(result !== undefined, 'same-operation handoff did not close');
+
   return result;
 }
 
@@ -644,6 +697,7 @@ function writeReconciledServiceCustody(
         before.revision,
         before.phase,
       );
+
     requireCustody(
       updated.changes === 1,
       expected.phase === 'unknown'
@@ -654,6 +708,7 @@ function writeReconciledServiceCustody(
     const afterimage = readRow(database, before.workspace_id, before.operation_id);
     requireCustody(afterimage !== null, 'reconciled owner row disappeared');
     requireCustody(isDeepStrictEqual(afterimage, expected), 'reconciled owner row differs from the expected image');
+
     return afterimage;
   });
 }
@@ -682,6 +737,7 @@ export async function reconcileServiceOperationCustody(
     workspaceId,
     (sourceOwner) => {
       const database = openUnadmittedWorkspaceDatabase(root, relative, true, true, sourceOwner.captureSource);
+
       return withCleanup(
         () => {
           assertServiceOperationCustodyReady(database);
@@ -693,6 +749,7 @@ export async function reconcileServiceOperationCustody(
               ['launching', 'in_flight', 'unknown'].includes(prior.phase),
             'same-operation reconciliation is not applicable',
           );
+
           return prior;
         },
         () => sourceOwner.closeSource(database),
@@ -702,6 +759,7 @@ export async function reconcileServiceOperationCustody(
     async (exclusive) => {
       exclusive.assertActive();
       const row = exclusive.owner as ServiceOperationCustody;
+
       const unresolved: ServiceOperationCustody = {
         ...row,
         revision: nextRevision(row.revision),
@@ -710,11 +768,14 @@ export async function reconcileServiceOperationCustody(
         evidence_digest: null,
         launch_pid: null,
       };
+
       let proof: ServiceOperationProof;
+
       try {
         proof = await verifyReceipt(row);
         requireCustody(['prepared', 'terminal'].includes(proof.phase), 'existing operation receipt is unresolved');
         validateDigest(proof.evidence_digest, 'existing operation receipt digest');
+
         if (row.phase === 'launching' && proof.phase === 'prepared')
           requireCustody(
             proof.evidence_digest === row.evidence_digest,
@@ -723,6 +784,7 @@ export async function reconcileServiceOperationCustody(
       } catch (error) {
         const cleanupErrors: unknown[] = [];
         let database: Database | undefined;
+
         try {
           exclusive.assertActive();
           database = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
@@ -730,6 +792,7 @@ export async function reconcileServiceOperationCustody(
         } catch (cleanupError) {
           cleanupErrors.push(cleanupError);
         }
+
         if (database !== undefined) {
           try {
             exclusive.closeSource(database);
@@ -737,13 +800,16 @@ export async function reconcileServiceOperationCustody(
             cleanupErrors.push(cleanupError);
           }
         }
+
         if (cleanupErrors.length > 0)
           throw new AggregateError(
             [error, ...cleanupErrors],
             'reconciliation receipt failed and UNKNOWN custody cleanup is unresolved',
+            { cause: error },
           );
         throw error;
       }
+
       exclusive.assertActive();
       const database = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
       result = withCleanup(
@@ -753,9 +819,11 @@ export async function reconcileServiceOperationCustody(
             phase: proof.phase,
             evidence_digest: proof.evidence_digest,
           });
+
           const committed = readRow(database, workspaceId, operationId);
           requireCustody(committed !== null, 'reconciled owner row disappeared');
           requireCustody(isDeepStrictEqual(committed, staged), 'reconciled owner row changed after commit');
+
           return committed;
         },
         () => exclusive.closeSource(database),
@@ -764,5 +832,6 @@ export async function reconcileServiceOperationCustody(
     },
   );
   requireCustody(result !== undefined, 'same-operation reconciliation did not close');
+
   return result;
 }

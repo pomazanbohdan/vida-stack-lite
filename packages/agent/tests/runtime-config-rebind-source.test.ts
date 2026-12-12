@@ -24,6 +24,7 @@ registerRuntimeConfigFixtureCleanup();
 const configPath = 'agent-runtime.config.v1.yaml';
 const receiptPath = '.agent/runtime-initialization.v1.json';
 const selectorPath = '.agent/active-runtime-selector.v1.json';
+
 const foreignSelector = json({
   schema: 'ActiveRuntimeSelector/v1',
   generation: 'foreign-selector',
@@ -32,6 +33,7 @@ const foreignSelector = json({
   config_path: configPath,
   payload_manifest_sha256: sha('foreign'),
 });
+
 const timeout = 30_000;
 
 const runConfigure = (args: string[]) => fixtureCall((input) => configure(input), args);
@@ -56,10 +58,12 @@ test.each([
   async (_change, relative, replacement, diagnostic) => {
     await withRuntimeConfigFixtureCase(async () => {
       const f = fixture({ sourceMode: true });
+
       const plan = checkedCliObject(
         await runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
         'Source profile plan',
       );
+
       const approval = requiredCliString(plan, 'plan_digest', 'Source profile approval');
       const operationPath = path.join(f.root, requiredCliString(plan, 'operation_path', 'Source profile operation'));
       const operation = readFileSync(operationPath);
@@ -88,6 +92,7 @@ test.each(['package.json', 'packages/agent/package.json'])(
       const before = databaseState(f);
       const open = repositoryAccess.requireSafeRepositoryAccess;
       let injected = false;
+
       const hook = spyOn(repositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
         if (
           !injected &&
@@ -97,8 +102,10 @@ test.each(['package.json', 'packages/agent/package.json'])(
           injected = true;
           f.put(relative, changed);
         }
+
         return open(root);
       });
+
       try {
         await expectRejection(
           runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
@@ -107,6 +114,7 @@ test.each(['package.json', 'packages/agent/package.json'])(
       } finally {
         hook.mockRestore();
       }
+
       expect(injected).toBe(true);
       expect(readFileSync(file, 'utf8')).toBe(changed);
       expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);

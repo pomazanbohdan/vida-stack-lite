@@ -8,6 +8,7 @@ import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subpr
 const controller = fileURLToPath(
   new URL('../../../tooling/agent/controllers/forward-lifecycle-clear.ts', import.meta.url),
 );
+
 const options = {
   root: path.resolve('/nonexistent-vida-forward-ingress-fixture'),
   phase: 'baseline',
@@ -38,6 +39,7 @@ test('forward lifecycle direct TS CLI publishes one blocked JSON receipt for mis
   const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', controller], {
     timeoutMs: 1500,
   });
+
   assert.equal(result.closeObserved, true, subprocessFailure('forward CLEAR CLI ingress', result));
   assert.equal(result.exitCode, 1);
   assert.equal(result.timedOut, false);

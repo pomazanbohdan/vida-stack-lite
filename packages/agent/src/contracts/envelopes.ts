@@ -33,6 +33,7 @@ export interface RuntimeEnvelopeRevisionBinding {
 type AjvConstructor = new (options?: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const Ajv2020Constructor = Ajv2020 as unknown as AjvConstructor;
 const envelopeSchemaSnapshot = structuredClone(envelopeSchema);
 const coordinationLedgerSchemaSnapshot = structuredClone(coordinationLedgerSchema);
@@ -48,18 +49,23 @@ function reject(conditions: readonly boolean[], message: string): void {
 function rejectCanonical(cause: unknown): never {
   throw new Error('runtime envelope rejected: ' + errorMessage(cause), { cause });
 }
+
 const canonicalAttempt = Result.fromThrowable(canonicalJsonImageWithNodeLimit);
+
 function assertDataOnlyJson(value: unknown): unknown {
   return canonicalAttempt(value, 0, MAX_CANONICAL_NODES).mapErr(rejectCanonical)._unsafeUnwrap().image;
 }
 
 export function validateRuntimeEnvelope(value: unknown): RuntimeEnvelope {
   const image = assertDataOnlyJson(value);
+
   const runtimeEnvelopeValidator = (compiledEnvelopeValidator ??= new Ajv2020Constructor({
     allErrors: true,
   }).compile<RuntimeEnvelope>(envelopeSchemaSnapshot));
+
   if (!runtimeEnvelopeValidator(image))
     rejectCanonical(runtimeEnvelopeValidator.errors!.map((error) => error.message).join('; '));
+
   return image as RuntimeEnvelope;
 }
 
@@ -77,6 +83,7 @@ export function consumeRuntimeEnvelope(value: unknown, binding: RuntimeEnvelopeR
   );
   reject([envelope.sourceRevision !== sourceRevision], 'runtime envelope source revision is stale');
   reject([envelope.expectedRevision !== currentRevision], 'runtime envelope expected revision is stale');
+
   return envelope;
 }
 
@@ -95,6 +102,7 @@ export function coordinationLedgerJson(value: unknown, depth = 0): string {
   reject([Buffer.byteLength(payload) > MAX_CANONICAL_BYTES], 'coordination ledger byte budget exceeded');
   const result = validateCoordinationLedgerImageV1(image, {});
   reject([!result.ok], 'coordination ledger rejected: ' + result.issues.map((issue) => issue.message).join('; '));
+
   return payload;
 }
 
@@ -104,6 +112,7 @@ export function coordinationComponentJson(value: unknown, depth = 0): string {
   // therefore bounds traversal independently of the schema's collection limits.
   const payload = canonicalJsonWithNodeLimit(value, depth, MAX_CANONICAL_BYTES);
   reject([Buffer.byteLength(payload) > MAX_CANONICAL_BYTES], 'coordination ledger byte budget exceeded');
+
   return payload;
 }
 
@@ -186,6 +195,7 @@ class CoordinationValidationFailure extends Error {
 
 // Require the actual end of a segment: `$` also matches before a final Unicode line separator.
 const invalidPathSegmentSyntax = /(?:^|^\.[gG][iI][tT]|[. ])(?![\s\S])|\p{Cc}|[<>|"?*]/u;
+
 const reservedPathSegment =
   /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.[\s\S]*)?(?![\s\S])/i;
 
@@ -195,6 +205,7 @@ function invalidPathSegment(segment: string): boolean {
 
 export function safeWorkflowOwnedPath(value: string): boolean {
   if (typeof value !== 'string') return false;
+
   return ![
     !value,
     !value.isWellFormed(),
@@ -209,6 +220,7 @@ export function safeWorkflowOwnedPath(value: string): boolean {
 export function safeHistoricalWorkflowOwnedPath(value: string): boolean {
   if (typeof value !== 'string') return false;
   const pathProbe = value.replace(/[*?[\]{}]/g, 'x');
+
   return safeWorkflowOwnedPath(pathProbe);
 }
 
@@ -232,6 +244,7 @@ function uniqueLedgerValues(values: readonly string[], code: string, path: strin
 function ledgerTimestamp(value: string, path: string): number {
   const parsed = rfc3339TimestampMilliseconds(value);
   ledgerRequire(parsed !== null, 'TIMESTAMP_INVALID', path, 'lease expiry is invalid');
+
   return parsed;
 }
 
@@ -258,8 +271,10 @@ function ledgerResourceKey(resource: string, path: string): string {
     path,
     'resource key is invalid',
   );
+
   if (!resource.startsWith('file:')) return resource;
   ledgerRequire(safeWorkflowOwnedPath(resource.slice(5)), 'RESOURCE_PATH_UNSAFE', path, 'resource file path is unsafe');
+
   return resource.toLowerCase();
 }
 
@@ -270,6 +285,7 @@ function ledgerHistoricalResourceKey(resource: string, path: string): string {
     path,
     'resource key is invalid',
   );
+
   if (!resource.startsWith('file:')) return resource;
   ledgerRequire(
     safeHistoricalWorkflowOwnedPath(resource.slice(5)),
@@ -277,6 +293,7 @@ function ledgerHistoricalResourceKey(resource: string, path: string): string {
     path,
     'resource file path is unsafe',
   );
+
   return resource.toLowerCase();
 }
 
@@ -342,6 +359,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
     '$.claims',
     'claim identifiers',
   );
+
   for (const [field, id] of [
     ['notices', 'notice_id'],
     ['dispositions', 'disposition_id'],
@@ -365,12 +383,15 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       readonly resourceKeys: readonly string[];
     })[]
   >();
+
   const tickets = new Map(
     ledger.tickets.map((ticket) => {
       activeClaimsByTicket.set(ticket.ticket_id, []);
+
       return [ticket.ticket_id, ticket];
     }),
   );
+
   const claims = new Map(ledger.claims.map((claim) => [claim.claim_id, claim]));
   ledger.claims.forEach((claim, index) => {
     const ticket = tickets.get(claim.ticket_id);
@@ -385,12 +406,15 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.claims.${index}`,
       'claim authority binding invalid',
     );
+
     const resourceKeys = claim.resources.map((resource, resourceIndex) =>
       claim.status === 'active'
         ? ledgerResourceKey(resource, `$.claims.${index}.resources.${resourceIndex}`)
         : ledgerHistoricalResourceKey(resource, `$.claims.${index}.resources.${resourceIndex}`),
     );
+
     uniqueLedgerValues(resourceKeys, 'CLAIM_RESOURCE_DUPLICATE', `$.claims.${index}.resources`, 'claim resources');
+
     if (claim.status === 'active') {
       ledgerRequire(
         claim.resources.every((resource) => ticket.exclusive_resources.includes(resource)),
@@ -399,9 +423,11 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         'active claim exceeds ticket resource scope',
       );
     }
+
     const leaseExpiry = ledgerTimestamp(claim.lease_expires_at, `$.claims.${index}.lease_expires_at`);
     ledgerTimestamp(claim.created_at, `$.claims.${index}.created_at`);
     ledgerTimestamp(claim.renewed_at, `$.claims.${index}.renewed_at`);
+
     if (claim.status === 'active')
       activeClaimsByTicket.get(claim.ticket_id)!.push({
         claim,
@@ -431,9 +457,11 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.tickets.${index}.exclusive_resources`,
       'ticket exclusive resources',
     );
+
     const ticketResourceKeys = [...ticket.active_resources, ...ticket.blocked_resources].map(
       (resource, resourceIndex) => ledgerResourceKey(resource, `$.tickets.${index}.resources.${resourceIndex}`),
     );
+
     uniqueLedgerValues(
       ticketResourceKeys,
       'TICKET_ACTIVE_RESOURCE_DUPLICATE',
@@ -499,6 +527,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.tickets.${index}.blocked_resources`,
       'closed ticket cannot request resources',
     );
+
     if (ticket.status === 'ready_for_handoff') {
       ledgerRequire(
         sameCoordinationStrings([...ticket.active_resources].sort(), [...ticket.exclusive_resources].sort()),
@@ -506,6 +535,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         `$.tickets.${index}`,
         'ready ticket requires complete current ownership',
       );
+
       if (currentTimeMs !== null)
         ledgerRequire(
           activeClaims.every((row) => row.leaseExpiry > currentTimeMs),
@@ -514,8 +544,10 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
           'ready ticket requires complete current ownership',
         );
     }
+
     for (const [resourceIndex] of ticket.active_resources.entries()) {
       const key = ticketResourceKeys[resourceIndex]!;
+
       const earlier = ledger.tickets.find(
         (candidate) =>
           candidate.sequence < ticket.sequence &&
@@ -524,6 +556,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
             (claimed) => ledgerResourceKey(claimed, '$.tickets') === key,
           ),
       );
+
       ledgerRequire(
         !earlier,
         'FIFO_VIOLATION',
@@ -556,6 +589,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.notices.${index}.acknowledgements`,
       'notice acknowledgement actors',
     );
+
     if (notice.status === 'acknowledged')
       ledgerRequire(
         (notice.acknowledgements as readonly unknown[]).length > 0,
@@ -563,6 +597,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         `$.notices.${index}.acknowledgements`,
         'acknowledged notice requires an acknowledgement',
       );
+
     if (notice.status === 'resolved')
       ledgerRequire(
         ledger.dispositions.some((entry) => entry.subject_kind === 'notice' && entry.subject_id === notice.notice_id),
@@ -599,6 +634,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.contours.${index}`,
       'contour ticket binding invalid',
     );
+
     const identity = {
       schema: contour.schema,
       contour_id: contour.contour_id,
@@ -608,6 +644,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       frozen: contour.frozen,
       created_at: contour.created_at,
     };
+
     ledgerRequire(
       contour.contour_digest === canonicalJsonDigest(identity),
       'CONTOUR_DIGEST_INVALID',
@@ -631,6 +668,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.batches.${index}.operations`,
       'release batch operation orders',
     );
+
     for (const [operationIndex, operation] of (
       batch.operations as readonly Readonly<Record<string, unknown>>[]
     ).entries())
@@ -640,6 +678,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         `$.batches.${index}.operations.${operationIndex}.source`,
         'release batch source path is unsafe',
       );
+
     for (const [excludedIndex, excludedPath] of (batch.do_not_deploy as readonly string[]).entries())
       ledgerRequire(
         safeWorkflowOwnedPath(excludedPath),
@@ -653,8 +692,10 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.batches.${index}.post_deployment_checks`,
       'post-deployment check identifiers',
     );
+
     if (batch.status !== 'ready_for_user_testing') {
       const contourTickets = (contour.ticket_ids as readonly string[]).map((id) => tickets.get(id));
+
       if (batch.status === 'accepted')
         ledgerRequire(
           contourTickets.every((ticket) => ticket!.status === 'released'),
@@ -679,6 +720,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.operations.${index}`,
       'coordination operation revision binding invalid',
     );
+
     if (operation.kind === 'release') {
       const ticket = tickets.get(String(operation.ticket_id));
       ledgerRequire(
@@ -756,6 +798,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       claimedResources.every((resource) => resources.includes(resource)) &&
         retiredClaimIds.every((id) => {
           const claim = claims.get(id);
+
           return Boolean(claim && claim.status !== 'active');
         }) &&
         Number(rebind.to_ledger_revision) === Number(rebind.from_ledger_revision) + 1 &&
@@ -778,6 +821,7 @@ function validateCoordinationLedgerImageV1(
     allErrors: true,
     messages: true,
   }).compile<CoordinationLedger>(coordinationLedgerSchemaSnapshot));
+
   if (!validator(value))
     return {
       ok: false,
@@ -789,8 +833,10 @@ function validateCoordinationLedgerImageV1(
         message: 'ledger record must match current CoordinationLedger/v1: ' + error.message!,
       })),
     };
+
   try {
     validateLedgerSemantics(value, options.currentTimeMs ?? null);
+
     return { ok: true, ledger: value, issues: [] };
   } catch (error) {
     if (error instanceof CoordinationValidationFailure) return { ok: false, ledger: null, issues: [error.issue] };
@@ -806,6 +852,7 @@ function captureCoordinationLedgerV1(
   options: { readonly currentTimeMs?: number | null } = {},
 ): CoordinationLedgerValidationResult {
   const captured = canonicalAttempt(value, 0, MAX_CANONICAL_BYTES);
+
   if (captured.isErr() || Buffer.byteLength(captured.value.json) > MAX_CANONICAL_BYTES)
     return {
       ok: false,
@@ -818,6 +865,7 @@ function captureCoordinationLedgerV1(
         },
       ],
     };
+
   return validateCoordinationLedgerImageV1(captured.value.image, options);
 }
 

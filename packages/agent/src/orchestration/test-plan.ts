@@ -12,6 +12,7 @@ export interface TestPlanBinding {
   readonly task_contract_digest: string;
   readonly admitted_scenarios: readonly string[];
 }
+
 export interface TestPlan {
   readonly schema: 'TestPlan/v1';
   readonly version: 1;
@@ -21,8 +22,11 @@ export interface TestPlan {
   readonly task_contract_digest: string;
   readonly scenarios: readonly Readonly<{ id: string; description?: string }>[];
 }
+
 type SchemaValidator = (value: unknown) => value is TestPlan;
+
 type AjvConstructor = new (options: Record<string, unknown>) => { compile<T>(schema: object): ValidateFunction<T> };
+
 const Ajv = Ajv2020 as unknown as AjvConstructor;
 let validator: SchemaValidator | undefined;
 
@@ -33,21 +37,25 @@ function refuse(message: string): never {
 function compiledTestPlanValidator(): SchemaValidator {
   if (validator === undefined)
     validator = new Ajv({ strict: true, allErrors: true }).compile<TestPlan>(schema) as SchemaValidator;
+
   return validator;
 }
 
 function assertPacketBinding(value: Record<string, unknown>, binding: TestPlanBinding): void {
   const fields = ['work_id', 'attempt', 'packet_id', 'task_contract_digest'] as const;
+
   for (const field of fields)
     if (value[field] !== binding[field]) refuse('TestPlan does not match its admitted packet binding: ' + field);
 }
 
 function assertNamedScenarios(value: Record<string, unknown>, binding: TestPlanBinding): void {
   const rows = value.scenarios;
+
   if (!Array.isArray(rows) || binding.admitted_scenarios.length === 0)
     refuse('TestPlan scenarios are empty or unbound.');
   const allowed = new Set(binding.admitted_scenarios);
   const seen = new Set<string>();
+
   for (const rowValue of rows) {
     if (
       !isPlainRecord(rowValue) ||
@@ -62,6 +70,7 @@ function assertNamedScenarios(value: Record<string, unknown>, binding: TestPlanB
 
 function assertNoImplementationFingerprint(value: Record<string, unknown>): void {
   const forbidden = ['implementation_fingerprint', 'source_fingerprint', 'code_digest', 'implementation_digest'];
+
   if (forbidden.some((field) => Object.hasOwn(value, field)))
     refuse('TestPlan cannot bind a pre-code implementation fingerprint.');
 }
@@ -70,10 +79,12 @@ function assertNoImplementationFingerprint(value: Record<string, unknown>): void
 export function validateTestPlan(input: unknown, binding: TestPlanBinding): TestPlan {
   if (!isPlainRecord(binding) || Object.keys(binding).length !== 5 || !Array.isArray(binding.admitted_scenarios))
     refuse('TestPlan binding is malformed.');
+
   if (!compiledTestPlanValidator()(input)) refuse('TestPlan does not match its strict schema.');
   const value = input as unknown as Record<string, unknown>;
   assertNoImplementationFingerprint(value);
   assertPacketBinding(value, binding);
   assertNamedScenarios(value, binding);
+
   return freezeJsonValue(value) as unknown as TestPlan;
 }

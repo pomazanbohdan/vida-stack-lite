@@ -23,18 +23,23 @@ function collect(
   depth = 0,
 ): void {
   if (depth > 16 || value === null || typeof value !== 'object') return;
+
   if (Array.isArray(value)) {
     value.slice(0, 100).forEach((child, index) => collect(child, output, `${at}[${index}]`, depth + 1));
+
     return;
   }
+
   for (const [key, entry] of Object.entries(value).slice(0, 200)) {
     const child: unknown = entry;
     const childPath = `${at}.${key}`;
+
     if (keyPattern.test(key)) {
       if (typeof child === 'string') output.push({ path: childPath, value: safeText(child) });
       else if (typeof child === 'number' || typeof child === 'boolean' || child === null)
         output.push({ path: childPath, value: child });
     }
+
     if (child !== null && typeof child === 'object') collect(child, output, childPath, depth + 1);
   }
 }
@@ -48,16 +53,19 @@ export function captureInitialSourceEngineDiagnostic(input: {
   const { repositoryRoot, config, runId, outputFile } = input;
   const outputRoot = path.resolve(import.meta.dir, '../../../../.tmp');
   const relativeOutput = path.relative(outputRoot, outputFile);
+
   if (!path.isAbsolute(outputFile) || relativeOutput.startsWith('..') || path.isAbsolute(relativeOutput))
     throw new Error('initial-source diagnostic output must be an absolute path under .tmp');
   const database = new Database(sessionBridgeDatabasePath(repositoryRoot, config), { readonly: true, create: false });
   let receipt: unknown;
+
   try {
     const row = database
       .query<{ parsed: unknown }, [string]>(
         'SELECT json(snapshot) AS parsed FROM mastra_workflow_snapshot WHERE run_id=? LIMIT 1',
       )
       .get(runId);
+
     if (!row || typeof row.parsed !== 'string') throw new Error('fixture Mastra snapshot row is unavailable');
     const snapshot: unknown = JSON.parse(row.parsed);
     const entries: { path: string; value: string | number | boolean | null }[] = [];
@@ -70,7 +78,9 @@ export function captureInitialSourceEngineDiagnostic(input: {
   } finally {
     database.close();
   }
+
   const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
+
   if (bytes.length > byteLimit) throw new Error('initial-source diagnostic exceeded its byte bound');
   mkdirSync(path.dirname(outputFile), { recursive: true });
   writeFileSync(outputFile, bytes, { flag: 'wx', mode: 0o600 });

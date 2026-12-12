@@ -69,9 +69,12 @@ export function captureRuntimeInitializationAuthority(
   assertLoadedRuntimeConfig(config, root);
   const selected = activeRuntimeConfigurationSource(access);
   const loaded = runtimeConfigurationSourceFor(config);
+
   if (selected !== loaded) fail('runtime configuration selection changed');
+
   if (selected === LEGACY_RUNTIME_CONFIGURATION_PATH) {
     const { receipt, bytes } = readRuntimeInitializationReceipt(access);
+
     return {
       bytes,
       authority: {
@@ -87,7 +90,9 @@ export function captureRuntimeInitializationAuthority(
       },
     };
   }
+
   const { receipt, bytes } = readProjectInitializationReceipt(access);
+
   return {
     bytes,
     authority: {
@@ -118,6 +123,7 @@ function fail(message: string): never {
 
 function initializationBindingFailure(error: unknown): RuntimeInitializationBindingError {
   if (error instanceof RuntimeInitializationBindingError) return error;
+
   return new RuntimeInitializationBindingError(
     `runtime initialization binding failed: ${error instanceof Error ? error.message : String(error)}`,
     { cause: error },
@@ -131,13 +137,16 @@ async function withBindingLock<T>(
   deadline: number,
 ): Promise<T> {
   let entered = false;
+
   try {
     return await access.withExclusiveLockAsync(receiptPath, 'bind runtime initialization', async () => {
       entered = true;
+
       return await operation();
     });
   } catch (error) {
     const code = (error as { readonly code?: unknown })?.code;
+
     if (
       entered ||
       (!(error instanceof SafeRepositoryLockContentionError) && code !== 'file_lock_timeout' && code !== 'EEXIST') ||
@@ -145,6 +154,7 @@ async function withBindingLock<T>(
     )
       throw error;
     await Bun.sleep(25);
+
     return withBindingLock(access, receiptPath, operation, deadline);
   }
 }
@@ -156,6 +166,7 @@ async function readInitializationWithAdmission<T>(reader: () => T, deadline: num
   } catch (error) {
     if (!(error instanceof SafeRepositoryLockContentionError) || Date.now() >= deadline) throw error;
     await Bun.sleep(25);
+
     return readInitializationWithAdmission(reader, deadline);
   }
 }
@@ -166,42 +177,57 @@ export async function bindRuntimeInitialization(repositoryRoot: string, store: H
   const root = canonicalRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
   const deadline = Date.now() + 5_000;
+
   try {
     const selected = await readInitializationWithAdmission(() => {
       assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
+
       return activeRuntimeConfigurationSource(access);
     }, deadline);
+
     if (selected === PROJECT_CONFIGURATION_PATHS.project) return await bindProjectInitialization(root, store);
     const receiptPath = RUNTIME_INITIALIZATION_PATH;
+
     return await withBindingLock(
       access,
       receiptPath,
       async () => {
         const { receipt, rawBytes } = await readInitializationWithAdmission(() => {
           assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
+
           if (!access.fileExists(receiptPath, 'runtime initialization receipt'))
             fail('runtime initialization receipt is unavailable');
           const { receipt, bytes: rawBytes } = readRuntimeInitializationReceipt(access);
           const config = loadRuntimeConfig(root);
+
           if (runtimeConfigurationSourceFor(config) !== LEGACY_RUNTIME_CONFIGURATION_PATH)
             fail('runtime configuration selection changed');
           const expectedWorkspaceId = deriveWorkspaceId(config.repository.repository_id, root);
           const expectedProjects = config.projects.map((entry) => entry.project_id).sort();
+
           if (receipt.workspace_id !== expectedWorkspaceId) fail('initialization workspace identity differs');
+
           if (store.workspaceId !== expectedWorkspaceId)
             fail('trusted host workspace differs from repository identity');
+
           if (receipt.repository_id !== config.repository.repository_id)
             fail('initialization repository identity differs');
+
           if (canonicalJsonDigest(receipt.project_ids) !== canonicalJsonDigest(expectedProjects))
             fail('initialization project set differs');
+
           if (receipt.integrations_digest !== canonicalJsonDigest(config.integrations))
             fail('initialization integrations are stale');
+
           if (receipt.config_digest !== runtimeConfigDigest(config)) fail('initialization config digest is stale');
+
           return { receipt, rawBytes };
         }, deadline);
+
         if (receipt.workspace_binding_status === 'bound') {
           return receipt;
         }
+
         const next = { ...receipt, workspace_binding_status: 'bound' };
         assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
         await access.replaceAtomicAsync(
@@ -210,6 +236,7 @@ export async function bindRuntimeInitialization(repositoryRoot: string, store: H
           JSON.stringify(next, null, 2) + '\n',
           'bind runtime initialization',
         );
+
         return next;
       },
       deadline,

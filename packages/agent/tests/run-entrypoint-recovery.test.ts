@@ -42,6 +42,7 @@ const ordinaryDescribe = mutationMode ? describe.skip : describe;
 const liveInstallTest = v8CoverageMode ? test.skip : test;
 
 const phaseBudget = executionBudget(undefined, 30_000);
+
 const copiedEntries = [
   'src',
   'dist',
@@ -55,6 +56,7 @@ const copiedEntries = [
   'bun.lock',
   '.bun-version',
 ];
+
 let sharedRecoveryBundle: string | undefined;
 let sharedRecoveryRoot: string | undefined;
 let sharedRecoveryBinding: string | undefined;
@@ -63,33 +65,42 @@ let recoveryFixtureFailed = false;
 
 function copiedPackageBinding(bundle: string): string {
   const access = requireSafeRepositoryAccess(bundle);
+
   const files = copiedEntries
     .flatMap((entry) => {
       if (!lstatSync(path.join(bundle, entry)).isDirectory()) return [entry];
+
       return readdirSync(path.join(bundle, entry), { recursive: true, encoding: 'utf8' })
         .map((file) => path.posix.join(entry, file.replaceAll(path.sep, '/')))
         .filter((file) => lstatSync(path.join(bundle, file)).isFile());
     })
     .sort();
+
   const snapshots = [];
+
   for (let index = 0; index < files.length; index += 512)
     snapshots.push(snapshotDeclaredSources(access, files.slice(index, index + 512)));
+
   return canonicalJsonDigest(snapshots);
 }
 
 function recoveryBundle(): string {
   if (recoveryOutcomeUnknown) throw new Error('Prior recovery child outcome prevents shared fixture reuse.');
+
   if (sharedRecoveryBundle) {
     if (copiedPackageBinding(sharedRecoveryBundle) !== sharedRecoveryBinding) {
       recoveryOutcomeUnknown = true;
       throw new Error('Shared copied package changed before recovery route.');
     }
+
     return sharedRecoveryBundle;
   }
+
   const started = performance.now();
   sharedRecoveryRoot = mkdtempSync(path.join(tmpdir(), 'vida-recovery-package-'));
   sharedRecoveryBundle = path.join(sharedRecoveryRoot, 'tools', 'agents');
   mkdirSync(sharedRecoveryBundle, { recursive: true });
+
   for (const entry of copiedEntries)
     cpSync(path.join(packageRoot, entry), path.join(sharedRecoveryBundle, entry), {
       recursive: true,
@@ -106,8 +117,10 @@ function recoveryBundle(): string {
   process.stderr.write(
     JSON.stringify({ stage: 'shared recovery package preparation', elapsed_ms: performance.now() - started }) + '\n',
   );
+
   return sharedRecoveryBundle;
 }
+
 afterAll(() => {
   if (sharedRecoveryRoot && !recoveryOutcomeUnknown && !recoveryFixtureFailed)
     rmSync(sharedRecoveryRoot, { recursive: true, force: true });
@@ -124,6 +137,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
     { workflow: 'implementation_change', kind: 'task', intent: 'implementation_change' },
     { workflow: 'bug_fix', kind: 'bug', intent: 'bug_fix' },
   ];
+
   for (const route of researchFirstRoutes)
     liveInstallTest(
       `copied bundle recovers interrupted ${route.workflow} research preparation by CAS`,
@@ -133,6 +147,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
         let recoveryFailure: unknown;
         let recoveryFailed = false;
         let finalizationFailure: { error: unknown } | undefined;
+
         try {
           const bundle = recoveryBundle();
           mkdirSync(path.join(root, 'tools', 'agents'), { recursive: true });
@@ -146,9 +161,12 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
               .replaceAll('{{PRODUCT_PREFIX}}', 'IGNOREDPROJECT')
               .replaceAll('{{BUNDLE}}', 'ignored-runtime'),
           );
+
           const invokeCopy = (args: readonly string[], env: NodeJS.ProcessEnv = {}) => {
             const commandPath = args[0];
+
             if (typeof commandPath !== 'string') throw Error('recovery command path is missing');
+
             const result: unknown = boundedSpawnSync(
               spawnSync,
               process.execPath,
@@ -164,12 +182,15 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
               },
               `recovery ${route.workflow}/${path.basename(commandPath)}`,
             );
+
             if (!isTerminalUtf8SpawnResult(result)) {
               recoveryOutcomeUnknown = true;
               throw Error(`recovery ${route.workflow}/${path.basename(commandPath)} has an uncertain process outcome`);
             }
+
             return result;
           };
+
           const initialized = invokeCopy(
             [
               path.join(bundle, 'bin/init.ts'),
@@ -182,6 +203,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             ],
             { AGENT_RUNTIME_CONFIG: externalConfig },
           );
+
           expect(initialized.status, initialized.stderr).toBe(0);
           expect(loadRuntimeConfig(root).runtime.bundle).toBe('vida-agent');
           expect(
@@ -254,6 +276,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             risk: 'low',
             change_kind: 'fix',
           });
+
           const args = [
             path.join(bundle, 'bin/run.ts'),
             '--project-root',
@@ -279,10 +302,13 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             '--workflow',
             route.workflow,
           ];
+
           const call = (extra: readonly string[] = []) => {
             const result = invokeCopy([...args, ...extra]);
             const output = result.status === 0 ? result.stdout : result.stderr;
+
             if (typeof output !== 'string') throw Error('run output is not UTF-8 text');
+
             return {
               ...result,
               payload: parseTestRunPayload(
@@ -295,18 +321,22 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
               ),
             };
           };
+
           const prepared = call(['--intake', path.join(workDir, 'intake.json')]);
           expect(prepared.status, prepared.stderr).toBe(0);
           const preparedActions = requireNextActions(prepared.payload);
           const preparedVersion = requireStateVersion(prepared.payload.state_version);
+
           const admittedIntake = requireRecord(
             parseJsonUnknown(readFileSync(path.join(workDir, 'local-session-intake.v1.json'), 'utf8')),
             'admitted intake',
           );
+
           if (!isStringArray(admittedIntake.runtime_code_paths)) throw Error('admitted runtime paths are invalid');
           expect(admittedIntake.runtime_code_paths).toContain('vida-agent/bin/run.ts');
           expect(admittedIntake.runtime_code_paths.every((file: string) => file.startsWith('vida-agent/'))).toBe(true);
           expect(preparedActions.length).toBeGreaterThan(1);
+
           const expected = (version: StateVersion) => [
             '--expected-revision',
             String(version.revision),
@@ -316,6 +346,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           // Fail after durable issue reservation but before activation history append.
           // A live lock owner simulates a local preparation interruption without
           // making the external issued_actions response possible.
+
           const activationHistory = path.join(root, '.agent/work/session-work/instruction-activation-history.jsonl');
           writeFileSync(
             `${activationHistory}.lock.lock`,
@@ -327,26 +358,33 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           const interrupted = call([...expected(preparedVersion), '--issue-wave', 'true']);
           expect(interrupted.status, interrupted.stderr).toBe(1);
           unlinkSync(`${activationHistory}.lock.lock`);
+
           const { openConfiguredMastraSessionLedger } =
             await import('../src/orchestration/persistent-session-handoff.ts');
+
           const interruptedLedger = openConfiguredMastraSessionLedger(root);
           const interruptedSnapshot = interruptedLedger.resume('session-work', 1);
           interruptedLedger.close();
+
           if (!interruptedSnapshot) throw Error('interrupted session snapshot is missing');
           expect(interruptedSnapshot.state.research_wave_exposure).toBe('preparing');
+
           const reservedIssues = interruptedSnapshot.state.items
             .filter((item) => item.issue_id !== null)
             .map((item) => ({ action_id: item.request.action_id, issue_id: item.issue_id }));
+
           expect(reservedIssues).toHaveLength(preparedActions.length);
           expect(interruptedSnapshot.state.items.filter((item) => item.research_activation)).toHaveLength(1);
           expect(existsSync(activationHistory)).toBe(false);
           // The shared readonly incomplete-status branch has one copied-bundle
           // witness; every route retains its interrupted state and recovery CAS.
+
           if (route.workflow === researchFirstRoutes[0]?.workflow) {
             const preparationStatus = call();
             expect(preparationStatus.status, preparationStatus.stderr).toBe(0);
             expect(preparationStatus.payload.research_preparation_status).toBe('preparation_incomplete');
             const preparationActionStatuses = preparationStatus.payload.action_statuses;
+
             if (!preparationActionStatuses) throw Error('preparation action statuses are missing');
             expect(preparationActionStatuses.every((item) => item.status === 'research_preparation_incomplete')).toBe(
               true,
@@ -359,6 +397,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           const issuedVersion = requireStateVersion(issued.payload.state_version);
           expect(issued.payload.status).toBe('wave_recovered');
           expect(issued.payload.research_preparation_status).toBe('exposure_possible');
+
           if (!issued.payload.action_statuses) throw Error('issued action statuses are missing');
           expect(issued.payload.action_statuses.every((item) => item.status === 'issued_outcome_uncertain')).toBe(true);
           expect(
@@ -381,6 +420,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           const reportFile = path.join(root, 'report.json');
           // Shared CLI/report byte ingress needs one copied-bundle witness.
           // Duplicate issuance and action/issue/CAS denials remain in every route.
+
           if (route.workflow === researchFirstRoutes[0]?.workflow) {
             const mixed = call([...expected(issuedVersion), '--issue-wave', 'true', '--report', reportFile]);
             expect(mixed.status).toBe(1);
@@ -401,14 +441,19 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             expect(linked.payload.code).toBe('GAP-VIDA-RUN-REPORT-001');
             unlinkSync(secondLink);
           }
+
           let version = issuedVersion;
           let final: ReturnType<typeof call> | undefined;
+
           for (const item of issuedActions) {
             const action = item.request;
+
             if (typeof item.issue_id !== 'string') throw Error('issued action lacks its issue identity');
             const sourceEntry = source.entries[0];
+
             if (!sourceEntry) throw Error('fixture source entry is missing');
             const sourceId = `fixture-source-${action.assignment_index}`;
+
             const summary = JSON.stringify({
               schema: 'VidaResearchObservationOutput/v1',
               topic: `Read-only fixture research ${action.assignment_index}`,
@@ -472,6 +517,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
               },
               readiness: 'informational',
             });
+
             const outcome = {
               schema: 'VidaSessionObservation/v1',
               action_id: action.action_id,
@@ -483,11 +529,13 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
               output_digest: canonicalJsonDigest(summary),
               evidence_refs: [sourceId],
             };
+
             if (action.assignment_index === 0) {
               writeFileSync(reportFile, JSON.stringify({ ...outcome, action_id: 'wrong-action' }));
               const mismatched = call([...expected(version), '--report', reportFile]);
               expect(mismatched.status).toBe(1);
             }
+
             writeFileSync(reportFile, JSON.stringify(outcome));
             final = call([...expected(version), '--report', reportFile]);
             expect(final.status, final.stderr).toBe(0);
@@ -496,6 +544,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             expect(reportedVersion.revision).toBeGreaterThan(version.revision);
             version = reportedVersion;
           }
+
           if (!final) throw Error('report sequence produced no final result');
           const finalActions = requireNextActions(final.payload);
           expect(final.payload.resume_status).toBe('ready');
@@ -515,6 +564,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             if (sharedRecoveryBundle && !recoveryOutcomeUnknown) {
               const started = performance.now();
               const observedBinding = copiedPackageBinding(sharedRecoveryBundle);
+
               if (sharedRecoveryBinding === undefined) {
                 finalizationFailure = { error: Error('shared recovery package binding is missing') };
               } else if (observedBinding !== sharedRecoveryBinding) {
@@ -532,7 +582,9 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           } catch (error) {
             finalizationFailure = { error };
           }
+
           if (finalizationFailure !== undefined) recoveryFixtureFailed = true;
+
           if (recoveryFailed || finalizationFailure !== undefined || recoveryOutcomeUnknown) {
             process.stderr.write(`Retained failed or nonterminal recovery fixture: ${root}\n`);
           } else {
@@ -545,6 +597,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             }
           }
         }
+
         if (recoveryFailed) {
           if (finalizationFailure !== undefined)
             throw new AggregateError(
@@ -553,6 +606,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             );
           throw recoveryFailure;
         }
+
         if (finalizationFailure !== undefined) throw finalizationFailure.error;
       },
       180_000,

@@ -14,8 +14,11 @@ function clock(...values: (bigint | Error)[]): RuntimeClock {
   return {
     monotonicNs: () => {
       const value = values.shift();
+
       if (value instanceof Error) throw value;
+
       if (value === undefined) throw new Error('clock fixture is exhausted');
+
       return value;
     },
   };
@@ -26,6 +29,7 @@ async function expectTimingResult<T>(action: () => Promise<T>): Promise<T> {
   await assert.doesNotReject(async () => {
     result = await action();
   });
+
   return result;
 }
 
@@ -34,6 +38,7 @@ async function timed<T>(
   options: RuntimeTimingOptions,
 ): Promise<{ events: RuntimeTimingEvent[]; result: T }> {
   const events: RuntimeTimingEvent[] = [];
+
   const result = await expectTimingResult(() =>
     action({
       ...options,
@@ -44,7 +49,9 @@ async function timed<T>(
       },
     }),
   );
+
   await new Promise((resolve) => setTimeout(resolve, 0));
+
   return { events, result };
 }
 
@@ -55,6 +62,7 @@ async function timedWithUntrustedClock(values: readonly unknown[]): Promise<{
   let index = 0;
   const events: RuntimeTimingEvent[] = [];
   const clockBinding = { monotonicNs: (): unknown => values[index++] };
+
   const result = await expectTimingResult(async () => {
     const value: unknown = await Reflect.apply(invokeTimed, undefined, [
       'readConfig',
@@ -68,15 +76,19 @@ async function timedWithUntrustedClock(values: readonly unknown[]): Promise<{
         },
       },
     ]);
+
     return value;
   });
+
   await new Promise((resolve) => setTimeout(resolve, 0));
+
   return { events, result };
 }
 
 function eventAt(events: readonly RuntimeTimingEvent[]): RuntimeTimingEvent {
   expect(events).toHaveLength(1);
   expect(events[0]).toBeDefined();
+
   return events[0]!;
 }
 
@@ -85,12 +97,14 @@ describe('direct maintained-source completeness', () => {
     'ignores non-string own %s without reading its slice method',
     async (property) => {
       let reads = 0;
+
       const value = {
         get slice(): never {
           reads += 1;
           throw new Error('invalid metadata must not be inspected');
         },
       };
+
       const failure = Object.create(null) as object;
       Object.defineProperty(failure, property, { value });
       const events: RuntimeTimingEvent[] = [];
@@ -120,12 +134,15 @@ describe('direct maintained-source completeness', () => {
 
   test('rejects a non-bigint clock result without coercing it', async () => {
     let coercions = 0;
+
     const value = {
       [Symbol.toPrimitive]: () => {
         coercions += 1;
+
         return 0n;
       },
     };
+
     const observed = await timedWithUntrustedClock([value, 1n]);
     expect(observed.result).toBe('untrusted-clock');
     expect(eventAt(observed.events).clock_error).toBe('CLOCK_READ_FAILED');
@@ -135,12 +152,15 @@ describe('direct maintained-source completeness', () => {
   test('rejects a non-number threshold without coercing it or running the action', async () => {
     let coercions = 0;
     let calls = 0;
+
     const threshold = {
       [Symbol.toPrimitive]: () => {
         coercions += 1;
+
         return 1;
       },
     };
+
     const operation: unknown = Reflect.apply(invokeTimed, undefined, [
       'readConfig',
       () => {
@@ -148,6 +168,7 @@ describe('direct maintained-source completeness', () => {
       },
       { thresholdMs: threshold },
     ]);
+
     const failure = await rejectionReason(operation);
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toBe('runtime timing threshold must be positive');
@@ -157,9 +178,11 @@ describe('direct maintained-source completeness', () => {
 
   test('uses default options and emits one valid successful timing event', async () => {
     const messages: unknown[] = [];
+
     const output = spyOn(console, 'error').mockImplementation((message: unknown) => {
       messages.push(message);
     });
+
     try {
       expect(await expectTimingResult(() => invokeTimed('readConfig', () => 7))).toBe(7);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -189,11 +212,13 @@ describe('direct maintained-source completeness', () => {
     const nativeSink = defaultRuntimeTimingSink();
     expect(nativeSink).toBeDefined();
     expect(nativeSink.record).toBeTypeOf('function');
+
     const threshold = await timed((options) => invokeTimed('readConfig', () => 'ok', options), {
       clock: clock(0n, 3_000_000n),
       thresholdMs: 2,
       optimizationReason: 'slow path',
     });
+
     expect(threshold.result).toBe('ok');
     expect(eventAt(threshold.events)).toMatchObject({ optimization_required: true, optimization_reason: 'slow path' });
     const thresholdCallId = eventAt(threshold.events).call_id;
@@ -210,10 +235,12 @@ describe('direct maintained-source completeness', () => {
     });
     expect(thresholdCallId).toBeTypeOf('string');
     expect(thresholdCallId).toMatch(/^runtime-call-[0-9]+$/);
+
     const exactThreshold = await timed((options) => invokeTimed('readConfig', () => 'exact', options), {
       clock: clock(0n, 2_000_000n),
       thresholdMs: 2,
     });
+
     const exactCallId = eventAt(exactThreshold.events).call_id;
     expect(eventAt(exactThreshold.events)).toMatchObject({
       elapsed_ns: '2000000',
@@ -226,10 +253,12 @@ describe('direct maintained-source completeness', () => {
     expect(Number(exactCallId.slice('runtime-call-'.length))).toBe(
       Number(thresholdCallId.slice('runtime-call-'.length)) + 1,
     );
+
     const nonZeroElapsed = await timed((options) => invokeTimed('readConfig', () => 'non-zero', options), {
       clock: clock(10n, 3_000_010n),
       thresholdMs: 2,
     });
+
     expect(eventAt(nonZeroElapsed.events)).toMatchObject({
       started_at_ns: '10',
       elapsed_ns: '3000000',
@@ -237,10 +266,12 @@ describe('direct maintained-source completeness', () => {
       processing_time_ms: 3,
       optimization_required: true,
     });
+
     const equalClock = await timed((options) => invokeTimed('readConfig', () => 'equal', options), {
       clock: clock(5n, 5n),
       thresholdMs: 1,
     });
+
     expect(eventAt(equalClock.events)).toMatchObject({
       started_at_ns: '5',
       elapsed_ns: '0',
@@ -256,9 +287,11 @@ describe('direct maintained-source completeness', () => {
       within_budget: false,
       optimization_required: false,
     });
+
     const invalidClockValue = await timed((options) => invokeTimed('readConfig', () => 'invalid-value', options), {
       clock: clock(0n, -1n),
     });
+
     expect(eventAt(invalidClockValue.events)).toMatchObject({
       clock_error: 'CLOCK_READ_FAILED',
       elapsed_ns: '0',
@@ -272,13 +305,17 @@ describe('direct maintained-source completeness', () => {
       within_budget: false,
       optimization_required: false,
     });
+
     const failedClock = await timed((options) => invokeTimed('readConfig', () => 'ok', options), {
       clock: clock(new Error('clock'), -1n),
     });
+
     expect(eventAt(failedClock.events).clock_error).toBe('CLOCK_READ_FAILED');
+
     const regressed = await timed((options) => invokeTimed('readConfig', () => 'ok', options), {
       clock: clock(5n, 4n),
     });
+
     expect(eventAt(regressed.events)).toMatchObject({
       schema: 'RuntimeTiming/v1',
       operation: 'readConfig',
@@ -292,10 +329,13 @@ describe('direct maintained-source completeness', () => {
       clock_error: 'CLOCK_REGRESSION',
       outcome: 'success',
     });
+
     const invalidEnd = await timed((options) => invokeTimed('readConfig', () => 'ok', options), {
       clock: clock(0n, new Error('clock')),
     });
+
     expect(eventAt(invalidEnd.events).clock_error).toBe('CLOCK_READ_FAILED');
+
     for (const [message, code] of [
       ['authorization denied', 'DENIED'],
       ['topology config changed', 'CONFIG_CHANGED'],
@@ -343,6 +383,7 @@ describe('direct maintained-source completeness', () => {
       expect(eventAt(events).call_id).toMatch(/^runtime-call-[0-9]+$/);
       expect(eventAt(events)).not.toHaveProperty('optimization_reason');
     }
+
     const structuredFailure: object = {};
     Object.setPrototypeOf(structuredFailure, null);
     Object.defineProperty(structuredFailure, 'message', { value: 'authorization denied', enumerable: true });
@@ -489,21 +530,26 @@ describe('direct maintained-source completeness', () => {
         throw failure;
       }).toThrow(/positive/);
     }
+
     {
       const failure = await rejectionReason(invokeTimed('readConfig', () => true, { thresholdMs: Number.NaN }));
       expect(() => {
         throw failure;
       }).toThrow(/positive/);
     }
+
     expect(
       await expectTimingResult(() =>
         invokeTimed('readConfig', () => true, { sink: { record: () => Promise.reject(new Error('sink')) } }),
       ),
     ).toBe(true);
+
     const huge = await timed((options) => invokeTimed('readConfig', () => 'huge', options), {
       clock: clock(0n, 10n ** 400n),
     });
+
     expect(eventAt(huge.events).elapsed_ms).toBe(Number.MAX_VALUE);
+
     const hostile = new Proxy(
       {},
       {
@@ -512,6 +558,7 @@ describe('direct maintained-source completeness', () => {
         },
       },
     );
+
     expect(
       await rejectionReason(
         invokeTimed(
@@ -565,19 +612,23 @@ describe('direct maintained-source completeness', () => {
     expect(defaultClock).toBe(defaultRuntimeClock());
     expect(Object.isFrozen(defaultClock)).toBe(true);
     expect(defaultClock.monotonicNs()).toBeTypeOf('bigint');
+
     const defaultThreshold = await timed((options) => invokeTimed('readConfig', () => 'default-threshold', options), {
       clock: clock(0n, 2_000_000_001n),
       thresholdMs: 2_000,
     });
+
     expect(eventAt(defaultThreshold.events)).toMatchObject({
       threshold_ms: 2_000,
       optimization_required: true,
       optimization_reason: 'runtime call exceeded 2000ms',
     });
     const messages: unknown[] = [];
+
     const info = spyOn(console, 'error').mockImplementation((message: unknown) => {
       messages.push(message);
     });
+
     try {
       const thresholdEvent = eventAt(threshold.events);
       const exactThresholdEvent = eventAt(exactThreshold.events);

@@ -97,12 +97,14 @@ test('operation keys reject malformed prefixes, suffixes and lengths without ins
   const fixture = openCustodyFixture('service-operation-key-boundaries-');
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     for (const valid of ['a', '0', 'a'.repeat(96), 'a' + '-'.repeat(95)]) {
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, valid)),
       ).toBeNull();
     }
+
     for (const invalid of [
       '',
       '-operation',
@@ -156,6 +158,7 @@ test('operation keys reject malformed prefixes, suffixes and lengths without ins
         ),
       ).toBe(0);
     }
+
     expect(() =>
       reserveServiceOperationLaunch(
         fixture.database,
@@ -186,11 +189,13 @@ test('operation keys reject malformed prefixes, suffixes and lengths without ins
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'operation key boundary control failed');
   }
@@ -201,16 +206,19 @@ for (const closedThrough of ['service', 'admission'] as const) {
     const fixture = openCustodyFixture('service-closed-binding-');
     let completed = false;
     let failure: { error: unknown } | undefined;
+
     try {
       expectReturned(() =>
         closedThrough === 'service'
           ? closeServiceOperationDatabase(fixture.database)
           : storageAdmission.closeWorkspaceDatabaseWithAdmission(fixture.database),
       );
+
       const message =
         closedThrough === 'service'
           ? 'Service operation custody: workspace database binding differs'
           : 'Project storage admission: workspace database lacks a live paired admission lease';
+
       expect(() =>
         reserveServiceOperationLaunch(
           fixture.database,
@@ -244,11 +252,13 @@ for (const closedThrough of ['service', 'admission'] as const) {
         [
           () => {
             closeServiceOperationDatabase(fixture.database);
+
             return undefined;
           },
         ],
         failure,
       );
+
       if (completed) rmSync(fixture.root, { recursive: true, force: true });
       else retainExpectedUnknownFixture(fixture.root, 'closed service binding control failed');
     }
@@ -259,6 +269,7 @@ test('a bound service database rejects another workspace before reserving a row'
   const fixture = openCustodyFixture('service-wrong-workspace-binding-');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     expect(() =>
       reserveServiceOperationLaunch(
@@ -289,11 +300,13 @@ test('a bound service database rejects another workspace before reserving a row'
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           if (completed) rmSync(fixture.root, { recursive: true, force: true });
           else retainExpectedUnknownFixture(fixture.root, 'wrong workspace binding control failed');
+
           return undefined;
         },
       ],
@@ -306,6 +319,7 @@ test('stored request, revision, token and evidence defects fail before exposing 
   const fixture = openCustodyFixture('service-stored-row-boundaries-');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -317,6 +331,7 @@ test('stored request, revision, token and evidence defects fail before exposing 
         'c'.repeat(64),
       ),
     );
+
     for (const row of [
       {
         digest: 'g'.repeat(64),
@@ -385,6 +400,7 @@ test('stored request, revision, token and evidence defects fail before exposing 
     ]) {
       // Model malformed persisted data without changing the owned table schema.
       fixture.database.exec('PRAGMA ignore_check_constraints=ON');
+
       try {
         fixture.database
           .query(
@@ -394,12 +410,14 @@ test('stored request, revision, token and evidence defects fail before exposing 
       } finally {
         fixture.database.exec('PRAGMA ignore_check_constraints=OFF');
       }
+
       const before = fixture.database.query('SELECT * FROM agent_host_service_operation_custody').all();
       expect(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)).toThrow(
         'Service operation custody: ' + row.message,
       );
       expect(fixture.database.query('SELECT * FROM agent_host_service_operation_custody').all()).toEqual(before);
     }
+
     fixture.database
       .query('DELETE FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?')
       .run(fixture.workspaceId, operationId);
@@ -415,11 +433,13 @@ test('stored request, revision, token and evidence defects fail before exposing 
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'stored row boundary control failed');
   }
@@ -429,6 +449,7 @@ test('a launching row without a capability remains readable but cannot be claime
   const fixture = openCustodyFixture('service-launching-without-capability-');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -440,13 +461,17 @@ test('a launching row without a capability remains readable but cannot be claime
         'c'.repeat(64),
       ),
     );
+
     fixture.database
       .query('UPDATE agent_host_service_operation_custody SET owner_token=NULL WHERE workspace_id=? AND operation_id=?')
       .run(fixture.workspaceId, operationId);
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toBeObject();
+
     if (!before) throw new Error('Expected a readable launching row without a child capability.');
     expect(before).toMatchObject({
       workspace_id: fixture.workspaceId,
@@ -481,11 +506,13 @@ test('a launching row without a capability remains readable but cannot be claime
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'launching row without capability control failed');
   }
@@ -495,6 +522,7 @@ test('reservation rejects a caller transaction without ending it or inserting cu
   const fixture = openCustodyFixture('service-nested-transaction-');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     fixture.database.exec('BEGIN IMMEDIATE');
     expect(() =>
@@ -521,15 +549,18 @@ test('reservation rejects a caller transaction without ending it or inserting cu
       [
         () => {
           if (fixture.database.inTransaction) fixture.database.exec('ROLLBACK');
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'nested transaction denial control failed');
   }
@@ -540,6 +571,7 @@ test('owner close rolls back a suppressed CAS and succeeds only after its trigge
   let handle: ReturnType<typeof claimReservedServiceOperationLaunch> | undefined;
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -551,6 +583,7 @@ test('owner close rolls back a suppressed CAS and succeeds only after its trigge
         'c'.repeat(64),
       ),
     );
+
     expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -563,6 +596,7 @@ test('owner close rolls back a suppressed CAS and succeeds only after its trigge
         reservation.child_capability,
       ),
     );
+
     const claimed = expectReturned(() =>
       claimReservedServiceOperationLaunch(
         fixture.database,
@@ -574,12 +608,15 @@ test('owner close rolls back a suppressed CAS and succeeds only after its trigge
         reservation.child_capability,
       ),
     );
+
     handle = claimed;
     expect(claimed.database).toBe(fixture.database);
     expect(Object.isFrozen(claimed)).toBe(true);
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     fixture.database.exec(
       "CREATE TRIGGER suppress_owner_close BEFORE UPDATE ON agent_host_service_operation_custody WHEN OLD.phase='in_flight' AND NEW.phase='prepared' BEGIN SELECT RAISE(IGNORE); END",
     );
@@ -606,11 +643,13 @@ test('owner close rolls back a suppressed CAS and succeeds only after its trigge
         () => {
           if (handle) closeServiceOperationCustodyHandle(handle);
           else closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'owner close CAS denial control failed');
   }
@@ -621,10 +660,12 @@ describe('private service launch capability', () => {
     const fixtures: ReturnType<typeof openCustodyFixture>[] = [];
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       fixtures.push(openCustodyFixture());
       fixtures.push(openCustodyFixture());
       const [first, second] = fixtures;
+
       if (!first || !second) throw new Error('Expected two custody fixtures');
       expect(readFileSync(path.join(first.root, 'agent-runtime.config.v1.yaml'))).toEqual(
         readFileSync(path.join(second.root, 'agent-runtime.config.v1.yaml')),
@@ -646,8 +687,10 @@ describe('private service launch capability', () => {
             console.error('Retained custody fixture after close failure: ' + fixture.root);
             throw error;
           }
+
           if (completed) rmSync(fixture.root, { recursive: true, force: true });
           else console.error('Retained failed custody fixture isolation control: ' + fixture.root);
+
           return undefined;
         }),
         primaryFailure,
@@ -703,6 +746,7 @@ describe('private service launch capability', () => {
       launch_pid: null,
       revision: 3,
     });
+
     expect(
       expectReturned(() =>
         serviceOperationLaunchClaimMatches(
@@ -721,6 +765,7 @@ describe('private service launch capability', () => {
   test('SQLite custody rejects missing and wrong capability despite a reused PID, then consumes the exact capability once', () => {
     const fixture = openCustodyFixture();
     let closed = false;
+
     try {
       const reservation = expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -732,6 +777,7 @@ describe('private service launch capability', () => {
           'c'.repeat(64),
         ),
       );
+
       expect(reservation).toMatchObject({
         workspace_id: fixture.workspaceId,
         owner_kind: 'release-pack-worker',
@@ -743,6 +789,7 @@ describe('private service launch capability', () => {
         evidence_digest: 'c'.repeat(64),
       });
       expect(typeof reservation.child_capability).toBe('string');
+
       const recorded = expectReturned(() =>
         recordServiceOperationLaunchPid(
           fixture.database,
@@ -755,6 +802,7 @@ describe('private service launch capability', () => {
           reservation.child_capability,
         ),
       );
+
       expect(recorded).toMatchObject({
         workspace_id: fixture.workspaceId,
         owner_kind: 'release-pack-worker',
@@ -765,9 +813,11 @@ describe('private service launch capability', () => {
         launch_pid: pid,
         evidence_digest: 'c'.repeat(64),
       });
+
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(before).not.toBeNull();
       expect(typeof before).toBe('object');
       expect(before?.workspace_id).toBe(fixture.workspaceId);
@@ -781,6 +831,7 @@ describe('private service launch capability', () => {
         expectReturned(() => serviceOperationLaunchCapabilityDigest(reservation.child_capability)),
       );
       expect(before?.owner_token).not.toBe(reservation.child_capability);
+
       for (const [attemptedCapability, expectedFailure] of [
         [undefined, 'Service operation launch capability is invalid.'],
         [otherCapability, 'worker does not match the exact one-shot launch reservation'],
@@ -796,13 +847,16 @@ describe('private service launch capability', () => {
             attemptedCapability as string,
           ),
         ).toThrow(expectedFailure);
+
         const afterDenial = expectReturned(() =>
           readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
         );
+
         expect(afterDenial).not.toBeNull();
         expect(typeof afterDenial).toBe('object');
         expect(afterDenial).toEqual(before);
       }
+
       fixture.database.exec(
         'CREATE TRIGGER ignore_worker_claim BEFORE UPDATE ON agent_host_service_operation_custody ' +
           "WHEN OLD.phase='launching' AND NEW.phase='in_flight' BEGIN SELECT RAISE(IGNORE); END",
@@ -825,6 +879,7 @@ describe('private service launch capability', () => {
         ),
       ).toEqual(before);
       fixture.database.exec('DROP TRIGGER ignore_worker_claim');
+
       const handle = expectReturned(() =>
         claimReservedServiceOperationLaunch(
           fixture.database,
@@ -836,9 +891,11 @@ describe('private service launch capability', () => {
           reservation.child_capability,
         ),
       );
+
       const consumed = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(consumed).not.toBeNull();
       expect(typeof consumed).toBe('object');
       expect(consumed?.workspace_id).toBe(fixture.workspaceId);
@@ -861,16 +918,20 @@ describe('private service launch capability', () => {
           reservation.child_capability,
         ),
       ).toThrow('worker does not match the exact one-shot launch reservation');
+
       const afterReplay = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(afterReplay).not.toBeNull();
       expect(typeof afterReplay).toBe('object');
       expect(afterReplay).toEqual(consumed);
       const unknownRevision = expectReturned(() => closeServiceOperationCustody(handle, 'unknown', null));
+
       const unknown = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(unknown?.phase).toBe('unknown');
       expect(unknown?.revision).toBe(unknownRevision);
       expect(unknown?.owner_token).toBeNull();
@@ -905,6 +966,7 @@ for (const receipt of [
   test(`interrupted launching ${receipt.name}`, async () => {
     const fixture = openCustodyFixture(`interrupted-launch-${receipt.fixture}-`);
     let completed = false;
+
     try {
       const reservation = expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -916,6 +978,7 @@ for (const receipt of [
           'c'.repeat(64),
         ),
       );
+
       expectReturned(() =>
         recordServiceOperationLaunchPid(
           fixture.database,
@@ -928,6 +991,7 @@ for (const receipt of [
           reservation.child_capability,
         ),
       );
+
       const row = await expectAsyncReturned(() =>
         reconcileServiceOperationCustody(
           fixture.database,
@@ -940,19 +1004,24 @@ for (const receipt of [
           () => ({ phase: receipt.phase, evidence_digest: receipt.evidenceDigest }),
         ),
       );
+
       expect(row.phase).toBe(receipt.phase);
       expect(row.owner_token).toBeNull();
       expect(row.evidence_digest).toBe(receipt.evidenceDigest);
       expect(row.revision).toBe(reservation.revision + 2);
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       let unexpectedHandle: ReturnType<typeof claimReservedServiceOperationLaunch> | undefined;
       let assertionFailure: { error: unknown } | undefined;
+
       try {
         const persisted = expectReturned(() =>
           readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
         );
+
         expect(persisted).toEqual(row);
         expect(persisted?.phase).toBe(receipt.phase);
         expect(persisted?.evidence_digest).toBe(receipt.evidenceDigest);
@@ -982,6 +1051,7 @@ for (const receipt of [
           assertionFailure,
         );
       }
+
       if (assertionFailure) throw assertionFailure.error;
       completed = true;
     } finally {
@@ -997,6 +1067,7 @@ for (const receipt of [
 
 test('ambiguous interrupted launching remains same-operation UNKNOWN with its capability revoked', async () => {
   const fixture = openCustodyFixture();
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1008,6 +1079,7 @@ test('ambiguous interrupted launching remains same-operation UNKNOWN with its ca
         'c'.repeat(64),
       ),
     );
+
     await expectRejection(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -1023,13 +1095,16 @@ test('ambiguous interrupted launching remains same-operation UNKNOWN with its ca
       ),
       'ambiguous effect observation',
     );
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       const row = expectReturned(() =>
         readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
       );
+
       expect(row?.phase).toBe('unknown');
       expect(row?.operation_id).toBe(operationId);
       expect(row?.owner_token).toBeNull();
@@ -1058,6 +1133,7 @@ test('ambiguous interrupted launching remains same-operation UNKNOWN with its ca
 
 test('claim requires a present row and the exact owner, operation, request, PID, and valid child capability', () => {
   const fixture = openCustodyFixture();
+
   try {
     expect(() =>
       claimReservedServiceOperationLaunch(
@@ -1073,6 +1149,7 @@ test('claim requires a present row and the exact owner, operation, request, PID,
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)),
     ).toBeNull();
+
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
         fixture.database,
@@ -1083,6 +1160,7 @@ test('claim requires a present row and the exact owner, operation, request, PID,
         'c'.repeat(64),
       ),
     );
+
     expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -1095,9 +1173,11 @@ test('claim requires a present row and the exact owner, operation, request, PID,
         reservation.child_capability,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     for (const identity of [
       {
         kind: 'release-worker' as const,
@@ -1140,6 +1220,7 @@ test('claim requires a present row and the exact owner, operation, request, PID,
         ),
       ).toThrow('worker does not match the exact one-shot launch reservation');
     }
+
     expect(() =>
       claimReservedServiceOperationLaunch(
         fixture.database,
@@ -1162,6 +1243,7 @@ test('claim requires a present row and the exact owner, operation, request, PID,
 
 test('a mismatched prepared digest preserves the same operation as UNKNOWN and revokes its child capability', async () => {
   const fixture = openCustodyFixture();
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1173,6 +1255,7 @@ test('a mismatched prepared digest preserves the same operation as UNKNOWN and r
         'c'.repeat(64),
       ),
     );
+
     await expectRejection(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -1186,13 +1269,16 @@ test('a mismatched prepared digest preserves the same operation as UNKNOWN and r
       ),
       /exact prepared beforeimage/u,
     );
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       const row = expectReturned(() =>
         readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
       );
+
       expect(row?.operation_id).toBe(operationId);
       expect(row?.phase).toBe('unknown');
       expect(row?.owner_token).toBeNull();
@@ -1211,9 +1297,11 @@ test('a mismatched prepared digest preserves the same operation as UNKNOWN and r
     } finally {
       closeServiceOperationDatabase(reopened);
     }
+
     const unknownSource = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     const recovered = await expectAsyncReturned(() =>
       reconcileServiceOperationCustody(
         unknownSource,
@@ -1226,7 +1314,9 @@ test('a mismatched prepared digest preserves the same operation as UNKNOWN and r
         () => ({ phase: 'prepared', evidence_digest: 'e'.repeat(64) }),
       ),
     );
+
     expect(recovered).toBeObject();
+
     if (!recovered) throw new Error('Expected the persisted UNKNOWN operation to reconcile from a fresh receipt.');
     expect(recovered.phase).toBe('prepared');
     expect(recovered.evidence_digest).toBe('e'.repeat(64));
@@ -1243,6 +1333,7 @@ test('a mismatched prepared digest preserves the same operation as UNKNOWN and r
 test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', async () => {
   const fixture = openCustodyFixture('service-unresolved-receipt-diagnostic-');
   let failure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1267,14 +1358,18 @@ test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', 
       ),
       'Service operation custody: existing operation receipt is unresolved',
     );
+
     const reader = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       const row = expectReturned(() =>
         readServiceOperationCustodyForOperation(reader, fixture.workspaceId, operationId),
       );
+
       expect(row).toBeObject();
+
       if (!row) throw new Error('Expected the unresolved receipt to persist UNKNOWN custody.');
       expect(row.phase).toBe('unknown');
       expect(row.owner_token).toBeNull();
@@ -1291,10 +1386,12 @@ test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', 
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           retainExpectedUnknownFixture(fixture.root, 'unresolved receipt remained UNKNOWN');
+
           return undefined;
         },
       ],
@@ -1306,6 +1403,7 @@ test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', 
 test('an invalid prepared receipt digest keeps its diagnostic and persists exact UNKNOWN custody', async () => {
   const fixture = openCustodyFixture('service-invalid-receipt-digest-');
   let failure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1317,10 +1415,13 @@ test('an invalid prepared receipt digest keeps its diagnostic and persists exact
         'c'.repeat(64),
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toBeObject();
+
     if (!before) throw new Error('Expected the exact launching reservation before receipt validation.');
     await expectRejection(
       reconcileServiceOperationCustody(
@@ -1335,14 +1436,18 @@ test('an invalid prepared receipt digest keeps its diagnostic and persists exact
       ),
       'Service operation custody: existing operation receipt digest is invalid',
     );
+
     const reader = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       const row = expectReturned(() =>
         readServiceOperationCustodyForOperation(reader, fixture.workspaceId, operationId),
       );
+
       expect(row).toBeObject();
+
       if (!row) throw new Error('Expected invalid receipt cleanup to persist UNKNOWN custody.');
       expect(row).toMatchObject({
         workspace_id: fixture.workspaceId,
@@ -1366,10 +1471,12 @@ test('an invalid prepared receipt digest keeps its diagnostic and persists exact
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           retainExpectedUnknownFixture(fixture.root, 'invalid receipt digest persisted UNKNOWN custody');
+
           return undefined;
         },
       ],
@@ -1387,6 +1494,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
   let fixtureDatabaseClosed = false;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1398,6 +1506,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
         'c'.repeat(64),
       ),
     );
+
     expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -1421,27 +1530,35 @@ test('an active child paired lease denies exclusive reconciliation without chang
         reservation.child_capability,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toBeDefined();
     expect(before).not.toBeNull();
+
     if (before === undefined || before === null) return;
+
     const reconciliationDatabase = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     const nativeExec = Reflect.get(Database.prototype, 'exec') as Database['exec'];
     const gatePath = path.join(fixture.root, '.vida', storageAdmission.STORAGE_ADMISSION_GATE_FILE);
     let exclusiveAttempts = 0;
     let immediateTimeouts = 0;
+
     const watchedExec = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
       if (path.resolve(this.filename) === gatePath && sql === 'BEGIN EXCLUSIVE') {
         exclusiveAttempts++;
         nativeExec.call(this, 'PRAGMA busy_timeout=0');
         immediateTimeouts++;
       }
+
       return nativeExec.call(this, sql);
     });
+
     restoreExec = () => watchedExec.mockRestore();
     let verifierRan = false;
     await expectRejection(
@@ -1455,6 +1572,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
         requestDigest,
         () => {
           verifierRan = true;
+
           return { phase: 'prepared', evidence_digest: 'c'.repeat(64) };
         },
       ),
@@ -1478,6 +1596,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
     let retryVerifierCalls = 0;
+
     const reconciled = await expectAsyncReturned(() =>
       reconcileServiceOperationCustody(
         retryDatabase!,
@@ -1489,12 +1608,14 @@ test('an active child paired lease denies exclusive reconciliation without chang
         requestDigest,
         () => {
           retryVerifierCalls++;
+
           return { phase: 'prepared', evidence_digest: 'c'.repeat(64) };
         },
       ).finally(() => {
         retryDatabase = undefined;
       }),
     );
+
     expect(retryVerifierCalls).toBe(1);
     expect(reconciled.phase).toBe('prepared');
     expect(reconciled.revision).toBe(before.revision + 1);
@@ -1513,24 +1634,29 @@ test('an active child paired lease denies exclusive reconciliation without chang
       [
         () => {
           restoreExec?.();
+
           return undefined;
         },
         () => {
           if (handle) closeServiceOperationCustodyHandle(handle);
           else if (!fixtureDatabaseClosed) closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           if (retryDatabase) closeServiceOperationDatabase(retryDatabase);
+
           return undefined;
         },
         () => {
           if (retryReader) closeServiceOperationDatabase(retryReader);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('SERVICE_CUSTODY_ACTIVE_CHILD_LEASE_FIXTURE_RETAINED', fixture.root);
   }
@@ -1539,6 +1665,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
 test('closed in-flight child reconciles only through its exact same-operation receipt', async () => {
   for (const receiptPhase of ['prepared', 'terminal'] as const) {
     const fixture = openCustodyFixture(`closed-child-${receiptPhase}-`);
+
     try {
       const reservation = expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -1550,6 +1677,7 @@ test('closed in-flight child reconciles only through its exact same-operation re
           'c'.repeat(64),
         ),
       );
+
       expect(reservation.owner_token).toBe(
         createHash('sha256').update(reservation.child_capability, 'utf8').digest('hex'),
       );
@@ -1565,6 +1693,7 @@ test('closed in-flight child reconciles only through its exact same-operation re
           reservation.child_capability,
         ),
       );
+
       const handle = expectReturned(() =>
         claimReservedServiceOperationLaunch(
           fixture.database,
@@ -1576,20 +1705,25 @@ test('closed in-flight child reconciles only through its exact same-operation re
           reservation.child_capability,
         ),
       );
+
       const inFlight = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(inFlight?.phase).toBe('in_flight');
       expectReturned(() => closeServiceOperationCustodyHandle(handle));
       expect(() => closeServiceOperationCustodyHandle(handle)).toThrow(
         'Service operation custody: live operation handle is required',
       );
+
       const source = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(source, fixture.workspaceId, operationId)),
       ).toEqual(inFlight);
+
       const reconciled = await expectAsyncReturned(() =>
         reconcileServiceOperationCustody(
           source,
@@ -1603,21 +1737,26 @@ test('closed in-flight child reconciles only through its exact same-operation re
             expect(row.operation_id).toBe(operationId);
             expect(row.request_digest).toBe(requestDigest);
             expect(row.phase).toBe('in_flight');
+
             return { phase: receiptPhase, evidence_digest: 'e'.repeat(64) };
           },
         ),
       );
+
       expect(reconciled).toBeObject();
       expect(reconciled.operation_id).toBe(operationId);
       expect(reconciled.phase).toBe(receiptPhase);
       expect(reconciled.evidence_digest).toBe('e'.repeat(64));
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       try {
         const persisted = expectReturned(() =>
           readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
         );
+
         expect(persisted).toEqual(reconciled);
         expect(persisted?.phase).toBe(receiptPhase);
         expect(persisted?.evidence_digest).toBe('e'.repeat(64));
@@ -1632,6 +1771,7 @@ test('closed in-flight child reconciles only through its exact same-operation re
 
 test('launch reservation cannot replace UNKNOWN, terminal, or already launching custody', async () => {
   const fixture = openCustodyFixture();
+
   try {
     const launching = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1643,9 +1783,11 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
         'c'.repeat(64),
       ),
     );
+
     const launchingBefore = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(() =>
       reserveServiceOperationLaunch(
         fixture.database,
@@ -1660,6 +1802,7 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
       expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)),
     ).toEqual(launchingBefore);
     const unknownOperation = 'unknown-operation';
+
     const unknownLaunch = expectReturned(() =>
       reserveServiceOperationLaunch(
         fixture.database,
@@ -1670,6 +1813,7 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
         'c'.repeat(64),
       ),
     );
+
     await expectRejection(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -1685,15 +1829,19 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
       ),
       'unresolved receipt',
     );
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     let reopenedClosed = false;
     let terminalHandle: ReturnType<typeof claimReservedServiceOperationLaunch> | undefined;
+
     try {
       const unknownBefore = expectReturned(() =>
         readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, unknownOperation),
       );
+
       expect(unknownBefore?.phase).toBe('unknown');
       expect(() =>
         reserveServiceOperationLaunch(
@@ -1709,6 +1857,7 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, unknownOperation)),
       ).toEqual(unknownBefore);
       const terminalOperation = 'terminal-operation';
+
       const terminalLaunch = expectReturned(() =>
         reserveServiceOperationLaunch(
           reopened,
@@ -1719,6 +1868,7 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
           'c'.repeat(64),
         ),
       );
+
       expectReturned(() =>
         recordServiceOperationLaunchPid(
           reopened,
@@ -1731,6 +1881,7 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
           terminalLaunch.child_capability,
         ),
       );
+
       const completedHandle = expectReturned(() =>
         claimReservedServiceOperationLaunch(
           reopened,
@@ -1742,11 +1893,14 @@ test('launch reservation cannot replace UNKNOWN, terminal, or already launching 
           terminalLaunch.child_capability,
         ),
       );
+
       terminalHandle = completedHandle;
       expectReturned(() => closeServiceOperationCustody(completedHandle, 'terminal', 'f'.repeat(64)));
+
       const terminalBefore = expectReturned(() =>
         readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, terminalOperation),
       );
+
       expect(() =>
         reserveServiceOperationLaunch(
           reopened,
@@ -1779,8 +1933,10 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
   let originalClosed = false;
   let handle: ReturnType<typeof claimReservedServiceOperationLaunch> | undefined;
   let reopened: ReturnType<typeof openServiceOperationDatabase> | undefined;
+
   try {
     expectReturned(() => initializeServiceOperationCustodySchema(fixture.database));
+
     const first = expectReturned(() =>
       reserveServiceOperationLaunch(
         fixture.database,
@@ -1791,6 +1947,7 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         'c'.repeat(64),
       ),
     );
+
     expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -1803,6 +1960,7 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         first.child_capability,
       ),
     );
+
     const firstHandle = expectReturned(() =>
       claimReservedServiceOperationLaunch(
         fixture.database,
@@ -1814,10 +1972,13 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         first.child_capability,
       ),
     );
+
     handle = firstHandle;
+
     const preparedRevision = expectReturned(() =>
       closeServiceOperationCustody(firstHandle, 'prepared', 'e'.repeat(64)),
     );
+
     expectReturned(() => closeServiceOperationCustodyHandle(firstHandle));
     handle = undefined;
     originalClosed = true;
@@ -1825,7 +1986,9 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
     const preparedDatabase = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     reopened = preparedDatabase;
+
     const second = expectReturned(() =>
       reserveServiceOperationLaunch(
         preparedDatabase,
@@ -1836,15 +1999,18 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         'e'.repeat(64),
       ),
     );
+
     expect(second.phase).toBe('launching');
     expect(second.revision).toBe(preparedRevision + 1);
     expect(second.child_capability).not.toBe(first.child_capability);
     expect(second.owner_token).toBe(
       expectReturned(() => serviceOperationLaunchCapabilityDigest(second.child_capability)),
     );
+
     const persisted = expectReturned(() =>
       readServiceOperationCustodyForOperation(preparedDatabase, fixture.workspaceId, operationId),
     );
+
     expect(persisted?.phase).toBe('launching');
     expect(persisted?.revision).toBe(second.revision);
     expect(persisted?.owner_token).toBe(second.owner_token);
@@ -1860,6 +2026,7 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         second.child_capability,
       ),
     );
+
     const secondHandle = expectReturned(() =>
       claimReservedServiceOperationLaunch(
         preparedDatabase,
@@ -1871,6 +2038,7 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
         second.child_capability,
       ),
     );
+
     handle = secondHandle;
     expectReturned(() => closeServiceOperationCustody(secondHandle, 'prepared', 'e'.repeat(64)));
     expectReturned(() => closeServiceOperationCustodyHandle(secondHandle));
@@ -1879,6 +2047,7 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
   } finally {
     if (handle) closeServiceOperationCustodyHandle(handle);
     else if (!originalClosed) closeServiceOperationDatabase(fixture.database);
+
     if (reopened) closeServiceOperationDatabase(reopened);
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -1901,11 +2070,14 @@ test('custody fixture prepares a real SQLite table independently of the mutable 
   let fixture: ReturnType<typeof openCustodyFixture> | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     fixture = openCustodyFixture('service-independent-fixture-');
+
     const found = fixture.database
       .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name='agent_host_service_operation_custody'")
       .get();
+
     expect(found?.sql).toBe(serviceCustodyFixtureSql);
     expect(
       fixture.database
@@ -1922,6 +2094,7 @@ test('custody fixture prepares a real SQLite table independently of the mutable 
       [
         () => {
           initializer.mockRestore();
+
           return undefined;
         },
         () => {
@@ -1932,9 +2105,11 @@ test('custody fixture prepares a real SQLite table independently of the mutable 
               retainExpectedUnknownFixture(fixture.root, 'independent fixture close failed');
               throw error;
             }
+
             if (completed) rmSync(fixture.root, { recursive: true, force: true });
             else retainExpectedUnknownFixture(fixture.root, 'independent fixture control failed');
           }
+
           return undefined;
         },
       ],
@@ -1946,6 +2121,7 @@ test('custody fixture prepares a real SQLite table independently of the mutable 
 test('initializer creates the exact empty custody schema in a fresh SQLite database', () => {
   const database = new Database(':memory:');
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expect(() => assertServiceOperationCustodyReady(database)).toThrow(
       'Service operation custody: owned service table is absent or differs',
@@ -1968,6 +2144,7 @@ test('initializer creates the exact empty custody schema in a fresh SQLite datab
       [
         () => {
           database.close();
+
           return undefined;
         },
       ],
@@ -1980,9 +2157,11 @@ for (const contract of ['schema', 'occupied', 'transaction'] as const) {
   test(`initializer rejects ${contract} input without changing the existing SQLite state`, () => {
     const database = new Database(':memory:');
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       if (contract === 'schema')
         database.exec(serviceCustodyFixtureSql.replace('workspace_id TEXT NOT NULL', 'workspace_id BLOB NOT NULL'));
+
       if (contract === 'occupied') {
         database.exec(serviceCustodyFixtureSql);
         database
@@ -1991,14 +2170,18 @@ for (const contract of ['schema', 'occupied', 'transaction'] as const) {
           )
           .run(workspaceId, operationId, requestDigest, 'c'.repeat(64));
       }
+
       if (contract === 'transaction') database.exec('BEGIN IMMEDIATE');
+
       const before = database
         .query<{ name: string; sql: string }, []>('SELECT name,sql FROM sqlite_master ORDER BY name')
         .all();
+
       const rows =
         contract === 'occupied'
           ? database.query('SELECT * FROM agent_host_service_operation_custody').all()
           : undefined;
+
       const message =
         'Service operation custody: ' +
         (contract === 'schema'
@@ -2006,10 +2189,12 @@ for (const contract of ['schema', 'occupied', 'transaction'] as const) {
           : contract === 'occupied'
             ? 'prepared service table must be empty'
             : 'schema requires an unshared database');
+
       if (contract === 'schema') expect(() => assertServiceOperationCustodyReady(database)).toThrow(message);
       expect(() => initializeServiceOperationCustodySchema(database)).toThrow(message);
       expect(database.query('SELECT name,sql FROM sqlite_master ORDER BY name').all()).toEqual(before);
       expect(database.inTransaction).toBe(contract === 'transaction');
+
       if (rows) expect(database.query('SELECT * FROM agent_host_service_operation_custody').all()).toEqual(rows);
     } catch (error) {
       primaryFailure = { error };
@@ -2019,10 +2204,12 @@ for (const contract of ['schema', 'occupied', 'transaction'] as const) {
         [
           () => {
             if (database.inTransaction) database.exec('ROLLBACK');
+
             return undefined;
           },
           () => {
             database.close();
+
             return undefined;
           },
         ],
@@ -2036,6 +2223,7 @@ for (const role of ['request', 'prepared evidence'] as const) {
   test(`reservation rejects malformed ${role} digests before any custody write`, () => {
     const fixture = openCustodyFixture('service-invalid-digest-');
     const valid = 'c'.repeat(64);
+
     const malformed = [
       '',
       valid.slice(1),
@@ -2046,9 +2234,11 @@ for (const role of ['request', 'prepared evidence'] as const) {
       'g'.repeat(64),
       ...['\n', '\r', '\r\n', '\u2028', '\u2029'].map((ending) => valid + ending),
     ];
+
     let provenNoEffect = false;
     let closed = false;
     let failed: { error: unknown } | undefined;
+
     try {
       for (const value of malformed) {
         expect(() =>
@@ -2064,6 +2254,7 @@ for (const role of ['request', 'prepared evidence'] as const) {
           `Service operation custody: ${role === 'request' ? 'request digest' : 'prepared launch evidence digest'} is invalid`,
         );
       }
+
       expect(
         expectReturned(() =>
           readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
@@ -2079,6 +2270,7 @@ for (const role of ['request', 'prepared evidence'] as const) {
           () => {
             closeServiceOperationDatabase(fixture.database);
             closed = true;
+
             return undefined;
           },
           () => {
@@ -2088,6 +2280,7 @@ for (const role of ['request', 'prepared evidence'] as const) {
                 fixture.root,
                 'malformed digest control did not prove no effect and closed admission',
               );
+
             return undefined;
           },
         ],
@@ -2102,6 +2295,7 @@ test('persisted owner tokens must match their exact phase before a row can be re
   let completed = false;
   let closed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2113,10 +2307,13 @@ test('persisted owner tokens must match their exact phase before a row can be re
         'c'.repeat(64),
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before?.phase).toBe('launching');
+
     for (const row of [
       { phase: 'launching', token: capability, launchPid: null },
       { phase: 'launching', token: 'd'.repeat(64), launchPid: 1.5 },
@@ -2129,6 +2326,7 @@ test('persisted owner tokens must match their exact phase before a row can be re
       { phase: 'terminal', token: null, launchPid: 1 },
     ]) {
       if (row.launchPid === 0) fixture.database.exec('PRAGMA ignore_check_constraints=ON');
+
       try {
         fixture.database
           .query(
@@ -2145,6 +2343,7 @@ test('persisted owner tokens must match their exact phase before a row can be re
       } finally {
         if (row.launchPid === 0) fixture.database.exec('PRAGMA ignore_check_constraints=OFF');
       }
+
       expect(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)).toThrow(
         'Service operation custody: stored owner phase is invalid',
       );
@@ -2164,6 +2363,7 @@ test('persisted owner tokens must match their exact phase before a row can be re
         ),
       ).toEqual(before);
     }
+
     fixture.database
       .query('DELETE FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?')
       .run(fixture.workspaceId, operationId);
@@ -2180,11 +2380,13 @@ test('persisted owner tokens must match their exact phase before a row can be re
         () => {
           closeServiceOperationDatabase(fixture.database);
           closed = true;
+
           return undefined;
         },
         () => {
           if (completed && closed) rmSync(fixture.root, { recursive: true, force: true });
           else retainExpectedUnknownFixture(fixture.root, 'persisted phase control failed');
+
           return undefined;
         },
       ],
@@ -2199,6 +2401,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
   let completed = false;
   let closed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2210,6 +2413,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
         'c'.repeat(64),
       ),
     );
+
     const invalidPids = [
       0,
       -0,
@@ -2221,10 +2425,12 @@ test('record and claim reject invalid PID boundaries without changing the exact 
       -Infinity,
       Number.MAX_SAFE_INTEGER + 1,
     ];
+
     for (const stage of ['record', 'claim'] as const) {
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(before?.phase).toBe('launching');
       expect(before?.launch_pid).toBe(stage === 'record' ? null : 1);
       expect(() =>
@@ -2254,6 +2460,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
           readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
         ),
       ).toEqual(before);
+
       for (const invalidPid of invalidPids) {
         expect(() =>
           stage === 'record'
@@ -2283,6 +2490,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
           ),
         ).toEqual(before);
       }
+
       if (stage === 'record') {
         const recorded = expectReturned(() =>
           recordServiceOperationLaunchPid(
@@ -2296,15 +2504,19 @@ test('record and claim reject invalid PID boundaries without changing the exact 
             reservation.child_capability,
           ),
         );
+
         expect(recorded.launch_pid).toBe(1);
         expect(recorded.revision).toBe(reservation.revision + 1);
       }
     }
+
     const beforeUnboundClaim = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     const unbound = new Database(path.join(fixture.root, fixture.relative));
     let unboundFailure: { error: unknown } | undefined;
+
     try {
       expect(() =>
         recordServiceOperationLaunchPid(
@@ -2342,12 +2554,14 @@ test('record and claim reject invalid PID boundaries without changing the exact 
         [
           () => {
             unbound.close();
+
             return undefined;
           },
         ],
         unboundFailure,
       );
     }
+
     const claimed = expectReturned(() =>
       claimReservedServiceOperationLaunch(
         fixture.database,
@@ -2359,20 +2573,24 @@ test('record and claim reject invalid PID boundaries without changing the exact 
         reservation.child_capability,
       ),
     );
+
     handle = claimed;
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId))
         ?.phase,
     ).toBe('in_flight');
+
     const inFlight = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(() => {
       Reflect.apply(closeServiceOperationCustody, undefined, [claimed, 'launching', 'c'.repeat(64)]);
     }).toThrow('Service operation custody: close phase is invalid');
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)),
     ).toEqual(inFlight);
+
     for (const close of [
       { phase: 'prepared' as const, digest: null, message: 'phase evidence is invalid' },
       { phase: 'terminal' as const, digest: null, message: 'phase evidence is invalid' },
@@ -2388,10 +2606,13 @@ test('record and claim reject invalid PID boundaries without changing the exact 
         ),
       ).toEqual(inFlight);
     }
+
     expectReturned(() => closeServiceOperationCustody(claimed, 'prepared', 'c'.repeat(64)));
+
     const after = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(after?.phase).toBe('prepared');
     expect(after?.owner_token).toBeNull();
     expect(after?.launch_pid).toBeNull();
@@ -2449,6 +2670,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
           if (handle) closeServiceOperationCustodyHandle(handle);
           else closeServiceOperationDatabase(fixture.database);
           closed = true;
+
           return undefined;
         },
         () => {
@@ -2458,6 +2680,7 @@ test('record and claim reject invalid PID boundaries without changing the exact 
               fixture.root,
               'PID boundary control did not prove prepared custody and closed admission',
             );
+
           return undefined;
         },
       ],
@@ -2472,6 +2695,7 @@ test('reconciliation requires both the exact owner kind and request before invok
   let completed = false;
   let closed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2483,11 +2707,14 @@ test('reconciliation requires both the exact owner kind and request before invok
         'c'.repeat(64),
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(database, fixture.workspaceId, operationId),
     );
+
     expect(before?.phase).toBe('launching');
     let verifierCalls = 0;
+
     for (const identity of [
       { kind: 'release-worker' as const, digest: requestDigest },
       { kind: 'release-pack-worker' as const, digest: 'd'.repeat(64) },
@@ -2503,6 +2730,7 @@ test('reconciliation requires both the exact owner kind and request before invok
           identity.digest,
           () => {
             verifierCalls++;
+
             return { phase: 'prepared', evidence_digest: 'c'.repeat(64) };
           },
         ),
@@ -2516,6 +2744,7 @@ test('reconciliation requires both the exact owner kind and request before invok
       ).toEqual(before);
       expect(verifierCalls).toBe(0);
     }
+
     database
       .query('DELETE FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?')
       .run(fixture.workspaceId, operationId);
@@ -2532,11 +2761,13 @@ test('reconciliation requires both the exact owner kind and request before invok
         () => {
           closeServiceOperationDatabase(database);
           closed = true;
+
           return undefined;
         },
         () => {
           if (completed && closed) rmSync(fixture.root, { recursive: true, force: true });
           else retainExpectedUnknownFixture(fixture.root, 'exact reconciliation identity control failed');
+
           return undefined;
         },
       ],
@@ -2579,6 +2810,7 @@ for (const fault of [
     let closed = false;
     let primaryFailure: { error: unknown } | undefined;
     let restoreQuery: (() => void) | undefined;
+
     try {
       const reservation =
         fault.stage === 'record'
@@ -2593,29 +2825,38 @@ for (const fault of [
               ),
             )
           : undefined;
+
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       let realRecordedPid: number | bigint | undefined;
+
       if (fault.stage === 'record') {
         let afterWrite = false;
         const nativeQuery = fixture.database.query.bind(fixture.database);
+
         const query = spyOn(fixture.database, 'query').mockImplementation(
           <Result, Params extends SQLQueryBindings | SQLQueryBindings[]>(sql: string) => {
             if (afterWrite && sql.startsWith('SELECT workspace_id,owner_kind,operation_id,')) {
               afterWrite = false;
+
               const observed = nativeQuery<{ launch_pid: number | bigint }, [string, string]>(sql).get(
                 fixture.workspaceId,
                 operationId,
               );
+
               realRecordedPid = observed?.launch_pid;
+
               if (realRecordedPid === 1 || realRecordedPid === 1n)
                 sql =
                   fault.projection === 'missing'
                     ? sql + ' AND 0'
                     : sql.replace('launch_pid,', 'launch_pid+1 AS launch_pid,');
             }
+
             const statement = nativeQuery<Result, Params>(sql);
+
             if (sql.startsWith('UPDATE agent_host_service_operation_custody SET launch_pid=')) {
               return new Proxy(statement, {
                 get(target, key) {
@@ -2623,27 +2864,34 @@ for (const fault of [
                     return (...args: unknown[]) => {
                       const result: unknown = Reflect.apply(target.run.bind(target), undefined, args);
                       afterWrite = true;
+
                       return result;
                     };
+
                   const member: unknown = Reflect.get(target, key, target);
+
                   return typeof member === 'function'
                     ? (...args: unknown[]): unknown => {
                         const result: unknown = Reflect.apply(member, target, args);
+
                         return result;
                       }
                     : member;
                 },
               });
             }
+
             return statement;
           },
         );
+
         restoreQuery = () => query.mockRestore();
       } else {
         fixture.database.exec(
           `CREATE TRIGGER custody_afterimage_fault AFTER ${fault.event} ON agent_host_service_operation_custody BEGIN ${fault.action}; END`,
         );
       }
+
       expect(() =>
         reservation
           ? recordServiceOperationLaunchPid(
@@ -2667,6 +2915,7 @@ for (const fault of [
       ).toThrow('Service operation custody: ' + fault.message);
       restoreQuery?.();
       restoreQuery = undefined;
+
       if (fault.stage === 'record') expect(Number(realRecordedPid)).toBe(1);
       expect(fixture.database.inTransaction).toBe(false);
       expect(
@@ -2674,6 +2923,7 @@ for (const fault of [
           readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
         ),
       ).toEqual(before);
+
       if (fault.stage !== 'record') fixture.database.exec('DROP TRIGGER custody_afterimage_fault');
       fixture.database
         .query('DELETE FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?')
@@ -2692,16 +2942,19 @@ for (const fault of [
         [
           () => {
             restoreQuery?.();
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
             closed = true;
+
             return undefined;
           },
           () => {
             if (completed && closed) rmSync(fixture.root, { recursive: true, force: true });
             else retainExpectedUnknownFixture(fixture.root, 'post-write control failed');
+
             return undefined;
           },
         ],
@@ -2719,6 +2972,7 @@ for (const field of ['workspace_id', 'operation_id'] as const) {
     let completed = false;
     let closed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -2730,12 +2984,15 @@ for (const field of ['workspace_id', 'operation_id'] as const) {
           'c'.repeat(64),
         ),
       );
+
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       expect(before?.operation_id).toBe(operationId);
       let alteredQueries = 0;
       const value = field === 'workspace_id' ? 'd'.repeat(64) : 'another-operation';
+
       const query = spyOn(fixture.database, 'query').mockImplementation(
         <Result, Params extends SQLQueryBindings | SQLQueryBindings[]>(sql: string) => {
           if (sql.startsWith('SELECT workspace_id,owner_kind,operation_id,')) {
@@ -2745,9 +3002,11 @@ for (const field of ['workspace_id', 'operation_id'] as const) {
               `SELECT ${field === 'workspace_id' ? "'" + value + "' AS workspace_id" : 'workspace_id'},owner_kind,${field === 'operation_id' ? "'" + value + "' AS operation_id" : 'operation_id'},`,
             );
           }
+
           return nativeQuery<Result, Params>(sql);
         },
       );
+
       restoreQuery = () => query.mockRestore();
       expect(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)).toThrow(
         'Service operation custody: stored operation identity differs',
@@ -2777,16 +3036,19 @@ for (const field of ['workspace_id', 'operation_id'] as const) {
         [
           () => {
             restoreQuery?.();
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
             closed = true;
+
             return undefined;
           },
           () => {
             if (completed && closed) rmSync(fixture.root, { recursive: true, force: true });
             else retainExpectedUnknownFixture(fixture.root, 'query identity control failed');
+
             return undefined;
           },
         ],
@@ -2801,6 +3063,7 @@ test('PID recording rejects a schema changed after admission and succeeds after 
   let completed = false;
   let closed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2812,11 +3075,14 @@ test('PID recording rejects a schema changed after admission and succeeds after 
         'c'.repeat(64),
       ),
     );
+
     fixture.database.exec('ALTER TABLE agent_host_service_operation_custody ADD COLUMN unexpected TEXT');
     const before = fixture.database.query('SELECT * FROM agent_host_service_operation_custody').all();
+
     const schema = fixture.database
       .query("SELECT sql FROM sqlite_master WHERE name='agent_host_service_operation_custody'")
       .get();
+
     expect(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)).toThrow(
       'Service operation custody: owned service table is absent or differs',
     );
@@ -2872,6 +3138,7 @@ test('PID recording rejects a schema changed after admission and succeeds after 
       .query('UPDATE agent_host_service_operation_custody SET launch_pid=NULL WHERE workspace_id=? AND operation_id=?')
       .run(fixture.workspaceId, operationId);
     fixture.database.exec('ALTER TABLE agent_host_service_operation_custody DROP COLUMN unexpected');
+
     const recorded = expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -2884,6 +3151,7 @@ test('PID recording rejects a schema changed after admission and succeeds after 
         reservation.child_capability,
       ),
     );
+
     expect(recorded.launch_pid).toBe(1);
     expect(recorded.revision).toBe(reservation.revision + 1);
     fixture.database
@@ -2902,11 +3170,13 @@ test('PID recording rejects a schema changed after admission and succeeds after 
         () => {
           closeServiceOperationDatabase(fixture.database);
           closed = true;
+
           return undefined;
         },
         () => {
           if (completed && closed) rmSync(fixture.root, { recursive: true, force: true });
           else retainExpectedUnknownFixture(fixture.root, 'record schema change control failed');
+
           return undefined;
         },
       ],
@@ -2918,6 +3188,7 @@ test('PID recording rejects a schema changed after admission and succeeds after 
 test('PID recording rejects a different capability at the current revision without changing the reservation', () => {
   const fixture = openCustodyFixture('service-record-wrong-capability-');
   let completed = false;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2929,6 +3200,7 @@ test('PID recording rejects a different capability at the current revision witho
         'c'.repeat(64),
       ),
     );
+
     const recorded = expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -2941,9 +3213,11 @@ test('PID recording rejects a different capability at the current revision witho
         reservation.child_capability,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toEqual(recorded);
     expect(() =>
       recordServiceOperationLaunchPid(
@@ -2963,6 +3237,7 @@ test('PID recording rejects a different capability at the current revision witho
     completed = true;
   } finally {
     closeServiceOperationDatabase(fixture.database);
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'wrong launch capability left the reservation unverified');
   }
@@ -2972,6 +3247,7 @@ test('PID recording reports revision exhaustion and preserves the persisted rese
   const fixture = openCustodyFixture('service-revision-limit-');
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2983,12 +3259,15 @@ test('PID recording reports revision exhaustion and preserves the persisted rese
         'c'.repeat(64),
       ),
     );
+
     fixture.database
       .query('UPDATE agent_host_service_operation_custody SET revision=? WHERE workspace_id=? AND operation_id=?')
       .run(Number.MAX_SAFE_INTEGER, fixture.workspaceId, operationId);
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before?.revision).toBe(Number.MAX_SAFE_INTEGER);
 
     expect(() =>
@@ -3015,11 +3294,13 @@ test('PID recording reports revision exhaustion and preserves the persisted rese
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           if (completed) rmSync(fixture.root, { recursive: true, force: true });
           else retainExpectedUnknownFixture(fixture.root, 'revision-limit denial did not preserve the reservation');
+
           return undefined;
         },
       ],
@@ -3031,6 +3312,7 @@ test('PID recording reports revision exhaustion and preserves the persisted rese
 test('reconciliation rejects a foreign workspace binding before receipt verification or custody changes', async () => {
   const fixture = openCustodyFixture('service-reconcile-foreign-workspace-');
   let completed = false;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -3042,9 +3324,11 @@ test('reconciliation rejects a foreign workspace binding before receipt verifica
         'c'.repeat(64),
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     let verifierCalls = 0;
     await expectRejection(
       reconcileServiceOperationCustody(
@@ -3057,6 +3341,7 @@ test('reconciliation rejects a foreign workspace binding before receipt verifica
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: 'e'.repeat(64) };
         },
       ),
@@ -3069,6 +3354,7 @@ test('reconciliation rejects a foreign workspace binding before receipt verifica
     completed = true;
   } finally {
     closeServiceOperationDatabase(fixture.database);
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else retainExpectedUnknownFixture(fixture.root, 'foreign workspace binding control failed');
   }
@@ -3079,14 +3365,19 @@ test('reservation retains the original failure and rollback failure without comm
   const nativeExec = fixture.database.exec.bind(fixture.database);
   const commitError = new Error('injected reservation commit failure');
   const rollbackError = new Error('injected reservation rollback acknowledgement failure');
+
   const exec = spyOn(fixture.database, 'exec').mockImplementation((sql: string) => {
     if (sql === 'COMMIT') throw commitError;
     const result = nativeExec(sql);
+
     if (sql === 'ROLLBACK') throw rollbackError;
+
     return result;
   });
+
   try {
     let observed: unknown;
+
     try {
       reserveServiceOperationLaunch(
         fixture.database,
@@ -3099,7 +3390,9 @@ test('reservation retains the original failure and rollback failure without comm
     } catch (error) {
       observed = error;
     }
+
     expect(observed).toBeInstanceOf(AggregateError);
+
     if (!(observed instanceof AggregateError)) throw new Error('Both transaction failures must be retained.');
     expect(observed.message).toBe('Service custody transaction and rollback failed.');
     expect(observed.errors).toEqual([commitError, rollbackError]);
@@ -3126,6 +3419,7 @@ test.each([
   'reconciliation rolls back the $phase CAS when an AFTER UPDATE trigger applies $effect',
   async ({ phase, effect, error }) => {
     const fixture = openCustodyFixture();
+
     try {
       const prior = expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -3137,9 +3431,12 @@ test.each([
           'c'.repeat(64),
         ),
       );
+
       const target = 'agent_host_service_operation_custody';
+
       const update =
         effect === 'delete' ? `DELETE FROM ${target}` : `UPDATE ${target} SET evidence_digest='${'d'.repeat(64)}'`;
+
       fixture.database.exec(
         `CREATE TRIGGER change_reconciled_custody AFTER UPDATE OF phase ON ${target} ` +
           `WHEN NEW.phase='${phase}' BEGIN ${update} ` +
@@ -3156,15 +3453,19 @@ test.each([
           requestDigest,
           () => {
             if (phase === 'unknown') throw new Error('Receipt remains unresolved');
+
             return { phase: 'prepared', evidence_digest: 'c'.repeat(64) };
           },
         ),
         error,
       );
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       const { child_capability: _childCapability, ...before } = prior;
+
       try {
         expect(
           expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -3183,19 +3484,24 @@ test('legacy reserve and direct claim reject before launch and preserve the oper
   const operation = 'legacy-held-operation';
   const journal = path.join(root, '.agent/work/agent-local-release/operations', operation, 'release.json');
   const before = Buffer.from('{"operation_id":"legacy-held-operation","status":"prepared"}\n');
+
   try {
     mkdirSync(path.dirname(journal), { recursive: true });
     writeFileSync(journal, before, { flag: 'wx' });
+
     const repositoryRoot = process.env.VIDA_BUN_COVERAGE_ROOT
       ? path.resolve(process.env.VIDA_BUN_COVERAGE_ROOT, '../..')
       : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+
     const adapterFile = path.join(repositoryRoot, 'tooling/agent/release-local.ts');
     const loaded: unknown = createRequire(import.meta.url)(adapterFile);
+
     if (!isLegacyReleaseAdapter(loaded)) throw new Error('Release adapter does not expose the legacy worker APIs.');
     let launchCalls = 0;
     await expectRejection(
       loaded.reserveReleaseWorker(root, operation, () => {
         launchCalls++;
+
         return pid;
       }),
       'Legacy release worker launch lacks durable service custody; preserve the operation.',
@@ -3215,6 +3521,7 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
   for (const receiptFailure of [new Error('receipt observation failed after gate replacement'), undefined]) {
     const fixture = openCustodyFixture();
     let restoreOpen: (() => void) | undefined;
+
     try {
       expectReturned(() =>
         reserveServiceOperationLaunch(
@@ -3226,18 +3533,24 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
           'c'.repeat(64),
         ),
       );
+
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
+
       const gate = path.join(fixture.root, '.vida/storage-admission.v1.sqlite');
       let gateLost = false;
       let openedAfterGateLoss = 0;
       const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
       const watched = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
         if (gateLost && args[0] === fixture.root && args[1] === fixture.relative) openedAfterGateLoss++;
+
         return nativeOpen(...args);
       });
+
       restoreOpen = () => watched.mockRestore();
+
       const failure: unknown = await reconcileServiceOperationCustody(
         fixture.database,
         fixture.root,
@@ -3257,10 +3570,12 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
         () => undefined,
         (error: unknown) => error,
       );
+
       restoreOpen();
       restoreOpen = undefined;
       expect(openedAfterGateLoss).toBe(0);
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('Both receipt and custody errors must be retained.');
       expect(failure.message).toBe('reconciliation receipt failed and UNKNOWN custody cleanup is unresolved');
       expect(failure.errors).toHaveLength(2);
@@ -3268,13 +3583,17 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
       expect(causes[0]).toBe(receiptFailure);
       const cleanupFailure = causes[1];
       expect(cleanupFailure).toBeInstanceOf(Error);
+
       if (!(cleanupFailure instanceof Error)) throw new Error('Cleanup error must be retained.');
+
       if (receiptFailure instanceof Error)
         expect(receiptFailure.message).toBe('receipt observation failed after gate replacement');
       expect(cleanupFailure.message).toBe('Project storage admission: gate file or parent was replaced');
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       try {
         expect(
           expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -3294,6 +3613,7 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
   let inspection: Database | undefined;
   let reconciliationStarted = false;
   const receiptFailure = new Error('receipt verification failed before UNKNOWN cleanup');
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -3305,6 +3625,7 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
         'c'.repeat(64),
       ),
     );
+
     const recorded = expectReturned(() =>
       recordServiceOperationLaunchPid(
         fixture.database,
@@ -3317,14 +3638,17 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
         reservation.child_capability,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toEqual(recorded);
     fixture.database.exec(
       "CREATE TRIGGER ignore_unknown_custody_cleanup BEFORE UPDATE ON agent_host_service_operation_custody WHEN NEW.phase='unknown' BEGIN SELECT RAISE(IGNORE); END",
     );
     reconciliationStarted = true;
+
     const failure: unknown = await reconcileServiceOperationCustody(
       fixture.database,
       fixture.root,
@@ -3340,7 +3664,9 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
       () => undefined,
       (error: unknown) => error,
     );
+
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('Receipt and UNKNOWN cleanup failures must be retained.');
     expect(failure.message).toBe('reconciliation receipt failed and UNKNOWN custody cleanup is unresolved');
     expect(failure.errors).toHaveLength(2);
@@ -3350,9 +3676,11 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
     });
 
     inspection = new Database(path.join(fixture.root, fixture.relative));
+
     const persisted = inspection
       .query('SELECT * FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?')
       .get(fixture.workspaceId, operationId);
+
     expect(persisted).toEqual(before);
     expect(persisted).toMatchObject({
       phase: 'launching',
@@ -3362,6 +3690,7 @@ test('UNKNOWN cleanup reports a trigger-blocked CAS and retains the launching ro
     });
   } finally {
     inspection?.close();
+
     if (!reconciliationStarted) closeServiceOperationDatabase(fixture.database);
     retainExpectedUnknownFixture(fixture.root, 'trigger-blocked UNKNOWN cleanup preserved the launching owner');
   }

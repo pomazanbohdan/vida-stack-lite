@@ -9,6 +9,7 @@ test('function inventory preserves stable identities, source coordinates, and de
     '  return inner();',
     '}',
   ].join('\n');
+
   const rows = functionInventory(source, 'src/subject.ts');
   assert.deepEqual(
     rows.map(({ identity, name }) => ({ identity, name })),
@@ -39,6 +40,7 @@ test('function inventory names bindings, methods, private methods, and anonymous
     'const item = { run() { return 1; } }; class Box { #secret() { return 2; } expose() { return this.#secret(); } } const fn = () => 3;',
     'src/names.ts',
   );
+
   assert.deepEqual(
     rows.map((row) => row.name),
     ['method:run', 'method:#secret', 'method:expose', 'binding:fn'],
@@ -67,7 +69,9 @@ test('function inventory rejects parsed ASTs without function or body locations'
       ],
     },
   };
+
   assert.throws(() => functionInventory('', 'src/broken.ts', noFunctionLocation), /AST function location is missing/u);
+
   const noBodyLocation = {
     type: 'File',
     program: {
@@ -84,6 +88,7 @@ test('function inventory rejects parsed ASTs without function or body locations'
       ],
     },
   };
+
   assert.throws(() => functionInventory('', 'src/broken.ts', noBodyLocation), /AST function location is missing/u);
 });
 

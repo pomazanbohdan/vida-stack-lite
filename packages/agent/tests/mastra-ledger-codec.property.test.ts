@@ -19,8 +19,10 @@ const requiredKeys = [
   'items',
   'completed',
 ] as const;
+
 const optionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
 const text = fc.oneof(fc.string({ maxLength: 40 }), fc.constantFrom('', 'ї🚀', '\n"\\', '__proto__'));
+
 const model = fc.record({
   workspace: text,
   work: text,
@@ -71,10 +73,13 @@ function parameters(scenario: string, seed: number) {
   // The property helper reports seed and shrink path; replay only the named scenario.
   const replayScenario = process.env.VIDA_CODEC_PROPERTY_SCENARIO;
   const replayPath = process.env.VIDA_CODEC_PROPERTY_PATH;
+
   if ((replayScenario === undefined) !== (replayPath === undefined))
     throw new Error('Codec property replay requires both scenario and shrink path.');
+
   if (replayScenario !== undefined && !['roundtrip', 'shape', 'attempt'].includes(replayScenario))
     throw new Error('Unknown codec property replay scenario.');
+
   return {
     seed,
     numRuns: 128,
@@ -98,6 +103,7 @@ test('ledger codec property: roundtrip preserves independent projection, presenc
       expect(Object.isFrozen(parsed.completed)).toBe(true);
       expect(parsed.items).not.toBe(input.items);
       expect(parsed.completed).not.toBe(input.completed);
+
       for (const [index, wave] of parsed.completed.entries()) {
         expect(Object.isFrozen(wave)).toBe(true);
         expect(Object.isFrozen(wave.items)).toBe(true);
@@ -105,7 +111,9 @@ test('ledger codec property: roundtrip preserves independent projection, presenc
         expect(wave).not.toBe(input.completed[index]);
         expect(wave.items).not.toBe(input.completed[index]?.items);
       }
+
       input.items.push(null);
+
       for (const wave of input.completed) wave.items.push(null);
       input.completed.length = 0;
       input.work_id = 'changed after parse';
@@ -137,6 +145,7 @@ test('ledger codec property: invalid attempt values fail at the canonical or pos
     fc.integer({ min: -65536, max: 0 }),
     fc.constantFrom(0.5, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity, -Infinity),
   );
+
   assertProperty(
     fc.property(model, invalidAttempt, (value, attempt) => {
       expect(() => parseMastraSessionLedgerState({ ...inputFor(value), attempt })).toThrow();

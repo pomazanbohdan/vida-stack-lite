@@ -53,6 +53,7 @@ export interface UnifiedDatabaseImage {
 }
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+
 const existingMergeBindingSchema = z.strictObject({
   schema: z.literal('VidaExistingStorageMerge/v1'),
   operation_id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
@@ -62,6 +63,7 @@ const existingMergeBindingSchema = z.strictObject({
   source_host_digest: hash,
   source_mastra_digest: hash,
 });
+
 export const unifiedDatabaseImageSchema = z.strictObject({
   schema: z.literal('VidaUnifiedWorkspaceImage/v1'),
   binding: existingMergeBindingSchema,
@@ -75,6 +77,7 @@ export const unifiedDatabaseImageSchema = z.strictObject({
   host_rows_digest: hash,
   mastra_rows_digest: hash,
 });
+
 export const workspaceBootstrapBindingSchema = z.strictObject({
   schema: z.literal('VidaWorkspaceBootstrap/v1'),
   operation_id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
@@ -85,7 +88,9 @@ export const workspaceBootstrapBindingSchema = z.strictObject({
   authority_digest: hash,
   token_digest: hash,
 });
+
 export type WorkspaceBootstrapBinding = z.infer<typeof workspaceBootstrapBindingSchema>;
+
 export const initialWorkspaceImageSchema = z.strictObject({
   schema: z.literal('VidaInitialWorkspaceImage/v1'),
   binding: workspaceBootstrapBindingSchema,
@@ -111,6 +116,7 @@ export const initialWorkspaceImageSchema = z.strictObject({
     .min(1)
     .max(1024),
 });
+
 export type InitialWorkspaceDatabaseImage = z.infer<typeof initialWorkspaceImageSchema>;
 
 export function validateUnifiedDatabaseImage(value: unknown): UnifiedDatabaseImage {
@@ -121,10 +127,12 @@ export function validateUnifiedDatabaseImage(value: unknown): UnifiedDatabaseIma
     bytes.byteLength === image.size && digest(bytes) === image.sha256,
     'unified image bytes or digest differ',
   );
+
   return Object.freeze(image);
 }
 
 type SchemaObject = { type: string; name: string; table_name: string; sql: string | null };
+
 type SqlValue = null | string | number | bigint | Uint8Array;
 
 function requireMerge(ok: unknown, message: string): asserts ok {
@@ -137,6 +145,7 @@ function quoteSqlIdentifier(value: string): string {
 
 function canonicalIntegerValue(value: number | bigint): { integer_decimal: string } {
   requireMerge(typeof value === 'bigint' || Number.isSafeInteger(value), 'SQLite integer is not safely representable');
+
   return { integer_decimal: BigInt(value).toString() };
 }
 
@@ -156,10 +165,12 @@ function openImage(image: ClosedDatabaseImage, label: string): Database {
   const copy = Buffer.from(image.bytes);
   // sqlite3_deserialize requires rollback-mode headers. Keep the bound raw image unchanged.
   // https://www.sqlite.org/c3ref/deserialize.html
+
   if (copy[18] === 2 && copy[19] === 2) {
     copy[18] = 1;
     copy[19] = 1;
   }
+
   return Database.deserialize(copy, readonlySqliteOptions);
 }
 
@@ -179,7 +190,9 @@ function tableNames(objects: readonly SchemaObject[]): string[] {
 function canonicalSqlValues(values: readonly SqlValue[]): unknown[] {
   return values.map((value) => {
     if (value instanceof Uint8Array) return { blob_base64: Buffer.from(value).toString('base64') };
+
     if (typeof value === 'bigint') return canonicalIntegerValue(value);
+
     return value;
   });
 }
@@ -191,22 +204,28 @@ function canonicalSequenceRows(rows: readonly SequenceRow[]): unknown[] {
 /** Stable logical closure, including exact BLOB bytes, integer values, and row multiplicity. */
 function rowsDigest(database: Database, names: readonly string[]): string {
   const parts: unknown[] = [];
+
   for (const name of names) {
     const quoted = quoteSqlIdentifier(name);
+
     const columns = database
       .query<{ name: string; hidden: number | bigint }, []>('PRAGMA table_xinfo(' + quoted + ')')
       .all()
       .filter((column) => BigInt(column.hidden) !== 1n)
       .map((c) => c.name);
+
     requireMerge(columns.length > 0, 'table has no columns: ' + name);
+
     const selected = database
       .query('SELECT ' + columns.map(quoteSqlIdentifier).join(',') + ' FROM ' + quoted)
       .values() as SqlValue[][];
+
     const ordered = selected.map((row) => canonicalJson(canonicalSqlValues(row))).sort();
     parts.push({ name, columns, rows: ordered });
   }
   // Rows have already passed their own canonicalization and native count bounds.
   // The aggregate is not one public ingress document; retain the common byte cap.
+
   return digest(Buffer.from(canonicalJsonWithNodeLimit(parts, 0, MAX_CANONICAL_BYTES), 'utf8'));
 }
 
@@ -224,12 +243,15 @@ function insertSql(table: string, columns: readonly string[]): string {
 
 function tableColumns(database: Database, table: string): string[] {
   const quoted = quoteSqlIdentifier(table);
+
   const columns = database
     .query<{ name: string; hidden: number | bigint }, []>('PRAGMA table_xinfo(' + quoted + ')')
     .all()
     .filter((column) => BigInt(column.hidden) === 0n)
     .map((column) => column.name);
+
   requireMerge(columns.length > 0, 'table has no insertable columns: ' + table);
+
   return columns;
 }
 
@@ -238,6 +260,7 @@ function sequenceRows(
   tables: readonly string[],
 ): { readonly name: string; readonly seq: number | bigint }[] {
   const exists = database.query("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").get();
+
   if (!exists) return [];
   const all = database.query<{ name: string; seq: number | bigint }, []>('SELECT name,seq FROM sqlite_sequence').all();
   const selected = new Set(tables);
@@ -245,12 +268,15 @@ function sequenceRows(
     all.every((row) => selected.has(row.name)),
     'sqlite_sequence has an unowned table row',
   );
+
   return all.sort((a, b) => a.name.localeCompare(b.name));
 }
+
 type SequenceRow = ReturnType<typeof sequenceRows>[number];
 
 function assertNoSchemaCollision(host: readonly SchemaObject[], mastra: readonly SchemaObject[]): void {
   const names = new Set(host.map((object) => object.name.toLocaleLowerCase('en-US')));
+
   for (const object of mastra)
     requireMerge(
       !names.has(object.name.toLocaleLowerCase('en-US')),
@@ -294,6 +320,7 @@ async function inspectExistingMergeInputs(host: Database, mastra: Database): Pro
     'supported Host and Mastra tables exceed total row bound',
   );
   requireMerge(integrityOk(host) && integrityOk(mastra), 'an input image fails integrity_check');
+
   return {
     hostSchema,
     mastraSchema,
@@ -315,6 +342,7 @@ async function addPinnedSchemaToHostClone(
   const errors: unknown[] = [];
   let outcome: { ok: true; value: Uint8Array } | { ok: false; error: unknown };
   let storage: LibSQLStore | undefined;
+
   try {
     const client = createInMemoryBunSqliteClient(prepared);
     storage = new LibSQLStore({ id: storageId, client });
@@ -332,18 +360,23 @@ async function addPinnedSchemaToHostClone(
         errors.push(error);
       }
     }
+
     try {
       prepared.close(true);
     } catch (error) {
       errors.push(error);
     }
   }
+
   if (!outcome.ok) {
     if (errors.length === 0) return outcome;
+
     return { ok: false, error: new AggregateError([outcome.error, ...errors], aggregateMessage) };
   }
+
   if (errors.length > 0)
     return { ok: false, error: errors.length === 1 ? errors[0] : new AggregateError(errors, aggregateMessage) };
+
   return outcome;
 }
 
@@ -363,8 +396,10 @@ function importMastraRows(
       const quoted = quoteSqlIdentifier(table);
       const statement = target.query(insertSql(table, columns));
       let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
       try {
         const selected = columns.map(quoteSqlIdentifier).join(',');
+
         for (const row of mastra.query('SELECT ' + selected + ' FROM ' + quoted).values() as SqlValue[][]) {
           statement.run(...row);
         }
@@ -379,24 +414,30 @@ function importMastraRows(
         );
       }
     }
+
     if (target.query("SELECT name FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").get()) {
       const sequenceByName = new Map(sequences.map((entry) => [entry.name, entry.seq]));
+
       for (const table of tables) {
         target.query('DELETE FROM sqlite_sequence WHERE name=?').run(table);
         const seq = sequenceByName.get(table);
+
         if (seq !== undefined) target.query('INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)').run(table, seq);
       }
     }
+
     target.exec(
       'CREATE TABLE ' +
         migrationTable +
         '(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL,digest TEXT NOT NULL)',
     );
+
     const payload = canonicalJson({
       ...binding,
       host_rows_digest: hostRowsDigest,
       mastra_rows_digest: mastraRowsDigest,
     });
+
     target
       .query('INSERT INTO ' + migrationTable + ' VALUES(1,?,?)')
       .run(payload, canonicalJsonDigest(JSON.parse(payload)));
@@ -408,6 +449,7 @@ function assertEmptyServiceOperationCustody(database: Database): void {
   const count = database
     .query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM agent_host_service_operation_custody')
     .get()?.count;
+
   requireMerge(count !== undefined && BigInt(count) === 0n, 'new service custody table contains operational rows');
 }
 
@@ -421,23 +463,28 @@ function assertMergedRowsAndSchema(target: Database, inventory: ExistingMergeInv
     'Mastra logical rows differ after import',
   );
   const targetSequences = sequenceRows(target, [...inventory.hostTables, ...inventory.mastraTables]);
+
   const expectedSequences = [...inventory.hostSequences, ...inventory.mastraSequences].sort((a, b) =>
     a.name.localeCompare(b.name),
   );
+
   requireMerge(
     canonicalJson(canonicalSequenceRows(targetSequences)) === canonicalJson(canonicalSequenceRows(expectedSequences)),
     'Host and Mastra ID sequences changed during merge',
   );
   requireMerge(integrityOk(target), 'integrity check failed');
   const finalSchema = schema(target);
+
   const hostOnlyNames = new Set([
     ...inventory.pinned.map((entry) => entry.name),
     'agent_host_service_operation_custody',
   ]);
+
   const hostOnly = finalSchema.filter((object) => object.name !== migrationTable && !hostOnlyNames.has(object.name));
   requireMerge(canonicalJson(hostOnly) === canonicalJson(inventory.hostSchema), 'Host schema changed during merge');
   assertServiceOperationCustodyReady(target);
   assertEmptyServiceOperationCustody(target);
+
   return finalSchema;
 }
 
@@ -458,16 +505,19 @@ export async function prepareUnifiedExistingStorageImage(
   let target: Database | undefined;
   let outcome: { ok: true; value: UnifiedDatabaseImage } | { ok: false; error: unknown };
   const closeErrors: unknown[] = [];
+
   try {
     host = openImage(hostImage, 'Host');
     mastra = openImage(mastraImage, 'Mastra');
     const inventory = await inspectExistingMergeInputs(host, mastra);
     const hostClone = Database.deserialize(Buffer.from(host.serialize()), sqliteOptions);
+
     const pinned = await addPinnedSchemaToHostClone(
       hostClone,
       'vida-existing-storage-schema-merge',
       'pinned schema initialization and close failed',
     );
+
     if (!pinned.ok) throw pinned.error;
     const withPinnedSchema = pinned.value;
     target = Database.deserialize(Buffer.from(withPinnedSchema), sqliteOptions);
@@ -477,15 +527,19 @@ export async function prepareUnifiedExistingStorageImage(
       'SQLite schema encoding is unsupported',
     );
     const bufferEncoding = schemaEncoding === 'UTF-8' ? 'utf8' : 'utf16le';
+
     const expectedCloneSchema = [...inventory.hostSchema, ...inventory.pinned].sort((a, b) => {
       const left = Buffer.from(a.type + '\0' + a.name, bufferEncoding);
       const right = Buffer.from(b.type + '\0' + b.name, bufferEncoding);
+
       if (schemaEncoding === 'UTF-16be') {
         left.swap16();
         right.swap16();
       }
+
       return Buffer.compare(left, right);
     });
+
     requireMerge(
       canonicalJson(schema(target)) === canonicalJson(expectedCloneSchema),
       'cloned Host plus pinned schema closure differs',
@@ -503,6 +557,7 @@ export async function prepareUnifiedExistingStorageImage(
     const finalSchema = assertMergedRowsAndSchema(target, inventory);
     const finalBytes = Buffer.from(target.serialize());
     requireMerge(finalBytes.byteLength <= maxInputBytes, 'unified image exceeds bounded journal capacity');
+
     const image: UnifiedDatabaseImage = Object.freeze({
       schema: 'VidaUnifiedWorkspaceImage/v1',
       binding: Object.freeze({ ...binding }),
@@ -513,6 +568,7 @@ export async function prepareUnifiedExistingStorageImage(
       host_rows_digest: inventory.hostRowsDigest,
       mastra_rows_digest: inventory.mastraRowsDigest,
     });
+
     outcome = { ok: true, value: image };
   } catch (error) {
     outcome = { ok: false, error };
@@ -521,12 +577,15 @@ export async function prepareUnifiedExistingStorageImage(
     closeDatabase(host, closeErrors);
     closeDatabase(mastra, closeErrors);
   }
+
   if (!outcome.ok) {
     if (closeErrors.length > 0)
       throw new AggregateError([outcome.error, ...closeErrors], 'existing merge and database close failed');
     throw outcome.error;
   }
+
   if (closeErrors.length > 0) throw new AggregateError(closeErrors, 'existing merge database close failed');
+
   return outcome.value;
 }
 
@@ -540,14 +599,17 @@ function closeDatabase(database: Database | undefined, errors: unknown[]): void 
 
 async function capturePinnedMastraInventoryAsync(): Promise<SchemaObject[]> {
   const database = new Database(undefined, sqliteOptions);
+
   const outcome = await addPinnedSchemaToHostClone(
     database,
     'vida-pinned-mastra-inventory',
     'pinned inventory preparation and close failed',
   );
+
   if (!outcome.ok) throw outcome.error;
   const closed = Database.deserialize(Buffer.from(outcome.value), readonlySqliteOptions);
   let catalogOutcome: DatabaseWorkOutcome<SchemaObject[]>;
+
   try {
     const objects = schema(closed);
     requireMerge(objects.length <= maxTables * 8 && tableNames(objects).length > 0, 'pinned inventory exceeds bounds');
@@ -555,6 +617,7 @@ async function capturePinnedMastraInventoryAsync(): Promise<SchemaObject[]> {
   } catch (error) {
     catalogOutcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseClose(
     closed,
     catalogOutcome,
@@ -569,6 +632,7 @@ function tableCount(database: Database, table: string): number {
   requireMerge(row !== null, 'table count unavailable: ' + table);
   const count = BigInt(row.count);
   requireMerge(count <= BigInt(maxRows), 'table count is unsupported: ' + table);
+
   return Number(count);
 }
 

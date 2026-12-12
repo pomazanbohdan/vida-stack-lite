@@ -7,6 +7,7 @@ import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-re
 import { validateConfiguredFrontierReceiptStructure } from './delivered-work-continuation-repair.js';
 
 const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
+
 function requireRecovery(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`failed prewriter recovery: ${message}`);
 }
@@ -43,10 +44,12 @@ export function validateFailedPrewriterRecoveryBasis(input: {
   );
   const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id);
   const claims = ledger.claims.filter((item) => item.ticket_id === work.lease!.ticket_id && item.status === 'active');
+
   const resources = [
     'execution:' + identity.work_id,
     ...original.prior_work.binding.implementation_paths.map((file) => 'file:' + file),
   ].sort();
+
   requireRecovery(
     ticket?.status === 'active' &&
       ticket.thread_id === nativeSessionHandle &&
@@ -101,6 +104,7 @@ export function validateFailedPrewriterRecoveryBasis(input: {
       journal.items.length === original.successor_journal.items.length,
     'same-attempt readonly frontier or completed prefix differs',
   );
+
   for (const [index, item] of journal.items.entries()) {
     const observation = item.observation && parseSessionBridgeObservation(item.observation);
     requireRecovery(

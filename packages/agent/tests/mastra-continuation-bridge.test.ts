@@ -37,6 +37,7 @@ import type { SessionEngineBinding } from '../src/orchestration/session-engine-s
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots = new Set<string>();
+
 afterEach(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
   roots.clear();
@@ -46,15 +47,18 @@ function scope(
   entries: readonly { path: string; exists: boolean; bytes: number; sha256: string }[],
 ): ScopedSourceSnapshot {
   const body: Pick<ScopedSourceSnapshot, 'schema' | 'entries'> = { schema: 'ScopedSourceSnapshot/v1', entries };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
 function completedObservations(wave: MastraSessionLedgerState['completed'][number]): SessionBridgeObservation[] {
   const observations: SessionBridgeObservation[] = [];
+
   for (const item of wave.items) {
     if (item.observation === null) throw new Error('completed fixture wave lacks its report');
     observations.push(item.observation);
   }
+
   return observations;
 }
 
@@ -75,9 +79,12 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture source map');
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}');
+
   const config = loadRuntimeConfig(root),
     configuredProject = config.projects[0];
+
   if (!configuredProject) throw new Error('fixture project is missing');
+
   const project = configuredProject.project_id,
     workId = 'continuation-work',
     attempt = 4,
@@ -100,8 +107,10 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     plan = compileDevelopmentWorkflow(config, selection.team, workflowId, selection.risk_flags, 'high'),
     boundaryWave = plan.waves.findIndex((wave) => wave.some((stage) => stage.id === 'review_source_prewrite')),
     developerWave = plan.waves.findIndex((wave) => wave.some((stage) => stage.kind === 'develop'));
+
   expect(boundaryWave).toBeGreaterThanOrEqual(0);
   expect(developerWave).toBe(boundaryWave + 1);
+
   if (boundaryWave < 0 || developerWave < 0) throw new Error('configured workflow boundary is missing');
 
   const workItem = {
@@ -125,7 +134,9 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       runtime_code_paths: [],
     },
     intakeBytes = Buffer.from(JSON.stringify(intake));
+
   writeFileSync(path.join(root, 'accepted-intake.json'), intakeBytes);
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: deriveWorkspaceId(config.repository.repository_id, root),
@@ -208,6 +219,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       },
     ],
   };
+
   const input = parseSessionBridgeRunState({
     work_id: workId,
     attempt,
@@ -217,9 +229,12 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     selection,
     observations: [],
   });
+
   const beforeEntry = originalScope.entries[0],
     afterEntry = currentScope.entries[0];
+
   if (!beforeEntry || !afterEntry) throw new Error('fixture source scope entry is missing');
+
   const ledger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: work.workspace_id,
@@ -236,7 +251,9 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     operations: [],
     retirements: [],
   };
+
   const successorLedger: CoordinationLedger = { ...ledger, revision: ledger.revision + 1 };
+
   const requestFor = (
     waveIndex: number,
     action: Parameters<typeof buildSessionBridgeRequest>[0]['action'],
@@ -254,11 +271,14 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       configuredContext: configuredContextForStage(root, config, workflowId, action.stage_id, context),
       priorResults,
     });
+
   const completed: MastraSessionLedgerState['completed'][number][] = [];
   const originalObservations = [...input.observations];
+
   for (let waveIndex = 0; waveIndex < boundaryWave; waveIndex++) {
     const actions = sessionActionsForWave(config, selection, oldContext, workflowId, waveIndex, [], undefined, 'high');
     expect(actions.length).toBeGreaterThan(0);
+
     const items = actions.map((action) => {
       const request = requestFor(waveIndex, action, oldContext, priorConfigDigest, originalObservations),
         summary = `Original completed wave ${waveIndex}`,
@@ -273,11 +293,15 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: [],
         };
+
       return { request, issue_id: observation.issue_id, observation };
     });
+
     completed.push({ step_id: `wave-${waveIndex}`, items });
+
     for (const item of items) originalObservations.push(item.observation);
   }
+
   const developerAction = sessionActionsForWave(
     config,
     selection,
@@ -288,7 +312,9 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     undefined,
     'high',
   )[0];
+
   if (!developerAction) throw new Error('configured developer action is missing');
+
   const oldDeveloperRequest = requestFor(
       boundaryWave,
       developerAction,
@@ -494,16 +520,21 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     };
 
   const boundaryStepId = journal.step_id;
+
   if (boundaryStepId === null) throw new Error('configured frontier step is missing');
   const waveContexts: Record<string, unknown> = { input };
   let currentObservations: SessionBridgeObservation[] = [];
+
   let persistedStatus = 'suspended',
     suspendedPaths = { [boundaryStepId]: [boundaryWave] };
+
   if (afterBoundary) {
     let prefixState = input;
+
     for (const wave of completed) {
       const observations = completedObservations(wave),
         output = { ...prefixState, observations: [...prefixState.observations, ...observations] };
+
       waveContexts[wave.step_id] = {
         status: 'success',
         payload: prefixState,
@@ -513,8 +544,10 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       };
       prefixState = output;
     }
+
     const boundaryObservations: SessionBridgeObservation[] = currentRequests.map((currentRequest, index) => {
         const summary = `Current prewriter report ${index}`;
+
         return {
           schema: 'VidaSessionObservation/v1',
           action_id: currentRequest.action_id,
@@ -533,6 +566,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
         scope_digest: currentScope.digest,
         observations: [...prefixState.observations, ...boundaryObservations],
       };
+
     currentObservations = boundaryObservations;
     waveContexts[boundaryStepId] = {
       status: 'success',
@@ -541,6 +575,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       resumePayload: { observations: boundaryObservations },
       output: boundaryOutput,
     };
+
     const laterActions = sessionActionsForWave(
         config,
         selection,
@@ -558,6 +593,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
         ([, wave]) => !wave.every((stage) => stage.assignments.length === 0),
       ),
       executionIndex = executedWaves.findIndex(([index]) => index === developerWave);
+
     waveContexts[`wave-${developerWave}`] = {
       status: 'suspended',
       payload: boundaryOutput,
@@ -566,11 +602,14 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     persistedStatus = 'suspended';
     suspendedPaths = { [`wave-${developerWave}`]: [executionIndex] };
   }
+
   if (!afterBoundary) {
     let state = input;
+
     for (const wave of completed) {
       const observations = completedObservations(wave),
         output = { ...state, observations: [...state.observations, ...observations] };
+
       waveContexts[wave.step_id] = {
         status: 'success',
         payload: state,
@@ -580,18 +619,22 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       };
       state = output;
     }
+
     waveContexts[boundaryStepId] = {
       status: 'suspended',
       payload: state,
       suspendPayload: { requests: [oldDeveloperRequest] },
     };
   }
+
   const persisted = { runId, status: persistedStatus, context: waveContexts, suspendedPaths },
     databasePath = path.join(root, config.control.work_root, 'mastra-workflows.v1.sqlite');
+
   mkdirSync(path.dirname(databasePath), { recursive: true });
   mkdirSync(path.join(root, '.agent', 'work'), { recursive: true });
   writeFileSync(path.join(root, '.agent', 'work', 'mastra-workflows.v1.sqlite'), 'old-config decoy');
   const database = new Database(databasePath, { create: true, strict: true });
+
   try {
     database.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot TEXT)');
     database
@@ -600,6 +643,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
   } finally {
     database.close();
   }
+
   return {
     root,
     databasePath,
@@ -623,11 +667,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('fixture snapshot member must be an object');
+
   return value;
 }
 
 function array(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new Error('fixture snapshot member must be an array');
+
   return value;
 }
 
@@ -638,6 +684,7 @@ function rewritePersisted(
   const changed = record(structuredClone(fixtureValue.persisted));
   mutate(changed);
   const database = new Database(fixtureValue.databasePath, { strict: true });
+
   try {
     database
       .query('UPDATE mastra_workflow_snapshot SET snapshot=? WHERE run_id=?')
@@ -669,6 +716,7 @@ test('configured continuation accepts only the completed current wave and resume
   const value = fixture({ afterBoundary: true }),
     first = readConfiguredContinuationSessionEngineSnapshot(value.binding, value.receipt),
     restarted = readConfiguredContinuationSessionEngineSnapshot(value.binding, value.receipt);
+
   expect(first).toEqual(restarted);
   expect(first.run_id).toBe(value.runId);
   expect(first.step_id).toBe(`wave-${value.developerWave}`);
@@ -709,14 +757,17 @@ test('configured continuation rejects original input or successful prefix drift 
         wave = record(context['wave-0']),
         output = record(wave['output']),
         observations = array(output['observations']);
+
       record(observations[0])['summary'] = 'changed old prefix';
     },
     (snapshot) => {
       const context = record(snapshot['context']),
         input = record(context['input']);
+
       context[`wave-${String(input['attempt'])}`] = { status: 'success' };
     },
   ];
+
   for (const mutate of mutations) {
     const value = fixture({ afterBoundary: true });
     rewritePersisted(value, (snapshot) => mutate(snapshot, value));
@@ -729,21 +780,25 @@ test('configured continuation rejects partial, failed, mismatched and stale-dige
     (snapshot, value) => {
       const wave = record(record(snapshot['context'])[`wave-${value.boundaryWave}`]),
         resumePayload = record(wave['resumePayload']);
+
       array(resumePayload['observations']).pop();
     },
     (snapshot, value) => {
       const wave = record(record(snapshot['context'])[`wave-${value.boundaryWave}`]),
         observations = array(record(wave['resumePayload'])['observations']);
+
       record(observations[0])['status'] = 'reported_failed';
     },
     (snapshot, value) => {
       const wave = record(record(snapshot['context'])[`wave-${value.boundaryWave}`]),
         observations = array(record(wave['resumePayload'])['observations']);
+
       record(observations[0])['action_id'] = 'f'.repeat(64);
     },
     (snapshot, value) => {
       const wave = record(record(snapshot['context'])[`wave-${value.boundaryWave}`]),
         observations = array(record(wave['resumePayload'])['observations']);
+
       record(observations[0])['output_digest'] = 'e'.repeat(64);
     },
     (snapshot, value) => {
@@ -753,9 +808,11 @@ test('configured continuation rejects partial, failed, mismatched and stale-dige
     (snapshot, value) => {
       const wave = record(record(snapshot['context'])[`wave-${value.boundaryWave}`]),
         scope = record(record(value.receipt.prior_journal)['source_scope']);
+
       record(wave['output'])['scope_digest'] = scope['digest'];
     },
   ];
+
   for (const mutate of mutations) {
     const value = fixture({ afterBoundary: true });
     rewritePersisted(value, (snapshot) => mutate(snapshot, value));

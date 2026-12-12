@@ -16,6 +16,7 @@ test('module URL shape preserves parsed node identity and exact literal spelling
   const node = parser.parseExpression("new URL('../file%20name.json?raw#fragment', import.meta.url)", {
     sourceType: 'module',
   });
+
   if (node.type !== 'NewExpression' || node.arguments[1]?.type !== 'MemberExpression')
     throw new Error('Expected parsed URL member fixture.');
   const resource = moduleUrlResourceShape(node);
@@ -29,6 +30,7 @@ test('module URL shape preserves parsed node identity and exact literal spelling
 test('module URL shape refuses nonliteral, computed, wrapped and incomplete forms', () => {
   expect(moduleUrlResourceShape(undefined)).toBeNull();
   expect(moduleUrlResourceShape(null)).toBeNull();
+
   for (const source of [
     'URL',
     "URL('../file.json', import.meta.url)",
@@ -64,6 +66,7 @@ test('shared identifier and import-meta guards require exact node kinds and name
   expect(isImportMetaProperty(identifier)).toBe(false);
   expect(isImportMetaProperty(undefined)).toBe(false);
   expect(isImportMetaProperty(null)).toBe(false);
+
   if (meta.type !== 'MetaProperty') throw new Error('Expected parsed import-meta fixture.');
   expect(isImportMetaProperty({ ...meta, meta: { ...meta.meta, name: 'new' } })).toBe(false);
   expect(isImportMetaProperty({ ...meta, property: { ...meta.property, name: 'other' } })).toBe(false);
@@ -87,32 +90,41 @@ test('directory anchor set owns only the original parsed URL locator node', () =
     "import { fileURLToPath } from 'node:url'; const bundleRoot=fileURLToPath(new URL('../',import.meta.url));",
     { sourceType: 'module' },
   );
+
   const declaration = tree.program.body[1];
+
   if (declaration?.type !== 'VariableDeclaration') throw new Error('Expected locator declaration fixture.');
   const init = declaration.declarations[0]?.init;
+
   if (init?.type !== 'CallExpression') throw new Error('Expected locator decoder fixture.');
   const url = init.arguments[0];
+
   if (url?.type !== 'NewExpression') throw new Error('Expected locator URL fixture.');
   const anchors = moduleDirectoryAnchorCalls(tree, 'vida-agent/bin/bun.ts');
   expect(anchors.size).toBe(1);
   expect(anchors.has(url)).toBe(true);
   expect(anchors.has({ ...url })).toBe(false);
 });
+
 test('directory anchor facts retain every same-name const candidate in source order', () => {
   const tree = parser.parse(
     "import { fileURLToPath } from 'node:url'; const bundleRoot=fileURLToPath(new URL('../',import.meta.url)); const otherRoot=fileURLToPath(new URL('../',import.meta.url));",
     { sourceType: 'module' },
   );
+
   const first = tree.program.body[1];
   const second = tree.program.body[2];
+
   if (first?.type !== 'VariableDeclaration' || second?.type !== 'VariableDeclaration')
     throw new Error('Expected same-name locator candidates.');
   const firstUrl = first.declarations[0]?.init;
   const secondUrl = second.declarations[0]?.init;
+
   if (firstUrl?.type !== 'CallExpression' || secondUrl?.type !== 'CallExpression')
     throw new Error('Expected decoder calls.');
   const firstNode = firstUrl.arguments[0];
   const secondNode = secondUrl.arguments[0];
+
   if (firstNode?.type !== 'NewExpression' || secondNode?.type !== 'NewExpression')
     throw new Error('Expected URL locator nodes.');
   second.declarations[0]!.id = first.declarations[0]!.id;
@@ -124,9 +136,11 @@ test('directory anchor facts retain every same-name const candidate in source or
   expect([...anchors][0]).toBe(firstNode);
   expect([...anchors][1]).toBe(secondNode);
 });
+
 test('directory anchor facts deny a foreign Program and reuse the same Program facts', () => {
   const source =
     "import { fileURLToPath } from 'node:url'; const bundleRoot=fileURLToPath(new URL('../',import.meta.url));";
+
   const tree = parser.parse(source, { sourceType: 'module' });
   const foreignTree = parser.parse(source, { sourceType: 'module' });
   const facts = moduleDeclarationFacts(tree);
@@ -137,23 +151,29 @@ test('directory anchor facts deny a foreign Program and reuse the same Program f
   expect(moduleDirectoryAnchorCalls(foreignTree, 'vida-agent/bin/bun.ts', facts).size).toBe(0);
   expect(moduleDeclarationFacts(parser.parseExpression('bundleRoot'), facts).program).toBeNull();
 });
+
 test('admitted import scan reads direct module declarations once per parsed invocation', () => {
   let directModuleBodyScans = 0;
+
   const countingParser = {
     ...parser,
     parse: (...args: Parameters<typeof parser.parse>) => {
       const tree = parser.parse(...args);
+
       const body = new Proxy(tree.program.body, {
         get(target, property, receiver) {
           if (property === Symbol.iterator || property === 'some') directModuleBodyScans += 1;
           const value: unknown = Reflect.get(target, property, receiver);
+
           return value;
         },
       });
+
       Object.defineProperty(tree.program, 'body', {
         configurable: true,
         value: body,
       });
+
       return tree;
     },
   } as typeof parser;
@@ -167,6 +187,7 @@ test('admitted import scan reads direct module declarations once per parsed invo
   ).toEqual(['node:url', 'node:fs']);
   expect(directModuleBodyScans).toBe(1);
 });
+
 test('module value binding facts keep roots, runtime declarations, patterns and erased declarations distinct', () => {
   const has = (source: string, name = 'URL') =>
     moduleHasValueBinding(parser.parse(source, { sourceType: 'module', plugins: ['typescript'] }), name);
@@ -175,6 +196,7 @@ test('module value binding facts keep roots, runtime declarations, patterns and 
     sourceType: 'module',
     plugins: ['typescript'],
   }).program.body[0];
+
   if (pattern?.type !== 'VariableDeclaration') throw new Error('Expected binding pattern fixture.');
   expect(runtimeBindingNames(pattern.declarations[0]!.id)).toEqual(['URL', 'first', 'rest', 'defaulted']);
 
@@ -202,6 +224,7 @@ test('module value binding facts keep roots, runtime declarations, patterns and 
       { sourceType: 'module', plugins: ['typescript'] },
     ),
   );
+
   expect([...importFacts.valueBindings]).toEqual(['defaultThing', 'fileURLToPath', 'decode', 'namespace']);
   expect(importFacts.namedImports).toEqual([
     { source: 'node:url', importedName: 'fileURLToPath', localName: 'fileURLToPath' },
@@ -209,9 +232,11 @@ test('module value binding facts keep roots, runtime declarations, patterns and 
   ]);
   expect(hasExactValueImportBinding(importFacts, 'node:url', 'fileURLToPath', 'fileURLToPath')).toBe(true);
   expect(hasExactValueImportBinding(importFacts, 'other', 'fileURLToPath', 'fileURLToPath')).toBe(false);
+
   const aliasedImportFacts = moduleDeclarationFacts(
     parser.parse("import { fileURLToPath as decode } from 'node:url';", { sourceType: 'module' }),
   );
+
   expect(hasExactValueImportBinding(aliasedImportFacts, 'node:url', 'fileURLToPath', 'decode')).toBe(true);
   expect(hasExactValueImportBinding(aliasedImportFacts, 'node:url', 'fileURLToPath', 'fileURLToPath')).toBe(false);
 
@@ -219,6 +244,7 @@ test('module value binding facts keep roots, runtime declarations, patterns and 
   expect(moduleHasValueBinding(parsed.program, 'URL')).toBe(true);
   expect(moduleHasValueBinding(parser.parseExpression('URL'), 'URL')).toBe(false);
 });
+
 test('type-only and aliased URL imports do not suppress owned module directory anchors', () => {
   for (const [declaration, imports] of [
     ["import type { URL } from 'source';", ['node:url']],
@@ -245,6 +271,7 @@ test('type-only and aliased URL imports do not suppress owned module directory a
     ),
   ).toEqual(['node:url', 'source', '../']);
 });
+
 test('sealed admission ignores type-only imports and comments while retaining literal runtime imports', () => {
   const imports = scanAdmittedRuntimeImports(
     `import type {Foo} from './unexecuted.ts'; type Bar=import('./query-only.ts').Bar;
@@ -254,8 +281,10 @@ test('sealed admission ignores type-only imports and comments while retaining li
  const next=()=>import('./lazy.mjs');`,
     parser,
   );
+
   expect(imports).toEqual(['./side-effect.mjs', './export.mjs', './empty-export.mjs', './lazy.mjs']);
 });
+
 test('sealed admission rejects actual computed runtime imports and computed module resources', () => {
   expect(() => scanAdmittedRuntimeImports('const next=()=>import(destination);', parser)).toThrow(
     'computed runtime import is unsealed',
@@ -264,6 +293,7 @@ test('sealed admission rejects actual computed runtime imports and computed modu
     'computed module resource is unsealed',
   );
 });
+
 test('sealed admission allows ordinary URL validation and seals literal import-meta resources', () => {
   expect(
     scanAdmittedRuntimeImports(
@@ -272,6 +302,7 @@ test('sealed admission allows ordinary URL validation and seals literal import-m
     ),
   ).toEqual(['../schemas/example.json']);
 });
+
 test('sealed admission follows literal require, createRequire aliases and runtime import-equals', () => {
   expect(
     scanAdmittedRuntimeImports(
@@ -282,18 +313,22 @@ test('sealed admission follows literal require, createRequire aliases and runtim
     ),
   ).toEqual(['node:module', './local.cjs', 'node:fs', 'yaml', './equals.cjs']);
 });
+
 test.each([0, 1, 32])('loader closure preserves source order across %i reverse-declared aliases', (length) => {
   const aliases = Array.from({ length }, (_, index) => `const alias${index}=alias${index + 1};`).join('\n');
+
   const source = `alias0('./before.cjs');
 ${aliases}
 const alias${length}=makeRequire(import.meta.url);
 import {createRequire as makeRequire} from 'node:module';
 alias${length}('./after.cjs');`;
+
   expect(scanAdmittedRuntimeImports(source, parser)).toEqual(['./before.cjs', 'node:module', './after.cjs']);
   expect(() => scanAdmittedRuntimeImports(source + '\nalias0(destination);', parser)).toThrow(
     'computed require is unsealed',
   );
 });
+
 test.each([
   [
     "var left=right;var right=left;var right=makeRequire(import.meta.url);left('./left.cjs');right('./right.cjs');",
@@ -310,6 +345,7 @@ test.each([
     scanAdmittedRuntimeImports("import {createRequire as makeRequire} from 'node:module';" + body, parser),
   ).toEqual([...imports]);
 });
+
 test('sealed admission rejects computed require and createRequire-alias module arguments', () => {
   expect(() => scanAdmittedRuntimeImports('const a=require(destination);', parser)).toThrow(
     'computed require is unsealed',
@@ -321,7 +357,9 @@ test('sealed admission rejects computed require and createRequire-alias module a
     ),
   ).toThrow('computed require is unsealed');
 });
+
 const nativeFile = 'vida-agent/src/config/safe-repository-access.ts';
+
 const nativeSource = readFileSync(
   path.join(
     process.env.VIDA_ADMISSION_TEST_BUNDLE ?? path.resolve(import.meta.dirname, '..'),
@@ -532,6 +570,7 @@ const nativeDenials: readonly [string, string, string, number][] = [
     1,
   ],
 ];
+
 for (const [label, before, after, expectedOccurrences] of nativeDenials)
   test('sealed native admission rejects ' + label, () => {
     expect(nativeSource.split(before).length - 1).toBe(expectedOccurrences);
@@ -579,6 +618,7 @@ test('sealed native admission ignores formatting at the Windows qualification bo
     'function loadWindowsNativeBinding()',
     '// Cache identity\n\nfunction loadWindowsNativeBinding()',
   );
+
   expect(changed).not.toBe(nativeSource);
   expect(scanAdmittedRuntimeImports(changed, parser, nativeFile)).toEqual(
     scanAdmittedRuntimeImports(nativeSource, parser, nativeFile),
@@ -598,6 +638,7 @@ test('sealed admission treats imported assertion require as a sealed ordinary fu
     ),
   ).toEqual(['./assert.mjs']);
 });
+
 test('sealed admission retains literal optional and computed-property resolver edges', () => {
   expect(
     scanAdmittedRuntimeImports(
@@ -615,6 +656,7 @@ for (const source of [
   test('new review accepts module value binding: ' + source, () => {
     expect(scanAdmittedRuntimeImports(source, parser)).toEqual([]);
   });
+
 for (const [before, after] of [
   ['Number(Boolean(report?.header?.glibcVersionRuntime))', 'Number(Boolean(true))'],
   ['Number(Boolean(report?.header?.glibcVersionRuntime))', "Number(Boolean(process.arch === 'x64'))"],
@@ -626,6 +668,7 @@ for (const [before, after] of [
       'computed require is unsealed',
     );
   });
+
 test('new review rejects a foreign caller of the computed native resolver', () => {
   const source = nativeSource + '\nresolveFsSafeNativePackageRoot(foreignRoot, foreignNativeTarget);\n';
   expect(() => scanAdmittedRuntimeImports(source, parser, nativeFile)).toThrow('computed require is unsealed');
@@ -646,6 +689,7 @@ for (const [file, declaration, relative] of [
       " = fileURLToPath(new URL('" +
       relative +
       "', import.meta.url));";
+
     expect(scanAdmittedRuntimeImports(source, parser, file)).toEqual(['node:url']);
     expect(scanAdmittedRuntimeImports(source, parser, 'foreign.mjs')).toEqual(['node:url', relative]);
     const changed = source.replace(relative, '../foreign.json');
@@ -655,6 +699,7 @@ for (const [file, declaration, relative] of [
 const directoryFile = 'vida-agent/bin/bun.mjs';
 const directoryImport = "import { fileURLToPath } from 'node:url';\n";
 const directoryDeclaration = "const bundleRoot = fileURLToPath(new URL('../', import.meta.url));";
+
 for (const [label, source, imports] of [
   ['wrong binding', directoryImport + directoryDeclaration.replace('bundleRoot', 'otherRoot'), ['node:url']],
   ['missing decoder import', directoryDeclaration, []],
@@ -677,11 +722,13 @@ for (const [label, source, imports] of [
   test('directory anchor boundary preserves resource for ' + label, () => {
     expect(scanAdmittedRuntimeImports(source, parser, directoryFile)).toEqual([...imports, '../']);
   });
+
 test('directory anchor exemption preserves adjacent and nested file resources', () => {
   const source =
     directoryImport +
     directoryDeclaration +
     "\nfunction nested() { return new URL('../nested.json', import.meta.url); } const other = new URL('../other.json', import.meta.url);";
+
   expect(scanAdmittedRuntimeImports(source, parser, directoryFile)).toEqual([
     'node:url',
     '../nested.json',
@@ -695,6 +742,7 @@ test('directory anchor exemption preserves adjacent and nested file resources', 
     ),
   ).toThrow('computed module resource is unsealed');
 });
+
 test('type-only and ambient require declarations preserve global loader checks', () => {
   expect(scanAdmittedRuntimeImports("import type { require } from './types.ts'; require('node:fs');", parser)).toEqual([
     'node:fs',
@@ -703,9 +751,11 @@ test('type-only and ambient require declarations preserve global loader checks',
     'computed require is unsealed',
   );
 });
+
 test('an alias cannot introduce an extra native resolver caller', () => {
   const source =
     nativeSource + '\nconst resolveOther = resolveFsSafeNativePackageRoot; resolveOther(foreignRoot, foreignTarget);';
+
   expect(() => scanAdmittedRuntimeImports(source, parser, nativeFile)).toThrow('computed require is unsealed');
 });
 
@@ -726,6 +776,7 @@ for (const [label, suffix] of [
 
 test('unprotected assignment patterns and member mutations preserve native imports', () => {
   const expected = scanAdmittedRuntimeImports(nativeSource, parser, nativeFile);
+
   for (const suffix of [
     '({ value: unrelated } = foreignBindings);',
     '[unrelated] = foreignBindings;',

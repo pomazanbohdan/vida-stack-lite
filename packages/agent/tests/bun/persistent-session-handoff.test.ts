@@ -150,6 +150,7 @@ import { isCurrentLocalSourceAuthorizationReference } from '../../src/orchestrat
 const { repositoryRoot: root, config } = configuredTestContext();
 const workspaceId = 'a'.repeat(64);
 const context = { work_id: 'new-work', attempt: 1, scope_digest: 'b'.repeat(64) };
+
 const flows: [string, WorkItemSelection['kind'], WorkItemSelection['intent']][] = [
   ['information_research_light', 'research', 'information_research'],
   ['implementation_new', 'feature', 'implementation_new'],
@@ -157,6 +158,7 @@ const flows: [string, WorkItemSelection['kind'], WorkItemSelection['intent']][] 
   ['bug_fix', 'bug', 'bug_fix'],
   ['task_execution', 'task', 'task_execution'],
 ];
+
 let scratch: string | undefined;
 let retainScratch = false;
 let caseDeadline: number | undefined;
@@ -165,39 +167,49 @@ const mastraLedgers: MastraSessionLedger[] = [];
 
 function scratchPath(): string {
   if (scratch === undefined) throw new Error('test scratch directory is not initialized');
+
   return scratch;
 }
 
 function actionAt(snapshot: PersistentSessionSnapshot, index: number): SessionAgentAction {
   const action = snapshot.state.handoff.actions[index];
+
   if (!action) throw new Error(`session handoff action ${index} is missing`);
+
   return action;
 }
 
 function mastraItemAt(snapshot: MastraSessionLedgerSnapshot, index: number): MastraLedgerItem {
   const item = snapshot.state.items[index];
+
   if (!item) throw new Error(`Mastra ledger item ${index} is missing`);
+
   return item;
 }
 
 function requestAt(requests: readonly SessionBridgeRequest[], index: number): SessionBridgeRequest {
   const request = requests[index];
+
   if (!request) throw new Error(`session bridge request ${index} is missing`);
+
   return request;
 }
 
 function requiredMastraSnapshot(snapshot: MastraSessionLedgerSnapshot | null): MastraSessionLedgerSnapshot {
   if (snapshot === null) throw new Error('Mastra ledger snapshot is missing');
+
   return snapshot;
 }
 
 function requiredPersistentSnapshot(snapshot: PersistentSessionSnapshot | null): PersistentSessionSnapshot {
   if (snapshot === null) throw new Error('persistent session handoff snapshot is missing');
+
   return snapshot;
 }
 
 function requiredValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(label + ' is missing');
+
   return value;
 }
 
@@ -209,7 +221,9 @@ function store(): PersistentSessionHandoffStore {
     workspaceId,
     config,
   );
+
   stores.push(instance);
+
   return instance;
 }
 
@@ -219,9 +233,12 @@ function selection(
   selectedConfig = config,
 ): WorkItemSelection {
   const team = selectedConfig.teams['default-development'];
+
   if (!team) throw new Error('default development team is not configured');
   const project = team.allowed_projects[0];
+
   if (project === undefined) throw new Error('default development team has no allowed project');
+
   return {
     team: 'default-development',
     kind,
@@ -239,6 +256,7 @@ function observed(
   options: { readonly agentId?: string; readonly toolCallRef?: string } = {},
 ): SessionAgentOutcome {
   const summary = `Simulated observed result for ${action.role}`;
+
   return {
     action_id: action.action_id,
     handoff_digest: snapshot.state.handoff.digest,
@@ -266,6 +284,7 @@ function mastraLedger(workId = 'mastra-work'): { database: Database; instance: M
   const host = new HostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
   const instance = new MastraSessionLedger(database, workspaceId, config, root, host);
   mastraLedgers.push(instance);
+
   return { database, instance, workId };
 }
 
@@ -285,11 +304,15 @@ function bridgeRequest({
   readonly runId?: string;
 }): SessionBridgeRequest {
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw new Error(`configured workflow ${workflowId} is missing`);
   const stage = workflow.stages.find((entry) => entry.id === stageId);
+
   if (!stage) throw new Error(`configured stage ${stageId} is missing from ${workflowId}`);
   const assignment = stage.assignments[assignmentIndex];
+
   if (!assignment) throw new Error(`configured assignment ${assignmentIndex} is missing from ${stageId}`);
+
   return {
     schema: 'VidaSessionRequest/v1',
     run_id: runId,
@@ -324,9 +347,11 @@ function actualFocusedValidatorRequests(
   const requestContext = { ...context, work_id: workId };
   const compiled = compileDevelopmentWorkflow(requestConfig, selected.team, workflowId, selected.risk_flags);
   const waveIndex = compiled.waves.findIndex((wave) => wave.some((stage) => stage.id === 'validate_focused'));
+
   if (waveIndex < 0) throw new Error('focused validator wave is not configured');
   const actions = sessionActionsForWave(requestConfig, selected, requestContext, workflowId, waveIndex, []);
   const runId = sessionBridgeRunId(requestWorkspaceId, requestContext, workflowId);
+
   const requests = actions
     .filter((action) => action.stage_id === 'validate_focused')
     .map((action) =>
@@ -347,6 +372,7 @@ function actualFocusedValidatorRequests(
         priorResults: [],
       }),
     );
+
   return { requestContext, runId, waveIndex, requests };
 }
 
@@ -367,7 +393,9 @@ function mastraState(
   overrides: Partial<MastraSessionLedgerState> = {},
 ): MastraSessionLedgerState {
   const firstRequest = requests[0];
+
   if (firstRequest === undefined) throw new Error('Mastra ledger fixture requires at least one request');
+
   return {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspaceId,
@@ -389,6 +417,7 @@ function mastraObservation(
   agentId = `agent-${request.assignment_index}`,
 ): SessionBridgeObservation {
   if (issueId === null) throw new Error(`issue identifier is missing for ${request.action_id}`);
+
   return {
     schema: 'VidaSessionObservation/v1',
     action_id: request.action_id,
@@ -407,13 +436,16 @@ afterEach(async () => {
     completeOwnedCleanup([
       ...[...mastraLedgers.splice(0), ...stores.splice(0)].map((instance) => () => {
         instance.close();
+
         return undefined;
       }),
     ]);
+
     if (caseDeadline !== undefined && performance.now() >= caseDeadline) {
       retainScratch = true;
       throw new Error('Mastra lifecycle cleanup exhausted its monotonic case deadline');
     }
+
     if (scratch && !retainScratch) await rm(scratch, { recursive: true, force: true });
   } catch (error) {
     retainScratch = true;
@@ -430,6 +462,7 @@ async function configuredFactoryFixture(name: string): Promise<string> {
   const repositoryRoot = await makeFreshRepository(`session-handoff-${name}-`);
   scratch = repositoryRoot;
   writeControlledRuntimeInitializationReceipt(repositoryRoot, loadRuntimeConfig(repositoryRoot));
+
   return repositoryRoot;
 }
 
@@ -454,11 +487,14 @@ async function withAdmittedHandoffFixture(
           },
         }),
       );
+
       if (performance.now() >= deadline) throw new Error('Admitted handoff setup exhausted its deadline');
+
       if (holdExpiredOwnerClock) {
         setSystemTime(new Date(initialSourceExpiredOwnerTime(fixture)));
         clockHeld = true;
       }
+
       await body(fixture);
       expect(performance.now()).toBeLessThan(deadline);
     },
@@ -467,8 +503,10 @@ async function withAdmittedHandoffFixture(
         if (fixture) await fixture.close();
       } finally {
         if (clockHeld) setSystemTime();
+
         if (ownedRoot) console.info('Retained admitted handoff fixture: ' + ownedRoot);
       }
+
       if (performance.now() >= deadline) throw new Error('Admitted handoff cleanup exhausted its deadline');
     },
     'Admitted handoff fixture',
@@ -489,37 +527,46 @@ function combinedConstructorAndCloseFailure(
   let synchronousFullCount = 0;
   const order: string[] = [];
   const nativeCloseReceivers: Database[] = [];
+
   const observedExec = function (this: Database, sql: string) {
     if (sql === 'PRAGMA journal_mode=WAL' && admittedDatabases.length === 0) {
       const main = this.query<{ name: string; file: string }, []>('PRAGMA database_list')
         .all()
         .find((entry) => entry.name === 'main');
+
       if (main?.file === sessionHandoffDatabasePath(repositoryRoot, fixtureConfig)) admittedDatabases.push(this);
     }
+
     if (this === admittedDatabases[0] && sql === 'PRAGMA synchronous=FULL') {
       synchronousFullCount += 1;
+
       if (synchronousFullCount === 2) {
         constructorError ??= new Error('injected Host constructor SQL failure');
         order.push('constructor');
         throw constructorError;
       }
     }
+
     return originalExec.call(this, sql);
   } as typeof Database.prototype.exec;
+
   const observedClose = function (this: Database, throwOnError?: boolean) {
     if (this === admittedDatabases[0]) {
       nativeCloseReceivers.push(this);
+
       if (nativeCloseReceivers.length <= 2) {
         if (nativeCloseReceivers.length === 1) order.push('close');
         throw closeFailure;
       }
     }
+
     return originalClose.call(this, throwOnError);
   } as typeof Database.prototype.close;
 
   Database.prototype.exec = observedExec;
   Database.prototype.close = observedClose;
   let caught: unknown;
+
   try {
     factory(repositoryRoot);
   } catch (error) {
@@ -527,18 +574,23 @@ function combinedConstructorAndCloseFailure(
   } finally {
     Database.prototype.exec = originalExec;
   }
+
   let assertionError: unknown;
   let hasAssertionError = false;
   let retrySucceeded = false;
+
   try {
     const admittedDatabase = admittedDatabases[0];
     expect(admittedDatabase).toBeDefined();
+
     if (admittedDatabase === undefined) throw new Error('configured factory did not open its admitted source');
     expect(constructorError).toBeDefined();
     expect(caught).toBeInstanceOf(AggregateError);
     const aggregate = caught as AggregateError;
+
     const originalCauses = (error: unknown): unknown[] =>
       error instanceof AggregateError ? error.errors.flatMap(originalCauses) : [error];
+
     const causes = originalCauses(aggregate);
     expect(causes).toHaveLength(2);
     expect(causes[0]).toBe(constructorError);
@@ -548,12 +600,14 @@ function combinedConstructorAndCloseFailure(
 
     let contenderFailed = false;
     let contenderError: unknown;
+
     try {
       openHostStateDatabase(repositoryRoot, sessionHandoffDatabaseRelativePath(fixtureConfig), fixtureWorkspaceId);
     } catch (error) {
       contenderFailed = true;
       contenderError = error;
     }
+
     expect(contenderFailed).toBe(true);
     expect(contenderError).toBeInstanceOf(AggregateError);
     expect(originalCauses(contenderError)).toEqual([closeFailure]);
@@ -563,20 +617,24 @@ function combinedConstructorAndCloseFailure(
     hasAssertionError = true;
   } finally {
     Database.prototype.close = originalClose;
+
     try {
       retryPendingWorkspaceDatabaseCloses();
       retrySucceeded = true;
     } catch (error) {
       retainScratch = true;
+
       if (!hasAssertionError) {
         assertionError = error;
         hasAssertionError = true;
       }
     }
   }
+
   if (hasAssertionError) throw assertionError;
   expect(retrySucceeded).toBe(true);
   const admittedDatabase = admittedDatabases[0];
+
   if (admittedDatabase === undefined) throw new Error('configured factory did not retain its admitted source');
   expect(() => admittedDatabase.query('SELECT 1').get()).toThrow();
 }
@@ -608,15 +666,19 @@ describe('persistent advisory session handoff', () => {
     const active = store();
     let snapshot = active.prepare(selection(kind, intent), context);
     expect(snapshot.state.handoff.workflow_id).toBe(workflow);
+
     while (snapshot.resume_status === 'ready') {
       const actions = snapshot.state.handoff.actions;
       const issued: [SessionAgentAction, string][] = [];
+
       for (const action of actions) {
         const result = active.issue(context.work_id, context.attempt, snapshot.version, action.action_id);
         snapshot = result.snapshot;
         issued.push([action, result.issue_id]);
       }
+
       expect(snapshot.resume_status).toBe('issued_outcome_uncertain');
+
       for (const [action, issueId] of issued)
         snapshot = active.report(
           context.work_id,
@@ -625,6 +687,7 @@ describe('persistent advisory session handoff', () => {
           observed(snapshot, action, issueId),
         );
     }
+
     expect(snapshot.resume_status).toBe('all_reports_collected');
     expect(snapshot.state.handoff.status).toBe('all_reports_collected');
     const reopened = store();
@@ -639,11 +702,14 @@ describe('persistent advisory session handoff', () => {
     expect(issued.issuances.length).toBeGreaterThan(1);
 
     let snapshot = issued.snapshot;
+
     for (const [index, issuance] of issued.issuances.entries()) {
       const action = snapshot.state.handoff.actions.find((entry) => entry.action_id === issuance.action_id);
+
       if (!action) throw new Error(`issued action ${issuance.action_id} is missing from the current handoff`);
       const complete = observed(snapshot, action, issuance.issue_id);
       const failureSummary = 'The researcher reported a failed session outcome';
+
       const outcome =
         index === 0
           ? {
@@ -653,7 +719,9 @@ describe('persistent advisory session handoff', () => {
               session_result: { ...complete.session_result, output_digest: canonicalJsonDigest(failureSummary) },
             }
           : complete;
+
       snapshot = active.report(context.work_id, context.attempt, snapshot.version, outcome);
+
       if (index < issued.issuances.length - 1) expect(snapshot.resume_status).toBe('issued_outcome_uncertain');
     }
 
@@ -668,6 +736,7 @@ describe('persistent advisory session handoff', () => {
     const first = store();
     let snapshot = first.prepare(selection(kind, intent), context);
     expect(snapshot.state.handoff.workflow_id).toBe(workflow);
+
     while (snapshot.resume_status === 'ready') {
       const actions = snapshot.state.handoff.actions;
       const issued = first.issueWave(context.work_id, context.attempt, snapshot.version);
@@ -679,8 +748,10 @@ describe('persistent advisory session handoff', () => {
       snapshot = requiredPersistentSnapshot(restarted.resume(context.work_id, context.attempt));
       expect(snapshot).toEqual(issued.snapshot);
       expect(() => restarted.issueWave(context.work_id, context.attempt, snapshot.version)).toThrow(/already issued/);
+
       for (const [index, action] of actions.entries()) {
         const issuance = issued.issuances[index];
+
         if (!issuance) throw new Error(`wave issuance ${index} is missing`);
         snapshot = restarted.report(
           context.work_id,
@@ -688,12 +759,14 @@ describe('persistent advisory session handoff', () => {
           snapshot.version,
           observed(snapshot, action, issuance.issue_id),
         );
+
         if (index < actions.length - 1) {
           expect(snapshot.state.handoff.wave_index).toBe(action.wave_index);
           expect(snapshot.resume_status).toBe('issued_outcome_uncertain');
         }
       }
     }
+
     expect(snapshot.resume_status).toBe('all_reports_collected');
   });
 
@@ -702,11 +775,14 @@ describe('persistent advisory session handoff', () => {
     const active = store();
     let snapshot = active.prepare(selection('task', 'task_execution'), context);
     let sharedValidatorRef: string | undefined;
+
     while (snapshot.resume_status === 'ready') {
       const issued = active.issueWave(context.work_id, context.attempt, snapshot.version);
       snapshot = issued.snapshot;
+
       for (const { action_id, issue_id } of issued.issuances) {
         const action = snapshot.state.handoff.actions.find((entry) => entry.action_id === action_id);
+
         if (!action) throw new Error(`issued action ${action_id} is missing from the current handoff`);
         const share = action.stage_id === 'validate_focused';
         snapshot = active.report(
@@ -721,10 +797,13 @@ describe('persistent advisory session handoff', () => {
         );
       }
     }
+
     expect(snapshot.resume_status).toBe('all_reports_collected');
+
     const outcomes = snapshot.state.handoff.outcomes.filter(
       (item) => item.session_result.tool_call_ref === sharedValidatorRef,
     );
+
     expect(outcomes.map((item) => item.role).sort()).toEqual(['correctness-validator', 'requirements-validator']);
     expect(new Set(outcomes.map((item) => item.session_result.issue_id)).size).toBe(2);
   });
@@ -763,12 +842,14 @@ describe('persistent advisory session handoff', () => {
       restarted.report(context.work_id, context.attempt, uncertain.version, observed(uncertain, action, 'wrong-issue')),
     ).toThrow(/matching open issuance/);
     expect(restarted.resume(context.work_id, context.attempt)).toEqual(uncertain);
+
     const recorded = restarted.report(
       context.work_id,
       context.attempt,
       uncertain.version,
       observed(uncertain, action, issued.issue_id),
     );
+
     expect(recorded.version.revision).toBe(uncertain.version.revision + 1);
   });
 
@@ -778,12 +859,14 @@ describe('persistent advisory session handoff', () => {
     const prepared = first.prepare(selection('research', 'information_research'), context);
     const action = actionAt(prepared, 0);
     const issued = first.issue(context.work_id, context.attempt, prepared.version, action.action_id);
+
     const partial = first.report(
       context.work_id,
       context.attempt,
       issued.snapshot.version,
       observed(issued.snapshot, action, issued.issue_id),
     );
+
     const restarted = store();
     const resumed = requiredPersistentSnapshot(restarted.resume(context.work_id, context.attempt));
     expect(resumed).toEqual(partial);
@@ -834,10 +917,12 @@ describe('persistent advisory session handoff', () => {
     retainScratch = true;
     const active = store();
     const selected = selection('research', 'information_research');
+
     for (const cause of [undefined, 'native boundary failure', new Error('unrelated native failure')]) {
       const prepare = spyOn(active, 'prepare').mockImplementationOnce(() => {
         throw cause;
       });
+
       await withInitialSourceCleanup(
         async () => {
           expect(await rejectionReason(Promise.resolve().then(() => active.prepareOrResume(selected, context)))).toBe(
@@ -850,6 +935,7 @@ describe('persistent advisory session handoff', () => {
         'Preparation fault boundary restoration',
       );
     }
+
     expect(performance.now()).toBeLessThan(caseDeadline);
     retainScratch = false;
   });
@@ -860,12 +946,15 @@ describe('persistent advisory session handoff', () => {
     writeControlledRuntimeInitializationReceipt(scratch, loadRuntimeConfig(scratch));
     const active = openConfiguredSessionHandoffStore(scratch);
     stores.push(active);
+
     const prepared = expectReturned(() =>
       active.prepare(selection('research', 'information_research', loadRuntimeConfig(scratchPath())), context),
     );
+
     const configPath = path.join(scratch, 'agent-runtime.config.v1.yaml');
     const originalConfig = await readFile(configPath, 'utf8');
     const changedConfig = originalConfig.replace(/^  work_root: \.agent\/work$/mu, '  work_root: .agent/work-drift');
+
     if (changedConfig === originalConfig) throw new Error('legacy fixture did not expose its declared work root');
     await writeFile(configPath, changedConfig);
     expect(() => active.issueWave(context.work_id, context.attempt, prepared.version)).toThrow(
@@ -882,17 +971,23 @@ describe('persistent advisory session handoff', () => {
       caseDeadline = performance.now() + 5_000;
       scratch = await mkdtemp(path.join(tmpdir(), 'session-insert-race-'));
       retainScratch = true;
+
       const winner = store(),
         contender = store();
+
       const selected = selection('research', 'information_research');
       const winnerSelection = kind === 'foreign-selection' ? selection('task', 'task_execution') : selected;
       const winnerContext = kind === 'foreign-scope' ? { ...context, scope_digest: 'c'.repeat(64) } : context;
       const originalPrepare = contender.prepare.bind(contender);
+
       const barrier = spyOn(contender, 'prepare').mockImplementationOnce((requestedSelection, requestedContext) => {
         expectReturned(() => winner.prepare(winnerSelection, winnerContext));
+
         return originalPrepare(requestedSelection, requestedContext);
       });
+
       let failure: { error: unknown } | undefined;
+
       try {
         if (kind === 'identical') {
           const result = expectReturned(() => contender.prepareOrResume(selected, context));
@@ -903,10 +998,13 @@ describe('persistent advisory session handoff', () => {
         } else {
           expect(() => contender.prepareOrResume(selected, context)).toThrow('differs from persisted binding');
         }
+
         expect(barrier).toHaveBeenCalledTimes(1);
+
         const winning = requiredPersistentSnapshot(
           expectReturned(() => winner.resume(context.work_id, context.attempt)),
         );
+
         expect(winning.state.handoff.context).toEqual(winnerContext);
         expect(winning.state.handoff.selection).toEqual(winnerSelection);
         expect(expectReturned(() => contender.resume(context.work_id, context.attempt))).toEqual(winning);
@@ -924,6 +1022,7 @@ describe('persistent advisory session handoff', () => {
           failure,
         );
       }
+
       retainScratch = false;
     },
   );
@@ -939,29 +1038,37 @@ describe('persistent advisory session handoff', () => {
     const localConfig = loadRuntimeConfig(scratch);
     writeControlledRuntimeInitializationReceipt(scratch, localConfig);
     const localWorkspaceId = deriveWorkspaceId(localConfig.repository.repository_id, scratch);
+
     const fixture = actualFocusedValidatorRequests('mastra-config-drift', {
       repositoryRoot: scratch,
       config: localConfig,
       workspaceId: localWorkspaceId,
     });
+
     const instance = expectReturned(() => openConfiguredMastraSessionLedger(scratchPath()));
     mastraLedgers.push(instance);
+
     const before = expectReturned(() =>
       instance.sync('mastra-config-drift', 1, fixture.runId, 'validate_focused', fixture.requests),
     );
+
     const database = instance.sessionProducerBinding().database;
+
     const row = () =>
       database
         .query(
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(localWorkspaceId, 'mastra-config-drift', 1);
+
     const originalRow = row();
     const configPath = path.join(scratch, 'agent-runtime.config.v1.yaml');
     const originalConfig = await readFile(configPath, 'utf8');
     const changedConfig = originalConfig.replace(/^  work_root: \.agent\/work$/mu, '  work_root: .agent/work-drift');
+
     if (changedConfig === originalConfig) throw new Error('Fixture work root replacement did not match');
     let failure: { error: unknown } | undefined;
+
     try {
       writeFileSync(configPath, changedConfig);
       expect(() => instance.issueWave('mastra-config-drift', 1, before.version)).toThrow(
@@ -981,6 +1088,7 @@ describe('persistent advisory session handoff', () => {
         failure,
       );
     }
+
     expect(expectReturned(() => instance.resume('mastra-config-drift', 1))).toEqual(before);
     retainScratch = false;
   });
@@ -991,6 +1099,7 @@ describe('persistent advisory session handoff', () => {
     const prepared = active.prepare(selection('research', 'information_research'), context);
     const old = { ...prepared.state, schema: 'PersistentSessionHandoffState/v0' };
     const tamper = openHostStateDatabase(scratchPath(), 'host.sqlite', workspaceId);
+
     try {
       tamper
         .query(
@@ -1000,6 +1109,7 @@ describe('persistent advisory session handoff', () => {
     } finally {
       closeWorkspaceDatabaseWithAdmission(tamper);
     }
+
     expect(() => active.resume(context.work_id, context.attempt)).toThrow(/schema is invalid/);
   });
 });
@@ -1017,24 +1127,28 @@ describe('durable Mastra research exposure and invocation identity', () => {
       workspaceId,
     });
     const project = loadProjectContext(root, config, config.repository.repository_id, config.projects[0]!.project_id);
+
     const identity: WorkIdentity = {
       repository_id: project.repository_id,
       project_ids: project.project_ids,
       integrations_digest: project.integrations_digest,
       work_id: workId,
     };
+
     expect(instance.readInitialSourceContinuationReceipt(identity, 1)).toBeNull();
     expect(() => instance.readInitialSourceContinuationReceipt(identity, 0)).toThrow(
       'initial-source receipt ProjectContext or attempt differs',
     );
 
     const actionId = 'a'.repeat(64);
+
     const request = bridgeRequest({
       actionId,
       workflowId: 'information_research_light',
       stageId: 'research_parallel',
       assignmentIndex: 0,
     });
+
     const observation = mastraObservation(request, '77777777-7777-4777-8777-777777777777', 'missing-ref');
     expect(instance.resume(workId, 1)).toBeNull();
     expect(instance.currentSnapshot(workId)).toBeNull();
@@ -1049,6 +1163,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table'")
       .all()
       .map((row) => row.name);
+
     expect(tables).not.toContain('agent_host_readonly_dispatch_repair');
     expect(tables).not.toContain('agent_host_readonly_dispatch_activation');
     expect(tables).not.toContain('agent_host_synthesis_observation_correction');
@@ -1061,6 +1176,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       stageId: 'research_parallel',
       assignmentIndex: 0,
     });
+
     const issueId = '66666666-6666-4666-8666-666666666666';
     const open = mastraState('resume-status-work', [request]);
     expect(mastraLedgerStatus(open)).toBe('ready');
@@ -1090,12 +1206,14 @@ describe('durable Mastra research exposure and invocation identity', () => {
   test('keeps research preparation resumable until the one-way exposure barrier', async () => {
     scratch = await mkdtemp(path.join(tmpdir(), 'mastra-preparation-'));
     const { database, instance, workId } = mastraLedger('research-wave');
+
     const request = bridgeRequest({
       actionId: 'f'.repeat(64),
       workflowId: 'information_research_light',
       stageId: 'research_parallel',
       assignmentIndex: 0,
     });
+
     seedMastraLedger(database, mastraState(workId, [request]));
     const prepared = requiredMastraSnapshot(instance.resume(workId, 1));
     const issued = instance.issueWave(workId, 1, prepared.version);
@@ -1115,8 +1233,10 @@ describe('durable Mastra research exposure and invocation identity', () => {
     expect(instance.resume(workId, 1)).toEqual(issued);
 
     const issueId = mastraItemAt(issued, 0).issue_id;
+
     if (issueId === null) throw new Error('issued research action has no issue identifier');
     const actionId = request.action_id;
+
     const binding = {
       work_id: workId,
       attempt: 1,
@@ -1133,6 +1253,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       lease_thread_id: 'thread-1',
       lease_generation: 1,
     };
+
     const useBody = {
       schema: 'InstructionActivationUse/v1',
       use_id: 'research-recovery-use',
@@ -1152,7 +1273,9 @@ describe('durable Mastra research exposure and invocation identity', () => {
       pointer: '.agent/work/research-recovery',
       timestamp: '2026-10-02T00:00:00.000Z',
     };
+
     const use = validateActivationUse({ ...useBody, digest: canonicalJsonDigest(useBody) });
+
     const planBody: Omit<ObservedActivationUseWritePlan, 'digest'> = {
       schema: 'ObservedActivationUseWritePlan/v1',
       binding,
@@ -1161,6 +1284,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       history_pre_sha256: null,
       history_sha256: '3'.repeat(64),
     };
+
     const plan: ObservedActivationUseWritePlan = { ...planBody, digest: canonicalJsonDigest(planBody) };
     const reserved = instance.reserveResearchActivation(workId, 1, issued.version, actionId, use, plan);
     const exposed = instance.markResearchWaveExposurePossible(workId, 1, reserved.version);
@@ -1176,12 +1300,14 @@ describe('durable Mastra research exposure and invocation identity', () => {
     async (stageId) => {
       scratch = await mkdtemp(path.join(tmpdir(), 'mastra-legacy-recovery-'));
       const { database, instance, workId } = mastraLedger('legacy-recovery');
+
       const request = bridgeRequest({
         actionId: '9'.repeat(64),
         workflowId: 'information_research_light',
         stageId,
         assignmentIndex: 0,
       });
+
       const issueId = '66666666-6666-4666-8666-666666666666';
       seedMastraLedger(database, mastraState(workId, [request], [{ request, issue_id: issueId, observation: null }]));
       const legacy = requiredMastraSnapshot(instance.resume(workId, 1));
@@ -1238,6 +1364,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
 
   test('rejects generated validator batching across mismatched context, role, identity, stage, wave, or scope', async () => {
     scratch = await mkdtemp(path.join(tmpdir(), 'mastra-batch-bindings-'));
+
     const changes: readonly [
       string,
       (
@@ -1272,6 +1399,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
           'validate_focused',
           requests,
         );
+
         current = instance.issueWave(workId, fixture.requestContext.attempt, current.version);
         const left = mastraItemAt(current, 0);
         const right = mastraItemAt(current, 1);
@@ -1295,6 +1423,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
     const fixture = actualFocusedValidatorRequests(workId);
     const firstRequest = fixture.requests[0];
     const secondRequest = fixture.requests[1];
+
     if (!firstRequest || !secondRequest) throw new Error('validator pair fixture did not retain both requests');
     const requests = [firstRequest, { ...secondRequest, run_id: 'foreign-run' }];
     const { instance } = mastraLedger(workId);
@@ -1308,6 +1437,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
     const workId = 'batch-mismatch-agent';
     const fixture = actualFocusedValidatorRequests(workId);
     const { instance } = mastraLedger(workId);
+
     let current = instance.sync(
       workId,
       fixture.requestContext.attempt,
@@ -1315,6 +1445,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       'validate_focused',
       fixture.requests,
     );
+
     current = instance.issueWave(workId, fixture.requestContext.attempt, current.version);
     const left = mastraItemAt(current, 0);
     const right = mastraItemAt(current, 1);
@@ -1340,6 +1471,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
     const { database, instance, workId } = mastraLedger('cross-wave-ref');
     const workflowId = 'task_execution';
     const stageId = 'validate_focused';
+
     const oldRequest = bridgeRequest({
       actionId: 'a'.repeat(64),
       workflowId,
@@ -1347,6 +1479,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
       assignmentIndex: 0,
       waveIndex: 1,
     });
+
     const currentRequests = [0, 1].map((assignmentIndex) =>
       bridgeRequest({
         actionId: (assignmentIndex === 0 ? 'c' : 'd').repeat(64),
@@ -1356,13 +1489,17 @@ describe('durable Mastra research exposure and invocation identity', () => {
         waveIndex: 2,
       }),
     );
+
     const oldIssue = '33333333-3333-4333-8333-333333333333';
+
     const currentIssue: readonly [string, string] = [
       '44444444-4444-4444-8444-444444444444',
       '55555555-5555-4555-8555-555555555555',
     ];
+
     const sharedRef = 'reused-tool-invocation';
     const oldObservation = mastraObservation(oldRequest, oldIssue, sharedRef);
+
     const state = mastraState(
       workId,
       currentRequests,
@@ -1379,6 +1516,7 @@ describe('durable Mastra research exposure and invocation identity', () => {
         ],
       },
     );
+
     seedMastraLedger(database, state);
     const current = requiredMastraSnapshot(instance.resume(workId, 1));
     expect(() =>
@@ -1397,16 +1535,22 @@ test('completed Host source report binds its actual scoped changes and preserves
     async (fixture) => {
       await expectAsyncReturned(() => prepareInitialSourceFrontier(fixture, 'writer'));
       const issued = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture);
+
       const item = issued.journal.state.items[0],
         reservation = item?.host_reservation;
+
       if (!item || !reservation) throw new Error('Native writer reservation is missing');
+
       const changedPath = fixture.documents[0],
         file = path.join(fixture.root, changedPath);
+
       await writeFile(file, Buffer.concat([await readFile(file), Buffer.from('controlled source result\n')]));
       const sourceAfter = snapshotDeclaredSources(requireSafeRepositoryAccess(fixture.root), fixture.documents);
       const summary = 'Controlled fixture Source result';
+
       const observation = expectReturned(() =>
         parseSessionBridgeObservation({
           schema: 'VidaSessionObservation/v1',
@@ -1422,11 +1566,14 @@ test('completed Host source report binds its actual scoped changes and preserves
           evidence_refs: ['fixture://host-source-report'],
         }),
       );
+
       expectReturned(() => host.completeWorkflowAttempt(reservation.receipt, observation));
+
       const before = {
         host: host.readHostStateSnapshot(fixture.identity),
         journal: ledger.resume(fixture.identity.work_id, 1),
       };
+
       expect(() =>
         ledger.report(fixture.identity.work_id, 1, issued.journal.version, observation, {
           ...sourceAfter,
@@ -1436,9 +1583,11 @@ test('completed Host source report binds its actual scoped changes and preserves
       expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before.host);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(before.journal);
       expect(initialSourceHostDatabase(fixture).inTransaction).toBe(false);
+
       const accepted = expectReturned(() =>
         ledger.report(fixture.identity.work_id, 1, issued.journal.version, observation, sourceAfter),
       );
+
       expect(accepted.state.source_scope).toEqual(sourceAfter);
       expect(accepted.state.items[0]?.host_reservation).toEqual(reservation);
       expect(accepted.state.items[0]?.observation).toEqual(observation);
@@ -1477,13 +1626,17 @@ test('failed Host report preserves the uncertain source reservation and rejects 
     async (fixture) => {
       await expectAsyncReturned(() => prepareInitialSourceFrontier(fixture, 'writer'));
       const issued = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture);
+
       const item = issued.journal.state.items[0],
         reservation = item?.host_reservation;
+
       if (!item || !reservation) throw new Error('Native writer reservation is missing');
       expectReturned(() => host.markWorkflowAttemptUncertain(reservation.receipt));
       const summary = 'Writer outcome remains uncertain';
+
       const observation = expectReturned(() =>
         parseSessionBridgeObservation({
           schema: 'VidaSessionObservation/v1',
@@ -1498,10 +1651,12 @@ test('failed Host report preserves the uncertain source reservation and rejects 
           evidence_refs: ['fixture://uncertain-source-report'],
         }),
       );
+
       const before = {
         host: host.readHostStateSnapshot(fixture.identity),
         journal: ledger.resume(fixture.identity.work_id, 1),
       };
+
       expect(() =>
         ledger.report(fixture.identity.work_id, 1, issued.journal.version, {
           ...observation,
@@ -1510,9 +1665,11 @@ test('failed Host report preserves the uncertain source reservation and rejects 
       ).toThrow('host attempt identity differs');
       expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before.host);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(before.journal);
+
       const reported = expectReturned(() =>
         ledger.report(fixture.identity.work_id, 1, issued.journal.version, observation),
       );
+
       expect(reported.resume_status).toBe('blocked');
       expect(reported.state.items[0]?.observation).toEqual(observation);
       expect(reported.state.items[0]?.host_reservation).toEqual(reservation);
@@ -1543,6 +1700,7 @@ test('configured handoff factories reject unsafe native database paths without o
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(target, bytes);
   const kinds: string[] = ['hardlink', 'directory'];
+
   try {
     const probe = path.join(repositoryRoot, 'unsafe-database-symlink-probe');
     await symlink(target, probe);
@@ -1550,8 +1708,10 @@ test('configured handoff factories reject unsafe native database paths without o
     kinds.unshift('symlink');
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+
     if (code !== 'EPERM' && code !== 'EACCES' && code !== 'UNKNOWN') throw error;
   }
+
   for (const kind of kinds) {
     await withInitialSourceCleanup(
       async () => {
@@ -1573,6 +1733,7 @@ test('configured handoff factories reject unsafe native database paths without o
           nlink: entry.nlink,
           size: entry.size,
         });
+
         if (symlinkTarget !== null) expect(await readlink(file)).toBe(symlinkTarget);
         expect(await readFile(target)).toEqual(bytes);
       },
@@ -1580,6 +1741,7 @@ test('configured handoff factories reject unsafe native database paths without o
       'Unsafe database path refusal and controlled pathname restoration',
     );
   }
+
   expect(performance.now()).toBeLessThan(caseDeadline);
   retainScratch = false;
 });
@@ -1596,15 +1758,19 @@ test('Mastra sync recovers an actual same-key insert race without replacing the 
   const fixture = actualFocusedValidatorRequests(workId);
   const transaction = database.transaction.bind(database);
   let winning: MastraSessionLedgerSnapshot | undefined;
+
   const raced = spyOn(database, 'transaction').mockImplementationOnce((body) => {
     winning = winner.sync(workId, 1, fixture.runId, 'validate_focused', fixture.requests);
+
     return transaction(body);
   });
+
   await withInitialSourceCleanup(
     () => {
       const current = expectReturned(() =>
         instance.sync(workId, 1, fixture.runId, 'validate_focused', fixture.requests),
       );
+
       if (!winning) throw new Error('Native Mastra insertion winner did not run');
       expect(current).toEqual(winning);
       expect(current.version.revision).toBe(1);
@@ -1622,6 +1788,7 @@ test('Mastra sync recovers an actual same-key insert race without replacing the 
 
 test('native database snapshots detect secondary-table writes and preserve semantic row order', () => {
   const database = new Database(':memory:');
+
   try {
     database.exec('CREATE TABLE state (id TEXT PRIMARY KEY,payload TEXT NOT NULL)');
     database.exec('CREATE TABLE "secondary "" records" (id INTEGER PRIMARY KEY,payload TEXT NOT NULL)');
@@ -1656,50 +1823,64 @@ test('configured writer preflight refuses disappeared Host or Journal and change
   await withAdmittedHandoffFixture(
     async (fixture) => {
       await prepareInitialSourceFrontier(fixture, 'writer');
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture),
         database = initialSourceHostDatabase(fixture);
+
       const nativeRows = nativeDatabaseSnapshotReader(database);
       const claim = host.claimWorkflowAssignmentWithApproval.bind(host);
       const lookup = ledger.currentSnapshot.bind(ledger);
       const authorizationPath = path.join(fixture.root, fixture.sourceAuthorizationPath);
       const authorizationBytes = await readFile(authorizationPath);
       const refused: string[] = [];
+
       const boundary = spyOn(host, 'claimWorkflowAssignmentWithApproval').mockImplementationOnce(async (...args) => {
         const hostPreimage = nativeRows();
         const hostRows = hostPreimage.tables.agent_host_state;
+
         if (!hostRows) throw new Error('Configured preflight snapshot has no Host table');
+
         const ownerRow = database
           .query<{ id: string; revision: number; payload: string; digest: string }, [string, string]>(
             "SELECT id,revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
           )
           .get(host.workspaceId, fixture.identity.work_id);
+
         if (!ownerRow) throw new Error('Configured preflight fixture has no original Host owner');
+
         const coordinationRow = database
           .query<{ revision: number; payload: string; digest: string }, [string]>(
             "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
           )
           .get(host.workspaceId);
+
         if (!coordinationRow) throw new Error('Configured preflight fixture has no original coordination row');
         const readHost = host.readHostStateSnapshot.bind(host);
         const readLineage = host.readInitialSourceContinuationLineageView.bind(host);
+
         let armed = false,
           removedHost = false,
           removedCoordination = false,
           hostReadCompleted = false;
+
         let observedIdentity: WorkIdentity | undefined;
         let observedWork: ReturnType<typeof readHost>['work'] | undefined;
+
         const lineageBoundary = spyOn(host, 'readInitialSourceContinuationLineageView').mockImplementationOnce(
           (...input) => {
             const actual = readLineage(...input);
             armed = true;
+
             return actual;
           },
         );
+
         const hostBoundary = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
           if (!armed) return readHost(identity);
           armed = false;
           observedIdentity = identity;
+
           const changes = database
             .transaction(() => ({
               work: database
@@ -1710,13 +1891,16 @@ test('configured writer preflight refuses disappeared Host or Journal and change
                 .run(host.workspaceId).changes,
             }))
             .immediate();
+
           removedHost = changes.work === 1;
           removedCoordination = changes.ledger === 1;
           const actual = readHost(identity);
           observedWork = actual.work;
           hostReadCompleted = true;
+
           return actual;
         });
+
         await withInitialSourceCleanup(
           async () => {
             const denial = await rejectionReason(claim(...args));
@@ -1750,10 +1934,12 @@ test('configured writer preflight refuses disappeared Host or Journal and change
             completeOwnedCleanup([
               () => {
                 hostBoundary.mockRestore();
+
                 return undefined;
               },
               () => {
                 lineageBoundary.mockRestore();
+
                 return undefined;
               },
               () => {
@@ -1765,6 +1951,7 @@ test('configured writer preflight refuses disappeared Host or Journal and change
                       )
                       .run(host.workspaceId, ownerRow.id, ownerRow.revision, ownerRow.payload, ownerRow.digest).changes,
                   ).toBe(1);
+
                 return undefined;
               },
               () => {
@@ -1777,26 +1964,32 @@ test('configured writer preflight refuses disappeared Host or Journal and change
                       .run(host.workspaceId, coordinationRow.revision, coordinationRow.payload, coordinationRow.digest)
                       .changes,
                   ).toBe(1);
+
                 return undefined;
               },
             ]),
           'Configured preflight Host disappearance and exact restoration',
         );
         expect(nativeRows()).toEqual(hostPreimage);
+
         for (const fault of ['journal', 'authorization'] as const) {
           const preimage = nativeRows();
+
           const original = database
             .query<{ revision: number; payload: string; digest: string }, [string, string]>(
               'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
             )
             .get(host.workspaceId, fixture.identity.work_id);
+
           if (!original) throw new Error('Configured preflight fixture has no original journal');
           let removed = false;
           let observedWorkId: string | undefined;
           let observedLookup: MastraSessionLedgerSnapshot | null | undefined;
           let removalChanges: number | undefined;
+
           const missing = spyOn(ledger, 'currentSnapshot').mockImplementationOnce((workId) => {
             observedWorkId = workId;
+
             if (fault === 'journal') {
               removalChanges = database
                 .query('DELETE FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1')
@@ -1805,9 +1998,12 @@ test('configured writer preflight refuses disappeared Host or Journal and change
             } else {
               writeFileSync(authorizationPath, Buffer.concat([authorizationBytes, Buffer.from('\n')]));
             }
+
             observedLookup = lookup(workId);
+
             return observedLookup;
           });
+
           await withInitialSourceCleanup(
             async () => {
               const denial = await rejectionReason(claim(...args));
@@ -1818,6 +2014,7 @@ test('configured writer preflight refuses disappeared Host or Journal and change
               expect(observedWorkId).toBe(fixture.identity.work_id);
               expect(database.inTransaction).toBe(false);
               const after = nativeRows();
+
               if (fault === 'journal') {
                 expect(removalChanges).toBe(1);
                 expect(observedLookup).toBeNull();
@@ -1832,12 +2029,14 @@ test('configured writer preflight refuses disappeared Host or Journal and change
                 );
                 expect(after).toEqual(preimage);
               }
+
               refused.push(fault);
             },
             () => {
               completeOwnedCleanup([
                 () => {
                   missing.mockRestore();
+
                   return undefined;
                 },
                 () => {
@@ -1855,10 +2054,12 @@ test('configured writer preflight refuses disappeared Host or Journal and change
                         original.digest,
                       ).changes,
                   ).toBe(1);
+
                   return undefined;
                 },
                 () => {
                   if (fault === 'authorization') writeFileSync(authorizationPath, authorizationBytes);
+
                   return undefined;
                 },
               ]);
@@ -1868,8 +2069,10 @@ test('configured writer preflight refuses disappeared Host or Journal and change
           expect(nativeRows()).toEqual(preimage);
           expect(await readFile(authorizationPath)).toEqual(authorizationBytes);
         }
+
         return claim(...args);
       });
+
       await withInitialSourceCleanup(
         async () => {
           const issued = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
@@ -1894,44 +2097,58 @@ test('configured writer preflight refuses peer admission across snapshot and pol
   await withAdmittedHandoffFixture(
     async (fixture) => {
       await prepareInitialSourceFrontier(fixture, 'writer');
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture),
         database = initialSourceHostDatabase(fixture);
+
       const nativeRows = nativeDatabaseSnapshotReader(database);
       const claim = host.claimWorkflowAssignmentWithApproval.bind(host);
       const readHost = host.readHostStateSnapshot.bind(host);
       const readLineage = host.readInitialSourceContinuationLineageView.bind(host);
       const lookup = ledger.currentSnapshot.bind(ledger);
+
       for (const phase of ['snapshot', 'policy'] as const) {
         const peerPath = 'docs/PEER-' + phase + '.md',
           peerId = 'session-' + phase + '-peer';
+
         await writeFile(path.join(fixture.root, peerPath), 'Disjoint native policy peer\n');
         const peerInput = fixture.preparePeerAdmission(peerId, [peerPath]);
         let peerAdmission: ReturnType<typeof admitLocalSessionWork> | undefined;
         let postAdmission: ReturnType<typeof nativeRows> | undefined;
         let beforeAdmission: ReturnType<typeof readHost> | undefined;
         let afterAdmission: ReturnType<typeof readHost> | undefined;
+
         let journalReads = 0,
           lineageReads = 0,
           armed = false,
           rereadLineageCompleted = false;
+
         const boundary = spyOn(host, 'claimWorkflowAssignmentWithApproval').mockImplementationOnce(async (...args) => {
           beforeAdmission = readHost(fixture.identity);
+
           const lineageBoundary = spyOn(host, 'readInitialSourceContinuationLineageView').mockImplementation(
             (...input) => {
               const actual = readLineage(...input);
               lineageReads++;
+
               if (phase === 'snapshot' && lineageReads === 1) armed = true;
+
               if (journalReads >= 2) rereadLineageCompleted = true;
+
               return actual;
             },
           );
+
           const journalBoundary = spyOn(ledger, 'currentSnapshot').mockImplementation((...input) => {
             const actual = lookup(...input);
             journalReads++;
+
             if (phase === 'policy' && journalReads === 1) armed = true;
+
             return actual;
           });
+
           const hostBoundary = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
             if (armed) {
               armed = false;
@@ -1939,28 +2156,34 @@ test('configured writer preflight refuses peer admission across snapshot and pol
               postAdmission = nativeRows();
               afterAdmission = readHost(fixture.identity);
             }
+
             return readHost(identity);
           });
+
           return withInitialSourceCleanup(
             () => claim(...args),
             () =>
               completeOwnedCleanup([
                 () => {
                   hostBoundary.mockRestore();
+
                   return undefined;
                 },
                 () => {
                   lineageBoundary.mockRestore();
+
                   return undefined;
                 },
                 () => {
                   journalBoundary.mockRestore();
+
                   return undefined;
                 },
               ]),
             'Native peer-admission policy observer restoration',
           );
         });
+
         await withInitialSourceCleanup(
           async () => {
             const denial = await rejectionReason(issueInitialSourceFixtureWriter(fixture));
@@ -1971,6 +2194,7 @@ test('configured writer preflight refuses peer admission across snapshot and pol
             expect(journalReads).toBe(phase === 'policy' ? 2 : 1);
             expect(rereadLineageCompleted).toBe(phase === 'policy');
             expect(peerAdmission?.host.work?.binding.lifecycle_work_id).toBe(peerId);
+
             if (!beforeAdmission || !afterAdmission || !postAdmission)
               throw new Error('Native peer admission and Host reread did not complete');
             expect(beforeAdmission.work?.binding.lifecycle_work_id).toBe(fixture.identity.work_id);
@@ -1983,6 +2207,7 @@ test('configured writer preflight refuses peer admission across snapshot and pol
           'Native peer-admission configured writer claim observer restoration',
         );
       }
+
       const issued = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
       expect(issued.journal.state.items[0]?.host_reservation?.receipt.attempt.attempt_id).toBe(issued.hostAttemptId);
       expect(issued.journal.state.items[0]?.observation).toBeNull();
@@ -1995,13 +2220,16 @@ test('configured writer preflight refuses peer admission across snapshot and pol
 
 test('local Source reference classification requires each current approved declaration field', () => {
   type Facts = Parameters<typeof isCurrentLocalSourceAuthorizationReference>[0];
+
   const reference: Facts = {
     kind: 'execution_approval',
     disposition: 'current',
     decision: 'approved',
     artifact_schema: 'LocalSourceWriteAuthorization/v1',
   };
+
   expect(isCurrentLocalSourceAuthorizationReference(reference)).toBe(true);
+
   const rejected: readonly Facts[] = [
     { ...reference, kind: 'implementation_scope' },
     { ...reference, disposition: 'retired' },
@@ -2009,6 +2237,7 @@ test('local Source reference classification requires each current approved decla
     { ...reference, decision: 'rejected' },
     { ...reference, artifact_schema: 'WorkflowAttemptRecoveryDecision/v1' },
   ];
+
   for (const facts of rejected) expect(isCurrentLocalSourceAuthorizationReference(facts)).toBe(false);
   const historicalScope = { ...reference, source_revision: 'historical-scope' };
   expect(isCurrentLocalSourceAuthorizationReference(historicalScope)).toBe(true);
@@ -2019,6 +2248,7 @@ test('configured writer preflight refuses a serialized identity transfer between
     async (fixture) => {
       const preparationOwner = initialSourceHostStore(fixture).readHostStateSnapshot(fixture.identity);
       requireHostState(preparationOwner);
+
       if (!fixture.bridge) throw new Error('Identity transfer fixture has no native bridge');
       await bindControlledRuntimeInitialization(fixture.root, fixture.config, initialSourceHostStore(fixture));
       await runSynthesisFixtureInProcess(
@@ -2035,6 +2265,7 @@ test('configured writer preflight refuses a serialized identity transfer between
         },
         { ledger: initialSourceHostLedger(fixture), bridge: fixture.bridge, source: fixture.originalSource },
       );
+
       const host = initialSourceHostStore(fixture),
         database = initialSourceHostDatabase(fixture),
         nativeRows = nativeDatabaseSnapshotReader(database),
@@ -2042,19 +2273,24 @@ test('configured writer preflight refuses a serialized identity transfer between
         readHost = host.readHostStateSnapshot.bind(host),
         readLineage = host.readInitialSourceContinuationLineageView.bind(host),
         claim = host.claimWorkflowAssignmentWithApproval.bind(host);
+
       const originalAuthorizationBytes = await readFile(path.join(fixture.root, fixture.sourceAuthorizationPath));
       const originalRawIntakeBytes = await readFile(path.join(fixture.root, fixture.rawIntakePath));
+
       const canonicalIntakePath = path.join(
         fixture.root,
         '.agent/work/' + fixture.identity.work_id + '/local-session-intake.v1.json',
       );
+
       const originalCanonicalIntakeBytes = await readFile(canonicalIntakePath);
       const originalJournal = initialSourceJournal(fixture);
       const originalJournalRows = nativeRows().tables.agent_host_mastra_session_ledger;
+
       const originalLineage = host.readInitialSourceContinuationLineageView(
         fixture.identity,
         originalJournal.state.attempt,
       );
+
       let resolverAState: ReturnType<typeof readHost> | undefined;
       let admittedBState: ReturnType<typeof readHost> | undefined;
       let admittedBIdentity: WorkIdentity | undefined;
@@ -2073,22 +2309,30 @@ test('configured writer preflight refuses a serialized identity transfer between
           'readAdmittedSessionExecutionContext',
         ).mockImplementation((...input) => {
           const actual = readAdmitted(...input);
+
           if (transitionCompleted) returnedAdmittedIdentity = actual.identity;
+
           return actual;
         });
+
         const lineageBoundary = spyOn(host, 'readInitialSourceContinuationLineageView').mockImplementation(
           (...input) => {
             const actual = readLineage(...input);
             lineageReads++;
+
             if (lineageReads === 1) armed = true;
+
             return actual;
           },
         );
+
         const hostBoundary = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
           const actual = readHost(identity);
+
           if (armed && canonicalJsonDigest(identity) === canonicalJsonDigest(fixture.identity)) {
             armed = false;
             resolverAState = actual;
+
             try {
               if (!actual.work || !actual.workVersion || !actual.ledgerVersion)
                 throw new Error('Resolver did not capture native active Work A before the transition');
@@ -2131,6 +2375,7 @@ test('configured writer preflight refuses a serialized identity transfer between
               delete freshAdmission.sourceAuthorizationPath;
               bAdmission = admitLocalSessionWork(freshAdmission);
               const workB = bAdmission.host.work;
+
               if (!workB) throw new Error('Native admission did not create active Work B');
               admittedBIdentity = {
                 repository_id: workB.binding.repository_id,
@@ -2147,22 +2392,27 @@ test('configured writer preflight refuses a serialized identity transfer between
           } else if (admittedBIdentity && canonicalJsonDigest(identity) === canonicalJsonDigest(admittedBIdentity)) {
             admittedBState = actual;
           }
+
           return actual;
         });
+
         return withInitialSourceCleanup(
           () => claim(...args),
           () =>
             completeOwnedCleanup([
               () => {
                 admittedBoundary.mockRestore();
+
                 return undefined;
               },
               () => {
                 hostBoundary.mockRestore();
+
                 return undefined;
               },
               () => {
                 lineageBoundary.mockRestore();
+
                 return undefined;
               },
             ]),
@@ -2173,6 +2423,7 @@ test('configured writer preflight refuses a serialized identity transfer between
       await withInitialSourceCleanup(
         async () => {
           const denial = await rejectionReason(issueInitialSourceFixtureWriter(fixture));
+
           if (transitionFailure) throw transitionFailure.error;
           expect(() => {
             throw denial;
@@ -2191,6 +2442,7 @@ test('configured writer preflight refuses a serialized identity transfer between
           expect(admittedBState?.work?.binding.integrations_digest).toBe(admittedBIdentity?.integrations_digest);
           expect(admittedBState?.work?.execution.status).toBe('active');
           expect(admittedBState?.work?.lease).toBeDefined();
+
           if (!postAdmissionRows) throw new Error('Native post-admission database snapshot was not captured');
           expect(nativeRows()).toEqual(postAdmissionRows);
           expect(
@@ -2236,32 +2488,40 @@ async function freshMultiProjectApprovalSetup(kind: 'source' | 'tasksource') {
   const projectContext = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
   const workflowId = 'task_execution' as const;
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw new Error('Configured task workflow is unavailable');
+
   const sourceStage = workflow.stages.find((stage) =>
     stage.assignments.some(
       (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
     ),
   );
+
   const assignmentIndex = sourceStage?.assignments.findIndex(
     (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
   );
+
   if (!sourceStage || assignmentIndex === undefined || assignmentIndex < 0)
     throw new Error('Configured task workflow has no Source-writing assignment');
   const sourceAssignment = sourceStage.assignments[assignmentIndex];
+
   if (!sourceAssignment) throw new Error('Configured task Source assignment is unavailable');
   const riskFlags = [...new Set([...(sourceStage.risk_flags ?? []), ...(sourceAssignment.risk_flags ?? [])])];
   const selectedProject = config.teams['default-development']?.allowed_projects.find((id) => projectIds.includes(id));
+
   if (!selectedProject) throw new Error('Configured development team has no project in the fresh project set');
 
   const workId = `multi-project-${kind}-` + randomUUID();
   const nativeSessionHandle = 'fixture-multi-project-session-' + randomUUID();
   const selectedRoot = config.projects.find((project) => project.project_id === selectedProject)?.project_root;
+
   if (!selectedRoot) throw new Error('Fresh configured project has no Source root');
   const implementationPaths = [path.posix.join(selectedRoot, 'src/task.ts')];
   const sourcePath = requiredValue(implementationPaths[0], 'Fresh project Source path');
   await mkdir(path.dirname(path.join(repositoryRoot, sourcePath)), { recursive: true });
   writeFileSync(path.join(repositoryRoot, sourcePath), 'fresh temporary project source\n');
   const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), implementationPaths);
+
   return {
     repositoryRoot,
     config,
@@ -2282,6 +2542,7 @@ async function freshMultiProjectApprovalSetup(kind: 'source' | 'tasksource') {
 test('configured Host pre-open verifies the active project receipt bytes', async () => {
   const root = await makeFreshRepository('handoff-active-project-preopen-');
   let completed = false;
+
   try {
     await completeProjectUpgradeFixture(root);
     const config = loadRuntimeConfig(root);
@@ -2311,6 +2572,7 @@ test('configured Host pre-open verifies the active project receipt bytes', async
 
 test('configured source approval reaches the fresh multi-project refusal without writes', async () => {
   caseDeadline = performance.now() + 5_000;
+
   const {
     repositoryRoot,
     config,
@@ -2326,10 +2588,12 @@ test('configured source approval reaches the fresh multi-project refusal without
     implementationPaths,
     sourceScope,
   } = await freshMultiProjectApprovalSetup('source');
+
   const scopePath = `.agent/work/${workId}/scope.json`;
   const acceptancePath = `.agent/work/${workId}/acceptance.json`;
   const authorizationPath = `.agent/work/${workId}/source-authorization.json`;
   await mkdir(path.dirname(path.join(repositoryRoot, scopePath)), { recursive: true });
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: `scope-${workId}`,
@@ -2349,6 +2613,7 @@ test('configured source approval reaches the fresh multi-project refusal without
     owner: 'fixture',
     created_at: new Date().toISOString(),
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: `acceptance-${workId}`,
@@ -2366,7 +2631,9 @@ test('configured source approval reaches the fresh multi-project refusal without
       },
     ],
   };
+
   const configDigest = runtimeConfigDigest(config);
+
   const authorization: LocalSourceWriteAuthorization = {
     schema: 'LocalSourceWriteAuthorization/v1',
     action: 'source.write',
@@ -2380,6 +2647,7 @@ test('configured source approval reaches the fresh multi-project refusal without
     implementation_paths: implementationPaths,
     native_session_handle: nativeSessionHandle,
   };
+
   const scopeBytes = Buffer.from(JSON.stringify(scope) + '\n');
   const acceptanceBytes = Buffer.from(JSON.stringify(acceptance) + '\n');
   const authorizationBytes = Buffer.from(JSON.stringify(authorization) + '\n');
@@ -2402,24 +2670,29 @@ test('configured source approval reaches the fresh multi-project refusal without
     provider: 'local',
     provider_type: 'Task',
   };
+
   const identity: WorkIdentity = {
     repository_id: config.repository.repository_id,
     project_ids: projectIds,
     integrations_digest: projectContext.integrations_digest,
     work_id: workId,
   };
+
   const runtimeSnapshot = snapshotRuntimePackageSources(
     runtimePackageAccess(),
     config.runtime.bundle,
     runtimePackageCodePaths(config.runtime.bundle),
   );
+
   const schemaEntry = runtimeSnapshot.entries.find(
     (entry) => entry.path === config.runtime.bundle + '/schemas/agent-runtime-config.v1.schema.json',
   );
+
   if (!schemaEntry?.exists) throw new Error('Fresh multi-project runtime schema snapshot is unavailable');
   const databaseLedger = openConfiguredMastraSessionLedger(repositoryRoot);
   mastraLedgers.push(databaseLedger);
   const store = databaseLedger.hostState;
+
   const seed = workAndLedger(
     new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     identity,
@@ -2428,14 +2701,17 @@ test('configured source approval reaches the fresh multi-project refusal without
     [],
     sourceScope,
   );
+
   const runId = sessionBridgeRunId(
     store.workspaceId,
     { work_id: workId, attempt: 1, scope_digest: sourceScope.digest },
     workflowId,
   );
+
   const scopeSha256 = createHash('sha256').update(scopeBytes).digest('hex');
   const acceptanceSha256 = createHash('sha256').update(acceptanceBytes).digest('hex');
   const authorizationSha256 = createHash('sha256').update(authorizationBytes).digest('hex');
+
   const commonReference = {
     schema: 'LifecycleArtifactReference/v1' as const,
     source_revision: sourceScope.digest,
@@ -2446,6 +2722,7 @@ test('configured source approval reaches the fresh multi-project refusal without
     delivery_cycle_id: null,
     disposition: 'current' as const,
   };
+
   const nextWork = {
     ...seed.work,
     binding: {
@@ -2536,6 +2813,7 @@ test('configured source approval reaches the fresh multi-project refusal without
       ],
     },
   };
+
   const nextLedger = {
     ...seed.ledger,
     tickets: seed.ledger.tickets.map((ticket) => ({
@@ -2565,12 +2843,14 @@ test('configured source approval reaches the fresh multi-project refusal without
       resources: implementationPaths.map((sourcePath) => `file:${sourcePath}`),
     })),
   };
+
   const admitted = store.compareAndSwapHostState({
     expectedWork: null,
     expectedLedger: null,
     nextWork,
     nextLedger,
   });
+
   requireHostState(admitted);
   expect(admitted.work.execution.assignment_attempts).toEqual([]);
   expect(store.readWorkSessionJournal(identity)).toBeNull();
@@ -2580,6 +2860,7 @@ test('configured source approval reaches the fresh multi-project refusal without
   });
 
   let dispatchCalls = 0;
+
   const composition = await createTrustedLocalSessionComposition({
     repositoryRoot,
     repositoryId: identity.repository_id,
@@ -2590,6 +2871,7 @@ test('configured source approval reaches the fresh multi-project refusal without
       governanceCapability: store.governanceCapability,
       resolveWorkflowWorkItem: (requestedId) => {
         if (requestedId !== workId) throw new Error('Fresh multi-project fixture received a foreign WorkItem request');
+
         return item;
       },
       resolveWorkExecutionContext: (request) => {
@@ -2597,7 +2879,9 @@ test('configured source approval reaches the fresh multi-project refusal without
         requireHostState(current);
         const lease = current.work.lease;
         const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
         if (!lease || !ticket?.expires_at) throw new Error('Fresh multi-project fixture lost its active lease');
+
         return {
           schema: 'WorkExecutionContext/v1' as const,
           binding: current.work.binding,
@@ -2634,14 +2918,18 @@ test('configured source approval reaches the fresh multi-project refusal without
       validateWorkflowAssignmentResult: () => undefined,
     },
   });
+
   const capability = composition.workflowExecutionCapability;
+
   if (!capability) throw new Error('Fresh multi-project fixture has no workflow execution capability');
+
   const prepared = await prepareWorkflowExecution(capability, {
     repositoryRoot,
     configDigest: configDigest,
     teamId: 'default-development',
     workItemId: workId,
   });
+
   const rows = nativeDatabaseSnapshotReader(databaseLedger.sessionProducerBinding().database);
   const beforeRows = rows();
   const beforeHost = store.readHostStateSnapshot(identity);
@@ -2650,36 +2938,48 @@ test('configured source approval reaches the fresh multi-project refusal without
   let approvalClaimCalls = 0;
   let observedInvocation: Parameters<typeof store.claimWorkflowAssignmentWithApproval>[0] | undefined;
   const claimWorkflowAttempt = store.claimWorkflowAssignmentWithApproval.bind(store);
+
   const claimObserver = spyOn(store, 'claimWorkflowAssignmentWithApproval').mockImplementation(
     (invocation, requestDigest, action, storeId) => {
       approvalClaimCalls++;
       observedInvocation = invocation;
+
       return claimWorkflowAttempt(invocation, requestDigest, action, storeId);
     },
   );
+
   let verifierJournalReads = 0;
   let verifierJournalValue: ReturnType<typeof store.readWorkSessionJournal> | undefined;
   const approvalTrace: string[] = [];
   let resolverHostSnapshot: ReturnType<typeof store.readHostStateSnapshot> | undefined;
   const readHost = store.readHostStateSnapshot.bind(store);
+
   const hostObserver = spyOn(store, 'readHostStateSnapshot').mockImplementation((candidateIdentity) => {
     const snapshot = readHost(candidateIdentity);
+
     if (candidateIdentity.work_id === workId) {
       approvalTrace.push('host');
+
       if (verifierJournalReads > 0) resolverHostSnapshot = snapshot;
     }
+
     return snapshot;
   });
+
   const readJournal = store.readWorkSessionJournal.bind(store);
+
   const journalObserver = spyOn(store, 'readWorkSessionJournal').mockImplementation((candidateIdentity) => {
     const journal = readJournal(candidateIdentity);
+
     if (candidateIdentity.work_id === workId) {
       verifierJournalReads++;
       verifierJournalValue = journal;
       approvalTrace.push('journal');
     }
+
     return journal;
   });
+
   const refusal = await withInitialSourceCleanup(
     () =>
       rejectionReason(
@@ -2703,6 +3003,7 @@ test('configured source approval reaches the fresh multi-project refusal without
     },
     'Fresh multi-project Source verifier observer restoration',
   );
+
   expect(() => {
     throw refusal;
   }).toThrow('workflow approval denied');
@@ -2733,6 +3034,7 @@ test('configured source approval reaches the fresh multi-project refusal without
     () => {
       databaseLedger.close();
       const ledgerIndex = mastraLedgers.indexOf(databaseLedger);
+
       if (ledgerIndex >= 0) mastraLedgers.splice(ledgerIndex, 1);
     },
     'Fresh multi-project Source ledger cleanup',
@@ -2743,6 +3045,7 @@ test('configured source approval reaches the fresh multi-project refusal without
 
 test('configured TaskSource approval reaches the fresh multi-project refusal without writes', async () => {
   caseDeadline = performance.now() + 5_000;
+
   const {
     repositoryRoot,
     config,
@@ -2758,10 +3061,12 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     implementationPaths,
     sourceScope,
   } = await freshMultiProjectApprovalSetup('tasksource');
+
   const scopePath = `.agent/work/${workId}/scope.json`;
   const acceptancePath = `.agent/work/${workId}/acceptance.json`;
   const authorizationPath = `.agent/work/${workId}/source-authorization.json`;
   await mkdir(path.dirname(path.join(repositoryRoot, scopePath)), { recursive: true });
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: `scope-${workId}`,
@@ -2781,6 +3086,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     owner: 'fixture',
     created_at: new Date().toISOString(),
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: `acceptance-${workId}`,
@@ -2798,7 +3104,9 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
       },
     ],
   };
+
   const configDigest = runtimeConfigDigest(config);
+
   const authorization: LocalSourceWriteAuthorization = {
     schema: 'LocalSourceWriteAuthorization/v1',
     action: 'source.write',
@@ -2812,6 +3120,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     implementation_paths: implementationPaths,
     native_session_handle: threadId,
   };
+
   const scopeBytes = Buffer.from(JSON.stringify(scope) + '\n');
   const acceptanceBytes = Buffer.from(JSON.stringify(acceptance) + '\n');
   const authorizationBytes = Buffer.from(JSON.stringify(authorization) + '\n');
@@ -2834,24 +3143,29 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     provider: 'local',
     provider_type: 'Task',
   };
+
   const identity: WorkIdentity = {
     repository_id: config.repository.repository_id,
     project_ids: projectIds,
     integrations_digest: projectContext.integrations_digest,
     work_id: workId,
   };
+
   const runtimeSnapshot = snapshotRuntimePackageSources(
     runtimePackageAccess(),
     config.runtime.bundle,
     runtimePackageCodePaths(config.runtime.bundle),
   );
+
   const schemaEntry = runtimeSnapshot.entries.find(
     (entry) => entry.path === config.runtime.bundle + '/schemas/agent-runtime-config.v1.schema.json',
   );
+
   if (!schemaEntry?.exists) throw new Error('Fresh multi-project runtime schema snapshot is unavailable');
   const databaseLedger = openConfiguredMastraSessionLedger(repositoryRoot);
   mastraLedgers.push(databaseLedger);
   const store = databaseLedger.hostState;
+
   const seed = workAndLedger(
     new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     identity,
@@ -2860,8 +3174,10 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     [],
     sourceScope,
   );
+
   const context = { work_id: workId, attempt: 1, scope_digest: sourceScope.digest };
   const runId = sessionBridgeRunId(store.workspaceId, context, workflowId);
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: 'task',
@@ -2870,13 +3186,18 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     risk_flags: riskFlags,
     labels: [],
   };
+
   const compiled = compileDevelopmentWorkflow(config, selection.team, workflowId, riskFlags);
   const waveIndex = compiled.waves.findIndex((wave) => wave.some((stage) => stage.id === sourceStage.id));
+
   if (waveIndex < 0) throw new Error('Configured Source stage has no workflow wave');
+
   const action = sessionActionsForWave(config, selection, context, workflowId, waveIndex, []).find(
     (entry) => entry.stage_id === sourceStage.id && entry.assignment_index === assignmentIndex,
   );
+
   if (!action) throw new Error('Configured Source assignment has no real session action');
+
   const bridgeRequest = buildSessionBridgeRequest({
     runId,
     workflowId,
@@ -2887,6 +3208,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     configuredContext: configuredContextForStage(repositoryRoot, config, workflowId, sourceStage.id, context),
     priorResults: [],
   });
+
   const initialJournal = databaseLedger.sync(workId, 1, runId, sourceStage.id, [bridgeRequest], sourceScope);
   expect(initialJournal.state.items).toHaveLength(1);
   expect(initialJournal.state.items[0]).toMatchObject({ issue_id: null, observation: null });
@@ -2898,6 +3220,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
   const scopeSha256 = createHash('sha256').update(scopeBytes).digest('hex');
   const acceptanceSha256 = createHash('sha256').update(acceptanceBytes).digest('hex');
   const authorizationSha256 = createHash('sha256').update(authorizationBytes).digest('hex');
+
   const commonReference = {
     schema: 'LifecycleArtifactReference/v1' as const,
     source_revision: sourceScope.digest,
@@ -2908,6 +3231,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     delivery_cycle_id: null,
     disposition: 'current' as const,
   };
+
   const nextWork = {
     ...seed.work,
     binding: {
@@ -2998,6 +3322,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
       ],
     },
   };
+
   const nextLedger = {
     ...seed.ledger,
     tickets: seed.ledger.tickets.map((ticket) => ({
@@ -3027,11 +3352,13 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
       resources: implementationPaths.map((sourcePath) => `file:${sourcePath}`),
     })),
   };
+
   const admitted = store.compareAndSwapHostState({ expectedWork: null, expectedLedger: null, nextWork, nextLedger });
   requireHostState(admitted);
   expect(admitted.work.execution.run_id).toBe(runId);
   expect(admitted.work.execution.assignment_attempts).toEqual([]);
   const projectSet = loadProjectSetContext(repositoryRoot, config, identity.repository_id, projectIds);
+
   const request: TaskSourceBindingRequest = {
     schema: 'TaskSourceBindingRequest/v1',
     operation: 'propose-create',
@@ -3054,20 +3381,24 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     config_digest: configDigest,
     project_context_digest: projectSet.project_context_digest,
   };
+
   const prepared = store.prepareTaskSourceBindingOperation({
     request,
     identity,
     verifyCurrent: ({ journal }) => {
       if (!journal.source_scope) throw new Error('Fresh TaskSource Journal has no Source scope');
+
       return { source_authorization_sha256: authorizationSha256, source_scope_digest: journal.source_scope.digest };
     },
   });
+
   expect(prepared.status).toBe('prepared');
   const rows = nativeDatabaseSnapshotReader(databaseLedger.sessionProducerBinding().database);
   const beforeRows = rows();
   const beforeHost = store.readHostStateSnapshot(identity);
   requireHostState(beforeHost);
   const beforeJournal = databaseLedger.resume(workId, 1);
+
   if (!beforeJournal) throw new Error('Fresh TaskSource Journal disappeared before issue');
   expect(store.readWorkSessionJournal(identity)).toEqual({
     attempt: beforeJournal.state.attempt,
@@ -3080,23 +3411,30 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
   });
   let issuedInput: Parameters<typeof store.issueTaskSourceBindingOperation>[0] | undefined;
   const issue = store.issueTaskSourceBindingOperation.bind(store);
+
   const issueObserver = spyOn(store, 'issueTaskSourceBindingOperation').mockImplementation((input) => {
     issuedInput = input;
+
     return issue(input);
   });
+
   let nativeHostReads = 0;
   let observedHost: ReturnType<typeof store.readHostStateSnapshot> | undefined;
   const observedIdentities: WorkIdentity[] = [];
   const readHost = store.readHostStateSnapshot.bind(store);
+
   const hostObserver = spyOn(store, 'readHostStateSnapshot').mockImplementation((candidate) => {
     const snapshot = readHost(candidate);
+
     if (candidate.work_id === workId) {
       nativeHostReads++;
       observedIdentities.push(candidate);
       observedHost = snapshot;
     }
+
     return snapshot;
   });
+
   const refusal = await withInitialSourceCleanup(
     () => rejectionReason(store.issueTaskSourceBindingOperation({ request, identity })),
     () => {
@@ -3105,6 +3443,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     },
     'Fresh multi-project TaskSource native observer restoration',
   );
+
   expect(() => {
     throw refusal;
   }).toThrow('task-source policy requires one admitted project');
@@ -3134,6 +3473,7 @@ test('configured TaskSource approval reaches the fresh multi-project refusal wit
     () => {
       databaseLedger.close();
       const index = mastraLedgers.indexOf(databaseLedger);
+
       if (index >= 0) mastraLedgers.splice(index, 1);
     },
     'Fresh multi-project TaskSource ledger cleanup',
@@ -3172,6 +3512,7 @@ test('configured Source principal race retains native reserved no-effect retries
       const admission = initialSourceAdmissionInput(fixture);
       const journal = initialSourceJournal(fixture);
       const item = requiredValue(journal.state.items[0], 'current configured writer');
+
       if (journal.state.items.length !== 1 || item.request.stage_id !== 'develop_task')
         throw new Error('Principal race fixture did not reach the single configured Source writer');
       const initial = host.readHostStateSnapshot(fixture.identity);
@@ -3179,12 +3520,15 @@ test('configured Source principal race retains native reserved no-effect retries
       const initialLease = requiredValue(initial.work.lease, 'initial Source lease');
       const originalAuthorization = readFileSync(path.join(fixture.root, fixture.sourceAuthorizationPath));
       const originalIntake = readFileSync(path.join(fixture.root, fixture.rawIntakePath));
+
       const canonicalIntakePath = path.join(
         fixture.root,
         '.agent/work/' + fixture.identity.work_id + '/local-session-intake.v1.json',
       );
+
       const originalCanonicalIntake = readFileSync(canonicalIntakePath);
       const journalBefore = nativeRows().tables.agent_host_mastra_session_ledger;
+
       const seed = await runSessionPrincipalRetry({
         mode: 'seed',
         root: fixture.root,
@@ -3192,6 +3536,7 @@ test('configured Source principal race retains native reserved no-effect retries
         selection: admission.selection,
         nativeSessionHandle: initialLease.thread_id,
       });
+
       expect(seed.mode).toBe('seed');
       expect(seed.approvalAction).toBe('source.write');
       expect(seed.approval).not.toBeNull();
@@ -3222,14 +3567,17 @@ test('configured Source principal race retains native reserved no-effect retries
       let outerCapturedLease: unknown;
       let nestedTransitionAfterimage: ReturnType<typeof nativeRows> | undefined;
       const originalClaim = host.claimWorkflowAssignmentWithApproval.bind(host);
+
       const claimBoundary = spyOn(host, 'claimWorkflowAssignmentWithApproval').mockImplementationOnce(
         async (...args) => {
           const openAdmitted = admittedSessionExecution.openAdmittedSessionExecution;
+
           const admittedBoundary = spyOn(admittedSessionExecution, 'openAdmittedSessionExecution').mockImplementation(
             async (...input) => {
               if (armed) {
                 armed = false;
                 transitionLineageRead = lineageReads;
+
                 try {
                   nested = await runSessionPrincipalRetry({
                     mode: 'nested',
@@ -3246,43 +3594,56 @@ test('configured Source principal race retains native reserved no-effect retries
                   throw error;
                 }
               }
+
               const execution = await openAdmitted(...input);
+
               if (nested) admittedCompositionPrincipal = execution.composition.authentication.principal;
+
               return execution;
             },
           );
+
           const readLineage = host.readInitialSourceContinuationLineageView.bind(host);
           const readHost = host.readHostStateSnapshot.bind(host);
+
           const lineageBoundary = spyOn(host, 'readInitialSourceContinuationLineageView').mockImplementation(
             (...lineageArgs) => {
               const view = readLineage(...lineageArgs);
               lineageReads++;
+
               return view;
             },
           );
+
           const hostBoundary = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
             const actual = readHost(identity);
+
             if (
               outerCapturedLease === undefined &&
               canonicalJsonDigest(identity) === canonicalJsonDigest(fixture.identity)
             )
               outerCapturedLease = actual.work?.lease;
+
             return actual;
           });
+
           return withInitialSourceCleanup(
             () => originalClaim(...args),
             () =>
               completeOwnedCleanup([
                 () => {
                   admittedBoundary.mockRestore();
+
                   return undefined;
                 },
                 () => {
                   hostBoundary.mockRestore();
+
                   return undefined;
                 },
                 () => {
                   lineageBoundary.mockRestore();
+
                   return undefined;
                 },
               ]),
@@ -3294,6 +3655,7 @@ test('configured Source principal race retains native reserved no-effect retries
       await withInitialSourceCleanup(
         async () => {
           const denial = await rejectionReason(issueInitialSourceFixtureWriter(fixture));
+
           if (nestedFailure) throw nestedFailure.error;
           expect(() => {
             throw denial;
@@ -3302,6 +3664,7 @@ test('configured Source principal race retains native reserved no-effect retries
           expect(transitionLineageRead).toBeGreaterThan(0);
           expect(lineageReads).toBeGreaterThan(0);
           expect(outerCapturedLease).toEqual(seed.retryLease);
+
           if (!nested) throw new Error('Native nested reserved retry did not produce a child receipt');
           expect(nested.mode).toBe('nested');
           expect(nested.approvalAction).toBe('source.write');
@@ -3349,10 +3712,12 @@ test('configured Source principal race retains native reserved no-effect retries
           expect(nested.journalItem).toMatchObject({ issue_id: null, observation: null });
           const finalWork = requiredValue(host.readHostStateSnapshot(fixture.identity).work, 'final Host Work');
           expect(finalWork.lease).toEqual(nested.retryLease);
+
           for (const receipt of [seed, nested]) {
             const afterimage = finalWork.execution.assignment_attempts.find(
               (entry) => entry.attempt_id === receipt.attemptId,
             );
+
             expect(afterimage).toMatchObject({
               attempt_id: receipt.attemptId,
               request_digest: receipt.requestDigest,
@@ -3362,10 +3727,12 @@ test('configured Source principal race retains native reserved no-effect retries
               reconciliation: { retry_lease: receipt.retryLease },
             });
           }
+
           const transitionedRows = requiredValue(
             nestedTransitionAfterimage,
             'nested retry transition database afterimage',
           );
+
           expect(transitionedRows.tables.agent_host_mastra_session_ledger).toEqual(journalBefore);
           expect(nativeRows()).toEqual(transitionedRows);
           expect(readFileSync(path.join(fixture.root, fixture.sourceAuthorizationPath))).toEqual(originalAuthorization);
@@ -3386,6 +3753,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
   const beforeimage = runtimePackageBeforeimageFixture(tmpdir(), 'vida-agent', (allocated) => {
     console.info('Configured continuation retained package beforeimage: ' + allocated);
   });
+
   await beforeimage.bindBeforeimage(async (restorePackage) => {
     await withAdmittedHandoffFixture(
       async (fixture) => {
@@ -3409,6 +3777,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
                 work: (() => {
                   const state = host.readHostStateSnapshot(fixture.identity);
                   requireHostState(state);
+
                   return state.work;
                 })(),
               },
@@ -3438,6 +3807,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
             const before = host.readHostStateSnapshot(fixture.identity);
             requireHostState(before);
             const source = requiredValue(journal.state.source_scope, 'Native continuation Source');
+
             const engineBinding = {
               repositoryRoot: fixture.root,
               config: fixture.config,
@@ -3446,10 +3816,12 @@ test('configured native continuation reaches the retained TaskSource authorizati
               workflowId: before.work.binding.workflow_id,
               runId: requiredValue(before.work.execution.run_id, 'Native continuation run'),
             };
+
             const engine = readRetainedUnissuedSessionEngineSnapshot(engineBinding, {
               work: before.work,
               journal: journal.state,
             });
+
             suspendLocalWork({
               store: host,
               identity: fixture.identity,
@@ -3479,18 +3851,21 @@ test('configured native continuation reaches the retained TaskSource authorizati
             writeControlledRuntimeInitializationReceipt(fixture.root, targetConfig);
             const evolvedSource = changeOneAcceptedDocument(fixture);
             const authorizedSourceChanges = compareScopedSourceSnapshots(source, evolvedSource);
+
             const project = loadProjectSetContext(
               fixture.root,
               targetConfig,
               fixture.identity.repository_id,
               fixture.identity.project_ids,
             );
+
             const action = projectConfiguredFrontierContinuationAction({
               engine,
               journal: journal.state,
               targetConfigDigest,
               currentSourceScope: evolvedSource,
             });
+
             const requests = projectConfiguredPrewriterContinuationRequests({
               ...engineBinding,
               config: targetConfig,
@@ -3500,13 +3875,16 @@ test('configured native continuation reaches the retained TaskSource authorizati
               currentSourceScope: evolvedSource,
               lifecycleRisk: paused.work.lifecycle.risk,
             });
+
             expect(requests.map((item) => item.role)).toEqual(['source-planner']);
+
             const seed = continuationRequestSeed({
               priorConfigDigest: paused.work.binding.config_digest,
               targetConfigDigest,
               projectIds: fixture.identity.project_ids,
               workspaceId: host.workspaceId,
             });
+
             const unsigned: DeliveredWorkContinuationRequest = {
               ...seed,
               identity: fixture.identity,
@@ -3524,9 +3902,11 @@ test('configured native continuation reaches the retained TaskSource authorizati
               action,
               originalRequestPointer: 'fixture:configured-native-tasksource-continuation',
             };
+
             const request = { ...unsigned, sourceTransition: normalConfigEndpointProof(unsigned) };
             const db = initialSourceHostDatabase(fixture);
             const principal = 'fixture:configured-native-tasksource-continuation';
+
             const continuationStore = new HostStateStore(
               db,
               host.workspaceId,
@@ -3551,6 +3931,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
                     : null,
               },
             );
+
             const continued = await continuationStore.continueDeliveredWork(request);
             expect(continued.status).toBe('continued');
             expect(continued.receipt.rights_granted).toBe(false);
@@ -3559,6 +3940,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
 
             continuationLedger = openConfiguredMastraSessionLedger(fixture.root);
             const continuationContext = { ...admission.context, scope_digest: evolvedSource.digest };
+
             const bridge = await MastraSessionBridge.open({
               repositoryRoot: fixture.root,
               config: targetConfig,
@@ -3570,11 +3952,13 @@ test('configured native continuation reaches the retained TaskSource authorizati
               workspaceId: host.workspaceId,
               configuredFrontier: { identity: fixture.identity, attempt: 1 },
             });
+
             await withInitialSourceCleanup(
               async () => {
                 const currentJournal = requiredMastraSnapshot(continuationLedger!.resume(fixture.identity.work_id, 1));
                 const stepId = requiredValue(currentJournal.state.step_id, 'Native continuation planner step');
                 let issued = continuationLedger!.issueWave(fixture.identity.work_id, 1, currentJournal.version);
+
                 for (const item of issued.state.items) {
                   const preparation = createPrewriterPreparationObservation(
                     { request: item.request, issue_id: requiredValue(item.issue_id, 'Continuation planner issue') },
@@ -3587,6 +3971,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
                     },
                     1,
                   );
+
                   const summary = JSON.stringify(preparation);
                   issued = continuationLedger!.report(
                     fixture.identity.work_id,
@@ -3606,9 +3991,11 @@ test('configured native continuation reaches the retained TaskSource authorizati
                     evolvedSource,
                   );
                 }
+
                 const observations = issued.state.items.map((item) =>
                   requiredValue(item.observation, 'Continuation planner observation'),
                 );
+
                 await bridge.resume(stepId, observations, evolvedSource);
               },
               () => bridge.close(),
@@ -3644,12 +4031,14 @@ test('configured native continuation reaches the retained TaskSource authorizati
             });
             const taskSourceOwner = configured.hostState.readHostStateSnapshot(fixture.identity);
             requireHostState(taskSourceOwner);
+
             const projectContext = loadProjectContext(
               fixture.root,
               targetConfig,
               fixture.identity.repository_id,
               'sample',
             );
+
             const taskSourceRequest: TaskSourceBindingRequest = {
               schema: 'TaskSourceBindingRequest/v1',
               operation: 'propose-create',
@@ -3672,15 +4061,18 @@ test('configured native continuation reaches the retained TaskSource authorizati
               config_digest: runtimeConfigDigest(targetConfig),
               project_context_digest: projectContext.project_context_digest,
             };
+
             const authorizationSha = createHash('sha256')
               .update(await readFile(path.join(fixture.root, fixture.sourceAuthorizationPath)))
               .digest('hex');
+
             const preparation = expectReturned(() =>
               configured.hostState.prepareTaskSourceBindingOperation({
                 request: taskSourceRequest,
                 identity: fixture.identity,
                 verifyCurrent: ({ journal: current }) => {
                   if (!current.source_scope) throw new Error('Continued TaskSource Journal has no Source scope');
+
                   return {
                     source_authorization_sha256: authorizationSha,
                     source_scope_digest: current.source_scope.digest,
@@ -3688,6 +4080,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
                 },
               }),
             );
+
             expect(preparation.status).toBe('prepared');
             const readRows = nativeDatabaseSnapshotReader(db);
             const beforeRefusal = readRows();
@@ -3698,15 +4091,19 @@ test('configured native continuation reaches the retained TaskSource authorizati
             expect(beforeAuthorization).toEqual(retainedAuthorization);
             const readContinuation = configured.hostState.readConfiguredFrontierRecoveryView.bind(configured.hostState);
             let nativeContinuationReads = 0;
+
             const continuationObserver = spyOn(
               configured.hostState,
               'readConfiguredFrontierRecoveryView',
             ).mockImplementation((...args) => {
               const view = readContinuation(...args);
+
               if (view && canonicalJsonDigest(view.original) === canonicalJsonDigest(continued.receipt))
                 nativeContinuationReads++;
+
               return view;
             });
+
             const refusal = await withInitialSourceCleanup(
               () =>
                 rejectionReason(
@@ -3718,6 +4115,7 @@ test('configured native continuation reaches the retained TaskSource authorizati
               () => continuationObserver.mockRestore(),
               'Configured continuation native read observer restoration',
             );
+
             expect(() => {
               throw refusal;
             }).toThrow('current scoped human Source permission does not authorize this task-source operation');
@@ -3755,8 +4153,10 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
   await withAdmittedHandoffFixture(
     async (fixture) => {
       await prepareInitialSourceFrontier(fixture, 'writer');
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture);
+
       const before = host.readHostStateSnapshot(fixture.identity);
       requireHostState(before);
       expect(
@@ -3769,8 +4169,10 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
           .sort(),
       ).toEqual(['source_plan']);
       const journal = requiredMastraSnapshot(ledger.resume(fixture.identity.work_id, 1));
+
       if (!before.work.lease) throw new Error('Configured TaskSource fixture has no lease');
       const project = loadProjectContext(fixture.root, fixture.config, fixture.identity.repository_id, 'sample');
+
       const request: TaskSourceBindingRequest = {
         schema: 'TaskSourceBindingRequest/v1',
         operation: 'propose-create',
@@ -3793,24 +4195,31 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
         config_digest: runtimeConfigDigest(fixture.config),
         project_context_digest: project.project_context_digest,
       };
+
       const authorizationSha = createHash('sha256')
         .update(await readFile(path.join(fixture.root, fixture.sourceAuthorizationPath)))
         .digest('hex');
+
       const prepared = expectReturned(() =>
         host.prepareTaskSourceBindingOperation({
           request,
           identity: fixture.identity,
           verifyCurrent: ({ journal: current }) => {
             if (!current.source_scope) throw new Error('Configured TaskSource journal has no Source scope');
+
             return { source_authorization_sha256: authorizationSha, source_scope_digest: current.source_scope.digest };
           },
         }),
       );
+
       expect(prepared.status).toBe('prepared');
+
       const issued = await expectAsyncReturned(() =>
         host.issueTaskSourceBindingOperation({ request, identity: fixture.identity }),
       );
+
       expect(issued.status).toBe('issued');
+
       if (!isPlainRecord(issued.action)) throw new Error('Configured TaskSource issued action is missing');
       expect(issued.action).toMatchObject({
         status: 'issued',
@@ -3821,14 +4230,18 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
         ['-C', fixture.root, 'worktree', 'add', '-b', 'codex/fixture-configured-policy', request.source_root],
       ]);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(journal);
+
       const pendingTaskSource = initialSourceHostDatabase(fixture).query<Record<string, unknown>, [string, string]>(
         'SELECT * FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
       );
+
       const originalAction = pendingTaskSource.get(host.workspaceId, request.operation_id);
+
       if (!originalAction) throw new Error('Issued TaskSource proposal action is missing');
       const transitioned = host.readHostStateSnapshot(fixture.identity);
       requireHostState(transitioned);
       const lineage = host.readInitialSourceContinuationLineageView(fixture.identity, 1);
+
       if (!lineage?.bindingCheckpoint) throw new Error('Issued TaskSource proposal has no native binding checkpoint');
       expect(lineage.bindingCheckpoint).toEqual({
         schema: 'InitialSourceBindingCheckpoint/v1',
@@ -3860,6 +4273,7 @@ test('queued TaskSource history carries a native checkpoint through configured w
       const before = host.readHostStateSnapshot(fixture.identity);
       requireHostState(before);
       const lineage = host.readInitialSourceContinuationLineageView(fixture.identity, 1);
+
       if (!lineage?.bindingCheckpoint) throw new Error('Queued TaskSource transition has no native checkpoint');
       expect(lineage.bindingCheckpoint).toEqual({
         schema: 'InitialSourceBindingCheckpoint/v1',
@@ -3870,10 +4284,13 @@ test('queued TaskSource history carries a native checkpoint through configured w
       });
       const peer = host.readHostStateSnapshot(prepared.peerIdentity);
       requireHostState(peer);
+
       const actions = prepared.db.query<Record<string, unknown>, [string, string]>(
         'SELECT * FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
       );
+
       const peerAction = actions.get(host.workspaceId, prepared.peerIssued.request.operation_id);
+
       if (!peerAction) throw new Error('Native queued TaskSource peer has no original issued action');
       expect(actions.get(host.workspaceId, prepared.queued.request.operation_id)).toBeNull();
       const writer = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
@@ -3900,9 +4317,11 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
   await withAdmittedHandoffFixture(
     async (fixture) => {
       const prepared = await prepareNativeUnnormalizedSynthesis(fixture);
+
       const host = initialSourceHostStore(fixture),
         ledger = initialSourceHostLedger(fixture),
         db = initialSourceHostDatabase(fixture);
+
       const before = host.readHostStateSnapshot(fixture.identity);
       requireHostState(before);
       const admitted = initialSourceAdmissionInput(fixture);
@@ -3928,7 +4347,9 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
       const paused = host.readHostStateSnapshot(fixture.identity);
       requireHostState(paused);
       const priorIssue = prepared.originalItem.issue_id;
+
       if (!priorIssue) throw new Error('Observed synthesis issue is missing');
+
       const body: Omit<SynthesisObservationCorrectionPlan, 'digest'> = {
         schema: 'VidaSynthesisObservationCorrectionPlan/v1',
         correction_id: 'fixture-selected-synthesis',
@@ -3953,9 +4374,11 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
         expected_journal: prepared.journal.version,
         original_item: prepared.originalItem,
       };
+
       const correction = { ...body, digest: canonicalJsonDigest(body) };
       const rows = nativeDatabaseSnapshotReader(db);
       const preimage = rows();
+
       for (const changed of [
         { ...body, workspace_id: '0'.repeat(64) },
         { ...body, config_digest: '0'.repeat(64) },
@@ -3968,6 +4391,7 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
         );
         expect(rows()).toEqual(preimage);
       }
+
       for (const [changed, message] of [
         [
           { ...body, expected_journal: { ...body.expected_journal, revision: body.expected_journal.revision + 1 } },
@@ -3996,11 +4420,13 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
         );
         expect(rows()).toEqual(preimage);
       }
+
       const ownerRow = db
         .query<{ id: string; revision: number; payload: string; digest: string }, [string, string]>(
           "SELECT id,revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
         )
         .get(host.workspaceId, fixture.identity.work_id);
+
       if (!ownerRow) throw new Error('Native synthesis correction owner row is missing');
       await withInitialSourceCleanup(
         () => {
@@ -4029,7 +4455,9 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
       );
       expect(rows()).toEqual(preimage);
       const originalArtifact = paused.work.artifacts.find((artifact) => artifact.schema === 'ResearchResult/v1');
+
       if (!originalArtifact) throw new Error('Native synthesis correction has no real research artifact');
+
       const corruptedOwner = canonicalJson({
         ...paused.work,
         artifacts: paused.work.artifacts.map((artifact) =>
@@ -4038,12 +4466,14 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
             : artifact,
         ),
       });
+
       const replaceOwnerPayload = (next: string, expected: string) =>
         db
           .query(
             "UPDATE agent_host_state SET payload=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=? AND payload=?",
           )
           .run(next, host.workspaceId, ownerRow.id, ownerRow.revision, ownerRow.digest, expected).changes;
+
       await withInitialSourceCleanup(
         () => {
           expect(replaceOwnerPayload(corruptedOwner, ownerRow.payload)).toBe(1);
@@ -4068,14 +4498,18 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
       expect(ledger.synthesisCorrection(fixture.identity.work_id, 1, body.action_id)).toEqual(correction);
       expect(ledger.synthesisCorrection(fixture.identity.work_id, 1, '0'.repeat(64))).toBeNull();
       expect(expectReturned(() => ledger.correctObservedSynthesis(correction))).toEqual(corrected);
+
       const receiptRow = () =>
         db
           .query<{ payload: string; digest: string }, [string, string, number, string]>(
             'SELECT payload,digest FROM agent_host_synthesis_observation_correction WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
           )
           .get(host.workspaceId, fixture.identity.work_id, 1, body.action_id);
+
       const originalReceipt = receiptRow();
+
       if (!originalReceipt) throw new Error('Native synthesis correction receipt is missing');
+
       for (const invalid of [
         { ...correction, schema: 'foreign' },
         { ...correction, workspace_id: '0'.repeat(64) },
@@ -4121,6 +4555,7 @@ test('native synthesis correction preserves admitted predecessors and refuses ch
         );
         expect(receiptRow()).toEqual(originalReceipt);
       }
+
       const changed = { ...body, owner_correction_pointer: 'fixture:conflicting-correction' };
       expect(() => ledger.correctObservedSynthesis({ ...changed, digest: canonicalJsonDigest(changed) })).toThrow(
         'synthesis correction receipt conflicts',
@@ -4140,15 +4575,19 @@ test.each(['writer', 'task-source'] as const)(
     caseDeadline = deadline;
     let fixture: Awaited<ReturnType<typeof createFailedFinalCorrectionFixture>> | undefined;
     let bridge: MastraSessionBridge | undefined;
+
     let completed = false,
       bridgeClosed = false,
       writerReserved = false;
+
     await withInitialSourceCleanup(
       async () => {
         const current = await createFailedFinalCorrectionFixture('failed');
         fixture = current;
         console.info('Corrective handoff fixture root: ' + current.root);
+
         if (performance.now() >= deadline) throw new Error('Corrective handoff setup exhausted its deadline');
+
         const prepared = prepareLifecycleForCorrection({
           root: current.root,
           config: current.config,
@@ -4157,11 +4596,14 @@ test.each(['writer', 'task-source'] as const)(
           journal: current.journal,
           preparationPath: current.preparationPath,
         });
+
         const before = current.store.readHostStateSnapshot(current.identity);
         requireHostState(before);
         const original = current.store.readWorkSessionJournal(current.identity);
+
         if (!prepared.workVersion || !prepared.ledgerVersion || !original)
           throw new Error('Prepared corrective input is missing');
+
         const issued = expectReturned(() =>
           current.store.authorizeCorrectiveExecution({
             identity: current.identity,
@@ -4174,6 +4616,7 @@ test.each(['writer', 'task-source'] as const)(
             config: current.config,
           }),
         );
+
         const corrected = requiredMastraSnapshot(current.ledger.resume(current.identity.work_id, 1));
         expect(corrected.state).toMatchObject({
           run_id: issued.engine_run_id,
@@ -4182,10 +4625,13 @@ test.each(['writer', 'task-source'] as const)(
           items: [],
           completed: [],
         });
+
         const archivedItem = [...original.state.completed.flatMap((wave) => wave.items), ...original.state.items].find(
           (item) => item.observation !== null,
         );
+
         const archived = archivedItem?.observation;
+
         if (!archived) throw new Error('Corrective fixture has no original reported observation');
         const authorizedHost = current.store.readHostStateSnapshot(current.identity);
         expect(corrected.state.items).toEqual([]);
@@ -4213,23 +4659,28 @@ test.each(['writer', 'task-source'] as const)(
         expect(journal.state.completed).toEqual([]);
         expect(journal.state.items.map((item) => item.request)).toEqual([...started.requests]);
         expect(journal.state.items.length).toBeGreaterThan(0);
+
         for (const item of journal.state.items) {
           expect(item.issue_id).toBeNull();
           expect(item.observation).toBeNull();
           expect(item.request.run_id).toBe(issued.engine_run_id);
           expect(issued.stage_ids).toContain(item.request.stage_id);
         }
+
         expect(current.store.readHostStateSnapshot(current.identity)).toEqual(authorizedHost);
         const configured = openConfiguredMastraSessionLedger(current.root);
         await withInitialSourceCleanup(
           async () => {
             const item = journal.state.items[0];
+
             if (journal.state.items.length !== 1 || item?.request.stage_id !== 'develop_task')
               throw new Error('Corrective fixture did not reach its native writer frontier');
             const projectId = current.identity.project_ids[0];
+
             if (!projectId) throw new Error('Corrective fixture has no admitted project');
             const owner = configured.hostState.readHostStateSnapshot(current.identity);
             requireHostState(owner);
+
             if (!owner.work.lease) throw new Error('Corrective fixture has no current owner lease');
             acquireLocalSourceWriterLease({
               repositoryRoot: current.root,
@@ -4243,15 +4694,18 @@ test.each(['writer', 'task-source'] as const)(
               expectedLedger: owner.ledgerVersion,
               expectedSessionJournal: { attempt: 1, version: journal.version },
             });
+
             if (mode === 'task-source') {
               const beforeProposal = configured.hostState.readHostStateSnapshot(current.identity);
               requireHostState(beforeProposal);
+
               const project = loadProjectSetContext(
                 current.root,
                 current.config,
                 current.identity.repository_id,
                 current.identity.project_ids,
               );
+
               const reference = beforeProposal.work.lifecycle.references.find(
                 (entry) =>
                   entry.kind === 'execution_approval' &&
@@ -4259,8 +4713,10 @@ test.each(['writer', 'task-source'] as const)(
                   entry.disposition === 'current' &&
                   entry.decision === 'approved',
               );
+
               if (!reference) throw new Error('Corrective fixture has no current scoped Source permission');
               const proposedRoot = current.root + '-unexecuted-corrective-proposal';
+
               const request: TaskSourceBindingRequest = {
                 schema: 'TaskSourceBindingRequest/v1',
                 operation: 'propose-create',
@@ -4283,6 +4739,7 @@ test.each(['writer', 'task-source'] as const)(
                 config_digest: runtimeConfigDigest(current.config),
                 project_context_digest: project.project_context_digest,
               };
+
               const prepared = configured.hostState.prepareTaskSourceBindingOperation({
                 request,
                 identity: current.identity,
@@ -4290,17 +4747,21 @@ test.each(['writer', 'task-source'] as const)(
                   expect(state.work).toEqual(beforeProposal.work);
                   expect(state.ledger).toEqual(beforeProposal.ledger);
                   expect(state.journal).toEqual(journal.state);
+
                   return {
                     source_authorization_sha256: reference.sha256,
                     source_scope_digest: beforeProposal.work.binding.work_source_revision,
                   };
                 },
               });
+
               expect(prepared.status).toBe('prepared');
+
               const result = await configured.hostState.issueTaskSourceBindingOperation({
                 request,
                 identity: current.identity,
               });
+
               writerReserved = true;
               expect(result.status).toBe('issued');
               expect(result.command_argv).not.toBeNull();
@@ -4309,13 +4770,16 @@ test.each(['writer', 'task-source'] as const)(
               expect(retained.state.corrective_execution).toEqual(issued);
               expect(retained.state.items[0]?.issue_id).toBeNull();
               expect(retained.state.items[0]?.observation).toBeNull();
+
               const resource = current.database
                 .query<{ payload: string }, [string, string]>(
                   'SELECT payload FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
                 )
                 .get(configured.hostState.workspaceId, request.operation_id);
+
               if (!resource) throw new Error('Corrective TaskSource reservation has no retained history');
               const receipt = parseTaskSourceResourceTransitionReceipt(JSON.parse(resource.payload));
+
               if (receipt.schema !== 'TaskSourceResourceTransitionReceipt/v2')
                 throw new Error('Corrective TaskSource history has no terminal-attempt witness');
               expect(receipt.prior_work).toEqual(beforeProposal.work);
@@ -4337,6 +4801,7 @@ test.each(['writer', 'task-source'] as const)(
                   prior_work: { ...receipt.prior_work, workspace_id: 'foreign-workspace' },
                 }),
               ).toThrow('prior terminal Work witness differs');
+
               const activeWitness = {
                 ...receipt.prior_work,
                 execution: {
@@ -4348,6 +4813,7 @@ test.each(['writer', 'task-source'] as const)(
                   ),
                 },
               };
+
               const activeVersion = { revision: activeWitness.revision, digest: canonicalJsonDigest(activeWitness) };
               expect(() =>
                 parseTaskSourceResourceTransitionReceipt({
@@ -4362,6 +4828,7 @@ test.each(['writer', 'task-source'] as const)(
               ).toThrow('prior terminal Work witness differs');
               const issuedState = configured.hostState.readHostStateSnapshot(current.identity);
               requireHostState(issuedState);
+
               const native = configured.hostState.compareAndSwapHostState({
                 expectedWork: issuedState.workVersion,
                 expectedLedger: issuedState.ledgerVersion,
@@ -4378,6 +4845,7 @@ test.each(['writer', 'task-source'] as const)(
                 },
                 nextLedger: { ...issuedState.ledger, revision: issuedState.ledger.revision + 1 },
               });
+
               requireHostState(native);
               expect(native.workVersion.revision).toBe(receipt.successor_work_version.revision + 1);
               expect(native.work.execution.assignment_attempts).toEqual(
@@ -4393,15 +4861,19 @@ test.each(['writer', 'task-source'] as const)(
                 () => reopened.close(),
                 'TaskSource terminal-witness reopened ledger cleanup',
               );
+
               if (!first || first.status !== 'completed')
                 throw new Error('Corrective fixture has no original terminal result');
+
               const row = current.database
                 .query<{ id: string; revision: number; payload: string; digest: string }, [string, string]>(
                   "SELECT id,revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
                 )
                 .get(configured.hostState.workspaceId, current.identity.work_id);
+
               if (!row) throw new Error('Corrective TaskSource fixture has no native Work row');
               const changedResult = { corruption: 'changed retained terminal result' };
+
               const changed = {
                 ...native.work,
                 execution: {
@@ -4413,10 +4885,13 @@ test.each(['writer', 'task-source'] as const)(
                   ),
                 },
               };
+
               const changedPayload = canonicalJson(changed),
                 changedDigest = canonicalJsonDigest(changed);
+
               const rows = nativeDatabaseSnapshotReader(current.database),
                 beforeCorruption = rows();
+
               expect(
                 current.database
                   .query(
@@ -4458,23 +4933,29 @@ test.each(['writer', 'task-source'] as const)(
                 },
                 'TaskSource retained terminal-result refusal and exact native restoration',
               );
+
               return;
             }
+
             const execution = await openAdmittedSessionExecution(
               current.root,
               configured.hostState,
               projectId,
               current.identity.work_id,
             );
+
             const capability = execution.composition.workflowExecutionCapability;
+
             if (!capability) throw new Error('Corrective fixture has no native workflow capability');
             const configDigest = runtimeConfigDigest(current.config);
+
             const preparedWriter = await prepareWorkflowExecution(capability, {
               repositoryRoot: current.root,
               configDigest,
               teamId: current.producerInput.selection.team,
               workItemId: current.identity.work_id,
             });
+
             const reservation = await reserveWorkflowAssignmentForSession(capability, {
               repositoryRoot: current.root,
               configDigest,
@@ -4487,12 +4968,15 @@ test.each(['writer', 'task-source'] as const)(
               workContextDigest: preparedWriter.workContextDigest,
               input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
             });
+
             writerReserved = true;
             expect(reservation.receipt.attempt.correction_generation).toBe(issued.correction_generation);
             expect(reservation.receipt.attempt.correction_authorization).toEqual(issued.authorization);
+
             const exposed = configured.issueWave(current.identity.work_id, 1, journal.version, {
               [item.request.action_id]: reservation,
             });
+
             expect(exposed.state.corrective_execution).toEqual(issued);
             expect(exposed.state.items[0]?.host_reservation).toEqual(reservation);
             expect(exposed.state.items[0]?.observation).toBeNull();
@@ -4516,6 +5000,7 @@ test.each(['writer', 'task-source'] as const)(
           },
           'Corrective bridge and fixture cleanup',
         );
+
         if (performance.now() >= deadline) throw new Error('Corrective handoff cleanup exhausted its deadline');
       },
       'Host-produced corrective suspension fixture',
@@ -4529,6 +5014,7 @@ test('Mastra readers bind native maintenance generations and reject corrupted fe
   scratch = await mkdtemp(path.join(tmpdir(), 'mastra-maintenance-integrity-'));
   retainScratch = true;
   const { database, instance, workId } = mastraLedger('maintenance-integrity');
+
   const maintenance = new HostStateStore(database, workspaceId, undefined, undefined, undefined, {
     principal: 'fixture:maintenance-reader',
     projectIds: ['project'],
@@ -4540,6 +5026,7 @@ test('Mastra readers bind native maintenance generations and reject corrupted fe
       bundle_digest: fence.binding.bundle_digest,
     }),
   });
+
   const receipt = expectReturned(() =>
     maintenance.acquireMaintenanceFence({
       schema: 'MaintenanceFenceBinding/v1',
@@ -4552,22 +5039,29 @@ test('Mastra readers bind native maintenance generations and reject corrupted fe
       bundle_digest: '5'.repeat(64),
     }),
   );
+
   expect(() => instance.resume(workId, 1)).toThrow('session journal is fenced by maintenance generation');
   const released = await expectAsyncReturned(() => maintenance.releaseMaintenanceFence(receipt));
   expect(released.status).toBe('released');
   expect(() => instance.resume(workId, 1)).toThrow('session journal is fenced by maintenance generation');
+
   const rebound = expectReturned(
     () => new MastraSessionLedger(database, workspaceId, config, root, instance.hostState),
   );
+
   expect(rebound.resume(workId, 1)).toBeNull();
+
   const row = () =>
     database
       .query<{ revision: number; payload: string; digest: string }, [string]>(
         'SELECT revision,payload,digest FROM agent_host_maintenance WHERE workspace_id=?',
       )
       .get(workspaceId);
+
   const original = row();
+
   if (!original) throw new Error('Native maintenance fence is missing');
+
   for (const changed of [
     { ...original, revision: original.revision + 1 },
     { ...original, digest: '0'.repeat(64) },
@@ -4596,6 +5090,7 @@ test('Mastra readers bind native maintenance generations and reject corrupted fe
     expect(row()).toEqual(original);
     expect(rebound.resume(workId, 1)).toBeNull();
   }
+
   expect(performance.now()).toBeLessThan(caseDeadline);
   retainScratch = false;
 });
@@ -4604,12 +5099,14 @@ test('native source approval refusal observes the retired authorization after re
   const beforeimage = runtimePackageBeforeimageFixture(tmpdir(), 'vida-agent', (allocated) => {
     console.info('Session authorization rebind package beforeimage: ' + allocated);
   });
+
   await beforeimage.bindBeforeimage(async (restorePackage) => {
     await withAdmittedHandoffFixture(
       async (fixture) => {
         const deadline = requiredValue(caseDeadline, 'Retirement fixture deadline');
         const preparation = initialSourceHostStore(fixture).readHostStateSnapshot(fixture.identity);
         requireHostState(preparation);
+
         if (!fixture.bridge) throw new Error('Retirement fixture has no native bridge');
         await bindControlledRuntimeInitialization(fixture.root, fixture.config, initialSourceHostStore(fixture));
         await runSynthesisFixtureInProcess(
@@ -4628,14 +5125,17 @@ test('native source approval refusal observes the retired authorization after re
         );
         const { store, ledger, item, journal, plan, db } = pauseReadonlyDispatchHostFixture(fixture);
         expect(store.commitReadOnlyDispatchRepair(plan)).toEqual(plan);
+
         const activated = ledger.activateReadOnlyReplacement(
           fixture.identity.work_id,
           1,
           journal.version,
           item.request.action_id,
         );
+
         const paused = store.readHostStateSnapshot(fixture.identity);
         requireHostState(paused);
+
         const resumed = expectReturned(() =>
           resumePausedLocalWork({
             store,
@@ -4650,6 +5150,7 @@ test('native source approval refusal observes the retired authorization after re
             sourceDigest: paused.work.binding.work_source_revision,
           }),
         );
+
         expect(resumed.status).toBe('resumed');
         const resumedHost = store.readHostStateSnapshot(fixture.identity);
         requireHostState(resumedHost);
@@ -4669,9 +5170,11 @@ test('native source approval refusal observes the retired authorization after re
         requireHostState(active);
         expect(active.work.binding.runtime_code_digest).toBe(beforeimage.before.digest);
         expect(beforeimage.current.digest).not.toBe(beforeimage.before.digest);
+
         const initialAuthorizations = active.work.lifecycle.references.filter(
           isCurrentLocalSourceAuthorizationReference,
         );
+
         expect(initialAuthorizations).toHaveLength(1);
         const initialAuthorization = requiredValue(initialAuthorizations[0], 'Original local authorization');
 
@@ -4679,10 +5182,13 @@ test('native source approval refusal observes the retired authorization after re
         const { authorization } = readLocalSourceWriteAuthorization(fixture.root, fixture.sourceAuthorizationPath);
         const stageId = 'develop_task';
         const stage = fixture.config.workflows.task_execution?.stages.find((entry) => entry.id === stageId);
+
         if (!stage) throw new Error('Configured source-writing stage is unavailable');
+
         const assignmentIndex = stage.assignments.findIndex(
           (assignment) => fixture.config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
         );
+
         expect(assignmentIndex).toBeGreaterThanOrEqual(0);
         expect(authorization.stage_ids).toContain(stageId);
 
@@ -4703,6 +5209,7 @@ test('native source approval refusal observes the retired authorization after re
           successorManifestDigest: beforeimage.current.digest,
           ownerNoCallPointer: 'fixture:activated-readonly-replacement-not-dispatched',
         };
+
         const rebindInputPath = path.join(fixture.root, '.agent', 'session-authorization-rebind.json');
         writeFileSync(rebindInputPath, JSON.stringify({ repositoryRoot: fixture.root, request: rebind }));
         const nativeRows = nativeDatabaseSnapshotReader(db);
@@ -4710,6 +5217,7 @@ test('native source approval refusal observes the retired authorization after re
         const packageRoot = path.resolve(import.meta.dir, '../..');
         expect(process.versions.bun).toBe(readPin(packageRoot));
         const childPath = path.join(packageRoot, 'tests', 'helpers', 'session-authorization-rebind-child.ts');
+
         const childArgs = [
           '--no-env-file',
           '--no-install',
@@ -4717,6 +5225,7 @@ test('native source approval refusal observes the retired authorization after re
           childPath,
           rebindInputPath,
         ];
+
         let armed = false;
         let lineageReads = 0;
         let outerVerifierLineageObserved = false;
@@ -4726,6 +5235,7 @@ test('native source approval refusal observes the retired authorization after re
         let packetValidated = false;
         let afterTransition: ReturnType<typeof nativeRows> | undefined;
         let transitionedSnapshot: ReturnType<typeof store.readHostStateSnapshot> | undefined;
+
         let childResult:
           | {
               marker: 'SESSION_AUTHORIZATION_REBIND_DONE';
@@ -4740,33 +5250,41 @@ test('native source approval refusal observes the retired authorization after re
               };
             }
           | undefined;
+
         const claim = store.claimWorkflowAssignmentWithApproval.bind(store);
+
         const claimBoundary = spyOn(store, 'claimWorkflowAssignmentWithApproval').mockImplementationOnce(
           async (...args) => {
             claimCalls++;
             const readLineage = store.readInitialSourceContinuationLineageView.bind(store);
             const readHost = store.readHostStateSnapshot.bind(store);
+
             const lineageBoundary = spyOn(store, 'readInitialSourceContinuationLineageView').mockImplementation(
               (...lineageArgs) => {
                 const actual = readLineage(...lineageArgs);
                 lineageReads++;
+
                 if (lineageReads === 1) {
                   armed = true;
                   outerVerifierLineageObserved = true;
                 }
+
                 return actual;
               },
             );
+
             const hostBoundary = spyOn(store, 'readHostStateSnapshot').mockImplementation((identity) => {
               if (armed && canonicalJsonDigest(identity) === canonicalJsonDigest(fixture.identity)) {
                 armed = false;
                 restorePackage();
                 childRuns++;
+
                 const childDiagnosticPath = path.join(
                   fixture.root,
                   '.agent',
                   'session-authorization-rebind-child-result.json',
                 );
+
                 const diagnostic = {
                   command: process.execPath,
                   cwd: packageRoot,
@@ -4787,7 +5305,9 @@ test('native source approval refusal observes the retired authorization after re
                   cleanupErrorCode: null as string | null | undefined,
                   cleanupElapsedMs: null as number | null,
                 };
+
                 let child: ReturnType<typeof boundedSpawnSync>;
+
                 try {
                   child = boundedSpawnSync(
                     spawnSync,
@@ -4835,7 +5355,9 @@ test('native source approval refusal observes the retired authorization after re
                   writeFileSync(childDiagnosticPath, JSON.stringify(diagnostic, null, 2) + '\n');
                   throw error;
                 }
+
                 writeFileSync(childDiagnosticPath, JSON.stringify(diagnostic, null, 2) + '\n');
+
                 if (child.error || child.signal || !Number.isInteger(child.status))
                   throw new Error(
                     `Session authorization child outcome unknown: status=${String(child.status)}; ` +
@@ -4844,10 +5366,13 @@ test('native source approval refusal observes the retired authorization after re
                       String(child.stderr ?? ''),
                   );
                 requireSynchronousChildSuccess(child, 'SESSION_AUTHORIZATION_REBIND_DONE');
+
                 const lines = String(child.stdout ?? '')
                   .trim()
                   .split(/\r?\n/u);
+
                 const parsedChildResult: unknown = JSON.parse(lines[lines.length - 1]!);
+
                 if (
                   !isPlainRecord(parsedChildResult) ||
                   Object.keys(parsedChildResult).length !== 2 ||
@@ -4864,8 +5389,10 @@ test('native source approval refusal observes the retired authorization after re
                   !/^[a-f0-9]{64}$/u.test(parsedChildResult.result.receiptDigest)
                 )
                   throw new Error('Session authorization child completion payload is malformed');
+
                 for (const field of ['workVersion', 'ledgerVersion', 'journalVersion'] as const) {
                   const version = parsedChildResult.result[field];
+
                   if (
                     !isPlainRecord(version) ||
                     !Number.isSafeInteger(version.revision) ||
@@ -4874,6 +5401,7 @@ test('native source approval refusal observes the retired authorization after re
                   )
                     throw new Error(`Session authorization child ${field} is malformed`);
                 }
+
                 childResult = {
                   marker: 'SESSION_AUTHORIZATION_REBIND_DONE',
                   result: {
@@ -4887,7 +5415,9 @@ test('native source approval refusal observes the retired authorization after re
                   },
                 };
               }
+
               const actual = readHost(identity);
+
               if (
                 childRuns === 1 &&
                 transitionedSnapshot === undefined &&
@@ -4901,6 +5431,7 @@ test('native source approval refusal observes the retired authorization after re
                 const admittedInput = initialSourceAdmissionInput(fixture);
                 const access = requireSafeRepositoryAccess(fixture.root);
                 const currentJournal = ledger.currentSnapshot(fixture.identity.work_id);
+
                 if (!currentJournal) throw new Error('Post-rebind admitted Journal is unavailable');
                 buildAdmittedDevelopmentPacket({
                   repositoryRoot: fixture.root,
@@ -4919,9 +5450,12 @@ test('native source approval refusal observes the retired authorization after re
                 });
                 packetValidated = true;
               }
+
               return actual;
             });
+
             let claimBoundaryFailure: { readonly error: unknown } | undefined;
+
             try {
               return await claim(...args);
             } catch (error) {
@@ -4932,10 +5466,12 @@ test('native source approval refusal observes the retired authorization after re
                 [
                   () => {
                     hostBoundary.mockRestore();
+
                     return undefined;
                   },
                   () => {
                     lineageBoundary.mockRestore();
+
                     return undefined;
                   },
                 ],
@@ -4944,18 +5480,23 @@ test('native source approval refusal observes the retired authorization after re
             }
           },
         );
+
         const admitted = await openAdmittedSessionExecution(fixture.root, store, 'sample', fixture.identity.work_id);
+
         const capability = requiredValue(
           admitted.composition.workflowExecutionCapability,
           'Native admitted workflow capability',
         );
+
         const prepared = await prepareWorkflowExecution(capability, {
           repositoryRoot: fixture.root,
           configDigest: runtimeConfigDigest(fixture.config),
           teamId: 'default-development',
           workItemId: fixture.identity.work_id,
         });
+
         expect(prepared.workflowId).toBe('task_execution');
+
         const workflowRequest: WorkflowAssignmentRequest = {
           repositoryRoot: fixture.root,
           configDigest: runtimeConfigDigest(fixture.config),
@@ -4968,8 +5509,10 @@ test('native source approval refusal observes the retired authorization after re
           workContextDigest: prepared.workContextDigest,
           input: { work_item_id: fixture.identity.work_id, stage_outputs: {} },
         };
+
         let denial: unknown;
         let claimFailure: { readonly error: unknown } | undefined;
+
         try {
           denial = await rejectionReason(dispatchWorkflowAssignment(capability, workflowRequest));
         } catch (error) {
@@ -4980,12 +5523,14 @@ test('native source approval refusal observes the retired authorization after re
             [
               () => {
                 claimBoundary.mockRestore();
+
                 return undefined;
               },
             ],
             claimFailure,
           );
         }
+
         writeFileSync(
           path.join(fixture.root, '.agent', 'session-authorization-observer-result.json'),
           JSON.stringify(
@@ -5016,6 +5561,7 @@ test('native source approval refusal observes the retired authorization after re
         });
         expect(childResult?.result?.retiredExecutionApprovalIds).toEqual([initialAuthorization.record_id]);
         expect(childResult?.result?.receiptDigest).toMatch(/^[a-f0-9]{64}$/u);
+
         if (!transitionedSnapshot || !afterTransition)
           throw new Error('Native rebind child did not produce a complete Host/database afterimage');
         requireHostState(transitionedSnapshot);
@@ -5041,7 +5587,9 @@ test('native source approval refusal observes the retired authorization after re
         cooperativeSynthesis: true,
         configure: (configured) => {
           const architect = configured.agents.profiles.architect;
+
           if (!architect) throw new Error('Retirement fixture needs its configured architect');
+
           return {
             ...configured,
             agents: {
@@ -5070,9 +5618,11 @@ test('readonly replacement report atomically binds raw and projected observation
     expect(ledger.preparedReadOnlyReplacement(fixture.identity.work_id, 1, '0'.repeat(64))).toBeNull();
     expect(ledger.replacementDispatch(fixture.identity.work_id, 1, item.request.action_id)).toBeNull();
     expect(ledger.replacementNativeHandle(fixture.identity.work_id, 1, item.request.action_id)).toBeNull();
+
     const activated = expectReturned(() =>
       ledger.activateReadOnlyReplacement(fixture.identity.work_id, 1, journal.version, item.request.action_id),
     );
+
     expect(ledger.preparedReadOnlyReplacement(fixture.identity.work_id, 1, item.request.action_id)).toBeNull();
     expect(ledger.replacementDispatch(fixture.identity.work_id, 1, item.request.action_id)).toEqual(activated.dispatch);
     expect(ledger.replacementNativeHandle(fixture.identity.work_id, 1, item.request.action_id)).toBe(
@@ -5080,8 +5630,10 @@ test('readonly replacement report atomically binds raw and projected observation
     );
     expect(ledger.replacementDispatch(fixture.identity.work_id, 1, '0'.repeat(64))).toBeNull();
     const source = journal.state.source_scope;
+
     if (!source) throw new Error('Prepared readonly source scope is missing');
     const summary = 'Cooperative replacement report';
+
     const raw = expectReturned(() =>
       parseSessionBridgeObservation({
         schema: 'VidaSessionObservation/v1',
@@ -5095,6 +5647,7 @@ test('readonly replacement report atomically binds raw and projected observation
         evidence_refs: [],
       }),
     );
+
     const rows = () => ({
       host: db.query('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all(),
       journal: db.query('SELECT * FROM agent_host_mastra_session_ledger ORDER BY workspace_id,work_id,attempt').all(),
@@ -5102,7 +5655,9 @@ test('readonly replacement report atomically binds raw and projected observation
       activation: db.query('SELECT * FROM agent_host_readonly_dispatch_activation').all(),
       schema: db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all(),
     });
+
     const before = rows();
+
     for (const changed of [
       { ...raw, action_id: '0'.repeat(64) },
       { ...raw, issue_id: '11111111-1111-4111-8111-111111111111' },
@@ -5113,6 +5668,7 @@ test('readonly replacement report atomically binds raw and projected observation
       ).toThrow('replacement report has no matching read-only dispatch');
       expect(rows()).toEqual(before);
     }
+
     expect(() =>
       ledger.reportReadOnlyReplacement(
         fixture.identity.work_id,
@@ -5140,19 +5696,24 @@ test('readonly replacement report atomically binds raw and projected observation
       ),
     ).toThrow('replacement report CAS version changed');
     expect(rows()).toEqual(before);
+
     const reported = expectReturned(() =>
       ledger.reportReadOnlyReplacement(fixture.identity.work_id, 1, activated.snapshot.version, raw, source),
     );
+
     const projected = { ...raw, action_id: item.request.action_id };
     expect(reported.state.items[0]?.observation).toEqual(projected);
     expect(reported.state.items[0]?.issue_id).toBe(plan.replacement_issue_id);
+
     const row = db
       .query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_readonly_dispatch_outcome WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=?',
       )
       .get(store.workspaceId, fixture.identity.work_id, 1, item.request.action_id);
+
     if (!row) throw new Error('Readonly replacement outcome is missing');
     const outcome: unknown = JSON.parse(row.payload);
+
     if (!isPlainRecord(outcome)) throw new Error('Readonly replacement outcome is not a record');
     expect(canonicalJsonDigest(outcome)).toBe(row.digest);
     expect(outcome).toEqual({
@@ -5178,21 +5739,28 @@ test('readonly replacement rejects a completed-prefix tool reference and preserv
       await prepareInitialSourceFrontier(fixture, 'readonly');
       const { store, ledger, item, plan, journal } = pauseReadonlyDispatchHostFixture(fixture);
       expect(journal.state.completed.length).toBeGreaterThan(0);
+
       const prior = journal.state.completed
         .flatMap((wave) => wave.items)
         .find((entry) => entry.observation !== null)?.observation;
+
       if (!prior) throw new Error('Readonly frontier fixture has no completed-prefix observation');
       expectReturned(() => store.commitReadOnlyDispatchRepair(plan));
+
       const activated = expectReturned(() =>
         ledger.activateReadOnlyReplacement(fixture.identity.work_id, 1, journal.version, item.request.action_id),
       );
+
       const source = activated.snapshot.state.source_scope;
+
       if (!source) throw new Error('Readonly replacement has no native source scope');
+
       const observation = mastraObservation(
         { ...item.request, action_id: activated.dispatch.dispatch_action_id },
         activated.dispatch.issue_id,
         prior.tool_call_ref,
       );
+
       const hostBefore = store.readHostStateSnapshot(fixture.identity);
       expect(() =>
         ledger.reportReadOnlyReplacement(fixture.identity.work_id, 1, activated.snapshot.version, observation, source),
@@ -5200,9 +5768,11 @@ test('readonly replacement rejects a completed-prefix tool reference and preserv
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(activated.snapshot);
       expect(store.readHostStateSnapshot(fixture.identity)).toEqual(hostBefore);
       const fresh = { ...observation, tool_call_ref: 'fixture:completed-prefix-replacement' };
+
       const reported = expectReturned(() =>
         ledger.reportReadOnlyReplacement(fixture.identity.work_id, 1, activated.snapshot.version, fresh, source),
       );
+
       expect(reported.state.completed).toEqual(journal.state.completed);
       expect(reported.state.items[0]?.observation).toEqual({ ...fresh, action_id: item.request.action_id });
       expect(store.readHostStateSnapshot(fixture.identity)).toEqual(hostBefore);
@@ -5212,7 +5782,9 @@ test('readonly replacement rejects a completed-prefix tool reference and preserv
       holdExpiredOwnerClock: true,
       configure: (configured) => {
         const architect = configured.agents.profiles.architect;
+
         if (!architect) throw new Error('Readonly prewriter fixture needs the configured architect');
+
         return {
           ...configured,
           agents: {
@@ -5234,6 +5806,7 @@ test('exact prewriter replay reads workspace ownership once before rechecking Ho
       const admitted = host.readHostStateSnapshot(fixture.identity);
       requireHostState(admitted);
       await bindControlledRuntimeInitialization(fixture.root, fixture.config, host);
+
       const journal = await runPreparationFixtureInProcess(
         {
           args: [],
@@ -5252,23 +5825,30 @@ test('exact prewriter replay reads workspace ownership once before rechecking Ho
           source: fixture.originalSource,
         },
       );
+
       const item = requiredValue(
         journal.state.completed.flatMap((wave) => wave.items).find((entry) => entry.request.role === 'source-planner'),
         'Accepted source planner',
       );
+
       const observation = requiredValue(item.observation, 'Accepted source planner observation');
       const before = host.readHostStateSnapshot(fixture.identity);
       const readWorkspace = host.readWorkspaceSnapshot.bind(host);
       const readHost = host.readHostStateSnapshot.bind(host);
       const reads: string[] = [];
+
       const workspace = spyOn(host, 'readWorkspaceSnapshot').mockImplementation(() => {
         reads.push('workspace');
+
         return readWorkspace();
       });
+
       const work = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
         reads.push('work');
+
         return readHost(identity);
       });
+
       try {
         expect(ledger.retrieveReportedObservation(fixture.identity.work_id, 1, observation)).toEqual({
           snapshot: journal,
@@ -5279,6 +5859,7 @@ test('exact prewriter replay reads workspace ownership once before rechecking Ho
         workspace.mockRestore();
         work.mockRestore();
       }
+
       expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before);
     },
     {},
@@ -5291,12 +5872,14 @@ test('cooperative prewriter reports persist without creating a Host work or prep
   scratch = await mkdtemp(path.join(tmpdir(), 'mastra-ownerless-prewriter-'));
   retainScratch = true;
   const { instance, workId } = mastraLedger('ownerless-prewriter');
+
   const request = bridgeRequest({
     actionId: 'a'.repeat(64),
     workflowId: 'task_execution',
     stageId: 'review_source_prewrite',
     assignmentIndex: 0,
   });
+
   let journal = instance.sync(workId, 1, request.run_id, request.stage_id, [request]);
   const before = instance.hostState.readWorkspaceSnapshot();
   expect(before.work).toEqual([]);
@@ -5329,13 +5912,16 @@ test('readonly replacement preserves an already reported peer in the same native
       requireHostState(owner);
       const peers = observed.state.items.filter((entry) => entry.request.role === 'source-planner');
       expect(peers).toHaveLength(1);
+
       for (const peer of peers) {
         if (!peer.issue_id) throw new Error('Readonly prewriter peer was not issued');
+
         const preparation = createPrewriterPreparationObservation(
           { request: peer.request, issue_id: peer.issue_id },
           { work: owner.work, workId: fixture.identity.work_id },
           1,
         );
+
         const observation = {
           ...mastraObservation(
             peer.request,
@@ -5346,6 +5932,7 @@ test('readonly replacement preserves an already reported peer in the same native
           ),
           evidence_refs: preparation.evidence_refs,
         };
+
         observed = expectReturned(() =>
           ledger.report(fixture.identity.work_id, 1, observed.version, observation, observed.state.source_scope),
         );
@@ -5353,27 +5940,34 @@ test('readonly replacement preserves an already reported peer in the same native
           observed.state.items.find((entry) => entry.request.action_id === peer.request.action_id)?.observation,
         ).toEqual(observation);
       }
+
       const { store, item, plan, journal } = pauseReadonlyDispatchHostFixture(fixture);
       const originalPeers = observed.state.items.filter((entry) => entry.request.action_id !== item.request.action_id);
       expect(originalPeers).toHaveLength(1);
       expectReturned(() => store.commitReadOnlyDispatchRepair(plan));
+
       const activated = expectReturned(() =>
         ledger.activateReadOnlyReplacement(fixture.identity.work_id, 1, journal.version, item.request.action_id),
       );
+
       expect(
         activated.snapshot.state.items.filter((entry) => entry.request.action_id !== item.request.action_id),
       ).toEqual(originalPeers);
       const source = activated.snapshot.state.source_scope;
+
       if (!source) throw new Error('Readonly peer fixture has no native Source scope');
       const hostBefore = store.readHostStateSnapshot(fixture.identity);
+
       const observation = mastraObservation(
         { ...item.request, action_id: activated.dispatch.dispatch_action_id },
         activated.dispatch.issue_id,
         'fixture:replacement-with-peer',
       );
+
       const reported = expectReturned(() =>
         ledger.reportReadOnlyReplacement(fixture.identity.work_id, 1, activated.snapshot.version, observation, source),
       );
+
       expect(reported.state.items.filter((entry) => entry.request.action_id !== item.request.action_id)).toEqual(
         originalPeers,
       );
@@ -5390,7 +5984,9 @@ test('readonly replacement preserves an already reported peer in the same native
       configure: (configured) => {
         const architect = configured.agents.profiles.architect;
         const security = configured.agents.profiles['reviewer-security'];
+
         if (!architect || !security) throw new Error('Readonly peer fixture needs both configured prewriter profiles');
+
         return {
           ...configured,
           agents: {
@@ -5414,8 +6010,10 @@ test('native research normalization reserves only the observed plan and survives
       const ledger = initialSourceHostLedger(fixture),
         host = initialSourceHostStore(fixture),
         db = initialSourceHostDatabase(fixture);
+
       let reservations = 0;
       const checkpoint = new Error('Native research normalization checkpoint reached');
+
       const stopped = await rejectionReason(
         prepareNativeUnnormalizedSynthesis(fixture, {
           stopBeforeSynthesisReport: true,
@@ -5424,12 +6022,14 @@ test('native research normalization reserves only the observed plan and survives
               host: host.readHostStateSnapshot(fixture.identity),
               journal: ledger.resume(fixture.identity.work_id, 1),
             };
+
             const row = () =>
               db
                 .query(
                   'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
                 )
                 .get(host.workspaceId, fixture.identity.work_id, 1);
+
             const beforeRow = row();
             const { digest: _digest, ...body } = plan;
             const wrongBody = { ...body, observation_digest: '0'.repeat(64) };
@@ -5442,6 +6042,7 @@ test('native research normalization reserves only the observed plan and survives
             expect(row()).toEqual(beforeRow);
             const unobserved = journal.state.items.find((entry) => entry.observation === null);
             expect(journal.state.items).toHaveLength(2);
+
             if (!unobserved) throw new Error('Native normalization fixture has no unobserved sibling');
             expect(() =>
               ledger.reserveResearchNormalization(
@@ -5455,6 +6056,7 @@ test('native research normalization reserves only the observed plan and survives
             expect(row()).toEqual(beforeRow);
             expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before.host);
             expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(before.journal);
+
             const reserved = expectReturned(() =>
               ledger.reserveResearchNormalization(
                 fixture.identity.work_id,
@@ -5464,6 +6066,7 @@ test('native research normalization reserves only the observed plan and survives
                 plan,
               ),
             );
+
             expect(reserved.version.revision).toBe(journal.version.revision + 1);
             expect(
               reserved.state.items.find((entry) => entry.request.action_id === request.action_id)
@@ -5490,6 +6093,7 @@ test('native research normalization reserves only the observed plan and survives
           },
         }),
       );
+
       expect(stopped).toBe(checkpoint);
       expect(reservations).toBe(1);
       const beforeClose = expectReturned(() => ledger.resume(fixture.identity.work_id, 1));
@@ -5520,13 +6124,17 @@ describe('Mastra configured-wave ledger projections', () => {
     const selected = selection('task', workflowId);
     const compiled = compileDevelopmentWorkflow(config, selected.team, workflowId, selected.risk_flags);
     const waveIndex = fixture.waveIndex + 1;
+
     if (compiled.waves[waveIndex] === undefined) throw new Error('configured workflow has no next wave');
     const actions = sessionActionsForWave(config, selected, fixture.requestContext, workflowId, waveIndex, []);
     const firstAction = actions[0];
+
     if (firstAction === undefined) throw new Error('configured next wave has no session actions');
     const stepId = firstAction.stage_id;
+
     if (actions.some((action) => action.stage_id !== stepId))
       throw new Error('configured next wave spans more than one Mastra step');
+
     const requests = actions.map((action) =>
       buildSessionBridgeRequest({
         runId: fixture.runId,
@@ -5539,6 +6147,7 @@ describe('Mastra configured-wave ledger projections', () => {
         priorResults,
       }),
     );
+
     return { stepId, waveIndex, requests };
   }
 
@@ -5553,16 +6162,20 @@ describe('Mastra configured-wave ledger projections', () => {
   test('replays an exact sync without version change and refuses incomplete advance without rewriting the row', async () => {
     const deadline = performance.now() + 5000;
     caseDeadline = deadline;
+
     const checkDeadline = () => {
       if (performance.now() >= deadline) throw new Error('Mastra lifecycle case exceeded its monotonic 5s deadline');
     };
+
     let succeeded = false;
+
     try {
       scratch = await mkdtemp(path.join(tmpdir(), 'mastra-lifecycle-replay-'));
       checkDeadline();
       const workId = 'mastra-lifecycle-incomplete-advance';
       const fixture = actualFocusedValidatorRequests(workId);
       const { database, instance } = mastraLedger(workId);
+
       let current = instance.sync(
         workId,
         fixture.requestContext.attempt,
@@ -5570,7 +6183,9 @@ describe('Mastra configured-wave ledger projections', () => {
         'validate_focused',
         fixture.requests,
       );
+
       checkDeadline();
+
       const exactReplay = instance.sync(
         workId,
         fixture.requestContext.attempt,
@@ -5578,6 +6193,7 @@ describe('Mastra configured-wave ledger projections', () => {
         'validate_focused',
         fixture.requests,
       );
+
       expect(exactReplay).toEqual(current);
       expect(exactReplay.version).toEqual(current.version);
 
@@ -5606,10 +6222,13 @@ describe('Mastra configured-wave ledger projections', () => {
   test('advances once after both configured readonly validators and retrieves exact completed-history retries', async () => {
     const deadline = performance.now() + 5000;
     caseDeadline = deadline;
+
     const checkDeadline = () => {
       if (performance.now() >= deadline) throw new Error('Mastra lifecycle case exceeded its monotonic 5s deadline');
     };
+
     let succeeded = false;
+
     try {
       scratch = await mkdtemp(path.join(tmpdir(), 'mastra-lifecycle-advance-'));
       checkDeadline();
@@ -5620,6 +6239,7 @@ describe('Mastra configured-wave ledger projections', () => {
         'requirements-validator',
       ]);
       const { database, instance } = mastraLedger(workId);
+
       let current = instance.sync(
         workId,
         fixture.requestContext.attempt,
@@ -5627,17 +6247,21 @@ describe('Mastra configured-wave ledger projections', () => {
         'validate_focused',
         fixture.requests,
       );
+
       current = instance.issueWave(workId, fixture.requestContext.attempt, current.version);
       expect(current.state.items.every((item) => item.host_reservation === undefined)).toBe(true);
+
       const observations = current.state.items.map((item) =>
         mastraObservation(item.request, item.issue_id, `completed-focused-validator-${item.request.action_id}`),
       );
+
       for (const observation of observations) {
         current = instance.report(workId, fixture.requestContext.attempt, current.version, observation);
         checkDeadline();
       }
 
       const priorStep = current.state.step_id;
+
       if (priorStep === null) throw new Error('Configured validator step is already terminal');
       const priorCompleted = { step_id: priorStep, items: current.state.items };
       const next = nextConfiguredWave(fixture, observations);
@@ -5648,6 +6272,7 @@ describe('Mastra configured-wave ledger projections', () => {
       expect(advanced.state.completed).toEqual([priorCompleted]);
       const firstObservation = observations[0];
       const firstItem = priorCompleted.items[0];
+
       if (firstObservation === undefined || firstItem === undefined)
         throw new Error('configured validator wave produced no observation');
       expect(instance.retrieveReportedObservation(workId, fixture.requestContext.attempt, firstObservation)).toEqual({
@@ -5683,16 +6308,20 @@ describe('Mastra configured-wave ledger projections', () => {
     async (workflowStatus, expectedStatus) => {
       const deadline = performance.now() + 5000;
       caseDeadline = deadline;
+
       const checkDeadline = () => {
         if (performance.now() >= deadline) throw new Error('Mastra lifecycle case exceeded its monotonic 5s deadline');
       };
+
       let succeeded = false;
+
       try {
         scratch = await mkdtemp(path.join(tmpdir(), `mastra-lifecycle-terminal-${workflowStatus}-`));
         checkDeadline();
         const workId = `mastra-lifecycle-terminal-${workflowStatus}`;
         const fixture = actualFocusedValidatorRequests(workId);
         const { database, instance } = mastraLedger(workId);
+
         let current = instance.sync(
           workId,
           fixture.requestContext.attempt,
@@ -5700,7 +6329,9 @@ describe('Mastra configured-wave ledger projections', () => {
           'validate_focused',
           fixture.requests,
         );
+
         current = instance.issueWave(workId, fixture.requestContext.attempt, current.version);
+
         for (const item of current.state.items) {
           current = instance.report(
             workId,
@@ -5710,6 +6341,7 @@ describe('Mastra configured-wave ledger projections', () => {
           );
           checkDeadline();
         }
+
         const terminal = instance.sync(
           workId,
           fixture.requestContext.attempt,
@@ -5719,9 +6351,11 @@ describe('Mastra configured-wave ledger projections', () => {
           null,
           workflowStatus,
         );
+
         expect(terminal.resume_status).toBe(expectedStatus);
         const before = persistedRow(database, workId);
         expect(before).toBeDefined();
+
         const exactTerminalReplay = instance.sync(
           workId,
           fixture.requestContext.attempt,
@@ -5731,6 +6365,7 @@ describe('Mastra configured-wave ledger projections', () => {
           null,
           workflowStatus,
         );
+
         expect(exactTerminalReplay).toEqual(terminal);
         expect(exactTerminalReplay.resume_status).toBe(expectedStatus);
         expect(persistedRow(database, workId)).toEqual(before);

@@ -10,12 +10,14 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
   const fixture = await createFailedFinalCorrectionFixture('passing');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const before = fixture.store.readHostStateSnapshot(fixture.identity);
     assert.ok(before.work?.lease);
     expect(before.work.lifecycle.phase).toBe('PLAN');
     const readRows = nativeDatabaseSnapshotReader(fixture.database);
     const rows = readRows();
+
     const packet = path.join(
       fixture.root,
       '.agent',
@@ -23,9 +25,11 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       fixture.identity.work_id,
       'final-assurance-' + (before.work.lifecycle.assurance.correction_count + 1) + '-packet.json',
     );
+
     const prepare = () => {
       const current = fixture.store.readHostStateSnapshot(fixture.identity);
       assert.ok(current.workVersion && current.ledgerVersion);
+
       return fixture.store.prepareFinalAssuranceAtomically({
         identity: fixture.identity,
         attempt: 1,
@@ -36,17 +40,21 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
         preparationPath: fixture.preparationPath,
       });
     };
+
     const lease = before.work.lease;
     const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
     assert.ok(ticket?.expires_at);
     const expired = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+
     try {
       expect(prepare).toThrow('final assurance lease expired');
       expect(readRows()).toEqual(rows);
     } finally {
       expired.mockRestore();
     }
+
     writeFileSync(packet, 'conflicting packet\n', { flag: 'wx' });
+
     try {
       expect(prepare).toThrow('artifact retry differs');
       expect(readRows()).toEqual(rows);
@@ -55,6 +63,7 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
     } finally {
       unlinkSync(packet);
     }
+
     const result = prepare();
     expect(result.version.revision).toBe(1);
     const after = fixture.store.readHostStateSnapshot(fixture.identity);
@@ -75,6 +84,7 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       [
         () => {
           fixture.close(completed);
+
           return undefined;
         },
       ],

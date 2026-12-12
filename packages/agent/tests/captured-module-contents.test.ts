@@ -12,21 +12,27 @@ const capturedFiles = new Map<string, 'js' | 'ts'>();
 
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), 'vida-captured-text-'));
+
   for (const surface of ['native', 'captured']) {
     mkdirSync(join(directory, surface), { mode: 0o700 });
+
     for (const loader of ['js', 'ts'] as const) {
       const file = join(directory, surface, 'value.' + loader);
       writeFileSync(file, 'export default ' + JSON.stringify(value) + ';\n', { flag: 'wx', mode: 0o600 });
+
       if (surface === 'captured') capturedFiles.set(file, loader);
     }
   }
+
   const paths = [...capturedFiles.keys()].map((file) => file.replace(/[|\\{}()[\]^$+?.*]/gu, '\\$&'));
   Bun.plugin({
     name: 'private-captured-text-' + directory.slice(-12),
     setup(build) {
       build.onLoad({ filter: new RegExp('^(?:' + paths.join('|') + ')$', 'u') }, ({ path }) => {
         const loader = capturedFiles.get(path);
+
         if (!loader) throw new Error('Captured text fixture path is not owned.');
+
         return { loader, contents: capturedModuleContents(readFileSync(path), loader) };
       });
     },
@@ -52,6 +58,7 @@ test('malformed UTF-8 is rejected before parsing captured text', () => {
 
 test('binary modules retain their exact byte buffer', () => {
   const bytes = Uint8Array.of(0xff, 0x00, 0xfe);
+
   for (const loader of ['file', 'napi', 'wasm'] as const) expect(capturedModuleContents(bytes, loader)).toBe(bytes);
 });
 
@@ -78,5 +85,6 @@ test.each([
     '/src/file%3Fname.ts',
     'C:\\src\\file.ts',
   ]);
+
   expect(capturedModuleRequestPath(request, captured)).toBe(expected);
 });

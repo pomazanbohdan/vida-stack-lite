@@ -32,8 +32,11 @@ import {
 } from './delivered-work-continuation-fixture.ts';
 
 type RuntimeConfig = AgentRuntimeConfig;
+
 type SourceScope = ScopedSourceSnapshot;
+
 type Journal = MastraSessionLedgerState;
+
 type PacketSeed = {
   readonly workItem: { readonly id: string };
   readonly selection: WorkItemSelection;
@@ -49,7 +52,9 @@ type PacketSeed = {
   };
   readonly ledger: { readonly state: { readonly source_scope: SourceScope; readonly completed: Journal['completed'] } };
 };
+
 type FixtureRuntime = { readonly config: RuntimeConfig; readonly root: string; readonly workspaceId: string };
+
 interface PrewriterProjectionFixture {
   readonly binding: Parameters<typeof continuationProjection.projectConfiguredPrewriterContinuationRequests>[0];
   readonly engine: SessionBridgeSnapshot;
@@ -68,11 +73,13 @@ export function prewriterProjectionFixture(
   packet: PacketSeed | null = null,
 ): PrewriterProjectionFixture {
   const source: SourceScope = packet?.ledger.state.source_scope ?? requestFixture().currentSourceScope;
+
   const context: SessionHandoffContext = {
     work_id: packet?.workItem.id ?? 'work-1',
     attempt: 1,
     scope_digest: source.digest,
   };
+
   const selection: WorkItemSelection = packet?.selection ?? {
     team: 'default-development',
     kind: 'task',
@@ -81,10 +88,12 @@ export function prewriterProjectionFixture(
     risk_flags: ['high'],
     labels: [],
   };
+
   const workflowId: string = packet?.host.work.binding.workflow_id ?? 'task_execution';
   const plan = compileDevelopmentWorkflow(config, selection.team, workflowId, selection.risk_flags);
   const waveIndex = plan.waves.findIndex((wave) => wave.some((stage) => stage.id === 'review_source_prewrite'));
   const developerIndex = plan.waves.findIndex((wave) => wave.some((stage) => stage.kind === 'develop'));
+
   const makeRequest = (
     index: number,
     action: SessionAgentAction,
@@ -100,6 +109,7 @@ export function prewriterProjectionFixture(
       configuredContext: null,
       priorResults,
     });
+
   const completed: Journal['completed'] = plan.waves.slice(0, waveIndex).map((_, index) => ({
     step_id: 'wave-' + index,
     items: sessionActionsForWave(config, selection, context, workflowId, index, []).map((action) => {
@@ -110,8 +120,10 @@ export function prewriterProjectionFixture(
             item.request.stage_id === action.stage_id &&
             (item.request.assignment_index ?? 0) === action.assignment_index,
         );
+
       const request = { ...makeRequest(index, action), ...prior?.request };
       const summary = prior?.observation?.summary ?? 'Original completed synthesis';
+
       const observation: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: request.action_id,
@@ -124,18 +136,24 @@ export function prewriterProjectionFixture(
         evidence_refs: [],
         ...prior?.observation,
       };
+
       return { ...prior, request, issue_id: observation.issue_id, observation };
     }),
   }));
+
   const observations: SessionBridgeObservation[] = completed.flatMap((wave) =>
     wave.items.map((item) => {
       if (!item.observation) throw Error('Completed frontier fixture observation missing');
+
       return item.observation;
     }),
   );
+
   const developerAction = sessionActionsForWave(config, selection, context, workflowId, developerIndex, [])[0];
+
   if (!developerAction) throw Error('Configured frontier fixture requires its developer action');
   const oldRequest = makeRequest(waveIndex, developerAction, observations);
+
   const engine: SessionBridgeSnapshot = {
     run_id: oldRequest.run_id,
     status: 'suspended',
@@ -143,6 +161,7 @@ export function prewriterProjectionFixture(
     requests: [oldRequest],
     observations,
   };
+
   const journal = hostJournalFixture({
     workspaceId,
     context,
@@ -152,6 +171,7 @@ export function prewriterProjectionFixture(
     completed,
     items: [{ request: oldRequest, issue_id: null, observation: null }],
   });
+
   const binding: PrewriterContinuationBinding = {
     repositoryRoot,
     config,
@@ -162,6 +182,7 @@ export function prewriterProjectionFixture(
     journal,
     currentSourceScope: source,
   };
+
   return { binding, engine, journal, source, context, waveIndex, developerIndex, oldRequest };
 }
 
@@ -183,9 +204,11 @@ interface ConfiguredFrontierRepairFixture {
 type PrewriterContinuationBinding = Parameters<
   typeof continuationProjection.projectConfiguredPrewriterContinuationRequests
 >[0];
+
 type WithPrewriterBinding = ConfiguredFrontierRepairFixture & {
   readonly prewriterBinding: PrewriterContinuationBinding;
 };
+
 type WithoutPrewriterBinding = ConfiguredFrontierRepairFixture & { readonly prewriterBinding?: never };
 
 export function configuredFrontierRepairFixture(
@@ -220,6 +243,7 @@ export function configuredFrontierRepairFixture(
   let projection = prewriter
     ? prewriterProjectionFixture(runtime.config, runtime.root, runtime.workspaceId, packet)
     : null;
+
   const base = requestFixture(
     prewriter
       ? {
@@ -231,6 +255,7 @@ export function configuredFrontierRepairFixture(
         }
       : {},
   );
+
   const requestBase = packet
     ? {
         ...base,
@@ -238,9 +263,11 @@ export function configuredFrontierRepairFixture(
         nativeSessionHandle: packet.host.work.lease.thread_id,
       }
     : base;
+
   if (requestBase.action.kind !== 'configured_frontier')
     throw Error('Configured frontier fixture requires its current action');
   const source: SourceScope = projection?.source ?? requestBase.currentSourceScope;
+
   const targetScope: SourceScope =
     currentSourceScope ??
     (changedSource
@@ -253,6 +280,7 @@ export function configuredFrontierRepairFixture(
           })),
         )
       : source);
+
   if (projection)
     projection = {
       ...projection,
@@ -262,6 +290,7 @@ export function configuredFrontierRepairFixture(
         context: { ...projection.binding.context, scope_digest: targetScope.digest },
       },
     };
+
   const fixtureContext: SessionHandoffContext = {
       work_id: requestBase.identity.work_id,
       attempt: requestBase.attempt,
@@ -503,6 +532,7 @@ export function configuredFrontierRepairFixture(
       ],
     } satisfies CoordinationLedger,
     snapshotBytes = Buffer.from(canonicalJson(engine));
+
   successorWork.lifecycle = {
     ...priorWork.lifecycle,
     revision: 11,
@@ -513,6 +543,7 @@ export function configuredFrontierRepairFixture(
       runtime_code_digest: successorWork.binding.runtime_code_digest,
     },
   };
+
   const workVersion: StateVersion = { revision: successorWork.revision, digest: canonicalJsonDigest(successorWork) },
     ledgerVersion = { revision: successorLedger.revision, digest: canonicalJsonDigest(successorLedger) },
     journalVersion = { revision: priorJournalVersion.revision + 1, digest: canonicalJsonDigest(successorJournal) },
@@ -566,6 +597,8 @@ export function configuredFrontierRepairFixture(
       journal: successorJournal,
       journal_version: journalVersion,
     };
+
   if (projection) return { receipt, current, prewriterBinding: projection.binding };
+
   return { receipt, current };
 }

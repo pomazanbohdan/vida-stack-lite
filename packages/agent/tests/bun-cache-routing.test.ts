@@ -23,10 +23,13 @@ const bundle = path.resolve(import.meta.dirname, '..');
 const source = path.resolve(process.env.VIDA_CACHE_ROUTING_SOURCE_ROOT ?? bundle);
 const baseline = path.resolve(process.env.VIDA_CACHE_ROUTING_BASELINE_ROOT ?? bundle);
 const dependencies = path.resolve(process.env.VIDA_CACHE_ROUTING_DEPENDENCY_ROOT ?? baseline);
+
 const scratch = path.resolve(
   process.env.VIDA_CACHE_ROUTING_FIXTURE_ROOT ?? mkdtempSync(path.join(tmpdir(), 'vida-bun-cache-routing-fixtures-')),
 );
+
 const scratchWithinBaseline = path.relative(realpathSync(baseline), scratch);
+
 assert.ok(
   scratchWithinBaseline !== '' &&
     (path.isAbsolute(scratchWithinBaseline) ||
@@ -34,8 +37,11 @@ assert.ok(
       scratchWithinBaseline.startsWith('..' + path.sep)),
   'cache test scratch must be outside the copied baseline bundle',
 );
+
 mkdirSync(scratch, { recursive: true });
+
 const invocationRoot = mkdtempSync(path.join(scratch, 'invocations-'));
+
 type BunCacheApi = Pick<typeof import('../bin/bun.ts'), 'pinnedEnvironment' | 'readPin' | 'runPinnedBun'>;
 
 function isBunCacheApi(value: unknown): value is BunCacheApi {
@@ -52,10 +58,13 @@ function isBunCacheApi(value: unknown): value is BunCacheApi {
 }
 
 const importedBunCacheApi: unknown = await import(pathToFileURL(path.join(source, 'bin/bun.ts')).href);
+
 if (!isBunCacheApi(importedBunCacheApi))
   throw new TypeError('selected Bun module does not expose the pinned cache API');
+
 const { pinnedEnvironment, readPin, runPinnedBun } = importedBunCacheApi;
 const pin = readFileSync(path.join(baseline, '.bun-version'), 'utf8').trim();
+
 assert.equal(Bun.version, pin, 'test must use the exact selected Bun');
 
 type PinnedInvocationOptions = Parameters<NonNullable<NonNullable<Parameters<typeof runPinnedBun>[1]>['spawn']>>[2];
@@ -116,11 +125,13 @@ function pinFixture(name: string): string {
     path.join(root, 'package.json'),
     JSON.stringify({ packageManager: `bun@${pin}`, engines: { bun: pin } }),
   );
+
   return root;
 }
 
 function expectedCache(root: string): string {
   const canonical = realpathSync(root);
+
   return path.join(path.dirname(canonical), '.tmp', 'vida-bun-cache', path.basename(canonical), pin);
 }
 
@@ -129,8 +140,10 @@ test('copied bundles have distinct stable cache namespaces and preserve warm con
     expectReturned(() => readPin(baseline)),
     pin,
   );
+
   const first = pinFixture('first'),
     second = pinFixture('second');
+
   const firstEnv = expectReturned(() => pinnedEnvironment(process.execPath, { PATH: 'fixture-path' }, first));
   const secondEnv = expectReturned(() => pinnedEnvironment(process.execPath, { PATH: 'fixture-path' }, second));
   assert.equal(firstEnv.BUN_RUNTIME_TRANSPILER_CACHE_PATH, expectedCache(first));
@@ -148,6 +161,7 @@ test('private installed-package cache namespaces do not collide when path compon
   const parent = mkdtempSync(path.join(scratch, 'private-cache-collision-'));
   const first = path.join(parent, 'node_modules', '@a', 'b-c');
   const second = path.join(parent, 'node_modules', '@a-b', 'c');
+
   for (const root of [first, second]) {
     mkdirSync(root, { recursive: true });
     writeFileSync(path.join(root, '.bun-version'), pin + '\n');
@@ -156,12 +170,15 @@ test('private installed-package cache namespaces do not collide when path compon
       JSON.stringify({ packageManager: `bun@${pin}`, engines: { bun: pin } }),
     );
   }
+
   const firstCache = expectReturned(() =>
     pinnedEnvironment(process.execPath, {}, first),
   ).BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
   const secondCache = expectReturned(() =>
     pinnedEnvironment(process.execPath, {}, second),
   ).BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
   assert.ok(firstCache && secondCache);
   assert.equal(
     expectReturned(() => pinnedEnvironment(process.execPath, {}, first)).BUN_RUNTIME_TRANSPILER_CACHE_PATH,
@@ -173,6 +190,7 @@ test('private installed-package cache namespaces do not collide when path compon
   );
   assert.notEqual(firstCache, secondCache);
   const privateRoot = path.join(homedir(), '.tmp', 'vida-bun-cache');
+
   for (const cache of [firstCache, secondCache]) {
     const relative = path.relative(privateRoot, cache);
     assert.ok(relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep));
@@ -182,12 +200,14 @@ test('private installed-package cache namespaces do not collide when path compon
 test('inherited derived cache follows the actual copy while custom and disabled caches remain explicit', () => {
   const first = pinFixture('inherited'),
     second = pinFixture('actual-copy');
+
   const inherited = expectReturned(() => pinnedEnvironment(process.execPath, {}, first));
   assert.equal(
     expectReturned(() => pinnedEnvironment(process.execPath, inherited, second)).BUN_RUNTIME_TRANSPILER_CACHE_PATH,
     expectedCache(second),
   );
   const custom = path.join(scratch, 'caller-selected-cache');
+
   for (const selected of [custom, '0', '']) {
     const input = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: selected, FIXTURE_VALUE: 'retained' };
     const actual = expectReturned(() => pinnedEnvironment(process.execPath, input, second));
@@ -201,12 +221,15 @@ test('inherited derived cache follows the actual copy while custom and disabled 
 test('pinned launcher checks version then forwards one payload with unchanged argv cwd and exit', () => {
   const root = pinFixture('launcher'),
     calls: PinnedInvocation[] = [];
+
   const argv = ['fixture-entry.mjs', '--value', 'space and unicode: є', '--literal', '--not-a-flag'];
+
   const env = {
     PATH: 'fixture-path',
     FIXTURE_VALUE: 'retained',
     VIDA_COVERAGE_REVIEW_CLOCK_POLICY: 'forged caller clock claim',
   };
+
   const exit = expectReturned(() =>
     runPinnedBun(argv, {
       root,
@@ -215,10 +238,12 @@ test('pinned launcher checks version then forwards one payload with unchanged ar
       env,
       spawn(command: string, args: readonly string[], options: PinnedInvocationOptions) {
         calls.push({ command, args, options });
+
         return { status: calls.length === 1 ? 0 : 23, signal: null, stdout: calls.length === 1 ? pin : '' };
       },
     }),
   );
+
   assert.equal(exit, 23);
   assert.equal(calls.length, 2);
   const versionCall = calls[0];
@@ -231,6 +256,7 @@ test('pinned launcher checks version then forwards one payload with unchanged ar
   assert.deepEqual(payloadCall.args, argv);
   assert.equal(payloadCall.options.cwd, scratch);
   assert.ok(payloadCall.options.env);
+
   const {
     VIDA_PINNED_COMMAND_BUDGET_MS: duration,
     VIDA_PINNED_COMMAND_DEADLINE_MS: expiry,
@@ -238,10 +264,12 @@ test('pinned launcher checks version then forwards one payload with unchanged ar
     VIDA_COVERAGE_REVIEW_CLOCK_POLICY: reviewPolicy,
     ...forwardedEnvironment
   } = payloadCall.options.env;
+
   const expectedEnvironment = expectReturned(() => pinnedEnvironment(process.execPath, env, root));
   delete expectedEnvironment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY;
   assert.equal(reviewPolicy, undefined);
   assert.deepEqual(forwardedEnvironment, expectedEnvironment);
+
   if (duration === undefined) {
     assert.equal(expiry, undefined);
     assert.equal(Object.hasOwn(payloadCall.options, 'timeout'), false);
@@ -250,6 +278,7 @@ test('pinned launcher checks version then forwards one payload with unchanged ar
     assert.equal(Number(duration), payloadCall.options.timeout);
     assert.ok(Number.isSafeInteger(Number(expiry)) && Number(expiry) > 0);
   }
+
   if (expiry !== undefined && process.env.VIDA_PINNED_COMMAND_DEADLINE_MS !== undefined)
     assert.ok(Number(expiry) <= Number(process.env.VIDA_PINNED_COMMAND_DEADLINE_MS));
   assert.equal(diagnostics, undefined);
@@ -257,6 +286,7 @@ test('pinned launcher checks version then forwards one payload with unchanged ar
 });
 
 let copied: CopiedBundle | undefined;
+
 function realCopy(): CopiedBundle {
   if (copied) return copied;
   const parent = mkdtempSync(path.join(scratch, 'real-copy-'));
@@ -265,10 +295,12 @@ function realCopy(): CopiedBundle {
     recursive: true,
     filter(file) {
       const parts = path.relative(baseline, file).split(path.sep);
+
       return !parts.some((part) => ['node_modules', '.tmp', '.cache', 'coverage'].includes(part));
     },
   });
   // Read only the two frozen source-owner files into this disposable test copy.
+
   for (const name of ['bun.ts', 'run.ts'])
     writeFileSync(path.join(root, 'bin', name), readFileSync(path.join(source, 'bin', name)));
   symlinkSync(
@@ -277,12 +309,14 @@ function realCopy(): CopiedBundle {
     process.platform === 'win32' ? 'junction' : 'dir',
   );
   copied = { parent, root };
+
   return copied;
 }
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: scratch, BUN_TMPDIR: scratch, TEMP: scratch, TMP: scratch };
   delete env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
   return env;
 }
 
@@ -302,6 +336,7 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
     { flag: 'wx' },
   );
   let child;
+
   try {
     child = spawnSync(process.execPath, args, { ...options, encoding: 'buffer' });
   } catch (error) {
@@ -321,6 +356,7 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
     );
     throw error;
   }
+
   writeFileSync(path.join(directory, 'stdout.log'), child.stdout ?? Buffer.alloc(0), { flag: 'wx' });
   writeFileSync(path.join(directory, 'stderr.log'), child.stderr ?? Buffer.alloc(0), { flag: 'wx' });
   writeFileSync(
@@ -344,6 +380,7 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
     }) + '\n',
     { flag: 'wx' },
   );
+
   return {
     ...child,
     stdout: Buffer.isBuffer(child.stdout) ? child.stdout.toString('utf8') : child.stdout,
@@ -357,10 +394,13 @@ test.serial('cache fixture confines the native child temporary directory', () =>
   const previousBun = process.env.BUN_TMPDIR;
   const foreign = path.dirname(scratch);
   const output = path.join(scratch, 'child-temp-observation.json');
+
   const program = `import {tmpdir} from 'node:os'; import {writeFileSync} from 'node:fs';
 writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:process.env.TMPDIR, tmp:process.env.TMP, temp:process.env.TEMP, bunTmp:process.env.BUN_TMPDIR}));`;
+
   process.env.TMPDIR = foreign;
   process.env.BUN_TMPDIR = foreign;
+
   try {
     const result = capturedChild('temporary-root', ['-e', program], {
       cwd: scratch,
@@ -369,6 +409,7 @@ writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:pr
       windowsHide: true,
       timeout: 4000,
     });
+
     assert.equal(result.error, undefined);
     assert.equal(result.signal, null);
     assert.equal(result.status, 0);
@@ -384,6 +425,7 @@ writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:pr
   } finally {
     if (previous === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = previous;
+
     if (previousBun === undefined) delete process.env.BUN_TMPDIR;
     else process.env.BUN_TMPDIR = previousBun;
   }
@@ -391,6 +433,7 @@ writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:pr
 
 test('actual direct Bun entrypoint terminates with strict public JSON when required arguments are invalid', () => {
   const { root, parent } = realCopy();
+
   const result = capturedChild('invalid-direct-run', [path.join(root, 'bin/run.ts'), '--invalid-fixture-argument'], {
     cwd: parent,
     env: cleanEnv(),
@@ -398,6 +441,7 @@ test('actual direct Bun entrypoint terminates with strict public JSON when requi
     windowsHide: true,
     timeout: 30000,
   });
+
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 1);
@@ -405,6 +449,7 @@ test('actual direct Bun entrypoint terminates with strict public JSON when requi
   assert.ok(typeof result.stderr === 'string');
   assert.ok(result.stderr.endsWith('\n'), 'completed CLI failure must include its full newline-terminated output');
   const failure: unknown = JSON.parse(result.stderr.slice(0, -1));
+
   if (!isRunFailureProjection(failure))
     throw new TypeError('direct Bun failure output must contain the asserted JSON fields');
   assert.equal(failure.schema, 'VidaAgentRunResult/v1');
@@ -416,6 +461,7 @@ test('actual direct Bun entrypoint terminates with strict public JSON when requi
 
 test('actual direct run help completes from its metadata-only closure', () => {
   const { root, parent } = realCopy();
+
   const result = capturedChild('direct-run-help', [path.join(root, 'bin/run.ts'), '--help'], {
     cwd: parent,
     env: cleanEnv(),
@@ -423,6 +469,7 @@ test('actual direct run help completes from its metadata-only closure', () => {
     windowsHide: true,
     timeout: 4000,
   });
+
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);
@@ -440,12 +487,14 @@ test('actual direct run help completes from its metadata-only closure', () => {
 
 test('actual Bun wrapper routes embedded markers to the selected root and cache namespace', () => {
   const { root, parent } = realCopy();
+
   const program = `console.log(JSON.stringify({
   runtime: process.versions.bun,
   root: process.env.VIDA_STANDALONE_ROOT,
   executable: process.env.VIDA_STANDALONE_EXECUTABLE,
   cache: process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH
 }));`;
+
   const result = capturedChild('embedded-wrapper', [path.join(root, 'bin/bun.ts'), '-e', program], {
     cwd: parent,
     env: {
@@ -458,6 +507,7 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
     windowsHide: true,
     timeout: 4000,
   });
+
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);
@@ -475,6 +525,7 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
 test('imported run entrypoint leaves cache selection and execution untouched', () => {
   const { root, parent } = realCopy();
   const moduleUrl = pathToFileURL(path.join(root, 'bin/run.ts')).href;
+
   const program = `const prior=process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
 const {main,run}=await import(${JSON.stringify(moduleUrl)});
 if(process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH!==prior) throw Error('import changed cache env');
@@ -482,6 +533,7 @@ let executed=false;
 await main({isMain:false,execute:async()=>{executed=true;throw Error('unexpected execution');}});
 if(executed||process.exitCode) throw Error('library import entered main execution');
 console.log(JSON.stringify({status:'pass',run_export:typeof run==='function',cache_unchanged:true}));`;
+
   const result = capturedChild('imported-run', ['-e', program], {
     cwd: parent,
     env: cleanEnv(),
@@ -489,6 +541,7 @@ console.log(JSON.stringify({status:'pass',run_export:typeof run==='function',cac
     windowsHide: true,
     timeout: 30000,
   });
+
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);

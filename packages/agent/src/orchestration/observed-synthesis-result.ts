@@ -28,6 +28,7 @@ import {
 } from './mastra-session-bridge-contract.js';
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+
 const substantiveKeys = [
   'schema',
   'topic',
@@ -60,12 +61,15 @@ function requireSynthesis(condition: unknown, message: string): asserts conditio
 
 function parseAccepted(bytes: Buffer, valid: (value: unknown) => boolean, label: string): Record<string, unknown> {
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new Error(`observed synthesis result: ${label} is not JSON`);
   }
+
   requireSynthesis(valid(value) && isPlainRecord(value), `${label} schema is invalid`);
+
   return value;
 }
 
@@ -83,10 +87,12 @@ export interface ObservedSynthesisResultInput {
 }
 
 type ResearchJournalItem = MastraSessionLedgerSnapshot['state']['items'][number];
+
 type CapturedResearchReference = { readonly result_id: string; readonly digest: string };
 
 function admittedResearchArtifactForItem(work: WorkState, item: ResearchJournalItem) {
   const plan = item.research_normalization;
+
   return (
     plan &&
     work.artifacts.find(
@@ -130,6 +136,7 @@ function readAdmittedResearchResult(
       canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(work.binding.ac_ids),
     'admitted predecessor is foreign or stale',
   );
+
   return result;
 }
 
@@ -144,6 +151,7 @@ function capturedResearchRequestMatches(item: ResearchJournalItem, work: WorkSta
 
 function capturedResearchObservationMatches(item: ResearchJournalItem): boolean {
   const observation = item.observation;
+
   return (
     observation !== null &&
     observation.status === 'reported_complete' &&
@@ -176,6 +184,7 @@ function capturedResearchPredecessorId(
   );
   const ref = input.refs.find((entry) => entry.result_id === artifact.artifact_id);
   requireSynthesis(ref?.digest === plan.result_digest, 'captured research predecessor reference differs');
+
   return artifact.artifact_id;
 }
 
@@ -189,17 +198,20 @@ export function capturedResearchPredecessors(input: {
   const items = input.journal.completed
     .flatMap((wave) => wave.items)
     .filter((item) => item.research_activation !== undefined || item.research_normalization !== undefined);
+
   if (items.length === 0 && !input.required) return new Set();
   requireSynthesis(
     items.length === 2 && input.refs.length === 2 && new Set(input.refs.map((ref) => ref.result_id)).size === 2,
     'captured research predecessor set is not exact',
   );
   const matched = new Set<string>();
+
   for (const item of items) {
     const resultId = capturedResearchPredecessorId(item, input);
     requireSynthesis(!matched.has(resultId), 'captured research predecessor reference differs');
     matched.add(resultId);
   }
+
   return new Set(items);
 }
 
@@ -211,6 +223,7 @@ export function assertCapturedResearchPredecessorRecords(
 ): void {
   if (items.size === 0) return;
   const access = requireSafeRepositoryAccess(repositoryRoot);
+
   for (const item of items) readAdmittedResearchResult(access, work, item);
 }
 
@@ -225,11 +238,14 @@ export function admittedResearchResultsForSynthesis(input: {
   const stages =
     input.config.workflows[input.workflowId]?.stages.filter((stage) => stage.produces.includes('ResearchResult/v1')) ??
     [];
+
   const stageIds = new Set(stages.map((stage) => stage.id));
   requireSynthesis(stages.length > 0, 'configured synthesis has no predecessor ResearchResult stage');
+
   const items = input.journal.state.completed
     .flatMap((wave) => wave.items)
     .filter((item) => stageIds.has(item.request.stage_id));
+
   requireSynthesis(
     items.length > 0 &&
       new Set(items.map((item) => item.request.action_id)).size === items.length &&
@@ -250,6 +266,7 @@ export function admittedResearchResultsForSynthesis(input: {
     new Set(results.map((result) => result.result_id)).size === results.length,
     'admitted predecessor result IDs are duplicate',
   );
+
   return results.sort((left, right) =>
     left.result_id < right.result_id ? -1 : left.result_id > right.result_id ? 1 : 0,
   );
@@ -268,12 +285,14 @@ export function synthesisSourceCatalog(results: readonly ResearchResult[]): {
   const result_refs = results
     .map((result) => ({ result_id: result.result_id, digest: result.digest }))
     .sort((left, right) => (left.result_id < right.result_id ? -1 : left.result_id > right.result_id ? 1 : 0));
+
   const sources = qualifiedResearchSourceCatalog(result_refs, results).map(({ key, source }) => ({
     key,
     locator: source.locator,
     claim: source.claim,
     source_kind: source.source_kind,
   }));
+
   return { result_refs, sources };
 }
 
@@ -282,6 +301,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   const { config, request, issueId, work, workItem } = input;
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
+
   const scope = parseAccepted(input.scopeBytes, validScope, 'accepted scope') as unknown as {
     scope_id: string;
     work_id: string;
@@ -289,11 +309,13 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     ac_ids: readonly string[];
     attribution: { thread_id: string };
   };
+
   const acceptance = parseAccepted(input.acceptanceBytes, validAcceptance, 'accepted acceptance') as unknown as {
     scope: string;
     source_revision: string;
     ac_ids: readonly string[];
   };
+
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
   const assignment = stage?.assignments[request.assignment_index];
@@ -335,11 +357,13 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     'native report is outside the admitted synthesis action',
   );
   let content: unknown;
+
   try {
     content = JSON.parse(observation.summary);
   } catch {
     throw new Error('observed synthesis result: summary is not structured JSON');
   }
+
   requireSynthesis(
     isPlainRecord(content) &&
       Object.keys(content).length === substantiveKeys.length &&
@@ -362,6 +386,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   );
   const sourceCatalog = synthesisSourceCatalog(input.researchResults);
   const sourceRows = qualifiedResearchSourceCatalog(sourceCatalog.result_refs, input.researchResults);
+
   const cited = [
     ...((output.findings as readonly { source_refs: readonly string[] }[] | undefined) ?? []).flatMap(
       (entry) => entry.source_refs ?? [],
@@ -374,10 +399,12 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     ),
     ...((output.recommendation as { evidence_refs: readonly string[] } | null)?.evidence_refs ?? []),
   ];
+
   requireSynthesis(
     cited.every((id) => {
       try {
         resolveQualifiedResearchSource(sourceRows, id);
+
         return true;
       } catch {
         return false;
@@ -405,6 +432,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
       ),
     'synthesis AC IDs must exactly match accepted scope and be source-backed',
   );
+
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
     const supported = new Set(input.researchResults.flatMap((result) => [...result[key]]));
     requireSynthesis(
@@ -412,11 +440,13 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
       `synthesis ${key} are unsupported by admitted research`,
     );
   }
+
   const pointer = sessionHandoffDatabaseRelativePath(config);
   requireSynthesis(
     !path.posix.isAbsolute(pointer) && !pointer.includes('..') && !pointer.includes('\\') && !pointer.includes(':'),
     'persisted observation pointer is unsafe',
   );
+
   const body = {
     schema: 'ResearchSynthesis/v1' as const,
     bundle_id: `synthesis-${request.action_id.slice(0, 40)}`,
@@ -452,8 +482,10 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     created_at: activation.timestamp,
     updated_at: activation.timestamp,
   };
+
   const synthesis = validateResearchSynthesis({ ...body, digest: canonicalJsonDigest(body) });
   validateSynthesisReferencesForResults(synthesis, input.researchResults);
   validateSynthesisExternalValidationForResults(synthesis, input.researchResults);
+
   return synthesis;
 }

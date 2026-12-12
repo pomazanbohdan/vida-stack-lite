@@ -30,12 +30,16 @@ function propertyResults(bytes: Uint8Array | undefined) {
     incomplete: 0,
     seeds: new Set<number>(),
   };
+
   if (bytes) {
     if (bytes.byteLength > fuzzResultLimit) throw new Error('Fuzz property output limit exceeded.');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+
     if (!text.endsWith('\n')) throw new Error('Incomplete fuzz property output.');
+
     for (const line of text.slice(0, -1).split('\n')) {
       const row: unknown = JSON.parse(line);
+
       if (
         !isRecord(row) ||
         typeof row.seed !== 'number' ||
@@ -61,7 +65,9 @@ function propertyResults(bytes: Uint8Array | undefined) {
       report.seeds.add(row.seed);
     }
   }
+
   if (![report.trials, report.skips, report.shrinks].every(count)) throw new Error('Fuzz counters overflowed.');
+
   return { ...report, seeds: [...report.seeds].sort((left, right) => left - right) };
 }
 
@@ -75,6 +81,7 @@ export function fuzzTerminalReceipt(input: {
   resultBytes?: Uint8Array;
 }) {
   const { runId, contour, manifestSha256, outcomeBytes, outcome, resultBytes } = input;
+
   if (
     !isRecord(outcome) ||
     outcome.schema !== 'VidaBunCoverageOperationOutcome/v1' ||
@@ -84,16 +91,21 @@ export function fuzzTerminalReceipt(input: {
     (outcome.execution_complete !== null && typeof outcome.execution_complete !== 'boolean')
   )
     throw new Error('Fuzz operation differs from its captured selection.');
+
   const tests = readCoverageTestCases(outcome.test_cases, runId, {
     manifest_sha256: manifestSha256,
     tests: input.tests,
   });
+
   const measured = propertyResults(resultBytes);
   const failingCase = tests?.cases.some((test) => test.outcome === 'failed' || test.outcome === 'error');
+
   const allObservedPassed =
     tests?.cases.length && tests.cases.every((test) => test.site !== null && test.outcome === 'passed');
+
   const producers = Array.isArray(outcome.producer_outcomes) ? (outcome.producer_outcomes as unknown[]) : [];
   const producer = producers[0];
+
   const passedProducer =
     producers.length === 1 &&
     isRecord(producer) &&
@@ -104,6 +116,7 @@ export function fuzzTerminalReceipt(input: {
     producer.unknown === false &&
     producer.producerTerminalKnown === true &&
     producer.directProducerAccounted === true;
+
   const status =
     outcome.status === 'FAIL' || failingCase || measured.failures > 0
       ? 'FAIL'
@@ -117,6 +130,7 @@ export function fuzzTerminalReceipt(input: {
           measured.replays === 0
         ? 'PASS'
         : 'UNKNOWN';
+
   const report = {
     schema: protocol,
     run_id: runId,
@@ -129,6 +143,7 @@ export function fuzzTerminalReceipt(input: {
     test_cases: tests?.cases.length ?? 0,
     measured,
   };
+
   return { report, cases: tests };
 }
 
@@ -137,6 +152,7 @@ export type FuzzRun = ReturnType<typeof fuzzTerminalReceipt>['report'];
 /** Reconcile a reported run with its bound serial producer, property records and JUnit. */
 export function readRetainedFuzzRun(file: string, report: Record<string, unknown>) {
   const { run_id: runId, contour } = report;
+
   if (
     typeof runId !== 'string' ||
     !/^[a-zA-Z0-9_-]+$/u.test(runId) ||
@@ -145,16 +161,22 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
   )
     throw new Error('Invalid retained fuzz identity.');
   const plan = maintainedFuzzSelections().find((selection) => selection.contour === contour);
+
   if (!plan) throw new Error('Unknown fuzz contour: ' + contour);
   const directory = path.dirname(file);
   const run = path.join(directory, 'runs', runId);
+
   const read = (name: string): Buffer => {
     const bytes = readBoundedInput(name, directory, 'Retained fuzz proof', false);
+
     if (!bytes) throw new Error('Retained fuzz proof is missing: ' + name);
+
     return bytes;
   };
+
   const manifestBytes = read(path.join(run, 'manifest.json'));
   const manifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
+
   if (
     !isRecord(manifest) ||
     manifest.run_id !== runId ||
@@ -170,6 +192,7 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
     throw new Error('Fuzz manifest differs from the maintained selection.');
   const outcomeBytes = read(path.join(directory, 'operation-outcomes', runId + '.json'));
   const outcome: unknown = JSON.parse(outcomeBytes.toString('utf8'));
+
   if (
     !isRecord(outcome) ||
     !isRecord(outcome.input_fingerprints) ||
@@ -180,11 +203,14 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
     outcome.input_fingerprints.tools !== manifest.tool_fingerprint
   )
     throw new Error('Fuzz outcome and manifest input fingerprints differ.');
+
   const tests = (manifest.test_inputs as unknown[]).filter(
     (entry) => isRecord(entry) && plan.tests.some((name) => name === entry.path),
   );
+
   const manifestSha256 = sha256(manifestBytes);
   const resultBytes = report.results_sha256 === null ? undefined : read(path.join(run, 'processes', fuzzResultFile));
+
   const { report: observed, cases } = fuzzTerminalReceipt({
     runId,
     contour,
@@ -194,15 +220,19 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
     outcomeBytes,
     ...(resultBytes === undefined ? {} : { resultBytes }),
   });
+
   if (canonicalJson(observed) !== canonicalJson(report)) throw new Error('Fuzz receipt differs from retained results.');
+
   if (cases) {
     const xml = read(path.join(run, 'processes', 'suite.junit.xml'));
+
     if (
       cases.junit.length !== 1 ||
       cases.junit[0]?.path !== 'coverage/bun-unified/diagnostics/runs/' + runId + '/processes/suite.junit.xml' ||
       cases.junit[0].sha256 !== sha256(xml)
     )
       throw new Error('Fuzz JUnit differs from captured test cases.');
+
     const observedCases = observeLabelledJUnit(
       xml,
       plan.tests,
@@ -210,8 +240,10 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
       coverageCaseSites(cases.files),
       observeJUnitCases,
     );
+
     if (canonicalJson(observedCases.cases) !== canonicalJson(cases.cases))
       throw new Error('Fuzz JUnit case results differ from the operation.');
   }
+
   return { report: observed, manifest, cases };
 }

@@ -28,6 +28,7 @@ function parseChildInput(value: unknown): ChildInput {
     value.repositoryRoot.length === 0
   )
     throw new Error('session authorization rebind child input is not a repository/request record');
+
   return { repositoryRoot: value.repositoryRoot, request: parseRuntimeCodeRebindRequest(value.request) };
 }
 
@@ -46,20 +47,24 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
   const inputValue: unknown = JSON.parse(readFileSync(inputPath, 'utf8'));
   const input = parseChildInput(inputValue);
   const config = loadRuntimeConfig(input.repositoryRoot);
+
   const currentCode = snapshotRuntimePackageSources(
     runtimePackageAccess(),
     config.runtime.bundle,
     runtimePackageCodePaths(config.runtime.bundle),
   );
+
   if (currentCode.digest !== input.request.newRuntimeCodeDigest)
     throw new Error('session authorization rebind child current package snapshot differs');
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, input.repositoryRoot);
   const principal = 'fixture:session-authorization-count-host-consistency';
+
   const verifier: RuntimeCodeRebindVerifier = {
     principal,
     verify: (request) => {
       if (canonicalJsonDigest(request) !== canonicalJsonDigest(input.request))
         throw new Error('session authorization rebind child verifier request differs');
+
       return {
         schema: 'VidaRuntimeCodeRebindAuthorization/v1',
         request_digest: canonicalJsonDigest(request),
@@ -71,8 +76,10 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
       };
     },
   };
+
   const database = openHostStateDatabase(input.repositoryRoot, sessionHandoffDatabaseRelativePath(config), workspaceId);
   let failure: { readonly error: unknown } | undefined;
+
   let result:
     | {
         readonly authCount: number;
@@ -84,6 +91,7 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
         readonly retiredExecutionApprovalIds: string[];
       }
     | undefined;
+
   try {
     const store = new HostStateStore(
       database,
@@ -95,39 +103,50 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
       input.repositoryRoot,
       verifier,
     );
+
     await store.rebindRuntimeCode(input.request);
     const after = store.readHostStateSnapshot(input.request.identity);
     const journal = store.readWorkSessionJournal(input.request.identity);
+
     if (!after.work || !journal) throw new Error('session authorization rebind child afterimage is incomplete');
     const authCount = after.work.lifecycle.references.filter(isCurrentLocalSourceAuthorizationReference).length;
+
     if (authCount !== 0) throw new Error('session authorization rebind child did not retire the current authorization');
+
     if (
       journal.version.revision !== input.request.expectedJournal.revision ||
       journal.version.digest !== input.request.expectedJournal.digest
     )
       throw new Error('session authorization rebind child changed the Journal');
+
     const receiptRow = database
       .query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
       .get(workspaceId, input.request.identity.work_id, input.request.attempt, input.request.actionId);
+
     if (!receiptRow) throw new Error('session authorization rebind child receipt is missing');
     const receiptValue: unknown = JSON.parse(receiptRow.payload);
+
     if (canonicalJsonDigest(receiptValue) !== receiptRow.digest)
       throw new Error('session authorization rebind child receipt is invalid');
+
     if (!isPlainRecord(receiptValue))
       throw new Error('session authorization rebind child receipt payload is not a record');
     const receipt = receiptValue;
     const retiredExecutionApprovalIds = receipt.retired_execution_approval_ids;
+
     if (
       !Array.isArray(retiredExecutionApprovalIds) ||
       !retiredExecutionApprovalIds.every((id: unknown) => typeof id === 'string')
     )
       throw new Error('session authorization rebind child retired approval IDs are malformed');
+
     if (canonicalJsonDigest(receipt.request) !== canonicalJsonDigest(input.request))
       throw new Error('session authorization rebind child receipt request differs');
     requireRecordVersion(receipt.prior_work_version, 'receipt prior work version');
     requireRecordVersion(receipt.journal_version, 'receipt journal version');
+
     if (
       receipt.schema !== 'VidaRuntimeCodeRebindAuthorization/v1' ||
       receipt.new_runtime_code_digest !== input.request.newRuntimeCodeDigest
@@ -145,22 +164,27 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
   } catch (error) {
     failure = { error };
   }
+
   completeOwnedCleanup(
     [
       () => {
         closeWorkspaceDatabaseWithAdmission(database);
+
         return undefined;
       },
     ],
     failure,
   );
+
   if (failure) throw failure.error;
+
   if (!result) throw new Error('session authorization rebind child completed without a result record');
   process.stdout.write(JSON.stringify({ marker: 'SESSION_AUTHORIZATION_REBIND_DONE', result }) + '\n');
 }
 
 if (import.meta.main) {
   const inputPath = Bun.argv[2];
+
   if (!inputPath) throw new Error('session authorization rebind child input path is required');
   await runSessionAuthorizationRebindChild(inputPath);
 }

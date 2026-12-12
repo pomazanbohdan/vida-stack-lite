@@ -72,6 +72,7 @@ function systemError(code: string, message = code): NodeJS.ErrnoException {
 }
 
 const temporaryRoots = new Set<string>();
+
 afterEach(() => {
   for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
   temporaryRoots.clear();
@@ -91,6 +92,7 @@ function fixture(): { root: string; pin: string } {
       scripts: { test: 'unchanged' },
     }),
   );
+
   return { root, pin };
 }
 
@@ -100,6 +102,7 @@ function success(stdout = ''): CommandResult {
 
 function retainFailedFixture(run: (value: ReturnType<typeof fixture>) => void): void {
   const value = fixture();
+
   try {
     run(value);
   } catch (error: unknown) {
@@ -117,6 +120,7 @@ function assertVersionProbe(call: LauncherCall | undefined, root: string, env: N
   assert.equal(call.options.windowsHide, true);
   const timeout = call.options.timeout;
   assert.ok(Number.isSafeInteger(timeout) && timeout! > 0 && timeout! <= 30_000);
+
   for (const [key, value] of Object.entries(env)) assert.equal(call.options.env?.[key], value);
 }
 
@@ -137,15 +141,18 @@ test('current toolchain gaps: ambient helper defaults preserve caller state', ()
         JSON.stringify(pinnedEnvironment(process.execPath, process.env, root)),
     );
     assert.ok(JSON.stringify(process.env) === JSON.stringify(before), 'default helpers changed ambient variables');
+
     const resolveNpm = (implicit: boolean): string => {
       try {
         return implicit ? findNpmCli() : findNpmCli(process.execPath);
       } catch (error: unknown) {
         assert.ok(error instanceof Error);
         assert.equal(error.message, 'Pinned Bun bootstrap requires Node.js with npm installed.');
+
         return error.message;
       }
     };
+
     assert.equal(resolveNpm(true), resolveNpm(false));
     assert.equal(resolvePinnedBun(), process.execPath);
     assert.equal(readPin(), pin);
@@ -186,6 +193,7 @@ test('current toolchain gaps: a missing probe PID stays unknown without a cleanu
           spawn: () => ({ status: null, error: systemError('ETIMEDOUT') }),
           cleanup: () => {
             cleanupCalls++;
+
             return { status: 0 };
           },
         }),
@@ -193,6 +201,7 @@ test('current toolchain gaps: a missing probe PID stays unknown without a cleanu
         assert.ok(error instanceof Error);
         assert.match(error.message, /Cleanup outcome: unknown/);
         assert.equal(error.message.includes('cleanup was attempted'), false);
+
         return true;
       },
     );
@@ -217,16 +226,20 @@ test('current toolchain gaps: failed PATH probe resolves through the adjacent ex
     writeFileSync(npm, 'inert npm path; never executed');
     const selected = path.join(root, 'resolved-bun');
     const calls: LauncherCall[] = [];
+
     const resolved = resolvePinnedBun({
       root,
       node,
       env: { PATH: directory, PATHEXT: '.exe' },
       spawn(command, argv, options) {
         calls.push({ command, argv, options });
+
         if (calls.length === 1) return { status: null, error: systemError('EACCES') };
+
         return success(calls.length === 2 ? selected : pin);
       },
     });
+
     assert.equal(resolved, selected);
     assert.equal(calls.length, 3);
     assert.equal(calls[0]?.command, realpathSync(candidate));
@@ -260,6 +273,7 @@ test('current toolchain gaps: supplied coverage budget stays authoritative and d
         executable: path.join(root, 'coverage-bun'),
         spawn(command, argv, options) {
           calls.push({ command, argv, options });
+
           return success(calls.length === 1 ? pin : '');
         },
       }),
@@ -276,6 +290,7 @@ test('current toolchain gaps: supplied coverage budget stays authoritative and d
         executable: process.execPath,
         spawn(command, argv, options) {
           calls.push({ command, argv, options });
+
           return success(calls.length === 1 ? pin : '');
         },
       }),
@@ -294,18 +309,23 @@ test('current toolchain gaps: callable main keeps idempotent sync and precise fa
   const before = readFileSync(file, 'utf8');
   const output: unknown[][] = [];
   const errors: unknown[][] = [];
+
   const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
     output.push(args);
   });
+
   const errorLog = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     errors.push(args);
   });
+
   const savedArgv = process.argv;
+
   try {
     process.argv = [savedArgv[0]!, path.join(root, 'bin/bun.ts'), '--sync-pin'];
     main();
     assert.deepEqual(output, [['Bun manifest mirrors already current.']]);
     assert.equal(syncPin(), false);
+
     for (const [failure, message, status] of [
       [Object.assign(new Error('fixture read failure'), { exitCode: 23 }), 'fixture read failure', 23],
       [17, '17', 1],
@@ -313,12 +333,15 @@ test('current toolchain gaps: callable main keeps idempotent sync and precise fa
       const read = spyOn(fs, 'readFileSync').mockImplementation(() => {
         throw failure;
       });
+
       const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
+
       try {
         main({ args: ['--version'], exit });
       } finally {
         read.mockRestore();
       }
+
       assert.equal(exit.exitCode, status);
       assert.deepEqual(errors.at(-1), [message]);
     }
@@ -327,11 +350,13 @@ test('current toolchain gaps: callable main keeps idempotent sync and precise fa
     log.mockRestore();
     errorLog.mockRestore();
   }
+
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
 test('current toolchain gaps: canonical native version dispatch uses the selected pin', () => {
   const root = path.resolve(import.meta.dirname, '..');
+
   const child = spawnSync(
     process.execPath,
     [
@@ -347,6 +372,7 @@ test('current toolchain gaps: canonical native version dispatch uses the selecte
       timeout: 4000,
     },
   );
+
   assert.equal(child.error, undefined);
   assert.equal(child.signal, null);
   assert.equal(child.status, 0, child.stderr);
@@ -358,6 +384,7 @@ test('current toolchain gaps: canonical native version dispatch uses the selecte
 test('current toolchain gaps: finite ancestor coverage policy stops before launching an expired child', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const before = readFileSync(path.join(root, 'package.json'), 'utf8');
+
   const child = spawnSync(
     process.execPath,
     [
@@ -374,6 +401,7 @@ test('current toolchain gaps: finite ancestor coverage policy stops before launc
       env: { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: '4000', VIDA_PINNED_COMMAND_DEADLINE_MS: '1' },
     },
   );
+
   assert.equal(child.error, undefined);
   assert.equal(child.signal, null);
   assert.equal(child.status, 1);
@@ -395,6 +423,7 @@ test('direct CLI entrypoint handles idempotent pin sync and an expired launch de
     windowsHide: true,
     timeout: 5_000,
   });
+
   assert.equal(sync.error, undefined);
   assert.equal(sync.signal, null);
   assert.equal(sync.status, 0, sync.stderr);
@@ -408,6 +437,7 @@ test('direct CLI entrypoint handles idempotent pin sync and an expired launch de
     timeout: 5_000,
     env: { ...process.env, VIDA_PINNED_COMMAND_DEADLINE_MS: String(Date.now() - 1_000) },
   });
+
   assert.equal(expired.error, undefined);
   assert.equal(expired.signal, null);
   assert.equal(expired.status, 1);
@@ -425,6 +455,7 @@ test('embedded runtime markers select one package root and strip loader options 
     path.join(root, 'package.json'),
     JSON.stringify({ name: 'vida-agent', packageManager: `bun@${pin}`, engines: { bun: pin } }),
   );
+
   const env: NodeJS.ProcessEnv = {
     PATH: 'caller-path',
     NODE_OPTIONS: '--require caller-loader',
@@ -434,6 +465,7 @@ test('embedded runtime markers select one package root and strip loader options 
     VIDA_STANDALONE_EXECUTABLE: process.execPath,
     FIXTURE_VALUE: 'retained',
   };
+
   const before = { ...env };
   const selected = expectReturned(() => standaloneRuntime(env));
   assert.deepEqual(selected, { root, executable: realpathSync(process.execPath) });
@@ -449,18 +481,24 @@ test('embedded runtime markers select one package root and strip loader options 
   const nativeRead = fs.readFileSync;
   let manifestReads = 0;
   let pinReads = 0;
+
   const read = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
     if (args[0] === manifest) manifestReads++;
+
     if (args[0] === pinFile) pinReads++;
+
     return nativeRead(...args);
   }) as typeof fs.readFileSync);
+
   let exit: number;
+
   try {
     exit = expectReturned(() =>
       runPinnedBun(['--version'], {
         env,
         spawn(command, argv, options) {
           childCalls.push({ command, argv, options });
+
           return { status: 23, signal: null };
         },
       }),
@@ -504,17 +542,20 @@ test('embedded runtime rejects partial or mismatched selectors before spawning',
   );
   const differentExecutable = path.join(root, 'other-bun');
   writeFileSync(differentExecutable, 'different executable identity');
+
   const valid: NodeJS.ProcessEnv = {
     BUN_BE_BUN: '1',
     VIDA_STANDALONE_ROOT: root,
     VIDA_STANDALONE_EXECUTABLE: process.execPath,
   };
+
   const invalid: Array<[string, NodeJS.ProcessEnv]> = [
     ['missing runtime flag', { ...valid, BUN_BE_BUN: '0' }],
     ['noncanonical root', { ...valid, VIDA_STANDALONE_ROOT: root + path.sep + '..' + path.sep + path.basename(root) }],
     ['different executable', { ...valid, VIDA_STANDALONE_EXECUTABLE: differentExecutable }],
     ['partial markers', { BUN_BE_BUN: '1', VIDA_STANDALONE_ROOT: root }],
   ];
+
   for (const [label, env] of invalid) {
     assert.throws(
       () =>
@@ -526,6 +567,7 @@ test('embedded runtime rejects partial or mismatched selectors before spawning',
       label,
     );
   }
+
   writeFileSync(
     path.join(root, 'package.json'),
     JSON.stringify({ name: 'another-package', packageManager: `bun@${pin}`, engines: { bun: pin } }),
@@ -563,6 +605,7 @@ test('embedded runtime rejects partial or mismatched selectors before spawning',
               path.join(root, 'package.json'),
               JSON.stringify({ name: 'vida-agent', packageManager: 'bun@99.0.0', engines: { bun: pin } }),
             );
+
             return budget.remaining(maximum);
           },
         },
@@ -619,6 +662,7 @@ test('sync preserves a foreign stage when exclusive creation collides', () => {
   let foreign: string | undefined;
   let completed = false;
   const open = spyOn(fs, 'openSync');
+
   try {
     open.mockImplementation((file, flags, mode) => {
       if (
@@ -629,12 +673,14 @@ test('sync preserves a foreign stage when exclusive creation collides', () => {
       ) {
         foreign = file;
         const descriptor = originalOpen(file, 'wx', mode);
+
         try {
           writeFileSync(descriptor, 'foreign stage bytes');
         } finally {
           fs.closeSync(descriptor);
         }
       }
+
       return originalOpen(file, flags, mode);
     });
     assert.throws(() => syncPin(root), { code: 'EEXIST' });
@@ -644,6 +690,7 @@ test('sync preserves a foreign stage when exclusive creation collides', () => {
     completed = true;
   } finally {
     open.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained failed pin collision fixture at ' + root);
@@ -660,6 +707,7 @@ test('sync retains a replaced stage and reports its original failure with cleanu
   let replaced: string | undefined;
   let completed = false;
   const sync = spyOn(fs, 'fsyncSync');
+
   try {
     sync.mockImplementation(() => {
       const name = readdirSync(root).find((name) => name.startsWith('.bun-pin-'));
@@ -676,6 +724,7 @@ test('sync retains a replaced stage and reports its original failure with cleanu
         assert.equal(error.errors[0], failure);
         assert.match(String(error.errors[1]), /identity-mismatch/);
         assert.equal(error.errors.length, 2);
+
         return true;
       },
     );
@@ -685,6 +734,7 @@ test('sync retains a replaced stage and reports its original failure with cleanu
     completed = true;
   } finally {
     sync.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained staged identity-drift evidence at ' + root);
@@ -701,6 +751,7 @@ test('sync refuses to publish a replaced stage after successful fsync', () => {
   let replaced: string | undefined;
   let completed = false;
   const sync = spyOn(fs, 'fsyncSync');
+
   try {
     sync.mockImplementation((fd) => {
       originalFsync(fd);
@@ -717,6 +768,7 @@ test('sync refuses to publish a replaced stage after successful fsync', () => {
         assert.match(String(error.errors[0]), /staged manifest identity changed/);
         assert.match(String(error.errors[1]), /identity-mismatch/);
         assert.equal(error.errors.length, 2);
+
         return true;
       },
     );
@@ -726,6 +778,7 @@ test('sync refuses to publish a replaced stage after successful fsync', () => {
     completed = true;
   } finally {
     sync.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained failed pin publication fixture at ' + root);
@@ -743,6 +796,7 @@ test('sync retains an acquired stage when descriptor identity cannot be observed
   let nativeFileObserved = false;
   let completed = false;
   const stat = spyOn(fs, 'fstatSync');
+
   try {
     stat.mockImplementation((fd) => {
       descriptor = fd;
@@ -756,6 +810,7 @@ test('sync retains an acquired stage when descriptor identity cannot be observed
         assert.equal(error.errors[0], failure);
         assert.match(String(error.errors[1]), /indeterminate/);
         assert.equal(error.errors.length, 2);
+
         return true;
       },
     );
@@ -769,6 +824,7 @@ test('sync retains an acquired stage when descriptor identity cannot be observed
     completed = true;
   } finally {
     stat.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained failed descriptor metadata fixture at ' + root);
@@ -783,6 +839,7 @@ test('sync refuses a missing stage before publication without changing the manif
   const originalFsync = fs.fsyncSync;
   let completed = false;
   const sync = spyOn(fs, 'fsyncSync');
+
   try {
     sync.mockImplementation((fd) => {
       originalFsync(fd);
@@ -798,6 +855,7 @@ test('sync refuses a missing stage before publication without changing the manif
     completed = true;
   } finally {
     sync.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained failed missing-stage fixture at ' + root);
@@ -816,15 +874,18 @@ test('sync preserves body and close failures while completing owned stage remova
   let descriptor: number | undefined;
   let completed = false;
   const sync = spyOn(fs, 'fsyncSync');
+
   try {
     sync.mockImplementation((fd) => {
       descriptor = fd;
       throw bodyFailure;
     });
     const close = spyOn(fs, 'closeSync');
+
     try {
       close.mockImplementation((fd) => {
         originalClose(fd);
+
         if (fd === descriptor) throw closeFailure;
       });
       assert.throws(
@@ -832,6 +893,7 @@ test('sync preserves body and close failures while completing owned stage remova
         (error) => {
           assert.ok(error instanceof AggregateError);
           assert.deepEqual(error.errors, [bodyFailure, closeFailure]);
+
           return true;
         },
       );
@@ -845,6 +907,7 @@ test('sync preserves body and close failures while completing owned stage remova
     }
   } finally {
     sync.mockRestore();
+
     if (!completed) {
       temporaryRoots.delete(root);
       console.error('Retained failed sync/close fixture at ' + root);
@@ -859,6 +922,7 @@ test('sync closes its staged descriptor and removes the stage when fsync fails',
   writeFileSync(path.join(root, '.bun-version'), '9.8.7\n');
   const failure = new Error('injected fsync failure');
   let descriptor: number | undefined;
+
   const sync = spyOn(fs, 'fsyncSync').mockImplementation((openedDescriptor) => {
     descriptor = openedDescriptor;
     assert.equal(fs.fstatSync(openedDescriptor).isFile(), true, 'the real staged descriptor is open');
@@ -896,9 +960,12 @@ test('sync rejects a changed manifest identity after staging and removes the sta
   writeFileSync(path.join(root, '.bun-version'), '9.8.7\n');
   const originalLstat = fs.lstatSync;
   let manifestStats = 0;
+
   const stat = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
     const observed = originalLstat(...args);
+
     if (observed === undefined) return observed;
+
     if (String(args[0]) !== manifestPath || ++manifestStats !== 2) return observed;
 
     const stagedName = readdirSync(root).find((name) => name.startsWith('.bun-pin-'));
@@ -908,10 +975,13 @@ test('sync rejects a changed manifest identity after staging and removes the sta
       'bun@9.8.7',
     );
     const changedIdentity = Object.create(observed) as typeof observed;
+
     const changedInode =
       typeof observed.ino === 'bigint' ? (observed.ino === 0n ? 1n : 0n) : observed.ino === 0 ? 1 : 0;
+
     assert.equal(Reflect.set(changedIdentity, 'ino', changedInode), true);
     assert.notEqual(changedIdentity.ino, observed.ino);
+
     return changedIdentity;
   }) as typeof fs.lstatSync);
 
@@ -948,16 +1018,19 @@ test('Linux sync rejects a package root reached through a real directory symlink
   if (process.platform !== 'linux') return;
   const { root, pin } = fixture();
   let passed = false;
+
   try {
     const realParent = path.join(root, 'real-parent');
     const packageRoot = path.join(realParent, 'package-root');
     mkdirSync(packageRoot, { recursive: true });
     writeFileSync(path.join(packageRoot, '.bun-version'), `${pin}\n`);
+
     const manifest = {
       name: 'fixture',
       packageManager: 'bun@0.0.0',
       engines: { bun: '0.0.0' },
     };
+
     const manifestPath = path.join(packageRoot, 'package.json');
     const originalManifest = JSON.stringify(manifest);
     writeFileSync(manifestPath, originalManifest);
@@ -985,6 +1058,7 @@ test('invalid pins fail before package resolution', () => {
     pin,
   );
   assert.doesNotThrow(() => checkManifest(root, pin), 'negative pin cases start from a valid mirrored package');
+
   for (const pin of ['latest', '^1.0.0', '1.0.0; echo unsafe', '1.0.0\n2.0.0']) {
     writeFileSync(path.join(root, '.bun-version'), pin);
     assert.equal(readFileSync(path.join(root, '.bun-version'), 'utf8'), pin, 'malformed pin mutation must take effect');
@@ -1000,9 +1074,11 @@ test('verified absolute Bun replaces a conflicting global PATH and preserves arg
   const env = { [pathKey]: path.join(root, 'wrong-global'), OTHER: 'preserved' };
   const args = ['run', 'test', '--', 'argument with spaces', '$(not a shell)'];
   const inheritedBudget = executionBudget();
+
   const inheritedAllowance = Number.isFinite(inheritedBudget.deadline)
     ? Math.floor(inheritedBudget.deadline - performance.now())
     : Infinity;
+
   const status = runPinnedBun(args, {
     root,
     cwd: root,
@@ -1012,10 +1088,13 @@ test('verified absolute Bun replaces a conflicting global PATH and preserves arg
     spawn(command, argv, options) {
       calls.push({ command, argv, options });
       const result = [success(executable), success(pin), { status: 17, signal: null }][calls.length - 1];
+
       if (!result) throw new Error('Launcher fixture received an unexpected extra call.');
+
       return result;
     },
   });
+
   assert.equal(status, 17);
   assert.equal(calls[0]!.command, '/node');
   assert.ok(calls[0]!.argv.includes(`bun@${pin}`));
@@ -1028,12 +1107,14 @@ test('verified absolute Bun replaces a conflicting global PATH and preserves arg
   assert.equal(calls[2]!.options.env?.[pathKey === 'PATH' ? 'Path' : 'PATH'], undefined);
   assert.equal(calls[2]!.options.cwd, root);
   const timeout = calls[2]!.options.timeout;
+
   if (Number.isFinite(inheritedAllowance)) {
     assert.ok(Number.isSafeInteger(timeout) && timeout! > 0 && timeout! <= inheritedAllowance);
     assert.equal(calls[2]!.options.env?.VIDA_PINNED_COMMAND_BUDGET_MS, String(timeout));
     const deadline = Number(calls[2]!.options.env?.VIDA_PINNED_COMMAND_DEADLINE_MS);
     assert.ok(Number.isSafeInteger(deadline));
     assert.ok(deadline <= Date.now() + timeout!);
+
     if (process.env.VIDA_PINNED_COMMAND_DEADLINE_MS !== undefined)
       assert.ok(deadline <= Number(process.env.VIDA_PINNED_COMMAND_DEADLINE_MS));
   } else {
@@ -1041,12 +1122,14 @@ test('verified absolute Bun replaces a conflicting global PATH and preserves arg
     assert.equal(calls[2]!.options.env?.VIDA_PINNED_COMMAND_BUDGET_MS, undefined);
     assert.equal(calls[2]!.options.env?.VIDA_PINNED_COMMAND_DEADLINE_MS, undefined);
   }
+
   assert.ok(calls.every((call) => !call.options.shell));
 });
 
 test('npm-resolved version mismatch, malformed probe and install failure fail closed', () => {
   const { root } = fixture();
   const executable = path.join(root, 'collision-bun');
+
   const failures: Array<[CommandResult[], RegExp]> = [
     [[success(executable), success('0.0.0')], /requires/],
     [[success('relative-bun')], /absolute/],
@@ -1054,6 +1137,7 @@ test('npm-resolved version mismatch, malformed probe and install failure fail cl
     [[{ status: 23, signal: null }], /resolution/],
     [[{ status: null, error: new Error('timeout') }], /resolution/],
   ];
+
   for (const [responses, message] of failures) {
     let index = 0;
     assert.throws(
@@ -1067,6 +1151,7 @@ test('npm-resolved version mismatch, malformed probe and install failure fail cl
             assert.ok(index < responses.length, 'must not run command after failure');
             const response = responses[index++];
             assert.ok(response);
+
             return response;
           },
         }),
@@ -1090,6 +1175,7 @@ test('matching PATH Bun avoids npm resolution and preserves arguments and status
       node: path.join(root, 'missing-node'),
       spawn(command, argv, options) {
         calls.push({ command, argv, options });
+
         return calls.length === 1 ? success(pin) : { status: 17, signal: null };
       },
     }),
@@ -1122,6 +1208,7 @@ test('default Bun host qualifies its actual executable before PATH and rejects a
         env: { PATH: '' },
         spawn(command, argv, options) {
           calls.push({ command, argv, options });
+
           return success('0.0.0');
         },
       }),
@@ -1149,14 +1236,17 @@ test('Windows PATH resolution filters PATHEXT to supported executable suffixes',
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   assert.ok(platform?.configurable, 'the platform override must be restorable');
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+
   try {
     const calls: LauncherCall[] = [];
+
     const resolved = resolvePinnedBun({
       root,
       env: { Path: pathValue, PATHEXT: '.cmd;.COM;.EXE' },
       node: '/fixture-node',
       spawn(command, argv, options) {
         calls.push({ command, argv, options });
+
         return success(pin);
       },
     });
@@ -1173,6 +1263,7 @@ test('Windows PATH resolution filters PATHEXT to supported executable suffixes',
         node: '/fixture-node',
         spawn(command, argv, options) {
           defaultExtensionCalls.push({ command, argv, options });
+
           return success(pin);
         },
       }),
@@ -1190,6 +1281,7 @@ test('Windows PATH resolution filters PATHEXT to supported executable suffixes',
         npmCli: '/fixture-npm-cli.js',
         spawn(command, argv, options) {
           fallbackCalls.push({ command, argv, options });
+
           return fallbackCalls.length === 1 ? success('/fixture/resolved-bun') : success(pin);
         },
       }),
@@ -1216,6 +1308,7 @@ test.each([
 ])('pinned command preserves integer statuses and rejects malformed terminal status %j', ({ status }) => {
   const { root, pin } = fixture();
   let calls = 0;
+
   const invoke = () =>
     runPinnedBun([], {
       root,
@@ -1223,9 +1316,11 @@ test.each([
       env: {},
       spawn() {
         calls++;
+
         return calls === 1 ? success(pin) : { status };
       },
     });
+
   if (Number.isInteger(status)) assert.equal(invoke(), status);
   else assert.throws(invoke, /Pinned Bun command failed/);
   assert.equal(calls, 2);
@@ -1238,8 +1333,10 @@ test('wrong-version PATH Bun falls back to npm exact pin and npm mismatch remain
   const global = path.join(directory, process.platform === 'win32' ? 'bun.exe' : 'bun');
   writeFileSync(global, 'fixture global binary');
   const pinned = path.join(root, 'npm-pinned-bun');
+
   for (const npmVersion of [pin, '99.0.0']) {
     const calls: LauncherCall[] = [];
+
     const run = () =>
       runPinnedBun(['test'], {
         root,
@@ -1248,13 +1345,17 @@ test('wrong-version PATH Bun falls back to npm exact pin and npm mismatch remain
         npmCli: '/npm-cli.js',
         spawn(command, argv, options) {
           calls.push({ command, argv, options });
+
           const result = [success('99.0.0'), success(pinned), success(npmVersion), { status: 0, signal: null }][
             calls.length - 1
           ];
+
           if (!result) throw new Error('Launcher fixture received an unexpected extra call.');
+
           return result;
         },
       });
+
     if (npmVersion === pin) assert.equal(run(), 0);
     else assert.throws(run, /requires/);
     assert.equal(calls[0]!.command, global);
@@ -1275,6 +1376,7 @@ test('absolute coverage entry aliases retain the bounded launcher profile', () =
     executable: path.join(root, 'coverage-bun'),
     spawn(command, argv, options) {
       calls.push({ command, argv, options });
+
       return calls.length === 1 ? success(pin) : success('');
     },
   });
@@ -1319,7 +1421,9 @@ test('reuses a supplied pinned executable, still verifies its version, and clean
         },
         spawn(command, argv, options) {
           calls.push({ command, argv, options });
+
           if (calls.length === 1) return success(pin);
+
           return { status: null, signal: 'SIGKILL', error: systemError('ETIMEDOUT'), pid: 31337 };
         },
       }),
@@ -1340,6 +1444,7 @@ test('successful timeout cleanup does not swallow the primary payload timeout', 
   let cleanupCalls = 0;
   let calls = 0;
   let thrown: unknown;
+
   try {
     runPinnedBun(['test', 'tests/smoke.test.ts'], {
       root,
@@ -1347,16 +1452,19 @@ test('successful timeout cleanup does not swallow the primary payload timeout', 
       timeoutMs: 123,
       cleanup() {
         cleanupCalls++;
+
         return { status: 0 };
       },
       spawn() {
         calls++;
+
         return calls === 1 ? success(pin) : { status: null, signal: 'SIGKILL', error: timeoutError, pid: 31337 };
       },
     });
   } catch (error: unknown) {
     thrown = error;
   }
+
   assert.equal(calls, 2, 'the version probe must finish before the payload timeout');
   assert.ok(thrown instanceof Error, 'the caller must surface the primary payload failure after cleanup');
   assert.match(
@@ -1373,6 +1481,7 @@ test('pinned command preserves the payload spawn error as its cause', () => {
   const payloadError = systemError('ENOENT', 'payload executable disappeared');
   let calls = 0;
   let thrown: unknown;
+
   try {
     runPinnedBun(['test', 'tests/smoke.test.ts'], {
       root,
@@ -1380,12 +1489,14 @@ test('pinned command preserves the payload spawn error as its cause', () => {
       env: {},
       spawn() {
         calls++;
+
         return calls === 1 ? success(pin) : { status: null, signal: null, error: payloadError };
       },
     });
   } catch (error: unknown) {
     thrown = error;
   }
+
   assert.equal(calls, 2, 'the version probe succeeds before the payload launch fails');
   assert.ok(thrown instanceof Error);
   assert.equal(thrown.message, 'Pinned Bun command failed.');
@@ -1409,18 +1520,22 @@ test.each([
   const calls: LauncherCall[] = [];
   const started = Date.now();
   const args = baseline ? [entry, '--published-baseline=b549951'] : [entry];
+
   const status = runPinnedBun(args, {
     root,
     cwd: root,
     executable,
     spawn(command, argv, options) {
       calls.push({ command, argv, options });
+
       return calls.length === 1 ? success(pin) : success('');
     },
   });
+
   assert.equal(status, 0);
   assert.equal(calls.length, 2);
   assert.equal(calls[1]?.argv.includes('--wrapper-review-clocks'), !baseline);
+
   for (const call of calls) {
     const timeout = call.options.timeout;
     const environment = call.options.env;
@@ -1441,6 +1556,7 @@ test.each([
 ])('coverage-like arguments retain ordinary launcher policy: %j', ({ args }) => {
   retainFailedFixture(({ root, pin }) => {
     const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
     const program = `import assert from 'node:assert/strict';
       import path from 'node:path';
       const { runPinnedBun } = await import(${JSON.stringify(moduleUrl)});
@@ -1463,17 +1579,20 @@ test.each([
       assert.ok(typeof command.options.timeout === 'number' && command.options.timeout > 300_000);
       assert.equal(command.options.env?.VIDA_COVERAGE_REVIEW_CLOCK_POLICY, undefined);
       console.log('ordinary-launcher-policy-preserved');`;
+
     const ambientFreeEnv = {
       ...process.env,
       VIDA_PINNED_COMMAND_BUDGET_MS: undefined,
       VIDA_PINNED_COMMAND_DEADLINE_MS: undefined,
     };
+
     const result = spawnSync(process.execPath, ['-e', program], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 10_000,
       env: ambientFreeEnv,
     });
+
     assert.equal(commandOutcomeUnknown(result), false, result.stderr);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'ordinary-launcher-policy-preserved');
@@ -1483,6 +1602,7 @@ test.each([
 test('ordinary launcher preserves a positive ambient command ceiling', () => {
   retainFailedFixture(({ root, pin }) => {
     const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
     const program = `import assert from 'node:assert/strict';
       const { runPinnedBun } = await import(${JSON.stringify(moduleUrl)});
       const root = ${JSON.stringify(root)};
@@ -1503,17 +1623,20 @@ test('ordinary launcher preserves a positive ambient command ceiling', () => {
       assert.equal(command.options.env?.VIDA_PINNED_COMMAND_BUDGET_MS, String(command.options.timeout));
       assert.ok(Number(command.options.env?.VIDA_PINNED_COMMAND_DEADLINE_MS) <= Number(process.env.VIDA_PINNED_COMMAND_DEADLINE_MS));
       console.log('ambient-command-ceiling-preserved');`;
+
     const ambientBudgetEnv = {
       ...process.env,
       VIDA_PINNED_COMMAND_BUDGET_MS: '240000',
       VIDA_PINNED_COMMAND_DEADLINE_MS: String(Date.now() + 240_000),
     };
+
     const result = spawnSync(process.execPath, ['-e', program], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 10_000,
       env: ambientBudgetEnv,
     });
+
     assert.equal(commandOutcomeUnknown(result), false, result.stderr);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'ambient-command-ceiling-preserved');
@@ -1537,6 +1660,7 @@ test.each(['tooling/run-bun-coverage.ts', '../../tooling/agent/run-coverage.ts']
       },
       spawn(command, argv, options) {
         calls.push({ command, argv, options });
+
         return calls.length === 1 ? success(pin) : success('');
       },
     });
@@ -1563,6 +1687,7 @@ test.each(['tooling/run-bun-coverage.ts', '../../tooling/agent/run-coverage.ts']
 test('native wrapper issuance opts into review clocks while a direct ambient claim keeps exact hashing', () => {
   const { root } = fixture();
   let passed = false;
+
   try {
     const entry = path.join(root, 'tooling/run-bun-coverage.ts');
     const output = path.join(root, 'clock-observation.json');
@@ -1598,6 +1723,7 @@ writeFileSync(${JSON.stringify(output)},JSON.stringify({argv,
     assert.ok(
       typeof nativePolicy === 'string' && typeof nativeBudget === 'string' && typeof nativeDeadline === 'string',
     );
+
     const direct = spawnSync(process.execPath, [entry], {
       cwd: root,
       encoding: 'utf8',
@@ -1609,6 +1735,7 @@ writeFileSync(${JSON.stringify(output)},JSON.stringify({argv,
         VIDA_PINNED_COMMAND_DEADLINE_MS: nativeDeadline,
       },
     });
+
     assert.equal(direct.error, undefined);
     assert.equal(direct.signal, null);
     assert.equal(direct.status, 0);
@@ -1643,6 +1770,7 @@ test('malformed caller timeout is rejected before resolution even with a supplie
         budget: executionBudget(10_000, 0),
         spawn() {
           calls += 1;
+
           return success(pin);
         },
       }),
@@ -1661,6 +1789,7 @@ test('coverage iteration cannot raise a stricter explicit caller timeout', () =>
     timeoutMs: 123,
     spawn(command, argv, options) {
       calls.push({ command, argv, options });
+
       return calls.length === 1 ? success(pin) : success('');
     },
   });
@@ -1683,6 +1812,7 @@ test('spent caller budget prevents coverage version probes and command spawns', 
         budget: executionBudget(1_000, 0, performance.now() - 1),
         spawn() {
           calls += 1;
+
           return success('unexpected');
         },
       }),
@@ -1704,6 +1834,7 @@ test('nested child allowances spend one deadline and fail before an exhausted la
   boundedSpawnSync(
     (command, args, actual) => {
       options = actual;
+
       return { status: 0 };
     },
     'fixture',
@@ -1729,6 +1860,7 @@ test('nested child allowances spend one deadline and fail before an exhausted la
 test('unlimited phase and launcher preserve finite children without synthesizing a command deadline', () => {
   const { root, pin } = fixture();
   const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
   const program = `import assert from 'node:assert/strict';
     const { executionBudget, boundedSpawnSync, runPinnedBun } = await import(${JSON.stringify(moduleUrl)});
     const phase = executionBudget();
@@ -1759,12 +1891,14 @@ test('unlimited phase and launcher preserve finite children without synthesizing
       return { status: 0 };
     }, 'fixture', [], { env: {}, budget: phase.child(5000, 100) }, 'finite child');
     console.log('unlimited-with-finite-children');`;
+
   const result = spawnSync(process.execPath, ['-e', program], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
     env: { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: undefined, VIDA_PINNED_COMMAND_DEADLINE_MS: undefined },
   });
+
   assert.equal(commandOutcomeUnknown(result), false, result.stderr);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'unlimited-with-finite-children');
@@ -1772,6 +1906,7 @@ test('unlimited phase and launcher preserve finite children without synthesizing
 
 test('malformed optional command durations reject before any spawn or version probe', () => {
   const { root } = fixture();
+
   for (const duration of [null, NaN, -1, -Infinity, 0, 1.5]) {
     const spawn = () => assert.fail('malformed duration launched a child');
     assert.throws(() => invokeRuntimeArguments(executionBudget, [duration]), /bounded integer/);
@@ -1789,6 +1924,7 @@ test('malformed optional command durations reject before any spawn or version pr
 
 test('a caller group opt-in keeps finite launcher deadlines in a separate POSIX group', () => {
   const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
   const program = `import assert from 'node:assert/strict';
     const { boundedSpawnSync } = await import(${JSON.stringify(moduleUrl)});
     const posixGroup = process.platform !== 'win32';
@@ -1802,12 +1938,14 @@ test('a caller group opt-in keeps finite launcher deadlines in a separate POSIX 
     assert.equal(launch({ detached: false }, posixGroup && process.platform !== 'linux', false).status, 0);
     assert.equal(launch({ detached: false, timeout: 5000 }, posixGroup, true).status, 0);
     assert.equal(launch({ detached: false, env: { VIDA_PINNED_COMMAND_BUDGET_MS: '5000' } }, posixGroup, true).status, 0);`;
+
   const result = spawnSync(process.execPath, ['-e', program], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
     env: { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: undefined, VIDA_PINNED_COMMAND_DEADLINE_MS: undefined },
   });
+
   assert.equal(commandOutcomeUnknown(result), false, result.stderr);
   assert.equal(result.status, 0, result.stderr);
 });
@@ -1819,6 +1957,7 @@ test('an expired inherited deadline rejects before invoking the child launcher',
       boundedSpawnSync(
         () => {
           launched = true;
+
           return { status: 0 };
         },
         'fixture',
@@ -1833,6 +1972,7 @@ test('an expired inherited deadline rejects before invoking the child launcher',
 
 test('custom child environment cannot erase an inherited finite or expired host deadline', () => {
   const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
   for (const spent of [false, true]) {
     const program = `import assert from 'node:assert/strict';
       const { boundedSpawnSync } = await import(${JSON.stringify(moduleUrl)});
@@ -1845,6 +1985,7 @@ test('custom child environment cannot erase an inherited finite or expired host 
       }, 'fixture', [], { env: {}, timeout: Infinity }, 'custom environment');
       if (${spent}) assert.throws(launch, /budget exhausted/); else assert.equal(launch().status, 0);
       console.log('host-deadline-preserved');`;
+
     const result = spawnSync(process.execPath, ['-e', program], {
       encoding: 'utf8',
       windowsHide: true,
@@ -1855,6 +1996,7 @@ test('custom child environment cannot erase an inherited finite or expired host 
         VIDA_PINNED_COMMAND_DEADLINE_MS: String(Date.now() + (spent ? -1 : 5000)),
       },
     });
+
     assert.equal(commandOutcomeUnknown(result), false, result.stderr);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'host-deadline-preserved');
@@ -1868,6 +2010,7 @@ test('timeout cleanup preserves successful, failed and unknown command observati
     [{ status: null, error: systemError('ETIMEDOUT') }, 'failed'],
     [undefined, 'unknown'],
   ];
+
   for (const [observation, expected] of observations) {
     const result = boundedSpawnSync(
       () => ({ status: null, pid: 31337, error: systemError('ETIMEDOUT') }),
@@ -1878,14 +2021,17 @@ test('timeout cleanup preserves successful, failed and unknown command observati
       (pid, remaining) => {
         assert.equal(pid, 31337);
         assert.ok(remaining > 0 && remaining <= 1_000);
+
         return observation;
       },
     );
+
     assert.equal(result.timedOut, true);
     assert.equal(result.cleanupAttempted, true);
     assert.equal(result.cleanupOutcome, expected);
     assert.notEqual(result.status, 0);
   }
+
   const thrown = boundedSpawnSync(
     () => ({ status: null, pid: 31337, error: systemError('ETIMEDOUT') }),
     'fixture',
@@ -1896,6 +2042,7 @@ test('timeout cleanup preserves successful, failed and unknown command observati
       throw Object.assign(new Error('denied'), { code: 'EACCES' });
     },
   );
+
   assert.equal(thrown.cleanupAttempted, true);
   assert.equal(thrown.cleanupOutcome, 'failed');
   assert.equal(thrown.cleanupErrorCode, 'EACCES');
@@ -1907,6 +2054,7 @@ test('timeout cleanup preserves successful, failed and unknown command observati
     { env: {} },
     'timeout without a PID',
   );
+
   assert.equal(missingPid.timedOut, true);
   assert.equal(missingPid.cleanupAttempted, false);
   assert.equal(missingPid.cleanupOutcome, 'unknown');
@@ -1915,16 +2063,20 @@ test('timeout cleanup preserves successful, failed and unknown command observati
 
 test('default POSIX timeout cleanup signals its ready detached fixture but remains unobserved', async () => {
   if (process.platform !== 'linux') return;
+
   const child = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n'); setInterval(() => {}, 1000);"], {
     detached: true,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
+
   assert.ok(child.pid);
   assert.ok(child.stdout);
   const pid = child.pid;
+
   const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
+
   const ready = new Promise<string>((resolve, reject) => {
     child.stdout!.once('data', (chunk: Buffer | string) => resolve(Buffer.isBuffer(chunk) ? chunk.toString() : chunk));
     child.once('error', reject);
@@ -1933,6 +2085,7 @@ test('default POSIX timeout cleanup signals its ready detached fixture but remai
 
   try {
     assert.equal(await ready, 'ready\n');
+
     const result = boundedSpawnSync(
       () => ({ status: null, pid, error: systemError('ETIMEDOUT') }),
       'fixture',
@@ -1940,6 +2093,7 @@ test('default POSIX timeout cleanup signals its ready detached fixture but remai
       { env: {}, timeout: 100 },
       'default POSIX cleanup',
     );
+
     assert.equal(result.cleanupAttempted, true);
     assert.equal(result.cleanupOutcome, 'unknown', 'a sent SIGKILL is not terminal cleanup evidence');
     assert.equal(commandOutcomeUnknown(result), true);
@@ -1951,6 +2105,7 @@ test('default POSIX timeout cleanup signals its ready detached fixture but remai
       } catch {
         /* The fixture may have exited while the failure path was running. */
       }
+
       await exit;
     }
   }
@@ -1966,6 +2121,7 @@ test('default Windows timeout cleanup retains taskkill spawn failure without tar
   const previousPath = process.env.PATH;
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
   process.env.PATH = emptyPath;
+
   try {
     const result = boundedSpawnSync(
       () => ({ status: null, pid: 2_147_483_647, error: systemError('ETIMEDOUT') }),
@@ -1974,6 +2130,7 @@ test('default Windows timeout cleanup retains taskkill spawn failure without tar
       { env: {}, timeout: 100 },
       'default Windows cleanup',
     );
+
     assert.equal(result.cleanupAttempted, true);
     assert.equal(result.cleanupOutcome, 'failed');
     assert.equal(result.cleanupErrorCode, 'ENOENT');
@@ -1997,15 +2154,18 @@ test('cleanup keeps the report half of a case reserve and skips a spent allowanc
     (pid, allowance) => {
       assert.equal(pid, 31337);
       assert.ok(allowance > 0 && allowance <= 500);
+
       return { status: 0 };
     },
   );
   const unpartitioned = executionBudget(1_000, 0).cleanupTimeout();
   assert.ok(unpartitioned > 0 && unpartitioned <= 1_000);
   const budget = executionBudget(150, 100);
+
   const result = boundedSpawnSync(
     () => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 110);
+
       return { status: 0, pid: 31337, error: systemError('ETIMEDOUT') };
     },
     'fixture',
@@ -2014,6 +2174,7 @@ test('cleanup keeps the report half of a case reserve and skips a spent allowanc
     'spent cleanup fixture',
     () => assert.fail('spent cleanup consumed the report reserve'),
   );
+
   assert.equal(result.cleanupTimeoutMs, 0);
   assert.equal(result.cleanupAttempted, false);
   assert.equal(result.cleanupOutcome, 'unknown');
@@ -2043,6 +2204,7 @@ test('an uncertain timed-out PATH probe cannot start an npm resolution retry', (
         spawn: (command) => {
           calls++;
           assert.equal(command, realpathSync(path.join(directory, process.platform === 'win32' ? 'bun.exe' : 'bun')));
+
           return { pid: 31337, status: null, error: systemError('ETIMEDOUT') };
         },
       }),
@@ -2053,10 +2215,12 @@ test('an uncertain timed-out PATH probe cannot start an npm resolution retry', (
 
 test('forwarded duration cannot reset an expired earlier shell stage', () => {
   const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
   const program = `const { boundedSpawnSync, executionBudget } = await import(${JSON.stringify(moduleUrl)});
     try { boundedSpawnSync(() => { throw new Error('unexpected child effect'); }, 'fixture', [],
       { budget: executionBudget(5000) }, 'forwarded stage'); process.exit(1); }
     catch (error) { if (!error.message.includes('budget exhausted')) throw error; console.log('spent'); }`;
+
   const result = spawnSync(process.execPath, ['-e', program], {
     encoding: 'utf8',
     windowsHide: true,
@@ -2067,6 +2231,7 @@ test('forwarded duration cannot reset an expired earlier shell stage', () => {
       VIDA_PINNED_COMMAND_DEADLINE_MS: String(Date.now() - 1),
     },
   });
+
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'spent');
   let launched = false;
@@ -2075,6 +2240,7 @@ test('forwarded duration cannot reset an expired earlier shell stage', () => {
       boundedSpawnSync(
         () => {
           launched = true;
+
           return { status: 0 };
         },
         'fixture',
@@ -2097,12 +2263,14 @@ test('npm native executable alias supplies bun to nested shells without selectin
   const executable = path.join(binaryDirectory, 'bun.exe');
   const command = path.join(commandDirectory, process.platform === 'win32' ? 'bun.exe' : 'bun');
   writeFileSync(executable, 'verified executable fixture');
+
   if (process.platform === 'win32') {
     symlinkSync(binaryDirectory, commandDirectory, 'junction');
   } else {
     mkdirSync(commandDirectory);
     symlinkSync(executable, command);
   }
+
   const selectedCommandEnvironment = expectReturned(() => pinnedEnvironment(executable, { PATH: 'other-tools' }, root));
   assert.equal(selectedCommandEnvironment.PATH, `${commandDirectory}${path.delimiter}other-tools`);
 
@@ -2118,6 +2286,7 @@ test('npm native executable alias supplies bun to nested shells without selectin
     writeFileSync(different, 'different executable');
     symlinkSync(different, command);
   }
+
   const fallbackCommandEnvironment = expectReturned(() => pinnedEnvironment(executable, { PATH: 'other-tools' }, root));
   assert.equal(fallbackCommandEnvironment.PATH, `${binaryDirectory}${path.delimiter}other-tools`);
 });
@@ -2149,6 +2318,7 @@ test('npm is resolved beside Node and ignores an injected npm_execpath', () => {
   writeFileSync(injected, 'throw new Error("must never execute");');
   const prior = process.env.npm_execpath;
   process.env.npm_execpath = injected;
+
   try {
     assert.throws(() => findNpmCli(node), /npm installed/);
     const standard = path.join(root, 'node_modules/npm/bin/npm-cli.js');
@@ -2181,9 +2351,11 @@ test('every public developer script enters the pinned bootstrap without recursio
   const manifest = JSON.parse(
     readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8'),
   ) as PackageManifest;
+
   const publicTasks = Object.keys(manifest.scripts).filter(
     (name) => !name.endsWith(':pinned') && name !== 'toolchain:sync',
   );
+
   for (const task of publicTasks) {
     const script = manifest.scripts[`${task}:pinned`];
     assert.ok(script, `pinned ${task} script must exist`);
@@ -2196,22 +2368,27 @@ test('every public developer script enters the pinned bootstrap without recursio
           : `bun bin/bun.ts run ${task}:pinned`,
     );
     assert.equal(script.includes(`run ${task} `), false);
+
     for (const [, bunHost, dependency] of script.matchAll(/\bbun run (--bun )?([\w:-]+)/g)) {
       assert.ok(dependency, 'nested pinned command must include a task name');
+
       if (bunHost) {
         const binaryOwners: Record<string, string> = { stryker: '@stryker-mutator/core' };
         const owner = binaryOwners[dependency];
         assert.ok(owner, `Bun-hosted binary ${dependency} must have a declared owner`);
         assert.equal(manifest.scripts[dependency], undefined, 'a binary leaf must not hide an unpinned script');
+
         const installed: unknown = JSON.parse(
           readFileSync(path.resolve(import.meta.dirname, '../node_modules', owner, 'package.json'), 'utf8'),
         );
+
         assert.ok(installed && typeof installed === 'object' && 'name' in installed && installed.name === owner);
         assert.ok('bin' in installed && installed.bin && typeof installed.bin === 'object');
         assert.ok(dependency in installed.bin);
         assert.equal(typeof Reflect.get(installed.bin, dependency), 'string');
         continue;
       }
+
       assert.ok(dependency.endsWith(':pinned'), `nested ${dependency} must retain pinned execution`);
       assert.ok(manifest.scripts[dependency], `nested ${dependency} must exist`);
     }
@@ -2222,13 +2399,17 @@ test('public test phases assign each literal test file to one phase', () => {
   const manifest = JSON.parse(
     readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8'),
   ) as PackageManifest;
+
   const aggregate = manifest.scripts.test;
   assert.ok(aggregate, 'public test aggregate must exist');
+
   const phaseNames = [...aggregate.matchAll(/run ([\w:-]+:pinned)/g)].map((match) => {
     const phase = match[1];
     assert.ok(phase, 'public test phase reference must include its name');
+
     return phase;
   });
+
   assert.deepEqual(phaseNames, [
     'test:pinned',
     'test:repair:pinned',
@@ -2239,13 +2420,17 @@ test('public test phases assign each literal test file to one phase', () => {
   const phaseMemberships = phaseNames.map((phase) => {
     const script = manifest.scripts[phase];
     assert.ok(script, `public test phase ${phase} must exist`);
+
     const files = [...script.matchAll(/tests\/(\S+\.(?:test|spec)\.(?:ts|mts|cts|tsx))(?=\s|$)/gu)].map((match) => {
       const file = match[1];
       assert.ok(file, `public test phase ${phase} must contain complete test paths`);
+
       return `tests/${file}`;
     });
+
     return { phase, files };
   });
+
   const memberships = phaseMemberships.flatMap(({ phase, files }) => files.map((file) => ({ phase, file })));
   assert.equal(
     new Set(memberships.map(({ file }) => file)).size,
@@ -2255,12 +2440,14 @@ test('public test phases assign each literal test file to one phase', () => {
 
   const phaseFiles = (phase: string): string[] =>
     phaseMemberships.find((membership) => membership.phase === phase)?.files ?? [];
+
   for (const file of [
     'tests/completed-source-report-recovery-cli.test.ts',
     'tests/completed-readonly-capture.test.ts',
   ]) {
     assert.equal(phaseFiles('test:repair:pinned').filter((candidate) => candidate === file).length, 1);
   }
+
   for (const file of [
     'tests/documentation-policy.test.ts',
     'tests/public-cli-fixture-timing.test.ts',
@@ -2278,6 +2465,7 @@ test('non-regular pin fails before package resolution, including Windows junctio
   assert.throws(() => runPinnedBun([], { root, spawn: () => assert.fail('must not spawn') }), /regular non-link/);
   rmSync(file, { recursive: true });
   const target = path.join(root, 'pin-target');
+
   if (process.platform === 'win32') mkdirSync(target);
   else
     writeFileSync(
@@ -2292,6 +2480,7 @@ test('non-regular pin fails before package resolution, including Windows junctio
 test('actual uncertain child output is rejected before parsing while completed failure remains a protocol result', () => {
   const budget = executionBudget(10_000, 1_000);
   const script = "process.stdout.write('{partial'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);";
+
   const timedOut = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -2304,6 +2493,7 @@ test('actual uncertain child output is rejected before parsing while completed f
     },
     'actual incomplete child',
   );
+
   assert.equal(timedOut.timedOut, true);
   assert.equal(commandOutcomeUnknown(timedOut), true);
   assert.ok(typeof timedOut.stdout === 'string');
@@ -2314,6 +2504,7 @@ test('actual uncertain child output is rejected before parsing while completed f
     assert.ok(typeof terminal.stdout === 'string');
     JSON.parse(terminal.stdout);
   }, /uncertain command outcome.*timed_out.*true/);
+
   const signaled = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -2326,6 +2517,7 @@ test('actual uncertain child output is rejected before parsing while completed f
     },
     'actual signaled child',
   );
+
   if (signaled.signal) {
     assert.equal(commandOutcomeUnknown(signaled), true);
     assert.throws(() => requireTerminalCommand(signaled, 'actual signaled child'), /uncertain command outcome/);
@@ -2336,10 +2528,12 @@ test('actual uncertain child output is rejected before parsing while completed f
     assert.notEqual(signaled.status, 0);
     assert.equal(commandOutcomeUnknown(signaled), false);
   }
+
   assert.throws(
     () => requireTerminalCommand({ status: 0, signal: 'SIGTERM' }, 'observed signal contract'),
     /uncertain command outcome/,
   );
+
   const missing = boundedSpawnSync(
     spawnSync,
     'vida-nonexistent-command-for-terminal-proof',
@@ -2352,10 +2546,12 @@ test('actual uncertain child output is rejected before parsing while completed f
     },
     'actual spawn error',
   );
+
   assert.ok(missing.error);
   assert.equal(missing.error.code, 'ENOENT');
   assert.equal(commandOutcomeUnknown(missing), true);
   assert.throws(() => requireTerminalCommand(missing, 'actual spawn error'), /ENOENT/);
+
   const completed = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -2368,6 +2564,7 @@ test('actual uncertain child output is rejected before parsing while completed f
     },
     'actual completed denial',
   );
+
   assert.equal(commandOutcomeUnknown(completed), false);
   const completedTerminal = requireTerminalCommand(completed, 'actual completed denial');
   assert.ok(completedTerminal, 'completed child must have a terminal observation before its output is read');
@@ -2391,49 +2588,61 @@ test('terminal command classification preserves nullable results, status boundar
     cleanup_status: null,
     cleanup_error_code: null,
   };
+
   for (const value of [null, undefined]) {
     assert.equal(commandOutcomeUnknown(value), true);
     assert.throws(() => requireTerminalCommand(value, 'nullable result'), {
       message: 'nullable result: uncertain command outcome ' + JSON.stringify(emptyDiagnostic),
     });
   }
+
   for (const status of [null, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     const value = { status };
     assert.equal(commandOutcomeUnknown(value), true);
     assert.throws(() => requireTerminalCommand(value, 'invalid status'), /uncertain command outcome/);
   }
+
   for (const status of [0, 1, Number.MAX_SAFE_INTEGER]) {
     const value = { status };
     assert.equal(commandOutcomeUnknown(value), false);
     assert.equal(requireTerminalCommand(value, 'completed result'), value);
   }
+
   const reads: string[] = [];
+
   const value = {
     get timedOut() {
       reads.push('timedOut');
+
       return false;
     },
     get error() {
       reads.push('error');
+
       return undefined;
     },
     get signal() {
       reads.push('signal');
+
       return null;
     },
     get status() {
       reads.push('status');
+
       return 0;
     },
   };
+
   assert.equal(invokeRuntimeArguments(requireTerminalCommand, [value, 'getter result']), value);
   assert.deepEqual(reads, ['timedOut', 'error', 'signal', 'status']);
   const failure = new Error('status getter failed');
+
   const throwing = {
     get status(): number {
       throw failure;
     },
   };
+
   assert.throws(
     () => requireTerminalCommand(throwing, 'throwing result'),
     (error) => error === failure,
@@ -2443,6 +2652,7 @@ test('terminal command classification preserves nullable results, status boundar
 test('non-object manifest is rejected before runtime selection or spawn', () => {
   const { root } = fixture();
   let passed = false;
+
   try {
     writeFileSync(path.join(root, 'package.json'), '[]');
     assert.throws(
@@ -2466,6 +2676,7 @@ test('non-object manifest is rejected before runtime selection or spawn', () => 
 test('malformed JSON manifest is rejected before runtime selection or spawn', () => {
   const { root } = fixture();
   let passed = false;
+
   try {
     writeFileSync(path.join(root, 'package.json'), '{"packageManager":');
     assert.throws(
@@ -2490,6 +2701,7 @@ test('embedded runtime rejects a linked package root', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'runtime-bun-embedded-link-'));
   temporaryRoots.add(root);
   let passed = false;
+
   try {
     const pin = expectReturned(() => readPin());
     writeFileSync(path.join(root, '.bun-version'), `${pin}\n`);
@@ -2527,14 +2739,18 @@ test('synchronous diagnostic writes advance only by confirmed bytes', () => {
     assert.equal(length, expected.length - offset);
     const count = Math.min(2, length);
     parts.push(Buffer.from(bytes.subarray(offset, offset + count)));
+
     return count;
   });
   assert.deepEqual(Buffer.concat(parts), expected);
+
   for (const count of [0, -1, NaN, expected.length + 1]) {
     let calls = 0;
+
     try {
       writeDiagnosticSync(value, () => {
         calls += 1;
+
         return count;
       });
       assert.fail('invalid byte count was not reported');
@@ -2543,10 +2759,13 @@ test('synchronous diagnostic writes advance only by confirmed bytes', () => {
       assert.equal(error.message, 'Diagnostic output failed.');
       assert.equal(Reflect.get(error, 'confirmedBytes'), 0);
     }
+
     assert.equal(calls, 1);
   }
+
   const original = Object.assign(new Error('write failed'), { code: 'EAGAIN' });
   let calls = 0;
+
   try {
     writeDiagnosticSync(value, () => {
       if (calls++ === 0) return 1;
@@ -2563,6 +2782,7 @@ test('synchronous diagnostic writes advance only by confirmed bytes', () => {
 
 test.each([undefined, 100])('bounded diagnostics retain the original allowance: %s', (allowance) => {
   const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+
   const program = `const { boundedSpawnSync, executionBudget } = await import(${JSON.stringify(moduleUrl)});
     const inheritedDeadline = executionBudget().deadline;
     const sampledAt = performance.now();
@@ -2573,11 +2793,13 @@ test.each([undefined, 100])('bounded diagnostics retain the original allowance: 
       { diagnostics: true, timeout: ${allowance === undefined ? 'undefined' : allowance} }, 'diagnostic fixture');
     process.stdout.write(JSON.stringify({ status: result.status, signal: result.signal, identity: result === original,
       inheritedCeiling, childTimeout }));`;
+
   const child = spawnSync(process.execPath, ['-e', program], {
     encoding: 'utf8',
     env: pinnedEnvironment(process.execPath, process.env),
     timeout: 5_000,
   });
+
   assert.equal(commandOutcomeUnknown(child), false, child.stderr);
   assert.equal(child.status, 0, child.stderr);
   const result: unknown = JSON.parse(child.stdout);
@@ -2596,10 +2818,13 @@ test.each([undefined, 100])('bounded diagnostics retain the original allowance: 
   const inheritedCeiling: unknown = Reflect.get(result, 'inheritedCeiling');
   assert.ok(inheritedCeiling === null || (typeof inheritedCeiling === 'number' && Number.isFinite(inheritedCeiling)));
   assert.equal(timeout, Reflect.get(result, 'childTimeout'));
+
   if (allowance === undefined && inheritedCeiling === null) assert.equal(timeout, null);
   else {
     assert.ok(typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout > 0);
+
     if (allowance !== undefined) assert.ok(timeout <= allowance);
+
     if (typeof inheritedCeiling === 'number') assert.ok(timeout <= inheritedCeiling);
   }
 });
@@ -2608,17 +2833,21 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
   'bounded child diagnostics preserve the terminal child result with stderr %s',
   (mode) => {
     const { root } = fixture();
+
     const retainRoot = () => {
       temporaryRoots.delete(root);
+
       try {
         writeDiagnosticSync('Retained uncertain diagnostic fixture: ' + root + '\n');
       } catch (error) {
         throw new Error('Could not report retained diagnostic fixture: ' + root, { cause: error });
       }
     };
+
     const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
     const status = mode === 'enabled-success' ? 0 : 7;
     const childProgram = `process.stdout.write('child stdout'); process.stderr.write('child stderr'); process.exitCode = ${status};`;
+
     const program = `const { boundedSpawnSync } = await import(${JSON.stringify(moduleUrl)});
       const { spawnSync } = await import('node:child_process');
       try {
@@ -2639,12 +2868,14 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
         process.stdout.write(JSON.stringify({ result, outputCode: outputError.cause.code,
           confirmedBytes: outputError.confirmedBytes, identity }));
       }`;
+
     const target = path.join(root, 'readonly-stderr');
     writeFileSync(target, 'unchanged');
     const descriptor = mode === 'unwritable-failure' ? fs.openSync(target, 'r') : undefined;
     let processResult: SpawnSyncReturns<string>;
     let primaryFailure: { error: unknown } | undefined;
     let retain = false;
+
     try {
       processResult = spawnSync(process.execPath, ['-e', program], {
         encoding: 'utf8',
@@ -2661,6 +2892,7 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
         [
           () => {
             if (descriptor === undefined) return;
+
             try {
               fs.closeSync(descriptor);
             } catch (error) {
@@ -2675,9 +2907,11 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
         primaryFailure,
       );
     }
+
     if (commandOutcomeUnknown(processResult)) {
       retainRoot();
     }
+
     assert.equal(commandOutcomeUnknown(processResult), false, processResult.stderr ?? undefined);
     assert.equal(processResult.status, 0, processResult.stderr ?? undefined);
     const observed: unknown = JSON.parse(processResult.stdout);
@@ -2688,6 +2922,7 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
     assert.equal(Reflect.get(result, 'signal'), null);
     assert.equal(Reflect.get(result, 'stdout'), 'child stdout');
     assert.equal(Reflect.get(result, 'stderr'), 'child stderr');
+
     if (mode === 'unwritable-failure') {
       assert.equal(Reflect.get(observed, 'outputCode'), 'EBADF');
       assert.equal(Reflect.get(observed, 'confirmedBytes'), 0);

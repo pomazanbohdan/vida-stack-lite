@@ -59,6 +59,7 @@ export interface ExpiredIssuedSourceReportRecoveryInspection {
 }
 
 const hashPattern = /^[a-f0-9]{64}$/;
+
 const baseKeys = [
   'schema',
   'identity',
@@ -72,6 +73,7 @@ const baseKeys = [
   'sourceScope',
   'decisionPointer',
 ] as const;
+
 const requestKeys = [
   ...baseKeys.slice(0, 8),
   'expectedWork',
@@ -80,6 +82,7 @@ const requestKeys = [
   'expectedMaintenanceGeneration',
   ...baseKeys.slice(8),
 ] as const;
+
 const inspectionKeys = [
   'schema',
   'action_id',
@@ -101,6 +104,7 @@ const inspectionKeys = [
 function requireRecovery(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('expired issued Source report recovery: ' + message);
 }
+
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
@@ -108,12 +112,14 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
     Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key as never))
   );
 }
+
 function exactEnvelope(
   value: unknown,
   keys: readonly string[],
   label: string,
 ): asserts value is Record<string, unknown> {
   requireRecovery(exactKeys(value, keys), `${label} fields differ`);
+
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireRecovery(
@@ -125,9 +131,11 @@ function exactEnvelope(
     );
   }
 }
+
 function hash(value: unknown): value is string {
   return typeof value === 'string' && hashPattern.test(value);
 }
+
 function text(value: unknown, maximum = 4096): value is string {
   return (
     typeof value === 'string' &&
@@ -137,6 +145,7 @@ function text(value: unknown, maximum = 4096): value is string {
     !/\p{Cc}/u.test(value)
   );
 }
+
 function stateVersion(value: unknown): value is StateVersion {
   return (
     exactKeys(value, ['revision', 'digest']) &&
@@ -145,6 +154,7 @@ function stateVersion(value: unknown): value is StateVersion {
     hash((value as StateVersion).digest)
   );
 }
+
 function validIdentity(value: unknown): value is WorkIdentity {
   return (
     exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
@@ -155,6 +165,7 @@ function validIdentity(value: unknown): value is WorkIdentity {
     text((value as WorkIdentity).work_id, 256)
   );
 }
+
 function sourcePaths(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
@@ -173,6 +184,7 @@ function sourcePaths(value: unknown): value is readonly string[] {
     new Set(value).size === value.length
   );
 }
+
 function canonicalPayload(value: unknown): void {
   try {
     assertCanonicalJsonValue(value);
@@ -215,6 +227,7 @@ export function validateExpiredIssuedSourceReportRecoveryRequest(
       (value.expectedMaintenanceGeneration as number) >= 0,
     'expected Host and Journal versions invalid',
   );
+
   return value as unknown as ExpiredIssuedSourceReportRecoveryRequest;
 }
 
@@ -223,6 +236,7 @@ export function validateExpiredIssuedSourceReportRecoveryInspectionRequest(
 ): ExpiredIssuedSourceReportRecoveryInspectionRequest {
   exactEnvelope(value, baseKeys, 'inspection request');
   validateBasisFields(value);
+
   return value as unknown as ExpiredIssuedSourceReportRecoveryInspectionRequest;
 }
 
@@ -251,5 +265,6 @@ export function validateExpiredIssuedSourceReportRecoveryInspection(
       inspection.runtime_acceptance === false,
     'inspection fields invalid',
   );
+
   return inspection;
 }

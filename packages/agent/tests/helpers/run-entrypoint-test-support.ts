@@ -101,16 +101,19 @@ interface TestContinuationReview {
 
 export function requireStateVersion(value: StateVersion | undefined): StateVersion {
   if (!value) throw Error('run result state version is missing');
+
   return value;
 }
 
 export function requireNextActions(payload: TestRunPayload): readonly TestRunAction[] {
   if (!payload.next_actions) throw Error('run result next actions are missing');
+
   return payload.next_actions;
 }
 
 export function requireIssuedActions(payload: TestRunPayload): readonly TestRunAction[] {
   if (!payload.issued_actions) throw Error('run result issued actions are missing');
+
   return payload.issued_actions;
 }
 
@@ -193,6 +196,7 @@ function isSessionAgentOutcome(value: unknown): value is SessionAgentOutcome {
 function isSessionAgentAction(value: unknown): value is SessionAgentAction {
   if (!isPlainRecord(value)) return false;
   const profile = value.resolved_profile;
+
   return (
     typeof value.action_id === 'string' &&
     typeof value.work_id === 'string' &&
@@ -242,25 +246,34 @@ function parseTestRunAction(value: unknown): TestRunAction {
   const record = requireRecord(value, 'run action');
   const request = parseSessionBridgeRequest(record.request);
   const actionValue = record.action;
+
   if (!isSessionAgentAction(actionValue)) throw Error('run action body is invalid');
   const issueId = record.issue_id;
+
   if (issueId !== undefined && issueId !== null && typeof issueId !== 'string')
     throw Error('run action issue identity is invalid');
   const hostAttemptId = record.host_attempt_id;
+
   if (hostAttemptId !== undefined && typeof hostAttemptId !== 'string')
     throw Error('run action attempt identity is invalid');
   const configuredContext = record.configured_context;
+
   if (configuredContext !== undefined && configuredContext !== null && !isConfiguredContext(configuredContext))
     throw Error('run action configured context is invalid');
+
   if (Object.hasOwn(record, 'configured_context') && configuredContext === undefined)
     throw Error('run action configured context is missing');
   const reviewInput = record.historical_review_input;
+
   if (reviewInput !== undefined && !isHistoricalReviewInput(reviewInput))
     throw Error('run action retained review input is invalid');
+
   if (record.prior_issue_outcome !== undefined && record.prior_issue_outcome !== 'unknown')
     throw Error('run action prior outcome is invalid');
+
   if (record.logical_action_id !== undefined && typeof record.logical_action_id !== 'string')
     throw Error('run action logical identity is invalid');
+
   return {
     request,
     action: actionValue,
@@ -295,8 +308,10 @@ function parseTestRunAction(value: unknown): TestRunAction {
 
 export function parseTestRunPayload(value: unknown): TestRunPayload {
   const record = requireRecord(value, 'run result');
+
   if (record.schema !== 'VidaAgentRunResult/v1' || typeof record.status !== 'string')
     throw Error('run result identity is invalid');
+
   const parseStateVersion = (candidate: unknown): StateVersion | undefined => {
     if (
       !isPlainRecord(candidate) ||
@@ -307,40 +322,60 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
       !/^[a-f0-9]{64}$/u.test(candidate.digest)
     )
       return undefined;
+
     return { revision: candidate.revision, digest: candidate.digest };
   };
+
   const optionalString = (key: string): string | undefined => {
     const candidate = record[key];
+
     return typeof candidate === 'string' ? candidate : undefined;
   };
+
   const optionalBoolean = (key: string): boolean | undefined => {
     const candidate = record[key];
+
     return typeof candidate === 'boolean' ? candidate : undefined;
   };
+
   const optionalVersion = (key: string): StateVersion | undefined =>
     record[key] === undefined ? undefined : parseStateVersion(record[key]);
+
   const optionalActions = (key: string): readonly TestRunAction[] | undefined => {
     const candidate = record[key];
+
     if (candidate === undefined) return undefined;
+
     if (!Array.isArray(candidate)) throw Error(`run result ${key} is invalid`);
+
     return candidate.map(parseTestRunAction);
   };
+
   const rawStatuses = record.action_statuses;
+
   if (rawStatuses !== undefined && !Array.isArray(rawStatuses)) throw Error('run result action statuses are invalid');
+
   const actionStatuses = Array.isArray(rawStatuses)
     ? rawStatuses.map((item: unknown) => {
         const status = requireRecord(item, 'action status');
+
         if (typeof status.action_id !== 'string' || typeof status.status !== 'string')
           throw Error('run result action status fields are invalid');
+
         return { action_id: status.action_id, status: status.status };
       })
     : undefined;
+
   const optionalStateVersion = (key: string): StateVersion | undefined => {
     const candidate = optionalVersion(key);
+
     if (record[key] !== undefined && !candidate) throw Error(`run result ${key} is invalid`);
+
     return candidate;
   };
+
   const continuationReview = record.continuation_review;
+
   if (continuationReview !== undefined && !isContinuationReview(continuationReview))
     throw Error('run result continuation review is invalid');
   const code = optionalString('code');
@@ -360,6 +395,7 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
   const nextActions = optionalActions('next_actions');
   const issuedActions = optionalActions('issued_actions');
   const revision = typeof record.revision === 'number' ? record.revision : undefined;
+
   const runResult: TestRunPayload = {
     schema: 'VidaAgentRunResult/v1',
     status: record.status,
@@ -389,15 +425,18 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
     ...(Object.hasOwn(record, 'reported_observation') ? { reported_observation: record.reported_observation } : {}),
     ...(Object.hasOwn(record, 'request') ? { request: record.request } : {}),
   };
+
   return runResult;
 }
 
 export function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw Error(`${label} must be an object`);
+
   return value;
 }
 
 export function parseJsonUnknown(text: string): unknown {
   const value: unknown = JSON.parse(text);
+
   return value;
 }

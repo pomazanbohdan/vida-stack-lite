@@ -37,6 +37,7 @@ function fixture() {
       .replaceAll('{{REPOSITORY_PREFIX}}', 'EXAMPLE')
       .replaceAll('{{CREATED_AT}}', '2026-11-08T00:00:00.000Z'),
   );
+
   const model = productModelSchema.parse({
     schema: 'ProductModel/v1',
     version: 1,
@@ -69,6 +70,7 @@ function fixture() {
       },
     ],
   });
+
   return {
     root,
     model,
@@ -88,6 +90,7 @@ test('full product model and explicit identity map are bound into the v2 plan', 
   console.info('Retained product operation fixture: ' + root);
   const captured = captureConsumerConfiguration(request);
   expect(captured.plan.schema).toBe('ConsumerConfigurationPlan/v2');
+
   if (captured.plan.schema !== 'ConsumerConfigurationPlan/v2') throw new Error('Expected full-model plan');
   expect(captured.plan.request.product_model).toEqual(model);
   expect(captured.plan.request.legacy_project_id_map).toEqual({ one: 'codex' });
@@ -112,6 +115,7 @@ test('explicit product paths resolve through the existing context instead of leg
   const { root, model, request } = fixture();
   console.info('Retained product path profile fixture: ' + root);
   const prior = loadRuntimeConfig(root);
+
   if (prior.schema !== 'AgentRuntimeConfig/v1') throw new Error('Expected the legacy path fixture');
   writeFileSync(
     path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -180,10 +184,12 @@ test('initialization rejects a product model inconsistent with explicit mappings
 function pendingFixture() {
   const input = fixture();
   const capture = captureConsumerConfiguration(input.request);
+
   const encoded = (bytes: Uint8Array) => ({
     base64: Buffer.from(bytes).toString('base64'),
     sha256: createHash('sha256').update(bytes).digest('hex'),
   });
+
   const record = {
     schema: 'ConsumerConfigurationOperation/v2',
     version: 2,
@@ -198,8 +204,10 @@ function pendingFixture() {
     receipt: null,
     progress: 'intent',
   };
+
   mkdirSync(path.join(input.root, '.agent'));
   writeFileSync(path.join(input.root, '.agent/runtime-initialization.pending.v1.json'), JSON.stringify(record) + '\n');
+
   return { ...input, capture, record };
 }
 

@@ -14,9 +14,11 @@ import { validateWorkState } from '../contracts/work-state-schema.js';
 
 export function qualifiedRuntimeCodeHistoryJson(value: unknown, depth = 0): string {
   if (!Array.isArray(value)) throw new Error('qualified runtime code history must be an array');
+
   return canonicalJsonComponents(value, depth, (receipt, at) => {
     const payload = canonicalJsonAtDepth(receipt, at);
     validateQualifiedRuntimeCodeContinuationReceipt(receipt);
+
     return payload;
   });
 }
@@ -107,6 +109,7 @@ const requestKeys = [
   'systemUpdateOperationId',
   'nativeSelfAttestationDigest',
 ];
+
 const receiptKeys = [
   'schema',
   'request',
@@ -119,12 +122,15 @@ const receiptKeys = [
   'accepted_result',
   'runtime_acceptance',
 ];
+
 const hash = /^[a-f0-9]{64}$/;
 const compareIdentifiers = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
+
 function requireContinuation(value: unknown, message: string): asserts value {
   if (!value) throw new Error('qualified runtime code continuation: ' + message);
 }
+
 function exact(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
   requireContinuation(
     isPlainRecord(value) &&
@@ -133,6 +139,7 @@ function exact(value: unknown, keys: readonly string[]): asserts value is Record
     'strict envelope differs',
   );
 }
+
 function version(value: unknown): value is StateVersion {
   return (
     isPlainRecord(value) &&
@@ -143,6 +150,7 @@ function version(value: unknown): value is StateVersion {
     hash.test(value.digest)
   );
 }
+
 function paths(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
@@ -160,6 +168,7 @@ function paths(value: unknown): value is readonly string[] {
     same(value, [...new Set(value)].sort(compareIdentifiers))
   );
 }
+
 export function validateQualifiedRuntimeCodeContinuationRequest(
   value: unknown,
 ): QualifiedRuntimeCodeContinuationRequest {
@@ -240,14 +249,17 @@ export function validateQualifiedRuntimeCodeContinuationRequest(
     ),
     'native reference invalid',
   );
+
   return freezeJsonValue(request);
 }
+
 export function validateQualifiedRuntimeCodePreparedPlanRefresh(
   beforeValue: unknown,
   afterValue: unknown,
 ): QualifiedRuntimeCodeContinuationRequest {
   const before = validateQualifiedRuntimeCodeContinuationRequest(beforeValue),
     after = validateQualifiedRuntimeCodeContinuationRequest(afterValue);
+
   const targetFields = [
     'currentRuntimeCodeDigest',
     'currentRuntimeCodePaths',
@@ -258,14 +270,18 @@ export function validateQualifiedRuntimeCodePreparedPlanRefresh(
     'systemUpdateOperationId',
     'nativeSelfAttestationDigest',
   ];
+
   const origin = (request: QualifiedRuntimeCodeContinuationRequest) =>
     Object.fromEntries(Object.entries(request).filter(([key]) => !targetFields.includes(key)));
+
   requireContinuation(
     same(origin(before), origin(after)),
     'prepared plan refresh changed original identity, parent, Source or CAS',
   );
+
   return after;
 }
+
 export function validateQualifiedRuntimeCodeEndpoints(
   value: unknown,
   request: QualifiedRuntimeCodeContinuationRequest,
@@ -294,10 +310,13 @@ export function validateQualifiedRuntimeCodeEndpoints(
       proof.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest,
     'native endpoint proof differs',
   );
+
   return freezeJsonValue(proof);
 }
+
 export function runtimeCodeContinuationProtectedWorkDigest(work: WorkState): string {
   const { runtime_code_digest: _code, runtime_source_revision: _source, ...binding } = work.binding;
+
   return canonicalJsonDigest({
     binding,
     contracts: work.contracts,
@@ -364,6 +383,7 @@ export function validateQualifiedRuntimeCodeContinuationReceipt(
       receipt.runtime_acceptance === false,
     'receipt integrity or rights differ',
   );
+
   return freezeJsonValue(receipt);
 }
 
@@ -378,11 +398,14 @@ export function projectQualifiedRuntimeCodeAncestor(
       (Number.isSafeInteger(anchorWorkRevision) && anchorWorkRevision > 0 && anchorWorkRevision <= work.revision),
     'historical code anchor revision is invalid',
   );
+
   if (!values?.length) return work;
   let prior: QualifiedRuntimeCodeContinuationReceipt | null = null;
+
   for (const value of values) {
     const receipt = validateQualifiedRuntimeCodeContinuationReceipt(value),
       request = receipt.request;
+
     requireContinuation(
       request.identity.repository_id === work.binding.repository_id &&
         request.identity.work_id === work.binding.lifecycle_work_id &&
@@ -404,6 +427,7 @@ export function projectQualifiedRuntimeCodeAncestor(
     );
     prior = receipt;
   }
+
   requireContinuation(
     prior &&
       work.binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest &&
@@ -411,11 +435,13 @@ export function projectQualifiedRuntimeCodeAncestor(
       work.lifecycle.config_binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest,
     'current Work differs from adopted code',
   );
+
   const historical =
     anchorWorkRevision === undefined
       ? values[0]!.request.oldRuntimeCodeDigest
       : (values.find((receipt) => receipt.work_version.revision > anchorWorkRevision)?.request.oldRuntimeCodeDigest ??
         work.binding.runtime_code_digest);
+
   return {
     ...work,
     binding: { ...work.binding, runtime_code_digest: historical, runtime_source_revision: historical },
@@ -425,6 +451,7 @@ export function projectQualifiedRuntimeCodeAncestor(
     },
   };
 }
+
 export function validateQualifiedRuntimeCodeContinuationState(
   request: QualifiedRuntimeCodeContinuationRequest,
   host: HostStateSnapshot,
@@ -433,6 +460,7 @@ export function validateQualifiedRuntimeCodeContinuationState(
   const work = host.work,
     ledger = host.ledger,
     state = journal.state;
+
   requireContinuation(
     work &&
       ledger &&
@@ -465,9 +493,11 @@ export function validateQualifiedRuntimeCodeContinuationState(
       !state.items.some((item) => item.issue_id && item.observation === null),
     'owner, Source, run or quiescence differs',
   );
+
   const resource = 'execution:' + request.identity.work_id,
     ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id),
     claims = ledger.claims.filter((item) => item.status === 'active' && item.ticket_id === work.lease!.ticket_id);
+
   requireContinuation(
     ticket?.status === 'active' &&
       ticket.thread_id === request.nativeSessionHandle &&
@@ -499,6 +529,7 @@ export function validateQualifiedRuntimeCodeContinuationState(
       ),
     'foreign ownership or earlier FIFO contender',
   );
+
   return work;
 }
 
@@ -513,6 +544,7 @@ function readPreparedCodePlan(
   const bytes = access.readBytes(relative, label);
   requireContinuation(bytes.length > 0 && bytes.length <= 64 * 1024 * 1024, 'reference size invalid');
   const value: unknown = JSON.parse(bytes.toString('utf8'));
+
   return { bytes, value };
 }
 
@@ -533,9 +565,11 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
   verifyCurrent: () => void;
 }): Promise<void> {
   request = validateQualifiedRuntimeCodeContinuationRequest(request);
+
   const previous = readPreparedCodePlan(access, relative, 'prepared code plan beforeimage'),
     before = validateQualifiedRuntimeCodeContinuationRequest(previous.value),
     expected = expectedRequestId;
+
   requireContinuation(
     typeof expected === 'string' && /^[a-f0-9]{64}$/.test(expected),
     'expected prior request ID invalid',
@@ -544,10 +578,13 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
     Buffer.from(previous.bytes.toString('utf8')).equals(previous.bytes),
     'prepared plan UTF-8 bytes invalid',
   );
+
   const oldId = canonicalJsonDigest(before),
     historyRef = path.posix.dirname(relative) + '/qualified-code-plan-history/' + expected + '.json';
+
   const encoded = JSON.stringify(request, null, 2) + '\n',
     newBytes = Buffer.from(encoded);
+
   if (oldId !== expected) {
     requireContinuation(
       oldId === canonicalJsonDigest(request) && access.fileExists(historyRef, 'retained prepared code plan history'),
@@ -582,6 +619,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
         );
         verifyCurrent();
         access.ensureDirectory(path.posix.dirname(historyRef), 'prepared code plan history owner');
+
         if (access.fileExists(historyRef, 'prepared code history presence'))
           requireContinuation(
             access.readBytes(historyRef, 'exact prepared code history').equals(previous.bytes),
@@ -608,6 +646,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
       },
       async () => {
         const actual = access.readBytes(relative, 'prepared refresh conditional rollback');
+
         if (actual.equals(previous.bytes)) return;
         requireContinuation(actual.equals(newBytes), 'prepared refresh rollback target drifted');
         await access.replaceAtomicAsync(

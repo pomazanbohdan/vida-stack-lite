@@ -14,10 +14,12 @@ import {
 
 const source = 'src/kept.ts';
 const secondSource = 'src/sparse.ts';
+
 const selectedInputs = [
   { path: 'tests/a.test.ts', sha256: 'a'.repeat(64) },
   { path: 'tests/b.test.ts', sha256: 'b'.repeat(64) },
 ];
+
 const runId = '11111111-1111-4111-8111-111111111111';
 const plan = planCoverageShards(selectedInputs, [], 2, 'c'.repeat(64));
 const assignments = plan.waves.flatMap((wave) => wave.assignments);
@@ -49,6 +51,7 @@ function invocationsFor(shardPlan: typeof plan): CoverageShardInvocation[] {
 
 const invocations = invocationsFor(plan);
 const snapshotDirectory = `/synthetic/runs/${runId}/snapshot`;
+
 const run: CoverageShardRunBinding = {
   schema: 'VidaBunCoverageRun/v3',
   run_id: runId,
@@ -66,6 +69,7 @@ const run: CoverageShardRunBinding = {
 function processFor(index: number): CoverageShardProcessEvidence {
   const assignment = assignments[index]!;
   const invocation = invocations[index]!;
+
   return {
     schema: 'VidaBunCoverageProcess/v2',
     run_id: runId,
@@ -100,11 +104,13 @@ function terminalFor(child: CoverageShardProcessEvidence): CoverageShardTerminal
 
 function completeEvidence() {
   const processes = assignments.map((_assignment, index) => processFor(index));
+
   return { processes, terminals: processes.map(terminalFor) };
 }
 
 function rebindEvidence(changedRun: CoverageShardRunBinding, changedInvocations: CoverageShardInvocation[]) {
   const all = completeEvidence();
+
   for (let index = 0; index < all.processes.length; index++) {
     const child = all.processes[index]!;
     const invocation = changedInvocations[index]!;
@@ -114,17 +120,20 @@ function rebindEvidence(changedRun: CoverageShardRunBinding, changedInvocations:
     child.cwd = invocation.cwd;
     child.environment_sha256 = invocation.environment_sha256;
   }
+
   return all;
 }
 
 function expectUnsafeArgvRejected(mutate: (argv: string[]) => void): void {
   const changedInvocations = structuredClone(invocations);
   mutate(changedInvocations[0]!.argv);
+
   const changedRun = {
     ...run,
     shard_invocations: changedInvocations,
     assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
   };
+
   const all = rebindEvidence(changedRun, changedInvocations);
   expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(
     /Bun test argv|serial-test argument|parallel|isolation|timeout|explicit paths|unapproved test-selection|sealed path binding|duplicates/u,
@@ -133,6 +142,7 @@ function expectUnsafeArgvRejected(mutate: (argv: string[]) => void): void {
 
 function sourceMap(file: string, hits = 0) {
   const location = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } };
+
   return {
     path: file,
     statementMap: { '0': location },
@@ -183,6 +193,7 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
       all.terminals[0] = terminalFor(all.processes[0]!);
       expect(() => validateCoverageShardEvidence({ run, plan, ...all })).toThrow(/another run or input set/u);
     }
+
     const stalePlan = completeEvidence();
     stalePlan.processes[0]!.assignment_plan_sha256 = '8'.repeat(64);
     expect(() => validateCoverageShardEvidence({ run, plan, ...stalePlan })).toThrow(
@@ -193,11 +204,13 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
   test('binds the complete global selection and shard digest to captured test rows', () => {
     const incompletePlan = planCoverageShards(selectedInputs.slice(0, 1), [], 2, 'c'.repeat(64));
     const incompleteInvocations = invocationsFor(incompletePlan);
+
     const incompleteRun = {
       ...run,
       assignment_plan_sha256: coverageAssignmentPlanSha256(incompletePlan, incompleteInvocations),
       shard_invocations: incompleteInvocations,
     };
+
     const first = processFor(0);
     expect(() =>
       validateCoverageShardEvidence({
@@ -305,22 +318,26 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
   test('rejects colliding shard outputs and paths inside the immutable snapshot', () => {
     const collisionInvocations = structuredClone(invocations);
     collisionInvocations[1]!.output_paths.log_file = collisionInvocations[0]!.output_paths.log_file;
+
     const collisionRun = {
       ...run,
       shard_invocations: collisionInvocations,
       assignment_plan_sha256: coverageAssignmentPlanSha256(plan, collisionInvocations),
     };
+
     expect(() => validateCoverageShardEvidence({ run: collisionRun, plan, ...completeEvidence() })).toThrow(
       /overlap|collide|alias/u,
     );
 
     const snapshotInvocations = structuredClone(invocations);
     snapshotInvocations[0]!.output_paths.temp_directory = snapshotDirectory;
+
     const snapshotRun = {
       ...run,
       shard_invocations: snapshotInvocations,
       assignment_plan_sha256: coverageAssignmentPlanSha256(plan, snapshotInvocations),
     };
+
     expect(() => validateCoverageShardEvidence({ run: snapshotRun, plan, ...completeEvidence() })).toThrow(
       /immutable snapshot/u,
     );
@@ -330,11 +347,13 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     const changedInvocations = structuredClone(invocations);
     const first = changedInvocations[0]!;
     first.output_paths.junit_file = `${first.output_paths.coverage_directory}/suite.junit.xml`;
+
     const changedRun = {
       ...run,
       shard_invocations: changedInvocations,
       assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
     };
+
     const all = rebindEvidence(changedRun, changedInvocations);
     expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(/overlap|alias|disjoint/u);
   });
@@ -345,11 +364,13 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     const coverageDirectory = outputPaths.coverage_directory!;
     delete outputPaths.coverage_directory;
     outputPaths.unrecognized_output = coverageDirectory;
+
     const changedRun = {
       ...run,
       shard_invocations: changedInvocations,
       assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
     };
+
     const all = rebindEvidence(changedRun, changedInvocations);
     expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(/output path|role/u);
   });
@@ -362,11 +383,13 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     const unsafeInvocations = structuredClone(invocations);
     const invocation = unsafeInvocations.find(({ shard_id }) => shard_id === originalShardId)!;
     invocation.shard_id = '../unsafe';
+
     const unsafeRun = {
       ...run,
       shard_invocations: unsafeInvocations,
       assignment_plan_sha256: coverageAssignmentPlanSha256(unsafePlan, unsafeInvocations),
     };
+
     const rebound = rebindEvidence(unsafeRun, unsafeInvocations);
     const reboundChild = rebound.processes.find(({ shard_id }) => shard_id === originalShardId)!;
     const reboundTerminal = rebound.terminals.find(({ shard_id }) => shard_id === originalShardId)!;
@@ -379,11 +402,13 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
 
   test('merges sparse canonical Istanbul maps and rejects foreign keys, bad counters and overflow', () => {
     const expected = { [source]: sourceMap(source), [secondSource]: sourceMap(secondSource) };
+
     const merged = mergeCoverageShardCounters(expected, [
       { [source]: sourceMap(source, 2) },
       { [secondSource]: sourceMap(secondSource, 3) },
       { [source]: sourceMap(source, 4) },
     ]);
+
     expect(merged).toEqual({
       [source]: sourceMap(source, 6),
       [secondSource]: sourceMap(secondSource, 3),

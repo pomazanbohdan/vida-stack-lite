@@ -25,14 +25,17 @@ type Fixture = Pick<FailedFinalCorrectionFixture, 'root' | 'config' | 'store' | 
 
 function git(root: string, args: readonly string[]): string {
   const hooks = path.join(root, '.agent', 'fixture-empty-git-hooks');
+
   const result = spawnSync('git', ['-c', 'core.hooksPath=' + hooks, ...args], {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
     timeout: 15000,
   });
+
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
+
   return result.stdout;
 }
 
@@ -61,6 +64,7 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
   assert.deepEqual(current.journal.version, f.journal.version);
   const lease = current.host.work.lease;
   const project = loadProjectSetContext(root, f.config, f.identity.repository_id, f.identity.project_ids);
+
   const request: TaskSourceBindingRequest = {
     schema: 'TaskSourceBindingRequest/v1',
     operation: 'propose-adopt',
@@ -83,6 +87,7 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
       maintenance_generation: current.host.maintenanceGeneration,
     },
   };
+
   const requestPath = '.agent/work/fixture-task-source-request.json';
   writeFileSync(path.join(root, requestPath), JSON.stringify(request));
   const prepared = await executeTaskSourceBindingOperation({ repositoryRoot: root, mode: 'prepare', requestPath });
@@ -93,16 +98,20 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
   assert.deepEqual(issued.command_argv, commands);
   const outputs = commands.map((argv) => git(root, argv));
   assert.equal(outputs.length, 4);
+
   const gitObservation = parseTaskSourceGitObservation(
     sourceRoot,
     [outputs[0]!, outputs[1]!, outputs[2]!, outputs[3]!],
     sourceRoot,
   );
+
   const scope = snapshotDeclaredSources(
     requireSafeRepositoryAccess(sourceRoot),
     current.host.work.lifecycle.scope.allowed_paths,
   );
+
   assert.equal(scope.digest, current.host.work.binding.work_source_revision);
+
   const report: TaskSourceBindingReport = {
     schema: 'TaskSourceBindingReport/v1',
     operation: request.operation,
@@ -121,6 +130,7 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
       git: gitObservation,
     }),
   };
+
   const reportPath = '.agent/work/fixture-task-source-report.json';
   writeFileSync(
     path.join(root, reportPath),
@@ -129,15 +139,18 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
       report,
     }),
   );
+
   const reported = await executeTaskSourceBindingOperation({
     repositoryRoot: root,
     mode: 'report',
     requestPath,
     reportPath,
   });
+
   assert.equal(reported.status, 'reported');
   assert.equal(f.store.readCurrentTaskSourceBinding(f.identity, lease.thread_id, 1)?.source_root, sourceRoot);
   const queries = spyOn(f.database, 'query');
+
   try {
     const captured = f.store.snapshotCurrentTaskSourceSources(
       f.identity,
@@ -145,6 +158,7 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
       scope.entries.map(({ path }) => path),
       1,
     );
+
     expect(captured).toEqual(scope);
     expect(
       queries.mock.calls.filter(([sql]) =>
@@ -154,15 +168,18 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
   } finally {
     queries.mockRestore();
   }
+
   return sourceRoot;
 }
 
 test('public writer report accepts the changed bytes of the adopted TaskSource', async () => {
   let bound: { owner: Fixture; sourceRoot: string } | undefined;
+
   const fixture = await createFailedFinalCorrectionFixture('passing', {
     bindWriterSource: async (owner) => {
       const sourceRoot = await bindSplitRootForWriter(owner);
       bound = { owner, sourceRoot };
+
       return sourceRoot;
     },
     preparationInputs: false,
@@ -177,26 +194,32 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
         'current task Source bytes differ from the durable Host journal scope',
       );
       const queries = spyOn(owner.database, 'query');
+
       try {
         const report = owner.store.readTaskSourceWriterReport(owner.identity, {
           attempt: 1,
           expectedJournal: before.journal.version,
           observation,
         });
+
         expect(report?.binding.source_root).toBe(sourceRoot);
         expect(report?.source.digest).not.toBe(before.journal.state.source_scope?.digest);
+
         const states = queries.mock.calls.filter(([sql]) =>
           sql.endsWith(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'),
         );
+
         const journals = queries.mock.calls.filter(([sql]) =>
           sql.endsWith(
             ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? ORDER BY attempt DESC LIMIT 1',
           ),
         );
+
         expect([states.length, journals.length]).toEqual([2, 1]);
       } finally {
         queries.mockRestore();
       }
+
       await assert.rejects(
         submit({
           ...observation,
@@ -208,9 +231,11 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
         submit({ ...observation, changed_paths: [] }),
         /task source writer report differs from owned scoped file changes/u,
       );
+
       const priorToolCall = before.journal.state.completed
         .flatMap((wave) => wave.items)
         .find((item) => item.observation)?.observation?.tool_call_ref;
+
       assert(priorToolCall);
       await assert.rejects(
         submit({ ...observation, tool_call_ref: priorToolCall }),
@@ -222,22 +247,26 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
       const reportedBytes = readFileSync(writerFile);
       // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
       const commit = HostStateStore.prototype.commitCompletedSourceReport;
+
       const drift = spyOn(HostStateStore.prototype, 'commitCompletedSourceReport').mockImplementation(function (
         this: HostStateStore,
         request: Parameters<HostStateStore['commitCompletedSourceReport']>[0],
       ) {
         writeFileSync(writerFile, Buffer.concat([reportedBytes, Buffer.from('Concurrent file change.\n')]));
+
         try {
           return commit.call(this, request);
         } finally {
           writeFileSync(writerFile, reportedBytes);
         }
       });
+
       try {
         await assert.rejects(submit(), /new source report snapshot changed before atomic acceptance/u);
       } finally {
         drift.mockRestore();
       }
+
       const interrupted = owner.store.readWorkSessionSnapshot(owner.identity, 1);
       expect(interrupted.journal).toEqual(before.journal);
       expect(interrupted.host.ledger).toEqual(before.host.ledger);
@@ -253,7 +282,9 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
       expect(owner.store.readWorkSessionSnapshot(owner.identity, 1)).toEqual(completed);
     },
   });
+
   let complete = false;
+
   try {
     const state = fixture.store.readWorkSessionSnapshot(fixture.identity, 1);
     const owner = state.host.work?.lease;

@@ -42,6 +42,7 @@ test.each([
   'incomplete map',
 ])('data-only applicability rejects %s', (scenario) => {
   const { input, review, original } = crapApplicabilityFixture();
+
   switch (scenario) {
     case 'foreign contour':
       input.contour = 'main-config';
@@ -101,6 +102,7 @@ test.each([
       input.sourceMap.statementMap = {};
       break;
   }
+
   expect(() => proveFsSafeCrapApplicability(input)).toThrow();
 });
 
@@ -109,6 +111,7 @@ const receipt = {
   commit: 'fixture',
   recorded_at: '2026-10-18T00:00:00Z',
 };
+
 test('persisted applicability is a distinct nonnumeric observation and never a maximum', () => {
   const proof = crapApplicabilityReceiptFixture();
   assertFsSafeCrapApplicabilityReceipt(proof);

@@ -3,8 +3,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateCoverageReport } from './bun-coverage-report-validator.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const reportPath = path.resolve(process.argv[2] ?? path.join(root, 'coverage', 'bun-unified', 'coverage-final.json'));
+
   try {
     const result = await validateCoverageReport(reportPath, root);
     process.stdout.write(

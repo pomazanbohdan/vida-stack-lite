@@ -24,9 +24,12 @@ function fail(message: string): never {
 export function canonicalRepositoryRoot(repositoryRoot: string): string {
   if (typeof repositoryRoot !== 'string' || !path.isAbsolute(repositoryRoot)) fail('repository root must be absolute');
   const resolved = path.resolve(repositoryRoot);
+
   try {
     const stat = lstatSync(resolved);
+
     if (!stat.isDirectory()) fail('repository root must be a non-link directory');
+
     return realpathSync.native(resolved);
   } catch (error) {
     if (error instanceof WorkspaceIdentityError) throw error;
@@ -38,6 +41,7 @@ export function canonicalRepositoryRoot(repositoryRoot: string): string {
 export function deriveWorkspaceId(repositoryId: string, repositoryRoot: string): string {
   if (typeof repositoryId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repositoryId))
     fail('repository identity is invalid');
+
   return createHash('sha256')
     .update(
       canonicalJson({

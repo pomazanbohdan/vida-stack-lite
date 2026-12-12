@@ -59,6 +59,7 @@ describe('service operation launch predicates', () => {
   });
 
   const uuidSegments = capability.split('-');
+
   const malformedCapabilityBoundaries: readonly (readonly [string, string])[] = [
     ['prefixed token', `x${capability}`],
     ['suffixed token', `${capability}x`],
@@ -67,6 +68,7 @@ describe('service operation launch predicates', () => {
       short[index] = segment.slice(1);
       const long = [...uuidSegments];
       long[index] = `${segment}0`;
+
       return [
         [`short UUID segment ${index + 1}`, short.join('-')] as const,
         [`long UUID segment ${index + 1}`, long.join('-')] as const,
@@ -122,6 +124,7 @@ describe('service operation launch predicates', () => {
     expect(expectReturned(() => serviceOperationLaunchCapabilityMatches('a'.repeat(63), capability))).toBe(false);
     expect(expectReturned(() => serviceOperationLaunchCapabilityMatches('a'.repeat(65), capability))).toBe(false);
     expect(expectReturned(() => serviceOperationLaunchCapabilityMatches(`${'a'.repeat(63)}g`, capability))).toBe(false);
+
     for (const prefix of ['x', '!', '\u0000', ' ', '\n']) {
       expect(expectReturned(() => serviceOperationLaunchCapabilityMatches(prefix + issuedDigest, capability))).toBe(
         false,
@@ -155,12 +158,15 @@ describe('service operation launch predicates', () => {
 
   test('capability matching denies runtime digest objects without coercion or throwing', () => {
     let coercions = 0;
+
     const coercibleDigest = {
       toString() {
         coercions++;
+
         return issuedDigest;
       },
     };
+
     expect(
       expectReturned((): unknown =>
         Reflect.apply(serviceOperationLaunchCapabilityMatches, undefined, [coercibleDigest, capability]),
@@ -171,6 +177,7 @@ describe('service operation launch predicates', () => {
 
   test('deterministic bounded UUID property: the issued token matches and a distinct token does not', () => {
     const hex = '0123456789abcdef'.split('');
+
     const uuid = fc
       .array(fc.constantFrom(...hex), { minLength: 32, maxLength: 32 })
       .map(

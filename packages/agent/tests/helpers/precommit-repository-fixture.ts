@@ -10,12 +10,15 @@ const tools = ['@aranlucas/oxlint-plugin-anti-slop', 'knip', 'oxlint', 'oxlint-t
 
 export function fixtureGit(root: string, args: readonly string[]): string {
   const result = spawnSync('git', [...args], { cwd: root, encoding: 'utf8' });
+
   if (result.status !== 0 || result.error || result.signal) throw new Error(`fixture Git failed: ${result.stderr}`);
+
   return result.stdout;
 }
 
 export function formatPrecommitFixture(root: string, files: readonly string[]): void {
   const pkg = path.join(root, 'packages/agent');
+
   const result = spawnSync(process.execPath, [
     'fmt',
     '--no-script',
@@ -23,6 +26,7 @@ export function formatPrecommitFixture(root: string, files: readonly string[]): 
     path.join(pkg, '.oxfmtrc.json'),
     ...files.map((file) => path.join(pkg, file)),
   ]);
+
   if (result.status !== 0 || result.error || result.signal) throw new Error('Cannot format fixture configuration');
 }
 
@@ -31,21 +35,26 @@ export function createPrecommitFixture(
   nativeCommandScripts: Partial<Record<'fmt' | 'check', string>> = {},
 ): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-knip-gate-')));
+
   const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
     engines: Record<string, string>;
     packageManager: string;
   };
+
   const devDependencies = Object.fromEntries(tools.map((name) => [name, manifest.devDependencies[name]]));
   const dependencies = { '@babel/parser': manifest.dependencies['@babel/parser'] };
   const pkg = path.join(root, 'packages/agent');
+
   for (const directory of ['bin', 'src', 'tests', 'tooling']) {
     mkdirSync(path.join(pkg, directory), { recursive: true });
     writeFileSync(path.join(pkg, directory, '.keep'), '');
   }
+
   mkdirSync(path.join(root, 'tooling/agent'), { recursive: true });
   writeFileSync(path.join(root, 'tooling/agent/.keep'), '');
+
   for (const file of [
     'sgconfig.yml',
     '.codex/cloud-tooling.lock.json',
@@ -55,6 +64,7 @@ export function createPrecommitFixture(
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(path.join(repositoryRoot, file), target);
   }
+
   writeFileSync(path.join(root, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/agent'] }));
   writeFileSync(
     path.join(pkg, 'package.json'),
@@ -92,10 +102,12 @@ export function createPrecommitFixture(
     JSON.stringify({ jsPlugins: ['@aranlucas/oxlint-plugin-anti-slop'] }) + '\n',
   );
   writeFileSync(path.join(pkg, 'oxlint.anti-slop.config.json'), '{"extends":["./oxlint.config.json"]}\n');
+
   const config = {
     compilerOptions: { strict: true, target: 'ES2024', module: 'NodeNext', types: [] },
     include: ['src/**/*.ts'],
   };
+
   writeFileSync(path.join(pkg, 'tsconfig.json'), JSON.stringify(config));
   writeFileSync(path.join(pkg, 'tsconfig.checked-js.json'), JSON.stringify(config));
   writeFileSync(
@@ -118,6 +130,7 @@ export function createPrecommitFixture(
   mkdirSync(path.join(pkg, 'node_modules'), { recursive: true });
   formatPrecommitFixture(root, ['knip.config.ts', 'src/index.ts']);
   fixtureGit(root, ['add', '--', 'packages/agent/knip.config.ts', 'packages/agent/src/index.ts']);
+
   return root;
 }
 

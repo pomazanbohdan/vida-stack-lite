@@ -64,6 +64,7 @@ type PublicCaptureMode =
 function requireHostSnapshot(snapshot: HostStateSnapshot): RequiredHostSnapshot {
   if (!snapshot.work || !snapshot.ledger || !snapshot.workVersion || !snapshot.ledgerVersion)
     throw new Error('Historical terminal capture fixture requires current Work and Ledger state.');
+
   return {
     ...snapshot,
     work: snapshot.work,
@@ -79,41 +80,53 @@ function readJournalRow(db: Database): JournalRow {
       'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
     )
     .get(workspace, identity.work_id, 1);
+
   if (!row) throw new Error('Historical terminal capture fixture requires its persisted Journal row.');
+
   return row;
 }
 
 function parseJournalPayload(payload: string): MastraSessionLedgerState {
   const value: unknown = JSON.parse(payload);
+
   return parseMastraSessionLedgerState(value);
 }
 
 function requiredActiveTicket(ledger: CoordinationLedger): CoordinationTicket {
   const ticket = ledger.tickets.find((entry) => entry.status === 'active');
+
   if (!ticket) throw new Error('Historical terminal capture fixture requires an active owner ticket.');
+
   return ticket;
 }
 
 function requiredActiveClaim(ledger: CoordinationLedger, ticketId: string): CoordinationClaim {
   const claim = ledger.claims.find((entry) => entry.ticket_id === ticketId && entry.status === 'active');
+
   if (!claim) throw new Error('Historical terminal capture fixture requires the owner claim.');
+
   return claim;
 }
 
 function requiredQueuedTicket(ledger: CoordinationLedger): CoordinationTicket {
   const ticket = ledger.tickets.find((entry) => entry.status === 'queued');
+
   if (!ticket) throw new Error('Historical terminal capture fixture requires its queued ticket.');
+
   return ticket;
 }
 
 function requiredLease(work: WorkState): NonNullable<WorkState['lease']> {
   if (!work.lease) throw new Error('Historical terminal capture fixture requires its original owner lease.');
+
   return work.lease;
 }
 
 function requiredLastOperation(ledger: CoordinationLedger): Readonly<Record<string, unknown>> {
   const operation = ledger.operations.at(-1);
+
   if (!operation) throw new Error('Historical terminal capture fixture requires a release operation.');
+
   return operation;
 }
 
@@ -122,23 +135,29 @@ function requiredPredecessor(
   index: number,
 ): HistoricalTerminalSynthesisProvenance['predecessor_refs'][number] {
   const predecessor = provenance.predecessor_refs[index];
+
   if (!predecessor) throw new Error('Historical terminal capture fixture requires both predecessor references.');
+
   return predecessor;
 }
 
 function requiredProjectId(workIdentity: WorkIdentity): string {
   const projectId = workIdentity.project_ids[0];
+
   if (projectId === undefined) throw new Error('Historical terminal capture fixture requires a project identity.');
+
   return projectId;
 }
 
 const workspace = 'a'.repeat(64);
+
 const identity: WorkIdentity = {
   repository_id: 'fixture-repository',
   project_ids: ['agent'],
   integrations_digest: 'b'.repeat(64),
   work_id: 'fixture-work',
 };
+
 const roots: string[] = [];
 const databases: Database[] = [];
 const json = canonicalJson;
@@ -184,6 +203,7 @@ function fixture(): Fixture {
   databases.push(db);
   const store = new HostStateStore(db, workspace);
   const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['src/task.ts']);
+
   const binding: WorkState['binding'] = {
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
@@ -205,6 +225,7 @@ function fixture(): Fixture {
     schema_digest: '3'.repeat(64),
     runtime_code_digest: '4'.repeat(64),
   };
+
   const now = new Date(Date.now()).toISOString(),
     leaseExpiresAt = new Date(Date.now() + 3600_000).toISOString(),
     claim: CoordinationClaim = {
@@ -291,6 +312,7 @@ function fixture(): Fixture {
         },
       }),
     );
+
   const journal: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspace,
@@ -302,6 +324,7 @@ function fixture(): Fixture {
     items: [],
     completed: [],
   };
+
   db.exec(
     'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
@@ -313,6 +336,7 @@ function fixture(): Fixture {
     json(journal),
     canonicalJsonDigest(journal),
   );
+
   return { root, db, store, initial, journal };
 }
 
@@ -324,6 +348,7 @@ function captureInput(f: Fixture): CaptureFixtureInput {
     journal = parseJournalPayload(row.payload),
     now = new Date(Date.now() + 60_000).toISOString(),
     body = Buffer.from('{"schema":"VidaSessionObservation/v1","status":"reported_complete"}\n');
+
   const nextWork: WorkState = {
       ...before.work,
       revision: before.work.revision + 1,
@@ -366,6 +391,7 @@ function captureInput(f: Fixture): CaptureFixtureInput {
         },
       ],
     };
+
   const provenance: HistoricalTerminalSynthesisProvenance = {
     schema: 'HistoricalTerminalSynthesisProvenance/v1',
     body_ref: '.tmp/body.json',
@@ -384,6 +410,7 @@ function captureInput(f: Fixture): CaptureFixtureInput {
       { result_id: 'result-2', digest: '7'.repeat(64) },
     ],
   };
+
   return {
     schema: 'HistoricalTerminalSynthesisCapture/v1',
     identity,
@@ -416,6 +443,7 @@ function appendSameOwnerQueuedTicket(f: Fixture) {
   const before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
     owner = requiredActiveTicket(before.ledger),
     now = new Date().toISOString();
+
   const work: WorkState = {
       ...before.work,
       revision: before.work.revision + 1,
@@ -441,6 +469,7 @@ function appendSameOwnerQueuedTicket(f: Fixture) {
       next_sequence: before.ledger.next_sequence + 1,
       tickets: [...before.ledger.tickets, queued],
     };
+
   return f.store.compareAndSwapHostState({
     expectedWork: before.workVersion,
     expectedLedger: before.ledgerVersion,
@@ -454,6 +483,7 @@ function seedQueuedOverlap(f: Fixture) {
   const before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
     owner = requiredActiveTicket(before.ledger),
     now = new Date().toISOString();
+
   const work: WorkState = {
       ...before.work,
       revision: before.work.revision + 1,
@@ -481,6 +511,7 @@ function seedQueuedOverlap(f: Fixture) {
       next_sequence: before.ledger.next_sequence + 1,
       tickets: [...before.ledger.tickets, queued],
     };
+
   return f.store.compareAndSwapHostState({
     expectedWork: before.workVersion,
     expectedLedger: before.ledgerVersion,
@@ -492,6 +523,7 @@ function seedQueuedOverlap(f: Fixture) {
 
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
+
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -502,6 +534,7 @@ function publicCaptureFixture({ mode = 'invalid_utf8' }: { readonly mode?: Publi
   mkdirSync(path.join(root, '.tmp'));
   writeFileSync(path.join(root, 'AGENTS.md'), 'Synthetic isolated fixture.\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic source map.\n');
+
   const identity: WorkIdentity = {
       repository_id: 'fixture-repository',
       project_ids: ['agent'],
@@ -550,18 +583,22 @@ function publicCaptureFixture({ mode = 'invalid_utf8' }: { readonly mode?: Publi
       command: ['vida-agent', '--report', path.resolve(root, '.tmp/report-body.json')],
       stderr: JSON.stringify(denialData),
     };
+
   const requestValue: unknown = base,
     bodyValue: unknown = bodyData,
     inputValue: unknown = inputData,
     reportValue: unknown = reportData,
     reportBodyValue: unknown =
       mode === 'report_body_mismatch' ? { ...bodyData, evidence_refs: ['different-evidence'] } : bodyData;
+
   writeFileSync(path.join(root, '.tmp/request.json'), json(requestValue));
   writeFileSync(path.join(root, '.tmp/body.json'), mode === 'invalid_utf8' ? Buffer.from([0xff]) : json(bodyValue));
   writeFileSync(path.join(root, '.tmp/input.json'), json(inputValue));
   writeFileSync(path.join(root, '.tmp/report.json'), json(reportValue));
   writeFileSync(path.join(root, '.tmp/report-body.json'), json(reportBodyValue));
+
   if (mode === 'oversize') writeFileSync(path.join(root, '.tmp/body.json'), Buffer.alloc(65537, 32));
+
   return { root, identity, request: base };
 }
 
@@ -578,10 +615,12 @@ test.each(publicCaptureCases)(
   'public capture CLI denies %s before Host effects',
   async (mode, expected) => {
     const f = publicCaptureFixture({ mode });
+
     if (mode === 'unsafe_reference') {
       f.request.body_ref = '../outside.json';
       writeFileSync(path.join(f.root, '.tmp/request.json'), json(f.request));
     }
+
     const tracked = [
         '.tmp/request.json',
         '.tmp/body.json',
@@ -590,6 +629,7 @@ test.each(publicCaptureCases)(
         '.tmp/report-body.json',
       ],
       before = tracked.map((relative) => readFileSync(path.join(f.root, relative)));
+
     await Promise.resolve(
       expect(
         run([
@@ -616,11 +656,13 @@ test.each(publicCaptureCases)(
 
 test('known-terminal custody and original-owner release commit atomically and exact retry preserves rights', () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       receipt = f.store.captureHistoricalTerminalSynthesisAndRelease(input).receipt,
       after = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       journalAfter = readJournalRow(f.db);
+
     expect(receipt.terminal_status).toBe('known_terminal_unaccepted');
     expect(receipt.task_status).toBe('unfinished');
     expect(receipt.body_base64).toBe(Buffer.from(input.bodyBytes).toString('base64'));
@@ -656,13 +698,16 @@ test('known-terminal custody and original-owner release commit atomically and ex
 
 test('exact terminal synthesis receipt verification is read-only and binds all request bytes', () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       receipt = f.store.captureHistoricalTerminalSynthesisAndRelease(input).receipt,
       hostBefore = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       journalBefore = readJournalRow(f.db),
       readOnlyDatabase = new Database(path.join(f.root, 'host.db'), { readonly: true, strict: true });
+
     databases.push(readOnlyDatabase);
+
     const readOnlyStore = new HostStateStore(
         readOnlyDatabase,
         workspace,
@@ -677,6 +722,7 @@ test('exact terminal synthesis receipt verification is read-only and binds all r
         true,
       ),
       verified = readOnlyStore.readHistoricalTerminalSynthesisCaptureForRequest(input);
+
     expect(verified?.receipt).toEqual(receipt);
     expect(verified?.snapshot).toEqual(hostBefore);
     expect(() =>
@@ -691,8 +737,10 @@ test('exact terminal synthesis receipt verification is read-only and binds all r
         bodyBytes: new Uint8Array(65537),
       }),
     ).toThrow(/body is invalid or oversized/);
+
     const advancedLedger = { ...hostBefore.ledger, revision: hostBefore.ledger.revision + 1 },
       ledgerPayload = json(advancedLedger);
+
     f.db
       .query(
         "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared'",
@@ -710,6 +758,7 @@ test('exact terminal synthesis receipt verification is read-only and binds all r
 
 test('read-only terminal synthesis verification preserves pending and UNKNOWN producer custody', () => {
   const statuses: readonly ('reserved' | 'commit_unknown')[] = ['reserved', 'commit_unknown'];
+
   for (const status of statuses) {
     const f = fixture(),
       input = captureInput(f),
@@ -727,6 +776,7 @@ test('read-only terminal synthesis verification preserves pending and UNKNOWN pr
       },
       generation = randomUUID(),
       revision = status === 'reserved' ? 1 : 2;
+
     f.db.query('INSERT INTO agent_host_governance_stores VALUES(?,?,?,?)').run(
       workspace,
       marker.store_id,
@@ -756,10 +806,13 @@ test('read-only terminal synthesis verification preserves pending and UNKNOWN pr
         payload: marker,
       }),
     );
+
     const before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       markersBefore = f.db.query('SELECT * FROM agent_host_governance ORDER BY store_id,record_key').all(),
       readOnlyDatabase = new Database(path.join(f.root, 'host.db'), { readonly: true, strict: true });
+
     databases.push(readOnlyDatabase);
+
     const reader = new HostStateStore(
       readOnlyDatabase,
       workspace,
@@ -773,6 +826,7 @@ test('read-only terminal synthesis verification preserves pending and UNKNOWN pr
       undefined,
       true,
     );
+
     expect(() => reader.readHistoricalTerminalSynthesisCaptureForRequest(input)).toThrow(/pending or unknown/);
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
     expect(f.db.query('SELECT * FROM agent_host_governance ORDER BY store_id,record_key').all()).toEqual(markersBefore);
@@ -782,15 +836,19 @@ test('read-only terminal synthesis verification preserves pending and UNKNOWN pr
 
 test('terminal synthesis releases only the original owner and preserves same-owner queued tickets and operations', () => {
   const f = fixture();
+
   try {
     appendSameOwnerQueuedTicket(f);
+
     const before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       input = captureInput(f),
       queued = requiredQueuedTicket(before.ledger),
       priorOperations = before.ledger.operations;
+
     const result = f.store.captureHistoricalTerminalSynthesisAndRelease(input),
       after = requireHostSnapshot(result.snapshot),
       retainedQueued = after.ledger.tickets.find((entry) => entry.ticket_id === queued.ticket_id);
+
     expect(after.work.lease).toBeNull();
     expect(after.ledger.tickets.find((entry) => entry.ticket_id === requiredLease(before.work).ticket_id)?.status).toBe(
       'released',
@@ -805,6 +863,7 @@ test('terminal synthesis releases only the original owner and preserves same-own
 
 test('terminal synthesis exact retry denies after a completed maintenance generation without changing Host or Journal', async () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       receipt = f.store.captureHistoricalTerminalSynthesisAndRelease(input).receipt,
@@ -835,8 +894,10 @@ test('terminal synthesis exact retry denies after a completed maintenance genera
         bundle_digest: 'c'.repeat(64),
       },
       fence = maintenance.acquireMaintenanceFence(binding);
+
     await maintenance.releaseMaintenanceFence(fence);
     const releasedFence = maintenance.readMaintenanceFence();
+
     if (!releasedFence) throw new Error('Historical terminal maintenance fixture lost its released fence.');
     expect(releasedFence.generation).toBe(input.expectedMaintenanceGeneration + 1);
     expect(() => f.store.captureHistoricalTerminalSynthesisAndRelease(input)).toThrow(
@@ -857,11 +918,14 @@ test.each(['changed queued ticket', 'extra release operation'])(
   'Host rejects terminal synthesis release with %s without effects',
   (change: 'changed queued ticket' | 'extra release operation') => {
     const f = fixture();
+
     try {
       appendSameOwnerQueuedTicket(f);
+
       const input = captureInput(f),
         before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
         journalBefore = readJournalRow(f.db);
+
       if (change === 'changed queued ticket') {
         const alteredLedger: CoordinationLedger = {
             ...input.nextLedger,
@@ -872,6 +936,7 @@ test.each(['changed queued ticket', 'extra release operation'])(
             ),
           },
           alteredInput: HistoricalTerminalSynthesisCaptureRequest = { ...input, nextLedger: alteredLedger };
+
         expect(() => f.store.captureHistoricalTerminalSynthesisAndRelease(alteredInput)).toThrow(
           /historical synthesis custody release operation is incomplete/,
         );
@@ -884,10 +949,12 @@ test.each(['changed queued ticket', 'extra release operation'])(
             ],
           },
           alteredInput: HistoricalTerminalSynthesisCaptureRequest = { ...input, nextLedger: alteredLedger };
+
         expect(() => f.store.captureHistoricalTerminalSynthesisAndRelease(alteredInput)).toThrow(
           /historical synthesis custody release operation is incomplete/,
         );
       }
+
       expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
       expect(readJournalRow(f.db)).toEqual(journalBefore);
       expect(f.store.readHistoricalTerminalSynthesisCapture(identity, 1, input.actionId)).toBeNull();
@@ -898,10 +965,12 @@ test.each(['changed queued ticket', 'extra release operation'])(
 
 test('stale Work, Ledger, Journal or maintenance versions and foreign owner deny before effects', () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       journalBefore = readJournalRow(f.db);
+
     for (const stale of [
       { ...input, expectedWork: { ...input.expectedWork, revision: input.expectedWork.revision + 1 } },
       { ...input, expectedLedger: { ...input.expectedLedger, revision: input.expectedLedger.revision + 1 } },
@@ -921,11 +990,14 @@ test('stale Work, Ledger, Journal or maintenance versions and foreign owner deny
 
 test('queued overlapping FIFO ownership blocks terminal custody release without effects', () => {
   const f = fixture();
+
   try {
     seedQueuedOverlap(f);
+
     const input = captureInput(f),
       before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       journalBefore = readJournalRow(f.db);
+
     expect(() => f.store.captureHistoricalTerminalSynthesisAndRelease(input)).toThrow(/FIFO release differs/);
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
     expect(readJournalRow(f.db)).toEqual(journalBefore);
@@ -936,6 +1008,7 @@ test('queued overlapping FIFO ownership blocks terminal custody release without 
 
 test('invalid terminal provenance or predecessor bindings deny before Host or Journal effects', () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
@@ -956,6 +1029,7 @@ test('invalid terminal provenance or predecessor bindings deny before Host or Jo
           predecessor_refs: [{ ...firstPredecessor, digest: 'invalid' }, secondPredecessor],
         },
       ];
+
     for (const provenance of invalid)
       expect(() => {
         Reflect.apply(f.store.captureHistoricalTerminalSynthesisAndRelease.bind(f.store), undefined, [
@@ -971,10 +1045,12 @@ test('invalid terminal provenance or predecessor bindings deny before Host or Jo
 
 test('Host transaction rolls back owner release when immutable custody publication fails, then exact request can resume', () => {
   const f = fixture();
+
   try {
     const input = captureInput(f),
       before = requireHostSnapshot(f.store.readHostStateSnapshot(identity)),
       journalBefore = readJournalRow(f.db);
+
     f.db.exec(
       "CREATE TABLE agent_host_historical_terminal_synthesis_capture (workspace_id TEXT,work_id TEXT,attempt INTEGER,action_id TEXT,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt,action_id)); CREATE TRIGGER fail_historical_terminal_capture BEFORE INSERT ON agent_host_historical_terminal_synthesis_capture BEGIN SELECT RAISE(FAIL,'injected custody publication fault'); END;",
     );

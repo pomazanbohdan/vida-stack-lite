@@ -15,6 +15,7 @@ import { runtimeRoot, retainContinuationFixtureRoot } from './delivered-work-con
 
 function requireFixtureValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`Fixture is missing ${label}`);
+
   return value;
 }
 
@@ -29,7 +30,9 @@ async function createOriginalFrontierEngine(
   const receipt = input.receipt,
     journal = receipt.prior_journal,
     selection = input.prewriterBinding.selection;
+
   const journalSourceScope = requireFixtureValue(journal.source_scope, 'engine fixture journal source scope');
+
   const initial = {
     work_id: receipt.request.identity.work_id,
     attempt: 1,
@@ -39,6 +42,7 @@ async function createOriginalFrontierEngine(
     selection,
     observations: [],
   };
+
   const stateSchema = z.object({
     work_id: z.string(),
     attempt: z.number().int(),
@@ -48,7 +52,9 @@ async function createOriginalFrontierEngine(
     selection: z.unknown(),
     observations: z.array(z.unknown()),
   });
+
   const workflow = createWorkflow({ id: initial.workflow_id, inputSchema: stateSchema, outputSchema: stateSchema });
+
   for (const wave of journal.completed) {
     workflow.then(
       createStep({
@@ -59,11 +65,13 @@ async function createOriginalFrontierEngine(
         resumeSchema: z.object({ observations: z.array(z.unknown()).min(1) }),
         execute: async ({ inputData, resumeData, suspend }) => {
           if (!resumeData) return await suspend({ requests: wave.items.map((item) => item.request) });
+
           return { ...inputData, observations: [...inputData.observations, ...resumeData.observations] };
         },
       }),
     );
   }
+
   workflow.then(
     createStep({
       id: requireFixtureValue(journal.step_id, 'fixture journal step id'),
@@ -81,6 +89,7 @@ async function createOriginalFrontierEngine(
   new Mastra({ workflows: { original: workflow }, storage, logger: false });
   const run = await workflow.createRun({ runId: journal.run_id });
   await run.start({ inputData: initial });
+
   for (const wave of journal.completed)
     await run.resume({ step: wave.step_id, resumeData: { observations: wave.items.map((item) => item.observation) } });
   await storage.close();
@@ -105,14 +114,17 @@ export async function seedOriginalFrontierEngine(
       selection: input.prewriterBinding.selection,
     }),
   );
+
   const code = `import fs from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url'; import {createRequire} from 'node:module';
 const require=createRequire(process.env.VIDA_FRONTIER_PACKAGE); const {createStep,createWorkflow}=require('@mastra/core/workflows'); const {Mastra}=require('@mastra/core/mastra'); const {LibSQLStore}=require('@mastra/libsql'); const {z}=require('zod');
 const {mkdirSync}=fs; const data=JSON.parse(fs.readFileSync(process.env.VIDA_FRONTIER_INPUT,'utf8'));
 ${requireFixtureValue.toString()}
 ${createOriginalFrontierEngine.toString()}
 await createOriginalFrontierEngine(data.root,{control:{work_root:data.workRoot}},{receipt:data.receipt,prewriterBinding:{selection:data.selection}}); process.exit(0);`;
+
   expect(process.versions.bun).toBe(readPin());
   const executable = process.execPath;
+
   const result = boundedSpawnSync(
     spawnSync,
     executable,
@@ -130,7 +142,9 @@ await createOriginalFrontierEngine(data.root,{control:{work_root:data.workRoot}}
     },
     'fixture original frontier engine',
   );
+
   if (result.error || result.signal || result.status !== 0) retainContinuationFixtureRoot(root);
+
   if (result.signal || result.status !== 0)
     process.stderr.write('Fixture child output: ' + result.stdout + result.stderr + '\n');
   expect(result.error).toBeUndefined();

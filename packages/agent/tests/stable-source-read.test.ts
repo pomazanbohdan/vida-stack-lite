@@ -25,6 +25,7 @@ import {
 
 test('source snapshots use one stable read per canonical path and retain absent entries', () => {
   const calls: string[] = [];
+
   const reader = {
     fileExists(): boolean {
       throw new Error('stable reader must not reopen existence lock');
@@ -34,9 +35,11 @@ test('source snapshots use one stable read per canonical path and retain absent 
     },
     readStableBytes(target: string): Buffer | null {
       calls.push(target);
+
       return target === 'absent.ts' ? null : Buffer.from('source bytes');
     },
   };
+
   const result = snapshotDeclaredSources(reader, ['present.ts', 'absent.ts']);
   expect(calls).toEqual(['absent.ts', 'present.ts']);
   expect(result.entries[0]).toEqual({ path: 'absent.ts', exists: false, bytes: null, sha256: null });
@@ -44,6 +47,7 @@ test('source snapshots use one stable read per canonical path and retain absent 
   expect(result.digest).toBe(canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: result.entries }));
   expect(Object.isFrozen(result.entries[0])).toBe(true);
   const present = result.entries[1];
+
   if (present?.exists !== true) throw new Error('present captured entry is unavailable');
   expect(present.sha256).toMatch(/^[a-f0-9]{64}$/u);
   expect(Object.isFrozen(present)).toBe(true);
@@ -79,12 +83,14 @@ const windowsTest = test.skipIf(process.platform !== 'win32');
 windowsTest('verified capture reads nested regular files and rejects a directory leaf', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-windows-verified-capture-'));
   let observedSuccess = false;
+
   try {
     mkdirSync(path.join(root, 'nested'));
     writeFileSync(path.join(root, 'nested/source.txt'), 'verified bytes');
     const access = requireSafeRepositoryAccess(root);
     expect(access.provider).toBe('fs-safe-windows');
     const read = access.readVerifiedCaptureBytes;
+
     if (!read) throw new Error('Windows verified capture capability is unavailable');
     expect(read.call(access, 'nested/source.txt', 'verified capture')).toEqual(Buffer.from('verified bytes'));
     expect(() => read.call(access, 'nested', 'directory capture')).toThrow();
@@ -101,12 +107,14 @@ windowsTest('verified capture rejects symlink leaves and ancestors without chang
   const root = mkdtempSync(path.join(tmpdir(), 'vida-windows-verified-links-'));
   const outside = mkdtempSync(path.join(tmpdir(), 'vida-windows-verified-outside-'));
   let observedSuccess = false;
+
   try {
     mkdirSync(path.join(root, 'nested'));
     writeFileSync(path.join(root, 'nested/source.txt'), 'owned bytes');
     writeFileSync(path.join(outside, 'foreign.txt'), 'foreign bytes');
     const access = requireSafeRepositoryAccess(root);
     const read = access.readVerifiedCaptureBytes;
+
     if (!read) throw new Error('Windows verified capture capability is unavailable');
     expect(read.call(access, 'nested/source.txt', 'regular control')).toEqual(Buffer.from('owned bytes'));
     symlinkSync(outside, path.join(root, 'linked-directory'), 'junction');
@@ -130,13 +138,16 @@ windowsTest('verified capture rejects symlink leaves and ancestors without chang
 });
 
 const linuxTest = test.skipIf(process.platform !== 'linux');
+
 function withNativeFixture(operation: (root: string, read: (target: string) => Buffer | null) => void): void {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-stable-source-read-'));
   let observedSuccess = false;
+
   try {
     const access = requireSafeRepositoryAccess(root);
     expect(access.provider).toBe('linux-proc-fd');
     const readStable = access.readStableBytes;
+
     if (!readStable) throw new Error('Linux stable read capability is unavailable');
     operation(root, (target) => readStable.call(access, target, 'native stable Source read'));
     observedSuccess = true;
@@ -149,6 +160,7 @@ function withNativeFixture(operation: (root: string, read: (target: string) => B
 test('native capture reads are bounded without CAS sidecars and deny unsafe aliases', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-read-only-capture-'));
   const outside = mkdtempSync(path.join(tmpdir(), 'vida-read-only-outside-'));
+
   try {
     writeFileSync(path.join(root, 'subject.txt'), 'exact bytes');
     writeFileSync(path.join(outside, 'foreign.txt'), 'foreign bytes');
@@ -159,6 +171,7 @@ test('native capture reads are bounded without CAS sidecars and deny unsafe alia
     const before = readdirSync(root).sort();
     expect(access.readCapturedBytes('subject.txt', 'read-only capture', 11)).toEqual(Buffer.from('exact bytes'));
     expect(() => access.readCapturedBytes('subject.txt', 'bounded capture', 10)).toThrow();
+
     if (process.platform === 'win32')
       expect(() => access.readCapturedBytes('link.txt/foreign.txt', 'linked capture')).toThrow(
         'must not traverse symlinked directory',
@@ -184,11 +197,13 @@ linuxTest(
     withNativeFixture((root) => {
       const access = requireSafeRepositoryAccess(root);
       const stable = access.readStableBytes;
+
       if (!stable) throw new Error('Linux stable read capability is unavailable');
       const contents = '\uFEFFУкраїна';
       writeFileSync(path.join(root, 'text.txt'), contents);
       writeFileSync(path.join(root, 'invalid.txt'), Buffer.from([0xc3, 0x28]));
       const calls: string[] = [];
+
       const observed = {
         ...access,
         fileExists(): boolean {
@@ -200,9 +215,11 @@ linuxTest(
         readStableBytes(target: string, label: string): Buffer | null {
           expect(this).toBe(observed);
           calls.push(target);
+
           return stable.call(access, target, label);
         },
       };
+
       expect(readRepositoryTextImage(observed, 'text.txt', 'native text image')).toBe(contents);
       expect(readRepositoryTextImage(observed, 'absent-parent/text.txt', 'native text image')).toBeNull();
       expect(() => readRepositoryTextImage(observed, 'invalid.txt', 'native text image')).toThrow();
@@ -284,6 +301,7 @@ linuxTest('native stable Source reader preserves an API-owned live CAS lock and 
 
 test('runtime snapshots retain logical bundle identities while forwarding stable physical reads', () => {
   const calls: string[] = [];
+
   const reader = {
     fileExists(): boolean {
       throw new Error('runtime stable reader must not reopen existence lock');
@@ -293,9 +311,11 @@ test('runtime snapshots retain logical bundle identities while forwarding stable
     },
     readStableBytes(target: string): Buffer {
       calls.push(target);
+
       return Buffer.from(target);
     },
   };
+
   const result = snapshotRuntimePackageSources(reader, 'runtime-package', ['runtime-package/bin/a.ts']);
   expect(calls).toEqual(['bin/a.ts']);
   expect(result.entries[0]).toMatchObject({ path: 'runtime-package/bin/a.ts', exists: true, bytes: 8 });
@@ -309,6 +329,7 @@ test('runtime snapshots prefer a fresh verified package read and bind it to the 
   const calls: string[] = [];
   let stableCalls = 0;
   let contents = Buffer.from('first package bytes');
+
   const reader = {
     fileExists(): boolean {
       throw new Error('runtime verified capture must not check mutable existence');
@@ -318,14 +339,17 @@ test('runtime snapshots prefer a fresh verified package read and bind it to the 
     },
     readStableBytes(): Buffer | null {
       stableCalls += 1;
+
       return Buffer.from(contents);
     },
     readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
       expect(this).toBe(reader);
       calls.push(`${target}:${label}:${maxBytes ?? 'default'}`);
+
       return contents;
     },
   };
+
   const first = snapshotRuntimePackageSources(reader, 'runtime-package', ['runtime-package/bin/a.ts']);
   contents = Buffer.from('changed package bytes');
   const second = snapshotRuntimePackageSources(reader, 'runtime-package', ['runtime-package/bin/a.ts']);
@@ -343,11 +367,13 @@ test('runtime snapshots prefer a fresh verified package read and bind it to the 
 
 test('declared source snapshots keep cooperative stable-read behavior when verified capture is available', () => {
   const calls: string[] = [];
+
   const reader = {
     fileExists: () => true,
     readBytes: () => Buffer.from('mutable bytes'),
     readStableBytes(target: string): Buffer {
       calls.push(target);
+
       return Buffer.from('stable bytes');
     },
     readVerifiedCaptureBytes(): Buffer {
@@ -363,17 +389,21 @@ test('declared source snapshots keep cooperative stable-read behavior when verif
 test('runtime verified capture propagates missing and unsafe errors without mutable fallback', () => {
   const calls: string[] = [];
   let legacyCalls = 0;
+
   const reader = {
     fileExists(): boolean {
       legacyCalls++;
+
       return false;
     },
     readBytes(): Buffer {
       legacyCalls++;
+
       return Buffer.from('fallback');
     },
     readStableBytes(): Buffer | null {
       legacyCalls++;
+
       return null;
     },
     readVerifiedCaptureBytes(target: string): Buffer {
@@ -395,14 +425,17 @@ test('runtime verified capture propagates missing and unsafe errors without muta
 test('runtime package verified reads retain per-file byte bounds', () => {
   const tooLarge = Buffer.alloc(8 * 1024 * 1024 + 1);
   let calls = 0;
+
   const reader = {
     fileExists: () => true,
     readBytes: () => tooLarge,
     readVerifiedCaptureBytes: () => {
       calls++;
+
       return tooLarge;
     },
   };
+
   expect(() => snapshotRuntimePackageSources(reader, 'runtime-package', ['runtime-package/large.ts'])).toThrow(
     'per-file byte limit',
   );
@@ -413,11 +446,14 @@ linuxTest('runtime package verified reads are read-only and fail closed around r
   const root = mkdtempSync(path.join(tmpdir(), 'vida-runtime-verified-capture-'));
   const sourceBytes = Buffer.from('retained exact bytes');
   let observedSuccess = false;
+
   try {
     writeFileSync(path.join(root, 'module.ts'), sourceBytes);
     const access = requireSafeRepositoryAccess(root);
+
     if (!access.readVerifiedCaptureBytes) throw new Error('Linux verified capture capability is unavailable');
     const limits: Array<number | undefined> = [];
+
     const reader = {
       ...access,
       fileExists(): boolean {
@@ -431,9 +467,11 @@ linuxTest('runtime package verified reads are read-only and fail closed around r
       },
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         limits.push(maxBytes);
+
         return access.readVerifiedCaptureBytes!.call(access, target, label, maxBytes);
       },
     };
+
     const capture = () => snapshotRuntimePackageSources(reader, 'runtime-package', ['runtime-package/module.ts']);
     const snapshot = capture();
     expect(snapshot.entries[0]).toMatchObject({
@@ -444,6 +482,7 @@ linuxTest('runtime package verified reads are read-only and fail closed around r
     const rootEntries = readdirSync(root).sort();
     const writes = spyOn(fs, 'writeSync');
     const syncs = spyOn(fs, 'fsyncSync');
+
     try {
       expect(() => capture()).not.toThrow();
       expect(writes).not.toHaveBeenCalled();
@@ -505,6 +544,7 @@ linuxTest('runtime package verified reads are read-only and fail closed around r
       writes.mockRestore();
       syncs.mockRestore();
     }
+
     observedSuccess = true;
   } finally {
     if (observedSuccess) rmSync(root, { recursive: true, force: true });
@@ -556,6 +596,7 @@ test('source snapshot fallback rejects drift when its reader reuses the first bu
         fileExists: () => true,
         readBytes() {
           if (++reads === 2) shared.write('after!');
+
           return shared;
         },
       },

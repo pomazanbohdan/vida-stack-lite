@@ -13,6 +13,7 @@ import type {
 } from './execution-catalog.js';
 
 type RouteTier = 'explicit' | 'product_kind' | 'product_default' | 'global_kind' | 'global_default';
+
 export interface ValidatedRoutingInput {
   readonly work_id: string;
   readonly attempt: number;
@@ -30,6 +31,7 @@ export interface ValidatedRoutingInput {
   readonly labels?: readonly string[];
   readonly catalog: ExecutionCatalog;
 }
+
 export interface ResolvedExecutionRoute {
   readonly route_id: string;
   readonly tier: RouteTier;
@@ -51,12 +53,19 @@ export interface ResolvedExecutionRoute {
     route_digest: string;
   }>[];
 }
+
 type RecordValue = Record<string, unknown>;
+
 type Selection = { route_id: string; tier: RouteTier; rule_key: string; route: RecordValue };
+
 type CatalogComponent = { entry: RecordValue; ref: string };
+
 type SchemaValidator = (value: unknown) => boolean;
+
 type AjvConstructor = new (options: Record<string, unknown>) => { compile(schema: object): ValidateFunction };
+
 const Ajv = Ajv2020 as unknown as AjvConstructor;
+
 const INTENTS = new Set([
   'information_research',
   'implementation_new',
@@ -64,6 +73,7 @@ const INTENTS = new Set([
   'bug_fix',
   'task_execution',
 ]);
+
 const LEVELS = new Set<ExecutionLevel>(['compact', 'standard', 'extended']);
 const EFFECTS = new Set<EffectClass>(['read', 'source_write', 'test_execute', 'delivery_prepare', 'delivery_execute']);
 let routingValidator: SchemaValidator | undefined;
@@ -74,12 +84,14 @@ function refuse(message: string): never {
 
 function record(value: unknown, label: string): RecordValue {
   if (!isPlainRecord(value)) refuse(label + ' must be a plain object.');
+
   return value;
 }
 
 function compiledRoutingValidator(): SchemaValidator {
   if (routingValidator === undefined)
     routingValidator = new Ajv({ strict: true, allErrors: true }).compile(routingSchema) as SchemaValidator;
+
   return routingValidator;
 }
 
@@ -96,6 +108,7 @@ function assertKnownRoutingFields(input: RecordValue): void {
     'labels',
     'catalog',
   ]);
+
   if (Object.keys(input).some((key) => !allowed.has(key))) refuse('Routing input contains an unknown or legacy field.');
 }
 
@@ -139,6 +152,7 @@ function assertIntent(input: RecordValue): void {
 
 function assertStringMetadata(input: RecordValue, key: 'risk_flags' | 'labels'): void {
   const list = input[key];
+
   if (list !== undefined && (!Array.isArray(list) || list.some((item) => typeof item !== 'string')))
     refuse('Routing work metadata is invalid.');
 }
@@ -147,6 +161,7 @@ function assertRoutingInput(value: unknown): asserts value is ValidatedRoutingIn
   const input = record(value, 'Routing input');
   assertKnownRoutingFields(input);
   assertRoutingWorkIdentity(input);
+
   if (typeof input.canonical_kind !== 'string' || input.canonical_kind.length === 0)
     refuse('Canonical work kind is invalid.');
   assertProjectIds(input.project_ids);
@@ -160,26 +175,33 @@ function assertRoutingInput(value: unknown): asserts value is ValidatedRoutingIn
 
 function catalogProjectIds(catalog: ExecutionCatalog): Set<string> {
   const rows = catalog.project.projects;
+
   if (!Array.isArray(rows)) refuse('Routing catalog has no validated project set.');
   const values = new Set<string>();
+
   for (const row of rows) {
     const value = record(row, 'Catalog product');
     const id = typeof value.project_id === 'string' ? value.project_id : value.id;
+
     if (typeof id !== 'string') refuse('Routing catalog contains an invalid product identity.');
     values.add(id);
   }
+
   return values;
 }
 
 function knownKinds(catalog: ExecutionCatalog): Set<string> {
   const workItems = record(catalog.project.work_items, 'Work item catalog');
   const types = record(workItems.types, 'Work item types');
+
   return new Set(Object.keys(types));
 }
 
 function routingDocument(catalog: ExecutionCatalog): RecordValue {
   const routing = record(catalog.routing, 'Execution routing');
+
   if (!compiledRoutingValidator()(routing)) refuse('Execution routing document does not match its strict schema.');
+
   return routing;
 }
 
@@ -187,7 +209,9 @@ type RouteCandidate = { route_id: unknown; tier: RouteTier; rule_key: string };
 
 function explicitRouteSelection(routes: RecordValue, routeId: string): Selection {
   const route = routes[routeId];
+
   if (route === undefined) refuse('Requested route does not exist.');
+
   return { route_id: routeId, tier: 'explicit', rule_key: routeId, route: record(route, 'Selected route') };
 }
 
@@ -197,6 +221,7 @@ function routeCandidates(routing: RecordValue, productId: string, kind: string):
   const productKinds = product.by_kind === undefined ? {} : record(product.by_kind, 'Product kind routes');
   const global = record(routing.global, 'Global route rules');
   const globalKinds = global.by_kind === undefined ? {} : record(global.by_kind, 'Global kind routes');
+
   return [
     { route_id: productKinds[kind], tier: 'product_kind', rule_key: productId + ':' + kind },
     { route_id: product.default_route, tier: 'product_default', rule_key: productId },
@@ -207,9 +232,12 @@ function routeCandidates(routing: RecordValue, productId: string, kind: string):
 
 function candidateSelection(routes: RecordValue, candidate: RouteCandidate): Selection | undefined {
   if (candidate.route_id === undefined) return undefined;
+
   if (typeof candidate.route_id !== 'string') refuse('Route rule target is invalid.');
   const route = routes[candidate.route_id];
+
   if (route === undefined) refuse('Route rule target does not exist.');
+
   return {
     route_id: candidate.route_id,
     tier: candidate.tier,
@@ -220,11 +248,15 @@ function candidateSelection(routes: RecordValue, candidate: RouteCandidate): Sel
 
 function selectRouteTier(routing: RecordValue, productId: string, kind: string, explicitId?: string): Selection {
   const routes = record(routing.routes, 'Route definitions');
+
   if (explicitId !== undefined) return explicitRouteSelection(routes, explicitId);
+
   for (const candidate of routeCandidates(routing, productId, kind)) {
     const selection = candidateSelection(routes, candidate);
+
     if (selection !== undefined) return selection;
   }
+
   refuse('No execution route is configured for this product and work kind.');
 }
 
@@ -232,19 +264,24 @@ function component(catalog: ExecutionCatalog, ref: unknown, kind: string): Catal
   if (typeof ref !== 'string' || (!ref.startsWith('package:') && !ref.startsWith('custom:')))
     refuse('Route contains a malformed component reference.');
   const match = /^(package|custom):(role|profile|task|team|workflow)\/([a-z0-9][a-z0-9._-]{0,79})$/.exec(ref);
+
   if (!match || match[2] !== kind || catalog.enabled[ref] !== true)
     refuse('Route target is missing, disabled, or has the wrong class.');
   const origin = match[1] as 'package' | 'custom';
+
   const plural = { role: 'roles', profile: 'profiles', task: 'tasks', team: 'teams', workflow: 'workflows' }[
     kind
   ]! as keyof typeof catalog.components.package;
+
   const doc = record(catalog.components[origin][plural], 'Catalog component');
   const entries = record(doc.entries, 'Catalog entries');
+
   return { entry: record(entries[match[3]!], 'Selected catalog entry'), ref };
 }
 
 function scopeAllows(entry: RecordValue, productId: string): boolean {
   const scope = record(entry.scope, 'Component scope');
+
   return scope.repository === true || (Array.isArray(scope.product_ids) && scope.product_ids.includes(productId));
 }
 
@@ -260,21 +297,27 @@ function routeTeamSelection(
 ): { level: ExecutionLevel; teamRef: QualifiedComponentRef; team: RecordValue } {
   const teamsByLevel = record(route.teams_by_level, 'Route team map');
   const defaultLevel = route.default_level as ExecutionLevel;
+
   if (!Object.hasOwn(teamsByLevel, defaultLevel)) refuse('Route default level has no team mapping.');
   const level = requestedLevel ?? defaultLevel;
+
   if (!Object.hasOwn(teamsByLevel, level)) refuse('Selected route has no team for the requested level.');
   const teamRef = teamsByLevel[level] as QualifiedComponentRef;
   const team = component(catalog, teamRef, 'team').entry;
   assertScoped(team, productId);
+
   if (team.level !== level) refuse('Selected team class does not match the route level.');
+
   return { level, teamRef, team };
 }
 
 function assertTeamAllowed(team: RecordValue, productId: string, kind: string): void {
   const allowedProjects = team.allowed_projects;
   const allowedKinds = team.allowed_work_kinds;
+
   if (!Array.isArray(allowedProjects) || (!allowedProjects.includes('*') && !allowedProjects.includes(productId)))
     refuse('Selected team is not allowed for this product.');
+
   if (!Array.isArray(allowedKinds) || !allowedKinds.includes(kind))
     refuse('Selected team is not allowed for this work kind.');
 }
@@ -295,6 +338,7 @@ function assertRouteTarget(
   assertTeamAllowed(selection.team, productId, kind);
   assertTeamAssignments(selection.team, workflow, catalog, productId);
   const digest = canonicalJsonDigest({ route_id: routeId, route, level: selection.level, team_ref: selection.teamRef });
+
   return { level: selection.level, teamRef: selection.teamRef, workflowRef, digest };
 }
 
@@ -306,16 +350,21 @@ function assertTeamAssignments(
 ): void {
   const assignments = record(team.task_assignments, 'Team task assignments');
   const stages = workflow.stages;
+
   if (!Array.isArray(stages)) refuse('Selected workflow has no stages.');
+
   for (const stageValue of stages) {
     const stage = record(stageValue, 'Workflow stage');
+
     if (!Array.isArray(stage.assignments)) refuse('Workflow stage assignments are invalid.');
+
     for (const assignmentValue of stage.assignments) {
       const assignment = record(assignmentValue, 'Workflow assignment');
       const taskRef = assignment.task as string;
       const roleRef = assignment.role as string;
       const profileRef = assignment.profile as string;
       const binding = record(assignments[taskRef], 'Team task binding');
+
       if (binding.role !== roleRef || binding.profile !== profileRef)
         refuse('Workflow assignment is outside the selected team contract.');
       assertClassEffect(taskRef, roleRef, profileRef, stage.kind, catalog, productId);
@@ -338,6 +387,7 @@ function assertClassEffect(
   assertScoped(role, productId);
   assertScoped(profile, productId);
   const roleClass = role.actor_class;
+
   const classForStage: Record<string, readonly string[]> = {
     research: ['analyst'],
     synthesize: ['analyst'],
@@ -346,6 +396,7 @@ function assertClassEffect(
     test: ['test_executor'],
     deliver: ['delivery_planner', 'delivery_operator'],
   };
+
   if (
     !Array.isArray(classForStage[String(stageKind)]) ||
     !classForStage[String(stageKind)]!.includes(String(roleClass))
@@ -353,7 +404,9 @@ function assertClassEffect(
     refuse('Workflow role class is incompatible with its stage.');
   const required = task.required_effects;
   const allowed = role.allowed_effects;
+
   if (!Array.isArray(required) || !Array.isArray(allowed)) refuse('Task effect contract is malformed.');
+
   for (const effect of required)
     if (!EFFECTS.has(effect as EffectClass) || !allowed.includes(effect))
       refuse('Workflow role does not allow a required task effect.');
@@ -364,6 +417,7 @@ function assertMultiProductScope(selections: readonly Selection[], productIds: r
     refuse('Routing did not resolve every admitted product.');
   const first = selections[0]!;
   const digest = canonicalJsonDigest(first.route);
+
   for (const selected of selections)
     if (selected.route_id !== first.route_id || canonicalJsonDigest(selected.route) !== digest)
       refuse('Admitted products resolve to conflicting execution routes.');
@@ -375,6 +429,7 @@ function resolvedProduct(
   productId: string,
 ): { selection: Selection; target: ReturnType<typeof assertRouteTarget> } {
   const selection = selectRouteTier(routing, productId, input.canonical_kind, input.requested_route_id);
+
   const target = assertRouteTarget(
     selection.route,
     selection.route_id,
@@ -383,6 +438,7 @@ function resolvedProduct(
     input.canonical_kind,
     input.requested_level,
   );
+
   return { selection, target };
 }
 
@@ -391,7 +447,9 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
   assertRoutingInput(inputValue);
   const knownProducts = catalogProjectIds(inputValue.catalog);
   const validKinds = knownKinds(inputValue.catalog);
+
   if (!validKinds.has(inputValue.canonical_kind)) refuse('Unknown canonical work kind.');
+
   for (const productId of inputValue.project_ids)
     if (!knownProducts.has(productId)) refuse('Unknown admitted product.');
   const routing = routingDocument(inputValue.catalog);
@@ -402,6 +460,7 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
   );
   const primary = selected[0]!;
   const route = primary.selection.route;
+
   const result: ResolvedExecutionRoute = {
     route_id: primary.selection.route_id,
     tier: primary.selection.tier,
@@ -423,5 +482,6 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
       route_digest: target.digest,
     })),
   };
+
   return freezeJsonValue(result) as ResolvedExecutionRoute;
 }

@@ -14,8 +14,11 @@ import {
 } from '../src/config/safe-repository-access.js';
 
 type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
+
 type NativeBinding = { readonly renameNoReplace: (...args: NativePathArgs) => void };
+
 type Identity = { readonly dev: number; readonly ino: number };
+
 type RenameTarget = {
   readonly source: string;
   readonly prefix: string;
@@ -27,7 +30,9 @@ const linuxTest = test.skipIf(process.platform !== 'linux' || !safeRepositoryPro
 const nativeRequire = createRequire(import.meta.url);
 
 linuxTest('live lock contender refuses before admission guard', () => verifyLockRepairPhase('live'));
+
 linuxTest('fresh lock create holds its guard through payload publication', () => verifyLockRepairPhase('fresh'));
+
 linuxTest('lock removal and guard release failures preserve both errors and custody', () =>
   verifyLockRepairPhase('fault'),
 );
@@ -47,15 +52,20 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
   const writeMarker = (name: string, value: unknown): void => writeFileSync(markerPath(name), JSON.stringify(value));
   const readMarker = <T>(name: string): T => JSON.parse(readFileSync(markerPath(name), 'utf8')) as T;
   const markerExists = (name: string): boolean => existsSync(markerPath(name));
+
   const waitForAny = async (names: readonly string[], timeoutMs = 2_000): Promise<string> => {
     const deadline = performance.now() + timeoutMs;
+
     while (performance.now() < deadline) {
       const found = names.find(markerExists);
+
       if (found !== undefined) return found;
       await Bun.sleep(10);
     }
+
     throw new Error('timed out waiting for child protocol marker: ' + names.join(' or '));
   };
+
   const childSource = (role: 'owner' | 'candidate' | 'fresh' | 'fault'): string => `
     const role = ${JSON.stringify(role)};
     const root = ${JSON.stringify(root)};
@@ -286,38 +296,46 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
       process.exitCode = 1;
     }
   `;
+
   const launch = (role: 'owner' | 'candidate' | 'fresh' | 'fault') => {
     const child = spawn(process.execPath, ['--eval', childSource(role)], {
       cwd: process.cwd(),
       env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
     const terminal = once(child, 'close').then((event) => ({ event, stdout: () => stdout, stderr: () => stderr }));
+
     return { child, terminal };
   };
+
   const identity = (
     stats: { readonly dev: number | bigint; readonly ino: number | bigint } | undefined,
   ): { dev: string; ino: string } | null =>
     stats === undefined ? null : { dev: String(stats.dev), ino: String(stats.ino) };
+
   let owner: ReturnType<typeof launch> | undefined;
   let candidate: ReturnType<typeof launch> | undefined;
   let fresh: ReturnType<typeof launch> | undefined;
   let fault: ReturnType<typeof launch> | undefined;
   let passed = false;
+
   try {
     if (phase === 'live') {
       owner = launch('owner');
       const ownerReady = await waitForAny(['owner-ready', 'owner-error']);
+
       if (ownerReady === 'owner-error')
         throw new Error('owner child failed: ' + JSON.stringify(readMarker('owner-error')));
       const originalLock = readMarker<{ lock: { dev: string; ino: string } }>('owner-ready').lock;
 
       candidate = launch('candidate');
       const candidateDone = await waitForAny(['candidate-done', 'candidate-error']);
+
       if (candidateDone === 'candidate-error')
         throw new Error('candidate child failed: ' + JSON.stringify(readMarker('candidate-error')));
       const denial = readMarker<{ callbackEntered: boolean; name: string; code: string }>('candidate-denied');
@@ -336,17 +354,21 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
 
       writeMarker('release-owner', {});
       const ownerWindow = await waitForAny(['owner-unlinked', 'owner-error']);
+
       if (ownerWindow !== 'owner-unlinked')
         throw new Error('owner failed before the one release unlink: ' + JSON.stringify(readMarker('owner-error')));
+
       const release = readMarker<{ lock: { dev: string; ino: string }; guard: { dev: string; ino: string } }>(
         'owner-unlinked',
       );
+
       expect(release.lock).toEqual(originalLock);
       expect(release.guard).not.toBeNull();
       expect(identity(lstatSync(guardPath, { bigint: true }))).toEqual(release.guard);
       expect(lstatSync(lockPath, { throwIfNoEntry: false })).toBeUndefined();
       writeMarker('continue-owner', {});
       const ownerDone = await waitForAny(['owner-done', 'owner-error']);
+
       if (ownerDone === 'owner-error')
         throw new Error('owner release failed: ' + JSON.stringify(readMarker('owner-error')));
       const ownerTerminal = await owner.terminal;
@@ -357,24 +379,29 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
     } else if (phase === 'fresh') {
       fresh = launch('fresh');
       const freshDone = await waitForAny(['fresh-done', 'fresh-error']);
+
       if (freshDone === 'fresh-error')
         throw new Error('fresh create failed: ' + JSON.stringify(readMarker('fresh-error')));
       expect(markerExists('fresh-gate-created')).toBe(true);
       const gate = readMarker<{ guard: { dev: string; ino: string } }>('fresh-gate-created').guard;
+
       const opened = readMarker<{
         beforeGuard: { dev: string; ino: string } | null;
         afterGuard: { dev: string; ino: string } | null;
         lock: { dev: string; ino: string };
         pathLock: { dev: string; ino: string };
       }>('fresh-exclusive-open');
+
       const payload = readMarker<{
         lock: { dev: string; ino: string };
         pathLock: { dev: string; ino: string };
         guard: { dev: string; ino: string };
       }>('fresh-payload-published');
+
       const entered = readMarker<{ guard: { dev: string; ino: string } | null; lock: { dev: string; ino: string } }>(
         'fresh-callback',
       );
+
       expect(opened.beforeGuard).toEqual(gate);
       expect(opened.afterGuard).toEqual(gate);
       expect(payload.guard).toEqual(gate);
@@ -391,9 +418,11 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
     } else {
       fault = launch('fault');
       const faultDone = await waitForAny(['fault-result', 'fault-error']);
+
       if (faultDone === 'fault-error')
         console.error('dual cleanup fault child failed: ' + JSON.stringify(readMarker('fault-error')));
       expect(faultDone).toBe('fault-result');
+
       const faultResult = readMarker<{
         callbackCount: number;
         lockRestored: boolean;
@@ -409,6 +438,7 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
         guardOwnerCreated: { identity: { dev: string; ino: string }; bytes: string };
         guardQuarantineWindow: { identity: { dev: string; ino: string }; ownerBytes: string };
       }>('fault-result');
+
       expect(faultResult.callbackCount).toBe(1);
       expect(faultResult.lockRestored).toBe(true);
       expect(faultResult.guardRetained).toBe(true);
@@ -425,9 +455,11 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
       expect(faultTerminal.event).toEqual([0, null]);
       expect(faultTerminal.stderr()).toBe('');
     }
+
     passed = true;
   } finally {
     if (owner && !markerExists('release-owner')) writeMarker('release-owner', {});
+
     if (owner && !markerExists('continue-owner')) writeMarker('continue-owner', {});
     await Promise.allSettled([
       ...(owner ? [owner.terminal] : []),
@@ -435,6 +467,7 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
       ...(fresh ? [fresh.terminal] : []),
       ...(fault ? [fault.terminal] : []),
     ]);
+
     if (passed && phase !== 'fault') rmSync(root, { recursive: true, force: true });
     else console.error(`preserved ${phase} lock guard fixture root: ${root}`);
   }
@@ -452,17 +485,20 @@ linuxTest('an entered release refuses pending quarantine without becoming admiss
   let failure: unknown;
   let ownedBytes: Buffer<ArrayBuffer> | undefined;
   let ownedIdentity: Identity | undefined;
+
   try {
     result = access.withExclusiveLock('data/entered', 'entered release quarantine refusal', () => {
       calls += 1;
       ownedBytes = readFileSync(lockPath);
       ownedIdentity = identity(lockPath);
       writeFileSync(quarantinePath, quarantineBytes, { flag: 'wx' });
+
       return 'withheld after release refusal';
     });
   } catch (error) {
     failure = error;
   }
+
   if (ownedBytes === undefined || ownedIdentity === undefined)
     throw new Error('entered operation did not capture its owned lock');
   expect(calls).toBe(1);
@@ -477,6 +513,7 @@ linuxTest('an entered release refuses pending quarantine without becoming admiss
 
 function identity(filePath: string): Identity {
   const stats = lstatSync(filePath);
+
   return { dev: stats.dev, ino: stats.ino };
 }
 
@@ -493,12 +530,16 @@ function nativeBinding(): NativeBinding {
   const entry = nativeRequire.resolve('@openclaw/fs-safe');
   const packageRoot = path.resolve(path.dirname(entry), '..');
   const nativeModule: unknown = nativeRequire(path.join(packageRoot, 'dist', 'native.js'));
+
   if (typeof nativeModule !== 'object' || nativeModule === null || !('getNativeBinding' in nativeModule))
     throw new TypeError('fs-safe native module has no binding accessor');
+
   if (typeof nativeModule.getNativeBinding !== 'function')
     throw new TypeError('fs-safe native binding accessor is invalid');
   const binding: unknown = nativeModule.getNativeBinding.call(nativeModule);
+
   if (!isNativeBinding(binding)) throw new TypeError('fs-safe native binding has no no-replace rename');
+
   return binding;
 }
 
@@ -511,14 +552,17 @@ function interleaveAfterRealRename(
   const original = binding.renameNoReplace;
   const quarantineNames: string[] = [];
   let interleaved = false;
+
   const replacement = (...args: NativePathArgs): void => {
     const [, sourceName, , targetName] = args;
+
     const matches =
       !interleaved &&
       (target.enabled?.() ?? true) &&
       sourceName === target.source &&
       targetName.startsWith(target.prefix) &&
       targetName.endsWith(target.suffix);
+
     if (matches) {
       interleaved = true;
       beforeRename(targetName);
@@ -529,8 +573,10 @@ function interleaveAfterRealRename(
       original(...args);
     }
   };
+
   if (!Reflect.set(binding, 'renameNoReplace', replacement))
     throw new Error('attested fs-safe native binding does not permit scoped interleaving');
+
   return {
     restore: () => {
       if (!Reflect.set(binding, 'renameNoReplace', original))
@@ -565,10 +611,12 @@ linuxTest(
     let quarantineIdentity: Identity | undefined;
     let quarantineBytes: Buffer<ArrayBuffer> | undefined;
     let passed = false;
+
     const captureGuardBeforeRename = (): void => {
       guardBytes = readFileSync(path.join(guardPath, 'owner.json'));
       guardIdentity = identity(guardPath);
     };
+
     const fault = interleaveAfterRealRename(
       native,
       { source: lockName, prefix: '.' + lockName + '.', suffix: '.reclaimed' },
@@ -577,15 +625,18 @@ linuxTest(
         const quarantinePath = path.join(parent, quarantineName);
         quarantineIdentity = identity(quarantinePath);
         quarantineBytes = readFileSync(quarantinePath);
+
         try {
           contender.withExclusiveLock('data/ordinary', 'ordinary quarantine peer', () => {
             peerCalls += 1;
+
             return 'must remain blocked while owner release is in progress';
           });
           peerReturned = true;
         } catch (error) {
           peerError = error;
         }
+
         if (
           lockBytes === undefined ||
           lockIdentity === undefined ||
@@ -607,6 +658,7 @@ linuxTest(
           callbackCalls += 1;
           lockBytes = readFileSync(lockPath);
           lockIdentity = identity(lockPath);
+
           return 'owner callback result';
         });
       } catch (error) {
@@ -615,7 +667,9 @@ linuxTest(
 
       expect(fault.quarantineNames()).toHaveLength(1);
       const quarantineName = fault.quarantineNames()[0];
+
       if (quarantineName === undefined) throw new Error('ordinary lock rename did not expose its quarantine name');
+
       if (
         lockBytes === undefined ||
         lockIdentity === undefined ||
@@ -639,6 +693,7 @@ linuxTest(
       expect(
         contender.withExclusiveLock('data/ordinary', 'ordinary fresh contender', () => {
           freshCalls += 1;
+
           return 'admitted after release';
         }),
       ).toBe('admitted after release');
@@ -648,6 +703,7 @@ linuxTest(
       passed = true;
     } finally {
       fault.restore();
+
       if (passed) rmSync(root, { recursive: true, force: true });
       else console.error(`preserved ordinary lock quarantine contention fixture root: ${root}`);
     }
@@ -676,10 +732,12 @@ linuxTest('a release-guard quarantine during release denies admission as content
   let quarantineIdentity: Identity | undefined;
   let quarantineOwnerBytes: Buffer<ArrayBuffer> | undefined;
   let passed = false;
+
   const captureGuardBeforeRename = (): void => {
     guardBytes = readFileSync(path.join(guardPath, 'owner.json'));
     guardIdentity = identity(guardPath);
   };
+
   const fault = interleaveAfterRealRename(
     native,
     { source: guardName, prefix: '.' + guardName + '.', suffix: '.released', enabled: () => callbackCalls === 1 },
@@ -688,15 +746,18 @@ linuxTest('a release-guard quarantine during release denies admission as content
       const quarantinePath = path.join(parent, quarantineName);
       quarantineIdentity = identity(quarantinePath);
       quarantineOwnerBytes = readFileSync(path.join(quarantinePath, 'owner.json'));
+
       try {
         contender.withExclusiveLock('data/guard-release', 'release quarantine peer', () => {
           peerCalls += 1;
+
           return 'must remain blocked while owner release is in progress';
         });
         peerReturned = true;
       } catch (error) {
         peerError = error;
       }
+
       if (guardBytes === undefined || guardIdentity === undefined)
         throw new Error('owner reclaim guard snapshot is incomplete during the interleave');
       expect(quarantineIdentity).toEqual(guardIdentity);
@@ -709,6 +770,7 @@ linuxTest('a release-guard quarantine during release denies admission as content
     try {
       ownerResult = owner.withExclusiveLock('data/guard-release', 'release quarantine owner', () => {
         callbackCalls += 1;
+
         return 'owner callback result';
       });
     } catch (error) {
@@ -717,7 +779,9 @@ linuxTest('a release-guard quarantine during release denies admission as content
 
     expect(fault.quarantineNames()).toHaveLength(1);
     const quarantineName = fault.quarantineNames()[0];
+
     if (quarantineName === undefined) throw new Error('reclaim guard rename did not expose its quarantine name');
+
     if (guardBytes === undefined || guardIdentity === undefined)
       throw new Error('owner reclaim guard snapshot is incomplete');
     expect(ownerError).toBeUndefined();
@@ -736,6 +800,7 @@ linuxTest('a release-guard quarantine during release denies admission as content
     expect(
       contender.withExclusiveLock('data/guard-release', 'guard release fresh contender', () => {
         freshCalls += 1;
+
         return 'admitted after release';
       }),
     ).toBe('admitted after release');
@@ -745,6 +810,7 @@ linuxTest('a release-guard quarantine during release denies admission as content
     passed = true;
   } finally {
     fault.restore();
+
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`preserved release guard quarantine contention fixture root: ${root}`);
   }

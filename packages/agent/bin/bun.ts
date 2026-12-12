@@ -30,6 +30,7 @@ interface ExecutionBudget {
   cleanupTimeout(): number;
   child(duration: number, reserve?: number): ExecutionBudget;
 }
+
 interface CommandResult {
   status: number | null;
   signal?: NodeJS.Signals | null;
@@ -38,6 +39,7 @@ interface CommandResult {
   stdout?: string | Buffer | null;
   stderr?: string | Buffer | null;
 }
+
 interface TrackedCommandResult extends CommandResult {
   timedOut?: boolean | undefined;
   timeoutMs?: number | undefined;
@@ -51,20 +53,27 @@ interface TrackedCommandResult extends CommandResult {
   diagnosticLabel?: string | undefined;
   elapsedMs?: number | undefined;
 }
+
 type TerminalCommandResult = TrackedCommandResult & { status: number };
+
 interface CleanupResult {
   status?: number | null;
   signal?: NodeJS.Signals | null;
   error?: NodeJS.ErrnoException;
 }
+
 type TimeoutCleanup = (pid: number, timeout: number) => CleanupResult | undefined;
+
 type PinnedSpawnOptions = import('node:child_process').SpawnSyncOptions & { detached?: boolean };
+
 type PinnedSpawn = (command: string, args: readonly string[], options: PinnedSpawnOptions) => CommandResult;
+
 type BoundedSpawnOptions = PinnedSpawnOptions & {
   budget?: ExecutionBudget | undefined;
   diagnostics?: boolean | undefined;
   coverageReviewPolicy?: CoverageReviewClockPolicy | undefined;
 };
+
 type CoverageReviewClockPolicy = {
   maximum_ms: number;
   report_reserve_ms: 30000;
@@ -73,6 +82,7 @@ type CoverageReviewClockPolicy = {
   ancestor_duration_ms: string | null;
   ancestor_expiry_ms: string | null;
 };
+
 interface BunOptions {
   root?: string;
   env?: NodeJS.ProcessEnv;
@@ -90,6 +100,7 @@ interface BunOptions {
 
 function errorCode(error: unknown): string | undefined {
   const code = errorProperty(error, 'code');
+
   return typeof code === 'string' ? code : undefined;
 }
 
@@ -99,11 +110,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function manifestRecord(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('Bun manifest must contain JSON objects.');
+
   return value;
 }
 
 function parseManifest(bytes: string): Record<string, unknown> {
   const value: unknown = JSON.parse(bytes);
+
   return manifestRecord(value);
 }
 
@@ -115,8 +128,10 @@ export function readStandalonePackage(
 ): (StandaloneRuntime & { manifest: Record<string, unknown> }) | null {
   const root = env.VIDA_STANDALONE_ROOT;
   const executable = env.VIDA_STANDALONE_EXECUTABLE;
+
   if (root === undefined && executable === undefined) return null;
   const invalidMarkers = 'Embedded runtime markers do not match the executing pinned Bun payload.';
+
   if (
     typeof process.versions.bun !== 'string' ||
     env.BUN_BE_BUN !== '1' ||
@@ -128,23 +143,32 @@ export function readStandalonePackage(
   )
     throw new Error(invalidMarkers);
   const executing = realpathSync.native(process.execPath);
+
   if (executable !== process.execPath && realpathSync.native(executable) !== executing) throw new Error(invalidMarkers);
+
   for (let current = root; ; current = path.dirname(current)) {
     const info = lstatSync(current);
+
     if (!info.isDirectory() || info.isSymbolicLink())
       throw new Error('Embedded package root must be a non-link directory.');
+
     if (current === path.dirname(current)) break;
   }
+
   const manifest = parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8'));
+
   if (manifest.name !== 'vida-agent') throw new Error('Embedded package identity differs.');
   const pin = readPin(root);
   assertManifestPin(manifest, pin);
+
   if (pin !== process.versions.bun) throw new Error('Embedded runtime pin differs.');
+
   return { root, executable: executing, manifest };
 }
 
 export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): StandaloneRuntime | null {
   const selected = readStandalonePackage(env);
+
   return selected && { root: selected.root, executable: selected.executable };
 }
 
@@ -154,21 +178,27 @@ export function standaloneEnvironment(env: NodeJS.ProcessEnv = process.env): Nod
 
 function copyRuntimeEnvironment(env: NodeJS.ProcessEnv, embedded: boolean): NodeJS.ProcessEnv {
   const next = { ...env };
+
   if (!embedded) return next;
+
   for (const key of Object.keys(next))
     if (['NODE_OPTIONS', 'BUN_OPTIONS'].includes(key.toUpperCase())) delete next[key];
   next.BUN_BE_BUN = '1';
+
   return next;
 }
 
 export function readPin(root: string = bundleRoot): string {
   const file = path.join(root, '.bun-version');
   const identity = lstatSync(file);
+
   if (!identity.isFile() || identity.isSymbolicLink()) throw new Error('Bun pin must be a regular non-link file.');
   const pin = readFileSync(file, 'utf8').trim();
+
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(pin)) {
     throw new Error('.bun-version must contain one exact stable Bun version.');
   }
+
   return pin;
 }
 
@@ -190,9 +220,12 @@ export function assertManifestPin(manifest: Record<string, unknown>, pin: string
 
 function pinStageStatus(file: string, identity: Pick<BigIntStats, 'dev' | 'ino'>) {
   const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+
   if (current === undefined) return 'missing';
+
   if (!current.isFile() || current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino)
     return 'identity-mismatch';
+
   return 'match';
 }
 
@@ -200,17 +233,22 @@ export function syncPin(root: string = bundleRoot): boolean {
   const pin = readPin(root);
   const file = path.join(root, 'package.json');
   let ancestor = path.resolve(root);
+
   for (;;) {
     if (lstatSync(ancestor).isSymbolicLink()) throw new Error('Bun manifest root contains a symbolic link.');
     const parent = path.dirname(ancestor);
+
     if (parent === ancestor) break;
     ancestor = parent;
   }
+
   const identity = lstatSync(file);
+
   if (!identity.isFile() || identity.isSymbolicLink()) throw new Error('Bun manifest must be a regular file.');
   const before = readFileSync(file, 'utf8');
   const manifest = parseManifest(before);
   const engines = manifestEngines(manifest);
+
   if (manifest.packageManager === `bun@${pin}` && engines.bun === pin) return false;
   manifest.packageManager = `bun@${pin}`;
   manifest.engines = { ...engines, bun: pin };
@@ -220,6 +258,7 @@ export function syncPin(root: string = bundleRoot): boolean {
   let ownsTemporary = false;
   let stageIdentity: Pick<BigIntStats, 'dev' | 'ino'> | undefined;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     descriptor = openSync(temporary, 'wx', identity.mode & 0o777);
     ownsTemporary = true;
@@ -229,6 +268,7 @@ export function syncPin(root: string = bundleRoot): boolean {
     closeSync(descriptor);
     descriptor = undefined;
     const current = lstatSync(file);
+
     if (
       !current.isFile() ||
       current.isSymbolicLink() ||
@@ -239,6 +279,7 @@ export function syncPin(root: string = bundleRoot): boolean {
     ) {
       throw new Error('Bun pin or manifest changed during synchronization; retry against the current files.');
     }
+
     if (pinStageStatus(temporary, stageIdentity) !== 'match')
       throw new Error('Bun staged manifest identity changed during synchronization; no replacement permitted.');
     renameSync(temporary, file);
@@ -254,30 +295,38 @@ export function syncPin(root: string = bundleRoot): boolean {
         },
         () => {
           if (!ownsTemporary) return;
+
           if (stageIdentity === undefined) return 'indeterminate';
           const status = pinStageStatus(temporary, stageIdentity);
+
           if (status !== 'match') return status;
           unlinkSync(temporary);
+
           return 'removed';
         },
       ],
       primaryFailure,
     );
   }
+
   return true;
 }
 
 export function findNpmCli(node: string = process.execPath): string {
   const directory = path.dirname(realpathSync(node));
+
   const candidates = [
     path.join(directory, 'node_modules/npm/bin/npm-cli.js'),
     path.resolve(directory, '../lib/node_modules/npm/bin/npm-cli.js'),
     path.resolve(directory, '../share/nodejs/npm/bin/npm-cli.js'),
   ];
+
   const found = candidates.find(
     (file) => file && path.basename(file) === 'npm-cli.js' && existsSync(file) && statSync(file).isFile(),
   );
+
   if (!found) throw new Error('Pinned Bun bootstrap requires Node.js with npm installed.');
+
   return found;
 }
 
@@ -298,6 +347,7 @@ function succeeded(result: TrackedCommandResult, label: string): string {
     const diagnostic = result.timedOut
       ? ` Timed out after ${result.timeoutMs} ms${result.cleanupAttempted ? '; process-tree cleanup was attempted' : ''}. Cleanup outcome: ${result.cleanupOutcome ?? 'unknown'}.`
       : '';
+
     const error = Object.assign(
       new Error(`${label} failed${result.signal ? ` (${result.signal})` : ''}.${diagnostic}`),
       {
@@ -306,21 +356,26 @@ function succeeded(result: TrackedCommandResult, label: string): string {
         cause: result.error,
       },
     );
+
     throw error;
   }
+
   return String(result.stdout ?? '').trim();
 }
 
 function cleanupTimedOutProcessTree(result: TrackedCommandResult, cleanup: TimeoutCleanup = defaultTimeoutCleanup) {
   if (!result?.pid) return { attempted: false, outcome: 'unknown' };
+
   try {
     const observation = cleanup(result.pid, result.cleanupTimeoutMs ?? 30_000);
+
     const outcome =
       observation?.error || observation?.signal || nonzeroIntegerStatus(observation?.status)
         ? 'failed'
         : observation?.status === 0
           ? 'command_succeeded'
           : 'unknown';
+
     return { attempted: true, outcome, status: observation?.status, error_code: errorCode(observation?.error) };
   } catch (error: unknown) {
     return { attempted: true, outcome: 'failed', error_code: errorCode(error) };
@@ -335,21 +390,26 @@ function defaultTimeoutCleanup(pid: number, timeout = 30_000): CleanupResult | u
       timeout,
     });
   }
+
   process.kill(-pid, 'SIGKILL');
+
   return undefined; // A sent signal is not observed process-tree termination.
 }
 
 function executionCeiling(env: NodeJS.ProcessEnv): { duration: number; expiry: number } {
   const duration = env.VIDA_PINNED_COMMAND_BUDGET_MS;
   const expiry = env.VIDA_PINNED_COMMAND_DEADLINE_MS;
+
   for (const value of [duration, expiry])
     if (value !== undefined && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))))
       throw new Error('Invalid inherited pinned command budget.');
+
   return {
     duration: duration === undefined ? Infinity : Number(duration),
     expiry: expiry === undefined ? Infinity : Number(expiry),
   };
 }
+
 const inherited = executionCeiling(process.env);
 const inheritedDeadline = performance.now() + Math.min(inherited.duration, inherited.expiry - Date.now());
 
@@ -359,10 +419,12 @@ export function writeDiagnosticSync(
 ): void {
   const bytes = Buffer.from(value);
   let confirmedBytes = 0;
+
   while (confirmedBytes < bytes.length) {
     try {
       const remaining = bytes.length - confirmedBytes;
       const written = write(2, bytes, confirmedBytes, remaining);
+
       if (!Number.isInteger(written) || written <= 0 || written > remaining)
         throw new Error('Diagnostic output returned an invalid byte count.');
       confirmedBytes += written;
@@ -382,19 +444,23 @@ export function executionBudget(timeoutMs = Infinity, reserveMs = 1_000, parentD
   )
     throw new Error('Execution budget and reserve must be bounded integer durations.');
   const deadline = Math.min(performance.now() + timeoutMs, inheritedDeadline, parentDeadline);
+
   return {
     deadline,
     remaining(maximum = timeoutMs) {
       if (!(Number.isSafeInteger(maximum) || maximum === Infinity) || maximum <= 0)
         throw new Error('Child allowance must be a positive integer duration.');
       const remaining = Math.floor(Math.min(maximum, deadline - performance.now() - reserveMs));
+
       if (remaining <= 0) throw new Error('Execution budget exhausted before child launch.');
+
       return remaining;
     },
     cleanupTimeout() {
       // The existing reserve covers both cleanup and reporting. Cleanup cannot
       // spend the report half, even when the child returns after its allowance.
       if (reserveMs === 0) return Math.max(0, Math.floor(deadline - performance.now()));
+
       return Math.max(
         0,
         Math.min(Math.floor(reserveMs / 2), Math.floor(deadline - performance.now() - Math.ceil(reserveMs / 2))),
@@ -415,16 +481,19 @@ export function boundedSpawnSync(
   cleanup: TimeoutCleanup = defaultTimeoutCleanup,
 ): TrackedCommandResult {
   const { budget, diagnostics = false, timeout = Infinity, coverageReviewPolicy, ...spawnOptions } = options;
+
   if (!(Number.isSafeInteger(timeout) || timeout === Infinity) || timeout <= 0)
     throw new Error('Child allowance must be a positive integer duration.');
   const environment = options.env ?? process.env;
   const ceiling = executionCeiling(environment);
+
   const allowance = Math.min(
     timeout,
     ceiling.duration,
     ceiling.expiry - Date.now(),
     inheritedDeadline - performance.now(),
   );
+
   if (allowance <= 0) throw new Error('Execution budget exhausted before child launch.');
   const timeoutMs = budget ? budget.remaining(Math.floor(allowance)) : Math.floor(allowance);
   const issuedAt = Date.now();
@@ -433,16 +502,19 @@ export function boundedSpawnSync(
   const childEnvironment: NodeJS.ProcessEnv = { ...environment, VIDA_COVERAGE_REVIEW_CLOCK_POLICY: undefined };
   // A finite launch needs a separate group for its own timeout cleanup.
   const inheritProcessGroup = process.platform === 'linux' && timeoutMs === Infinity && spawnOptions.detached === false;
+
   const childOptions: PinnedSpawnOptions = {
     ...spawnOptions,
     env: childEnvironment,
     killSignal: 'SIGKILL',
     detached: process.platform !== 'win32' && !inheritProcessGroup,
   };
+
   if (Number.isFinite(timeoutMs)) {
     childOptions.timeout = timeoutMs;
     childEnvironment.VIDA_PINNED_COMMAND_BUDGET_MS = String(timeoutMs);
     childEnvironment.VIDA_PINNED_COMMAND_DEADLINE_MS = String(childDeadline);
+
     if (coverageReviewPolicy)
       childEnvironment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY = JSON.stringify({
         ...coverageReviewPolicy,
@@ -451,17 +523,21 @@ export function boundedSpawnSync(
         issued_at_ms: issuedAt,
       });
   }
+
   const result: TrackedCommandResult = spawn(command, args, childOptions);
   result.childElapsedMs = performance.now() - started;
+
   if (result?.error?.code === 'ETIMEDOUT') {
     result.timedOut = true;
     result.timeoutMs = timeoutMs;
     result.cleanupTimeoutMs = budget ? Math.min(30_000, budget.cleanupTimeout()) : 30_000;
     const cleanupStarted = performance.now();
+
     const observation =
       result.cleanupTimeoutMs > 0 && !inheritProcessGroup
         ? cleanupTimedOutProcessTree(result, cleanup)
         : { attempted: false, outcome: 'unknown', status: undefined, error_code: undefined };
+
     result.cleanupAttempted = observation.attempted;
     result.cleanupOutcome = observation.outcome;
     result.cleanupStatus = observation.status;
@@ -469,7 +545,9 @@ export function boundedSpawnSync(
     result.cleanupElapsedMs = performance.now() - cleanupStarted;
     result.diagnosticLabel = label;
   }
+
   result.elapsedMs = performance.now() - started;
+
   if (diagnostics) {
     try {
       writeDiagnosticSync(
@@ -493,9 +571,11 @@ export function boundedSpawnSync(
       const error = result.error
         ? new AggregateError([result.error, outputError], 'Child observation and diagnostic output failed.')
         : new Error('Child observation and diagnostic output failed.', { cause: outputError });
+
       throw Object.assign(error, { outputError, result });
     }
   }
+
   return result;
 }
 
@@ -530,6 +610,7 @@ export function requireTerminalCommand(
         cleanup_error_code: result?.cleanupErrorCode ?? null,
       })}`,
     );
+
   return result;
 }
 
@@ -546,9 +627,11 @@ export function pinnedEnvironment(
   const inheritedCache = env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
   // Derived namespaces follow the actual copy. Explicit custom paths and Bun's
   // supported empty and "0" disable settings remain caller-selected; no cache is cleared.
+
   const inheritedDefault =
     typeof inheritedCache === 'string' &&
     /[\\/]\.tmp[\\/]vida-bun-cache[\\/][^\\/]+[\\/]\d+\.\d+\.\d+$/.test(inheritedCache);
+
   if (inheritedCache === undefined || inheritedDefault) {
     const installedPackage = canonical.split(path.sep).includes('node_modules');
     next.BUN_RUNTIME_TRANSPILER_CACHE_PATH = path.join(
@@ -559,27 +642,34 @@ export function pinnedEnvironment(
       pin,
     );
   }
+
   const keys = Object.keys(env).filter((name) =>
     process.platform === 'win32' ? name.toUpperCase() === 'PATH' : name === 'PATH',
   );
+
   const key = keys.includes('PATH') ? 'PATH' : (keys[0] ?? 'PATH');
+
   for (const duplicate of keys) delete next[duplicate];
   let commandDirectory = path.dirname(executable);
   // npm can name the native Linux executable bun.exe. Its verified .bin/bun
   // alias lets nested shell commands keep using the same exact executable.
   const npmCommandDirectory = path.resolve(commandDirectory, '../../.bin');
   const npmCommand = path.join(npmCommandDirectory, process.platform === 'win32' ? 'bun.exe' : 'bun');
+
   try {
     if (realpathSync(npmCommand) === realpathSync(executable)) commandDirectory = npmCommandDirectory;
   } catch {
     /* Non-npm executables retain their own command directory. */
   }
+
   next[key] = `${commandDirectory}${path.delimiter}${env[key] ?? ''}`;
+
   return next;
 }
 
 function environmentVariableKey(env: NodeJS.ProcessEnv, preferred: string, foldCase: boolean): string {
   const keys = Object.keys(env).filter((key) => (foldCase ? key.toUpperCase() === preferred : key === preferred));
+
   return keys.includes(preferred) ? preferred : (keys[0] ?? preferred);
 }
 
@@ -611,6 +701,7 @@ function probeBunVersion(
 
 function resolveSelectedBunExecutable(options: BunOptions, context: BunResolutionContext, pin: string): string {
   const { root, env, spawn, cleanup } = context;
+
   const executable = options.executable
     ? String(options.executable).trim()
     : succeeded(
@@ -634,24 +725,31 @@ function resolveSelectedBunExecutable(options: BunOptions, context: BunResolutio
         ),
         'Exact Bun package resolution (npm)',
       );
+
   if (!path.isAbsolute(executable) || /[\r\n\0]/.test(executable)) {
     throw new Error('Bun resolution did not return one absolute executable path.');
   }
+
   const version = probeBunVersion(executable, 'Resolved Bun version check', context, options.budget);
+
   if (version !== pin) throw new Error(`Resolved Bun is ${version}; .bun-version requires ${pin}.`);
+
   return executable;
 }
 
 function resolveEmbeddedBun(embedded: StandaloneRuntime, options: BunOptions): string {
   if (options.root && realpathSync(options.root) !== embedded.root)
     throw new Error('Embedded runtime package root differs.');
+
   if (options.executable && realpathSync(options.executable) !== embedded.executable)
     throw new Error('Embedded runtime executable differs.');
+
   return embedded.executable;
 }
 
 export function resolvePinnedBun(options: BunOptions = {}): string {
   const embedded = standaloneRuntime(options.env ?? process.env);
+
   if (embedded) return resolveEmbeddedBun(embedded, options);
   const root = options.root ?? bundleRoot;
   const pin = readPin(root);
@@ -660,21 +758,28 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
   const env = options.env ?? process.env;
   const cleanup = options.cleanup ?? defaultTimeoutCleanup;
   const resolution = { root, env, spawn, cleanup };
+
   if (!options.executable && options.node === undefined && typeof process.versions.bun === 'string') {
     const version = probeBunVersion(process.execPath, 'Bun host version check', resolution, options.budget);
+
     if (version !== pin) throw new Error(`Bun host is ${version}; .bun-version requires ${pin}.`);
+
     return process.execPath;
   }
+
   if (!options.executable) {
     const pathKey = environmentVariableKey(env, 'PATH', process.platform === 'win32');
     const extensionKey = environmentVariableKey(env, 'PATHEXT', true);
+
     const extensions =
       process.platform === 'win32'
         ? String(env[extensionKey] ?? '.COM;.EXE')
             .split(';')
             .filter((extension) => /^\.(exe|com)$/i.test(extension))
         : [''];
+
     let discovered: string | undefined;
+
     for (const directory of String(env[pathKey] ?? '')
       .split(path.delimiter)
       .filter(Boolean)) {
@@ -684,18 +789,23 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
           process.platform === 'win32' ? directory.replace(/^"(.*)"$/, '$1') : directory,
           `bun${extension}`,
         );
+
         try {
           if (statSync(candidate).isFile()) discovered = realpathSync(candidate);
         } catch {
           /* Missing PATH entries fall through to the exact npm resolver. */
         }
+
         if (discovered) break;
       }
+
       if (discovered) break;
     }
+
     if (discovered && path.isAbsolute(discovered) && !/[\r\n\0]/.test(discovered)) {
       try {
         const version = probeBunVersion(discovered, 'PATH Bun version check', resolution, options.budget);
+
         if (version === pin) return discovered;
       } catch (error: unknown) {
         if (errorProperty(error, 'timedOut')) throw error;
@@ -703,14 +813,17 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
       }
     }
   }
+
   if (options.node === undefined && !options.executable) {
     throw new Error('No Bun runtime matching .bun-version was found; run this launcher with the pinned Bun runtime.');
   }
+
   return resolveSelectedBunExecutable(options, resolution, pin);
 }
 
 function normalizedEntryPath(base: string, entry: string): string {
   const resolved = path.resolve(base, entry);
+
   try {
     return realpathSync(resolved);
   } catch {
@@ -724,15 +837,21 @@ function coverageInvocationMode(
   cwd: string,
 ): 'current' | 'published' | undefined {
   const entry = args[0];
+
   if (!entry) return undefined;
   const selectedEntry = normalizedEntryPath(cwd, entry);
+
   const supportedEntries = [
     normalizedEntryPath(root, 'tooling/run-bun-coverage.ts'),
     normalizedEntryPath(root, '../../tooling/agent/run-coverage.ts'),
   ];
+
   if (!supportedEntries.includes(selectedEntry)) return undefined;
+
   if (args.length === 1) return 'current';
+
   if (args.length === 2 && args[1] === '--published-baseline=b549951') return 'published';
+
   return undefined;
 }
 
@@ -755,12 +874,15 @@ function coverageIterationBudget(
   const isCoverageEntry = mode !== undefined;
   const requestedMaximum = options.timeoutMs === undefined ? Infinity : options.timeoutMs;
   const maximum = isCoverageEntry ? Math.min(requestedMaximum, 300_000) : requestedMaximum;
+
   const budget = isCoverageEntry
     ? options.budget
       ? options.budget.child(maximum, 0)
       : executionBudget(maximum, 0)
     : undefined;
+
   const environment = options.env ?? process.env;
+
   return {
     maximum,
     budget,
@@ -775,6 +897,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   const env = options.env ?? process.env;
   const embedded = standaloneRuntime(env);
   const root = options.root ?? embedded?.root ?? bundleRoot;
+
   if (embedded?.root !== root) checkManifest(root, readPin(root));
   const spawn = options.spawn ?? spawnSync;
   const cleanup = options.cleanup ?? defaultTimeoutCleanup;
@@ -786,6 +909,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   const resolution = { ...options, root, spawn, env, cleanup, budget };
   const executable = embedded ? resolveEmbeddedBun(embedded, resolution) : resolvePinnedBun(resolution);
   const timeoutMs = budget.remaining(maximum);
+
   const result = boundedSpawnSync(
     spawn,
     executable,
@@ -808,11 +932,14 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
     'Pinned Bun command',
     cleanup,
   );
+
   if (result.error || result.signal || !Number.isInteger(result.status)) {
     succeeded(result, 'Pinned Bun command');
   }
   // The existing terminal boundary above rejects a non-integer status.
+
   if (typeof result.status !== 'number') throw new Error('Pinned Bun returned no terminal status.');
+
   return result.status;
 }
 

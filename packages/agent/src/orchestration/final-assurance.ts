@@ -8,7 +8,7 @@ import type { HostStateStore, WorkState, WorkIdentity, StateVersion, HostStateSn
 import { completedSourceJournalObservationMatches } from '../host-state.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
-import { snapshotAdmittedTaskSources } from './scoped-source-snapshot.js';
+import { snapshotAdmittedTaskSources, type ScopedSourceEntry } from './scoped-source-snapshot.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseObservedValidatorVerdict } from './observed-validation.js';
@@ -23,6 +23,7 @@ export type { CorrectiveAuthorityLineage };
 const text = z.string().min(1).max(512);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const perspectives = ['correctness', 'security', 'assurance'] as const;
+
 const prerequisiteKinds = [
   'source_plan',
   'platform_knowledge',
@@ -30,6 +31,7 @@ const prerequisiteKinds = [
   'change_impact_pre',
   'documentation_validation',
 ] as const;
+
 export const lifecyclePreparationObservationSchema = z
   .object({
     schema: z.literal('LifecyclePreparationObservation/v1'),
@@ -49,6 +51,7 @@ export const lifecyclePreparationObservationSchema = z
     gaps: z.array(text),
   })
   .strict();
+
 export const correctiveAssignmentAuthorizationSchema = z
   .object({
     schema: z.literal('CorrectiveAssignmentAuthorization/v1'),
@@ -74,6 +77,7 @@ export const correctiveAssignmentAuthorizationSchema = z
     base_run_id: text,
   })
   .strict();
+
 type CorrectiveAuthorization = z.infer<typeof correctiveAssignmentAuthorizationSchema>;
 
 export function selectCorrectiveImplementationPaths(work: WorkState, requested: readonly string[]): readonly string[] {
@@ -83,12 +87,14 @@ export function selectCorrectiveImplementationPaths(work: WorkState, requested: 
     paths.length > 0 && paths.length === requested.length,
     'corrective implementation paths exceed admitted Source scope or contain duplicates',
   );
+
   return paths;
 }
 
 /** Retain the complete fingerprint scope. The authorization may restrict the writable subset. */
 export function correctiveImplementationPaths(work: WorkState, authorized: readonly string[]): readonly string[] {
   const original = work.lifecycle.scope.allowed_paths;
+
   return original.length === authorized.length && original.every((path, index) => path === authorized[index])
     ? work.binding.implementation_paths
     : selectCorrectiveImplementationPaths(work, authorized);
@@ -101,10 +107,13 @@ function verifyCorrectiveScope(
   capturedScope?: Buffer,
 ): readonly string[] {
   const paths = correctiveImplementationPaths(work, authorized);
+
   if (paths === work.binding.implementation_paths) return paths;
   const reference = work.contracts.scope;
+
   const bytes =
     capturedScope ?? requireSafeRepositoryAccess(root).readBytes(reference.path, 'admitted corrective scope');
+
   requireAssurance(
     sha256(bytes) === reference.sha256 && reference.sha256 === work.binding.scope_contract_digest,
     'corrective authority contract differs',
@@ -116,6 +125,7 @@ function verifyCorrectiveScope(
       canonicalJson(scope.allowed_paths) === canonicalJson(work.lifecycle.scope.allowed_paths),
     'corrective authority contract differs',
   );
+
   return paths;
 }
 
@@ -125,13 +135,16 @@ export function readCorrectiveAuthorizationArtifact(
 ): CorrectiveAuthorization {
   const bytes = requireSafeRepositoryAccess(root).readBytes(ref.path, 'current corrective binding');
   requireAssurance(bytes.length <= 64 * 1024 && sha256(bytes) === ref.sha256, 'corrective authority bytes differ');
+
   return correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
 }
 
 /** Resolve only the active correction's checked authority, including consumed references. */
 export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string): readonly string[] {
   const generation = work.lifecycle.assurance.correction_count;
+
   if (generation === 0) return work.binding.implementation_paths;
+
   const ref = work.lifecycle.references.findLast(
     (entry) =>
       entry.kind === 'correction_authorization' &&
@@ -139,6 +152,7 @@ export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string):
       entry.record_id === 'correction_authorization-' + generation &&
       entry.decision === 'approved',
   );
+
   requireAssurance(root && ref, 'current corrective writer authority missing');
   const authority = readCorrectiveAuthorizationArtifact(root, ref);
   requireAssurance(
@@ -160,11 +174,14 @@ export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string):
       ),
     'corrective file ownership requires an authorized writer stage',
   );
+
   return verifyCorrectiveScope(work, root, authority.allowed_paths);
 }
 
 export { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
+
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
+
 type WorkSessionRunBinding = {
   attempt: number;
   run_id: string;
@@ -174,13 +191,16 @@ type WorkSessionRunBinding = {
 /** Pure base/engine identity check; current authorization bytes are checked separately. */
 export function validateWorkSessionRunBinding(work: WorkState, state: WorkSessionRunBinding): void {
   const execution = state.corrective_execution;
+
   if (!execution) {
     requireAssurance(
       state.run_id === work.execution.run_id && work.lifecycle.assurance.correction_count === 0,
       'base session binding differs',
     );
+
     return;
   }
+
   correctiveExecutionSchema.parse(execution);
   requireAssurance(
     state.run_id === execution.engine_run_id &&
@@ -200,7 +220,9 @@ export function validateWorkSessionBindingAndReturnCorrectiveAuthority(
 ): CorrectiveAuthorization | null {
   validateWorkSessionRunBinding(work, state);
   const execution = state.corrective_execution;
+
   if (!execution) return null;
+
   return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope, lineage);
 }
 
@@ -241,6 +263,7 @@ function readValidatedCorrectiveAuthority(
     'consumed Host correction authority missing',
   );
   const authority = readCorrectiveAuthorizationArtifact(root, execution.authorization);
+
   const authorityBinding: CorrectiveAuthorityContract = {
       attempt: authority.attempt,
       work_id: authority.work_id,
@@ -273,12 +296,14 @@ function readValidatedCorrectiveAuthority(
   // retained A binding; it validates against the successor B binding only
   // when A is the retained per-attempt binding joined A→B for this attempt
   // and every other contract field is equal.
+
   const lineageJoined =
     lineage !== undefined &&
     authority.config_digest === lineage.priorBinding.config_digest &&
     canonicalJson(work.binding) === canonicalJson(lineage.successorBinding) &&
     canonicalJson({ ...authorityBinding, config_digest: lineage.successorBinding.config_digest }) ===
       expectedBindingJson;
+
   requireAssurance(
     Buffer.byteLength(authorityBindingJson, 'utf8') <= 64 * 1024 &&
       Buffer.byteLength(expectedBindingJson, 'utf8') <= 64 * 1024 &&
@@ -286,9 +311,11 @@ function readValidatedCorrectiveAuthority(
     'corrective authority contract differs',
   );
   verifyCorrectiveScope(work, root, authority.allowed_paths, capturedScope);
+
   return authority;
 }
 /** One current Host binding for the base run and explicitly authorized engine subrun. */
+
 export function validateWorkSessionBinding(
   work: WorkState,
   state: WorkSessionRunBinding,
@@ -298,6 +325,7 @@ export function validateWorkSessionBinding(
   validateWorkSessionBindingAndReturnCorrectiveAuthority(work, state, root, undefined, lineage);
 }
 /** Completed waves retain terminal failures; a downstream wave may remain wholly unissued. */
+
 export function settledSessionItems(journal: MastraSessionLedgerState) {
   const terminal = (item: MastraSessionLedgerState['items'][number]) =>
     Boolean(
@@ -307,17 +335,20 @@ export function settledSessionItems(journal: MastraSessionLedgerState) {
       item.observation.issue_id === item.issue_id &&
       ['reported_complete', 'reported_failed'].includes(item.observation.status),
     );
+
   const inert = (item: MastraSessionLedgerState['items'][number]) =>
     item.issue_id === null &&
     item.observation === null &&
     !item.host_reservation &&
     !item.research_activation &&
     !item.research_normalization;
+
   const completed = journal.completed.flatMap((wave) => wave.items);
   requireAssurance(
     completed.every(terminal) && (journal.items.every(terminal) || journal.items.every(inert)),
     'session journal has unfinished issued effects',
   );
+
   return { observed: [...completed, ...journal.items.filter(terminal)], inert: journal.items.filter(inert) };
 }
 
@@ -329,13 +360,16 @@ export function configuredReadonlyAssignment(
 ): boolean {
   const stages = config.workflows[request.workflow_id]?.stages.filter((stage) => stage.id === request.stage_id);
   const stage = stages?.length === 1 ? stages[0] : undefined;
+
   const assignment =
     Number.isSafeInteger(request.assignment_index) && request.assignment_index >= 0
       ? stage?.assignments[request.assignment_index]
       : undefined;
+
   const profile = assignment && config.agents.profiles[assignment.profile];
   const tools = profile && config.agents.tool_policies[profile.tools_policy];
   const egress = profile && config.agents.egress_policies[profile.egress_policy];
+
   return Boolean(
     assignment?.role === request.role &&
     profile?.mutation_scope === 'none' &&
@@ -366,21 +400,26 @@ export function eligibleReadonlyRelinquishment(
     return (
       item.observation === null && !item.host_reservation && !item.research_activation && !item.research_normalization
     );
+
   if (
     !configuredReadonlyAssignment(config, item.request, item.observation ? 'completed-readonly' : 'readonly') ||
     item.host_reservation
   )
     return false;
+
   if (item.observation)
     return (
       item.observation.action_id === item.request.action_id &&
       item.observation.issue_id === item.issue_id &&
       ['reported_complete', 'reported_failed'].includes(item.observation.status)
     );
+
   const assignment = config.workflows[item.request.workflow_id]?.stages.find(
     (stage) => stage.id === item.request.stage_id,
   )?.assignments[item.request.assignment_index];
+
   const profile = assignment && config.agents.profiles[assignment.profile];
+
   return Boolean(
     profile &&
     config.agents.egress_policies[profile.egress_policy]?.allowed_hosts.length === 0 &&
@@ -389,20 +428,342 @@ export function eligibleReadonlyRelinquishment(
   );
 }
 
+/** Host-stored stopped-source capture receipt record (digest-verified by the store read). */
+export interface StoppedSourceCaptureReceiptRecord {
+  readonly schema: string;
+  readonly request_digest: string;
+  readonly request: {
+    readonly observation: NonNullable<MastraSessionLedgerState['items'][number]['observation']>;
+    readonly [key: string]: unknown;
+  };
+  readonly original_work: WorkState;
+  readonly original_journal: { readonly version: unknown; readonly state: unknown };
+  readonly candidate_snapshot: unknown;
+  readonly terminal_receipt: { readonly attempt: { readonly result_digest: string } };
+  readonly captured_journal_version: { readonly revision: number; readonly digest: string };
+  readonly [key: string]: unknown;
+}
+
+/** Verified writer-capture binding derived from one drift receipt; no artifact field carries it. */
+export interface VerifiedWriterCorrectionCapture {
+  readonly actionId: string;
+  /**
+   * Admitted correction shapes only: a failure already recorded in the
+   * original journal with both change sets empty, or a capture-created
+   * failure with a nonempty owned affected set. Any other receipt shape
+   * verifies to null and never reaches a grant.
+   */
+  readonly shape: 'recorded_zero_change' | 'capture_created_partial';
+  readonly observation: NonNullable<MastraSessionLedgerState['items'][number]['observation']>;
+  readonly affectedPaths: readonly string[];
+  readonly beforeimageDigest: string;
+  readonly beforeimageEntries: readonly ScopedSourceEntry[];
+  readonly originalScopeDigest: string;
+  readonly capturedJournalVersion: { readonly revision: number; readonly digest: string };
+}
+
+export type WriterCaptureReceiptResolver = (identity: WorkIdentity, attempt: number, actionId: string) => unknown;
+
+type PresenceEntryLike =
+  | Readonly<{ path: string; presence: 'present'; sha256: string; size: number }>
+  | Readonly<{ path: string; presence: 'absent'; sha256: null; size: null }>;
+
+function presenceEntry(value: unknown): PresenceEntryLike | null {
+  if (!isPlainRecord(value) || typeof value.path !== 'string') return null;
+
+  if (value.presence === 'present') {
+    return typeof value.sha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(value.sha256) &&
+      Number.isSafeInteger(value.size) &&
+      (value.size as number) >= 0
+      ? { path: value.path, presence: 'present', sha256: value.sha256, size: value.size as number }
+      : null;
+  }
+
+  return value.presence === 'absent' && value.sha256 === null && value.size === null
+    ? { path: value.path, presence: 'absent', sha256: null, size: null }
+    : null;
+}
+
+function scopedEntry(entry: PresenceEntryLike): ScopedSourceEntry {
+  return entry.presence === 'present'
+    ? { path: entry.path, exists: true, bytes: entry.size, sha256: entry.sha256 }
+    : { path: entry.path, exists: false, bytes: null, sha256: null };
+}
+
+function samePresence(left: PresenceEntryLike, right: PresenceEntryLike): boolean {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+/**
+ * Re-derive the writer-correction binding from a v3 drift receipt: classification
+ * (zero vs partial), the affected set, and the two-baseline beforeimage (owned
+ * paths from the terminal inventory, readonly paths from the verified
+ * capture-time candidate entries). Returns null on any inconsistency; callers deny.
+ */
+export function verifyWriterCaptureReceipt(
+  record: unknown,
+  implementationPaths: readonly string[],
+): VerifiedWriterCorrectionCapture | null {
+  if (!isPlainRecord(record) || record.schema !== 'StoppedSourceCaptureReceipt/v3') return null;
+  const candidate = record.candidate_snapshot;
+
+  if (!isPlainRecord(candidate) || candidate.schema !== 'StoppedSourceDriftCandidate/v1') return null;
+
+  if (!Array.isArray(candidate.entries) || !Array.isArray(candidate.external_changes)) return null;
+
+  if (typeof candidate.source_io_ended_at !== 'string' || !Number.isFinite(Date.parse(candidate.source_io_ended_at)))
+    return null;
+  const terminal = candidate.terminal_inventory;
+
+  if (!isPlainRecord(terminal) || terminal.schema !== 'StoppedSourceTerminalActorInventory/v1') return null;
+
+  if (!Array.isArray(terminal.entries) || !Array.isArray(terminal.actors)) return null;
+  const candidateEntries = candidate.entries.map(presenceEntry);
+  const terminalEntries = terminal.entries.map(presenceEntry);
+
+  if (candidateEntries.some((entry) => entry === null) || terminalEntries.some((entry) => entry === null)) return null;
+  const request = record.request;
+
+  if (!isPlainRecord(request)) return null;
+  const observation = request.observation;
+
+  if (
+    !isPlainRecord(observation) ||
+    observation.schema !== 'VidaSessionObservation/v1' ||
+    observation.status !== 'reported_failed' ||
+    typeof observation.action_id !== 'string' ||
+    typeof observation.agent_id !== 'string' ||
+    !Array.isArray(observation.changed_paths) ||
+    !observation.changed_paths.every((value) => typeof value === 'string')
+  )
+    return null;
+  const terminalReceipt = record.terminal_receipt;
+
+  if (
+    !isPlainRecord(terminalReceipt) ||
+    !isPlainRecord(terminalReceipt.attempt) ||
+    terminalReceipt.attempt.result_digest !== canonicalJsonDigest(observation)
+  )
+    return null;
+  const captured = record.captured_journal_version;
+
+  if (
+    !isPlainRecord(captured) ||
+    !Number.isSafeInteger(captured.revision) ||
+    typeof captured.digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(captured.digest)
+  )
+    return null;
+  let originalState: MastraSessionLedgerState;
+
+  try {
+    if (!isPlainRecord(record.original_journal)) return null;
+    originalState = parseMastraSessionLedgerState(record.original_journal.state);
+  } catch {
+    return null;
+  }
+
+  const originalScope = originalState.source_scope;
+
+  if (!originalScope) return null;
+  const originalByPath = new Map(originalScope.entries.map((entry) => [entry.path, entry]));
+  const allPaths = [...originalByPath.keys()].sort();
+
+  const diffFromOriginal = (entry: PresenceEntryLike): boolean => {
+    const old = originalByPath.get(entry.path);
+
+    if (!old) return true;
+
+    return entry.presence === 'present'
+      ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
+      : old.exists;
+  };
+
+  const terminalChanged = terminalEntries
+    .filter((entry) => entry !== null && diffFromOriginal(entry))
+    .map((entry) => entry!.path)
+    .sort();
+
+  const candidateChanged = candidateEntries
+    .filter((entry) => entry !== null && diffFromOriginal(entry))
+    .map((entry) => entry!.path)
+    .sort();
+
+  const writable = terminalChanged.filter((value) => implementationPaths.includes(value)).sort();
+  const external = candidateChanged.filter((value) => !implementationPaths.includes(value)).sort();
+  const actors = terminal.actors;
+
+  if (
+    !actors.every(
+      (actor) =>
+        isPlainRecord(actor) &&
+        typeof actor.actor_id === 'string' &&
+        Array.isArray(actor.in_scope_paths) &&
+        actor.in_scope_paths.every((value) => typeof value === 'string') &&
+        Array.isArray(actor.changed_paths) &&
+        actor.changed_paths.every((value) => typeof value === 'string') &&
+        canonicalJson(actor.in_scope_paths.slice().sort()) === canonicalJson([...implementationPaths].sort()) &&
+        new Set(actor.changed_paths).size === actor.changed_paths.length &&
+        actor.changed_paths.every((value) => implementationPaths.includes(value)),
+    )
+  )
+    return null;
+
+  const actorChanged = [
+    ...new Set(actors.flatMap((actor) => (actor as { changed_paths: string[] }).changed_paths)),
+  ].sort();
+
+  const affected = [...(observation.changed_paths as string[])].sort();
+
+  if (
+    !actors.some((actor) => (actor as { actor_id: string }).actor_id === observation.agent_id) ||
+    canonicalJson(actorChanged) !== canonicalJson(writable) ||
+    canonicalJson(affected) !== canonicalJson(writable) ||
+    !terminalChanged.every((value) => implementationPaths.includes(value))
+  )
+    return null;
+  // Original issued binding: exactly one issued journal item for the exact
+  // action, bound by issue id and Host attempt to the receipt observation.
+
+  const originalMatches = [...originalState.items, ...originalState.completed.flatMap((wave) => wave.items)].filter(
+    (item) => item.request.action_id === observation.action_id,
+  );
+
+  const originalItem = originalMatches[0];
+
+  if (
+    !originalItem ||
+    originalMatches.length !== 1 ||
+    originalItem.issue_id !== observation.issue_id ||
+    originalItem.host_reservation?.receipt.attempt.attempt_id !== observation.host_attempt_id
+  )
+    return null;
+  // Exact correction shapes: a recorded failure is admitted only with both
+  // change sets empty; a capture-created failure only with a nonempty owned
+  // affected set. Zero writer changes with readonly drift created by the
+  // capture itself matches neither shape and verifies to null.
+  const shape = originalItem.observation !== null ? 'recorded_zero_change' : 'capture_created_partial';
+
+  if (originalItem.observation !== null) {
+    if (
+      canonicalJsonDigest(originalItem.observation) !== canonicalJsonDigest(observation) ||
+      affected.length > 0 ||
+      external.length > 0
+    )
+      return null;
+  } else if (affected.length === 0) return null;
+  const terminalByPath = new Map(terminalEntries.map((entry) => [entry!.path, entry!]));
+  const candidateByPath = new Map(candidateEntries.map((entry) => [entry!.path, entry!]));
+
+  if (
+    canonicalJson([...terminalByPath.keys()].sort()) !== canonicalJson(allPaths) ||
+    canonicalJson([...candidateByPath.keys()].sort()) !== canonicalJson(allPaths)
+  )
+    return null;
+
+  for (const entryPath of allPaths) {
+    const old = originalByPath.get(entryPath)!,
+      terminalEntry = terminalByPath.get(entryPath)!,
+      candidateEntry = candidateByPath.get(entryPath)!;
+
+    if (implementationPaths.includes(entryPath)) {
+      if (!samePresence(terminalEntry, candidateEntry)) return null;
+    } else {
+      if (!samePresence(terminalEntry, presenceFromScoped(old))) return null;
+    }
+  }
+
+  const externalChanges = candidate.external_changes;
+
+  if (
+    canonicalJson(externalChanges.map((change) => (change as { path: string }).path).sort()) !==
+      canonicalJson(external) ||
+    new Set(externalChanges.map((change) => (change as { path: string }).path)).size !== externalChanges.length
+  )
+    return null;
+
+  for (const change of externalChanges) {
+    if (!isPlainRecord(change) || typeof change.path !== 'string') return null;
+
+    const old = originalByPath.get(change.path),
+      before = presenceEntry(change.before),
+      terminalEntry = presenceEntry(change.terminal),
+      current = presenceEntry(change.current);
+
+    if (
+      !old ||
+      !before ||
+      !terminalEntry ||
+      !current ||
+      implementationPaths.includes(change.path) ||
+      actors.some((actor) => (actor as { actor_id: string }).actor_id === change.actor_id) ||
+      typeof change.observed_at !== 'string' ||
+      !(Date.parse(change.observed_at) > Date.parse(candidate.source_io_ended_at)) ||
+      !samePresence(before, presenceFromScoped(old)) ||
+      !samePresence(terminalEntry, presenceFromScoped(old)) ||
+      !candidateByPath.has(change.path) ||
+      !samePresence(current, candidateByPath.get(change.path)!)
+    )
+      return null;
+  }
+
+  const beforeimageEntries = allPaths.map((entryPath) => {
+    const source = implementationPaths.includes(entryPath)
+      ? terminalByPath.get(entryPath)!
+      : candidateByPath.get(entryPath)!;
+
+    return scopedEntry(source);
+  });
+
+  return Object.freeze({
+    actionId: observation.action_id as string,
+    shape,
+    observation: observation as VerifiedWriterCorrectionCapture['observation'],
+    affectedPaths: Object.freeze(affected),
+    beforeimageDigest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: beforeimageEntries }),
+    beforeimageEntries: Object.freeze(beforeimageEntries),
+    originalScopeDigest: originalScope.digest,
+    capturedJournalVersion: Object.freeze({ revision: captured.revision as number, digest: captured.digest as string }),
+  });
+}
+
+function presenceFromScoped(entry: ScopedSourceEntry): PresenceEntryLike {
+  return entry.exists && entry.bytes !== null && entry.sha256 !== null
+    ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
+    : { path: entry.path, presence: 'absent', sha256: null, size: null };
+}
+
 export function selectCorrectiveEvidence(
   journal: MastraSessionLedgerState,
   workflow: AgentRuntimeConfig['workflows'][string],
+  writerCapture?: VerifiedWriterCorrectionCapture | null,
 ) {
   const { observed } = settledSessionItems(journal);
   const failed = observed.filter((item) => item.observation!.status === 'reported_failed');
   requireAssurance(failed.length > 0, 'corrective operation requires accepted focused negative findings');
+
   for (const item of failed) {
     const stage = workflow.stages.find((stage) => stage.id === item.request.stage_id);
     const kind = stage?.kind;
+
+    if (kind === 'develop') {
+      requireAssurance(
+        Boolean(writerCapture) &&
+          writerCapture!.actionId === item.request.action_id &&
+          canonicalJsonDigest(writerCapture!.observation) === canonicalJsonDigest(item.observation!) &&
+          canonicalJson(writerCapture!.affectedPaths) ===
+            canonicalJson([...(item.observation!.changed_paths ?? [])].sort()),
+        'corrective writer failure requires the verified capture receipt for the exact action',
+      );
+      continue;
+    }
+
     requireAssurance(
       kind === 'test' || (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')),
       'corrective failure is not a focused verdict',
     );
+
     if (kind === 'validate')
       requireAssurance(
         parseObservedValidatorVerdict(item.observation!).verdict === 'fail',
@@ -414,8 +775,10 @@ export function selectCorrectiveEvidence(
         'corrective tester verdict differs',
       );
   }
+
   return { observed, failed };
 }
+
 export const correctiveExecutionPlanSchema = z
   .object({
     schema: z.literal('CorrectiveExecutionPlan/v1'),
@@ -436,6 +799,7 @@ export const correctiveExecutionPlanSchema = z
       .optional(),
   })
   .strict();
+
 const correctiveRecoverySchema = z
   .object({
     schema: z.literal('CorrectiveExecutionRecovery/v1'),
@@ -453,6 +817,7 @@ export interface RetainedCorrectiveObservation {
   readonly journal: Pick<MastraSessionLedgerSnapshot, 'state' | 'version'>;
   readonly item: MastraSessionLedgerState['items'][number];
 }
+
 interface RetainedFocusedEvidence {
   readonly writer: RetainedCorrectiveObservation;
   readonly validations: readonly RetainedCorrectiveObservation[];
@@ -465,6 +830,7 @@ function readOnlyCorrective(
   return (
     execution?.stage_ids.every((id) => {
       const stage = workflow.stages.find((entry) => entry.id === id);
+
       return stage?.kind === 'test' || (stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'));
     }) === true
   );
@@ -478,11 +844,13 @@ export function readCorrectivePacketJournals(
   workflow?: AgentRuntimeConfig['workflows'][string],
   capturedScope?: Buffer,
   lineage?: CorrectiveAuthorityLineage,
+  captureResolver?: WriterCaptureReceiptResolver,
 ): {
   readonly planning: MastraSessionLedgerState;
   readonly predecessor: MastraSessionLedgerState;
   readonly implementationPaths?: readonly string[];
   readonly retained: RetainedFocusedEvidence | null;
+  readonly writerCapture: VerifiedWriterCorrectionCapture | null;
 } {
   const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
     work,
@@ -491,19 +859,23 @@ export function readCorrectivePacketJournals(
     capturedScope,
     lineage,
   );
+
   requireAssurance(authority, 'corrective planning requested for base execution');
   const access = requireSafeRepositoryAccess(root);
   const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
   const bindingDigest = canonicalJsonDigest(work.binding);
+
   const read = (generation: number) => {
     const missing =
       generation === 1 ? 'immutable original planning recovery missing' : 'immediate corrective recovery missing';
+
     const references = work.lifecycle.references.filter(
       (ref) =>
         ref.kind === 'recovery' &&
         ref.artifact_schema === 'CorrectiveExecutionRecovery/v1' &&
         ref.record_id === 'recovery-' + generation,
     );
+
     const ref = references[0];
     requireAssurance(references.length === 1 && ref, missing);
     const bytes = access.readBytes(ref.path, 'immutable corrective packet provenance');
@@ -532,34 +904,103 @@ export function readCorrectivePacketJournals(
         canonicalJsonDigest(state) === archive.original_journal.version.digest,
       'corrective recovery work or Journal binding differs',
     );
+
     return { archivedWork, state, version: archive.original_journal.version };
   };
 
   const planning = read(1);
   const prior = authority.correction_generation === 1 ? planning : read(authority.correction_generation);
-  const failedActionIds = settledSessionItems(prior.state)
-    .observed.filter((item) => item.observation?.status === 'reported_failed')
+  const priorObserved = settledSessionItems(prior.state).observed;
+
+  const failedActionIds = priorObserved
+    .filter((item) => item.observation?.status === 'reported_failed')
     .map(({ request }) => request.action_id);
+  // Writer family (A2b): the exact failed develop action appears both in the
+  // authority and in the archived prior journal, and the authority re-issues
+  // that develop stage. For this family the fingerprint leg is replaced by
+  // the Host capture-receipt join; missing, foreign or inconsistent receipts
+  // deny with no fallback to the fingerprint conjunct leg.
+
+  const writerFailedItems = workflow
+    ? priorObserved.filter((item) => {
+        if (item.observation?.status !== 'reported_failed') return false;
+        const stage = workflow.stages.find((candidate) => candidate.id === item.request.stage_id);
+
+        return stage?.kind === 'develop' && authority.stage_ids.includes(stage.id);
+      })
+    : [];
+
+  let writerCapture: VerifiedWriterCorrectionCapture | null = null;
+
+  if (writerFailedItems.length > 0) {
+    requireAssurance(
+      writerFailedItems.length === 1,
+      'corrective writer packet requires exactly one failed writer action',
+    );
+    requireAssurance(captureResolver, 'corrective writer packet requires the Host capture receipt');
+    const item = writerFailedItems[0]!;
+
+    const record = captureResolver!(
+      {
+        repository_id: work.binding.repository_id,
+        project_ids: work.binding.project_ids,
+        integrations_digest: work.binding.integrations_digest,
+        work_id: work.binding.lifecycle_work_id,
+      },
+      journal.state.attempt,
+      item.request.action_id,
+    );
+
+    const verified = verifyWriterCaptureReceipt(record, work.binding.implementation_paths);
+    requireAssurance(
+      verified &&
+        verified.actionId === item.request.action_id &&
+        verified.originalScopeDigest === prior.state.source_scope?.digest &&
+        canonicalJsonDigest(verified.observation) === canonicalJsonDigest(item.observation!),
+      'corrective writer capture receipt binding differs',
+    );
+    requireAssurance(
+      authority.implementation_fingerprint === verified.beforeimageDigest,
+      'corrective writer fingerprint differs from the capture-reproduced beforeimage',
+    );
+    writerCapture = verified;
+  }
+
   requireAssurance(
     canonicalJson(prior.version) === canonicalJson(authority.journal_version) &&
       prior.archivedWork.revision === authority.work_version.revision &&
       canonicalJsonDigest(prior.archivedWork) === authority.work_version.digest &&
-      prior.state.source_scope?.digest === authority.implementation_fingerprint &&
       canonicalJson(failedActionIds) === canonicalJson(authority.failed_action_ids),
     'immediate corrective recovery does not match the authorized failure',
   );
+
+  if (!writerCapture)
+    requireAssurance(
+      prior.state.source_scope?.digest === authority.implementation_fingerprint,
+      'immediate corrective recovery does not match the authorized failure',
+    );
   const implementationPaths = correctiveImplementationPaths(work, authority.allowed_paths);
+
   if (!workflow || !readOnlyCorrective(workflow, journal.state.corrective_execution))
-    return Object.freeze({ planning: planning.state, predecessor: prior.state, implementationPaths, retained: null });
+    return Object.freeze({
+      planning: planning.state,
+      predecessor: prior.state,
+      implementationPaths,
+      retained: null,
+      writerCapture,
+    });
 
   const developerStages = new Set(workflow.stages.filter(({ kind }) => kind === 'develop').map(({ id }) => id));
+
   const latestWriter = work.execution.assignment_attempts.findLast(
     (attempt) => attempt.status === 'completed' && developerStages.has(attempt.stage_id),
   );
+
   requireAssurance(
     latestWriter && latestWriter.correction_generation < authority.correction_generation,
     'read-only correction has no retained Source writer',
   );
+
   const validationStages = new Set(
     workflow.stages
       .filter(
@@ -570,8 +1011,10 @@ export function readCorrectivePacketJournals(
       )
       .map(({ id }) => id),
   );
+
   let writer: RetainedCorrectiveObservation | undefined;
   const validations = new Map<string, RetainedCorrectiveObservation>();
+
   for (
     let generation = latestWriter.correction_generation + 1;
     generation <= authority.correction_generation;
@@ -579,14 +1022,17 @@ export function readCorrectivePacketJournals(
   ) {
     const archive =
       generation === 1 ? planning : generation === authority.correction_generation ? prior : read(generation);
+
     const { state, version, archivedWork } = archive;
     requireAssurance(
       state.source_scope?.digest === authority.implementation_fingerprint,
       'read-only correction retained evidence belongs to a different Source snapshot',
     );
     const evidenceJournal = Object.freeze({ state, version });
+
     for (const item of settledSessionItems(state).observed) {
       const evidence = Object.freeze({ journal: evidenceJournal, item });
+
       if (item.host_reservation?.receipt.attempt.attempt_id === latestWriter.attempt_id) {
         requireAssurance(
           !writer &&
@@ -596,6 +1042,7 @@ export function readCorrectivePacketJournals(
         );
         writer = evidence;
       }
+
       if (validationStages.has(item.request.stage_id)) {
         requireAssurance(
           !item.host_reservation && !item.research_activation && !item.research_normalization,
@@ -605,13 +1052,17 @@ export function readCorrectivePacketJournals(
       }
     }
   }
+
   requireAssurance(writer, 'read-only correction retained writer observation is missing');
+
   return Object.freeze({
     planning: planning.state,
     predecessor: prior.state,
     retained: Object.freeze({ writer, validations: Object.freeze([...validations.values()]) }),
+    writerCapture,
   });
 }
+
 export const finalAssurancePreparationSchema = z
   .object({
     schema: z.literal('FinalAssurancePreparation/v1'),
@@ -623,6 +1074,7 @@ export const finalAssurancePreparationSchema = z
     documentation_precheck_path: text,
   })
   .strict();
+
 export const finalAssurancePacketSchema = z
   .object({
     schema: z.literal('FinalAssurancePacket/v1'),
@@ -642,6 +1094,7 @@ export const finalAssurancePacketSchema = z
     reasoning: text,
   })
   .strict();
+
 const reportBinding = {
   work_id: text,
   attempt: z.number().int().positive(),
@@ -657,6 +1110,7 @@ const reportBinding = {
   verdict: z.enum(['pass', 'fail']),
   evidence_refs: z.array(text).min(1).max(64),
 };
+
 export const finalAssuranceReviewSchema = z
   .object({
     schema: z.literal('FinalAssuranceReview/v1'),
@@ -672,6 +1126,7 @@ export const finalAssuranceReviewSchema = z
       .strict(),
   })
   .strict();
+
 export const finalAssuranceReverseSchema = z
   .object({
     schema: z.literal('FinalAssuranceReverse/v1'),
@@ -687,6 +1142,7 @@ export const finalAssuranceReverseSchema = z
       .strict(),
   })
   .strict();
+
 const actionSchema = z
   .object({
     action_id: digest,
@@ -697,6 +1153,7 @@ const actionSchema = z
     observation: z.union([finalAssuranceReviewSchema, finalAssuranceReverseSchema]).nullable(),
   })
   .strict();
+
 export const finalAssuranceStateSchema = z
   .object({
     schema: z.literal('FinalAssuranceState/v1'),
@@ -704,28 +1161,39 @@ export const finalAssuranceStateSchema = z
     actions: z.array(actionSchema).length(6),
   })
   .strict();
+
 export type FinalAssuranceState = z.infer<typeof finalAssuranceStateSchema>;
+
 export type FinalAssurancePacket = z.infer<typeof finalAssurancePacketSchema>;
+
 export type FinalAssuranceReport =
   | z.infer<typeof finalAssuranceReviewSchema>
   | z.infer<typeof finalAssuranceReverseSchema>;
+
 export interface FinalAssuranceSnapshot {
   readonly version: StateVersion;
   readonly state: FinalAssuranceState;
 }
+
 function requireAssurance(value: unknown, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
 }
+
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
 export function finalAssuranceStatus(
   state: FinalAssuranceState,
 ): 'ready' | 'issued_outcome_uncertain' | 'blocked' | 'reviewed' {
   if (state.actions.some((action) => action.observation?.verdict === 'fail')) return 'blocked';
+
   if (state.actions.some((action) => action.issue_id && !action.observation)) return 'issued_outcome_uncertain';
+
   return state.actions.every((action) => action.observation?.verdict === 'pass') ? 'reviewed' : 'ready';
 }
+
 export function createFinalAssuranceState(packet: FinalAssurancePacket): FinalAssuranceState {
   finalAssurancePacketSchema.parse(packet);
+
   return freezeJsonValue({
     schema: 'FinalAssuranceState/v1',
     packet,
@@ -741,11 +1209,13 @@ export function createFinalAssuranceState(packet: FinalAssurancePacket): FinalAs
     ),
   });
 }
+
 export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssuranceState {
   validateFinalAssuranceState(state);
   requireAssurance(finalAssuranceStatus(state) === 'ready', 'an issued, failed or completed wave cannot be reissued');
   const reviews = state.actions.filter((action) => action.kind === 'review');
   const kind = reviews.every((action) => action.observation?.verdict === 'pass') ? 'reverse' : 'review';
+
   return freezeJsonValue({
     ...state,
     actions: state.actions.map((action) =>
@@ -762,19 +1232,25 @@ export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssura
     ),
   });
 }
+
 export function reportFinalAssurance(state: FinalAssuranceState, value: unknown): FinalAssuranceState {
   validateFinalAssuranceState(state);
+
   const report =
     (value as { schema?: unknown })?.schema === 'FinalAssuranceReview/v1'
       ? finalAssuranceReviewSchema.parse(value)
       : finalAssuranceReverseSchema.parse(value);
+
   validateObservedEvidenceReferences(report.evidence_refs);
   const action = state.actions.find((candidate) => candidate.action_id === report.action_id);
   requireAssurance(action?.issue_id === report.issue_id, 'report has no matching issued action');
+
   if (action.observation) {
     requireAssurance(canonicalJson(action.observation) === canonicalJson(report), 'changed report retry conflicts');
+
     return state;
   }
+
   const packet = state.packet;
   requireAssurance(
     report.work_id === packet.work_id &&
@@ -798,6 +1274,7 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
     'pass requires three explicit passing checks',
   );
   const reviews = state.actions.filter((candidate) => candidate.kind === 'review');
+
   if (report.schema === 'FinalAssuranceReview/v1') {
     requireAssurance(report.perspective === action.perspective, 'review perspective differs');
     requireAssurance(!packet.excluded_actor_ids.includes(report.agent_id), 'reviewer was a focused or writing actor');
@@ -821,18 +1298,23 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
       'reverse does not match its fresh reviewer and review',
     );
   }
+
   const next = freezeJsonValue({
     ...state,
     actions: state.actions.map((candidate) =>
       candidate.action_id === action.action_id ? { ...candidate, observation: report } : candidate,
     ),
   });
+
   validateFinalAssuranceState(next);
+
   return next;
 }
+
 export function validateFinalAssuranceState(value: unknown): FinalAssuranceState {
   const state = finalAssuranceStateSchema.parse(value),
     expected = createFinalAssuranceState(state.packet);
+
   requireAssurance(
     state.actions.every(
       (action, index) =>
@@ -859,9 +1341,11 @@ export function validateFinalAssuranceState(value: unknown): FinalAssuranceState
     new Set(issued.map((action) => action.issue_id)).size === issued.length,
     'duplicate issued identities',
   );
+
   for (const action of state.actions) {
     const report = action.observation,
       packet = state.packet;
+
     if (action.kind === 'review')
       requireAssurance(action.target_agent_id === null, 'blind review cannot target a selected actor');
     else if (action.issue_id)
@@ -869,6 +1353,7 @@ export function validateFinalAssuranceState(value: unknown): FinalAssuranceState
         state.actions.filter((item) => item.kind === 'review').every((item) => item.observation?.verdict === 'pass'),
         'reverse requires all three accepted reviews',
       );
+
     if (!report) continue;
     validateObservedEvidenceReferences(report.evidence_refs);
     requireAssurance(
@@ -886,6 +1371,7 @@ export function validateFinalAssuranceState(value: unknown): FinalAssuranceState
       report.verdict === 'fail' || Object.values(report.checks).every((check) => check === 'pass'),
       'persisted passing report lacks explicit checks',
     );
+
     if (action.kind === 'review')
       requireAssurance(
         report.schema === 'FinalAssuranceReview/v1' &&
@@ -907,29 +1393,38 @@ export function validateFinalAssuranceState(value: unknown): FinalAssuranceState
       );
     }
   }
+
   return state;
 }
+
 export function validateFinalAssuranceProgress(before: FinalAssuranceState | null, after: FinalAssuranceState): void {
   validateFinalAssuranceState(after);
+
   if (!before) {
     requireAssurance(
       canonicalJson(after) === canonicalJson(createFinalAssuranceState(after.packet)),
       'initial assurance cannot contain issues or reports',
     );
+
     return;
   }
+
   validateFinalAssuranceState(before);
   requireAssurance(canonicalJson(before.packet) === canonicalJson(after.packet), 'sealed packet cannot be replaced');
+
   const changed = after.actions.filter(
     (action, index) => canonicalJson(action) !== canonicalJson(before.actions[index]),
   );
+
   requireAssurance(changed.length > 0, 'assurance CAS must make progress');
+
   if (changed.every((action) => action.observation === null)) {
     const generated = issueFinalAssuranceWave(before);
     requireAssurance(
       after.actions.every((action, index) => {
         const previous = before.actions[index]!,
           expected = generated.actions[index]!;
+
         return previous.issue_id
           ? canonicalJson(action) === canonicalJson(previous)
           : action.kind === expected.kind &&
@@ -988,15 +1483,19 @@ function reference(
     disposition: 'current',
   };
 }
+
 function publish(root: string, file: string, value: unknown): Buffer {
   const access = requireSafeRepositoryAccess(root),
     bytes = Buffer.from(canonicalJson(value) + '\n');
+
   if (access.fileExists(file, 'assurance artifact retry'))
     requireAssurance(access.readBytes(file, 'assurance artifact').equals(bytes), 'artifact retry differs');
   else access.writeExclusive(file, bytes.toString('utf8'), 'assurance artifact');
+
   return bytes;
 }
 /** Explicit current revalidation is not a claim that missing prerequisites passed before an earlier writer. */
+
 type AssurancePreparationInput = {
   root: string;
   config: AgentRuntimeConfig;
@@ -1005,6 +1504,7 @@ type AssurancePreparationInput = {
   journal: MastraSessionLedgerSnapshot;
   preparationPath: string;
 };
+
 type AssurancePreparationStore = Pick<
   HostStateStore,
   | 'readHostStateSnapshot'
@@ -1015,11 +1515,14 @@ type AssurancePreparationStore = Pick<
   | 'snapshotCurrentTaskSourceSources'
 > & {
   readonly readHistoricalCorrectiveSuccessor?: HostStateStore['readHistoricalCorrectiveSuccessor'];
+  readonly readStoppedSourceCaptureReceipt?: HostStateStore['readStoppedSourceCaptureReceipt'];
 };
+
 type BoundAssurancePreparationInput = Omit<AssurancePreparationInput, 'store'> & {
   store: AssurancePreparationStore;
   capturedInputs?: ReadonlyMap<string, Buffer>;
 };
+
 function requireReusableFinalAssurance(
   existing: FinalAssuranceSnapshot,
   sourceDigest: string,
@@ -1030,50 +1533,122 @@ function requireReusableFinalAssurance(
       existing.state.packet.preparation_path === preparationPath,
     'existing assurance requires normal correction/revalidation',
   );
+
   return existing;
 }
+
 export function prepareFinalAssurance(input: AssurancePreparationInput): FinalAssuranceSnapshot {
   return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
 }
 /** Called by the Host with a preparation-only view bound to its producer transaction. */
+
 export function prepareBoundFinalAssurance(input: BoundAssurancePreparationInput): FinalAssuranceSnapshot {
   return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
 }
+
 export function prepareLifecycleForCorrection(input: AssurancePreparationInput): HostStateSnapshot {
   return prepareLifecycleAssurance(input, 'correction') as HostStateSnapshot;
 }
+
+function resolveWriterCorrectionCapture(
+  store: AssurancePreparationStore,
+  identity: WorkIdentity,
+  journalState: MastraSessionLedgerState,
+  workflow: AgentRuntimeConfig['workflows'][string],
+  work: WorkState,
+): VerifiedWriterCorrectionCapture | null {
+  if (!store.readStoppedSourceCaptureReceipt) return null;
+
+  if (
+    (work.lifecycle.phase !== 'EXECUTE' && work.lifecycle.phase !== 'PLAN') ||
+    work.lifecycle.seal !== null ||
+    work.lifecycle.assurance.correction_count !== 0
+  )
+    return null;
+  let observed: ReturnType<typeof settledSessionItems>['observed'];
+
+  try {
+    observed = settledSessionItems(journalState).observed;
+  } catch {
+    return null;
+  }
+
+  const failed = observed.filter((item) => item.observation?.status === 'reported_failed');
+
+  if (failed.length !== 1) return null;
+  const item = failed[0]!;
+
+  if (workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind !== 'develop') return null;
+
+  const verified = verifyWriterCaptureReceipt(
+    store.readStoppedSourceCaptureReceipt(identity, journalState.attempt, item.request.action_id),
+    work.binding.implementation_paths,
+  );
+
+  if (
+    !verified ||
+    verified.actionId !== item.request.action_id ||
+    canonicalJsonDigest(verified.observation) !== canonicalJsonDigest(item.observation!)
+  )
+    return null;
+
+  return verified;
+}
+
 function prepareLifecycleAssurance(
   input: BoundAssurancePreparationInput,
   goal: 'final' | 'correction',
 ): FinalAssuranceSnapshot | HostStateSnapshot {
   const { root, config, store, identity, journal, preparationPath } = input,
     access = requireSafeRepositoryAccess(root);
+
   const readPreparationInput = (path: string, label: string) => {
     if (!input.capturedInputs) return access.readBytes(path, label);
     const bytes = input.capturedInputs.get(path);
     requireAssurance(bytes, 'authorized preparation input is missing: ' + path);
+
     return bytes;
   };
+
+  let host = store.readHostStateSnapshot(identity),
+    work = host.work;
+
+  const workflow = work ? config.workflows[work.binding.workflow_id] : undefined;
+  // A2b writer preparation (branched by design): a capture-settled writer
+  // failure at the pre-writer frontier (PLAN, or EXECUTE when already there)
+  // skips the final-assurance prerequisite stack entirely
+  // (no ValidationReceipt stages, five records, documentation precheck or
+  // VERIFY requirement). The caller must already have reacquired the lease;
+  // authorization re-verifies the receipt binding before any write.
+
+  if (
+    goal === 'correction' &&
+    work &&
+    host.ledger &&
+    workflow &&
+    resolveWriterCorrectionCapture(store, identity, journal.state, workflow, work)
+  )
+    return host;
   const raw = readPreparationInput(preparationPath, 'final assurance preparation');
   requireAssurance(raw.length <= 64 * 1024, 'preparation is unbounded');
   const preparation = finalAssurancePreparationSchema.parse(JSON.parse(raw.toString('utf8')));
-  let host = store.readHostStateSnapshot(identity),
-    work = host.work;
   requireAssurance(
     work && host.ledger && preparation.work_id === identity.work_id && preparation.attempt === journal.state.attempt,
     'preparation work/attempt differs',
   );
-  const workflow = config.workflows[work.binding.workflow_id];
   // Resolved from the Host's retained successor record when present; bound
   // preparation stores without the reader simply carry no lineage.
   const successorReceipt = store.readHistoricalCorrectiveSuccessor?.(identity, journal.state.attempt) ?? null;
+
   const lineage: CorrectiveAuthorityLineage | undefined = successorReceipt
     ? { priorBinding: successorReceipt.prior_work.binding, successorBinding: successorReceipt.successor_binding }
     : undefined;
+
   const retained =
     workflow && readOnlyCorrective(workflow, journal.state.corrective_execution)
       ? readCorrectivePacketJournals(root, work, journal, workflow, undefined, lineage).retained
       : null;
+
   if (!retained) validateWorkSessionBinding(work, journal.state, root, lineage);
   requireAssurance(
     journal.state.work_id === identity.work_id &&
@@ -1081,13 +1656,16 @@ function prepareLifecycleAssurance(
     'configured workflow has unfinished actions',
   );
   requireAssurance(workflow, 'configured workflow missing');
+
   const current =
     goal === 'correction'
       ? selectCorrectiveEvidence(journal.state, workflow).observed
       : journal.state.completed.flatMap((wave) => wave.items);
+
   const completed = retained
     ? [retained.writer.item, ...retained.validations.map(({ item }) => item), ...current]
     : current;
+
   requireAssurance(
     workflow &&
       completed.length > 0 &&
@@ -1107,18 +1685,22 @@ function prepareLifecycleAssurance(
       (goal === 'correction' || kinds.includes('test')),
     'accepted writer and required focused stages are missing',
   );
+
   for (const item of completed) {
     const stage = workflow.stages.find((stage) => stage.id === item.request.stage_id);
     const kind = stage?.kind;
+
     if (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')) {
       const verdict = parseObservedValidatorVerdict(item.observation!);
       requireAssurance(goal === 'correction' || verdict.verdict === 'pass', 'focused validator failed');
     }
+
     if (kind === 'test') {
       const verdict = parseObservedTesterVerdict(item.observation!);
       requireAssurance(goal === 'correction' || verdict.status === 'pass', 'focused tester failed');
     }
   }
+
   const source = snapshotAdmittedTaskSources({
     store,
     host,
@@ -1126,17 +1708,21 @@ function prepareLifecycleAssurance(
     paths: work.lifecycle.scope.allowed_paths,
     attempt: journal.state.attempt,
   });
+
   requireAssurance(
     source.digest === journal.state.source_scope?.digest,
     'current source differs from accepted focused evidence',
   );
   const existing = goal === 'final' ? store.readFinalAssurance(identity, preparation.attempt) : null;
+
   if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
+
   const precheckBytes = readPreparationInput(
       preparation.documentation_precheck_path,
       'actual current documentation precheck',
     ),
     precheck = JSON.parse(precheckBytes.toString('utf8')) as { clear_id: string };
+
   const precheckCycle = /\/documentation-closeout-(\d{4})\.v1\.json$/u.exec(preparation.documentation_precheck_path);
   requireAssurance(precheckCycle, 'current documentation precheck cycle missing');
   verifyDocumentationClearReference({
@@ -1155,6 +1741,7 @@ function prepareLifecycleAssurance(
     new Set(preparation.prerequisites.map((item) => item.kind)).size === 5,
     'all five genuine prerequisites required',
   );
+
   const prerequisites = preparation.prerequisites.map((item) => {
     const bytes = readPreparationInput(item.path, 'current prerequisite');
     requireAssurance(bytes.length <= 64 * 1024, 'current prerequisite is unbounded');
@@ -1176,6 +1763,7 @@ function prepareLifecycleAssurance(
       record.observations.every((observation) => record.evidence_refs.includes(observation.evidence_ref)),
       'prerequisite observation has no evidence reference',
     );
+
     const required = {
       source_plan: ['scope_acceptance_trace', 'verification_rollback'],
       platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
@@ -1183,10 +1771,12 @@ function prepareLifecycleAssurance(
       change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
       documentation_validation: ['current_inventory', 'current_clear'],
     }[item.kind];
+
     requireAssurance(
       required.every((mechanic) => record.observations.some((observation) => observation.mechanic === mechanic)),
       'required preparation observations missing: ' + item.kind,
     );
+
     return reference(
       work!,
       item.kind,
@@ -1197,6 +1787,7 @@ function prepareLifecycleAssurance(
       item.kind === 'documentation_validation' ? 'pass' : null,
     );
   });
+
   const commit = (next: WorkState) => {
     host = store.compareAndSwapHostState({
       expectedWork: host.workVersion,
@@ -1213,18 +1804,23 @@ function prepareLifecycleAssurance(
   // current ref of that kind (recorded 'retired', never deleted) instead of
   // appending beside it. Without a successor receipt the prior behavior
   // (multiple-current denial at CAS validation) is preserved fail-closed.
+
   const successorJoined =
     successorReceipt !== null &&
     canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(work!.binding);
+
   const append = (refs: LifecycleArtifactReference[], extra: Partial<WorkState['lifecycle']> = {}) => {
     const fresh = refs.filter((ref) => {
       const old = work!.lifecycle.references.find(
         (old) => old.disposition === 'current' && old.kind === ref.kind && old.record_id === ref.record_id,
       );
+
       if (!old) return true;
       requireAssurance(canonicalJson(old) === canonicalJson(ref), 'preparation reference retry differs');
+
       return false;
     });
+
     const retiring = successorJoined
       ? work!.lifecycle.references.filter(
           (old) =>
@@ -1232,6 +1828,7 @@ function prepareLifecycleAssurance(
             fresh.some((ref) => ref.kind === old.kind && ref.record_id !== old.record_id),
         )
       : [];
+
     if (fresh.length || retiring.length || Object.keys(extra).length)
       commit({
         ...work!,
@@ -1249,6 +1846,7 @@ function prepareLifecycleAssurance(
         },
       });
   };
+
   const transition = (phase: 'TRACE' | 'PLAN' | 'EXECUTE' | 'VERIFY') =>
     commit(
       store.projectLifecycleTransition(
@@ -1257,7 +1855,9 @@ function prepareLifecycleAssurance(
         'Current explicit assurance preparation; preserve original execution observations.',
       ),
     );
+
   if (work.lifecycle.phase === 'INTAKE') transition('TRACE');
+
   if (work.lifecycle.phase === 'TRACE') {
     append([
       prerequisites[preparation.prerequisites.findIndex((item) => item.kind === 'source_plan')]!,
@@ -1280,11 +1880,14 @@ function prepareLifecycleAssurance(
     ]);
     transition('PLAN');
   }
+
   if (work!.lifecycle.phase === 'PLAN') {
     append(prerequisites.filter((ref) => ref.kind !== 'source_plan'));
     transition('EXECUTE');
   }
+
   const base = `.agent/work/${identity.work_id}/final-assurance-${work!.lifecycle.assurance.correction_count + 1}`;
+
   if (work!.lifecycle.phase === 'EXECUTE') {
     if (work!.lifecycle.seal) {
       requireAssurance(
@@ -1307,9 +1910,11 @@ function prepareLifecycleAssurance(
         implementation_fingerprint: source.digest,
         observations: completed.filter((_, index) => kinds[index] === 'develop').map((item) => item.observation),
       };
+
       const file = base + '-implementation.json',
         bytes = publish(root, file, implementation),
         revision = work!.revision + 1;
+
       const sealed = {
         ...work!,
         revision,
@@ -1323,6 +1928,7 @@ function prepareLifecycleAssurance(
           },
         },
       };
+
       commit({
         ...sealed,
         lifecycle: {
@@ -1343,22 +1949,29 @@ function prepareLifecycleAssurance(
       transition('VERIFY');
     }
   }
+
   requireAssurance(work!.lifecycle.phase === 'VERIFY', 'work is not in verification');
+
   if (goal === 'correction') return host;
   const currentAssurance = store.readFinalAssurance(identity, preparation.attempt);
+
   if (currentAssurance) return requireReusableFinalAssurance(currentAssurance, source.digest, preparationPath);
+
   const pendingPacket = work!.lifecycle.references.find(
     (ref) => ref.kind === 'review_packet' && ref.disposition === 'current',
   );
+
   if (pendingPacket) {
     const bytes = access.readBytes(pendingPacket.path, 'pending atomic assurance publication'),
       packet = finalAssurancePacketSchema.parse(JSON.parse(bytes.toString('utf8')));
+
     requireAssurance(
       sha256(bytes) === pendingPacket.sha256 &&
         packet.preparation_path === preparationPath &&
         packet.implementation_fingerprint === source.digest,
       'pending assurance publication differs',
     );
+
     return store.compareAndSwapFinalAssurance({
       identity,
       attempt: preparation.attempt,
@@ -1368,13 +1981,17 @@ function prepareLifecycleAssurance(
       next: createFinalAssuranceState(packet),
     });
   }
+
   const generation = work!.lifecycle.assurance.review_generation + 1;
+
   const assignment = workflow.stages
     .filter((stage) => stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'))
     .flatMap((stage) => stage.assignments)
     .find((entry) => config.agents.profiles[entry.profile]?.mutation_scope === 'none');
+
   requireAssurance(assignment, 'configured readonly validator profile missing');
   const profile = config.agents.profiles[assignment.profile]!;
+
   const packet: FinalAssurancePacket = {
     schema: 'FinalAssurancePacket/v1',
     packet_id: 'final-' + identity.work_id + '-' + generation,
@@ -1392,8 +2009,10 @@ function prepareLifecycleAssurance(
     model: profile.model,
     reasoning: profile.reasoning,
   };
+
   const packetPath = base + '-packet.json',
     packetBytes = publish(root, packetPath, packet);
+
   const packetWork = {
     ...work!,
     lifecycle: {
@@ -1405,12 +2024,16 @@ function prepareLifecycleAssurance(
       },
     },
   };
+
   const receipts = completed.flatMap((item, index) => {
     const kind = kinds[index];
+
     if (kind !== 'test' && !(kind === 'validate' && stages[index]?.produces.includes('ValidationReceipt/v1')))
       return [];
+
     const file = base + '-focused-' + item.request.action_id + '.json',
       bytes = publish(root, file, item.observation);
+
     return [
       reference(
         packetWork,
@@ -1424,10 +2047,12 @@ function prepareLifecycleAssurance(
       ),
     ];
   });
+
   append(
     [reference(packetWork, 'review_packet', packetPath, packetBytes, packet.schema, packet.packet_id), ...receipts],
     { assurance: packetWork.lifecycle.assurance },
   );
+
   return store.compareAndSwapFinalAssurance({
     identity,
     attempt: preparation.attempt,
@@ -1444,13 +2069,16 @@ export function finalAssuranceReceiptReferences(
   state: FinalAssuranceState,
 ): LifecycleArtifactReference[] {
   requireAssurance(finalAssuranceStatus(state) === 'reviewed', 'exactly three passing review/reverse pairs required');
+
   const preparation = finalAssurancePreparationSchema.parse(
     JSON.parse(requireSafeRepositoryAccess(root).readText(state.packet.preparation_path, 'assurance preparation')),
   );
+
   const refs = state.actions.map((action) => {
     const file = `.agent/work/${work.binding.lifecycle_work_id}/final-${action.action_id}.json`,
       report = action.observation!,
       bytes = publish(root, file, report);
+
     return reference(
       work,
       action.kind === 'review' ? 'review_receipt' : 'reverse_validation',
@@ -1462,9 +2090,11 @@ export function finalAssuranceReceiptReferences(
       report.agent_id,
     );
   });
+
   const access = requireSafeRepositoryAccess(root),
     clearBytes = access.readBytes(preparation.clear_path, 'current CLEAR'),
     clear = JSON.parse(clearBytes.toString('utf8')) as { clear_id: string };
+
   verifyDocumentationClearReference({
     repository_root: root,
     repository_id: work.binding.repository_id,
@@ -1488,6 +2118,7 @@ export function finalAssuranceReceiptReferences(
       'pass',
     ),
   );
+
   const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest'),
     manifest = JSON.parse(manifestBytes.toString('utf8')) as {
       schema: string;
@@ -1497,6 +2128,7 @@ export function finalAssuranceReceiptReferences(
       order: string[];
       post_deployment_checks: string[];
     };
+
   requireAssurance(
     manifest.schema === 'FinalAssuranceDelivery/v1' &&
       manifest.work_id === state.packet.work_id &&
@@ -1518,5 +2150,6 @@ export function finalAssuranceReceiptReferences(
       'delivery-' + state.packet.packet_id,
     ),
   );
+
   return refs;
 }

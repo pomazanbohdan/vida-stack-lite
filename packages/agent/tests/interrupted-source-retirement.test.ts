@@ -53,6 +53,7 @@ import type { Database } from 'bun:sqlite';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { LocalWorkAdmissionInput } from '../src/orchestration/local-work-admission.ts';
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
+
 type MastraSessionBridgeInstance = Awaited<ReturnType<typeof MastraSessionBridge.open>>;
 
 function hasReservation(
@@ -65,8 +66,10 @@ function legacyJournalState(state: MastraSessionLedgerState) {
   const legacyItems = (items: readonly MastraLedgerItem[]) =>
     items.map((item) => {
       if (!hasReservation(item)) return item;
+
       const reservation = item.host_reservation,
         authorization = reservation.authorization;
+
       return {
         ...item,
         host_reservation: {
@@ -85,6 +88,7 @@ function legacyJournalState(state: MastraSessionLedgerState) {
         },
       };
     });
+
   return {
     ...state,
     items: legacyItems(state.items),
@@ -94,34 +98,41 @@ function legacyJournalState(state: MastraSessionLedgerState) {
 
 function requireValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`Missing ${label} in synthetic fixture`);
+
   return value;
 }
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
+
   return value;
 }
 
 function requireFunction(value: unknown, label: string): (...args: string[]) => unknown {
   if (typeof value !== 'function') throw new Error(`Invalid ${label} in synthetic fixture`);
+
   return (...args: string[]) => {
     const result: unknown = Reflect.apply(value, undefined, args);
+
     return result;
   };
 }
 
 function withoutCorrectionFields(attempt: AssignmentAttempt) {
   const { correction_generation: _generation, correction_authorization: _authorization, ...legacyAttempt } = attempt;
+
   return legacyAttempt;
 }
 
 function requireString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`Invalid ${label} in synthetic fixture`);
+
   return value;
 }
 
 function requireStrings(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
+
   return value.map((entry: unknown) => requireString(entry, label));
 }
 
@@ -139,12 +150,14 @@ type RetirementInspectionRequest = Pick<
 
 function requireStateVersion(value: unknown, label: string): StateVersion {
   const version = requireRecord(value, label);
+
   if (
     typeof version.revision !== 'number' ||
     !Number.isSafeInteger(version.revision) ||
     typeof version.digest !== 'string'
   )
     throw new Error(`Invalid ${label} in synthetic fixture`);
+
   return { revision: version.revision, digest: version.digest };
 }
 
@@ -157,6 +170,7 @@ function requireRetirementInspection(value: unknown): {
     request = requireRecord(result.request, 'retirement inspection request'),
     identity = requireRecord(request.identity, 'retirement identity'),
     projectIds = requireStrings(identity.project_ids, 'project IDs');
+
   if (
     result.status !== 'interrupted_source_retirement_inspected' ||
     typeof request.attempt !== 'number' ||
@@ -165,12 +179,14 @@ function requireRetirementInspection(value: unknown): {
     !Number.isSafeInteger(request.expectedMaintenanceGeneration)
   )
     throw new Error('Invalid retirement inspection in synthetic fixture');
+
   const workIdentity: WorkIdentity = {
     repository_id: requireString(identity.repository_id, 'repository ID'),
     project_ids: projectIds,
     integrations_digest: requireString(identity.integrations_digest, 'integrations digest'),
     work_id: requireString(identity.work_id, 'work ID'),
   };
+
   return {
     status: 'interrupted_source_retirement_inspected',
     owner_thread_id: requireString(result.owner_thread_id, 'owner thread ID'),
@@ -188,7 +204,9 @@ function requireRetirementInspection(value: unknown): {
 }
 
 type HostWorkRow = { readonly id: string; readonly payload: string };
+
 type SessionJournalRow = { readonly payload: string };
+
 type GovernanceApprovalRow = {
   readonly store_id: string;
   readonly record_key: string;
@@ -210,6 +228,7 @@ function readPersistedApproval(
       .get(workspace, approval.store_id, canonicalJsonDigest(approval.binding)),
     'persisted protected approval',
   );
+
   const record = parseWorkflowApprovalConsumptionRecord(JSON.parse(row.payload));
   expect(row.digest).toBe(
     canonicalJsonDigest({
@@ -221,6 +240,7 @@ function readPersistedApproval(
       payload: record,
     }),
   );
+
   return { row, record };
 }
 
@@ -229,36 +249,44 @@ const traceFixturePhases = process.env.VIDA_TEST_FIXTURE_PHASES === '1';
 
 function beginFixturePhase(enabled: boolean, label: string): () => void {
   const started = performance.now();
+
   if (enabled) console.error(`[interrupted-source phase:start] ${label}`);
+
   return () => {
     if (enabled)
       console.error(`[interrupted-source phase:end] ${label} elapsed_ms=${(performance.now() - started).toFixed(1)}`);
   };
 }
+
 async function traceFixtureOperation<T>(
   enabled: boolean,
   label: string,
   operation: () => T | Promise<T>,
 ): Promise<Awaited<T>> {
   const end = beginFixturePhase(enabled, label);
+
   try {
     return await operation();
   } finally {
     end();
   }
 }
+
 function traceFixtureValue<T>(enabled: boolean, label: string, operation: () => T): T {
   if (!enabled) return operation();
   const end = beginFixturePhase(enabled, label);
+
   try {
     return operation();
   } finally {
     end();
   }
 }
+
 const writeJson = (root: string, file: string, value: unknown): void => {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   const serialized = JSON.stringify(value);
+
   if (serialized === undefined) throw new Error('Synthetic JSON fixture is not serializable');
   writeFileSync(path.join(root, file), serialized);
 };
@@ -277,23 +305,32 @@ async function prepareFixture({
   function requireSetupTime(phase: string) {
     if (!Number.isFinite(deadline))
       throw new Error(`Interrupted Source fixture has an invalid case deadline before ${phase}`);
+
     if (!(performance.now() < deadline))
       throw new Error(`Interrupted Source fixture case deadline expired before ${phase}`);
   }
+
   requireSetupTime('fixture-files');
   const root = mkdtempSync(path.join(tmpdir(), 'vida-stopped-source-'));
+
   let ledgerHandle: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined,
     bridgeHandle: MastraSessionBridgeInstance | undefined;
+
   const extraBridges: MastraSessionBridgeInstance[] = [];
+
   let connectionsClosed = false,
     primaryBridgeClosed = false,
     ledgerClosed = false;
+
   const closedExtraBridges = new Set<MastraSessionBridgeInstance>();
+
   async function closeConnections() {
     if (connectionsClosed) return;
     const failures: unknown[] = [];
+
     for (const extra of extraBridges) {
       if (closedExtraBridges.has(extra)) continue;
+
       try {
         await extra.close();
         closedExtraBridges.add(extra);
@@ -301,6 +338,7 @@ async function prepareFixture({
         failures.push(error);
       }
     }
+
     if (bridgeHandle !== undefined && !primaryBridgeClosed) {
       try {
         await bridgeHandle.close();
@@ -309,6 +347,7 @@ async function prepareFixture({
         failures.push(error);
       }
     }
+
     if (ledgerHandle !== undefined && !ledgerClosed) {
       try {
         ledgerHandle.close();
@@ -317,31 +356,40 @@ async function prepareFixture({
         failures.push(error);
       }
     }
+
     if (failures.length > 0) {
       console.error(`Fixture connections failed to close; root retained: ${root}`);
       throw new AggregateError(failures, 'Interrupted Source fixture connection cleanup failed');
     }
+
     connectionsClosed = true;
   }
+
   async function close({
     removeRoot = false,
     deadline: cleanupDeadline = Number.NEGATIVE_INFINITY,
   } = {}): Promise<boolean> {
     await closeConnections();
+
     if (!removeRoot || !Number.isFinite(cleanupDeadline) || !(performance.now() < cleanupDeadline)) {
       console.warn(`Retained incomplete or expired interrupted Source fixture root: ${root}`);
+
       return false;
     }
+
     try {
       await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+
       return true;
     } catch (error) {
       console.error(`Fixture cleanup failed; root retained or uncertain: ${root}`, error);
       throw error;
     }
   }
+
   try {
     const endFixtureFiles = beginFixturePhase(tracePhases, 'fixture-files');
+
     try {
       writeFileSync(
         path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -372,10 +420,13 @@ async function prepareFixture({
     } finally {
       endFixtureFiles();
     }
+
     requireSetupTime('config-and-ledger-open');
     const endConfigLedger = beginFixturePhase(tracePhases, 'config-and-ledger-open');
+
     const config: AgentRuntimeConfig = loadRuntimeConfig(root),
       workspace = deriveWorkspaceId(config.repository.repository_id, root);
+
     requireSetupTime('runtime-initialization-receipt');
     writeControlledRuntimeInitializationReceipt(root, config);
     requireSetupTime('ledger-open');
@@ -383,6 +434,7 @@ async function prepareFixture({
     ledgerHandle = ledger;
     const store = ledger.hostState;
     const readJournal = (id: string, attempt: number) => requireValue(ledger.resume(id, attempt), 'session journal');
+
     const selection: WorkItemSelection = {
       team: 'default-development',
       kind: 'task',
@@ -391,7 +443,9 @@ async function prepareFixture({
       risk_flags: [],
       labels: [],
     };
+
     endConfigLedger();
+
     function admission(id: string = 'stopped', file: string = 'AGENT.sidecar.md', thread: string = 'synthetic-owner') {
       const source = traceFixtureValue(tracePhases, 'admission-source-snapshot', () =>
           snapshotDeclaredSources(requireSafeRepositoryAccess(root), [file]),
@@ -399,6 +453,7 @@ async function prepareFixture({
         scopePath = `.agent/work/${id}/scope.json`,
         acceptancePath = `.agent/work/${id}/acceptance.json`,
         ac = 'AC-' + id;
+
       const scope = {
         schema: 'ImplementationScope/v1',
         scope_id: 'scope-' + id,
@@ -418,6 +473,7 @@ async function prepareFixture({
         owner: 'synthetic-fixture',
         created_at: new Date().toISOString(),
       };
+
       writeJson(root, scopePath, scope);
       writeJson(root, acceptancePath, {
         schema: 'AcceptanceManifest/v1',
@@ -450,6 +506,7 @@ async function prepareFixture({
         implementation_paths: [file],
         native_session_handle: thread,
       });
+
       const input: LocalWorkAdmissionInput = {
         repositoryRoot: root,
         config,
@@ -478,6 +535,7 @@ async function prepareFixture({
         risk: 'low',
         changeKind: 'feature',
       };
+
       const intakePath = `.agent/work/${id}/raw-intake.json`;
       writeJson(root, intakePath, {
         schema: 'VidaLocalSessionIntake/v1',
@@ -492,6 +550,7 @@ async function prepareFixture({
         change_kind: input.changeKind,
       });
       const admittedInput: LocalWorkAdmissionInput = { ...input, intakePath };
+
       const admitted = traceFixtureValue(tracePhases, 'admit-local-session-work', () =>
           admitLocalSessionWork(admittedInput),
         ),
@@ -502,10 +561,13 @@ async function prepareFixture({
           integrations_digest: work.binding.integrations_digest,
           work_id: id,
         };
+
       return { input: admittedInput, source, identity, admitted };
     }
+
     function publicFixture(admissionResult: ReturnType<typeof admission>) {
       const { input: admittedInput, source: admittedSource, admitted } = admissionResult;
+
       return {
         args: [
           '--project-root',
@@ -535,6 +597,7 @@ async function prepareFixture({
           const label = args.includes('--issue-wave') ? 'public-cli-issue-wave' : 'public-cli-report';
           requireSetupTime(label);
           const end = beginFixturePhase(tracePhases, label);
+
           try {
             return await run(args);
           } finally {
@@ -548,13 +611,16 @@ async function prepareFixture({
         work: requireValue(admitted.host.work, 'Admitted public fixture work'),
       };
     }
+
     const endAdmissionBridge = beginFixturePhase(tracePhases, 'admission-and-bridge-start');
     let original: ReturnType<typeof admission>, bridge: MastraSessionBridgeInstance;
+
     try {
       requireSetupTime('admission-and-bridge-start');
       original = admission();
       const { input: admittedInput } = original;
       requireSetupTime('bridge-open');
+
       const openBridge = () =>
         MastraSessionBridge.open({
           ledger,
@@ -566,27 +632,33 @@ async function prepareFixture({
           workflowId: 'task_execution',
           workspaceId: workspace,
         });
+
       bridge = await (tracePhases ? traceFixtureOperation(true, 'bridge-open', openBridge) : openBridge());
       bridgeHandle = bridge;
       requireSetupTime('bridge-start');
+
       if (tracePhases) await traceFixtureOperation(true, 'bridge-start', () => bridge.start(original.source));
       else await bridge.start(original.source);
     } finally {
       endAdmissionBridge();
     }
+
     const { input, identity, source } = original;
     const sync = () => readJournal('stopped', 1);
     requireSetupTime('runtime-initialization-binding');
     const endRuntimeBinding = beginFixturePhase(tracePhases, 'runtime-initialization-binding');
+
     try {
       await bindRuntimeInitialization(root, store);
     } finally {
       endRuntimeBinding();
     }
+
     const originalPublicFixture = publicFixture(original);
     requireSetupTime('task-synthesis-helper');
     const endSynthesis = beginFixturePhase(tracePhases, 'task-synthesis-helper');
     let journal: ReturnType<typeof readJournal>;
+
     try {
       journal = inProcessPreparation
         ? await runPreparationFixtureInProcess(
@@ -600,26 +672,34 @@ async function prepareFixture({
     } finally {
       endSynthesis();
     }
+
     const readonlyObservation = requireValue(
       journal.state.completed[0]?.items[0]?.observation,
       'Completed readonly observation',
     );
+
     let reservation: WorkflowSessionReservation | undefined,
       executionCapability: WorkflowExecutionCapability | undefined;
+
     type AdmissionResult = ReturnType<typeof admission>;
+
     async function laterWriter(
       id: string,
       file: string,
       { readonly = false, ownershipOnly = false }: { readonly?: boolean; ownershipOnly?: boolean } = {},
     ): Promise<AdmissionResult & { readonly journal: ReturnType<typeof readJournal> | null }> {
       requireSetupTime('later-writer-admission');
+
       if (file !== 'AGENT.sidecar.md') writeFileSync(path.join(root, file), 'Synthetic disjoint source');
       const next = admission(id, file, 'synthetic-' + id);
+
       if (ownershipOnly) {
         requireSetupTime('later-writer-ownership');
+
         const host = store.readHostStateSnapshot(next.identity),
           expectedWork = requireValue(host.workVersion, 'work version'),
           expectedLedger = requireValue(host.ledgerVersion, 'ledger version');
+
         acquireLocalSourceWriterLease({
           repositoryRoot: root,
           config,
@@ -631,8 +711,10 @@ async function prepareFixture({
           expectedWork,
           expectedLedger,
         });
+
         return { ...next, journal: null };
       }
+
       const nextBridge = await MastraSessionBridge.open({
         ledger,
         projectIds: [selection.project],
@@ -643,14 +725,18 @@ async function prepareFixture({
         workflowId: 'task_execution',
         workspaceId: workspace,
       });
+
       extraBridges.push(nextBridge);
       await nextBridge.start(next.source);
       const nextSync = () => readJournal(id, 1);
       let nextJournal = nextSync();
+
       if (readonly) {
         nextJournal = ledger.issueWave(id, 1, nextJournal.version);
+
         return { ...next, journal: nextJournal };
       }
+
       const nextPublicFixture = publicFixture(next);
       await runTaskSynthesisPublicActions(nextPublicFixture);
       nextJournal = await runSourcePrewriterPublicActions(nextPublicFixture);
@@ -667,11 +753,14 @@ async function prepareFixture({
         expectedLedger: requireValue(host.ledgerVersion, 'ledger version'),
         expectedSessionJournal: { attempt: 1, version: nextJournal.version },
       });
+
       return { ...next, journal: nextJournal };
     }
+
     const issue = async () => {
       requireSetupTime('public-cli-writer-issue');
       const end = beginFixturePhase(tracePhases, 'public-cli-writer-issue');
+
       try {
         return await run([
           ...originalPublicFixture.args,
@@ -686,28 +775,35 @@ async function prepareFixture({
         end();
       }
     };
+
     if (!inProcessPreparation) {
       requireSetupTime('source-prewriter-helper');
       const endPrewriter = beginFixturePhase(tracePhases, 'source-prewriter-helper');
+
       try {
         journal = await runSourcePrewriterPublicActions(originalPublicFixture);
       } finally {
         endPrewriter();
       }
     }
+
     if (issueWriter) {
       requireSetupTime('writer-issue-and-execution-open');
       const endWriterIssue = beginFixturePhase(tracePhases, 'writer-issue-and-execution-open');
+
       try {
         if (inProcessPreparation) {
           journal = sync();
+
           const item = requireValue(
             journal.state.items.find((entry) => entry.request.stage_id === 'develop_task'),
             'Prepared public writer action',
           );
+
           const before = tracePhases
             ? await traceFixtureOperation(true, 'writer-host-snapshot', () => store.readHostStateSnapshot(identity))
             : store.readHostStateSnapshot(identity);
+
           const acquireWriterLease = () =>
             acquireLocalSourceWriterLease({
               repositoryRoot: root,
@@ -721,17 +817,21 @@ async function prepareFixture({
               expectedLedger: requireValue(before.ledgerVersion, 'writer ledger version'),
               expectedSessionJournal: { attempt: input.context.attempt, version: journal.version },
             });
+
           if (tracePhases) await traceFixtureOperation(true, 'writer-lease-acquire', acquireWriterLease);
           else acquireWriterLease();
           requireSetupTime('execution-open');
           const openExecution = () => openAdmittedSessionExecution(root, store, 'sample', 'stopped');
+
           const execution = await (tracePhases
             ? traceFixtureOperation(true, 'writer-execution-open', openExecution)
             : openExecution());
+
           executionCapability = requireValue(
             execution.composition.workflowExecutionCapability,
             'Actual execution capability',
           );
+
           const prepareWriter = () =>
             prepareWorkflowExecution(executionCapability!, {
               repositoryRoot: root,
@@ -739,9 +839,11 @@ async function prepareFixture({
               teamId: selection.team,
               workItemId: input.context.work_id,
             });
+
           const prepared = await (tracePhases
             ? traceFixtureOperation(true, 'writer-workflow-prepare', prepareWriter)
             : prepareWriter());
+
           const reserveWriter = () =>
             reserveWorkflowAssignmentForSession(executionCapability!, {
               repositoryRoot: root,
@@ -755,14 +857,18 @@ async function prepareFixture({
               workContextDigest: prepared.workContextDigest,
               input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
             });
+
           const issuedReservation = await (tracePhases
             ? traceFixtureOperation(true, 'writer-reserve', reserveWriter)
             : reserveWriter());
+
           reservation = issuedReservation;
+
           const issueWriter = () =>
             ledger.issueWave('stopped', input.context.attempt, journal.version, {
               [item.request.action_id]: issuedReservation,
             });
+
           journal = tracePhases
             ? await traceFixtureOperation(true, 'writer-journal-issue', issueWriter)
             : issueWriter();
@@ -770,6 +876,7 @@ async function prepareFixture({
           await issue();
           journal = sync();
           const item = requireValue(journal.state.items[0], 'Public writer action');
+
           if (item.request.stage_id !== 'develop_task' || item.issue_id === null)
             throw new Error('Public fixture did not issue its configured writer');
           reservation = requireValue(item.host_reservation, 'Kernel-produced writer reservation');
@@ -784,7 +891,9 @@ async function prepareFixture({
         endWriterIssue();
       }
     }
+
     requireSetupTime('fixture-ready');
+
     return {
       root,
       config,
@@ -806,11 +915,15 @@ async function prepareFixture({
     };
   } catch (error) {
     console.warn(`Retained interrupted Source fixture root after setup failure: ${root}`);
+
     try {
       await close();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Source fixture setup and cleanup failed');
+      throw new AggregateError([error, cleanupError], 'Source fixture setup and cleanup failed', {
+        cause: cleanupError,
+      });
     }
+
     throw error;
   }
 }
@@ -820,14 +933,18 @@ async function fixture(options: { deadline: number; tracePhases?: boolean; inPro
     ...options,
     tracePhases: options.tracePhases ?? traceFixturePhases,
   });
+
   try {
     return { ...prepared, reservation: requireValue(prepared.reservation, 'workflow reservation') };
   } catch (error) {
     try {
       await prepared.close();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Source fixture return and cleanup failed');
+      throw new AggregateError([error, cleanupError], 'Source fixture return and cleanup failed', {
+        cause: cleanupError,
+      });
     }
+
     throw error;
   }
 }
@@ -845,12 +962,15 @@ async function closeTestFixture(
   closeOther?: () => void,
 ): Promise<boolean> {
   const failures: unknown[] = [];
+
   try {
     closeOther?.();
   } catch (error) {
     failures.push(error);
   }
+
   let removed = false;
+
   try {
     removed = await f.close({
       removeRoot: outcome.completed && failures.length === 0,
@@ -859,13 +979,16 @@ async function closeTestFixture(
   } catch (error) {
     failures.push(error);
   }
+
   if (outcome.completed && performance.now() >= outcome.deadline)
     failures.push(new Error('Completed case exceeded its fixture cleanup deadline'));
+
   if (failures.length > 0)
     throw new AggregateError(
       [...(outcome.bodyFailed ? [outcome.bodyError] : []), ...failures],
       'Interrupted Source case fixture cleanup failed',
     );
+
   return removed;
 }
 
@@ -877,6 +1000,7 @@ async function closeRecoveryFixture(
 ): Promise<void> {
   try {
     const removed = await closeTestFixture(f, outcome, closeOther);
+
     if (removed && outcome.completed && performance.now() < outcome.deadline)
       await rm(cloneRoot, { recursive: true, force: true });
     else console.warn(`Retained incomplete or expired interrupted recovery package root: ${cloneRoot}`);
@@ -894,6 +1018,7 @@ test.each([
   const owner = { close: () => Promise.resolve(false) };
   const close = spyOn(owner, 'close');
   const completion = closeTestFixture(owner, { deadline, completed: true, bodyFailed: false });
+
   if (expired) await expectRejection(completion, /Interrupted Source case fixture cleanup failed/);
   else expect(await completion).toBe(false);
   expect(close).toHaveBeenCalledTimes(1);
@@ -913,16 +1038,22 @@ test.each([
   const closeError = new Error('controlled setup ledger-close failure');
   const closed: MastraSessionLedger[] = [];
   const restoreCloseSpies: (() => void)[] = [];
+
   const openSpy = spyOn(MastraSessionBridge, 'open').mockImplementation((options) => {
     const closeLedger = options.ledger.close.bind(options.ledger);
+
     const closeSpy = spyOn(options.ledger, 'close').mockImplementation(() => {
       closed.push(options.ledger);
       closeLedger();
+
       if (failClose) throw closeError;
     });
+
     restoreCloseSpies.push(() => closeSpy.mockRestore());
+
     return Promise.reject(setupError);
   });
+
   try {
     const error = await rejectionReason(prepareFixture({ deadline: performance.now() + 5000 }));
     expect(openSpy).toHaveBeenCalledTimes(1);
@@ -930,49 +1061,61 @@ test.each([
     expect(closed).toHaveLength(1);
     expect(closed[0]).toBe(options.ledger);
     expect(readdirSync(options.repositoryRoot)).toContain('agent-runtime.config.v1.yaml');
+
     if (failClose) {
       if (!(error instanceof AggregateError)) throw new Error('Setup and cleanup causes were not aggregated');
       expect(error.errors).toHaveLength(2);
       expect(error.errors[0]).toBe(setupError);
       const cleanupError: unknown = error.errors[1];
+
       if (!(cleanupError instanceof AggregateError)) throw new Error('Ledger close cause was not preserved');
       expect(cleanupError.errors).toHaveLength(1);
       expect(cleanupError.errors[0]).toBe(closeError);
     } else expect(error).toBe(setupError);
   } finally {
     openSpy.mockRestore();
+
     for (const restore of restoreCloseSpies) restore();
   }
 });
 
 test('protected public issue aborts an unentered attempt and fences stale authorization replay', async () => {
   const deadline = performance.now() + 30000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const failure = new Error('controlled protected entry failure before effect');
+
   const f = await prepareFixture({
     deadline,
     issueWriter: false,
     tracePhases: traceFixturePhases,
     inProcessPreparation: true,
   });
+
   let database: Database | undefined;
+
   try {
     const { issue, root, config, store, identity } = f;
     const readJournal = () => f.readJournal('stopped', 1);
     const journal = readJournal();
+
     const begin = Reflect.get(
       HostStateStore.prototype,
       'beginWorkflowAttemptEffect',
     ) as HostStateStore['beginWorkflowAttemptEffect'];
+
     const abort = Reflect.get(
       HostStateStore.prototype,
       'abortUnstartedWorkflowAttempt',
     ) as HostStateStore['abortUnstartedWorkflowAttempt'];
+
     let entered: WorkflowAttemptApprovalAuthorization | undefined;
     let before: HostStateSnapshot | undefined;
     let aborts = 0;
+
     const entrySpy = spyOn(HostStateStore.prototype, 'beginWorkflowAttemptEffect').mockImplementation(function (
       this: HostStateStore,
       authorization,
@@ -983,6 +1126,7 @@ test('protected public issue aborts an unentered attempt and fences stale author
       before = store.readHostStateSnapshot(identity);
       throw failure;
     });
+
     const abortSpy = spyOn(HostStateStore.prototype, 'abortUnstartedWorkflowAttempt').mockImplementation(function (
       this: HostStateStore,
       authorization,
@@ -995,14 +1139,17 @@ test('protected public issue aborts an unentered attempt and fences stale author
         expect(authorization).toEqual(requireValue(entered, 'matching observed protected entry'));
         aborts += 1;
       }
+
       return abort.call(this, authorization);
     });
+
     try {
       expect(await rejectionReason(issue())).toBe(failure);
     } finally {
       entrySpy.mockRestore();
       abortSpy.mockRestore();
     }
+
     const authorization = requireValue(entered, 'observed protected effect entry');
     const initial = requireValue(before, 'entry Host snapshot');
     const work = requireValue(initial.work, 'entry Work');
@@ -1044,11 +1191,14 @@ test('protected public issue aborts an unentered attempt and fences stale author
 
 test('admitted protected session commits an observed result and its approval exactly once', async () => {
   const deadline = performance.now() + 30000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const f = await fixture({ deadline, tracePhases: traceFixturePhases, inProcessPreparation: true });
   let database: Database | undefined;
+
   try {
     const endDatabaseOpen = beginFixturePhase(traceFixturePhases, 'selected-case-extra-host-db-open');
     database = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
@@ -1069,6 +1219,7 @@ test('admitted protected session commits an observed result and its approval exa
     expect(approvalBefore.record).toEqual(approval);
     expect(approvalBefore.row.revision).toBe(2);
     const summary = 'Controlled native Source observation completed without file changes';
+
     const observed: SessionBridgeObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: item.request.action_id,
@@ -1082,6 +1233,7 @@ test('admitted protected session commits an observed result and its approval exa
       changed_paths: [],
       evidence_refs: [],
     };
+
     const foreignApproval = {
       ...f.reservation,
       authorization: {
@@ -1089,7 +1241,9 @@ test('admitted protected session commits an observed result and its approval exa
         approval: { ...approval, binding: { ...approval.binding, operation_hash: '0'.repeat(64) } },
       },
     };
+
     const endForeignApproval = beginFixturePhase(traceFixturePhases, 'foreign-approval-rejection');
+
     try {
       await expectRejection(
         completeWorkflowAssignmentForSession(capability, foreignApproval, observed),
@@ -1098,7 +1252,9 @@ test('admitted protected session commits an observed result and its approval exa
     } finally {
       endForeignApproval();
     }
+
     const endChangedContext = beginFixturePhase(traceFixturePhases, 'changed-context-rejection');
+
     try {
       await expectRejection(
         completeWorkflowAssignmentForSession(
@@ -1112,14 +1268,17 @@ test('admitted protected session commits an observed result and its approval exa
       endChangedContext();
     }
     // The invalid approval and changed-context rejections must leave persisted work and approval untouched.
+
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(readApproval()).toEqual(approvalBefore);
     const endCommit = beginFixturePhase(traceFixturePhases, 'observed-result-and-approval-commit');
+
     try {
       await assert.doesNotReject(() => completeWorkflowAssignmentForSession(capability, f.reservation, observed));
     } finally {
       endCommit();
     }
+
     const after = f.store.readHostStateSnapshot(f.identity);
     const attempts = requireValue(after.work, 'completed protected Work').execution.assignment_attempts;
     expect(attempts).toHaveLength(1);
@@ -1140,6 +1299,7 @@ test('admitted protected session commits an observed result and its approval exa
       binding: approval.binding,
     });
     const endReserveReplay = beginFixturePhase(traceFixturePhases, 'completed-reservation-replay-rejection');
+
     try {
       await expectRejection(
         reserveWorkflowAssignmentForSession(capability, f.reservation.request),
@@ -1148,7 +1308,9 @@ test('admitted protected session commits an observed result and its approval exa
     } finally {
       endReserveReplay();
     }
+
     const endStaleCompletion = beginFixturePhase(traceFixturePhases, 'stale-completion-rejection');
+
     try {
       await expectRejection(
         completeWorkflowAssignmentForSession(capability, f.reservation, observed),
@@ -1158,6 +1320,7 @@ test('admitted protected session commits an observed result and its approval exa
       endStaleCompletion();
     }
     // Reservation replay and stale completion must leave the committed result unchanged.
+
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(after);
     expect(readApproval()).toEqual(applied);
     expect(f.readJournal('stopped', 1)).toEqual(journal);
@@ -1168,6 +1331,7 @@ test('admitted protected session commits an observed result and its approval exa
     throw error;
   } finally {
     const endCleanup = beginFixturePhase(traceFixturePhases, 'selected-case-cleanup');
+
     try {
       await closeTestFixture(f, { deadline, completed, bodyFailed, bodyError }, () => {
         if (database !== undefined) closeWorkspaceDatabaseWithAdmission(database);
@@ -1180,10 +1344,13 @@ test('admitted protected session commits an observed result and its approval exa
 
 test('interrupted Source retirement keeps the provider outcome unknown and fences stale completion', async () => {
   const deadline = performance.now() + 60000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const f = await fixture({ deadline, inProcessPreparation: true });
+
   try {
     const before = f.store.readHostStateSnapshot(f.identity),
       beforeWork = requireValue(before.work, 'retirement work'),
@@ -1211,9 +1378,11 @@ test('interrupted Source retirement keeps the provider outcome unknown and fence
           active_source_writer_ids: [],
         },
       };
+
     const realNow = Date.now;
     Date.now = () => realNow() + 3 * 60 * 60 * 1000;
     let retired: Awaited<ReturnType<typeof retireInterruptedSourceOwnerForSession>>;
+
     try {
       retired = await retireInterruptedSourceOwnerForSession(
         requireValue(f.executionCapability, 'execution capability'),
@@ -1222,8 +1391,10 @@ test('interrupted Source retirement keeps the provider outcome unknown and fence
     } finally {
       Date.now = realNow;
     }
+
     const retiredWork = requireValue(retired.snapshot.work, 'retired work'),
       retiredLedger = requireValue(retired.snapshot.ledger, 'retired ledger');
+
     expect(retiredWork.execution.status).toBe('suspended');
     expect(retiredWork.lease).toBeNull();
     expect(retired.attempt_receipt.attempt.status).toBe('uncertain');
@@ -1266,6 +1437,7 @@ test('interrupted Source retirement keeps the provider outcome unknown and fence
       changed_paths: [],
       evidence_refs: ['synthetic:late-result'],
     };
+
     expect(() => f.ledger.report('stopped', 1, journal.version, complete, f.source)).toThrow(
       'Mastra source observation has no matching current host outcome',
     );
@@ -1281,24 +1453,32 @@ test('interrupted Source retirement keeps the provider outcome unknown and fence
 
 test('public owner retirement restarts after lease expiry and package drift without an execution capability', async () => {
   const deadline = performance.now() + 60000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   mkdirSync(path.join(bundle, '.tmp'), { recursive: true });
+
   const f = await fixture({ deadline, inProcessPreparation: true }),
     cloneRoot = mkdtempSync(path.join(bundle, '.tmp', 'interrupted-recovery-')),
     packageRoot = path.join(cloneRoot, 'vida-agent'),
     realNow = Date.now;
+
   let observer: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined;
+
   try {
     mkdirSync(packageRoot);
     const excluded = ['node_modules', '.tmp', '.agent', 'coverage', '.pack-inspect'];
+
     for (const entry of readdirSync(bundle)) {
       if (!excluded.includes(entry))
         cpSync(path.join(bundle, entry), path.join(packageRoot, entry), { recursive: true });
     }
+
     const before = f.store.readHostStateSnapshot(f.identity),
       originalJournal = f.readJournal('stopped', 1);
+
     writeFileSync(
       path.join(packageRoot, 'bin/run.ts'),
       readFileSync(path.join(packageRoot, 'bin/run.ts'), 'utf8') + '\n// synthetic post-admission runtime drift\n',
@@ -1308,7 +1488,9 @@ test('public owner retirement restarts after lease expiry and package drift with
     f.executionCapability = undefined;
     Date.now = () => realNow() + 3 * 60 * 60 * 1000;
     const cliModule: unknown = await import(pathToFileURL(path.join(packageRoot, 'bin/run.ts')).href);
+
     if (typeof cliModule !== 'object' || cliModule === null) throw new Error('Invalid public CLI module');
+
     const run = requireFunction(Reflect.get(cliModule, 'run'), 'public CLI entry point'),
       requestRef = '.agent/work/stopped/retirement.json',
       cli = async (mode: 'inspect' | 'apply', handle: string = f.input.nativeSessionHandle) =>
@@ -1329,6 +1511,7 @@ test('public owner retirement restarts after lease expiry and package drift with
           ]),
           'public retirement CLI result',
         );
+
     writeJson(f.root, requestRef, { identity: f.identity, attempt: 1 });
     await expectRejection(cli('inspect', 'foreign-owner'), 'owner');
     const inspected = requireRetirementInspection(await cli('inspect'));
@@ -1337,6 +1520,7 @@ test('public owner retirement restarts after lease expiry and package drift with
     const originalItem = requireValue(originalJournal.state.items[0], 'original journal action');
     expect(inspected.request.actionId).toBe(originalItem.request.action_id);
     expect(inspected.request.issueId).toBe(requireValue(originalItem.issue_id, 'original issue ID'));
+
     const request: Omit<InterruptedSourceRetirementRequest, 'authorization' | 'operatorHandle'> = {
       ...inspected.request,
       decisionPointer: 'synthetic-owner:relinquish-for-interrupted-child',
@@ -1349,6 +1533,7 @@ test('public owner retirement restarts after lease expiry and package drift with
         active_source_writer_ids: [],
       },
     };
+
     writeJson(f.root, requestRef, {
       ...request,
       expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
@@ -1366,9 +1551,11 @@ test('public owner retirement restarts after lease expiry and package drift with
     });
     expect(requireRecord(await cli('apply'), 'retirement retry result').operation_id).toBe(released.operation_id);
     observer = openConfiguredMastraSessionLedger(f.root);
+
     const after = observer.hostState.readHostStateSnapshot(f.identity),
       afterWork = requireValue(after.work, 'retired Work state'),
       afterLedger = requireValue(after.ledger, 'retired ledger');
+
     expect(afterWork.execution.status).toBe('suspended');
     expect(afterWork.lease).toBeNull();
     expect(requireValue(afterWork.execution.assignment_attempts[0], 'retired attempt')).toMatchObject({
@@ -1397,16 +1584,20 @@ test('public owner retirement restarts after lease expiry and package drift with
 
 test('interrupted Source retirement preserves FIFO state across invalid evidence and failed release', async () => {
   const deadline = performance.now() + 60000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const f = await fixture({ deadline, inProcessPreparation: true });
   let database: Database | undefined;
+
   try {
     await expectRejection(
       f.laterWriter('fifo-contender', 'AGENT.sidecar.md', { ownershipOnly: true }),
       'source writer ownership is queued behind an earlier exclusive resource',
     );
+
     const before = f.store.readHostStateSnapshot(f.identity),
       beforeLedger = requireValue(before.ledger, 'Host ledger'),
       beforeWork = requireValue(before.work, 'Host work'),
@@ -1444,6 +1635,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
           active_source_writer_ids: [],
         },
       };
+
     expect(owner.status).toBe('active');
     expect(contender.sequence).toBeGreaterThan(owner.sequence);
     expect(contender.active_resources).toEqual([]);
@@ -1451,10 +1643,12 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
     expect(() =>
       f.store.retireInterruptedSourceOwner({ ...request, evidence: { ...request.evidence, read_thread_ref: '' } }),
     ).toThrow('evidence');
+
     const runningEvidence: unknown = {
       ...request,
       evidence: { ...request.evidence, source_thread_status: 'running' },
     };
+
     expect(() => {
       void Reflect.apply(f.store.retireInterruptedSourceOwner.bind(f.store), f.store, [runningEvidence]);
     }).toThrow('evidence');
@@ -1476,6 +1670,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
       }),
     ).toThrow('evidence');
     expect(() => f.store.retireInterruptedSourceOwner({ ...request, issueId: 'stale-issue' })).toThrow('issue');
+
     const staleAuthorization = {
       ...request.authorization,
       receipt: {
@@ -1489,6 +1684,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
         },
       },
     };
+
     expect(() => f.store.retireInterruptedSourceOwner({ ...request, authorization: staleAuthorization })).toThrow(
       'lease',
     );
@@ -1507,6 +1703,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
     db.exec(
       "CREATE TRIGGER fail_retirement_ledger BEFORE UPDATE ON agent_host_state WHEN OLD.kind='ledger' BEGIN SELECT RAISE(ABORT, 'synthetic retirement fault'); END;",
     );
+
     try {
       expect(() => f.store.retireInterruptedSourceOwner(request)).toThrow('synthetic retirement fault');
     } finally {
@@ -1517,6 +1714,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
         database = undefined;
       }
     }
+
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(requireValue(f.store.readWorkSessionJournal(f.identity), 'retirement journal').version).toEqual(
       journal.version,
@@ -1535,11 +1733,14 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
 
 test('correction defaults repair preserves an issued unknown Source attempt and supports public retirement', async () => {
   const deadline = performance.now() + 60000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const f = await fixture({ deadline, inProcessPreparation: true });
   let database: Database | undefined;
+
   const repair = (mode: 'inspect' | 'plan' | 'apply' | 'resume' | 'restore', actor?: string) =>
     traceFixtureValue(traceFixturePhases, `repair-${mode}`, () =>
       runWorkStateRepair([
@@ -1556,6 +1757,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         ...(actor ? ['--actor', actor] : []),
       ]),
     );
+
   try {
     database = traceFixtureValue(traceFixturePhases, 'repair-host-database-open', () =>
       openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace),
@@ -1563,15 +1765,19 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
     traceFixtureValue(traceFixturePhases, 'repair-readonly-admission', () =>
       f.admission('readonly-independent', 'AGENTS.md', 'synthetic-readonly-owner'),
     );
+
     const pending = await traceFixtureOperation(traceFixturePhases, 'repair-unknown-readonly-fixture', () =>
       f.laterWriter('unknown-readonly-a', 'unknown-readonly-a.txt', { readonly: true }),
     );
+
     const pendingJournal = requireValue(pending.journal, 'readonly pending journal'),
       pendingItem = requireValue(pendingJournal.state.items[0], 'readonly pending action');
+
     expect(pendingItem.issue_id).toBeTruthy();
     expect(pendingItem.observation).toBeNull();
     expect(pendingItem.host_reservation).toBeUndefined();
     const db = requireValue(database, 'Host database');
+
     const hostBefore = f.store.readHostStateSnapshot(f.identity),
       currentWork = requireValue(hostBefore.work, 'owner Work state'),
       originalWork = {
@@ -1583,13 +1789,16 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
       },
       originalJournal = legacyJournalState(f.readJournal('stopped', 1).state),
       currentJournal = f.readJournal('stopped', 1).state;
+
     const unrelatedRows = () =>
       db
         .query<{ work_id: string; attempt: number; payload: string }, [string, string]>(
           'SELECT * FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id LIKE ? ORDER BY work_id',
         )
         .all(f.workspace, 'unknown-readonly-%');
+
     const unrelatedBefore = unrelatedRows();
+
     const hostRow = requireValue(
       db
         .query<HostWorkRow, [string, string]>(
@@ -1598,6 +1807,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         .get(f.workspace, 'stopped'),
       'Host work row',
     );
+
     expect(originalWork.execution.assignment_attempts).toHaveLength(1);
     const originalAttempt = requireValue(originalWork.execution.assignment_attempts[0], 'original assignment attempt');
     expect(originalAttempt.status).toBe('started');
@@ -1607,9 +1817,11 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
       f.workspace,
       hostRow.id,
     );
+
     const issued = requireValue(currentJournal.items.find(hasReservation), 'issued journal item'),
       issuedAuthorization = requireValue(issued.host_reservation.authorization, 'issued authorization'),
       issuedApproval = requireValue(issuedAuthorization.approval, 'issued approval');
+
     expect(issued.issue_id).toBeTruthy();
     expect(issued.observation).toBeNull();
     expect(issuedApproval.status).toBe('commit_unknown');
@@ -1647,6 +1859,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         },
       ],
     });
+
     const preApplyWork = requireValue(
       db
         .query<{ payload: string }, [string, string]>(
@@ -1655,6 +1868,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         .get(f.workspace, hostRow.id),
       'Host work preimage',
     ).payload;
+
     const preApplyJournal = requireValue(
       db
         .query<SessionJournalRow, [string, string, number]>(
@@ -1663,6 +1877,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         .get(f.workspace, 'stopped', 1),
       'session journal preimage',
     ).payload;
+
     db.query(
       'UPDATE agent_host_mastra_session_ledger SET revision=revision+1 WHERE workspace_id=? AND work_id=? AND attempt=?',
     ).run(f.workspace, 'unknown-readonly-a', 1);
@@ -1706,6 +1921,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
       repairedAuthorization = requireValue(repairedReservation.authorization, 'repaired authorization'),
       repairedApproval = requireValue(repairedAuthorization.approval, 'repaired approval'),
       repairedAttempt = repairedReservation.receipt.attempt;
+
     expect(repairedJournal.state.items.map((item) => item.observation)).toEqual(
       originalJournal.items.map((item) => item.observation),
     );
@@ -1717,6 +1933,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
     expect(repairedApproval).toEqual(issuedApproval);
     expect(repairedApproval.status).toBe('commit_unknown');
     const repairedHost = f.store.readHostStateSnapshot(f.identity);
+
     const repairedHostWork = requireValue(repairedHost.work, 'repaired Host work'),
       repairedHostLedger = requireValue(repairedHost.ledger, 'repaired Host ledger'),
       repairedAttemptState = requireValue(repairedHostWork.execution.assignment_attempts[0], 'repaired attempt'),
@@ -1724,6 +1941,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         repairedHostLedger.claims.find((claim) => claim.work_id === 'readonly-independent'),
         'readonly claim',
       );
+
     expect(repairedHostWork.lease).toEqual(originalWork.lease);
     expect(repairedAttemptState.status).toBe('started');
     expect(repairedClaim.status).toBe('active');
@@ -1732,9 +1950,11 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
     expect(repair('restore')).toMatchObject({ status: 'restored' });
     expect(repair('restore')).toMatchObject({ status: 'restored' });
     const afterRestore = f.store.readHostStateSnapshot(f.identity);
+
     const restoredWork = requireValue(afterRestore.work, 'restored work'),
       restoredLedger = requireValue(afterRestore.ledger, 'restored ledger'),
       restoredAttempt = requireValue(restoredWork.execution.assignment_attempts[0], 'restored attempt');
+
     expect(restoredAttempt).toEqual({
       ...requireValue(originalWork.execution.assignment_attempts[0], 'original issued predecessor attempt'),
       correction_generation: 0,
@@ -1746,6 +1966,7 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         'readonly claim',
       ).status,
     ).toBe('active');
+
     const afterRestoreJournal = f.readJournal('stopped', 1),
       afterRestoreItem = requireValue(afterRestoreJournal.state.items.find(hasReservation), 'restored item'),
       afterRestoreReservation = requireValue(afterRestoreItem.host_reservation, 'restored reservation'),
@@ -1774,17 +1995,22 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
         },
       }),
     );
+
     expect(retirement.attempt_receipt.attempt.status).toBe('uncertain');
     expect(retirement.attempt_receipt.attempt.result).toBeNull();
+
     const retiredWork = requireValue(retirement.snapshot.work, 'retired work'),
       retiredLedger = requireValue(retirement.snapshot.ledger, 'retired ledger');
+
     expect(retiredWork.lease).toBeNull();
     expect(retiredWork.lifecycle.assurance.correction_count).toBe(0);
+
     const retiredJournal = f.readJournal('stopped', 1),
       retiredItem = requireValue(retiredJournal.state.items.find(hasReservation), 'retired item'),
       retiredReservation = requireValue(retiredItem.host_reservation, 'retired reservation'),
       retiredAuthorization = requireValue(retiredReservation.authorization, 'retired authorization'),
       retiredApproval = requireValue(retiredAuthorization.approval, 'retired approval');
+
     expect(retiredItem.issue_id).toBe(issued.issue_id);
     expect(retiredItem.observation).toBeNull();
     expect(retiredApproval.status).toBe('commit_unknown');
@@ -1809,11 +2035,14 @@ test('correction defaults repair preserves an issued unknown Source attempt and 
 
 test('interrupted correction defaults repair rejects partial authority and mismatched approval receipt copies', async () => {
   const deadline = performance.now() + 60000;
+
   let completed = false,
     bodyFailed = false,
     bodyError: unknown;
+
   const f = await fixture({ deadline, inProcessPreparation: true });
   let database: Database | undefined;
+
   const repair = () =>
     runWorkStateRepair([
       '--kind',
@@ -1825,8 +2054,10 @@ test('interrupted correction defaults repair rejects partial authority and misma
       '--project-root',
       f.root,
     ]);
+
   try {
     database = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
+
     const db = requireValue(database, 'Host database'),
       currentWork = requireValue(f.store.readHostStateSnapshot(f.identity).work, 'legacy Work state'),
       legacyWork = {
@@ -1838,6 +2069,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
       },
       currentJournal = f.readJournal('stopped', 1).state,
       legacyJournal = legacyJournalState(currentJournal);
+
     const hostRow = requireValue(
       db
         .query<HostWorkRow, [string, string]>(
@@ -1846,26 +2078,33 @@ test('interrupted correction defaults repair rejects partial authority and misma
         .get(f.workspace, 'stopped'),
       'Host work row',
     );
+
     const issued = requireValue(currentJournal.items.find(hasReservation), 'issued journal item');
+
     const issuedAuthorization = requireValue(issued.host_reservation.authorization, 'issued authorization'),
       issuedApproval = requireValue(issuedAuthorization.approval, 'issued approval');
+
     const saveWork = (value: typeof legacyWork) =>
       db
         .query("UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=?")
         .run(canonicalJson(value), canonicalJsonDigest(value), f.workspace, hostRow.id);
+
     const saveJournal = (value: unknown) =>
       db
         .query(
           'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .run(canonicalJson(value), canonicalJsonDigest(value), f.workspace, 'stopped', 1);
+
     const withUpdatedReservation = (
       item: MastraLedgerItem,
       update: (reservation: WorkflowSessionReservation) => WorkflowSessionReservation,
     ): MastraLedgerItem => {
       if (!hasReservation(item)) return item;
+
       return { ...item, host_reservation: update(item.host_reservation) };
     };
+
     const rejectJournalChange = (
       changed: unknown,
       expected: RegExp | string = /repair|binding|governance|authorization|issue|attempt/i,
@@ -1875,11 +2114,14 @@ test('interrupted correction defaults repair rejects partial authority and misma
       expect(() => repair()).toThrow(expected);
       saveJournal(legacyJournal);
     };
+
     const partialAuthorityAttempts = (attempt: AssignmentAttempt) => {
       const { correction_generation: _generation, ...missingGeneration } = attempt;
       const { correction_authorization: _authorization, ...missingAuthorization } = attempt;
+
       return [missingGeneration, missingAuthorization];
     };
+
     for (const attempt of partialAuthorityAttempts(issued.host_reservation.receipt.attempt)) {
       rejectJournalChange(
         {
@@ -1899,6 +2141,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
         'partial assignment authority is ambiguous',
       );
     }
+
     for (const attempt of partialAuthorityAttempts(issuedAuthorization.receipt.attempt)) {
       rejectJournalChange(
         {
@@ -1921,13 +2164,16 @@ test('interrupted correction defaults repair rejects partial authority and misma
         'partial assignment authority is ambiguous',
       );
     }
+
     const changeIssued = (update: (reservation: WorkflowSessionReservation) => WorkflowSessionReservation) =>
       rejectJournalChange({
         ...currentJournal,
         items: currentJournal.items.map((item) => withUpdatedReservation(item, update)),
       });
+
     changeIssued((reservation) => {
       const authorization = requireValue(reservation.authorization, 'mutated authorization');
+
       return {
         ...reservation,
         authorization: {
@@ -1994,6 +2240,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
     changeIssued((reservation) => {
       const authorization = requireValue(reservation.authorization, 'mutated authorization'),
         approval = requireValue(authorization.approval, 'mutated approval');
+
       return {
         ...reservation,
         authorization: {
@@ -2016,6 +2263,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
         }),
       'approval row',
     );
+
     db.query(
       "DELETE FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='approval' AND record_key=?",
     ).run(f.workspace, approvalRow.store_id, approvalRow.record_key);
@@ -2031,6 +2279,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
     );
 
     const [firstLegacyAttempt, ...remainingLegacyAttempts] = legacyWork.execution.assignment_attempts;
+
     const partialWork = {
       ...legacyWork,
       execution: {
@@ -2041,6 +2290,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
         ],
       },
     };
+
     saveWork(partialWork);
     expect(() => repair()).toThrow(/partial assignment authority|ambiguous/i);
 
@@ -2051,6 +2301,7 @@ test('interrupted correction defaults repair rejects partial authority and misma
         assurance: { ...legacyWork.lifecycle.assurance, correction_count: 1 },
       },
     };
+
     saveWork(correctiveHistory);
     expect(() => repair()).toThrow(/corrective history|correction_count|base generation/i);
     completed = true;

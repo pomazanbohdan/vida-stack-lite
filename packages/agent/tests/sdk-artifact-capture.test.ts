@@ -16,6 +16,7 @@ const roots: string[] = [];
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-selected-capture-'));
   roots.push(root);
+
   return { root, ...sdkArtifactFixture(root) };
 }
 
@@ -29,11 +30,13 @@ test('joins exact selected input inventory to four emitted members and retains p
   expect(captured.evidence).toBe('selected-input-inventory-and-output-integrity');
   expect(captured.paths).toEqual(expectedJavascriptFiles.map((file) => `dist/src/${file}`).sort());
   const member = captured.paths[0];
+
   if (!member) throw new Error('fixture member is missing');
   const returned = captured.readBytes(member);
   returned[0] = 0;
   writeFileSync(path.join(value.root, member), 'changed live bytes\n');
   const original = value.outputs.find((output) => output.path === member);
+
   if (!original) throw new Error('fixture member bytes are missing');
   expect(captured.readBytes(member)).toEqual(original.bytes);
 });
@@ -46,6 +49,7 @@ test('captured-byte validation matches the bounded reader', async () => {
   expect(sync.evidence).toBe(asyncCapture.evidence);
   expect(sync.paths).toEqual(asyncCapture.paths);
   const member = sync.paths[0];
+
   if (!member) throw new Error('fixture member is missing');
   expect(sync.readBytes(member)).toEqual(asyncCapture.readBytes(member));
 });
@@ -66,6 +70,7 @@ test('captured-byte validation denies stale selected inputs and missing or chang
 
   const changedOutput = value.artifacts();
   const output = value.outputs[0];
+
   if (!output) throw new Error('fixture output is missing');
   changedOutput.set(output.path, Buffer.from('changed emitted bytes\n'));
   expect(() =>
@@ -111,6 +116,7 @@ test('rejects malformed and duplicate receipt input rows', async () => {
 
   const duplicate = value.receipt();
   const first = duplicate.inputs[0];
+
   if (!first) throw new Error('fixture input row is missing');
   duplicate.inputs.push({ ...first });
   value.writeReceipt(duplicate);
@@ -134,6 +140,7 @@ test('rejects missing, foreign, byte-count and digest-tampered JavaScript output
 
   const count = value.receipt();
   const firstCount = count.outputs[0];
+
   if (!firstCount) throw new Error('fixture output row is missing');
   count.outputs[0] = { ...firstCount, bytes: firstCount.bytes + 1 };
   value.writeReceipt(count);
@@ -144,6 +151,7 @@ test('rejects missing, foreign, byte-count and digest-tampered JavaScript output
 
   const digest = value.receipt();
   const firstDigest = digest.outputs[0];
+
   if (!firstDigest) throw new Error('fixture output row is missing');
   digest.outputs[0] = { ...firstDigest, sha256: '0'.repeat(64) };
   value.writeReceipt(digest);
@@ -156,6 +164,7 @@ test('rejects missing, foreign, byte-count and digest-tampered JavaScript output
 test('rejects a linked emitted JavaScript member through the bounded reader', async () => {
   const value = fixture();
   const member = value.outputs[0];
+
   if (!member) throw new Error('fixture output is missing');
   rmSync(path.join(value.root, member.path));
   const target = path.join(value.root, 'outside.js');

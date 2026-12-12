@@ -158,6 +158,7 @@ const originalFs = Object.freeze({ ...fs });
 
 test('readonly local inspection validates decoded rows and retains uncertain journal custody without writes', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-readonly-inspection-'));
+
   if (!path.resolve(root).startsWith(path.resolve(tmpdir(), 'vida-readonly-inspection-')))
     throw Error('owned inspection fixture cleanup target differs');
   const { config } = configuredTestContext();
@@ -165,6 +166,7 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
   const file = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(file), { recursive: true });
   const database = new Database(file);
+
   try {
     database.exec(
       'CREATE TABLE agent_host_state (workspace_id TEXT,kind TEXT,id TEXT,revision INTEGER,payload TEXT,digest TEXT)',
@@ -172,6 +174,7 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
     database.exec(
       'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT)',
     );
+
     const input = {
       repositoryRoot: root,
       config,
@@ -180,6 +183,7 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
       workId: 'fixture-inspection',
       attempt: 1,
     };
+
     const emptyInspection = inspectLocalSession(input);
     expect(emptyInspection).toMatchObject({
       status: 'inspected',
@@ -197,6 +201,7 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
     });
     expect(database.query('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual([]);
     expect(database.query('SELECT * FROM agent_host_state').all()).toEqual([]);
+
     const state = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: workspaceId,
@@ -210,12 +215,14 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
         },
       ],
     };
+
     const saveJournal = (value: unknown) => {
       database.exec('DELETE FROM agent_host_mastra_session_ledger');
       database
         .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
         .run(workspaceId, input.workId, 1, 1, JSON.stringify(value), canonicalJsonDigest(value));
     };
+
     saveJournal(state);
     const before = database.query('SELECT * FROM agent_host_mastra_session_ledger').all();
     const pendingInspection = inspectLocalSession(input);
@@ -235,6 +242,7 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
       },
     });
     expect(database.query('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(before);
+
     for (const candidate of [
       null,
       { ...state, items: [null] },
@@ -245,13 +253,16 @@ test('readonly local inspection validates decoded rows and retains uncertain jou
       expect(() => inspectLocalSession(input)).toThrow(/local session inspection/);
       expect(database.query('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(retained);
     }
+
     saveJournal(state);
+
     const workKey = JSON.stringify([
       config.repository.repository_id,
       input.projectIds,
       input.integrationsDigest,
       input.workId,
     ]);
+
     database
       .query('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)')
       .run(workspaceId, 'work', workKey, 1, 'null', canonicalJsonDigest(null));
@@ -273,13 +284,16 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
   const databaseFile = path.join(fixture.root, fixture.config.control.work_root, 'session-handoff.v1.sqlite');
   let writerDatabase: Database | undefined;
   const errors: unknown[] = [];
+
   try {
     const workId = 'inspection-snapshot-' + randomUUID().slice(0, 8),
       admitted = fixture.admit(fixture.prepare(workId, 'user:inspection-snapshot')),
       admittedWork = admitted.host.work,
       admittedLedger = admitted.host.ledger;
+
     if (!admittedWork || !admittedLedger || !admitted.host.workVersion || !admitted.host.ledgerVersion)
       throw Error('inspection snapshot fixture did not admit complete Host state');
+
     const identity: WorkIdentity = {
         repository_id: admittedWork.binding.repository_id,
         project_ids: [...admittedWork.binding.project_ids],
@@ -294,31 +308,38 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         workId,
         attempt: 1,
       };
+
     const compilation = observeWorkStateSchemaCompiles();
     let initialInspection: ReturnType<typeof inspectLocalSession>;
+
     try {
       // Admission already used the shared schema. A fresh inspection module
       // must reuse it, including during its first actual persisted read.
       const fresh = (await import(
         `../src/orchestration/inspect-local-session.ts?shared=${randomUUID()}`
       )) as typeof import('../src/orchestration/inspect-local-session.ts');
+
       initialInspection = fresh.inspectLocalSession(input);
       expect(compilation.schemas).toHaveLength(0);
     } finally {
       compilation.restore();
     }
+
     expect(initialInspection.status).toBe('inspected');
 
     fixture.database.exec('PRAGMA journal_mode=WAL');
     writerDatabase = new Database(databaseFile, { strict: true });
+
     const workKey = JSON.stringify([
       identity.repository_id,
       identity.project_ids,
       identity.integrations_digest,
       identity.work_id,
     ]);
+
     let barrierReached = false,
       mutationQueries = 0;
+
     const commitNextSnapshot = () => {
       const currentWorkRow = writerDatabase!
           .query("SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND id=?")
@@ -333,8 +354,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
             'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
           )
           .get(fixture.store.workspaceId, workId, 1) as { revision: number; payload: string; digest: string } | null;
+
       if (!currentWorkRow || !currentLedgerRow || !currentJournalRow)
         throw Error('inspection snapshot writer is missing a valid persisted row');
+
       const currentWork = admittedWork,
         currentLedger = admittedLedger,
         nextWork: WorkState = {
@@ -347,6 +370,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
           },
         },
         nextLedger: CoordinationLedger = { ...currentLedger, revision: currentLedger.revision + 1 };
+
       const tx = writerDatabase!.transaction(() => {
         const workUpdate = writerDatabase!
           .query(
@@ -361,6 +385,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
             currentWorkRow.revision,
             currentWorkRow.digest,
           );
+
         const ledgerUpdate = writerDatabase!
           .query(
             "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
@@ -373,50 +398,67 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
             currentLedgerRow.revision,
             currentLedgerRow.digest,
           );
+
         const journalUpdate = writerDatabase!
           .query(
             'UPDATE agent_host_mastra_session_ledger SET revision=revision+1 WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
           )
           .run(fixture.store.workspaceId, workId, 1, currentJournalRow.revision, currentJournalRow.digest);
+
         if (workUpdate.changes !== 1 || ledgerUpdate.changes !== 1 || journalUpdate.changes !== 1)
           throw Error('inspection snapshot writer CAS did not update all three rows');
       });
+
       tx.immediate();
     };
+
     const originalQuery: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'query')?.value;
+
     if (typeof originalQuery !== 'function') throw Error('SQLite query method is unavailable');
+
     const observedQuery = function (this: Database, sql: string) {
       const statement = Reflect.apply(originalQuery, this, [sql]) as ReturnType<Database['query']>;
+
       if (/^\s*(?:UPDATE|INSERT|DELETE|REPLACE)\b/iu.test(sql)) mutationQueries += 1;
+
       if (
         barrierReached ||
         !/^\s*SELECT\s+revision\s*,\s*payload\s*,\s*digest\s+FROM\s+agent_host_mastra_session_ledger\b/iu.test(sql)
       )
         return statement;
+
       return new Proxy(statement, {
         get(target, property) {
           const value: unknown = Reflect.get(target, property, target);
+
           if (typeof value !== 'function') return value;
+
           return (...args: unknown[]) => {
             const row: unknown = Reflect.apply(value, target, args);
+
             if (property === 'get' && !barrierReached) {
               barrierReached = true;
               commitNextSnapshot();
             }
+
             return row;
           };
         },
       }) as typeof statement;
     };
+
     const querySpy = spyOn(Database.prototype, 'query').mockImplementation(
       observedQuery as typeof Database.prototype.query,
     );
+
     let duringCommit: ReturnType<typeof inspectLocalSession>;
+
     try {
       duringCommit = inspectLocalSession(input);
     } finally {
       querySpy.mockRestore();
     }
+
     expect(barrierReached).toBe(true);
     expect(mutationQueries).toBe(3);
     expect(duringCommit.work_version).toEqual(initialInspection.work_version);
@@ -439,11 +481,13 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
     const afterCommitRows = fixture.database
       .query('SELECT kind,id,revision,payload,digest FROM agent_host_state WHERE workspace_id=? ORDER BY kind,id')
       .all(fixture.store.workspaceId);
+
     const afterCommitJournal = fixture.database
       .query(
         'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
       .get(fixture.store.workspaceId, workId, 1);
+
     const nextInspection = inspectLocalSession(input);
     expect(nextInspection.work_version?.revision).toBe((initialInspection.work_version?.revision ?? 0) + 1);
     expect(nextInspection.ledger_version?.revision).toBe((initialInspection.ledger_version?.revision ?? 0) + 1);
@@ -484,19 +528,25 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         )
         .get(fixture.store.workspaceId, workId, 1),
     });
+
     const lease = admittedWork.lease;
+
     if (!lease) throw Error('inspection expiry fixture has no admitted lease');
+
     const currentLedgerRow = writerDatabase
       .query(
         "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
       )
       .get(fixture.store.workspaceId) as { revision: number; payload: string; digest: string } | null;
+
     if (!currentLedgerRow) throw Error('inspection expiry fixture has no persisted ledger');
     const parsedLedger: unknown = JSON.parse(currentLedgerRow.payload);
     const currentLedgerResult = validateCoordinationLedgerV1(parsedLedger);
+
     if (!currentLedgerResult.ok) throw Error('inspection expiry fixture current ledger is invalid');
     const currentLedger = currentLedgerResult.ledger;
     const expiredAt = new Date(Date.now() - 60_000).toISOString();
+
     const expiredLedger: CoordinationLedger = {
       ...currentLedger,
       revision: currentLedger.revision + 1,
@@ -509,7 +559,9 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
           : claim,
       ),
     };
+
     const validatedExpiredLedger = validateCoordinationLedgerV1(expiredLedger);
+
     if (
       !validatedExpiredLedger.ok ||
       !expiredLedger.tickets.some(
@@ -521,6 +573,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
       )
     )
       throw Error('inspection expiry ledger fixture is invalid');
+
     const expiredLedgerUpdate = writerDatabase
       .query(
         "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
@@ -533,6 +586,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         currentLedgerRow.revision,
         currentLedgerRow.digest,
       );
+
     if (expiredLedgerUpdate.changes !== 1) throw Error('inspection expiry ledger fixture CAS failed');
     const beforeExpiredInspection = inspectionRows();
     const expiredInspection = inspectLocalSession(input);
@@ -555,8 +609,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
       .get(fixture.store.workspaceId, workId, 1) as { revision: number; payload: string; digest: string } | null;
+
     if (!journalRow) throw Error('inspection priority fixture has no persisted journal');
     const parsedJournal: unknown = JSON.parse(journalRow.payload);
+
     if (!isPlainRecord(parsedJournal)) throw Error('inspection priority fixture journal is invalid');
     const journal = parsedJournal;
     journal.items = [
@@ -566,6 +622,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         request: { action_id: 'inspection-pending-action', stage_id: 'review' },
       },
     ];
+
     const pendingJournalUpdate = writerDatabase
       .query(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
@@ -580,6 +637,7 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
         journalRow.revision,
         journalRow.digest,
       );
+
     if (pendingJournalUpdate.changes !== 1) throw Error('inspection priority journal fixture CAS failed');
     const beforePendingInspection = inspectionRows();
     const pendingInspection = inspectLocalSession(input);
@@ -600,29 +658,35 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
   } catch (error) {
     errors.push(error);
   }
+
   try {
     writerDatabase?.close(true);
   } catch (error) {
     errors.push(error);
   }
+
   try {
     fixture.close({ retainRoot: errors.length > 0 || performance.now() >= deadline });
   } catch (error) {
     errors.push(error);
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length > 1) throw new AggregateError(errors, 'Snapshot inspection and cleanup failed');
 });
 
 test('run CLI main fails when the result reader closes stdout', async () => {
   const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
   const program = `import { main } from ${JSON.stringify(source)}; await main({ isMain: true, execute: () => ({ status: 'fixture-success' }) });`;
+
   const child = Bun.spawn([process.execPath, '-e', program], {
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: 4000,
     killSignal: 'SIGKILL',
   });
+
   await child.stdout.cancel();
   const stderr = await new Response(child.stderr).text();
   const exit = await child.exited;
@@ -654,6 +718,7 @@ const defaultRunOutputCases = [
       }) + '\n',
   },
 ];
+
 for (const entry of defaultRunOutputCases) {
   test(`run CLI main writes complete default ${entry.name} output`, () => {
     const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
@@ -670,12 +735,14 @@ for (const entry of defaultRunOutputCases) {
 test('run CLI main remains failed when the error reader closes stderr', async () => {
   const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
   const program = `import { main } from ${JSON.stringify(source)}; await main({ isMain: true, execute: () => { throw Error('fixture failure'); } });`;
+
   const child = Bun.spawn([process.execPath, '-e', program], {
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: 4000,
     killSignal: 'SIGKILL',
   });
+
   await child.stderr.cancel();
   const stdout = await new Response(child.stdout).text();
   const exit = await child.exited;
@@ -696,6 +763,7 @@ test('run CLI main forwards parsed arguments and preserves integer and JSON resu
     args,
     execute: async (forwarded) => {
       received = forwarded;
+
       return 7;
     },
     io: { log: (value: string) => logged.push(value), error: (value: string) => errors.push(value) },
@@ -721,6 +789,7 @@ test('run CLI main forwards parsed arguments and preserves integer and JSON resu
 
 test('run CLI main sanitizes non-Error failures into one blocked diagnostic', async () => {
   const { main } = await import('../bin/run.ts');
+
   const failures: readonly unknown[] = [
     null,
     undefined,
@@ -736,6 +805,7 @@ test('run CLI main sanitizes non-Error failures into one blocked diagnostic', as
     { message: 7, code: 17 },
     { message: 'fixture-private-marker', code: 'UNRECOGNIZED-FIXTURE-CODE' },
   ];
+
   for (const failure of failures) {
     const logged: string[] = [];
     const errors: string[] = [];
@@ -763,12 +833,14 @@ test('run CLI main sanitizes non-Error failures into one blocked diagnostic', as
 
 test('completed readonly release guard blocks only a matching current-work release', () => {
   const workId = 'work-current';
+
   const matching = {
     schema: 'CoordinationOperation/v1',
     kind: 'release',
     work_id: workId,
     operation_id: 'completed-readonly-release-current',
   };
+
   const allowed: readonly [string, readonly unknown[] | undefined][] = [
     ['missing ledger', undefined],
     ['empty ledger', []],
@@ -790,6 +862,7 @@ test('completed readonly release guard blocks only a matching current-work relea
         code: 'GAP-VIDA-RUN-EXECUTION-001',
         message: 'Captured native completion remains normalization pending; ordinary execution cannot accept it.',
       });
+
       return true;
     },
   );
@@ -797,6 +870,7 @@ test('completed readonly release guard blocks only a matching current-work relea
 
 test('research source reference guards the JSON record and source_id string type', () => {
   const arrayWithIdentifier: unknown = Object.assign([], { source_id: 'source-1' });
+
   const cases: readonly [string, unknown, boolean][] = [
     ['rich source reference', { source_id: 'source-1', claim: 'A bound source.' }, true],
     ['missing source reference', null, false],
@@ -833,6 +907,7 @@ test('historical release inspection selects supplied CAS only for apply mode', (
     preimage_binding: null,
     nativeSessionHandle: 'session-current',
   };
+
   const supplied = { ...current, request_binding: 'request-supplied' };
 
   assert.equal(historicalReleaseInspection('apply', supplied, current), supplied);
@@ -842,11 +917,14 @@ test('historical release inspection selects supplied CAS only for apply mode', (
 
 test('historical context guards preserve only configured action context records', () => {
   const context = { schema: 'ConfiguredContext/v1', digest: 'context-digest', source: 'retained' };
+
   const arrayHistory: unknown = Object.assign([], {
     schema: 'VidaAgentRunResult/v1',
     next_actions: [],
   });
+
   const arrayContext: unknown = Object.assign([], { schema: 'ConfiguredContext/v1', digest: 'context-digest' });
+
   const historyCases: readonly [string, unknown, boolean][] = [
     ['run result record', { schema: 'VidaAgentRunResult/v1', next_actions: [] }, true],
     ['null history', null, false],
@@ -878,27 +956,33 @@ test('historical context guards preserve only configured action context records'
 
 test('historical scoped snapshot guard validates ordered entries and readonly owner records', () => {
   const digest = 'a'.repeat(64);
+
   const present = (entryPath: string, bytes: unknown = 0, sha256: unknown = digest) => ({
     path: entryPath,
     exists: true,
     bytes,
     sha256,
   });
+
   const absent = (entryPath: string, bytes: unknown = null, sha256: unknown = null) => ({
     path: entryPath,
     exists: false,
     bytes,
     sha256,
   });
+
   const makeSnapshot = (entries: unknown[], snapshotDigest: unknown = 'snapshot-digest') => ({
     schema: 'ScopedSourceSnapshot/v1',
     entries,
     digest: snapshotDigest,
   });
+
   const relative = (value: unknown): value is string =>
     typeof value === 'string' && value.startsWith('src/') && !value.includes('\\');
+
   const valid = makeSnapshot([present('src/a.ts'), absent('src/b.ts')]);
   const arraySnapshot: unknown = Object.assign([], valid);
+
   const invalidSnapshots: readonly [string, unknown][] = [
     ['non-record snapshot', null],
     ['array with snapshot fields', arraySnapshot],
@@ -922,6 +1006,7 @@ test('historical scoped snapshot guard validates ordered entries and readonly ow
   ];
 
   assert.equal(isHistoricalScopedSnapshot(valid, relative), true);
+
   for (const [label, value] of invalidSnapshots)
     assert.equal(isHistoricalScopedSnapshot(value, relative), false, label);
   assert.equal(readonlyReleaseThreadId({ thread_id: 'thread-1' }), 'thread-1');
@@ -932,10 +1017,12 @@ test('historical scoped snapshot guard validates ordered entries and readonly ow
 
 test('run filesystem and selector guards preserve caller-visible decisions', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-run-selector-guards-'));
+
   try {
     const file = path.join(root, 'regular-file'),
       link = path.join(root, 'directory-link'),
       missing = path.join(root, 'missing');
+
     writeFileSync(file, 'fixture');
     symlinkSync(root, link, process.platform === 'win32' ? 'junction' : 'dir');
 
@@ -947,6 +1034,7 @@ test('run filesystem and selector guards preserve caller-visible decisions', () 
     expect(pathExists(missing)).toBe(false);
     const childOfFile = path.join(file, 'child');
     // Pinned Bun maps this lookup to ENOENT on Windows.
+
     if (process.platform === 'win32') expect(pathExists(childOfFile)).toBe(false);
     else assert.throws(() => pathExists(childOfFile), { code: 'ENOTDIR' });
 
@@ -963,6 +1051,7 @@ test('run filesystem and selector guards preserve caller-visible decisions', () 
       archive_manifest_sha256: 'a'.repeat(64),
       plan_sha256: 'b'.repeat(64),
     };
+
     expect(isActiveRuntimeSelectorRecord(activeSelector)).toBe(true);
     expect(isActiveRuntimeSelectorRecord(null)).toBe(false);
     expect(() => recordField(null, 'schema')).toThrow('Cutover authority is invalid.');
@@ -991,6 +1080,7 @@ test('readonly release validators preserve plans, unique matches, arrays and CLI
   expect(
     parseReadonlyReleaseArray(['inspect', 'apply'], (value) => {
       visited.push(value);
+
       return typeof value === 'string' ? value.toUpperCase() : '';
     }),
   ).toEqual(['INSPECT', 'APPLY']);
@@ -1009,6 +1099,7 @@ test('readonly release validators preserve plans, unique matches, arrays and CLI
     '--request',
     'request.json',
   ];
+
   await assert.rejects(run(args), { message: 'Readonly release requires mode, exact root and request' });
 });
 
@@ -1038,8 +1129,10 @@ test('observed readonly frontier rejects the exact finite negative matrix', () =
       { action_id: 'action-a', binding: 'request-a' },
       { action_id: 'action-b', binding: 'request-b' },
     ];
+
     const journal = expected.map((issued, index) => {
       const summary = `summary-${index}`;
+
       return {
         item: {
           issue_id: `issue-${index}`,
@@ -1055,14 +1148,18 @@ test('observed readonly frontier rejects the exact finite negative matrix', () =
         },
       };
     });
+
     return { expected, journal, inertCount: 0 };
   };
+
   const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right),
     digest = (summary: string) => `digest:${summary}`,
     verify = (fixture: ReturnType<typeof makeFixture>) =>
       assertReadonlyReleaseObservedFrontier(fixture.expected, fixture.journal, fixture.inertCount, equal, digest);
+
   const positive = makeFixture(),
     positiveBefore = structuredClone(positive);
+
   expect(() => verify(positive)).not.toThrow();
   expect(positive).toEqual(positiveBefore);
 
@@ -1143,8 +1240,10 @@ test('observed readonly frontier rejects the exact finite negative matrix', () =
       },
     ],
   ];
+
   expect(mutations).toHaveLength(12);
   expect(new Set(mutations.map(([name]) => name)).size).toBe(12);
+
   for (const [name, mutate] of mutations) {
     const fixture = makeFixture();
     mutate(fixture);
@@ -1175,6 +1274,7 @@ test('run action helpers preserve packet-only, observation, and non-research dec
 
   const activation = { schema: 'InstructionActivationUse/v1' };
   const bindings = [{ instruction_id: 'stage-instruction' }];
+
   const request: SessionBridgeRequest = {
     schema: 'VidaSessionRequest/v1',
     run_id: 'development-run',
@@ -1188,6 +1288,7 @@ test('run action helpers preserve packet-only, observation, and non-research dec
     scope_digest: 'c'.repeat(64),
     bindings_manifest_ref: 'd'.repeat(64),
   };
+
   const described = describeIssuedAction(
     {
       request,
@@ -1197,6 +1298,7 @@ test('run action helpers preserve packet-only, observation, and non-research dec
     new Map([[request.action_id, bindings]]),
     [{ id: 'development-stage', kind: 'develop' }],
   );
+
   expect(described).toMatchObject({
     issue_id: 'development-issue',
     instruction_activation: activation,
@@ -1208,14 +1310,17 @@ test('run action helpers preserve packet-only, observation, and non-research dec
 
 test('lease recovery eligibility denies repeat advice while retaining expiry, CAS and redaction diagnostics', async () => {
   const { main } = await import('../bin/run.ts');
+
   const diagnose = async (message: string): Promise<{ readonly message: string }> => {
     let output = '';
+
     const sink = new Writable({
       write(chunk: Buffer | string, _encoding, callback) {
         output += chunk.toString();
         callback();
       },
     });
+
     const io = new Console({ stdout: sink, stderr: sink });
     const exit: { exitCode?: number } = {};
     await main({
@@ -1231,9 +1336,12 @@ test('lease recovery eligibility denies repeat advice while retaining expiry, CA
     const lines = output.trimEnd().split('\n');
     expect(lines).toHaveLength(1);
     const parsed: unknown = JSON.parse(lines[0]!);
+
     if (!isPlainRecord(parsed) || typeof parsed.message !== 'string') throw Error('run error result is invalid');
+
     return { message: parsed.message };
   };
+
   for (const message of [
     'issued writer outcome must settle before expired lease recovery',
     'issued writer-bound wave must advance before expired lease recovery',
@@ -1246,10 +1354,12 @@ test('lease recovery eligibility denies repeat advice while retaining expiry, CA
     expect(result.message).toContain('do not repeat lease recovery');
     expect(result.message).not.toContain('ownership lease expired');
   }
+
   expect((await diagnose('active ownership lease expired')).message).toContain('ownership lease expired');
   expect((await diagnose('journal CAS changed')).message).toContain('current state revision changed');
   expect((await diagnose('C:/secret/token confidential')).message).not.toContain('confidential');
 });
+
 import {
   canonicalJson,
   canonicalJsonDigest,
@@ -1295,6 +1405,7 @@ async function runSuccessfully(args: readonly string[]): Promise<unknown> {
     result = await run([...args]);
   });
   assert.notEqual(result, undefined, 'run target resolved without a result');
+
   return result;
 }
 
@@ -1312,6 +1423,7 @@ test('unknown prepared group retains native raw output when post-return diagnost
   const diagnosticFailure = new Error('terminal evidence write failed');
   let observed: ReturnType<typeof boundedSpawnSync> | undefined;
   let retained = false;
+
   const failing = spyOn(native, 'spawnSync').mockImplementation((...call: unknown[]) => {
     const [command, args, settings] = call;
     observed = Reflect.apply(original, native, [
@@ -1321,12 +1433,14 @@ test('unknown prepared group retains native raw output when post-return diagnost
     ]) as ReturnType<typeof boundedSpawnSync>;
     throw diagnosticFailure;
   });
+
   Object.assign(failing, {
     armPrepared: () => {},
     preparedProcessGroupState: () => 'unknown' as const,
     preparedNativeResult: () => observed,
   });
   let caught: unknown;
+
   try {
     try {
       invoke(['--project-root', root], {}, program, {
@@ -1341,6 +1455,7 @@ test('unknown prepared group retains native raw output when post-return diagnost
   } finally {
     failing.mockRestore();
   }
+
   expect(caught).toBe(diagnosticFailure);
   expect(retained).toBe(true);
   expect(observed?.status).toBe(0);
@@ -1365,7 +1480,9 @@ type ActiveSelectorState = Parameters<typeof advanceCutoff>[0];
 
 function requireFixtureWorkState(store: HostStateStore, identity: WorkIdentity): WorkState {
   const state = store.readHostStateSnapshot(identity).work;
+
   if (!state) throw Error('fixture work state is missing');
+
   return state;
 }
 
@@ -1383,42 +1500,53 @@ interface QuerySpyHandle {
 
 function observeDatabaseQuery(database: Database, observe: (sql: string) => void): QuerySpyHandle {
   const actualQuery: typeof database.query = database.query.bind(database);
+
   const observedQuery: typeof database.query = (sql) => {
     observe(sql);
+
     return actualQuery(sql);
   };
+
   return spyOn(database, 'query').mockImplementation(observedQuery);
 }
 
 function failDatabaseQueryRun(database: Database, matches: (sql: string) => boolean, message: string): QuerySpyHandle {
   const actualQuery: typeof database.query = database.query.bind(database);
+
   const failingQuery: typeof database.query = <Result, Bindings extends SQLQueryBindings | SQLQueryBindings[]>(
     sql: string,
   ): ReturnType<typeof actualQuery<Result, Bindings>> => {
     const statement = actualQuery<Result, Bindings>(sql);
+
     if (!matches(sql)) return statement;
+
     return new Proxy(statement, {
       get(target, property, receiver) {
         if (property === 'run')
           return () => {
             throw Error(message);
           };
+
         const forwardedValue: unknown = Reflect.get(target, property, receiver);
+
         return forwardedValue;
       },
     });
   };
+
   return spyOn(database, 'query').mockImplementation(failingQuery);
 }
 
 function parseUnpreparedRecoveryResult(value: unknown): Record<string, unknown> {
   const record = requireRecord(value, 'unprepared recovery result');
+
   if (
     (record.status !== 'unprepared_recovery_inspected' && record.status !== 'unprepared_execution_released') ||
     record.rights_granted !== false ||
     record.runtime_acceptance !== false
   )
     throw Error('unprepared recovery result identity is invalid');
+
   if (record.status === 'unprepared_recovery_inspected') {
     if (record.next_operation !== 'release_unprepared_work' || !isPlainRecord(record.request))
       throw Error('unprepared recovery inspection result is invalid');
@@ -1430,6 +1558,7 @@ function parseUnpreparedRecoveryResult(value: unknown): Record<string, unknown> 
       candidate.revision > 0 &&
       typeof candidate.digest === 'string' &&
       /^[a-f0-9]{64}$/u.test(candidate.digest);
+
     if (
       record.next_operation !== null ||
       typeof record.gap !== 'string' ||
@@ -1438,6 +1567,7 @@ function parseUnpreparedRecoveryResult(value: unknown): Record<string, unknown> 
     )
       throw Error('unprepared recovery release result is invalid');
   }
+
   return record;
 }
 
@@ -1448,6 +1578,7 @@ function initializeRecoveryInspectionFixture(root: string): AgentRuntimeConfig {
     .replaceAll('{{PRODUCT_PREFIX}}', 'PROJECT')
     .replaceAll('{{PROJECT}}', 'project')
     .replaceAll('{{BUNDLE}}', 'vida-agent');
+
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), yaml);
   writeFileSync(path.join(root, 'baseline.yaml'), yaml);
   writeFileSync(path.join(root, 'AGENTS.md'), 'Fixture policy');
@@ -1456,6 +1587,7 @@ function initializeRecoveryInspectionFixture(root: string): AgentRuntimeConfig {
   writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
   const config = loadRuntimeConfig(root);
   writeControlledRuntimeInitializationReceipt(root, config);
+
   return config;
 }
 
@@ -1478,8 +1610,10 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
   close(): void;
 } {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-unprepared-state-'));
+
   const config = initializeRecoveryInspectionFixture(root),
     project = loadProjectSetContext(root, config, 'recovery-repository', ['project']);
+
   const workspace = deriveWorkspaceId(project.repository_id, root),
     identity: WorkIdentity = {
       repository_id: project.repository_id,
@@ -1487,11 +1621,13 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
       integrations_digest: project.integrations_digest,
       work_id: 'partial-preparation',
     };
+
   const source = 'a'.repeat(64),
     resources = ['execution:' + identity.work_id],
     now = new Date().toISOString(),
     expiry = new Date(Date.now() + 3600000).toISOString(),
     owner = 'fixture-owner';
+
   const item = {
     schema: 'WorkItem/v1',
     id: identity.work_id,
@@ -1505,12 +1641,15 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     provider: 'local-project',
     provider_type: 'local',
   };
+
   const intakePath = '.agent/work/' + identity.work_id + '/local-session-intake.v1.json',
     intakeBytes = Buffer.from(
       JSON.stringify({ schema: 'VidaLocalSessionIntake/v1', work_item: item, native_session_handle: owner }),
     );
+
   mkdirSync(path.dirname(path.join(root, intakePath)), { recursive: true });
   writeFileSync(path.join(root, intakePath), intakeBytes);
+
   const binding: WorkState['binding'] = {
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
@@ -1532,7 +1671,9 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     schema_digest: 'f'.repeat(64),
     runtime_code_digest: '0'.repeat(64),
   };
+
   const context = { work_id: identity.work_id, attempt: 1, scope_digest: source };
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: workspace,
@@ -1599,7 +1740,9 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
       },
     ],
   };
+
   const ticketId = 'preparation-ticket';
+
   const ticket: CoordinationLedger['tickets'][number] = {
     schema: 'CoordinationTicket/v1',
     ticket_id: ticketId,
@@ -1617,6 +1760,7 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     blocked_resources: [],
     created_at: now,
   };
+
   const claim: CoordinationLedger['claims'][number] = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'preparation-claim',
@@ -1630,6 +1774,7 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     created_at: now,
     renewed_at: now,
   };
+
   const ledger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: workspace,
@@ -1646,24 +1791,31 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     operations: [],
     retirements: [],
   };
+
   const file = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
   mkdirSync(path.dirname(file), { recursive: true });
+
   let db = new Database(file, { strict: true }),
     store = new HostStateStore(db, workspace, undefined, undefined, undefined, undefined, root);
+
   type FixtureOutcome =
     | { readonly status: 'pending' }
     | { readonly status: 'completed' }
     | { readonly status: 'failed'; readonly error: unknown };
+
   let outcome: FixtureOutcome = { status: 'pending' };
   store.compareAndSwapHostState({ expectedWork: null, expectedLedger: null, nextWork: work, nextLedger: ledger });
   const journalOwner = openConfiguredMastraSessionLedger(root);
   journalOwner.close();
+
   const engineFile = path.join(root, config.control.work_root, 'mastra-workflows.v1.sqlite'),
     engine = new Database(engineFile);
+
   engine.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot TEXT)');
   engine.close();
   const input = { identity, attempt: 1, operatorHandle: owner, decisionPointer: 'user:fixture-recovery', config };
   const observed = () => inspectHostWorkspaceDatabase(root, sessionHandoffDatabaseRelativePath(config), workspace);
+
   return {
     root,
     file,
@@ -1694,6 +1846,7 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
     close() {
       const workOutcome: DatabaseWorkOutcome<void> =
         outcome.status === 'failed' ? { ok: false, error: outcome.error } : { ok: true, value: undefined };
+
       finishWorkspaceDatabaseClose(
         db,
         workOutcome,
@@ -1711,8 +1864,10 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
             );
             throw error;
           }
+
           if (outcome.status === 'completed' && Number.isFinite(deadlineAt) && performance.now() < deadlineAt) {
             console.log(JSON.stringify({ operation: 'unprepared-recovery-fixture', root, cleanup: 'remove-started' }));
+
             try {
               rmSync(root, { recursive: true, force: true });
               console.log(JSON.stringify({ operation: 'unprepared-recovery-fixture', root, cleanup: 'removed' }));
@@ -1780,16 +1935,19 @@ describe('unprepared recovery', () => {
   test('public inspection observes missing Host storage without creating it', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-missing-inspection-'));
     let completed = false;
+
     try {
       const config = initializeRecoveryInspectionFixture(root);
       const relativeDatabase = sessionHandoffDatabaseRelativePath(config);
       const database = path.join(root, relativeDatabase);
       const gate = path.join(root, '.vida', 'storage-admission.v1.sqlite');
+
       const args = recoveryInspectionArgs(root, {
         work_id: 'never-admitted',
         attempt: 1,
         scope_digest: 'a'.repeat(64),
       });
+
       const inspectAbsent = async () => {
         expect(existsSync(database)).toBe(false);
         const gateBefore = existsSync(gate) ? readFileSync(gate) : null;
@@ -1804,6 +1962,7 @@ describe('unprepared recovery', () => {
         expect(existsSync(database)).toBe(false);
         expect(existsSync(gate) ? readFileSync(gate) : null).toEqual(gateBefore);
       };
+
       await inspectAbsent();
       const workspace = deriveWorkspaceId(config.repository.repository_id, root);
       acquireStorageReadAdmission(root, workspace, relativeDatabase).close();
@@ -1818,11 +1977,13 @@ describe('unprepared recovery', () => {
       expect(readFileSync(wal, 'utf8')).toBe('retained WAL bytes');
       unlinkSync(wal);
       const foreignGate = new Database(gate, { create: false, strict: true });
+
       try {
         foreignGate.query('UPDATE storage_admission_meta SET workspace_id=? WHERE id=1').run('b'.repeat(64));
       } finally {
         foreignGate.close();
       }
+
       const foreignBytes = readFileSync(gate);
       await assert.rejects(run([...args, '--inspect', 'true']), { message: /gate identity differs/ });
       expect(existsSync(database)).toBe(false);
@@ -1838,6 +1999,7 @@ describe('unprepared recovery', () => {
 
   test('public inspection diagnoses incomplete preparation without changing retained state', async () => {
     const fixture = unpreparedRecoveryFixture(performance.now() + 5_000);
+
     try {
       const before = fixture.observed();
       const engineBefore = readFileSync(fixture.engineFile);
@@ -1845,19 +2007,25 @@ describe('unprepared recovery', () => {
       const hostConnections = new Set<Database>();
       const writableConnections = new Set<Database>();
       const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+
       const observe = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql, ...params) {
         if (this.filename === fixture.file) {
           hostConnections.add(this);
+
           if (sql === 'PRAGMA journal_mode=WAL') writableConnections.add(this);
         }
+
         return exec.call(this, sql, ...params);
       });
+
       let result: unknown;
+
       try {
         result = await runSuccessfully([...args, '--inspect', 'true']);
       } finally {
         observe.mockRestore();
       }
+
       expect(writableConnections.size).toBe(0);
       expect(hostConnections.size).toBe(2);
       expect(result).toMatchObject({
@@ -1895,26 +2063,32 @@ describe('unprepared recovery', () => {
     let hostIdentity: { dev: number; ino: number } | undefined;
     let inspectionCompleted = false;
     let linked = false;
+
     const requireTime = () => {
       if (performance.now() >= deadline) throw Error('Unprepared recovery Host identity test deadline expired');
     };
+
     const removeOwnedLink = () => {
       if (!linked) return;
       const current = lstatSync(alias);
+
       if (!hostIdentity || current.dev !== hostIdentity.dev || current.ino !== hostIdentity.ino)
         throw Error('Unprepared recovery test link identity changed');
       unlinkSync(alias);
       linked = false;
     };
+
     const clean = (action: () => void): undefined => {
       try {
         action();
+
         return undefined;
       } catch (error) {
         f.fail(error);
         throw error;
       }
     };
+
     try {
       requireTime();
       writeFileSync(
@@ -1926,6 +2100,7 @@ describe('unprepared recovery', () => {
           decisionPointer: f.input.decisionPointer,
         }),
       );
+
       const args = [
         '--recover-unprepared-work',
         'true',
@@ -1938,6 +2113,7 @@ describe('unprepared recovery', () => {
         '--request',
         'inspect.json',
       ];
+
       requireTime();
       expect(parseUnpreparedRecoveryResult(await run(args)).status).toBe('unprepared_recovery_inspected');
       const before = f.observed();
@@ -1959,27 +2135,34 @@ describe('unprepared recovery', () => {
         HostStateStore.prototype,
         'inspectUnpreparedWorkRecovery',
       ) as HostStateStore['inspectUnpreparedWorkRecovery'];
+
       const inspectSpy = spyOn(HostStateStore.prototype, 'inspectUnpreparedWorkRecovery').mockImplementation(function (
         this: HostStateStore,
         ...parameters: Parameters<HostStateStore['inspectUnpreparedWorkRecovery']>
       ) {
         const result = Reflect.apply(originalInspect, this, parameters);
+
         if (this !== f.store && parameters[0].identity.work_id === f.identity.work_id) inspectionCompleted = true;
+
         return result;
       });
+
       restoreInspect = () => inspectSpy.mockRestore();
       const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
         ...parameters: Parameters<Database['close']>
       ) {
         const file = path.resolve(this.filename);
         Reflect.apply(originalClose, this, parameters);
+
         if (inspectionCompleted && !linked && this !== f.db && file === path.resolve(f.file)) {
           linkSync(f.file, alias);
           linked = true;
         }
       });
+
       restoreClose = () => closeSpy.mockRestore();
       requireTime();
       await Promise.resolve(expect(run(args)).rejects.toThrow('Unprepared recovery Host substituted'));
@@ -2023,9 +2206,11 @@ describe('unprepared recovery', () => {
 
   test('current registry descriptor and path metadata are resolved without changing recovery identity', () => {
     const f = unpreparedRecoveryFixture(performance.now() + 5_000);
+
     try {
       const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
       const currentConfig = readFileSync(configPath, 'utf8');
+
       const metadataChanged = currentConfig
         .replace(
           "  - project_id: 'project'\n    title: 'project'",
@@ -2036,6 +2221,7 @@ describe('unprepared recovery', () => {
           '      research: docs/research\n      decisions: docs/decisions',
           '      research: docs/recovery-research\n      decisions: docs/recovery-decisions',
         );
+
       if (
         metadataChanged === currentConfig ||
         !metadataChanged.includes("title: 'Current recovery descriptor'") ||
@@ -2047,6 +2233,7 @@ describe('unprepared recovery', () => {
 
       const before = f.observed();
       const beforeWork = before.work.find((row) => row.identity.work_id === f.identity.work_id);
+
       if (!beforeWork?.state) throw Error('original recovery work state is missing');
       const request = f.store.inspectUnpreparedWorkRecovery(f.input);
       expect(f.observed()).toEqual(before);
@@ -2090,13 +2277,16 @@ describe('unprepared recovery', () => {
     const f = unpreparedRecoveryFixture(performance.now() + 5_000);
     const closeError = new Error('injected native close after real close');
     const nativeClose = f.db.close.bind(f.db);
+
     const closeSpy = spyOn(f.db, 'close').mockImplementation(() => {
       nativeClose();
       throw closeError;
     });
+
     f.fail(undefined);
     let didThrow = false;
     let thrown: unknown;
+
     try {
       f.close();
     } catch (error) {
@@ -2105,8 +2295,10 @@ describe('unprepared recovery', () => {
     } finally {
       closeSpy.mockRestore();
     }
+
     expect(didThrow).toBe(true);
     expect(thrown).toBeInstanceOf(AggregateError);
+
     if (!(thrown instanceof AggregateError)) throw Error('fixture close did not preserve both failure causes');
     const causes: unknown[] = thrown.errors;
     expect(causes).toHaveLength(2);
@@ -2117,8 +2309,10 @@ describe('unprepared recovery', () => {
 
   test('held maintenance and pending FIFO ownership deny even with matching versions', () => {
     const deadlineAt = performance.now() + 5_000;
+
     for (const fault of ['maintenance', 'fifo']) {
       const f = unpreparedRecoveryFixture(deadlineAt);
+
       try {
         if (fault === 'maintenance') {
           const digest = 'a'.repeat(64),
@@ -2140,6 +2334,7 @@ describe('unprepared recovery', () => {
                 bundle_digest: digest,
               },
             };
+
           f.db
             .query('INSERT INTO agent_host_maintenance VALUES(?,?,?,?)')
             .run(f.workspace, 1, JSON.stringify(fence), canonicalJsonDigest(fence));
@@ -2147,17 +2342,22 @@ describe('unprepared recovery', () => {
           const row: unknown = f.db
             .query<{ payload: string }, []>("SELECT payload FROM agent_host_state WHERE kind='ledger'")
             .get();
+
           const payload = requireRecord(row, 'ledger database row').payload;
+
           if (typeof payload !== 'string') throw Error('ledger database payload is invalid');
           const ledger = requireRecord(parseJsonUnknown(payload), 'ledger payload');
           const validated = validateCoordinationLedgerV1(ledger);
+
           if (!validated.ok) throw Error('fixture coordination ledger is invalid');
           const revision = ledger.revision;
           const nextSequence = ledger.next_sequence;
           const tickets = ledger.tickets;
+
           if (typeof revision !== 'number' || typeof nextSequence !== 'number' || !Array.isArray(tickets))
             throw Error('ledger publication fields are invalid');
           const ticket = requireRecord(tickets[0], 'ledger ticket');
+
           if (ticket.sequence !== 1) throw Error('ledger ticket sequence is invalid');
           ledger.revision = revision + 1;
           ledger.next_sequence = 3;
@@ -2176,6 +2376,7 @@ describe('unprepared recovery', () => {
             .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE kind='ledger'")
             .run(revision + 1, JSON.stringify(ledger), canonicalJsonDigest(ledger));
         }
+
         const before = f.observed();
         expect(() => f.store.inspectUnpreparedWorkRecovery(f.input)).toThrow(
           fault === 'maintenance' ? /maintenance fence/ : /FIFO conflict/,
@@ -2194,6 +2395,7 @@ describe('unprepared recovery', () => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
     let spy: QuerySpyHandle | undefined;
+
     try {
       const request = f.store.inspectUnpreparedWorkRecovery(f.input);
       const before = f.observed();
@@ -2208,6 +2410,7 @@ describe('unprepared recovery', () => {
       spy = undefined;
       expect(f.observed()).toEqual(before);
       const retried = f.store.releaseUnpreparedWork(f.input, request);
+
       if (!retried.work) throw Error('retry work state is missing');
       expect(retried.work.execution.status).toBe('suspended');
       expect(retried.work.lease).toBeNull();
@@ -2224,6 +2427,7 @@ describe('unprepared recovery', () => {
     const started = performance.now();
     const deadlineAt = started + 8_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
+
     const phase = (name: string) =>
       console.log(
         JSON.stringify({
@@ -2232,10 +2436,13 @@ describe('unprepared recovery', () => {
           elapsed_ms: performance.now() - started,
         }),
       );
+
     phase('fixture-created');
+
     try {
       const beforeDiagnosis = f.observed();
       phase('diagnosis-before-observed');
+
       const diagnosis = inspectLocalSession({
         repositoryRoot: f.root,
         config: f.config,
@@ -2244,6 +2451,7 @@ describe('unprepared recovery', () => {
         workId: f.identity.work_id,
         attempt: 1,
       });
+
       phase('diagnosis-returned');
       expect(diagnosis).toMatchObject({
         diagnosis: {
@@ -2271,6 +2479,7 @@ describe('unprepared recovery', () => {
       const before = diagnosedState;
       const originalWork = before.work[0];
       const originalTicket = before.ledger?.tickets[0];
+
       if (!originalWork || !originalTicket || !before.ledger || !before.ledger_version)
         throw Error('seeded recovery work or ledger is missing');
       expect(before.work).toHaveLength(1);
@@ -2279,6 +2488,7 @@ describe('unprepared recovery', () => {
       expect(
         f.db.query('SELECT COUNT(*) AS count FROM agent_host_maintenance WHERE workspace_id=?').get(f.workspace),
       ).toEqual({ count: 0 });
+
       const expectedRequest = {
         identity: f.identity,
         attempt: 1,
@@ -2291,13 +2501,16 @@ describe('unprepared recovery', () => {
         originalTicket,
         originalClaims: before.ledger.claims,
       };
+
       const base = {
         identity: f.identity,
         attempt: 1,
         baselinePath: 'baseline.yaml',
         decisionPointer: f.input.decisionPointer,
       };
+
       writeFileSync(path.join(f.root, 'inspect.json'), JSON.stringify(base));
+
       const args = [
         '--recover-unprepared-work',
         'true',
@@ -2310,10 +2523,12 @@ describe('unprepared recovery', () => {
         '--request',
         'inspect.json',
       ];
+
       const inspectedResult = await runSuccessfully(args);
       phase('public-inspect-returned');
       const inspected = parseUnpreparedRecoveryResult(inspectedResult);
       const inspectedEnvelope = requireRecord(inspected.request, 'unprepared recovery request envelope');
+
       if (
         inspected.next_operation !== 'release_unprepared_work' ||
         inspected.rights_granted !== false ||
@@ -2325,19 +2540,24 @@ describe('unprepared recovery', () => {
       expect(f.observed()).toEqual(before);
       phase('inspect-complete');
       writeFileSync(path.join(f.root, 'apply.json'), JSON.stringify(inspectedEnvelope));
+
       const apply = args.map((value, index) =>
         args[index - 1] === '--mode' ? 'apply' : args[index - 1] === '--request' ? 'apply.json' : value,
       );
+
       const releasedResult = await runSuccessfully(apply);
       phase('public-apply-returned');
       const released = parseUnpreparedRecoveryResult(releasedResult);
+
       if (released.status !== 'unprepared_execution_released' || released.rights_granted !== false)
         throw Error('unprepared recovery release result is invalid');
       const after = f.observed();
       const matchingWork = after.work.find((row) => row.identity.work_id === f.identity.work_id);
+
       if (!matchingWork?.state || !after.ledger) throw Error('released work or ledger is missing');
       const state = matchingWork.state;
       const beforeWork = before.work[0];
+
       if (!beforeWork) throw Error('before work snapshot is missing');
       expect(state.lease).toBeNull();
       expect(state.execution.status).toBe('suspended');
@@ -2346,17 +2566,21 @@ describe('unprepared recovery', () => {
       expect(state.execution.run_id).toBe(beforeWork.state.execution.run_id);
       expect(after.journals).toEqual(before.journals);
       phase('apply-complete');
+
       const operation = after.ledger.operations.find(
         (item) => item.kind === 'release' && item.ticket_id === expectedRequest.originalTicket.ticket_id,
       );
+
       if (!operation || typeof operation.created_at !== 'string') throw Error('release operation is missing');
       expect(rfc3339TimestampMilliseconds(operation.created_at)).not.toBeNull();
       const releasedClaims = after.ledger.claims.filter((item) => item.ticket_id === operation.ticket_id);
       expect(releasedClaims.length).toBe(expectedRequest.originalClaims.length);
+
       for (const claim of releasedClaims) {
         expect(claim.status).toBe('released');
         expect(claim.renewed_at).toBe(operation.created_at);
       }
+
       f.reopen();
       const retriedResult = await runSuccessfully(apply);
       phase('public-retry-returned');
@@ -2390,20 +2614,27 @@ describe('unprepared recovery', () => {
   test('shape-valid impossible retained timestamp denies exact retry without effects', () => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
+
     try {
       const request = f.store.inspectUnpreparedWorkRecovery(f.input);
       f.store.releaseUnpreparedWork(f.input, request);
+
       const row: unknown = f.db
         .query<{ payload: string }, []>("SELECT payload FROM agent_host_state WHERE kind='ledger'")
         .get();
+
       const payload = requireRecord(row, 'ledger database row').payload;
+
       if (typeof payload !== 'string') throw Error('ledger database payload is invalid');
       const ledger = requireRecord(parseJsonUnknown(payload), 'ledger payload');
       const validated = validateCoordinationLedgerV1(ledger);
+
       if (!validated.ok || !Array.isArray(ledger.operations)) throw Error('fixture coordination ledger is invalid');
+
       const operation = ledger.operations
         .map((item: unknown) => requireRecord(item, 'ledger operation'))
         .find((item) => item.kind === 'release' && item.ticket_id === request.originalTicket.ticket_id);
+
       if (!operation) throw Error('release operation is missing');
       expect(operation).toBeDefined();
       operation.created_at = '2026-02-31T00:00:00Z';
@@ -2431,6 +2662,7 @@ describe('unprepared recovery', () => {
   ] as const)('retained apply rejects current selected %s drift (%s) without effects', async (fault) => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
+
     try {
       const base = {
         identity: f.identity,
@@ -2438,7 +2670,9 @@ describe('unprepared recovery', () => {
         baselinePath: 'baseline.yaml',
         decisionPointer: f.input.decisionPointer,
       };
+
       writeFileSync(path.join(f.root, 'inspect.json'), JSON.stringify(base));
+
       const args = [
         '--recover-unprepared-work',
         'true',
@@ -2451,29 +2685,37 @@ describe('unprepared recovery', () => {
         '--request',
         'inspect.json',
       ];
+
       const inspected = parseUnpreparedRecoveryResult(await run(args));
       const inspectedEnvelope = requireRecord(inspected.request, 'unprepared recovery request envelope');
+
       if (!isPlainRecord(inspectedEnvelope.request)) throw Error('unprepared recovery inspection request is invalid');
       const currentRequest = f.store.inspectUnpreparedWorkRecovery(f.input);
       expect(inspectedEnvelope.request).toEqual({ ...currentRequest });
       writeFileSync(path.join(f.root, 'apply.json'), JSON.stringify(inspectedEnvelope));
       const baseline = readFileSync(path.join(f.root, 'baseline.yaml'));
       const current = baseline.toString('utf8').replace('config_revision: 1', 'config_revision: 2');
+
       const delivered =
         fault === 'project'
           ? current.replaceAll("'project'", "'other'")
           : fault === 'integration'
             ? current.replace('tenant_id: local', 'tenant_id: changed')
             : current.replaceAll('work_root: .agent/work', 'work_root: .agent/other');
+
       writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), delivered);
       expect(loadRuntimeConfig(f.root).config_revision).toBe(2);
+
       const before = f.observed(),
         engine = readFileSync(f.engineFile);
+
       expect(() => f.store.releaseUnpreparedWork(f.input, currentRequest)).toThrow();
       expect(f.observed()).toEqual(before);
+
       const apply = args.map((value, index) =>
         args[index - 1] === '--mode' ? 'apply' : args[index - 1] === '--request' ? 'apply.json' : value,
       );
+
       await Promise.resolve(expect(run(apply)).rejects.toThrow());
       expect(f.observed()).toEqual(before);
       expect(readFileSync(f.engineFile)).toEqual(engine);
@@ -2491,9 +2733,11 @@ describe('unprepared recovery', () => {
   test('stale Work Ledger maintenance and foreign caller deny without changes', () => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
+
     try {
       const request = f.store.inspectUnpreparedWorkRecovery(f.input),
         before = f.observed();
+
       for (const change of [
         { expectedWork: { ...request.expectedWork, revision: 99 } },
         { expectedLedger: { ...request.expectedLedger, revision: 99 } },
@@ -2504,6 +2748,7 @@ describe('unprepared recovery', () => {
         expect(() => f.store.releaseUnpreparedWork(f.input, { ...request, ...change })).toThrow();
         expect(f.observed()).toEqual(before);
       }
+
       expect(() => f.store.inspectUnpreparedWorkRecovery({ ...f.input, operatorHandle: 'foreign' })).toThrow(
         /same-owner/,
       );
@@ -2526,6 +2771,7 @@ describe('unprepared recovery', () => {
   ] as const)('%s (%s) denies inspection with custody intact', (fault) => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
+
     try {
       if (fault === 'missing') unlinkSync(f.engineFile);
       else if (fault === 'journal') {
@@ -2539,6 +2785,7 @@ describe('unprepared recovery', () => {
           items: [],
           completed: [],
         };
+
         f.db
           .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
           .run(f.workspace, f.identity.work_id, 1, 1, JSON.stringify(retained), canonicalJsonDigest(retained));
@@ -2555,6 +2802,7 @@ describe('unprepared recovery', () => {
             fault === 'base'
               ? requireFixtureWorkState(f.store, f.identity).execution.run_id
               : 'unknown-corrective-alias';
+
         const state = {
           work_id: f.identity.work_id,
           attempt: 1,
@@ -2571,6 +2819,7 @@ describe('unprepared recovery', () => {
           },
           observations: [],
         };
+
         engine
           .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
           .run(
@@ -2580,6 +2829,7 @@ describe('unprepared recovery', () => {
           );
         engine.close();
       }
+
       const before = f.observed();
       expect(() => f.store.inspectUnpreparedWorkRecovery(f.input)).toThrow();
       expect(f.observed()).toEqual(before);
@@ -2596,16 +2846,21 @@ describe('unprepared recovery', () => {
     (fault: string) => {
       const deadlineAt = performance.now() + 5_000;
       const f = unpreparedRecoveryFixture(deadlineAt);
+
       try {
         const workId = fault === 'same-work' ? f.identity.work_id : 'unrelated-work';
         const attempt = fault === 'same-work' ? 2 : 1;
+
         const runId =
           fault === 'same-run'
             ? requireFixtureWorkState(f.store, f.identity).execution.run_id
             : sessionBridgeRunId(f.workspace, { ...f.context, work_id: workId, attempt }, 'task_execution');
+
         if (fault === 'same-work')
           expect(runId).not.toBe(requireFixtureWorkState(f.store, f.identity).execution.run_id);
+
         if (fault === 'same-run') expect(workId).not.toBe(f.identity.work_id);
+
         const state = {
           work_id: workId,
           attempt,
@@ -2622,8 +2877,10 @@ describe('unprepared recovery', () => {
           },
           observations: [],
         };
+
         const snapshot = JSON.stringify({ runId, status: 'success', context: { input: state } });
         const engine = new Database(f.engineFile);
+
         try {
           if (['malformed', 'null', 'json5'].includes(fault)) {
             engine
@@ -2641,26 +2898,32 @@ describe('unprepared recovery', () => {
             engine
               .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))')
               .run('task_execution', runId, snapshot);
+
             const storageRow: unknown = engine
               .query<{ kind: string }, []>('SELECT typeof(snapshot) AS kind FROM mastra_workflow_snapshot')
               .get();
+
             expect(requireRecord(storageRow, 'engine storage row').kind).toBe('blob');
           }
         } finally {
           engine.close();
         }
+
         const before = f.observed(),
           bytes = readFileSync(f.engineFile);
+
         if (fault === 'unrelated') {
           const request = f.store.inspectUnpreparedWorkRecovery(f.input);
           expect(f.observed()).toEqual(before);
           const released = f.store.releaseUnpreparedWork(f.input, request);
+
           if (!released.work) throw Error('unrelated recovery work state is missing');
           expect(released.work.execution.status).toBe('suspended');
         } else {
           expect(() => f.store.inspectUnpreparedWorkRecovery(f.input)).toThrow();
           expect(f.observed()).toEqual(before);
         }
+
         expect(readFileSync(f.engineFile)).toEqual(bytes);
         f.complete();
       } catch (error) {
@@ -2675,8 +2938,10 @@ describe('unprepared recovery', () => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
     let guard: QuerySpyHandle | undefined;
+
     try {
       const engine = new Database(f.engineFile);
+
       try {
         engine
           .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
@@ -2684,6 +2949,7 @@ describe('unprepared recovery', () => {
       } finally {
         engine.close();
       }
+
       const before = f.observed();
       let payloadFetches = 0;
       guard = observeDatabaseQuery(f.db, (sql) => {
@@ -2708,25 +2974,31 @@ describe('unprepared recovery', () => {
     const deadlineAt = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadlineAt);
     let guard: QuerySpyHandle | undefined;
+
     try {
       const engine = new Database(f.engineFile);
+
       try {
         engine
           .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))')
           .run('unrelated', 'unrelated', JSON.stringify({ padding: Array(1800000).fill(null) }));
+
         const size = engine
           .query<{ stored: number; decoded: number }, []>(
             'SELECT length(CAST(snapshot AS BLOB)) AS stored, length(CAST(json(snapshot) AS BLOB)) AS decoded FROM mastra_workflow_snapshot',
           )
           .get();
+
         if (!size) throw Error('engine snapshot size row is missing');
         expect(size.stored).toBeLessThan(8 * 1024 * 1024);
         expect(size.decoded).toBeGreaterThan(8 * 1024 * 1024);
       } finally {
         engine.close();
       }
+
       const before = f.observed(),
         bytes = readFileSync(f.engineFile);
+
       let payloadFetches = 0;
       guard = observeDatabaseQuery(f.db, (sql) => {
         if (sql.startsWith('SELECT workflow_name,run_id,')) payloadFetches++;
@@ -2749,8 +3021,10 @@ describe('unprepared recovery', () => {
 
   test('pending and UNKNOWN producer markers block recovery and remain untouched', () => {
     const deadlineAt = performance.now() + 5_000;
+
     for (const status of ['reserved', 'commit_unknown']) {
       const f = unpreparedRecoveryFixture(deadlineAt);
+
       try {
         const marker = {
           schema: 'OperationReservation/v1',
@@ -2763,6 +3037,7 @@ describe('unprepared recovery', () => {
           created_at: new Date().toISOString(),
           ...(status === 'commit_unknown' ? { terminal_revision: 2 } : {}),
         };
+
         const generation = randomUUID();
         f.db.query('INSERT INTO agent_host_governance_stores VALUES(?,?,?,?)').run(
           f.workspace,
@@ -2810,11 +3085,13 @@ describe('unprepared recovery', () => {
     const f = unpreparedRecoveryFixture(deadlineAt);
     let peer: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined;
     let spy: QuerySpyHandle | undefined;
+
     try {
       const request = f.store.inspectUnpreparedWorkRecovery(f.input);
       peer = openConfiguredMastraSessionLedger(f.root);
       const activePeer = peer;
       const originalRunId = request.originalWork.execution.run_id;
+
       if (!originalRunId) throw Error('recovery run identity is missing');
       let attempted = false;
       spy = observeDatabaseQuery(f.db, (sql) => {
@@ -2858,8 +3135,10 @@ describe('unprepared recovery', () => {
     }
   });
 });
+
 const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-run-uninitialized-'));
 let sharedRunOutcomeUnknown = false;
+
 function closeUninitializedRunFixture(): void {
   if (sharedRunOutcomeUnknown) {
     console.error(
@@ -2870,11 +3149,15 @@ function closeUninitializedRunFixture(): void {
         reason: 'child-outcome-unknown',
       }),
     );
+
     return;
   }
+
   rmSync(repositoryRoot, { recursive: true, force: true });
 }
+
 afterAll(closeUninitializedRunFixture);
+
 writeFileSync(
   path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'),
   readFileSync(path.join(packageRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
@@ -2884,8 +3167,11 @@ writeFileSync(
     .replaceAll('{{PROJECT}}', 'fixture-project')
     .replaceAll('{{BUNDLE}}', 'vida-agent'),
 );
+
 writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), '# Uninitialized fixture\n');
+
 writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), '# Uninitialized fixture\n');
+
 const launcher = path.join(packageRoot, 'bin', 'run.ts');
 const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
 const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
@@ -2896,6 +3182,7 @@ const ordinaryDescribe = mutationMode ? describe.skip : describe;
 test.serial('durable controller publication preserves cleanup and afterimage failures', async () => {
   const root = originalFs.mkdtempSync(path.join(tmpdir(), 'vida-durable-fault-'));
   let assertionsPassed = false;
+
   try {
     const target = path.join(root, 'occupied');
     originalFs.mkdirSync(target);
@@ -2906,9 +3193,11 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
     for (const cleanupCode of ['EIO', 'ENOENT'] as const) {
       const faultTarget = path.join(root, `fault-${cleanupCode}.json`);
       const bodyError = Object.assign(new Error('injected controller fsync failure'), { code: 'EIO' });
+
       const cleanupError = Object.assign(new Error(`injected pending unlink ${cleanupCode}`), {
         code: cleanupCode,
       });
+
       const events: string[] = [];
       let pendingPath: string | undefined;
       let ownedFd: number | undefined;
@@ -2919,17 +3208,20 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
           openSync(...args: Parameters<typeof originalFs.openSync>): number {
             const file = args[0];
             const fd = originalFs.openSync(...args);
+
             if (typeof file === 'string' && file.startsWith(`${faultTarget}.pending-`)) {
               pendingPath = file;
               ownedFd = fd;
               events.push('open');
             }
+
             return fd;
           },
           writeFileSync(
             ...args: Parameters<typeof originalFs.writeFileSync>
           ): ReturnType<typeof originalFs.writeFileSync> {
             if (typeof args[0] === 'number' && args[0] === ownedFd) events.push('write');
+
             return originalFs.writeFileSync(...args);
           },
           fsyncSync(fd: number): void {
@@ -2937,31 +3229,39 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
               events.push('fsync');
               throw bodyError;
             }
+
             return originalFs.fsyncSync(fd);
           },
           closeSync(fd: number): void {
             if (fd === ownedFd) events.push('close');
+
             return originalFs.closeSync(fd);
           },
           unlinkSync(file: Parameters<typeof originalFs.unlinkSync>[0]): void {
             if (file === pendingPath) {
               events.push('unlink');
+
               if (cleanupCode === 'ENOENT') originalFs.unlinkSync(file);
               throw cleanupError;
             }
+
             return originalFs.unlinkSync(file);
           },
         }));
 
         let outcome: unknown;
+
         try {
           writeDurable(faultTarget, { schema: 'FixtureController/v1' });
         } catch (error) {
           outcome = error;
         }
+
         expect(events).toEqual(['open', 'write', 'fsync', 'close', 'unlink']);
         expect(pendingPath).toBeDefined();
+
         if (!pendingPath) throw new Error('durable writer did not expose its owned pending path');
+
         if (cleanupCode === 'ENOENT') expect(originalFs.existsSync(pendingPath)).toBe(false);
         else {
           expect(originalFs.existsSync(pendingPath)).toBe(true);
@@ -2969,6 +3269,7 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
             Buffer.from('{\n  "schema": "FixtureController/v1"\n}\n'),
           );
         }
+
         if (cleanupCode === 'EIO') {
           expect(outcome).toBeInstanceOf(AggregateError);
           expect((outcome as AggregateError).errors).toEqual([bodyError, cleanupError]);
@@ -2986,12 +3287,14 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
     const events: string[] = [];
     let publishedBytes: Buffer | undefined;
     let outcome: unknown;
+
     try {
       await mock.module('node:fs', () => ({
         ...originalFs,
         renameSync(...args: Parameters<typeof originalFs.renameSync>): void {
           const destination = args[1];
           originalFs.renameSync(...args);
+
           if (typeof destination === 'string' && destination === afterimageTarget) {
             events.push('rename');
             publishedBytes = originalFs.readFileSync(afterimageTarget);
@@ -3038,19 +3341,25 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
   let closed: Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }> | null = null;
   let closeWaitAttempted = false;
   let closeWaitResult: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | null = null;
+
   const waitForChildClose = async () => {
     const childClosed = closed;
+
     if (!childClosed || closeWaitAttempted) return closeWaitResult;
     closeWaitAttempted = true;
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
     const result = await Promise.race([
       childClosed,
       new Promise<null>((resolve) => (closeTimer = setTimeout(() => resolve(null), 5000))),
     ]);
+
     if (closeTimer) clearTimeout(closeTimer);
     closeWaitResult = result;
+
     return result;
   };
+
   try {
     for (const file of ['agent-runtime.config.v1.yaml', 'AGENTS.md', 'AGENT.sidecar.md'])
       writeFileSync(path.join(root, file), readFileSync(path.join(repositoryRoot, file)));
@@ -3073,6 +3382,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
         2,
       ) + '\n',
     );
+
     const selector: ActiveSelectorState = {
       generationRoot,
       generation: 'fixture-generation',
@@ -3083,6 +3393,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       forward: false,
       currentMutableOutput: null,
     };
+
     const values = {
       project_root: root,
       repository: 'fixture-repository',
@@ -3090,11 +3401,13 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       attempt: '1',
       scope_digest: 'a'.repeat(64),
     };
+
     const cutoffLockPath = path.join(generationRoot, 'cutoff-witness.lock');
     const cutoffLockBytes = Buffer.from('fixture-owned cutoff marker\n');
     const witnessBeforeMarkerCheck = readFileSync(witnessPath);
     writeFileSync(cutoffLockPath, cutoffLockBytes, { flag: 'wx' });
     let markerChecksPassed = false;
+
     try {
       await Promise.resolve(
         expect(advanceCutoff(selector, values)).rejects.toMatchObject({
@@ -3110,17 +3423,20 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       if (markerChecksPassed && existsSync(cutoffLockPath) && readFileSync(cutoffLockPath).equals(cutoffLockBytes))
         unlinkSync(cutoffLockPath);
     }
+
     expect(existsSync(cutoffLockPath)).toBe(false);
 
     const config = loadRuntimeConfig(root);
     mkdirSync(path.join(root, config.control.work_root), { recursive: true });
     const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
     const sourceUrl = pathToFileURL(path.join(packageRoot, 'src', 'host-state.ts')).href;
+
     const transactionInput: Parameters<typeof import('../src/host-state.ts').withHostStateExclusiveTransaction>[0] = {
       repositoryRoot: root,
       databaseRelativePath: path.relative(root, databasePath).replaceAll('\\', '/'),
       workspaceId: deriveWorkspaceId(config.repository.repository_id, root),
     };
+
     unlinkSync(witnessPath);
     await Promise.resolve(
       expect(advanceCutoff(selector, values)).rejects.toMatchObject({
@@ -3145,6 +3461,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
         2,
       ) + '\n',
     );
+
     writeFileSync(witnessPath, otherSelectorWitnessBytes);
     await Promise.resolve(
       expect(advanceCutoff(selector, values)).rejects.toMatchObject({
@@ -3169,6 +3486,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
         2,
       ) + '\n',
     );
+
     writeFileSync(witnessPath, existingAdmissionWitnessBytes);
     await advanceCutoff(selector, values);
     expect(readFileSync(witnessPath)).toEqual(existingAdmissionWitnessBytes);
@@ -3188,6 +3506,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
         2,
       ) + '\n',
     );
+
     writeFileSync(witnessPath, invalidIdentityWitnessBytes);
     await Promise.resolve(
       expect(advanceCutoff(selector, values)).rejects.toMatchObject({
@@ -3204,6 +3523,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       ...selector,
       selectorSha: `${selector.selectorSha[0] === '0' ? '1' : '0'}${selector.selectorSha.slice(1)}`,
     };
+
     await Promise.resolve(
       expect(advanceCutoff(staleSelector, values)).rejects.toMatchObject({
         code: 'GAP-VIDA-RUN-CUTOFF-001',
@@ -3225,6 +3545,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       ],
       { cwd: packageRoot, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
     );
+
     child = runningChild;
     let resolveReady!: () => void;
     const ready = new Promise<void>((resolve) => (resolveReady = resolve));
@@ -3236,6 +3557,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
     );
     runningChild.stdout.on('data', (bytes: Buffer) => {
       stdout += bytes.toString();
+
       if (stdout.includes('locked')) {
         resolveReady();
       }
@@ -3247,6 +3569,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       childError = error.message;
     });
     let readinessTimer: ReturnType<typeof setTimeout> | undefined;
+
     const readiness = await Promise.race([
       ready.then(() => ({ kind: 'ready' as const })),
       closed.then((receipt) => ({ kind: 'closed' as const, receipt })),
@@ -3254,17 +3577,21 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
         (resolve) => (readinessTimer = setTimeout(() => resolve({ kind: 'timeout' }), 10000)),
       ),
     ]);
+
     if (readinessTimer) clearTimeout(readinessTimer);
+
     if (readiness.kind !== 'ready') {
       const terminal =
         readiness.kind === 'closed'
           ? `exit=${readiness.receipt.code ?? 'null'} signal=${readiness.receipt.signal ?? 'none'}`
           : 'readiness deadline expired; child terminal state pending';
+
       throw Error(
         `fixture writer did not report SQLite exclusion (${terminal}; spawnError=${childError ?? 'none'})` +
           `\nstdout:\n${stdout}\nstderr:\n${stderr}`,
       );
     }
+
     await Promise.resolve(
       expect(advanceCutoff(selector, values)).rejects.toMatchObject({ code: 'GAP-VIDA-RUN-CUTOFF-001' }),
     );
@@ -3274,6 +3601,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
     childTerminationRequested = true;
     expect(runningChild.kill('SIGKILL')).toBe(true);
     const stopped = await waitForChildClose();
+
     if (!stopped) throw Error(`fixture writer close was not observed after termination request\n${stderr}`);
     expect(stopped.signal).toBe('SIGKILL');
     await advanceCutoff(selector, values);
@@ -3287,8 +3615,10 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
       childTerminationRequested = true;
       child.kill('SIGKILL');
     }
+
     if (child && !childCloseObserved && !closeWaitAttempted) await waitForChildClose();
     preserveRoot = !assertionsPassed || (child !== undefined && !childCloseObserved);
+
     if (preserveRoot)
       process.stderr.write(
         `Retained failed or nonterminal cutoff fixture: ${root}\n` +
@@ -3297,6 +3627,7 @@ test('cutoff SQLite exclusion rejects a live owner and recovers after process te
     else rmSync(root, { recursive: true, force: true });
   }
 }, 20000);
+
 const common = [
   '--project-root',
   repositoryRoot,
@@ -3327,23 +3658,29 @@ function invoke(
   options: PublicRunChildOptions = {},
 ): TerminalUtf8SpawnResult {
   const budget = options.budget ?? executionBudget(5_000, 250);
+
   const observer = spawnSync as typeof spawnSync & {
     armPrepared?: () => void;
     armIssue?: () => void;
     preparedProcessGroupState?: () => 'gone' | 'present' | 'unknown' | undefined;
     preparedNativeResult?: () => ReturnType<typeof boundedSpawnSync> | undefined;
   };
+
   const arm = options.coverageRole === 'run-issue-wave' ? observer.armIssue : observer.armPrepared;
   const observingPrepared = options.coverageRole !== undefined && typeof arm === 'function';
+
   const nativeSpawn = observingPrepared
     ? (...call: Parameters<typeof spawnSync>) => {
         if (typeof arm !== 'function') throw new Error('Prepared CLI coverage observer is unavailable.');
         arm();
+
         return Reflect.apply(spawnSync, undefined, call) as ReturnType<typeof spawnSync>;
       }
     : spawnSync;
+
   let result: ReturnType<typeof boundedSpawnSync>;
   let observationFailure: { error: unknown } | undefined;
+
   try {
     result = boundedSpawnSync(
       nativeSpawn,
@@ -3368,22 +3705,27 @@ function invoke(
     );
   } catch (error) {
     const nativeResult = observingPrepared ? observer.preparedNativeResult?.() : undefined;
+
     if (nativeResult === undefined) {
       if (observingPrepared) {
         try {
           options.onUnknown?.(undefined);
         } catch (retentionError) {
           throw new AggregateError([error, retentionError], 'Prepared observation and fixture retention failed.', {
-            cause: error,
+            cause: retentionError,
           });
         }
       }
+
       throw error;
     }
+
     result = nativeResult;
     observationFailure = { error };
   }
+
   const processGroupState = observingPrepared ? observer.preparedProcessGroupState?.() : undefined;
+
   if (
     observationFailure !== undefined ||
     (observingPrepared && processGroupState !== 'gone') ||
@@ -3392,12 +3734,16 @@ function invoke(
   ) {
     if (args.some((argument, index) => argument === '--project-root' && args[index + 1] === repositoryRoot))
       sharedRunOutcomeUnknown = true;
+
     const tail = (value: unknown): string => {
       if (typeof value === 'string') return value.slice(-2048);
+
       if (value instanceof Uint8Array)
         return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('utf8').slice(-2048);
+
       return '';
     };
+
     const failure: Error & { evidenceRoot?: string } =
       observationFailure?.error instanceof Error
         ? observationFailure.error
@@ -3406,12 +3752,15 @@ function invoke(
               `error=${result.error?.code ?? 'none'}).\nstdout tail:\n${tail(result.stdout)}\nstderr tail:\n${tail(result.stderr)}`,
             { cause: observationFailure === undefined ? result.error : observationFailure.error },
           );
+
     const diagnosticFailures: unknown[] = [];
+
     try {
       options.onUnknown?.(result);
     } catch (error) {
       diagnosticFailures.push(error);
     }
+
     try {
       const evidence = mkdtempSync(path.join(tmpdir(), 'vida-run-unknown-child-'));
       failure.evidenceRoot = evidence;
@@ -3461,10 +3810,12 @@ function invoke(
     } catch (error) {
       diagnosticFailures.push(error);
     }
+
     if (diagnosticFailures.length)
       throw new AggregateError([failure, ...diagnosticFailures], failure.message, { cause: failure });
     throw failure;
   }
+
   return result;
 }
 
@@ -3475,6 +3826,7 @@ describe('vida-agent run entrypoint fast checks', () => {
       ['--no-env-file', '--no-install', '--config=' + path.join(packageRoot, 'bunfig.toml'), launcher, '--help'],
       { encoding: 'utf8', windowsHide: true, timeout: 4000 },
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(0);
@@ -3505,6 +3857,7 @@ describe('vida-agent run entrypoint fast checks', () => {
     const callbackFailure = new Error('fixture UNKNOWN callback failed');
     let observed: ReturnType<typeof boundedSpawnSync> | undefined;
     let failure: unknown;
+
     try {
       invoke(['--project-root', repositoryRoot], {}, program, {
         budget: executionBudget(1_000, 250),
@@ -3517,18 +3870,22 @@ describe('vida-agent run entrypoint fast checks', () => {
     } catch (error) {
       failure = error;
     }
+
     expect(failure).toBeInstanceOf(Error);
+
     if (!(failure instanceof Error)) throw Error('inert child did not produce an UNKNOWN error');
     expect(failure.message).toContain('Public run child outcome is unknown');
     expect(failure.message).toContain('inert-child-started');
     expect(failure.message).not.toContain('full-stdout-before-tail');
     expect(failure.message).not.toContain('full-stderr-before-tail');
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError) || !(failure.cause instanceof Error))
       throw Error('UNKNOWN callback failure lost the primary operation error');
     const primary = failure.cause;
     expect(failure.errors).toEqual([primary, callbackFailure]);
     expect(primary.cause).toBe(observed?.error);
+
     if (!('evidenceRoot' in primary) || typeof primary.evidenceRoot !== 'string')
       throw Error('UNKNOWN child capture directory was not retained');
     const evidence = primary.evidenceRoot;
@@ -3543,11 +3900,14 @@ describe('vida-agent run entrypoint fast checks', () => {
     );
     expect(readFileSync(path.join(evidence, 'stdout.log'), 'utf8')).toBe(stdout);
     expect(readFileSync(path.join(evidence, 'stderr.log'), 'utf8')).toBe(stderr);
+
     const terminal = requireRecord(
       parseJsonUnknown(readFileSync(path.join(evidence, 'terminal.json'), 'utf8')),
       'timeout terminal',
     );
+
     expect(observed).toBeDefined();
+
     if (observed === undefined) throw Error('native timeout observation was not retained');
     expect(terminal).toMatchObject({
       pid: observed.pid ?? null,
@@ -3571,6 +3931,7 @@ describe('vida-agent run entrypoint fast checks', () => {
 
   test('blocks admission while the selected cutover still holds maintenance', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-maintenance-'));
+
     const selectedGeneration: ActiveSelectorState = {
       generationRoot: root,
       generation: 'fixture-generation',
@@ -3583,16 +3944,20 @@ describe('vida-agent run entrypoint fast checks', () => {
       forward: false,
       currentMutableOutput: null,
     };
+
     const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
     const recordDigest = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
+
     try {
       writeFileSync(path.join(root, 'maintenance-lock.v1.json'), '{}\n');
       let blocked: unknown;
+
       try {
         assertNoActiveCutoverMaintenance(selectedGeneration);
       } catch (error) {
         blocked = error;
       }
+
       expect(blocked).toMatchObject({
         code: 'GAP-VIDA-RUN-SELECTOR-001',
         message: 'Cutover maintenance is still active.',
@@ -3618,6 +3983,7 @@ describe('vida-agent run entrypoint fast checks', () => {
         activation_decision_path: `.agent/cutover/${selectedGeneration.generation}/activation-decision.v1.json`,
         activation_decision_sha256: selectedGeneration.activationDecisionSha256,
       };
+
       const release = {
         schema: 'VidaCutoverMaintenanceRelease/v1',
         cutover_id: selectedGeneration.generation,
@@ -3625,12 +3991,15 @@ describe('vida-agent run entrypoint fast checks', () => {
         lock_sha256: recordDigest(releasedLock),
         status: 'released_by_explicit_operator_action',
       };
+
       const lockPath = path.join(root, 'maintenance-lock.released.v1.json');
       const releasePath = path.join(root, 'maintenance-release.v1.json');
+
       const writeProof = (lock: typeof releasedLock) => {
         writeFileSync(lockPath, record(lock));
         writeFileSync(releasePath, record({ ...release, lock_sha256: recordDigest(lock) }));
       };
+
       writeProof(releasedLock);
       expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).not.toThrow();
 
@@ -3643,12 +4012,14 @@ describe('vida-agent run entrypoint fast checks', () => {
         { ...releasedLock, archive_manifest: null as unknown as typeof releasedLock.archive_manifest },
         { ...releasedLock, archive_manifest: { manifest_sha256: 'f'.repeat(64) } },
       ];
+
       for (const lock of invalidBindings) {
         writeProof(lock);
         expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).toThrow(
           'Cutover maintenance release proof is invalid.',
         );
       }
+
       writeProof({ ...releasedLock, activation_decision_sha256: 'f'.repeat(64) });
       expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).toThrow(
         'Cutover maintenance release proof is invalid.',
@@ -3669,11 +4040,13 @@ describe('vida-agent run entrypoint fast checks', () => {
     const args = [...common, '--workflow', 'information_research_light'].map((value, index) =>
       common[index - 1] === '--project-root' ? 'relative-root' : value,
     );
+
     const state = ['--expected-revision', '2', '--expected-digest', 'a'.repeat(64)];
     const recovery = ['--recover-expired-lease', 'true', '--rebind-current-bundle', 'true'];
     const renewal = ['--renew-lease', 'true'];
     const intakePath = path.join(repositoryRoot, 'unused-intake.json');
     const owner = ['--native-session-handle', 'fixture-owner', '--lease-generation', '1'];
+
     for (const extra of [
       ['--issue-wave', 'true'],
       ['--issue-wave', 'true', '--expected-revision', '0', '--expected-digest', 'a'.repeat(64)],
@@ -3712,6 +4085,7 @@ describe('vida-agent run entrypoint fast checks', () => {
         }),
       );
     }
+
     for (const valid of [
       [],
       ['--issue-wave', 'true', ...state],
@@ -3754,6 +4128,7 @@ describe('vida-agent run entrypoint fast checks', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-project-membership-'));
     let preserveRoot = false;
     const childBudget = executionBudget(60_000, 250);
+
     try {
       for (const directory of ['products/shared', 'products/foreign'])
         mkdirSync(path.join(root, directory), { recursive: true });
@@ -3767,6 +4142,7 @@ describe('vida-agent run entrypoint fast checks', () => {
           'foreign=products/foreign',
         ],
       });
+
       const base = [
         '--project-root',
         root,
@@ -3787,14 +4163,17 @@ describe('vida-agent run entrypoint fast checks', () => {
         '--workflow',
         'unsupported-for-membership-check',
       ];
+
       const invokeRoot = (args: readonly string[]) => {
         if (preserveRoot) throw new Error('Equal-root fixture is retained after an uncertain CLI outcome.');
+
         return invoke(args, {}, launcher, {
           budget: childBudget,
           childTimeout: 60_000,
           onUnknown: () => (preserveRoot = true),
         });
       };
+
       const chosenEqualMember = invokeRoot([
         ...base,
         '--project',
@@ -3802,6 +4181,7 @@ describe('vida-agent run entrypoint fast checks', () => {
         '--work-path',
         'products/shared/src/probe.ts',
       ]);
+
       expect(chosenEqualMember.status).toBe(1);
       expect(requireRecord(parseJsonUnknown(chosenEqualMember.stderr), 'CLI result').code).toBe(
         'GAP-VIDA-RUN-WORKFLOW-001',
@@ -3809,6 +4189,7 @@ describe('vida-agent run entrypoint fast checks', () => {
       const outsideRoot = invokeRoot([...base, '--project', 'alpha', '--work-path', 'wiki/skills/guide.md']);
       expect(outsideRoot.status).toBe(1);
       expect(requireRecord(parseJsonUnknown(outsideRoot.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-WORKFLOW-001');
+
       const ambiguous = invokeRoot([
         ...base,
         '--project',
@@ -3818,6 +4199,7 @@ describe('vida-agent run entrypoint fast checks', () => {
         '--work-path',
         'products/shared/src/probe.ts',
       ]);
+
       expect(ambiguous.status).toBe(1);
       expect(requireRecord(parseJsonUnknown(ambiguous.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-CONTEXT-001');
       const nestedForeign = invokeRoot([...base, '--project', 'broad', '--work-path', 'products/foreign/src/probe.ts']);
@@ -3841,18 +4223,21 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
 
   test('rejects a raw thread authority input', () => {
     const childOptions = { budget: executionBudget(5_000, 250) };
+
     const rawThread = invoke(
       [...common, '--workflow', 'information_research_light', '--thread-id', 'forged'],
       {},
       launcher,
       childOptions,
     );
+
     expect(rawThread.status).toBe(1);
     expect(rawThread.stderr).toContain('GAP-VIDA-RUN-CLI-001');
   });
 
   test('rejects a legacy tenant authority input', () => {
     const childOptions = { budget: executionBudget(5_000, 250) };
+
     const legacyTenant = invoke(
       [
         '--project-root',
@@ -3882,6 +4267,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
       launcher,
       childOptions,
     );
+
     expect(legacyTenant.status).toBe(1);
     expect(legacyTenant.stderr).toContain('GAP-VIDA-RUN-CLI-001');
   });
@@ -3924,6 +4310,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
       '--workflow',
       'information_research_light',
     ]);
+
     expect(result.status).toBe(1);
     expect(requireRecord(parseJsonUnknown(result.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-CONTEXT-001');
     expect(result.stderr).not.toContain('GAP-VIDA-RUN-CLI-001');
@@ -3940,6 +4327,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
       VIDA_PROJECT_ROOT: repositoryRoot,
       CODEX_THREAD_ID: 'forged',
     });
+
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('GAP-VIDA-RUN-CONTEXT-001');
     expect(result.stderr).not.toContain('forged');
@@ -3948,6 +4336,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
   test('redacts absolute roots and config-derived diagnostics with a bounded stable error', () => {
     const secret = 'run-secret-' + 'x'.repeat(5000);
     const invalidRoot = path.join(repositoryRoot, secret);
+
     const result = invoke([
       '--project-root',
       invalidRoot,
@@ -3972,6 +4361,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
       '--workflow',
       'information_research_light',
     ]);
+
     expect(result.status).toBe(1);
     const payload = requireRecord(parseJsonUnknown(result.stderr), 'CLI result');
     expect(payload).toMatchObject({
@@ -3989,21 +4379,26 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
   test('validates an accepted delivery proposal through public run in ordinary integration', async () => {
     let fixture: FailedFinalCorrectionFixture | undefined;
     let completed = false;
+
     try {
       fixture = await createFailedFinalCorrectionFixture('passing', { noEffectRetry: 'next-writer' });
+
       const delivery = fixture.journal.state.completed
         .flatMap((wave) => wave.items)
         .find((item) => item.request.stage_id === 'prepare_delivery');
+
       assert.ok(delivery?.issue_id && delivery.observation);
       expect(delivery.observation).toMatchObject({
         action_id: delivery.request.action_id,
         issue_id: delivery.issue_id,
         status: 'reported_complete',
       });
+
       const deliveryProposal = requireRecord(
         parseJsonUnknown(delivery.observation.summary),
         'accepted delivery proposal summary',
       );
+
       expect(deliveryProposal).toMatchObject({
         schema: 'VidaDeliveryProposal/v1',
         destination: 'isolated-fixture',
@@ -4019,10 +4414,12 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       expect(writerAttempt.previous_attempt_id).toBeNull();
       const sourceScope = fixture.journal.state.source_scope;
       assert.ok(sourceScope);
+
       const preparation = requireRecord(
         parseJsonUnknown(readFileSync(path.join(fixture.root, fixture.preparationPath), 'utf8')),
         'fixture final assurance preparation',
       );
+
       if (typeof preparation.delivery_manifest_path !== 'string')
         throw new Error('Fixture preparation has no declared delivery manifest path.');
       const deliveryManifestPath = preparation.delivery_manifest_path;
@@ -4044,6 +4441,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       );
       const projectId = fixture.identity.project_ids[0];
       assert.ok(projectId);
+
       const runArgs = [
           '--project-root',
           fixture.root,
@@ -4070,13 +4468,16 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
         ],
         publicRun = async (args: string[]): Promise<Record<string, unknown> & { state_version: StateVersion }> => {
           const result = requireRecord(await run([...runArgs, ...args]), 'public final assurance operation result');
+
           const typedResult = parseTestRunPayload({
             schema: result.schema,
             status: result.status,
             state_version: result.state_version,
           });
+
           return { ...result, state_version: requireStateVersion(typedResult.state_version) };
         };
+
       const terminalHost = fixture.store.readHostStateSnapshot(fixture.identity);
       const terminalJournal = fixture.ledger.resume(fixture.identity.work_id, 1);
       assert.ok(terminalJournal);
@@ -4086,25 +4487,33 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       expect(terminal.state_version).toEqual(terminalJournal.version);
       expect(terminal.next_actions).toEqual([]);
       expect(terminal.issued_actions).toEqual([]);
+
       const validatorRoles = terminalJournal.state.completed
         .flatMap((wave) => wave.items)
         .filter((item) => item.request.stage_id === 'validate_focused')
         .map((item) => item.request.role)
         .sort();
+
       expect(validatorRoles).toHaveLength(2);
       assert.ok(Array.isArray(terminal.validation_receipt_statuses));
+
       const validationStatuses = terminal.validation_receipt_statuses.map((receipt) =>
         requireRecord(receipt, 'terminal validation receipt'),
       );
+
       const observedRoles = validationStatuses.map(({ validator_role }) => {
         assert.ok(typeof validator_role === 'string');
+
         return validator_role;
       });
+
       expect(observedRoles.sort()).toEqual(validatorRoles);
+
       for (const receipt of validationStatuses) {
         expect(receipt).toMatchObject({ verdict: 'pass', implementation_fingerprint: sourceScope.digest });
         expect(typeof receipt.receipt_id).toBe('string');
       }
+
       expect(terminal.test_receipt_status).toMatchObject({
         status: 'pass',
         implementation_fingerprint: sourceScope.digest,
@@ -4122,6 +4531,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
       const currentSourcePath = path.join(fixture.root, 'AGENT.sidecar.md');
       const currentSourceBytes = readFileSync(currentSourcePath);
+
       try {
         writeFileSync(
           currentSourcePath,
@@ -4133,6 +4543,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       } finally {
         writeFileSync(currentSourcePath, currentSourceBytes);
       }
+
       expect(readFileSync(currentSourcePath)).toEqual(currentSourceBytes);
       const terminalRetry = await publicRun([]);
       expect(terminalRetry.delivery_instruction).toEqual(instruction);
@@ -4147,8 +4558,10 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
     }
   }, 90_000);
 }
+
 if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
   const createFixture = (
     root: string,
     bundleName = 'agent-runtime-new',
@@ -4156,8 +4569,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     configureConfigText: (configText: string) => string = (configText) => configText,
   ) => {
     const fixtureBundle = path.join(root, bundleName);
+
     if (bundleName === 'vida-agent') {
       mkdirSync(fixtureBundle);
+
       for (const entry of [
         'src',
         'dist',
@@ -4190,6 +4605,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       );
       cpSync(path.join(packageRoot, 'TESTING.md'), path.join(fixtureBundle, 'TESTING.md'));
     }
+
     writeFileSync(path.join(root, 'AGENTS.md'), '# Mutation fixture\n');
     writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Mutation fixture\n');
     const documentationPolicy = path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json');
@@ -4198,15 +4614,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       path.resolve(packageRoot, '../../docs/agent-instructions/documentation-policy.v1.json'),
       documentationPolicy,
     );
+
     let configText = readFileSync(path.join(packageRoot, 'templates', 'agent-runtime.config.template.v1.yaml'), 'utf8')
       .replaceAll('{{REPOSITORY}}', 'mutation-repository')
       .replaceAll('{{REPOSITORY_PREFIX}}', 'MUTATIONREPOSITORY')
       .replaceAll('{{PRODUCT_PREFIX}}', 'MUTATIONPROJECT')
       .replaceAll('{{PROJECT}}', 'mutation-project')
       .replaceAll('{{BUNDLE}}', bundleName);
+
     if (multiProject) {
       configText = configText.replaceAll('\r\n', '\n');
       const projectBlock = configText.match(/(?<=\nprojects:\n)[\s\S]*?(?=\nagents:)/)?.[0];
+
       if (!projectBlock) throw new Error('Mutation fixture project template is missing.');
       mkdirSync(path.join(root, 'mutation-project-root', bundleName), { recursive: true });
       mkdirSync(path.join(root, 'alpha-project-root'));
@@ -4224,11 +4643,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         '\n    - id: local-alpha-project\n      provider: local\n      project_id: "alpha-project"\n      tenant_id: local\n      namespace: "alpha-project"\nruntime:',
       );
     }
+
     configText = configureConfigText(configText);
     writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configText);
     const config = loadRuntimeConfig(root);
     const schema = readFileSync(path.join(fixtureBundle, 'schemas', 'runtime-initialization.v1.schema.json'));
     const initializationPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
+
     const initialization: RuntimeInitializationReceipt = {
       schema: 'RuntimeInitialization/v1',
       version: 1,
@@ -4244,9 +4665,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       templates: fixtureInitializationTemplates(root, fixtureBundle),
       created_at: new Date().toISOString(),
     };
+
     mkdirSync(path.dirname(initializationPath), { recursive: true });
     writeFileSync(initializationPath, record(initialization));
     expect(readRuntimeInitializationReceipt(requireSafeRepositoryAccess(root)).receipt).toEqual(initialization);
+
     const args = [
       '--project-root',
       root,
@@ -4271,8 +4694,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       '--workflow',
       'information_research_light',
     ];
+
     return { args, initialization, initializationPath, fixtureBundle, config };
   };
+
   const invokeMutationRecord = (
     args: readonly string[],
     expectedStatus = 0,
@@ -4283,27 +4708,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     expect(Number.isInteger(result.status)).toBe(true);
     expect(result.signal).toBeNull();
     expect(result.error).toBeUndefined();
+
     if (result.status !== expectedStatus) {
       throw new Error(
         `Public CLI exited with ${result.status}; expected ${expectedStatus}. stderr: ${result.stderr.trim()} stdout: ${result.stdout.trim()}`,
       );
     }
+
     const output = expectedStatus === 0 ? result.stdout : result.stderr;
+
     if (typeof output !== 'string') throw Error('mutation run output is not UTF-8 text');
     const payload = requireRecord(parseJsonUnknown(output.trim()), 'mutation run result');
+
     if (expectedStatus !== 0) {
       expect(payload).toMatchObject({ schema: 'VidaAgentRunResult/v1', status: 'blocked' });
+
       if (typeof payload.message !== 'string') throw Error('blocked CLI message is missing');
       expect(payload.message.length).toBeGreaterThan(0);
     }
+
     return payload;
   };
+
   const ownedMutationFixture = (root: string, caseTimeout: number, bundleRoot = packageRoot) => {
     const entrypoint = path.join(bundleRoot, 'bin', 'run.ts');
     const budget = executionBudget(caseTimeout, 250);
     let unknown = false;
+
     const invokeOwnedRecord = (args: readonly string[], status: number): Record<string, unknown> => {
       if (unknown) throw new Error(`Refusing to reuse retained run fixture: ${root}`);
+
       return invokeMutationRecord(args, status, entrypoint, {
         bundleRoot,
         budget,
@@ -4311,6 +4745,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         onUnknown: () => (unknown = true),
       });
     };
+
     return {
       invoke(
         args: readonly string[],
@@ -4319,7 +4754,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       ): TestRunPayload {
         if (coverageRole) {
           if (status !== 0) throw new Error('Prepared CLI coverage requires its existing successful caller.');
+
           if (unknown) throw new Error(`Refusing to reuse retained run fixture: ${root}`);
+
           const payload = invokeMutationRecord(args, status, entrypoint, {
             bundleRoot,
             budget,
@@ -4327,8 +4764,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             onUnknown: () => (unknown = true),
             coverageRole,
           });
+
           return parseTestRunPayload(payload);
         }
+
         return parseTestRunPayload(invokeOwnedRecord(args, status));
       },
       invokeInspection(args: readonly string[]): Record<string, unknown> {
@@ -4343,26 +4782,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const closedHandles = new Set<Database>();
     const rawDatabase = await import('../src/config/workspace-database-raw.ts');
     const hostDatabase = await import('../src/host-state.ts');
+
     const track = (database: Database) => {
       if (path.resolve(database.filename) === databasePath) openedHandles.add(database);
+
       return database;
     };
+
     const originalOpen = rawDatabase.openUnadmittedWorkspaceDatabase;
+
     const openSpy = spyOn(rawDatabase, 'openUnadmittedWorkspaceDatabase').mockImplementation(
       (...parameters: Parameters<typeof originalOpen>) => track(originalOpen(...parameters)),
     );
+
     const originalHostOpen = hostDatabase.openHostStateDatabase;
+
     const hostOpenSpy = spyOn(hostDatabase, 'openHostStateDatabase').mockImplementation(
       (...parameters: Parameters<typeof originalHostOpen>) => track(originalHostOpen(...parameters)),
     );
+
     const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+
     const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       ...parameters: Parameters<Database['close']>
     ) {
       Reflect.apply(originalClose, this, parameters);
+
       if (openedHandles.has(this)) closedHandles.add(this);
     });
+
     return {
       assertAllClosed(): void {
         expect(openedHandles.size).toBeGreaterThan(0);
@@ -4371,6 +4820,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       },
       restore: (): void => {
         const errors: unknown[] = [];
+
         for (const spy of [closeSpy, openSpy, hostOpenSpy]) {
           try {
             spy.mockRestore();
@@ -4378,7 +4828,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             errors.push(error);
           }
         }
+
         if (errors.length === 1) throw errors[0];
+
         if (errors.length > 1) throw new AggregateError(errors, 'Database lifetime observers could not both restore');
       },
     };
@@ -4390,6 +4842,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const input = admittedInput(sourceFixture);
     const projectId = sourceFixture.identity.project_ids[0];
     assert.ok(projectId);
+
     return [
       '--project-root',
       sourceFixture.root,
@@ -4419,6 +4872,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   const researchFixtureSummary = (actionOrder: number, sourceDigest: string | null) => {
     assert.ok(sourceDigest);
     const sourceId = `fixture-source-${actionOrder}`;
+
     return JSON.stringify({
       schema: 'VidaResearchObservationOutput/v1',
       topic: `Public CLI research action ${actionOrder}`,
@@ -4492,28 +4946,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const valueAfter = (flag: string) => {
       const index = args.indexOf(flag);
       const value = args[index + 1];
+
       if (index < 0 || !value) throw new Error(`Mutation fixture is missing ${flag}.`);
+
       return value;
     };
+
     const root = valueAfter('--project-root');
     const workId = valueAfter('--work-id');
     const projectId = valueAfter('--project');
     const project = config.projects.find((candidate) => candidate.project_id === projectId);
+
     if (!project) throw new Error(`Mutation fixture project is missing: ${projectId}`);
     const projectRoot = path.resolve(root, project.project_root);
     const sourcePath = options.sourcePath ?? path.relative(root, path.join(projectRoot, 'mutation-fixture-source.md'));
     const sourceAbsolutePath = path.resolve(root, sourcePath);
+
     if (!sourceAbsolutePath.startsWith(`${path.resolve(root)}${path.sep}`))
       throw new Error('Mutation fixture source must be inside the repository root.');
     mkdirSync(path.dirname(sourceAbsolutePath), { recursive: true });
+
     if (!existsSync(sourceAbsolutePath)) writeFileSync(sourceAbsolutePath, '# Public CLI mutation fixture source\n');
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), [sourcePath]);
     const sourceEntry = source.entries[0];
+
     if (!sourceEntry) throw new Error('Mutation fixture source snapshot entry is missing');
     const workDir = path.join(root, '.agent', 'work', workId);
     mkdirSync(workDir, { recursive: true });
     const relative = (name: string) => `.agent/work/${workId}/${name}`;
     const runtimePaths = runtimePackageCodePaths(config.runtime.bundle);
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: `scope-${workId}`,
@@ -4533,6 +4995,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       owner: 'fixture',
       created_at: new Date().toISOString(),
     };
+
     const acceptance = {
       schema: 'AcceptanceManifest/v1',
       id: `acceptance-${workId}`,
@@ -4550,6 +5013,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         },
       ],
     };
+
     const workItem: LocalWorkAdmissionInput['workItem'] = {
       schema: 'WorkItem/v1',
       id: workId,
@@ -4563,6 +5027,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       risk_flags: [],
       labels: [],
     };
+
     const intake = {
       schema: 'VidaLocalSessionIntake/v1',
       native_session_handle: 'mutation-native-session',
@@ -4574,11 +5039,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       risk: options.risk ?? 'low',
       change_kind: 'fix',
     };
+
     writeFileSync(path.join(workDir, 'scope.json'), record(scope));
     writeFileSync(path.join(workDir, 'acceptance.json'), record(acceptance));
     const intakePath = path.join(workDir, 'intake.json');
     writeFileSync(intakePath, record(intake));
     const admittedArgs = args.map((value, index) => (args[index - 1] === '--scope-digest' ? source.digest : value));
+
     return {
       args: admittedArgs,
       admissionArgs: [...admittedArgs, '--intake', intakePath],
@@ -4592,6 +5059,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-task-source-cli-'));
     const before = readdirSync(root).sort();
     let completed = false;
+
     const cases = [
       {
         args: [
@@ -4624,6 +5092,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ],
       },
     ];
+
     try {
       for (const scenario of cases) {
         await Promise.resolve(
@@ -4635,6 +5104,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         expect(readdirSync(root).sort()).toEqual(before);
       }
+
       completed = true;
     } finally {
       if (completed) rmSync(root, { recursive: true, force: true });
@@ -4645,6 +5115,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test('public run handles delivered-work inspect, issue retry, report retry and conflict without opening the old engine', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-continuation-'));
     let completed = false;
+
     try {
       const fixtureSetup = createFixture(root, 'vida-agent', false, (configText) => {
         const workflowMarker = '  implementation_change:\n';
@@ -4652,13 +5123,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const nextWorkflowHeader = /\n  [A-Za-z0-9_-]+:\n/g;
         nextWorkflowHeader.lastIndex = workflowStart + workflowMarker.length;
         const nextWorkflowMatch = nextWorkflowHeader.exec(configText);
+
         if (workflowStart < 0 || !nextWorkflowMatch)
           throw new Error('Implementation-change workflow boundaries are unavailable');
         const nextWorkflowStart = nextWorkflowMatch.index;
+
         const workflowText = configText.slice(workflowStart, nextWorkflowStart),
           validateStageMarker = '      - id: validate_parallel\n';
+
         if (workflowText.split(validateStageMarker).length !== 2)
           throw new Error('Implementation-change validation stage is unavailable or ambiguous');
+
         return (
           configText.slice(0, workflowStart) +
           workflowText.replace(
@@ -4668,22 +5143,27 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           configText.slice(nextWorkflowStart)
         );
       });
+
       const contextSourceBytes = Buffer.from(
           '# Project-owned continuation context\nRetained review instructions for this fixture.\n',
         ),
         contextSourcePath = path.join(root, 'AGENT.sidecar.md');
+
       writeFileSync(contextSourcePath, contextSourceBytes);
       const { config } = fixtureSetup;
+
       const workId = 'work-' + randomUUID(),
         nativeSessionHandle = 'fixture-continuation-thread',
         project = config.projects[0],
         sourcePath = path.join(root, 'src', 'task.ts');
+
       if (!project) throw Error('fixture project is missing');
       const projectId = project.project_id;
       trackContinuationFixtureRoot(root);
       mkdirSync(path.join(root, '.git'), { recursive: true });
       mkdirSync(path.dirname(sourcePath), { recursive: true });
       writeFileSync(sourcePath, 'original current task source\n');
+
       const repositoryAccess = requireSafeRepositoryAccess(root),
         originalSource = snapshotDeclaredSources(repositoryAccess, ['src/task.ts']),
         workspaceId = deriveWorkspaceId(config.repository.repository_id, root),
@@ -4715,8 +5195,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             native_session_handle: nativeSessionHandle,
           }),
         );
+
       mkdirSync(path.dirname(path.join(root, intakePath)), { recursive: true });
       writeFileSync(path.join(root, intakePath), intakeBytes);
+
       const fixture = await continuationFixture({
         root,
         config,
@@ -4742,8 +5224,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ],
         originalSource,
       });
+
       let snapshotSpy: QuerySpyHandle | undefined;
       let bridgeSpy: QuerySpyHandle | undefined;
+
       try {
         const currentSourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['src/task.ts']),
           selection: WorkItemSelection = {
@@ -4755,12 +5239,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             labels: [],
           },
           context: SessionHandoffContext = { work_id: workId, attempt: 1, scope_digest: currentSourceScope.digest };
+
         let candidate: SessionAgentAction | undefined;
+
         for (let waveIndex = 0; waveIndex < 16 && !candidate; waveIndex++)
           candidate = sessionActionsForWave(config, selection, context, 'implementation_change', waveIndex, []).find(
             (action) => action.stage_id === 'validate_parallel' && action.role === 'correctness-validator',
           );
+
         if (!candidate) throw Error('fixture correctness validator action is missing');
+
         const configuredContext = configuredContextForStage(
             root,
             config,
@@ -4810,6 +5298,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             request,
           },
           plan = { ...planBody, digest: canonicalJsonDigest(planBody) };
+
         expect(configuredContext?.entries).toEqual([expectedContextEntry]);
         expect(configuredContext?.digest).toBe(expectedContextDigest);
         expect(actionRequest.configured_context_digest).toBe(expectedContextDigest);
@@ -4824,6 +5313,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           plan,
           rebuildPlan: async () => plan,
         });
+
         const initial = fixture.store.readDeliveredWorkContinuation(identity, 1),
           args = [
             '--project-root',
@@ -4856,18 +5346,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             version.digest,
           ],
           engine = await import('../src/orchestration/session-engine-snapshot.ts');
+
         snapshotSpy = spyOn(engine, 'readSessionEngineSnapshot');
         bridgeSpy = spyOn(MastraSessionBridge, 'open');
+
         if (!initial) throw Error('fixture continuation state is missing');
         expect(initial.action_status).toBe('unissued');
         fixture.closeDatabase();
         acquireStorageReadAdmission(root, workspaceId, sessionHandoffDatabaseRelativePath(config)).close();
+
         const contextHostBefore = inspectHostWorkspaceDatabase(
             root,
             sessionHandoffDatabaseRelativePath(config),
             workspaceId,
           ),
           reconciliationProofPath = path.join(root, '.agent', 'work', workId, 'unwritten-reconciliation-proof.json');
+
         await Promise.resolve(
           expect(
             run([
@@ -4887,15 +5381,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(existsSync(reconciliationProofPath)).toBe(false);
         expect(snapshotSpy).not.toHaveBeenCalled();
         expect(bridgeSpy).not.toHaveBeenCalled();
+
         const mismatchedScopeDigest =
           (currentSourceScope.digest[0] === '0' ? '1' : '0') + currentSourceScope.digest.slice(1);
+
         expect(mismatchedScopeDigest).toMatch(/^[a-f0-9]{64}$/u);
+
         const mismatchedScopeArgs = args.map((value, index) =>
           args[index - 1] === '--scope-digest' ? mismatchedScopeDigest : value,
         );
+
         const mismatchedWorkflowArgs = args.map((value, index) =>
           args[index - 1] === '--intent' || args[index - 1] === '--workflow' ? 'task_execution' : value,
         );
+
         for (const refusalArgs of [mismatchedScopeArgs, mismatchedWorkflowArgs]) {
           await Promise.resolve(
             expect(run([...refusalArgs, '--inspect', 'true'])).rejects.toMatchObject({
@@ -4909,7 +5408,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(snapshotSpy).not.toHaveBeenCalled();
           expect(bridgeSpy).not.toHaveBeenCalled();
         }
+
         const staleContextErrors: unknown[] = [];
+
         try {
           writeFileSync(
             contextSourcePath,
@@ -4935,7 +5436,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             staleContextErrors.push(restoreError);
           }
         }
+
         if (staleContextErrors.length === 1) throw staleContextErrors[0];
+
         if (staleContextErrors.length > 1)
           throw new AggregateError(staleContextErrors, 'Stale-context assertion and restoration both failed');
         expect(readFileSync(contextSourcePath)).toEqual(contextSourceBytes);
@@ -4983,6 +5486,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         expect(existsSync(witnessDirectory)).toBe(false);
         expect(inspectHostWorkspaceDatabase(root, hostRelativePath, workspaceId)).toEqual(hostBeforeAssurance);
+
         const issued = parseTestRunPayload(
           await runSuccessfully([
             ...args,
@@ -4991,23 +5495,29 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             'true',
           ]),
         );
+
         expect(issued.status).toBe('issued');
         const issuedActions = requireIssuedActions(issued);
         expect(issuedActions).toHaveLength(1);
         expect(issuedActions[0]?.historical_review_input?.body_sha256).toBe(fixture.capture.body_sha256);
         const issuedStateVersion = requireStateVersion(issued.state_version);
+
         const issueRetry = parseTestRunPayload(
           await runSuccessfully([...args, ...expected(issuedStateVersion), '--issue-wave', 'true']),
         );
+
         expect(issueRetry.status).toBe('wave_retrieved');
         const retryActions = requireIssuedActions(issueRetry);
         expect(retryActions[0]?.issue_id).toBe(issuedActions[0]?.issue_id);
         expect(retryActions[0]?.prior_issue_outcome).toBe('unknown');
+
         const reportPath = path.join(root, '.agent', 'work', workId, 'review-report.json'),
           observationBody = (summary: string) => {
             const issuedAction = issuedActions[0];
+
             if (!issuedAction || typeof issuedAction.issue_id !== 'string')
               throw Error('historical review issuance is missing');
+
             const observation = {
               schema: 'VidaSessionObservation/v1',
               action_id: issuedAction.request.action_id,
@@ -5019,15 +5529,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               output_digest: canonicalJsonDigest(summary),
               evidence_refs: ['fixture:review-evidence'],
             };
+
             return JSON.stringify(observation);
           };
+
         writeFileSync(reportPath, observationBody('Reviewed the retained synthesis without accepting it.'));
+
         const reported = parseTestRunPayload(
           await runSuccessfully([...args, ...expected(issuedStateVersion), '--report', reportPath]),
         );
+
         expect(reported.status).toBe('continuation_review_reported');
         expect(reported.accepted_result).toBe(false);
         expect(reported.runtime_accepted).toBe(false);
+
         const reportRetry = parseTestRunPayload(
           await runSuccessfully([
             ...args,
@@ -5036,6 +5551,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             reportPath,
           ]),
         );
+
         expect(reportRetry.status).toBe('report_retrieved');
         expect(reportRetry.state_version).toEqual(reported.state_version);
         expect(reportRetry.recorded_observation).toEqual(reported.reported_observation);
@@ -5052,6 +5568,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         bridgeSpy?.mockRestore();
         fixture.closeDatabase();
       }
+
       completed = true;
     } finally {
       if (completed) rmSync(root, { recursive: true, force: true });
@@ -5066,6 +5583,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const fixture = ownedMutationFixture(root, 5_000, bundleRoot);
     const inherited = process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
     let completed = false;
+
     try {
       mkdirSync(path.dirname(entrypoint), { recursive: true });
       cpSync(path.join(packageRoot, '.bun-version'), path.join(bundleRoot, '.bun-version'));
@@ -5074,24 +5592,30 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         entrypoint,
         'console.log(JSON.stringify({cache: process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH, entry: import.meta.url}));\n',
       );
+
       const derived = pinnedEnvironment(
         process.execPath,
         { BUN_RUNTIME_TRANSPILER_CACHE_PATH: undefined },
         packageRoot,
       ).BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
       assert.ok(derived);
+
       for (const cache of [derived, '0', path.join(root, 'explicit-cache')]) {
         process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = cache;
         const observed = fixture.invokeInspection([]);
         const expected = pinnedEnvironment(process.execPath, process.env, bundleRoot).BUN_RUNTIME_TRANSPILER_CACHE_PATH;
         expect(observed).toEqual({ cache: expected, entry: pathToFileURL(entrypoint).href });
+
         if (cache === derived) expect(observed.cache).not.toBe(derived);
         else expect(observed.cache).toBe(cache);
       }
+
       completed = true;
     } finally {
       if (inherited === undefined) delete process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
       else process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = inherited;
+
       if (completed && !fixture.hasUnknown()) rmSync(root, { recursive: true, force: true });
       else process.stderr.write(`Retained failed or uncertain run cache fixture: ${root}\n`);
     }
@@ -5114,12 +5638,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       bytes?: string;
       metadata?: { device: bigint; inode: bigint; mode: bigint; size: bigint; modified: bigint; changed: bigint };
     }[] = [];
+
     const visit = (relative: string) => {
       for (const name of readdirSync(path.join(root, relative)).sort()) {
         const child = relative ? `${relative}/${name}` : name;
         const file = path.join(root, ...child.split('/'));
         const info = lstatSync(file, { bigint: true });
+
         if (info.isSymbolicLink()) throw new Error('authority fixture contains a symbolic link');
+
         const metadata = includeMetadata
           ? {
               device: info.dev,
@@ -5130,6 +5657,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               changed: info.ctimeNs,
             }
           : undefined;
+
         if (info.isDirectory()) {
           entries.push({ path: child, kind: 'directory', ...(metadata ? { metadata } : {}) });
           visit(child);
@@ -5143,12 +5671,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } else throw new Error('authority fixture contains an unsupported entry');
       }
     };
+
     visit('');
+
     return entries;
   };
 
   const snapshotAuthorityMetadata = (file: string) => {
     const info = lstatSync(file, { bigint: true });
+
     return {
       device: info.dev,
       inode: info.ino,
@@ -5164,6 +5695,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       { schema: 'VidaForwardUpdateEvent/v1', phase: 'documentation_closeout_verified', operation_id: 'first' },
       { schema: 'VidaForwardUpdateEvent/v1', phase: 'retained', operation_id: 'second' },
     ];
+
     expect(parseForwardJournal(events.map((event) => JSON.stringify(event)).join('\n'))).toEqual(events);
     expect(() => parseForwardJournal('[]')).toThrow('leaf forward journal event is invalid');
   });
@@ -5183,6 +5715,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const archiveManifestSha256 = 'a'.repeat(64);
     const oldPayloadManifestSha256 = 'c'.repeat(64);
     const newPayloadManifestSha256 = 'e'.repeat(64);
+
     const parent = {
       schema: 'ActiveRuntimeSelector/v1',
       generation: parentGeneration,
@@ -5195,6 +5728,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       state_policy: 'forward_only_preserve_work',
       activation_decision_sha256: '8'.repeat(64),
     };
+
     const changed = [
       {
         path: 'vida-agent/bin/run.mjs',
@@ -5204,6 +5738,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         new_size: 1,
       },
     ];
+
     const evidence: Record<string, unknown>[] = [
       {
         kind: 'assurance',
@@ -5230,6 +5765,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         status: 'passed',
       },
     ];
+
     const plan: Record<string, unknown> = {
       schema: 'VidaForwardUpdateMaintenance/v1',
       operation_id: generation,
@@ -5243,6 +5779,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       changed,
       preserved_mutable_outputs: [],
     };
+
     const authorization: Record<string, unknown> = {
       schema: 'VidaForwardUpdateAuthorization/v1',
       operation_id: generation,
@@ -5252,9 +5789,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       plan_sha256: digestRecord(plan),
       evidence,
     };
+
     change({ plan, authorization, parent, evidence });
     plan.parent_selector_sha256 = digestRecord(parent);
     authorization.plan_sha256 = digestRecord(plan);
+
     const decision = {
       schema: 'VidaForwardUpdateDecision/v1',
       operation_id: generation,
@@ -5264,6 +5803,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       selector_intent_sha256: '',
       outcome: 'approved',
     };
+
     const selectorIntent: Parameters<typeof forwardUpdateAuthority>[1] = {
       schema: 'ActiveRuntimeSelector/v1',
       generation,
@@ -5275,9 +5815,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       payload_manifest_sha256: newPayloadManifestSha256,
       state_policy: 'forward_only_preserve_work',
     };
+
     decision.selector_intent_sha256 = digestRecord(selectorIntent);
     const selector = { ...selectorIntent, activation_decision_sha256: digestRecord(decision) };
     const selectorSha = digestRecord(selector);
+
     const commit = {
       schema: 'VidaForwardUpdateSelectorCommit/v1',
       operation_id: generation,
@@ -5285,12 +5827,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       decision_sha256: selector.activation_decision_sha256,
       selector_sha256: selectorSha,
     };
+
     const cutoff = {
       schema: 'VidaNewWorkCutoffWitness/v1',
       generation,
       selector_sha256: selectorSha,
       first_admitted_work_attempt: plan.first_admitted_work_attempt,
     };
+
     const release = {
       schema: 'VidaForwardUpdateRelease/v1',
       operation_id: generation,
@@ -5298,6 +5842,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       lock_sha256: digestRecord(plan),
       status: 'released_by_explicit_operator_action',
     };
+
     mkdirSync(root, { recursive: true });
     writeFileSync(path.join(root, 'forward-intent.v1.json'), record(plan));
     writeFileSync(path.join(root, 'forward-authorization.v1.json'), record(authorization));
@@ -5307,6 +5852,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     writeFileSync(path.join(root, 'maintenance-lock.released.v1.json'), record(plan));
     writeFileSync(path.join(root, 'maintenance-release.v1.json'), record(release));
     writeFileSync(path.join(root, 'cutoff-witness.json'), record(cutoff));
+
     return { selector, selectorSha };
   };
 
@@ -5345,19 +5891,26 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const launcher = Buffer.from(options.launcher ?? 'fixture selected forward launcher\n');
     const launcherSha = digestBytes(launcher);
     const launcherEntry = parentManifest.files.find((entry) => entry.path === 'vida-agent/bin/run.mjs');
+
     if (!launcherEntry) throw new Error('forward fixture parent launcher is missing');
+
     const documentationChanges = [
       ...(documentationChange ? [documentationChange] : []),
       ...(options.additionalChanges ?? []),
     ];
+
     const documentationEntries = documentationChanges.map((change) => {
       const entry = parentManifest.files.find((candidate) => candidate.path === change.path);
+
       if (!entry) throw new Error(`forward fixture parent documentation is missing: ${change.path}`);
+
       return { change, entry };
     });
+
     if (new Set(documentationChanges.map((change) => change.path)).size !== documentationChanges.length)
       throw new Error('forward fixture repeats a documentation path');
     const documentationChangeByPath = new Map(documentationChanges.map((change) => [change.path, change]));
+
     const successorManifest = {
       schema: parentManifest.schema,
       files: [
@@ -5365,6 +5918,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           .filter((entry) => !(options.additionalRetiredPaths ?? []).includes(entry.path))
           .map((entry) => {
             const change = documentationChangeByPath.get(entry.path);
+
             if (entry.path === 'vida-agent/bin/run.mjs')
               return {
                 path: entry.path,
@@ -5372,6 +5926,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 size: launcher.length,
                 ...(entry.source_sha256 === undefined ? {} : { source_sha256: launcherSha }),
               };
+
             return change ? { path: entry.path, sha256: digestBytes(change.bytes), size: change.bytes.length } : entry;
           }),
         ...(options.additionalSuccessorFiles ?? []).map(({ path, bytes, source_path, source_sha256 }) => ({
@@ -5384,8 +5939,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       ],
       unresolved_integration_paths: parentManifest.unresolved_integration_paths,
     };
+
     const oldManifestSha = digestBytes(record(parentManifest));
     const newManifestSha = digestBytes(record(successorManifest));
+
     const changed = [
       {
         path: 'vida-agent/bin/run.mjs',
@@ -5409,9 +5966,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         new_size: bytes.length,
       })),
     ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+
     const omittedPlanChanges = new Set(options.omitPlanChangedPaths ?? []);
+
     if ([...omittedPlanChanges].some((item) => !changed.some((entry) => entry.path === item)))
       throw new Error('forward fixture omitted plan path is not changed');
+
     const plan: Record<string, unknown> = {
       schema: 'VidaForwardUpdateMaintenance/v1',
       operation_id: generation,
@@ -5428,12 +5988,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ...(options.additionalPreservedMutableOutputs ?? []),
       ],
     };
+
     const planSha = digestBytes(record(plan));
     const evidence: Record<string, unknown>[] = [];
+
     for (const kind of ['assurance', 'correctness', 'security'] as const) {
       const reviewPath = `.agent/cutover/${generation}/${kind}-review.json`;
       const reversePath = `.agent/cutover/${generation}/${kind}-reverse.json`;
       const attribution = { actor: `fixture-${kind}`, history_id: `history-${kind}`, native_tool_ref: `tool-${kind}` };
+
       const review = {
         schema: 'VidaForwardReviewReceipt/v1',
         operation_id: generation,
@@ -5444,7 +6007,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         verdict: 'pass',
         scope_reviewed: 'complete',
       };
+
       const reviewSha = digestBytes(record(review));
+
       const reverse = {
         schema: 'VidaForwardReverseValidation/v1',
         operation_id: generation,
@@ -5455,6 +6020,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         review_sha256: reviewSha,
         result: 'pass',
       };
+
       const reverseSha = digestBytes(record(reverse));
       writeFileSync(path.join(projectRoot, ...reviewPath.split('/')), record(review));
       writeFileSync(path.join(projectRoot, ...reversePath.split('/')), record(reverse));
@@ -5467,6 +6033,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         status: 'passed',
       });
     }
+
     const authorization = {
       schema: 'VidaForwardUpdateAuthorization/v1',
       operation_id: generation,
@@ -5476,6 +6043,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       plan_sha256: planSha,
       evidence,
     };
+
     const selectorIntent: Parameters<typeof forwardUpdateAuthority>[1] = {
       schema: 'ActiveRuntimeSelector/v1',
       generation,
@@ -5487,6 +6055,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       payload_manifest_sha256: newManifestSha,
       state_policy: 'forward_only_preserve_work',
     };
+
     const decision = {
       schema: 'VidaForwardUpdateDecision/v1',
       operation_id: generation,
@@ -5496,8 +6065,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       selector_intent_sha256: digestBytes(record(selectorIntent)),
       outcome: 'approved',
     };
+
     const selector = { ...selectorIntent, activation_decision_sha256: digestBytes(record(decision)) };
     const selectorSha = digestBytes(record(selector));
+
     const release = {
       schema: 'VidaForwardUpdateRelease/v1',
       operation_id: generation,
@@ -5505,12 +6076,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       lock_sha256: digestBytes(record(plan)),
       status: 'released_by_explicit_operator_action',
     };
+
     const cutoff = {
       schema: 'VidaNewWorkCutoffWitness/v1',
       generation,
       selector_sha256: selectorSha,
       first_admitted_work_attempt: null,
     };
+
     const commit = {
       schema: 'VidaForwardUpdateSelectorCommit/v1',
       operation_id: generation,
@@ -5531,6 +6104,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     writeFileSync(path.join(forwardRoot, 'cutoff-witness.json'), record(cutoff));
     mkdirSync(path.join(projectRoot, 'vida-agent', 'bin'), { recursive: true });
     writeFileSync(path.join(projectRoot, 'vida-agent', 'bin', 'run.mjs'), launcher);
+
     return {
       generation,
       generationRoot: forwardRoot,
@@ -5563,16 +6137,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const successorManifestSha256 = digestRecord(successorManifest);
     const parentLauncher = parentManifest.files.find((entry) => entry.path === 'vida-agent/bin/run.mjs');
     const successorLauncher = successorManifest.files.find((entry) => entry.path === 'vida-agent/bin/run.mjs');
+
     if (!parentLauncher || !successorLauncher) throw new Error('repair fixture launcher entry is missing');
     const parentRoot = path.join(root, '.agent', 'cutover', parentGeneration);
     const repairRoot = path.join(root, '.agent', 'cutover', repairGeneration);
     mkdirSync(parentRoot, { recursive: true });
     mkdirSync(repairRoot, { recursive: true });
+
     const parentEvidence = Object.fromEntries(
       ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'].map((kind) => {
         const relativePath = `.agent/cutover/${parentGeneration}/${kind}-evidence.json`;
         const bytes = Buffer.from(record({ schema: 'FixtureCutoverEvidence/v1', kind }));
         writeFileSync(path.join(root, ...relativePath.split('/')), bytes);
+
         return [
           kind,
           {
@@ -5585,6 +6162,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ];
       }),
     );
+
     const parentIntent = {
       schema: 'ActiveRuntimeSelector/v1',
       generation: parentGeneration,
@@ -5596,6 +6174,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       payload_manifest_sha256: parentManifestSha256,
       state_policy: 'clean_start_no_ticket_transfer',
     };
+
     const parentDecision = {
       schema: 'VidaCutoverActivationDecision/v1',
       actor: 'fixture-owner',
@@ -5607,11 +6186,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       pointer: 'fixture:prepared-parent',
       selector_intent_sha256: digestRecord(parentIntent),
     };
+
     const parentSelector = {
       ...parentIntent,
       activation_decision_sha256: digestRecord(parentDecision),
     };
+
     const parentSelectorSha = digestRecord(parentSelector);
+
     const parentLock = {
       schema: 'VidaCutoverMaintenanceLock/v1',
       cutover_id: parentGeneration,
@@ -5632,12 +6214,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       activation_decision_path: `.agent/cutover/${parentGeneration}/activation-decision.v1.json`,
       activation_decision_sha256: parentSelector.activation_decision_sha256,
     };
+
     const parentCutoff = {
       schema: 'VidaNewWorkCutoffWitness/v1',
       generation: parentGeneration,
       selector_sha256: parentSelectorSha,
       first_admitted_work_attempt: null,
     };
+
     for (const [name, value] of [
       [
         'selector-commit.json',
@@ -5693,8 +6277,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const relativePath = `.agent/cutover/${repairGeneration}/${kind}-evidence.json`;
       const bytes = Buffer.from(record({ schema: 'FixtureCutoverEvidence/v1', kind }));
       writeFileSync(path.join(root, ...relativePath.split('/')), bytes);
+
       return { kind, path: relativePath, sha256: createHash('sha256').update(bytes).digest('hex'), status: 'passed' };
     });
+
     const authorization = {
       schema: 'VidaActiveLauncherRepairAuthorization/v1',
       repair_id: repairGeneration,
@@ -5709,6 +6295,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       new_launcher_sha256: successorLauncher.sha256,
       evidence: repairEvidence,
     };
+
     const repairPlan = {
       schema: 'VidaActiveLauncherRepairPlan/v1',
       repair_id: repairGeneration,
@@ -5722,6 +6309,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       archive_manifest_sha256: archiveManifestSha256,
       authorization_sha256: digestRecord(authorization),
     };
+
     const selectorIntent: Parameters<typeof repairAuthority>[1] = {
       schema: 'ActiveRuntimeSelector/v1',
       generation: repairGeneration,
@@ -5733,6 +6321,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       payload_manifest_sha256: successorManifestSha256,
       state_policy: 'clean_start_no_ticket_transfer',
     };
+
     const decision = {
       schema: 'VidaActiveLauncherRepairDecision/v1',
       repair_id: repairGeneration,
@@ -5742,8 +6331,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       selector_intent_sha256: digestRecord(selectorIntent),
       outcome: 'approved',
     };
+
     const selector = { ...selectorIntent, activation_decision_sha256: digestRecord(decision) };
     const selectorSha = digestRecord(selector);
+
     const lock = {
       schema: 'VidaActiveLauncherRepairMaintenance/v1',
       repair_id: repairGeneration,
@@ -5752,12 +6343,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       decision_sha256: selector.activation_decision_sha256,
       selector_sha256: selectorSha,
     };
+
     const cutoff = {
       schema: 'VidaNewWorkCutoffWitness/v1',
       generation: repairGeneration,
       selector_sha256: selectorSha,
       first_admitted_work_attempt: null,
     };
+
     const release = {
       schema: 'VidaActiveLauncherRepairRelease/v1',
       repair_id: repairGeneration,
@@ -5765,6 +6358,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       lock_sha256: digestRecord(lock),
       status: 'released_by_explicit_operator_action',
     };
+
     for (const [name, value] of [
       ['repair-plan.v1.json', repairPlan],
       ['repair-authorization.v1.json', authorization],
@@ -5787,6 +6381,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       ['cutoff-witness.json', cutoff],
     ] as const)
       writeFileSync(path.join(repairRoot, name), record(value));
+
     return { selector, selectorSha, cutoffSha: digestRecord(cutoff), repairRoot };
   };
 
@@ -5799,13 +6394,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const root = f.root;
     const extraDocumentBytes = Buffer.from('# Forward extra document after the admitted transition\n');
     let completed = false;
+
     try {
       const digestBytes = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
       const digestRecord = (value: unknown) => digestBytes(record(value));
       const bundleRoot = path.join(root, 'vida-agent');
+
       const includeBundleFile = (file: string): boolean =>
         !['node_modules', '.tmp', 'coverage'].includes(path.basename(file)) &&
         !/^\..+\.cas\.lock(?:\.|$)/u.test(path.basename(file));
+
       rmSync(bundleRoot, { recursive: true, force: true });
       cpSync(f.bundle, bundleRoot, { recursive: true, filter: includeBundleFile });
       const installedDeps = path.join(f.bundle, 'node_modules');
@@ -5823,20 +6421,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const documentPath = 'vida-agent/instructions/development-lifecycle.md';
       const documentFile = path.join(bundleRoot, 'instructions', 'development-lifecycle.md');
       const oldDocumentBytes = readFileSync(documentFile);
+
       const newDocumentBytes = Buffer.concat([
         oldDocumentBytes,
         Buffer.from('\nForward parent fixture document change.\n'),
       ]);
+
       writeFileSync(path.join(bundleRoot, 'bin', 'run.mjs'), parentLauncher);
 
       const payloadRoot = path.join(root, 'forward-candidate-payload');
       const payloadBundle = path.join(payloadRoot, 'vida-agent');
       mkdirSync(payloadRoot);
+
       if (extraMappedDocument) {
         const extraPayloadPath = path.join(payloadRoot, extraMappedDocument.path);
         mkdirSync(path.dirname(extraPayloadPath), { recursive: true });
         writeFileSync(extraPayloadPath, extraMappedDocument.originalBytes);
       }
+
       cpSync(bundleRoot, payloadBundle, { recursive: true, filter: includeBundleFile });
       writeFileSync(path.join(payloadBundle, 'bin', 'run.mjs'), historyLauncher);
       writeFileSync(path.join(payloadBundle, 'instructions', 'development-lifecycle.md'), newDocumentBytes);
@@ -5845,12 +6447,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       writeFileSync(payloadPolicyPath, targetPolicy);
 
       const payloadFiles: { path: string; sha256: string; size: number }[] = [];
+
       const walkPayload = (relative = ''): void => {
         for (const name of readdirSync(path.join(payloadRoot, relative)).sort()) {
           const file = relative ? `${relative}/${name}` : name;
           const absolute = path.join(payloadRoot, ...file.split('/'));
           const info = lstatSync(absolute);
+
           if (info.isSymbolicLink()) throw new Error('forward candidate fixture contains a symlink');
+
           if (info.isDirectory()) walkPayload(file);
           else if (info.isFile()) {
             const bytes = readFileSync(absolute);
@@ -5858,17 +6463,21 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           } else throw new Error('forward candidate fixture contains an unsupported entry');
         }
       };
+
       walkPayload();
       payloadFiles.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+
       const candidateManifest = {
         schema: 'VidaAgentPreparedPayload/v1',
         files: payloadFiles,
         unresolved_integration_paths: [],
       };
+
       let candidateManifestBytes = Buffer.from(record(candidateManifest));
       const candidateManifestPath = path.join(payloadRoot, 'vida-agent-payload.manifest.v1.json');
       writeFileSync(candidateManifestPath, candidateManifestBytes);
       const oldPolicyBytes = readFileSync(path.join(root, ...f.policyPath.split('/')));
+
       const withPreimages = (launcher: Uint8Array) => ({
         schema: candidateManifest.schema,
         files: payloadFiles.map((entry) =>
@@ -5882,9 +6491,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ),
         unresolved_integration_paths: candidateManifest.unresolved_integration_paths,
       });
+
       const grandparentManifest = withPreimages(originalLauncher);
       const repairSuccessorManifest = withPreimages(parentLauncher);
       const lineage = buildRepairParentFixture(root, grandparentManifest, repairSuccessorManifest);
+
       const history = buildForwardLeafFixture(
         root,
         lineage.selector,
@@ -5902,8 +6513,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ],
         },
       );
+
       if (extraMappedDocument) {
         const entry = payloadFiles.find((candidate) => candidate.path === extraMappedDocument.path);
+
         if (!entry) throw new Error('forward extra mapped document preimage is missing');
         entry.sha256 = digestBytes(extraDocumentBytes);
         entry.size = extraDocumentBytes.length;
@@ -5911,7 +6524,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         candidateManifestBytes = Buffer.from(record(candidateManifest));
         writeFileSync(candidateManifestPath, candidateManifestBytes);
       }
+
       const forwardRoot = path.join(root, '.agent', 'cutover', 'fixture-forward-leaf');
+
       const forward = buildForwardLeafFixture(
         root,
         history.selector,
@@ -5922,8 +6537,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         undefined,
         { launcher: selectedLauncher },
       );
+
       const historyIntentBytes = readFileSync(path.join(history.generationRoot, 'forward-intent.v1.json'));
       const successorManifestSha = history.selector.payload_manifest_sha256;
+
       if (typeof successorManifestSha !== 'string') throw new Error('forward candidate manifest digest is absent');
       expect(digestBytes(candidateManifestBytes)).toBe(successorManifestSha);
       writeFileSync(path.join(root, '.agent', 'active-runtime-selector.v1.json'), record(lineage.selector));
@@ -5931,6 +6548,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
       const reconcilerUrl = pathToFileURL(path.join(bundleRoot, 'bin', 'reconcile-artifacts.ts')).href;
       const importedReconciler: unknown = await import(reconcilerUrl);
+
       if (
         importedReconciler === null ||
         typeof importedReconciler !== 'object' ||
@@ -5939,33 +6557,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       )
         throw new Error('reconcile entrypoint export is absent');
       const runTransition = importedReconciler.runReconcileArtifacts as (values: string[]) => Promise<unknown>;
+
       const transitionArgs = (mode: string): string[] => {
         const values = args(mode);
         const repairIndex = values.indexOf('--repair-id');
+
         if (repairIndex < 0) throw new Error('documentation policy fixture repair option is absent');
         const targetIndex = values.indexOf('--target-policy');
         values[repairIndex + 1] = history.selector.generation;
+
         if (targetIndex >= 0) values[targetIndex + 1] = f.policyPath;
         else if (mode === 'plan') throw new Error('documentation policy fixture target option is absent');
         values.push('--forward-operation', history.selector.generation, '--payload-root', payloadRoot);
+
         return values;
       };
+
       const planResult = requireRecord(
         await runTransition(transitionArgs('plan')),
         'forward documentation transition plan result',
       );
+
       expect(planResult.status).toBe('planned');
+
       const applyResult = requireRecord(
         await runTransition(transitionArgs('apply')),
         'forward documentation transition apply result',
       );
+
       expect(applyResult.status).toBe('author_policy_required');
       f.put(f.policyPath, targetPolicy);
+
       if (extraMappedDocument) f.put(extraMappedDocument.path, extraDocumentBytes);
+
       const resumeResult = requireRecord(
         await runTransition(transitionArgs('resume')),
         'forward documentation transition resume result',
       );
+
       expect(resumeResult.status).toBe('applied');
 
       const transitionPath = `.agent/work/${f.work}/documentation-policy-transition.v1.json`;
@@ -5992,6 +6621,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const baselineBytes = readFileSync(path.join(root, ...baseline.path.split('/')));
       const baselineRecord = requireRecord(JSON.parse(baselineBytes.toString('utf8')), 'actual CLEAR baseline');
       const receiptPath = 'documentation-forward.v1.json';
+
       const binding = {
         schema: 'VidaForwardLifecycleClearBinding/v1',
         operation_id: history.selector.generation,
@@ -6001,6 +6631,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         parent_manifest_sha256: historyPlan.old_payload_manifest_sha256,
         successor_manifest_sha256: historyPlan.new_payload_manifest_sha256,
       };
+
       const event = {
         schema: 'VidaForwardUpdateEvent/v1',
         phase: 'documentation_closeout_verified',
@@ -6009,9 +6640,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         receipt_path: `.agent/cutover/${history.selector.generation}/${receiptPath}`,
         closeout_sha256: closeout.sha256,
       };
+
       writeFileSync(path.join(history.generationRoot, receiptPath), record(binding));
+
       const forwardJournalPath = path.join(history.generationRoot, 'forward-journal.v1.jsonl'),
         forwardJournalBytes = Buffer.from(JSON.stringify(event) + '\n');
+
       writeFileSync(forwardJournalPath, forwardJournalBytes);
       unlinkSync(path.join(lineage.repairRoot, 'maintenance-lock.v1.json'));
 
@@ -6021,6 +6655,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const changelogPath = path.join(root, ...f.oldPolicy.changelog_path.split('/'));
       const workRoot = path.join(root, '.agent', 'work', f.work);
       const launcherPath = path.join(bundleRoot, 'bin', 'run.mjs');
+
       const snapshot = () => ({
         agent: snapshotAuthorityFixture(agentRoot, true),
         database: readFileSync(databasePath),
@@ -6048,16 +6683,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ...(extraMappedDocument ? [snapshotAuthorityMetadata(path.join(payloadRoot, extraMappedDocument.path))] : []),
         ],
       });
+
       const expectReadOnly = (before: ReturnType<typeof snapshot>) => expect(snapshot()).toEqual(before);
+
       const withRestoredBytes = (file: string, bytes: string | Uint8Array, action: () => void) => {
         const original = readFileSync(file);
         writeFileSync(file, bytes);
+
         try {
           action();
         } finally {
           writeFileSync(file, original);
         }
       };
+
       const expectAuthorityRefusal = (
         selector: Parameters<typeof forwardUpdateAuthority>[1],
         selectorSha: string,
@@ -6066,34 +6705,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       ) => {
         const before = snapshot();
         let caught: unknown;
+
         try {
           forwardUpdateAuthority(root, selector, selectorSha, generationRoot);
         } catch (error) {
           caught = error;
         }
+
         expect(caught).toMatchObject({
           code: 'GAP-VIDA-RUN-SELECTOR-001',
           message: `Forward policy proof invalid: ${reason}`,
         });
         expectReadOnly(before);
       };
+
       const rebindForwardTransition = (updates: Record<string, unknown>) => {
         const { operation_digest: _operationDigest, ...operationBody } = transition;
         const nextBody = { ...operationBody, ...updates };
+
         return { ...nextBody, operation_digest: canonicalJsonDigest(nextBody) };
       };
+
       const withoutForwardSourceAdmission = () => {
         const plan: Record<string, unknown> = { ...transitionPlan, source_admission: null };
         plan.fence_binding = documentationPolicyTransitionFence(plan);
+
         return rebindForwardTransition({ plan, plan_digest: canonicalJsonDigest(plan) });
       };
+
       const withoutForwardCloseout = () =>
         rebindForwardTransition({ closeout: null, phase: 'fenced', maintenance_released: false });
+
       const encodeEvents = (events: unknown[]) =>
         Buffer.from(events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+
       writeFileSync(documentFile, newDocumentBytes);
       writeFileSync(path.join(bundleRoot, 'bin', 'run.mjs'), historyLauncher);
       const beforeHistory = snapshot();
+
       if (extraMappedDocument) {
         expectAuthorityRefusal(
           history.selector,
@@ -6102,8 +6751,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           'leaf canonical identity differs',
         );
         completed = true;
+
         return;
       }
+
       expect(forwardUpdateAuthority(root, history.selector, history.selectorSha, history.generationRoot)).toBeNull();
       expectReadOnly(beforeHistory);
 
@@ -6139,6 +6790,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       expect(historicalBaseline.status).toBe('pass');
       writeFileSync(documentFile, newDocumentBytes);
       const beforeHistoricalChangelog = readFileSync(changelogPath);
+
       const matchingPolicyEvent = beforeHistoricalChangelog
         .toString('utf8')
         .trim()
@@ -6150,12 +6802,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             entry.before_sha256 === digestBytes(oldPolicyBytes) &&
             entry.after_sha256 === sourceAdmission.target_sha256,
         );
+
       if (
         !matchingPolicyEvent ||
         typeof matchingPolicyEvent.actor !== 'string' ||
         typeof matchingPolicyEvent.pointer !== 'string'
       )
         throw new Error('applied transition policy event is absent');
+
       const historicalDocumentEvent = {
         schema: 'DocumentationChangeEvent/v1',
         event_id: 'fixture-forward-parent-document-finalize',
@@ -6172,18 +6826,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         pointer: matchingPolicyEvent.pointer,
         timestamp: new Date().toISOString(),
       };
+
       const historicalChangelogBytes = Buffer.concat([
         beforeHistoricalChangelog,
         Buffer.from(JSON.stringify(historicalDocumentEvent) + '\n'),
       ]);
+
       writeFileSync(changelogPath, historicalChangelogBytes);
       unlinkSync(transitionFile);
       let historicalCloseout: Awaited<ReturnType<typeof executeDocumentationClearFromWork>>;
+
       try {
         historicalCloseout = await executeDocumentationClearFromWork(input, 'closeout');
       } finally {
         writeFileSync(transitionFile, transitionBytes);
       }
+
       expect(historicalCloseout.status).toBe('pass');
 
       writeFileSync(path.join(bundleRoot, 'bin', 'run.mjs'), selectedLauncher);
@@ -6193,10 +6851,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       expectReadOnly(beforeLeaf);
 
       const installedPolicyBytes = readFileSync(policyPath);
+
       const installedPolicy = requireRecord(
         JSON.parse(installedPolicyBytes.toString('utf8')),
         'installed policy identity',
       );
+
       const missingChangelogPolicy = record({ ...installedPolicy, changelog_path: null, changelog_required: false });
       withRestoredBytes(policyPath, missingChangelogPolicy, () =>
         expectAuthorityRefusal(
@@ -6230,6 +6890,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
       const malformedCheckpoint = path.join(workRoot, 'documentation-baseline-9999.v1.json');
       writeFileSync(malformedCheckpoint, '{}\n');
+
       try {
         const beforeMalformedCheckpoint = snapshot();
         expect(forwardUpdateAuthority(root, forward.selector, forward.selectorSha, forwardRoot)).toBeNull();
@@ -6241,7 +6902,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const excessCheckpoints = Array.from({ length: 257 }, (_, index) =>
         path.join(workRoot, `documentation-baseline-${String(7000 + index).padStart(4, '0')}.v1.json`),
       );
+
       for (const file of excessCheckpoints) writeFileSync(file, '');
+
       try {
         expectAuthorityRefusal(
           forward.selector,
@@ -6268,6 +6931,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           omitPlanChangedPaths: [f.policyPath],
         },
       );
+
       const incompleteOuter = buildForwardLeafFixture(
         root,
         incompleteHistory.selector,
@@ -6278,6 +6942,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         undefined,
         { generation: 'fixture-forward-leaf-missing-change', launcher: selectedLauncher },
       );
+
       writeFileSync(path.join(root, '.agent', 'active-runtime-selector.v1.json'), record(incompleteOuter.selector));
       expectAuthorityRefusal(
         incompleteOuter.selector,
@@ -6307,14 +6972,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     ] as const) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-authority-guard-'));
       let completed = false;
+
       try {
         const before = readdirSync(root).sort();
         let caught: unknown;
+
         try {
           forwardUpdateAuthority(root, authorityRefusalSelector, '', root, true, seen);
         } catch (error) {
           caught = error;
         }
+
         expect(caught).toMatchObject({
           code: 'GAP-VIDA-RUN-SELECTOR-001',
           message: 'Forward parent chain cycles or exceeds bound.',
@@ -6336,6 +7004,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const filename = reader === 'repair' ? 'repair-plan.v1.json' : 'forward-intent.v1.json';
     const schema = reader === 'repair' ? 'VidaActiveLauncherRepairPlan/v1' : 'VidaForwardUpdateMaintenance/v1';
     const recordPath = path.join(root, filename);
+
     const companionRecords =
       reader === 'repair'
         ? ([
@@ -6352,27 +7021,38 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ['maintenance-release.v1.json', 'VidaForwardUpdateRelease/v1'],
             ['cutoff-witness.json', 'VidaNewWorkCutoffWitness/v1'],
           ] as const);
+
     let completed = false;
+
     try {
       if (kind === 'nonregular') mkdirSync(recordPath);
+
       if (kind === 'json') writeFileSync(recordPath, '{');
+
       if (kind === 'scalar') writeFileSync(recordPath, 'null\n');
+
       if (kind === 'noncanonical') writeFileSync(recordPath, `{"schema":"${schema}","controlled":true}\n`);
+
       if (kind === 'schema')
         writeFileSync(recordPath, `${JSON.stringify({ schema: 'WrongControlledSchema' }, null, 2)}\n`);
+
       if (kind === 'fields') {
         writeFileSync(recordPath, `${JSON.stringify({ schema, unexpected: 'negative decoder input' }, null, 2)}\n`);
+
         for (const [name, companionSchema] of companionRecords)
           writeFileSync(path.join(root, name), `${JSON.stringify({ schema: companionSchema }, null, 2)}\n`);
       }
+
       const before = snapshotAuthorityFixture(root);
       let caught: unknown;
+
       try {
         if (reader === 'repair') repairAuthority(root, authorityRefusalSelector, '', root, true);
         else forwardUpdateAuthority(root, authorityRefusalSelector, '', root, true);
       } catch (error) {
         caught = error;
       }
+
       const message =
         kind === 'json'
           ? 'Cutover authority is invalid.'
@@ -6385,6 +7065,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   ? 'Repair authority is invalid.'
                   : 'Forward update proof is invalid.'
                 : 'Cutover authority has an invalid shape or encoding.';
+
       expect(caught).toMatchObject({
         code: 'GAP-VIDA-RUN-SELECTOR-001',
         message,
@@ -6405,14 +7086,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test('repair authority rejects malformed review evidence at its evidence boundary without writes', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-repair-review-evidence-'));
     let completed = false;
+
     try {
       const digestRecord = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
+
       const invalidEvidence: readonly unknown[] = [
         [],
         [{ kind: 'correctness' }, { kind: 'security' }, { kind: 'other' }],
         [null],
         'string control',
       ];
+
       for (const evidence of invalidEvidence) {
         const authorization = {
           schema: 'VidaActiveLauncherRepairAuthorization/v1',
@@ -6428,6 +7112,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           new_launcher_sha256: 'f'.repeat(64),
           evidence,
         };
+
         const plan = {
           schema: 'VidaActiveLauncherRepairPlan/v1',
           repair_id: authorityRefusalSelector.generation,
@@ -6441,6 +7126,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           archive_manifest_sha256: 'a'.repeat(64),
           authorization_sha256: digestRecord(authorization),
         };
+
         const selectorIntent: Parameters<typeof repairAuthority>[1] = {
           schema: 'ActiveRuntimeSelector/v1',
           generation: authorityRefusalSelector.generation,
@@ -6452,6 +7138,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           payload_manifest_sha256: plan.successor_payload_manifest_sha256,
           state_policy: 'clean_start_no_ticket_transfer',
         };
+
         const decision = {
           schema: 'VidaActiveLauncherRepairDecision/v1',
           repair_id: selectorIntent.generation,
@@ -6461,11 +7148,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           selector_intent_sha256: digestRecord(selectorIntent),
           outcome: 'approved',
         };
+
         const selector = {
           ...selectorIntent,
           activation_decision_sha256: digestRecord(decision),
         };
+
         const selectorSha = digestRecord(selector);
+
         const commit = {
           schema: 'VidaActiveLauncherRepairSelectorCommit/v1',
           repair_id: selector.generation,
@@ -6473,23 +7163,27 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           decision_sha256: selector.activation_decision_sha256,
           selector_sha256: selectorSha,
         };
+
         writeFileSync(path.join(root, 'repair-plan.v1.json'), record(plan));
         writeFileSync(path.join(root, 'repair-authorization.v1.json'), record(authorization));
         writeFileSync(path.join(root, 'repair-decision.v1.json'), record(decision));
         writeFileSync(path.join(root, 'repair-selector-commit.v1.json'), record(commit));
         const before = snapshotAuthorityFixture(root);
         let caught: unknown;
+
         try {
           repairAuthority(root, selector, selectorSha, root, true);
         } catch (error) {
           caught = error;
         }
+
         expect(caught).toMatchObject({
           code: 'GAP-VIDA-RUN-SELECTOR-001',
           message: 'Repair review bindings are invalid.',
         });
         expect(snapshotAuthorityFixture(root)).toEqual(before);
       }
+
       completed = true;
     } finally {
       if (completed) rmSync(root, { recursive: true, force: true });
@@ -6514,6 +7208,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       ['old size', 'old_size', '1'],
       ['new size', 'new_size', null],
     ];
+
     const cases: readonly {
       name: string;
       change: Parameters<typeof buildForwardRefusalFixture>[1];
@@ -6609,6 +7304,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         name: 'review evidence wrong kinds',
         change: ({ evidence }) => {
           const first = evidence[0];
+
           if (!first) throw new Error('forward review fixture item is missing');
           evidence[0] = { ...first, kind: 'other' };
         },
@@ -6632,6 +7328,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         name: 'kind-valid review item with invalid status',
         change: ({ evidence }) => {
           const first = evidence[0];
+
           if (!first) throw new Error('forward review fixture item is missing');
           evidence[0] = { ...first, status: 'reviewed' };
         },
@@ -6641,24 +7338,29 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         name: 'kind-valid review item with invalid field shape',
         change: ({ evidence }) => {
           const first = evidence[0];
+
           if (!first) throw new Error('forward review fixture item is missing');
           evidence[0] = { ...first, path: null };
         },
         message: 'Forward review evidence is invalid.',
       },
     ];
+
     for (const scenario of cases) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-linked-refusal-'));
       let completed = false;
+
       try {
         const { selector, selectorSha } = buildForwardRefusalFixture(root, scenario.change);
         const before = snapshotAuthorityFixture(root, true);
         let caught: unknown;
+
         try {
           forwardUpdateAuthority(root, selector, selectorSha, root, true);
         } catch (error) {
           caught = error;
         }
+
         expect(caught).toMatchObject({ code: 'GAP-VIDA-RUN-SELECTOR-001', message: scenario.message });
         expect(snapshotAuthorityFixture(root, true)).toEqual(before);
         completed = true;
@@ -6712,9 +7414,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           scenario === 'forward-installed-bundle-unsupported-node' ? 'vuns-' : `vida-repair-${scenario}-`,
         ),
       );
+
       let completed = false;
       let unsupportedNodeServer: ReturnType<typeof createServer> | null = null;
       let unsupportedNodePath: string | null = null;
+
       try {
         const digestRecord = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
         const parentGeneration = 'fixture-repair-parent';
@@ -6734,6 +7438,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const stagedChangelogBytes = Buffer.from('staged changelog fixture\n');
         const documentationOldBytes = Buffer.from('old documentation policy fixture\n');
         const documentationNewBytes = Buffer.from('forwarded documentation policy fixture\n');
+
         const documentationChange =
           scenario === 'forward-documentation-path-refusal' ||
           scenario === 'forward-documentation-baseline-path-non-string' ||
@@ -6742,6 +7447,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           scenario === 'forward-documentation-evidence-over-bound'
             ? { path: documentationPath, bytes: documentationNewBytes }
             : null;
+
         const forwardScenario =
           scenario === 'forward-leaf' ||
           scenario === 'forward-payload-manifest-digest' ||
@@ -6764,6 +7470,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           scenario === 'repair-installed-payload-drift' ||
           scenario === 'repair-maintenance-lock-active' ||
           documentationChange !== null;
+
         const configBytes = forwardScenario
           ? Buffer.from(
               readFileSync(
@@ -6772,21 +7479,28 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               ).replaceAll('{{BUNDLE}}', 'vida-agent'),
             )
           : null;
+
         const digestBytes = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
         const configSha256 = configBytes ? digestBytes(configBytes) : null;
+
         const generatedRootAgentsScenario =
           scenario === 'forward-generated-root-agents-added' ||
           scenario === 'forward-generated-root-agents-provenance-mismatch' ||
           scenario === 'forward-generated-root-agents-installed-drift' ||
           scenario === 'forward-generated-root-agents-parent-lineage';
+
         const agentsTemplatePath = 'vida-agent/templates/AGENTS.template.md';
+
         const agentsTemplateBytes = generatedRootAgentsScenario
           ? readFileSync(path.join(packageRoot, 'templates/AGENTS.template.md'))
           : null;
+
         const agentsTemplateSha256 = agentsTemplateBytes ? digestBytes(agentsTemplateBytes) : null;
+
         const generatedRootAgentsBytes = agentsTemplateBytes
           ? Buffer.from(agentsTemplateBytes.toString('utf8').replaceAll('{{BUNDLE}}', 'vida-agent'))
           : null;
+
         const agentsTemplateEntry =
           agentsTemplateBytes && agentsTemplateSha256
             ? {
@@ -6797,10 +7511,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 source_sha256: agentsTemplateSha256,
               }
             : null;
+
         const sidecarBytes =
           scenario === 'forward-partial-integration-retirement'
             ? readFileSync(path.join(packageRoot, '..', '..', 'AGENT.sidecar.md'))
             : null;
+
         const sidecarManifestEntry = sidecarBytes
           ? {
               path: 'AGENT.sidecar.md',
@@ -6808,7 +7524,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               size: sidecarBytes.length,
             }
           : null;
+
         const stagedChangelogSha256 = digestBytes(stagedChangelogBytes);
+
         const preservedMutableOutput =
           configSha256 === null || generatedRootAgentsScenario
             ? null
@@ -6823,6 +7541,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 staged_sha256: stagedChangelogSha256,
                 installed_sha256_at_inspection: digestBytes(changelogBytes),
               };
+
         const preservedManifestEntries =
           configSha256 === null || !configBytes
             ? []
@@ -6830,22 +7549,27 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 { path: 'agent-runtime.config.v1.yaml', sha256: configSha256, size: configBytes.length },
                 { path: changelogPath, sha256: stagedChangelogSha256, size: stagedChangelogBytes.length },
               ];
+
         if (configBytes) {
           mkdirSync(path.dirname(path.join(root, changelogPath)), { recursive: true });
           writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configBytes);
           writeFileSync(path.join(root, changelogPath), changelogBytes);
         }
+
         if (sidecarManifestEntry && sidecarBytes)
           writeFileSync(path.join(root, sidecarManifestEntry.path), sidecarBytes);
+
         if (agentsTemplateEntry && agentsTemplateBytes && generatedRootAgentsBytes) {
           mkdirSync(path.dirname(path.join(root, agentsTemplatePath)), { recursive: true });
           writeFileSync(path.join(root, agentsTemplatePath), agentsTemplateBytes);
           writeFileSync(path.join(root, 'AGENTS.md'), generatedRootAgentsBytes);
         }
+
         if (documentationChange) {
           mkdirSync(path.dirname(path.join(root, documentationChange.path)), { recursive: true });
           writeFileSync(path.join(root, documentationChange.path), documentationChange.bytes);
         }
+
         const parentManifest = {
           schema: 'VidaAgentPreparedPayload/v1',
           files: [
@@ -6872,6 +7596,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ],
           unresolved_integration_paths: [],
         };
+
         const successorPayloadEntry = {
           path: 'fixture/payload.json',
           sha256: scenario === 'repair-payload-delta-mismatch' ? '2'.repeat(64) : sharedPayloadSha256,
@@ -6886,6 +7611,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               : '../outside',
           source_sha256: scenario === 'repair-payload-delta-mismatch' ? '2'.repeat(64) : sharedPayloadSha256,
         };
+
         const successorManifest = {
           schema: 'VidaAgentPreparedPayload/v1',
           files: [
@@ -6913,8 +7639,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ],
           unresolved_integration_paths: scenario === 'malformed-payload-manifest' ? ['fixture unresolved path'] : [],
         };
+
         const parentPayloadManifestSha256 = digestRecord(parentManifest);
         const successorPayloadManifestSha256 = digestRecord(successorManifest);
+
         const parentIntent = {
           schema: 'ActiveRuntimeSelector/v1',
           generation: parentGeneration,
@@ -6927,11 +7655,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           state_policy: 'clean_start_no_ticket_transfer',
           ...(scenario === 'repair-parent-selector-extra-field' ? { unexpected_field: 'fixture' } : {}),
         };
+
         const parentEvidence = Object.fromEntries(
           ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'].map((kind, index) => {
             const relativePath = `.agent/cutover/${parentGeneration}/${kind}-evidence.json`;
             const bytes = Buffer.from(record({ schema: 'FixtureCutoverEvidence/v1', kind }));
             writeFileSync(path.join(root, ...relativePath.split('/')), bytes);
+
             return [
               kind,
               {
@@ -6947,6 +7677,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ];
           }),
         );
+
         const parentDecision = {
           schema: 'VidaCutoverActivationDecision/v1',
           actor: 'untrusted fixture datum',
@@ -6958,11 +7689,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           pointer: 'fixture:untrusted-parent-decision',
           selector_intent_sha256: digestRecord(parentIntent),
         };
+
         const parentSelector = {
           ...parentIntent,
           activation_decision_sha256: digestRecord(parentDecision),
         };
+
         const parentSha = digestRecord(parentSelector);
+
         const parentCommit = {
           schema: 'VidaPreparedSelectorCommit/v1',
           cutover_id: parentGeneration,
@@ -6970,6 +7704,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           activation_decision_sha256: parentSelector.activation_decision_sha256,
           selector_sha256: parentSha,
         };
+
         const parentJournal = {
           schema: 'VidaPreparedInstallJournal/v1',
           cutover_id: parentGeneration,
@@ -6980,6 +7715,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           state_policy: parentSelector.state_policy,
           status: 'installing',
         };
+
         const parentReady = {
           schema: 'VidaPreparedInstallReady/v1',
           cutover_id: parentGeneration,
@@ -6988,6 +7724,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           state_policy: parentSelector.state_policy,
           status: 'ready_for_selector',
         };
+
         const parentLock = {
           schema: 'VidaCutoverMaintenanceLock/v1',
           cutover_id: parentGeneration,
@@ -7008,6 +7745,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           activation_decision_path: `.agent/cutover/${parentGeneration}/activation-decision.v1.json`,
           activation_decision_sha256: parentSelector.activation_decision_sha256,
         };
+
         const parentRelease = {
           schema: 'VidaCutoverMaintenanceRelease/v1',
           cutover_id: parentGeneration,
@@ -7015,13 +7753,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           lock_sha256: digestRecord(parentLock),
           status: 'released_by_explicit_operator_action',
         };
+
         const parentCutoff = {
           schema: 'VidaNewWorkCutoffWitness/v1',
           generation: parentGeneration,
           selector_sha256: parentSha,
           first_admitted_work_attempt: null,
         };
+
         writeFileSync(path.join(root, '.agent', 'cutover', 'active-runtime-selector.v1.json'), record(parentSelector));
+
         for (const [name, value] of [
           ['selector-commit.json', parentCommit],
           ['activation-decision.v1.json', parentDecision],
@@ -7037,6 +7778,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const relativePath = `.agent/cutover/${childGeneration}/${kind}-evidence.json`;
           const bytes = Buffer.from(record({ schema: 'FixtureCutoverEvidence/v1', kind }));
           writeFileSync(path.join(root, ...relativePath.split('/')), bytes);
+
           return {
             kind,
             path: relativePath,
@@ -7044,6 +7786,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             status: scenario === 'repair-review-entry-status' && kind === 'assurance' ? 'failed' : 'passed',
           };
         });
+
         const repairAuthorization = {
           schema: 'VidaActiveLauncherRepairAuthorization/v1',
           repair_id: childGeneration,
@@ -7058,6 +7801,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           new_launcher_sha256: successorLauncherSha256,
           evidence: childEvidence,
         };
+
         const repairPlan = {
           schema: 'VidaActiveLauncherRepairPlan/v1',
           repair_id: childGeneration,
@@ -7071,6 +7815,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           archive_manifest_sha256: archiveManifestSha256,
           authorization_sha256: digestRecord(repairAuthorization),
         };
+
         const childIntent: Parameters<typeof repairAuthority>[1] = {
           schema: 'ActiveRuntimeSelector/v1',
           generation: childGeneration,
@@ -7082,6 +7827,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           payload_manifest_sha256: successorPayloadManifestSha256,
           state_policy: 'clean_start_no_ticket_transfer',
         };
+
         const repairDecision = {
           schema: 'VidaActiveLauncherRepairDecision/v1',
           repair_id: childGeneration,
@@ -7091,11 +7837,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           selector_intent_sha256: digestRecord(childIntent),
           outcome: 'approved',
         };
+
         const childSelector = {
           ...childIntent,
           activation_decision_sha256: digestRecord(repairDecision),
         };
+
         const childSha = digestRecord(childSelector);
+
         const repairLock = {
           schema: 'VidaActiveLauncherRepairMaintenance/v1',
           repair_id: childGeneration,
@@ -7104,6 +7853,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           decision_sha256: childSelector.activation_decision_sha256,
           selector_sha256: childSha,
         };
+
         const repairRelease = {
           schema: 'VidaActiveLauncherRepairRelease/v1',
           repair_id: childGeneration,
@@ -7111,6 +7861,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           lock_sha256: digestRecord(repairLock),
           status: 'released_by_explicit_operator_action',
         };
+
         const repairCutoff = {
           schema: 'VidaNewWorkCutoffWitness/v1',
           generation: childGeneration,
@@ -7118,6 +7869,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           first_admitted_work_attempt: null,
           ...(scenario === 'repair-release-proof-extra-field' ? { unexpected_field: 'fixture' } : {}),
         };
+
         const childCommit = {
           schema: 'VidaActiveLauncherRepairSelectorCommit/v1',
           repair_id: childGeneration,
@@ -7125,6 +7877,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           decision_sha256: childSelector.activation_decision_sha256,
           selector_sha256: childSha,
         };
+
         writeFileSync(path.join(childRoot, 'repair-plan.v1.json'), record(repairPlan));
         writeFileSync(path.join(childRoot, 'repair-authorization.v1.json'), record(repairAuthorization));
         writeFileSync(path.join(childRoot, 'repair-decision.v1.json'), record(repairDecision));
@@ -7135,8 +7888,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         writeFileSync(path.join(childRoot, 'maintenance-lock.released.v1.json'), record(repairLock));
         writeFileSync(path.join(childRoot, 'maintenance-release.v1.json'), record(repairRelease));
         writeFileSync(path.join(childRoot, 'cutoff-witness.json'), record(repairCutoff));
+
         if (scenario === 'repair-maintenance-lock-active')
           writeFileSync(path.join(childRoot, 'maintenance-lock.v1.json'), record(repairLock));
+
         const buildScenarioForwardLeaf = (
           parentSelector: Parameters<typeof forwardUpdateAuthority>[1],
           parentSelectorSha: string,
@@ -7172,7 +7927,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 scenario === 'forward-changed-path-proof-mismatch' ? ['vida-agent/bin/run.mjs'] : [],
             },
           );
+
         const forwardRoot = path.join(root, '.agent', 'cutover', 'fixture-forward-leaf');
+
         const generatedAgentsSuccessorFile =
           generatedRootAgentsScenario && generatedRootAgentsBytes && agentsTemplateSha256
             ? [
@@ -7187,6 +7944,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 },
               ]
             : [];
+
         const sourceProvenanceSuccessorFile =
           scenario === 'forward-source-provenance-mismatch'
             ? [
@@ -7198,7 +7956,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 },
               ]
             : [];
+
         const changedPathProofBytes = Buffer.from('forward selector proof fixture\n');
+
         const changedPathProofSuccessorFile =
           scenario === 'forward-changed-path-proof-mismatch'
             ? [
@@ -7210,8 +7970,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 },
               ]
             : [];
+
         let generatedRootParentForwardFixture: ReturnType<typeof buildForwardLeafFixture> | null = null;
         let forwardFixture: ReturnType<typeof buildForwardLeafFixture> | null = null;
+
         if (scenario === 'forward-generated-root-agents-parent-lineage') {
           assert.ok(generatedRootAgentsBytes);
           assert.ok(agentsTemplateSha256);
@@ -7247,12 +8009,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             [...generatedAgentsSuccessorFile, ...sourceProvenanceSuccessorFile, ...changedPathProofSuccessorFile],
           );
         }
+
         if (scenario === 'forward-generated-root-agents-installed-drift')
           writeFileSync(path.join(root, 'AGENTS.md'), 'installed generated AGENTS drift\n');
+
         if (scenario === 'forward-installed-bundle-leaf-drift')
           writeFileSync(path.join(root, 'vida-agent', 'bin', 'run.mjs'), 'installed forward bundle drift\n');
+
         if (scenario === 'forward-changed-path-proof-mismatch')
           writeFileSync(path.join(root, 'vida-agent', 'forward-selector-proof.txt'), changedPathProofBytes);
+
         if (scenario === 'forward-parent-cutoff-drift') {
           assert.ok(forwardFixture);
           writeFileSync(
@@ -7263,6 +8029,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             }),
           );
         }
+
         if (scenario === 'forward-parent-authority-ambiguous') {
           assert.ok(forwardFixture);
           writeFileSync(
@@ -7270,26 +8037,32 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             record({ schema: 'VidaForwardUpdateMaintenance/v1', operation_id: parentGeneration }),
           );
         }
+
         if (scenario === 'forward-installed-bundle-inventory-mismatch')
           writeFileSync(path.join(root, 'vida-agent', 'bin', 'unlisted.mjs'), 'unlisted installed bundle file\n');
+
         if (scenario === 'forward-payload-manifest-digest') {
           assert.ok(forwardFixture);
           const manifestPath = path.join(forwardFixture.generationRoot, 'parent-payload.manifest.v1.json');
           writeFileSync(manifestPath, Buffer.concat([readFileSync(manifestPath), Buffer.from(' \n')]));
         }
+
         const forwardEvidencePath =
           scenario === 'forward-documentation-evidence-under-bound'
             ? 'forward-evidence-under-bound.json'
             : scenario === 'forward-documentation-evidence-over-bound'
               ? 'forward-evidence-over-bound.json'
               : null;
+
         if (forwardEvidencePath) {
           const evidenceFile = path.join(root, forwardEvidencePath);
           writeFileSync(evidenceFile, '');
+
           if (scenario === 'forward-documentation-evidence-over-bound')
             truncateSync(evidenceFile, 16 * 1024 * 1024 + 1);
           else writeFileSync(evidenceFile, '{}\n');
         }
+
         if (scenario === 'forward-documentation-baseline-work-id-mismatch') {
           const baselineBody = {
             schema: 'DocumentationClearCheckpoint/v1',
@@ -7314,10 +8087,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             gaps: [],
             created_at: '2026-10-24T00:00:00.000Z',
           };
+
           const baselinePath = path.join(root, '.agent/work/decoy/documentation-baseline-0001.v1.json');
           mkdirSync(path.dirname(baselinePath), { recursive: true });
           writeFileSync(baselinePath, record({ ...baselineBody, digest: canonicalJsonDigest(baselineBody) }));
         }
+
         if (documentationChange)
           writeFileSync(
             path.join(forwardRoot, 'documentation-forward.v1.json'),
@@ -7334,13 +8109,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           );
         const bundleRoot = path.join(root, 'vida-agent');
         const bundlePaths = [bundleRoot, path.join(bundleRoot, 'bin'), path.join(bundleRoot, 'bin', 'run.mjs')];
+
         if (scenario === 'repair-installed-payload-drift')
           writeFileSync(path.join(bundleRoot, 'bin', 'run.mjs'), Buffer.from('drifted launcher'));
+
         const preservedPaths = [
           ...(configBytes ? ['agent-runtime.config.v1.yaml', changelogPath] : []),
           ...(scenario === 'forward-partial-integration-retirement' ? ['AGENT.sidecar.md'] : []),
           ...(generatedRootAgentsBytes ? ['AGENTS.md'] : []),
         ].map((relative) => path.join(root, relative));
+
         const beforePreservedBytes = preservedPaths.map((file) => readFileSync(file));
         const beforePreservedMetadata = preservedPaths.map(snapshotAuthorityMetadata);
         const beforeBundle = forwardFixture ? snapshotAuthorityFixture(bundleRoot) : null;
@@ -7348,15 +8126,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const documentationFile = documentationChange ? path.join(root, documentationChange.path) : null;
         const beforeDocumentationBytes = documentationFile ? readFileSync(documentationFile) : null;
         const beforeDocumentationMetadata = documentationFile ? snapshotAuthorityMetadata(documentationFile) : null;
+
         const beforeForwardEvidenceBytes = forwardEvidencePath
           ? readFileSync(path.join(root, forwardEvidencePath))
           : null;
+
         const beforeForwardEvidenceMetadata = forwardEvidencePath
           ? snapshotAuthorityMetadata(path.join(root, forwardEvidencePath))
           : null;
+
         let before = snapshotAuthorityFixture(path.join(root, '.agent'));
         const hostDatabasePath = path.join(root, '.agent', 'work', 'session-handoff.v1.sqlite');
         expect(existsSync(hostDatabasePath)).toBe(false);
+
         if (scenario === 'repair-cutoff-admitted-attempt') {
           for (const file of ['agent-runtime.config.v1.yaml', 'AGENTS.md', 'AGENT.sidecar.md'])
             writeFileSync(path.join(root, file), readFileSync(path.join(repositoryRoot, file)));
@@ -7382,6 +8164,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           );
           before = snapshotAuthorityFixture(path.join(root, '.agent'));
         }
+
         if (scenario === 'forward-installed-bundle-unsupported-node') {
           const server = createServer();
           const socketPath = path.join(bundleRoot, 'bin', 'unsupported-node.sock');
@@ -7392,13 +8175,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             server.listen(socketPath, resolve);
           });
         }
+
         if (scenario === 'parent-evidence-mismatch') {
           let caught: unknown;
+
           try {
             repairAuthority(root, childSelector, childSha, childRoot, true);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message: 'Repair parent evidence is invalid.',
@@ -7419,11 +8205,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           scenario === 'repair-release-proof-extra-field'
         ) {
           let caught: unknown;
+
           try {
             repairAuthority(root, childSelector, childSha, childRoot, true);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message:
@@ -7443,11 +8231,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           assert.ok(beforeBundle);
           assert.ok(beforeBundleMetadata);
           let caught: unknown;
+
           try {
             repairAuthority(root, childSelector, childSha, childRoot);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message:
@@ -7474,6 +8264,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           assert.ok(forwardFixture);
           assert.ok(beforeBundle);
           assert.ok(beforeBundleMetadata);
+
           if (scenario === 'forward-partial-integration-retirement') {
             const parentPaths = new Set(successorManifest.files.map((entry) => entry.path));
             const childPaths = new Set(forwardFixture.successorManifest.files.map((entry) => entry.path));
@@ -7482,12 +8273,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(childPaths.has('AGENT.sidecar.md')).toBe(false);
             expect(childPaths.has('agent-runtime.config.v1.yaml')).toBe(true);
           }
+
           let caught: unknown;
+
           try {
             forwardUpdateAuthority(root, forwardFixture.selector, forwardFixture.selectorSha, forwardRoot);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message:
@@ -7519,6 +8313,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(bundlePaths.map(snapshotAuthorityMetadata)).toEqual(beforeBundleMetadata);
           expect(preservedPaths.map((file) => readFileSync(file))).toEqual(beforePreservedBytes);
           expect(preservedPaths.map(snapshotAuthorityMetadata)).toEqual(beforePreservedMetadata);
+
           if (scenario === 'forward-source-provenance-mismatch')
             expect(existsSync(path.join(root, 'vida-agent', 'forward-source-provenance.txt'))).toBe(false);
         } else if (scenario === 'forward-installed-bundle-symlink') {
@@ -7531,11 +8326,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const symlinkMetadata = snapshotAuthorityMetadata(symlinkPath);
           const binMetadata = snapshotAuthorityMetadata(path.dirname(symlinkPath));
           let caught: unknown;
+
           try {
             forwardUpdateAuthority(root, forwardFixture.selector, forwardFixture.selectorSha, forwardRoot);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message: 'Installed bundle symlink is unsafe.',
@@ -7557,11 +8354,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const nodeMetadata = snapshotAuthorityMetadata(unsupportedNodePath);
           const binMetadata = snapshotAuthorityMetadata(path.dirname(unsupportedNodePath));
           let caught: unknown;
+
           try {
             forwardUpdateAuthority(root, forwardFixture.selector, forwardFixture.selectorSha, forwardRoot);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message: 'Installed bundle node is unsafe.',
@@ -7576,6 +8375,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             unsupportedNodeServer?.close((error) => (error ? reject(error) : resolve()));
           });
           unsupportedNodeServer = null;
+
           if (existsSync(unsupportedNodePath)) unlinkSync(unsupportedNodePath);
           expect(snapshotAuthorityFixture(bundleRoot)).toEqual(beforeBundle);
         } else if (
@@ -7590,11 +8390,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           assert.ok(beforeBundleMetadata);
           assert.ok(documentationFile);
           let caught: unknown;
+
           try {
             forwardUpdateAuthority(root, forwardFixture.selector, forwardFixture.selectorSha, forwardRoot);
           } catch (error) {
             caught = error;
           }
+
           expect(caught).toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
             message:
@@ -7616,6 +8418,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(snapshotAuthorityMetadata(documentationFile)).toEqual(beforeDocumentationMetadata);
           expect(preservedPaths.map((file) => readFileSync(file))).toEqual(beforePreservedBytes);
           expect(preservedPaths.map(snapshotAuthorityMetadata)).toEqual(beforePreservedMetadata);
+
           if (forwardEvidencePath) {
             assert.ok(beforeForwardEvidenceBytes);
             assert.ok(beforeForwardEvidenceMetadata);
@@ -7629,6 +8432,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             parseJsonUnknown(readFileSync(path.join(childRoot, 'cutoff-witness.json'), 'utf8')),
             'cutoff witness',
           );
+
           expect(cutoff.first_admitted_work_attempt).toBe(
             `fixture-repository/repair-authority-cutoff-work/1/${'d'.repeat(64)}`,
           );
@@ -7637,12 +8441,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           assert.ok(forwardFixture);
           assert.ok(beforeBundle);
           assert.ok(beforeBundleMetadata);
+
           if (generatedRootAgentsScenario) {
             const selectedParentManifest = generatedRootParentForwardFixture?.successorManifest ?? successorManifest;
             const parentPaths = new Set(selectedParentManifest.files.map((entry) => entry.path));
+
             const generatedAgentsEntry = forwardFixture.successorManifest.files.find(
               (entry) => entry.path === 'AGENTS.md',
             );
+
             expect(parentPaths.has(agentsTemplatePath)).toBe(true);
             expect(parentPaths.has('AGENTS.md')).toBe(scenario === 'forward-generated-root-agents-parent-lineage');
             assert.ok(agentsTemplateSha256);
@@ -7654,6 +8461,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               source_path: agentsTemplatePath,
               source_sha256: agentsTemplateSha256,
             });
+
             if (scenario === 'forward-generated-root-agents-parent-lineage')
               expect(selectedParentManifest.files.find((entry) => entry.path === 'AGENTS.md')).toMatchObject({
                 path: 'AGENTS.md',
@@ -7663,6 +8471,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 source_sha256: agentsTemplateSha256,
               });
           }
+
           expect(
             forwardUpdateAuthority(root, forwardFixture.selector, forwardFixture.selectorSha, forwardRoot),
           ).toEqual(preservedMutableOutput);
@@ -7672,6 +8481,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(preservedPaths.map((file) => readFileSync(file))).toEqual(beforePreservedBytes);
           expect(preservedPaths.map(snapshotAuthorityMetadata)).toEqual(beforePreservedMetadata);
         }
+
         expect(existsSync(hostDatabasePath)).toBe(scenario === 'repair-cutoff-admitted-attempt');
         expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(before);
         completed = true;
@@ -7679,7 +8489,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         if (unsupportedNodeServer?.listening) {
           await new Promise<void>((resolve) => unsupportedNodeServer?.close(() => resolve()));
         }
+
         if (unsupportedNodePath && existsSync(unsupportedNodePath)) unlinkSync(unsupportedNodePath);
+
         if (completed) rmSync(root, { recursive: true, force: true });
         else process.stderr.write(`Retained failed repair authority fixture (${scenario}): ${root}\n`);
       }
@@ -7690,6 +8502,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('rejects missing scope and duplicate or excessive derived scope paths', async () => {
       const args = [...common, '--workflow', 'information_research_light'];
       args.splice(args.indexOf('--scope-digest'), 2);
+
       const cases: readonly (readonly [string[], string, string])[] = [
         [[], 'GAP-VIDA-RUN-CLI-001', 'All launcher arguments are required.'],
         [
@@ -7708,6 +8521,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           'Scope paths must be unique and bounded.',
         ],
       ];
+
       for (const [options, code, message] of cases) {
         await Promise.resolve(expect(run([...args, ...options])).rejects.toMatchObject({ code, message }));
       }
@@ -7715,8 +8529,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     test('rejects unsafe roots and identifiers before reading project authority', async () => {
       const args = [...common, '--workflow', 'information_research_light'];
+
       const withValue = (key: string, value: string): string[] =>
         args.map((entry, index) => (args[index - 1] === key ? value : entry));
+
       const invalidArguments: readonly (readonly [string[], string])[] = [
         [withValue('--project-root', 'relative-root'), 'GAP-VIDA-RUN-CLI-002'],
         [withValue('--project-root', path.join(tmpdir(), `vida-run-absent-${randomUUID()}`)), 'GAP-VIDA-RUN-CLI-004'],
@@ -7726,6 +8542,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         [withValue('--attempt', '0'), 'GAP-VIDA-RUN-CLI-003'],
         [withValue('--scope-digest', 'z'.repeat(64)), 'GAP-VIDA-RUN-CLI-003'],
       ];
+
       for (const [candidate, code] of invalidArguments) {
         await Promise.resolve(expect(run(candidate)).rejects.toMatchObject({ code }));
       }
@@ -7734,15 +8551,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('rejects invalid initialization status and an escaping work path without creating work', async () => {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-context-'));
       let completed = false;
+
       try {
         const { args, config, initialization, initializationPath } = createFixture(root);
         writeFileSync(initializationPath, record({ ...initialization, workspace_binding_status: 'unknown' }));
         const deniedReceipt = readFileSync(initializationPath);
+
         const scopePath = path.join(root, 'AGENTS.md'),
           scopeBefore = readFileSync(scopePath);
+
         const derivedScopeArgs = [...args];
         derivedScopeArgs.splice(derivedScopeArgs.indexOf('--scope-digest'), 2);
         derivedScopeArgs.push('--scope-path', 'AGENTS.md');
+
         for (const candidate of [
           args,
           derivedScopeArgs,
@@ -7767,11 +8588,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(readFileSync(initializationPath)).toEqual(deniedReceipt);
           expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
         }
+
         expect(readFileSync(scopePath)).toEqual(scopeBefore);
         expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
+
         const fileRoot = args.map((entry, index) =>
           args[index - 1] === '--project-root' ? initializationPath : entry,
         );
+
         await Promise.resolve(
           expect(run(fileRoot)).rejects.toMatchObject({
             code: 'GAP-VIDA-RUN-CLI-004',
@@ -7799,6 +8623,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('requires current Host Work before starting a configured workflow', async () => {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-no-work-'));
       let completed = false;
+
       try {
         const { args, config } = createFixture(root);
         const databasePath = sessionHandoffDatabasePath(root, config);
@@ -7810,11 +8635,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           }),
         );
         expect(existsSync(databasePath)).toBe(true);
+
         const after = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect(after.work).toEqual([]);
         expect(after.journals).toEqual([]);
         expect(after.admission_attempts).toEqual([]);
@@ -7830,6 +8657,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const root = mkdtempSync(path.join(tmpdir(), 'vida-run-lifecycle-risk-'));
         const fixture = ownedMutationFixture(root, 30_000);
         let completed = false;
+
         try {
           const { args, config } = createFixture(root);
           const admitted = prepareMutationIntake(args, config, { risk });
@@ -7849,6 +8677,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-persisted-'));
       const fixture = ownedMutationFixture(root, 30_000);
       let completed = false;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
@@ -7878,9 +8707,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             observation: null,
           })),
         );
+
         const changed = admitted.args.map((entry, index) =>
           admitted.args[index - 1] === '--scope-digest' ? 'b'.repeat(64) : entry,
         );
+
         const preparedVersion = requireStateVersion(prepared.state_version);
         expect(
           fixture.invoke(
@@ -7917,9 +8748,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('rejects incomplete selector authority before project context', async () => {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-selector-'));
       let completed = false;
+
       try {
         mkdirSync(path.join(root, '.agent', 'cutover'), { recursive: true });
         writeFileSync(path.join(root, '.agent', 'cutover', 'incomplete'), 'x');
+
         const args = [...common].map((value, index) =>
           common[index - 1] === '--project-root'
             ? root
@@ -7927,6 +8760,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               ? `mutation-run-${randomUUID()}`
               : value,
         );
+
         await Promise.resolve(
           expect(run([...args, '--workflow', 'information_research_light'])).rejects.toMatchObject({
             code: 'GAP-VIDA-RUN-SELECTOR-001',
@@ -7953,10 +8787,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('rejects independent repository and requested-project drift before creating state', async () => {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-identity-'));
       let completed = false;
+
       try {
         const { args, initialization, initializationPath } = createFixture(root);
+
         const withRepository = (repository: string) =>
           args.map((value, index) => (args[index - 1] === '--repository' ? repository : value));
+
         const cases = [
           {
             initialization,
@@ -7974,6 +8811,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             message: 'The project context is not bound to the requested identity.',
           },
         ];
+
         for (const entry of cases) {
           writeFileSync(initializationPath, record(entry.initialization));
           await Promise.resolve(
@@ -7984,6 +8822,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           );
           expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
         }
+
         completed = true;
       } finally {
         if (completed) rmSync(root, { recursive: true, force: true });
@@ -7995,6 +8834,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-project-set-'));
       const fixture = ownedMutationFixture(root, 30_000);
       let completed = false;
+
       try {
         const { args, initialization, initializationPath, config } = createFixture(root, 'agent-runtime-new', true);
         const admitted = prepareMutationIntake(args, config);
@@ -8006,9 +8846,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           initializationPath,
           record({ ...initialization, project_ids: [...initialization.project_ids].reverse() }),
         );
+
         const secondArgs = args.map((value, index) =>
           args[index - 1] === '--work-id' ? `mutation-run-${randomUUID()}` : value,
         );
+
         const secondAdmitted = prepareMutationIntake(secondArgs, config);
         expect(fixture.invoke(secondAdmitted.admissionArgs).status).toBe('prepared');
         completed = true;
@@ -8025,12 +8867,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-project-set-close-'));
       const fixture = ownedMutationFixture(root, 30_000);
       let completed = false;
+
       try {
         const { args, initialization, initializationPath, config } = createFixture(root, 'agent-runtime-new', true);
+
         if (config.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
         const defaultTeam = config.teams['default-development'];
         assert.ok(defaultTeam);
         const missingPolicyPath = 'docs/agent-instructions/unavailable-alpha-policy.v1.json';
+
         const secondaryProfileFailure: AgentRuntimeConfig = {
           ...config,
           teams: {
@@ -8052,6 +8897,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               : project,
           ),
         };
+
         writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), record(secondaryProfileFailure));
         const activeConfig = loadRuntimeConfig(root);
         expect(
@@ -8070,11 +8916,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           }),
         );
         const databaseRelativePath = path.relative(root, sessionHandoffDatabasePath(root, activeConfig));
+
         const afterFailure = inspectHostWorkspaceDatabase(
           root,
           databaseRelativePath,
           deriveWorkspaceId(activeConfig.repository.repository_id, root),
         );
+
         expect({
           work: afterFailure.work,
           journals: afterFailure.journals,
@@ -8095,23 +8943,29 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-intake-before-db-'));
       const deadline = performance.now() + 5_000;
       let completed = false;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
         const originalIntakePath = admitted.admissionArgs[admitted.admissionArgs.indexOf('--intake') + 1];
         assert.ok(originalIntakePath);
+
         const originalIntake = requireRecord(
           JSON.parse(readFileSync(originalIntakePath, 'utf8')),
           'valid intake fixture',
         );
+
         const intakeDir = path.dirname(originalIntakePath);
+
         const cases: readonly { readonly name: string; readonly bytes?: Buffer }[] = [
           { name: 'missing' },
           { name: 'unreadable-json', bytes: Buffer.from('{') },
           { name: 'schema-invalid', bytes: Buffer.from(record({ ...originalIntake, schema: 'Wrong/v1' })) },
         ];
+
         for (const [index, entry] of cases.entries()) {
           const intakePath = path.join(intakeDir, `caller-${index}-${entry.name}.json`);
+
           if (entry.bytes) writeFileSync(intakePath, entry.bytes);
           else expect(existsSync(intakePath)).toBe(false);
           await Promise.resolve(
@@ -8122,6 +8976,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           );
           expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
         }
+
         completed = true;
       } finally {
         if (completed && performance.now() < deadline - 250) rmSync(root, { recursive: true, force: true });
@@ -8134,15 +8989,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const deadline = performance.now() + 5_000;
       let completed = false;
       let restoreDatabaseCloseSpy: (() => void) | undefined;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
         const originalIntakePath = admitted.admissionArgs[admitted.admissionArgs.indexOf('--intake') + 1];
         assert.ok(originalIntakePath);
+
         const originalIntake = requireRecord(
           JSON.parse(readFileSync(originalIntakePath, 'utf8')),
           'valid intake fixture',
         );
+
         const workItem = requireRecord(originalIntake.work_item, 'valid intake work item');
         const mismatchedPath = path.join(path.dirname(originalIntakePath), 'caller-identity-mismatch.json');
         writeFileSync(
@@ -8161,11 +9019,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         restoreDatabaseCloseSpy();
         restoreDatabaseCloseSpy = undefined;
         databaseLifetime.assertAllClosed();
+
         const after = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect({
           work: after.work,
           journals: after.journals,
@@ -8174,6 +9034,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         completed = true;
       } finally {
         restoreDatabaseCloseSpy?.();
+
         if (completed && performance.now() < deadline - 250) rmSync(root, { recursive: true, force: true });
         else process.stderr.write(`Retained failed or over-budget intake identity fixture: ${root}\n`);
       }
@@ -8187,6 +9048,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let restoreRead: (() => void) | undefined;
       let restoreLifetime: (() => void) | undefined;
       let restoreIntake: (() => void) | undefined;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
@@ -8208,15 +9070,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const execution = await import('../src/orchestration/admitted-session-execution.ts');
         const originalRead = execution.readAdmittedSessionIntake;
         let driftObserved = false;
+
         const readSpy = spyOn(execution, 'readAdmittedSessionIntake').mockImplementation(
           (...parameters: Parameters<typeof originalRead>) => {
             if (parameters[0] === root) {
               driftObserved = true;
               writeFileSync(intakeFile, Buffer.concat([intakeBytes, Buffer.from('\n')]));
             }
+
             return originalRead(...parameters);
           },
         );
+
         restoreRead = () => readSpy.mockRestore();
         await assert.rejects(run(admitted.args), { message: 'admitted local session intake changed' });
         expect(driftObserved).toBe(true);
@@ -8275,6 +9140,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let originalIntakeBytes: Buffer | undefined;
       let callerPath: string | undefined;
       let intakeRestored = false;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
@@ -8291,16 +9157,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const handoff = await import('../src/orchestration/persistent-session-handoff.ts');
         const originalOpen = handoff.openConfiguredMastraSessionLedger;
         let changedCallerIntake = false;
+
         const openSpy = spyOn(handoff, 'openConfiguredMastraSessionLedger').mockImplementation(
           (...parameters: Parameters<typeof originalOpen>) => {
             const ledger = originalOpen(...parameters);
+
             if (!changedCallerIntake && parameters[0] === root) {
               changedCallerIntake = true;
               writeFileSync(callerIntakePath, Buffer.from('{'));
             }
+
             return ledger;
           },
         );
+
         restoreHandoffSpy = () => openSpy.mockRestore();
 
         await Promise.resolve(
@@ -8318,11 +9188,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         restoreDatabaseCloseSpy = undefined;
         restoreHandoffSpy?.();
         restoreHandoffSpy = undefined;
+
         const after = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect({
           work: after.work,
           journals: after.journals,
@@ -8333,8 +9205,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         primaryFailed = true;
         primaryError = error;
       }
+
       const flatErrors: unknown[] = [];
+
       if (primaryFailed) flatErrors.push(primaryError);
+
       try {
         if (!intakeRestored && callerPath && originalIntakeBytes) {
           writeFileSync(callerPath, originalIntakeBytes);
@@ -8344,16 +9219,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       } catch (error) {
         flatErrors.push(error);
       }
+
       try {
         restoreDatabaseCloseSpy?.();
       } catch (error) {
         flatErrors.push(error);
       }
+
       try {
         restoreHandoffSpy?.();
       } catch (error) {
         flatErrors.push(error);
       }
+
       if (completed && flatErrors.length === 0 && performance.now() < deadline - 250) {
         try {
           rmSync(root, { recursive: true, force: true });
@@ -8361,7 +9239,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           flatErrors.push(error);
         }
       } else process.stderr.write(`Retained failed or over-budget intake TOCTOU fixture: ${root}\n`);
+
       if (flatErrors.length === 1) throw flatErrors[0];
+
       if (flatErrors.length > 1) throw new AggregateError(flatErrors, 'Intake TOCTOU case and cleanup failed');
     }, 5_000);
 
@@ -8371,6 +9251,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let completed = false;
       let restoreAdmissionSpy: (() => void) | undefined;
       let restoreDatabaseCloseSpy: (() => void) | undefined;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
@@ -8379,10 +9260,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const databasePath = path.resolve(sessionHandoffDatabasePath(root, config));
         const failure = new Error('injected valid admission-attempt write failure');
         let failureInjected = false;
+
         const originalRecord = Reflect.get(
           HostStateStore.prototype,
           'recordAdmissionAttempt',
         ) as HostStateStore['recordAdmissionAttempt'];
+
         const admissionSpy = spyOn(HostStateStore.prototype, 'recordAdmissionAttempt').mockImplementation(function (
           this: HostStateStore,
           ...parameters: Parameters<HostStateStore['recordAdmissionAttempt']>
@@ -8391,8 +9274,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             failureInjected = true;
             throw failure;
           }
+
           return Reflect.apply(originalRecord, this, parameters);
         });
+
         restoreAdmissionSpy = () => admissionSpy.mockRestore();
         const databaseLifetime = await observeOwnedDatabaseLifetime(databasePath);
         restoreDatabaseCloseSpy = databaseLifetime.restore;
@@ -8404,11 +9289,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         restoreDatabaseCloseSpy();
         restoreDatabaseCloseSpy = undefined;
         databaseLifetime.assertAllClosed();
+
         const after = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect({
           work: after.work,
           journals: after.journals,
@@ -8418,6 +9305,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       } finally {
         restoreAdmissionSpy?.();
         restoreDatabaseCloseSpy?.();
+
         if (completed && performance.now() < deadline - 250) rmSync(root, { recursive: true, force: true });
         else process.stderr.write(`Retained failed or over-budget admission-attempt fixture: ${root}\n`);
       }
@@ -8428,6 +9316,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const deadline = performance.now() + 5_000;
       let completed = false;
       let restoreDatabaseCloseSpy: (() => void) | undefined;
+
       try {
         const { args, config } = createFixture(root);
         const planPath = path.join(root, 'caller-correction-plan.json');
@@ -8456,11 +9345,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         restoreDatabaseCloseSpy();
         restoreDatabaseCloseSpy = undefined;
         databaseLifetime.assertAllClosed();
+
         const after = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect({
           work: after.work,
           journals: after.journals,
@@ -8469,6 +9360,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         completed = true;
       } finally {
         restoreDatabaseCloseSpy?.();
+
         if (completed && performance.now() < deadline - 250) rmSync(root, { recursive: true, force: true });
         else process.stderr.write(`Retained failed or over-budget correction refusal fixture: ${root}\n`);
       }
@@ -8479,6 +9371,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let completed = false;
       let restoreSnapshotSpy: (() => void) | undefined;
       let restoreDatabaseCloseSpy: (() => void) | undefined;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config);
@@ -8487,10 +9380,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const databasePath = path.resolve(sessionHandoffDatabasePath(root, config));
         const failure = new Error('injected admission Host snapshot read failure');
         let snapshotFailureInjected = false;
+
         const originalRead = Reflect.get(
           HostStateStore.prototype,
           'readHostStateSnapshot',
         ) as HostStateStore['readHostStateSnapshot'];
+
         const snapshotSpy = spyOn(HostStateStore.prototype, 'readHostStateSnapshot').mockImplementation(function (
           this: HostStateStore,
           identity: WorkIdentity,
@@ -8499,19 +9394,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             snapshotFailureInjected = true;
             throw failure;
           }
+
           return Reflect.apply(originalRead, this, [identity]) as ReturnType<HostStateStore['readHostStateSnapshot']>;
         });
+
         restoreSnapshotSpy = () => snapshotSpy.mockRestore();
         const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
         const closedDatabasePaths: string[] = [];
+
         const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
           this: Database,
           ...parameters: Parameters<Database['close']>
         ) {
           const filename = path.resolve(this.filename);
           Reflect.apply(originalClose, this, parameters);
+
           if (filename === databasePath) closedDatabasePaths.push(filename);
         });
+
         restoreDatabaseCloseSpy = () => closeSpy.mockRestore();
 
         await Promise.resolve(expect(run(admitted.admissionArgs)).rejects.toBe(failure));
@@ -8522,11 +9422,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         restoreSnapshotSpy = undefined;
         restoreDatabaseCloseSpy();
         restoreDatabaseCloseSpy = undefined;
+
         const afterFailure = inspectHostWorkspaceDatabase(
           root,
           path.relative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
+
         expect({
           work: afterFailure.work,
           journals: afterFailure.journals,
@@ -8536,6 +9438,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       } finally {
         restoreSnapshotSpy?.();
         restoreDatabaseCloseSpy?.();
+
         if (completed) rmSync(root, { recursive: true, force: true });
         else process.stderr.write(`Retained failed admission snapshot close fixture: ${root}\n`);
       }
@@ -8545,7 +9448,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const sourcePaths = request.currentSourceScope.entries.map((entry) => entry.path);
       const workPath = sourcePaths[0];
       const projectId = request.identity.project_ids[0];
+
       if (!workPath || !projectId) throw new Error('Configured frontier is missing its current Source or project path');
+
       return {
         sourcePaths,
         args: [
@@ -8575,9 +9480,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ],
       };
     };
+
     type ConfiguredFrontierHostAction = Parameters<typeof withConfiguredFrontierHostFixture>[0];
+
     type ConfiguredFrontierRunFixture = Parameters<ConfiguredFrontierHostAction>[0];
+
     type ConfiguredFrontierRunSetup = Parameters<ConfiguredFrontierHostAction>[1];
+
     const issueConfiguredFrontierWave = async (
       fixture: ConfiguredFrontierRunFixture,
       setup: ConfiguredFrontierRunSetup,
@@ -8586,6 +9495,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const { request } = bindConfiguredFrontierCurrentRuntimeEndpoint(input, { root, config, intakePath });
       seedFrontierHostFixture(fixture, input);
       await bindControlledRuntimeInitialization(root, config, fixture.store);
+
       const { args } = configuredFrontierRunArgs(root, request, false),
         expected = (version: StateVersion) => [
           '--expected-revision',
@@ -8602,10 +9512,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ]),
         ),
         initial = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
+
       if (!initial) throw new Error('Configured-frontier issue did not persist its native continuation');
       expect(issued.status).toBe('issued');
       expect(initial.action_status).toBe('issued');
       expect(initial.items.length).toBeGreaterThan(0);
+
       return {
         request,
         initial,
@@ -8636,10 +9548,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const capturedSourcePaths: string[][] = [];
         let snapshotFailureInjected = false;
         const failedHostStates = new WeakSet<HostStateStore>();
+
         const originalSnapshot = Reflect.get(
           HostStateStore.prototype,
           'snapshotCurrentTaskSourceSources',
         ) as HostStateStore['snapshotCurrentTaskSourceSources'];
+
         const snapshotSpy = spyOn(HostStateStore.prototype, 'snapshotCurrentTaskSourceSources').mockImplementation(
           function (
             this: HostStateStore,
@@ -8654,20 +9568,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               capturedSourcePaths.push([...paths]);
               throw failure;
             }
+
             return Reflect.apply(originalSnapshot, this, [identity, threadId, paths, attempt]) as ReturnType<
               HostStateStore['snapshotCurrentTaskSourceSources']
             >;
           },
         );
+
         const originalClose = Reflect.get(MastraSessionLedger.prototype, 'close') as MastraSessionLedger['close'];
         const closedOwnerLedgers: MastraSessionLedger[] = [];
+
         const closeSpy = spyOn(MastraSessionLedger.prototype, 'close').mockImplementation(function (
           this: MastraSessionLedger,
           ...parameters: Parameters<MastraSessionLedger['close']>
         ) {
           Reflect.apply(originalClose, this, parameters);
+
           if (failedHostStates.has(this.hostState)) closedOwnerLedgers.push(this);
         });
+
         try {
           await Promise.resolve(expect(run(args)).rejects.toBe(failure));
           expect(snapshotFailureInjected).toBe(true);
@@ -8700,12 +9619,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           seedFrontierHostFixture(fixture, input);
           await bindControlledRuntimeInitialization(root, config, fixture.store);
           const { args } = configuredFrontierRunArgs(root, request, false);
+
           const expected = (version: ReturnType<typeof requireStateVersion>) => [
             '--expected-revision',
             String(version.revision),
             '--expected-digest',
             version.digest,
           ];
+
           const issued = parseTestRunPayload(
             await runSuccessfully([
               ...args,
@@ -8714,19 +9635,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               'true',
             ]),
           );
+
           expect(issued.status).toBe('issued');
           const issuedActions = requireIssuedActions(issued);
           expect(issuedActions.length).toBeGreaterThan(0);
           const issuedAction = issuedActions[0];
+
           if (!issuedAction || typeof issuedAction.issue_id !== 'string')
             throw new Error('Configured-frontier issue is missing its retained ID');
           const issuedActionIds = new Set(issuedActions.map((action) => action.request.action_id));
+
           const unmatchedActionId = Array.from({ length: issuedActions.length + 1 }, (_, index) =>
             index.toString(16).padStart(64, '0'),
           ).find((actionId) => !issuedActionIds.has(actionId));
+
           if (!unmatchedActionId)
             throw new Error('Configured-frontier report action unexpectedly matched an issued ID');
           const summary = 'Rejected the configured-frontier report because its action was not issued.';
+
           const observation = {
             schema: 'VidaSessionObservation/v1',
             action_id: unmatchedActionId,
@@ -8738,6 +9664,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             output_digest: canonicalJsonDigest(summary),
             evidence_refs: ['fixture:configured-frontier-rejection-evidence'],
           } as const;
+
           const reportPath = path.join(root, 'configured-frontier-report.json');
           writeFileSync(reportPath, JSON.stringify(observation));
           const readDatabase = nativeDatabaseSnapshotReader(fixture.db);
@@ -8764,7 +9691,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             HostStateStore.prototype,
             'readHostStateSnapshot',
           ) as HostStateStore['readHostStateSnapshot'];
+
           let matchingSnapshotCount = 0;
+
           const snapshotSpy = spyOn(HostStateStore.prototype, 'readHostStateSnapshot').mockImplementation(function (
             this: HostStateStore,
             identity: WorkIdentity,
@@ -8772,12 +9701,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const snapshot = Reflect.apply(originalSnapshot, this, [identity]) as ReturnType<
               HostStateStore['readHostStateSnapshot']
             >;
+
             if (identity.work_id === request.identity.work_id) {
               matchingSnapshotCount += 1;
+
               if (matchingSnapshotCount === 2) return { ...snapshot, work: null };
             }
+
             return snapshot;
           });
+
           try {
             await Promise.resolve(
               expect(
@@ -8803,19 +9736,23 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       await withConfiguredFrontierHostFixture(
         async (fixture, setup) => {
           const root = setup.root;
+
           const {
             request,
             initial,
             reportArgs,
             stateVersion: issuedVersion,
           } = await issueConfiguredFrontierWave(fixture, setup);
+
           let stateVersion = issuedVersion;
           const bridgeOpenSpy = spyOn(MastraSessionBridge, 'open');
+
           try {
             for (const [index, item] of initial.items.entries()) {
               if (typeof item.issue_id !== 'string')
                 throw new Error('Configured-frontier issue is missing its retained ID');
               const summary = `Configured-frontier failed report ${index}`;
+
               const observation = {
                 schema: 'VidaSessionObservation/v1',
                 action_id: item.request.action_id,
@@ -8827,9 +9764,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 output_digest: canonicalJsonDigest(summary),
                 evidence_refs: ['fixture:configured-frontier-failed-report-evidence'],
               } as const;
+
               const reportPath = path.join(root, `configured-frontier-failed-report-${index}.json`);
               writeFileSync(reportPath, JSON.stringify(observation));
               const reportArguments = reportArgs(stateVersion, reportPath);
+
               if (index === initial.items.length - 1) {
                 await Promise.resolve(
                   expect(run(reportArguments)).rejects.toMatchObject({
@@ -8840,13 +9779,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 expect(bridgeOpenSpy).not.toHaveBeenCalled();
               } else await runSuccessfully(reportArguments);
               const current = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
+
               if (!current) throw new Error('Configured-frontier report removed its native continuation');
               stateVersion = current.journal.version;
             }
           } finally {
             bridgeOpenSpy.mockRestore();
           }
+
           const reported = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
+
           if (!reported) throw new Error('Configured-frontier report did not remain in the native ledger');
           expect(reported.action_status).toBe('reported');
           expect(reported.items.map((item) => item.observation?.status)).toEqual(
@@ -8863,6 +9805,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       await withConfiguredFrontierHostFixture(
         async (fixture, setup) => {
           const root = setup.root;
+
           const {
             request,
             initial,
@@ -8870,19 +9813,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             reportArgs,
             stateVersion: issuedVersion,
           } = await issueConfiguredFrontierWave(fixture, setup);
+
           let stateVersion = issuedVersion;
           const bridgeOpenSpy = spyOn(MastraSessionBridge, 'open');
+
           try {
             bridgeOpenSpy.mockRejectedValue(new Error('configured-frontier-resume-sentinel'));
+
             for (const [index, item] of initial.items.entries()) {
               if (typeof item.issue_id !== 'string')
                 throw new Error('Configured-frontier issue is missing its retained ID');
+
               const preparation = createPrewriterPreparationObservation(
                 { issue_id: item.issue_id, request: item.request },
                 { work: successorWork, workId: request.identity.work_id },
                 request.attempt,
               );
+
               const summary = JSON.stringify(preparation);
+
               const observation = {
                 schema: 'VidaSessionObservation/v1',
                 action_id: item.request.action_id,
@@ -8894,9 +9843,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 output_digest: canonicalJsonDigest(summary),
                 evidence_refs: preparation.evidence_refs,
               } as const;
+
               const reportPath = path.join(root, `configured-frontier-complete-report-${index}.json`);
               writeFileSync(reportPath, JSON.stringify(observation));
               const reportArguments = reportArgs(stateVersion, reportPath);
+
               if (index === initial.items.length - 1) {
                 await Promise.resolve(
                   expect(run(reportArguments)).rejects.toThrow('configured-frontier-resume-sentinel'),
@@ -8907,13 +9858,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 });
               } else await runSuccessfully(reportArguments);
               const current = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
+
               if (!current) throw new Error('Configured-frontier report removed its native continuation');
               stateVersion = current.journal.version;
             }
           } finally {
             bridgeOpenSpy.mockRestore();
           }
+
           const reported = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
+
           if (!reported) throw new Error('Complete configured-frontier reports lost their native continuation');
           expect(reported.action_status).toBe('reported');
           expect(reported.items.map((item) => item.observation?.status)).toEqual(
@@ -8932,10 +9886,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const withRunOption = (args: readonly string[], flag: string, value: string) => {
       const candidate = [...args];
       const index = candidate.indexOf(flag);
+
       if (index < 0 || index + 1 >= candidate.length) throw Error(`fixture does not include a value for ${flag}`);
       candidate[index + 1] = value;
+
       return candidate;
     };
+
     const contextDenials = [
       {
         name: 'stale repository identity',
@@ -9037,12 +9994,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         },
       },
     ] as const;
+
     for (const denial of contextDenials) {
       test(`rejects ${denial.name} without creating Work`, async () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vida-run-negative-context-'));
         let completed = false;
+
         try {
           const { args, initialization, initializationPath, config } = createFixture(root);
+
           if ('changed' in denial) writeFileSync(initializationPath, record({ ...initialization, ...denial.changed }));
           const candidate = 'candidate' in denial ? denial.candidate(args) : args;
           const logged: string[] = [];
@@ -9067,15 +10027,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ...denial.expected,
           });
           const databasePath = sessionHandoffDatabasePath(root, config);
+
           if (existsSync(databasePath)) {
             const observed = inspectHostWorkspaceDatabase(
               root,
               path.relative(root, databasePath),
               deriveWorkspaceId(config.repository.repository_id, root),
             );
+
             expect(observed.work).toEqual([]);
             expect(observed.journals).toEqual([]);
           }
+
           completed = true;
         } finally {
           if (completed) rmSync(root, { recursive: true, force: true });
@@ -9088,27 +10051,35 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-terminal-research-'));
       let completed = false;
       let pendingIssue = false;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config, { sourcePath: 'AGENT.sidecar.md' });
+
         const expected = (version: StateVersion) => [
           '--expected-revision',
           String(version.revision),
           '--expected-digest',
           version.digest,
         ];
+
         const prepared = parseTestRunPayload(await runSuccessfully(admitted.admissionArgs));
         let version = requireStateVersion(prepared.state_version);
+
         const issue = async () => {
           pendingIssue = true;
+
           const raw = requireRecord(
             await runSuccessfully([...admitted.args, ...expected(version), '--issue-wave', 'true']),
             'Issued terminal research wave',
           );
+
           expect(raw.status).toBe('wave_issued');
           version = requireStateVersion(parseTestRunPayload(raw).state_version);
+
           return raw;
         };
+
         const report = async (
           item: ReturnType<typeof requireIssuedActions>[number],
           summary: string,
@@ -9125,24 +10096,31 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             output_digest: canonicalJsonDigest(summary),
             evidence_refs: evidenceRefs,
           };
+
           const file = path.join(root, `report-${item.request.stage_id}-${item.request.assignment_index}.json`);
           writeFileSync(file, JSON.stringify(observation), { flag: 'wx' });
+
           const raw = requireRecord(
             await runSuccessfully([...admitted.args, ...expected(version), '--report', file]),
             'Terminal research report result',
           );
+
           version = requireStateVersion(parseTestRunPayload(raw).state_version);
+
           return raw;
         };
+
         const researchRaw = await issue();
         const researchActions = requireIssuedActions(parseTestRunPayload(researchRaw));
         expect(researchActions).toHaveLength(3);
+
         for (const item of researchActions) {
           expect(item.request.stage_id).toBe('research_parallel');
           await report(item, researchFixtureSummary(item.action.action_order, admitted.sourceEntry.sha256), [
             `fixture-source-${item.action.action_order}`,
           ]);
         }
+
         pendingIssue = false;
         const synthesisRaw = await issue();
         const synthesisActions = requireIssuedActions(parseTestRunPayload(synthesisRaw));
@@ -9150,16 +10128,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const synthesisAction = synthesisActions[0]!;
         assert.ok(typeof synthesisAction.issue_id === 'string');
         expect(synthesisAction.request.stage_id).toBe('synthesize_research');
+
         const catalog = requireRecord(
           requireRecord((synthesisRaw.issued_actions as unknown[])[0], 'Issued synthesis').synthesis_source_catalog,
           'Admitted synthesis source catalog',
         );
+
         assert.ok(Array.isArray(catalog.sources) && catalog.sources.length > 0);
         const key = requireRecord(catalog.sources[0], 'Admitted synthesis source').key;
         assert.equal(typeof key, 'string');
+
         const researchOutput = JSON.parse(researchFixtureSummary(0, admitted.sourceEntry.sha256)) as {
           completeness: unknown;
         };
+
         const summary = JSON.stringify({
           schema: 'VidaSynthesisObservationOutput/v1',
           topic: 'Public terminal research',
@@ -9190,6 +10172,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           completeness: researchOutput.completeness,
           readiness: 'informational',
         });
+
         const retryArgs = [
           ...admitted.args,
           ...expected(version),
@@ -9199,6 +10182,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             `report-${synthesisAction.request.stage_id}-${synthesisAction.request.assignment_index}.json`,
           ),
         ];
+
         const result = await report(synthesisAction, summary, [String(key)]);
         pendingIssue = false;
         expect(result.resume_status).toBe('complete');
@@ -9211,9 +10195,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const relativeDatabase = path.relative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const before = inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId);
+
         const artifact = before.work[0]?.state.artifacts.find(
           (item) => item.schema === 'ResearchSynthesis/v1' && item.artifact_id === synthesis.bundle_id,
         );
+
         assert.ok(artifact);
         expect(before.journals).toHaveLength(1);
         const recoveredReport = requireRecord(await runSuccessfully(retryArgs), 'Retrieved terminal synthesis report');
@@ -9224,12 +10210,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(recoveredReport.issued_actions).toEqual([]);
         expect(inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId)).toEqual(before);
         const terminalJournal = { ...before.journals[0]!, resume_status: 'blocked' as const };
+
         const observations = terminalJournal.state.completed.flatMap((wave) =>
           wave.items.map((item) => {
             assert.ok(item.observation);
+
             return item.observation;
           }),
         );
+
         const engine = {
           run_id: terminalJournal.state.run_id,
           status: 'success' as const,
@@ -9237,13 +10226,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           requests: [],
           observations,
         };
+
         const terminalStage = config.workflows.information_research_light?.stages.find(
           (stage) => stage.id === 'synthesize_research',
         );
+
         const qualifies = (
           snapshot: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot,
           journal = terminalJournal,
         ) => hasCompletedTerminalStage(journal, snapshot, terminalStage, engine.run_id, false);
+
         expect(qualifies(engine)).toBe(true);
         expect(qualifies({ ...engine, observations: observations.map(parseSessionBridgeObservation) })).toBe(true);
         expect(
@@ -9258,6 +10250,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.throws(() => parseSessionBridgeObservation({ ...firstObservation, summary: undefined }));
         assert.throws(() => parseSessionBridgeObservation({ ...firstObservation, unexpected: true }));
         assert.throws(() => parseSessionBridgeObservation({ ...firstObservation, summary: Symbol('non-JSON') }));
+
         for (const status of ['failed', 'canceled', 'unknown', 'suspended'] as const)
           expect(qualifies({ ...engine, status })).toBe(false);
         expect(qualifies({ ...engine, run_id: 'foreign-run' })).toBe(false);
@@ -9310,6 +10303,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ),
         ).toBe(false);
         const deliveryStage = { id: 'fixture-terminal-delivery', kind: 'deliver', produces: [] };
+
         const deliveryJournal = {
           ...terminalJournal,
           state: {
@@ -9324,6 +10318,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             })),
           },
         };
+
         expect(hasCompletedTerminalStage(deliveryJournal, engine, deliveryStage, engine.run_id, false)).toBe(true);
         expect(
           hasCompletedTerminalStage(
@@ -9355,9 +10350,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             false,
           ),
         ).toBe(false);
+
         const synthesisItem = before.journals[0]!.state.completed.flatMap((wave) => wave.items).find(
           (item) => item.request.action_id === synthesisAction.request.action_id,
         );
+
         assert.ok(synthesisItem?.research_normalization && synthesisItem.observation);
         expect(
           qualifies(engine, { ...terminalJournal, state: { ...terminalJournal.state, run_id: 'foreign-run' } }),
@@ -9388,13 +10385,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const original = readFileSync(artifactPath);
         expect(JSON.parse(original.toString())).toEqual(synthesis);
         expect(createHash('sha256').update(original).digest('hex')).toBe(artifact.sha256);
+
         try {
           writeFileSync(artifactPath, Buffer.concat([original, Buffer.from(' ')]));
           await assert.rejects(run(admitted.args), { message: 'Terminal synthesis bytes changed.' });
+
           const driftedReport = requireRecord(
             await runSuccessfully(retryArgs),
             'Retrieved report with changed artifact',
           );
+
           expect(driftedReport.status).toBe('report_retrieved');
           expect(driftedReport.resume_status).toBe('blocked');
           expect(driftedReport.research_synthesis).toBeUndefined();
@@ -9403,6 +10403,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           writeFileSync(artifactPath, original);
         }
+
         const retried = requireRecord(await runSuccessfully(admitted.args), 'Restored terminal synthesis');
         expect(retried.research_synthesis).toEqual(synthesis);
         expect(retried.state_version).toEqual(version);
@@ -9418,27 +10419,32 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-mutation-'));
       const fixture = ownedMutationFixture(root, 60_000);
       let completed = false;
+
       try {
         const { args, config } = createFixture(root);
         const admitted = prepareMutationIntake(args, config, { sourcePath: 'AGENT.sidecar.md', risk: 'high' });
         const { sourceEntry, runtimePaths } = admitted;
+
         const runtimeSnapshot = snapshotRuntimePackageSources(
           runtimePackageAccess(),
           config.runtime.bundle,
           runtimePaths,
         );
+
         expect(runtimeSnapshot.entries.every((entry) => entry.exists)).toBe(true);
         const prepared = fixture.invoke(admitted.admissionArgs, 0, 'run-admission-prepared');
         expect(prepared.status).toBe('prepared');
         const preparedActions = requireNextActions(prepared);
         const preparedVersion = requireStateVersion(prepared.state_version);
         expect(preparedActions.length).toBeGreaterThan(1);
+
         const expected = (version: StateVersion) => [
           '--expected-revision',
           String(version.revision),
           '--expected-digest',
           version.digest,
         ];
+
         const databaseRelativePath = path.relative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const beforeRenewal = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
@@ -9449,9 +10455,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(beforeJournal.version).toEqual(preparedVersion);
         const retirementRequestRef = 'unissued-retirement-inspect.json';
         const retirementRequestPath = path.join(root, retirementRequestRef);
+
         const retirementRequestBytes = Buffer.from(
           JSON.stringify({ identity: beforeWork.identity, attempt: beforeJournal.attempt }),
         );
+
         const retirementInspectArgs = [
           '--retire-interrupted-source-owner',
           'true',
@@ -9464,6 +10472,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           retirementRequestRef,
         ];
+
         writeFileSync(retirementRequestPath, retirementRequestBytes);
         await assert.rejects(run(retirementInspectArgs), {
           message: 'Interrupted Source retirement requires one exact pending Source issue',
@@ -9484,10 +10493,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         expect(existsSync(incompleteWitnessDirectory)).toBe(false);
         expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeRenewal);
+
         const inspectedPrepared = requireRecord(
           await runSuccessfully([...admitted.args, '--inspect', 'true']),
           'prepared attempt public inspection',
         );
+
         expect(inspectedPrepared).toMatchObject({
           schema: 'VidaLocalSessionInspection/v1',
           status: 'inspected',
@@ -9499,10 +10510,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           lease: beforeWork.state.lease,
         });
         expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeRenewal);
+
         const resumedPrepared = requireRecord(
           await runSuccessfully(admitted.args),
           'persisted prepared attempt public re-entry',
         );
+
         assert.ok(beforeJournal.state.source_scope && preparedActions[0]);
         expect(resumedPrepared).toMatchObject({
           status: 'resumed',
@@ -9517,6 +10530,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         });
         expect(parseTestRunPayload(resumedPrepared)).toEqual({ ...prepared, status: 'resumed' });
         expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeRenewal);
+
         const renewalArgs = [
           ...admitted.args,
           ...expected(preparedVersion),
@@ -9527,6 +10541,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--lease-generation',
           String(beforeWork.state.lease.generation),
         ];
+
         for (const [flag, value] of [
           ['--native-session-handle', admitted.nativeSessionHandle + '-foreign'],
           ['--lease-generation', String(beforeWork.state.lease.generation + 1)],
@@ -9535,6 +10550,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           await assert.rejects(run(changed), /lease renewal owner, fencing identity or live expiry differs/);
           expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeRenewal);
         }
+
         const renewed = requireRecord(await run(renewalArgs), 'lease renewal inspection');
         expect(renewed).toMatchObject({
           schema: 'VidaLocalSessionInspection/v1',
@@ -9553,12 +10569,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const afterWork = afterRenewal.work[0];
         const afterJournal = afterRenewal.journals[0];
         assert.ok(afterWork?.state.lease && afterJournal);
+
         const beforeTicket = beforeRenewal.ledger?.tickets.find(
           (ticket) => ticket.ticket_id === beforeWork.state.lease?.ticket_id,
         );
+
         const afterTicket = afterRenewal.ledger?.tickets.find(
           (ticket) => ticket.ticket_id === afterWork.state.lease?.ticket_id,
         );
+
         assert.ok(beforeTicket?.expires_at && afterTicket?.expires_at);
         expect(afterWork.version).not.toEqual(beforeWork.version);
         expect(afterRenewal.ledger_version).not.toEqual(beforeRenewal.ledger_version);
@@ -9584,6 +10603,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const intakeFile = path.join(root, intakeReference.path);
         const originalIntakeBytes = readFileSync(intakeFile);
         const malformedIntakeBytes = Buffer.from('[]');
+
         const malformedIntakeWork: WorkState = {
           ...afterWork.state,
           artifacts: afterWork.state.artifacts.map((entry) =>
@@ -9595,15 +10615,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               : entry,
           ),
         };
+
         const persistedWorkRowId = JSON.stringify([
           afterWork.identity.repository_id,
           afterWork.identity.project_ids,
           afterWork.identity.integrations_digest,
           afterWork.identity.work_id,
         ]);
+
         const updatePersistedWork = (expectedVersion: StateVersion, next: WorkState): void => {
           const database = openAdmittedWorkspaceDatabase(root, databaseRelativePath, workspaceId, false);
           let outcome: DatabaseWorkOutcome<number>;
+
           try {
             const result = database
               .query(
@@ -9617,10 +10640,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 expectedVersion.revision,
                 expectedVersion.digest,
               );
+
             outcome = { ok: true, value: result.changes };
           } catch (error) {
             outcome = { ok: false, error };
           }
+
           expect(
             finishWorkspaceDatabaseClose(
               database,
@@ -9630,14 +10655,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ),
           ).toBe(1);
         };
+
         let malformedIntakeRefusalVerified = false;
+
         try {
           writeFileSync(intakeFile, malformedIntakeBytes);
           updatePersistedWork(afterWork.version, malformedIntakeWork);
           const beforeMalformedIntake = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
+
           const persistedIntakeReference = beforeMalformedIntake.work[0]?.state.artifacts.find(
             (entry) => entry.artifact_id === 'local-session-intake',
           );
+
           assert.ok(persistedIntakeReference);
           const persistedIntakeBytes = readFileSync(intakeFile);
           expect(persistedIntakeBytes).toEqual(malformedIntakeBytes);
@@ -9673,8 +10702,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(afterRenewal);
           }
         }
+
         const sourceFile = path.join(root, 'AGENT.sidecar.md');
         const originalSourceBytes = readFileSync(sourceFile);
+
         try {
           writeFileSync(sourceFile, '# Changed after lease admission\n');
           await Promise.resolve(
@@ -9698,13 +10729,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           writeFileSync(sourceFile, originalSourceBytes);
         }
+
         await assert.rejects(run(renewalArgs), /lease renewal journal CAS changed/);
         expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(afterRenewal);
+
         const issued = fixture.invoke(
           [...admitted.args, ...expected(renewedVersion), '--issue-wave', 'true'],
           0,
           'run-issue-wave',
         );
+
         expect(issued.status).toBe('wave_issued');
         const issuedActions = requireIssuedActions(issued);
         const issuedVersion = requireStateVersion(issued.state_version);
@@ -9718,6 +10752,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         });
         expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeInvalidReports);
         const reportFile = path.join(root, 'report.json');
+
         for (const invalid of ['', '{', 'x'.repeat(32769)]) {
           writeFileSync(reportFile, invalid);
           await assert.rejects(run([...admitted.args, ...expected(issuedVersion), '--report', reportFile]), {
@@ -9726,6 +10761,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           });
           expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeInvalidReports);
         }
+
         writeFileSync(reportFile, '{}');
         const secondLink = path.join(root, 'report-hardlink.json');
         linkSync(reportFile, secondLink);
@@ -9741,8 +10777,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           issuedVersion,
         );
         let version = issuedVersion;
+
         for (const item of issuedActions) {
           const action = item.action;
+
           if (typeof item.issue_id !== 'string') throw Error('issued action lacks its issue identity');
           const sourceId = `fixture-source-${action.action_order}`;
           const summary = researchFixtureSummary(action.action_order, sourceEntry.sha256);
@@ -9761,20 +10799,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             }),
           );
           const reportArgs = [...admitted.args, ...expected(version), '--report', reportFile];
+
           const result =
             item === issuedActions[0]
               ? fixture.invoke(reportArgs)
               : parseTestRunPayload(await runSuccessfully(reportArgs));
+
           version = requireStateVersion(result.state_version);
+
           if (item === issuedActions.at(-1)) {
             expect(result.resume_status).toBe('ready');
             expect(requireNextActions(result)[0]?.request.wave_index).toBe(1);
             expect(requireIssuedActions(result)).toEqual([]);
+
             const observed = inspectHostWorkspaceDatabase(
               root,
               path.relative(root, sessionHandoffDatabasePath(root, config)),
               deriveWorkspaceId(config.repository.repository_id, root),
             );
+
             expect(observed.journals).toHaveLength(1);
             const journal = observed.journals[0];
             assert.ok(journal);
@@ -9796,6 +10839,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             assert.ok(selected && observed.ledger_version);
             expect(observed.work).toHaveLength(1);
             expect(selected.state.execution.assignment_attempts).toEqual([]);
+
             const request = {
               schema: 'CompletedReadonlyReleaseRequest/v1',
               workspace_id: observed.workspace_id,
@@ -9808,11 +10852,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               userRequestPointer: 'fixture:readonly-release-inspection',
               requestIntent: 'linked_correction',
             };
+
             const requestRef = 'readonly-request.json';
             const requestFile = path.join(root, requestRef);
             const requestBytes = Buffer.from(JSON.stringify(request));
             const planRef = `readonly-release-plan-${selected.identity.work_id}.json`;
             const planFile = path.join(root, planRef);
+
             const inspectDatabases = () =>
               [
                 path.relative(root, sessionHandoffDatabasePath(root, config)),
@@ -9820,11 +10866,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               ].map((relative) => {
                 const database = openAdmittedWorkspaceDatabase(root, relative, observed.workspace_id, true);
                 let outcome: DatabaseWorkOutcome<ReturnType<ReturnType<typeof nativeDatabaseSnapshotReader>>>;
+
                 try {
                   outcome = { ok: true, value: nativeDatabaseSnapshotReader(database)() };
                 } catch (error) {
                   outcome = { ok: false, error };
                 }
+
                 return finishWorkspaceDatabaseClose(
                   database,
                   outcome,
@@ -9832,7 +10880,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   'Readonly release snapshot and database close failed',
                 );
               });
+
             const databasesBefore = inspectDatabases();
+
             const releaseArgs = (mode: string) => [
               '--release-completed-readonly',
               'true',
@@ -9843,6 +10893,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               '--request',
               requestRef,
             ];
+
             const completedResearch = journal.state.completed.flatMap((wave) => wave.items);
             expect(completedResearch).toHaveLength(issuedActions.length);
             expect(completedResearch.every((item) => item.research_activation && item.research_normalization)).toBe(
@@ -9855,6 +10906,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(readFileSync(retirementRequestPath)).toEqual(retirementRequestBytes);
             expect(inspectDatabases()).toEqual(databasesBefore);
             const staleJournal = { ...request.expectedJournal, revision: request.expectedJournal.revision - 1 };
+
             for (const [mode, changed, message] of [
               ['inspect', request, 'Readonly release actual accepted readonly action differs'],
               ['plan', request, 'Readonly release actual accepted readonly action differs'],
@@ -9881,13 +10933,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             }
           }
         }
+
         const originalReportBytes = readFileSync(reportFile);
+
         const submittedObservation = requireRecord(
           parseJsonUnknown(originalReportBytes.toString('utf8')),
           'last accepted session report',
         );
+
         const inspectClaimProjection = () => {
           const observed = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
+
           return {
             work: observed.work,
             ledger: observed.ledger,
@@ -9896,23 +10952,29 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             admission_attempts: observed.admission_attempts,
           };
         };
+
         const beforeExactRetry = inspectClaimProjection();
+
         const exactRetry = parseTestRunPayload(
           await runSuccessfully([...admitted.args, ...expected(version), '--report', reportFile]),
         );
+
         expect(exactRetry.status).toBe('report_retrieved');
         expect(exactRetry.recorded_observation).toEqual(submittedObservation);
         expect(requireStateVersion(exactRetry.state_version)).toEqual(version);
         expect(inspectClaimProjection()).toEqual(beforeExactRetry);
 
         const originalSummary = submittedObservation.summary;
+
         if (typeof originalSummary !== 'string') throw new Error('last accepted report summary is invalid');
         const conflictingSummary = `${originalSummary}!`;
+
         const conflictingReport = {
           ...submittedObservation,
           summary: conflictingSummary,
           output_digest: canonicalJsonDigest(conflictingSummary),
         };
+
         try {
           writeFileSync(reportFile, JSON.stringify(conflictingReport));
           await assert.rejects(run([...admitted.args, ...expected(version), '--report', reportFile]), /retry differs/);
@@ -9920,18 +10982,23 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           writeFileSync(reportFile, originalReportBytes);
         }
+
         const beforeExpiredRecovery = inspectClaimProjection();
         const recoveryWork = beforeExpiredRecovery.work[0];
         const recoveryJournal = beforeExpiredRecovery.journals[0];
         assert.ok(recoveryWork?.state.lease && beforeExpiredRecovery.ledger && recoveryJournal);
         const recoveryLease = recoveryWork.state.lease;
+
         const recoveryTicket = beforeExpiredRecovery.ledger.tickets.find(
           (ticket) => ticket.ticket_id === recoveryLease.ticket_id,
         );
+
         assert.ok(recoveryTicket?.expires_at);
+
         const recoveryClaims = beforeExpiredRecovery.ledger.claims.filter(
           (claim) => claim.ticket_id === recoveryLease.ticket_id && claim.status === 'active',
         );
+
         expect(recoveryClaims).toHaveLength(1);
         expect(recoveryClaims[0]).toMatchObject({
           work_id: recoveryWork.identity.work_id,
@@ -9972,6 +11039,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(recoveryScope);
         const recoveryExpiresAt = Date.parse(recoveryTicket.expires_at) + 1;
         expect(Number.isFinite(recoveryExpiresAt)).toBe(true);
+
         try {
           setSystemTime(new Date(recoveryExpiresAt));
           await assert.rejects(
@@ -9992,6 +11060,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 code: 'GAP-VIDA-RUN-CONTEXT-001',
                 message: 'Expired recovery requires the existing attributable source authority.',
               });
+
               return true;
             },
           );
@@ -10000,6 +11069,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const nullSourceScopeJournal = { ...recoveryJournal.state, source_scope: null };
           const journalDatabase = openAdmittedWorkspaceDatabase(root, databaseRelativePath, workspaceId, false);
           let resealOutcome: DatabaseWorkOutcome<number>;
+
           try {
             const update = journalDatabase
               .query(
@@ -10015,10 +11085,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 recoveryJournal.version.revision,
                 recoveryJournal.version.digest,
               );
+
             resealOutcome = { ok: true, value: update.changes };
           } catch (error) {
             resealOutcome = { ok: false, error };
           }
+
           expect(
             finishWorkspaceDatabaseClose(
               journalDatabase,
@@ -10027,10 +11099,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               'Null source-scope Journal reseal and database close failed',
             ),
           ).toBe(1);
+
           const nullSourceScopeVersion = {
             revision: recoveryJournal.version.revision + 1,
             digest: canonicalJsonDigest(nullSourceScopeJournal),
           };
+
           const beforeNullSourceScopeRecovery = inspectClaimProjection();
           expect(beforeNullSourceScopeRecovery.journals[0]?.version).toEqual(nullSourceScopeVersion);
           expect(beforeNullSourceScopeRecovery.journals[0]?.state.source_scope).toBeNull();
@@ -10052,6 +11126,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 code: 'GAP-VIDA-RUN-CONTEXT-001',
                 message: 'Expired recovery source scope is unavailable.',
               });
+
               return true;
             },
           );
@@ -10059,6 +11134,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           setSystemTime();
         }
+
         completed = true;
       } finally {
         if (completed && !fixture.hasUnknown()) rmSync(root, { recursive: true, force: true });
@@ -10073,6 +11149,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let root: string | undefined;
       let completed = false;
       let pendingIssue = false;
+
       try {
         const fixture = await createInitialSourceWorkFixture({
           onRoot: (value) => (root = value),
@@ -10080,6 +11157,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           configure: (config) => {
             const task = config.workflows.task_execution;
             assert.ok(task);
+
             const configured = {
               ...config,
               workflows: {
@@ -10094,9 +11172,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 },
               },
             };
+
             if (!sourceProject && root) {
               const schema = readFileSync(path.join(packageRoot, 'schemas/runtime-initialization.v1.schema.json'));
               const initializationPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
+
               const initialization: RuntimeInitializationReceipt = {
                 schema: 'RuntimeInitialization/v1',
                 version: 1,
@@ -10112,18 +11192,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 templates: fixtureInitializationTemplates(root, packageRoot),
                 created_at: new Date().toISOString(),
               };
+
               mkdirSync(path.dirname(initializationPath), { recursive: true });
               writeFileSync(initializationPath, record(initialization), { flag: 'wx' });
             }
+
             return configured;
           },
         });
+
         const f = fixture;
         await withWorkspaceDatabaseCloseAsync(
           f,
           async () => {
             assert.ok(f.store && f.ledger && f.bridge);
             const input = admittedInput(f);
+
             if (!sourceProject) await bindRuntimeInitialization(f.root, f.store);
             const args = initialSourceRunArguments(f);
             const originalHistory = parseTestRunPayload(await runSuccessfully(args));
@@ -10131,29 +11215,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const beforeIssue = f.ledger.resume(f.identity.work_id, 1);
             assert.ok(beforeIssue);
             expect(beforeIssue.state.items.map((item) => item.request.stage_id)).toEqual(['synthesize_task']);
+
             const expected = (version: StateVersion) => [
               '--expected-revision',
               String(version.revision),
               '--expected-digest',
               version.digest,
             ];
+
             pendingIssue = true;
+
             const issued = parseTestRunPayload(
               await runSuccessfully([...args, ...expected(beforeIssue.version), '--issue-wave', 'true']),
             );
+
             expect(issued.status).toBe('wave_issued');
             const actions = requireIssuedActions(issued);
             expect(actions).toHaveLength(1);
             const action = actions[0]!;
             assert.ok(typeof action.issue_id === 'string');
             expect(action.request.stage_id).toBe('synthesize_task');
+
             const stage = f.config.workflows.task_execution?.stages.find(
               (entry) => entry.id === action.request.stage_id,
             );
+
             assert.ok(stage);
             expect(stage.produces).not.toContain('ResearchResult/v1');
             expect(stage.produces).not.toContain('ResearchSynthesis/v1');
             const summary = 'Controlled readonly task synthesis; no external dispatch';
+
             const report: SessionBridgeObservation = {
               schema: 'VidaSessionObservation/v1',
               action_id: action.request.action_id,
@@ -10165,8 +11256,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               output_digest: canonicalJsonDigest(summary),
               evidence_refs: ['local://fixture/readonly-synthesis'],
             };
+
             const reportPath = path.join(f.root, 'readonly-synthesis-report.json');
             writeFileSync(reportPath, JSON.stringify(report), { flag: 'wx' });
+
             const reported = parseTestRunPayload(
               await runSuccessfully([
                 ...args,
@@ -10175,35 +11268,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 reportPath,
               ]),
             );
+
             expect(reported.resume_status).toBe('ready');
             pendingIssue = false;
+
             if (!sourceProject) {
               const frontierJournal = f.ledger.resume(f.identity.work_id, 1);
               assert.ok(frontierJournal);
+
               const expectedFrontier = (version: StateVersion) => [
                 '--expected-revision',
                 String(version.revision),
                 '--expected-digest',
                 version.digest,
               ];
+
               const issuedFrontier = parseTestRunPayload(
                 await runSuccessfully([...args, ...expectedFrontier(frontierJournal.version), '--issue-wave', 'true']),
               );
+
               expect(issuedFrontier.status).toBe('wave_issued');
               const frontierActions = requireIssuedActions(issuedFrontier);
               expect(frontierActions.length).toBeGreaterThan(0);
               let frontierVersion = requireStateVersion(issuedFrontier.state_version);
               const frontierReportPath = path.join(f.root, 'readonly-frontier-report.json');
               const expiredAt = expiredOwnerTime(f);
+
               try {
                 for (const [index, item] of frontierActions.entries()) {
                   assert.ok(typeof item.issue_id === 'string');
                   const work = requireFixtureWorkState(f.store, f.identity);
+
                   const preparationKind =
                     item.action.role === 'source-planner' ? 'source_plan' : 'implementation_policy';
+
                   const mechanic = preparationKind === 'source_plan' ? 'scope_acceptance_trace' : 'root_cause_owner';
                   const evidenceRef = preparationKind === 'source_plan' ? 'source-plan.md' : 'security-review.md';
                   const agentId = `fixture:${item.action.role}`;
+
                   const summary = JSON.stringify({
                     schema: 'LifecyclePreparationObservation/v1',
                     record_id: `fixture:preparation-gap-${index}`,
@@ -10227,6 +11329,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                     ],
                     gaps: ['Preparation remains a GAP.'],
                   });
+
                   const frontierObservation: SessionBridgeObservation = {
                     schema: 'VidaSessionObservation/v1',
                     action_id: item.request.action_id,
@@ -10238,18 +11341,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                     output_digest: canonicalJsonDigest(summary),
                     evidence_refs: [evidenceRef],
                   };
+
                   writeFileSync(frontierReportPath, JSON.stringify(frontierObservation), {
                     flag: index === 0 ? 'wx' : 'w',
                   });
                   const reportArgs = [...args, ...expectedFrontier(frontierVersion), '--report', frontierReportPath];
+
                   if (index === frontierActions.length - 1) {
                     let resumeFailure: unknown;
                     const originalOpen = MastraSessionBridge.open.bind(MastraSessionBridge);
+
                     const openSpy = spyOn(MastraSessionBridge, 'open').mockImplementation(async (...openArgs) => {
                       const opened = await originalOpen(...openArgs);
                       const originalResume = opened.resume.bind(opened);
                       opened.resume = async (...resumeArgs) => {
                         setSystemTime(new Date(expiredAt));
+
                         try {
                           return await originalResume(...resumeArgs);
                         } catch (error) {
@@ -10257,8 +11364,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                           throw error;
                         }
                       };
+
                       return opened;
                     });
+
                     try {
                       const recovered = parseTestRunPayload(await runSuccessfully(reportArgs));
                       expect(resumeFailure).toMatchObject({
@@ -10281,6 +11390,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               } finally {
                 setSystemTime();
               }
+
               const reportedFrontier = f.ledger.resume(f.identity.work_id, 1);
               assert.ok(reportedFrontier);
               expect(reportedFrontier.state.items.map((item) => item.observation?.status)).toEqual(
@@ -10296,6 +11406,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(
                 reportedFrontier.state.items.map((item) => {
                   assert.ok(item.observation);
+
                   return requireRecord(JSON.parse(item.observation.summary), 'Preparation observation').status;
                 }),
               ).toEqual(frontierActions.map(() => 'gap'));
@@ -10307,10 +11418,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 frontierActions.map((item) => item.request.action_id),
               );
             }
+
             const databaseRelative = path
               .relative(f.root, sessionHandoffDatabasePath(f.root, f.config))
               .split(path.sep)
               .join('/');
+
             const workspaceId = deriveWorkspaceId(f.config.repository.repository_id, f.root);
             const before = inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId);
             expect(before.work).toHaveLength(1);
@@ -10334,6 +11447,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   item.research_normalization === undefined,
               ),
             ).toBe(true);
+
             if (sourceProject)
               expect(journal.state.items.every((item) => item.issue_id === null && item.observation === null)).toBe(
                 true,
@@ -10350,6 +11464,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(engineBefore.step_id).toBe(journal.state.step_id);
             expect(engineBefore.requests).toEqual(journal.state.items.map((item) => item.request));
             assert.ok(before.ledger_version);
+
             const request = {
               schema: 'CompletedReadonlyReleaseRequest/v1',
               workspace_id: workspaceId,
@@ -10362,9 +11477,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               userRequestPointer: 'fixture:completed-readonly-inspect',
               requestIntent: 'linked_correction',
             };
+
             const requestPath = path.join(f.root, 'readonly-release-request.json');
             const requestBytes = Buffer.from(JSON.stringify(request));
             writeFileSync(requestPath, requestBytes, { flag: 'wx' });
+
             const inspectArgs = [
               '--release-completed-readonly',
               'true',
@@ -10375,6 +11492,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               '--request',
               'readonly-release-request.json',
             ];
+
             if (missingCurrentHostTable) {
               const fixtureDatabase = f.database;
               assert.ok(fixtureDatabase);
@@ -10395,8 +11513,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(
                 existsSync(path.join(f.root, 'readonly-release-plan-' + selected.identity.work_id + '.json')),
               ).toBe(false);
+
               return;
             }
+
             const result = requireRecord(await runSuccessfully(inspectArgs), 'Readonly release inspection');
             expect(result.status).toBe('readonly_release_inspected');
             expect(result.rights_granted).toBe(false);
@@ -10405,8 +11525,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(readFileSync(requestPath)).toEqual(requestBytes);
             expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(before);
             expect(await f.bridge.snapshot()).toEqual(engineBefore);
+
             if (!sourceProject) {
               const nextWorkBytes = Buffer.from(JSON.stringify({ ...request, requestIntent: 'next_work' }));
+
               try {
                 writeFileSync(requestPath, nextWorkBytes);
                 const nextWork = requireRecord(await runSuccessfully(inspectArgs), 'Next-work readonly inspection');
@@ -10420,8 +11542,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               } finally {
                 writeFileSync(requestPath, requestBytes);
               }
+
               expect(readFileSync(requestPath)).toEqual(requestBytes);
             }
+
             const historicalRequestPath = path.join(f.root, 'historical-readonly-request.json');
             const historyPath = path.join(f.root, 'original-readonly-history.json');
             const baselinePath = path.join(f.root, 'original-readonly-config.yaml');
@@ -10442,6 +11566,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             writeFileSync(baselinePath, readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')), {
               flag: 'wx',
             });
+
             const historicalArgs = [
               '--release-historical-owner',
               'true',
@@ -10458,6 +11583,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               '--context-history',
               'original-readonly-history.json',
             ];
+
             const preservedPaths = [
               historicalRequestPath,
               baselinePath,
@@ -10470,7 +11596,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               path.join(f.root, f.intakePath),
               path.join(f.root, f.rawIntakePath),
             ];
+
             const preservedBytes = preservedPaths.map((file) => readFileSync(file));
+
             const assertHistoricalInputsUnchanged = () => {
               expect(preservedPaths.map((file) => readFileSync(file))).toEqual(preservedBytes);
               assert.deepEqual(
@@ -10478,6 +11606,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 f.originalSource,
               );
             };
+
             if (sourceProject) {
               const historical = requireRecord(await runSuccessfully(historicalArgs), 'Historical owner inspection');
               expect(historical.status).toBe('historical_owner_release_inspected');
@@ -10499,6 +11628,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   'vida runtime-config rebind: historical baseline is not the local accepted Source configuration',
               });
             }
+
             expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(before);
             expect(await f.bridge.snapshot()).toEqual(engineBefore);
             assertHistoricalInputsUnchanged();
@@ -10510,6 +11640,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(foreignContexts[0].digest).not.toBe(
               historicalConfiguredContexts(originalHistory.next_actions as unknown[])[0]?.digest,
             );
+
             try {
               const foreignHistoryBytes = Buffer.from(JSON.stringify(foreignHistory));
               writeFileSync(historyPath, foreignHistoryBytes);
@@ -10521,8 +11652,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             } finally {
               writeFileSync(historyPath, historyBytes);
             }
+
             expect(readFileSync(historyPath)).toEqual(historyBytes);
             expect(existsSync(path.join(f.root, result.plan_ref))).toBe(false);
+
             try {
               for (const field of ['expectedWork', 'expectedLedger'] as const) {
                 writeFileSync(
@@ -10540,7 +11673,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             } finally {
               writeFileSync(requestPath, requestBytes);
             }
+
             expect(readFileSync(requestPath)).toEqual(requestBytes);
+
             if (!sourceProject) {
               const modeArgs = (mode: string) => [...inspectArgs.slice(0, 3), mode, ...inspectArgs.slice(4)];
               const planned = requireRecord(await runSuccessfully(modeArgs('plan')), 'Readonly release plan');
@@ -10563,10 +11698,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               assert.ok(ownerBeforeRelease.work && ownerBeforeRelease.ledger);
               const lease = ownerBeforeRelease.work.lease;
               assert.ok(lease);
+
               const releaseResult = requireRecord(
                 await runSuccessfully(modeArgs('apply')),
                 'Readonly release apply result',
               );
+
               expect(releaseResult).toMatchObject({
                 status: 'completed_readonly_owner_released',
                 rights_granted: false,
@@ -10591,13 +11728,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(ownerAfterRelease.work.execution.assignment_attempts).toEqual(
                 ownerBeforeRelease.work.execution.assignment_attempts,
               );
+
               const ledgerBeforeRelease = ownerBeforeRelease.ledger,
                 ledgerAfterRelease = ownerAfterRelease.ledger,
                 releaseOperations = ledgerAfterRelease.operations.slice(ledgerBeforeRelease.operations.length),
                 releasedTicketIds = new Set(releaseOperations.map((operation) => operation.ticket_id));
+
               const activeLeaseClaims = ledgerBeforeRelease.claims.filter(
                 (claim) => claim.ticket_id === lease.ticket_id && claim.status === 'active',
               );
+
               expect(activeLeaseClaims).toHaveLength(1);
               expect(ledgerAfterRelease.revision).toBe(ledgerBeforeRelease.revision + 1);
               expect(ledgerAfterRelease.tickets).toHaveLength(ledgerBeforeRelease.tickets.length);
@@ -10609,6 +11749,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(new Set(releaseOperations.map((operation) => operation.ticket_id)).size).toBe(
                 releaseOperations.length,
               );
+
               for (const operation of releaseOperations) {
                 const priorTicket = ledgerBeforeRelease.tickets.find((item) => item.ticket_id === operation.ticket_id);
                 assert.ok(priorTicket);
@@ -10625,11 +11766,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   decision_pointer: request.userRequestPointer,
                 });
               }
+
               for (const previousTicket of ledgerBeforeRelease.tickets) {
                 const currentTicket = ledgerAfterRelease.tickets.find(
                   (item) => item.ticket_id === previousTicket.ticket_id,
                 );
+
                 assert.ok(currentTicket);
+
                 if (releasedTicketIds.has(previousTicket.ticket_id))
                   expect(currentTicket).toEqual({
                     ...previousTicket,
@@ -10640,19 +11784,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   });
                 else expect(currentTicket).toEqual(previousTicket);
               }
+
               for (const [index, previousClaim] of ledgerBeforeRelease.claims.entries()) {
                 const currentClaim = ledgerAfterRelease.claims[index];
                 assert.ok(currentClaim);
+
                 if (previousClaim.ticket_id === lease.ticket_id && previousClaim.status === 'active') {
                   expect(currentClaim.status).toBe('released');
+
                   const restoredClaim: typeof previousClaim = {
                     ...currentClaim,
                     status: previousClaim.status,
                     renewed_at: previousClaim.renewed_at,
                   };
+
                   expect(restoredClaim).toEqual(previousClaim);
                 } else expect(currentClaim).toEqual(previousClaim);
               }
+
               const restoredLedger: typeof ledgerBeforeRelease = {
                 ...ledgerAfterRelease,
                 revision: ledgerBeforeRelease.revision,
@@ -10660,17 +11809,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   if (!releasedTicketIds.has(ticket.ticket_id)) return ticket;
                   const previous = ledgerBeforeRelease.tickets.find((entry) => entry.ticket_id === ticket.ticket_id);
                   assert.ok(previous);
+
                   return previous;
                 }),
                 claims: ledgerAfterRelease.claims.map((claim, index) => {
                   const previous = ledgerBeforeRelease.claims[index];
                   assert.ok(previous);
+
                   return previous.ticket_id === lease.ticket_id && previous.status === 'active'
                     ? { ...claim, status: previous.status, renewed_at: previous.renewed_at }
                     : claim;
                 }),
                 operations: ledgerBeforeRelease.operations,
               };
+
               expect(restoredLedger).toEqual(ledgerBeforeRelease);
               const afterRelease = inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId);
               expect(afterRelease.work[0]!.state).toEqual(ownerAfterRelease.work);
@@ -10686,15 +11838,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 await runSuccessfully(modeArgs('resume')),
                 'Readonly release resume result',
               );
+
               expect(resumed).toEqual(releaseResult);
               expect(f.store.readHostStateSnapshot(f.identity)).toEqual(ownerAfterRelease);
               expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(afterRelease);
               expect(await f.bridge.snapshot()).toEqual(engineBefore);
               expect(preservedPaths.map((file) => readFileSync(file))).toEqual(preservedBytes);
+
               const retried = requireRecord(
                 await runSuccessfully(modeArgs('resume')),
                 'Readonly release idempotent retry result',
               );
+
               expect(retried).toEqual(resumed);
               expect(f.store.readHostStateSnapshot(f.identity)).toEqual(ownerAfterRelease);
               expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(afterRelease);
@@ -10730,27 +11885,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let completed = false;
       let pendingNativeIssue = false;
       const failures: unknown[] = [];
+
       try {
         fixture = await createInitialSourceWorkFixture({
           researchSynthesis: true,
           configure: (config) => {
             const contextSource = config.knowledge.sources.find((source) => source.id === 'project-context');
+
             if (!contextSource || contextSource.kind !== 'local' || contextSource.location !== 'AGENT.sidecar.md')
               throw new Error('Configured context fixture source must be its owned AGENT.sidecar.md file');
+
             const productContextSource = {
               ...contextSource,
               id: 'project-product-context',
               location: 'docs/PRODUCT.md',
             };
+
             const taskWorkflow = config.workflows.task_execution;
+
             if (!taskWorkflow) throw new Error('Configured context fixture task workflow is unavailable');
             let developerStages = 0;
+
             const stages = taskWorkflow.stages.map((stage) => {
               if (stage.id !== 'develop_task') return stage;
               developerStages += 1;
+
               return { ...stage, context_source_ids: [contextSource.id, productContextSource.id] };
             });
+
             if (developerStages !== 1) throw new Error('Configured context fixture developer stage is ambiguous');
+
             return {
               ...config,
               knowledge: {
@@ -10768,15 +11932,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const sourceFixture = fixture;
         const input = admittedInput(sourceFixture);
         assert.ok(sourceFixture.store && sourceFixture.bridge && sourceFixture.ledger);
+
         const configuredSynthesis = sourceFixture.config.workflows.task_execution?.stages.find(
           (stage) => stage.id === 'synthesize_task',
         );
+
         assert.ok(configuredSynthesis);
         expect(configuredSynthesis.produces).toContain('ResearchSynthesis/v1');
         await bindControlledRuntimeInitialization(sourceFixture.root, sourceFixture.config, sourceFixture.store);
+
         const produced = await prepareNativeUnnormalizedSynthesis(sourceFixture, {
           stopBeforeSynthesisReport: true,
         });
+
         expect(produced.originalItem.request.stage_id).toBe('synthesize_task');
         expect(produced.originalItem.observation).toBeNull();
         const synthesisActivation = produced.originalItem.research_activation;
@@ -10791,18 +11959,21 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const projectId = sourceFixture.identity.project_ids[0];
         assert.ok(projectId);
         const args = initialSourceRunArguments(sourceFixture);
+
         const expected = (version: StateVersion) => [
           '--expected-revision',
           String(version.revision),
           '--expected-digest',
           version.digest,
         ];
+
         const reportPath = path.join(
           sourceFixture.root,
           '.agent/work',
           sourceFixture.identity.work_id,
           'synthesis-report.json',
         );
+
         writeFileSync(reportPath, JSON.stringify(produced.synthesisReport));
         const reportBytes = readFileSync(reportPath);
         expect(reportBytes.length).toBeLessThanOrEqual(32 * 1024);
@@ -10820,6 +11991,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         sessionLedger = openConfiguredMastraSessionLedger(sourceFixture.root);
         const reportedWork = sessionLedger.hostState.readHostStateSnapshot(sourceFixture.identity).work;
         assert.ok(reportedWork);
+
         const publicInput = {
           args,
           publicRun: runSuccessfully,
@@ -10829,6 +12001,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           attempt: 1,
           work: reportedWork,
         };
+
         const beforePrewriter = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(beforePrewriter);
         expect(beforePrewriter.state.items.length).toBeGreaterThan(0);
@@ -10856,33 +12029,42 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const databaseRelativePath = sessionHandoffDatabaseRelativePath(sourceFixture.config);
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
         const inspected = inspectHostWorkspaceDatabase(sourceFixture.root, databaseRelativePath, workspaceId);
+
         const persistedWork = inspected.work.find(
           (entry) => entry.identity.work_id === sourceFixture.identity.work_id,
         )?.state;
+
         const persistedJournal = inspected.journals.find(
           (entry) => entry.work_id === sourceFixture.identity.work_id && entry.attempt === 1,
         )?.state;
+
         const persistedLedger = inspected.ledger;
         assert.ok(persistedWork && persistedJournal && persistedLedger);
         const priorWriterLease = persistedWork.lease;
         assert.ok(priorWriterLease);
+
         const priorWriterTicket = persistedLedger.tickets.find(
           (ticket) => ticket.ticket_id === priorWriterLease.ticket_id,
         );
+
         assert.ok(priorWriterTicket);
         expect(priorWriterTicket.status).toBe('active');
         expect(priorWriterTicket.thread_id).toBe(priorWriterLease.thread_id);
         expect(priorWriterTicket.generation).toBe(priorWriterLease.generation);
         expect(priorWriterTicket.source_revision).toBe(persistedWork.binding.work_source_revision);
         expect(persistedWork.binding.work_source_revision).toBe(sourceFixture.originalSource.digest);
+
         const writerResources = [
           ...persistedWork.binding.implementation_paths.map((implementationPath) => 'file:' + implementationPath),
           ...priorWriterTicket.exclusive_resources.filter((resource) => !resource.startsWith('file:')),
         ].sort();
+
         expect(priorWriterTicket.exclusive_resources.some((resource) => resource.startsWith('file:'))).toBe(false);
+
         const completedSynthesis = persistedJournal.completed
           .flatMap((wave) => wave.items)
           .find((item) => item.request.action_id === produced.originalItem.request.action_id);
+
         assert.ok(completedSynthesis);
         expect(completedSynthesis.observation).toEqual(produced.synthesisReport);
         const plan = completedSynthesis.research_normalization;
@@ -10898,6 +12080,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           true,
         );
         expect(plan.record_path.endsWith('.synthesis.json')).toBe(true);
+
         const synthesisArtifacts = persistedWork.artifacts.filter(
           (artifact) =>
             artifact.schema === produced.validatedSynthesis.schema &&
@@ -10905,6 +12088,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             artifact.path === plan.record_path &&
             artifact.sha256 === plan.record_sha256,
         );
+
         expect(synthesisArtifacts).toHaveLength(1);
         const synthesisArtifact = synthesisArtifacts[0];
         assert.ok(synthesisArtifact);
@@ -10928,10 +12112,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(developerItem);
         const implementationPaths = reportedWork.lifecycle.scope.implementation_paths;
         expect(implementationPaths.length).toBeGreaterThan(0);
+
         const implementationBytes = implementationPaths.map(
           (implementationPath) =>
             [implementationPath, readFileSync(path.join(sourceFixture.root, implementationPath))] as const,
         );
+
         const contextSourceBytes = readFileSync(path.join(sourceFixture.root, 'AGENT.sidecar.md'));
         const productContextBytes = readFileSync(path.join(sourceFixture.root, 'docs/PRODUCT.md'));
         const contextSourceSha256 = createHash('sha256').update(contextSourceBytes).digest('hex');
@@ -10939,13 +12125,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const issueArgs = [...args, ...expected(current.version), '--issue-wave', 'true'];
         pendingNativeIssue = true;
         const issuedValue = await runSuccessfully(issueArgs);
+
         const issueResponsePath = path.join(
           sourceFixture.root,
           '.agent/work',
           sourceFixture.identity.work_id,
           'developer-issue-return.json',
         );
+
         const issueResponseBytes = `${JSON.stringify(issuedValue, null, 2)}\n`;
+
         if (Buffer.byteLength(issueResponseBytes) > 32 * 1024)
           throw new Error('Public developer issue response exceeds the bounded retained evidence size');
         writeDurable(issueResponsePath, issuedValue);
@@ -11036,9 +12225,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const issuedJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(issuedJournal);
         expect(issued.state_version).toEqual(issuedJournal.version);
+
         const pendingDeveloper = issuedJournal.state.items.find(
           (item) => item.request.action_id === developerItem.request.action_id,
         );
+
         assert.ok(pendingDeveloper);
         const hostReservation = pendingDeveloper.host_reservation;
         assert.ok(hostReservation);
@@ -11098,16 +12289,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(issuedLedger.claims.filter((claim) => claim.ticket_id === activeWriterTicket.ticket_id)).toEqual([
           activeWriterClaim,
         ]);
+
         const releasedPriorTicket = issuedLedger.tickets.find(
           (ticket) => ticket.ticket_id === priorWriterTicket.ticket_id,
         );
+
         assert.ok(releasedPriorTicket);
         expect(releasedPriorTicket.status).toBe('released');
         expect(releasedPriorTicket.active_resources).toEqual([]);
         expect(issuedWork.lease).toEqual(issuedLease);
+
         const startedAttempt = issuedWork.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === developerHostAttemptId,
         );
+
         assert.ok(startedAttempt);
         expect(startedAttempt).toEqual(hostReservation.receipt.attempt);
         expect(startedAttempt.status).toBe('started');
@@ -11127,10 +12322,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             revision: expectedWorkRevision,
           },
         });
+
         for (const [implementationPath, bytes] of implementationBytes)
           expect(readFileSync(path.join(sourceFixture.root, implementationPath))).toEqual(bytes);
 
         const syntheticSummary = 'Controlled unit-test observation; no developer was dispatched.';
+
         const syntheticObservation = {
           schema: 'VidaSessionObservation/v1',
           action_id: issuedDeveloper.request.action_id,
@@ -11144,12 +12341,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           output_digest: canonicalJsonDigest(syntheticSummary),
           evidence_refs: ['fixture:synthetic-unit-observation'],
         } satisfies SessionBridgeObservation;
+
         const syntheticReportPath = path.join(
           sourceFixture.root,
           '.agent/work',
           sourceFixture.identity.work_id,
           'controlled-developer-report.json',
         );
+
         writeDurable(syntheticReportPath, syntheticObservation);
         const reportExpected = expected(issuedJournal.version);
         const reportArgs = [...args, ...reportExpected, '--report', syntheticReportPath];
@@ -11166,17 +12365,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             code: 'GAP-VIDA-RUN-CONTEXT-001',
             message: 'Configured context changed outside the admitted native output.',
           });
+
           return true;
         });
         expect(sessionLedger.hostState.readHostStateSnapshot(sourceFixture.identity)).toEqual(beforeRefusalHost);
         const afterRefusalJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(afterRefusalJournal);
         expect(afterRefusalJournal).toEqual(beforeRefusalJournal);
+
         const afterRefusalDatabase = inspectHostWorkspaceDatabase(
           sourceFixture.root,
           databaseRelativePath,
           workspaceId,
         );
+
         expect(afterRefusalDatabase).toEqual(driftedDatabase);
         writeFileSync(path.join(sourceFixture.root, 'AGENT.sidecar.md'), contextSourceBytes);
         expect(readFileSync(path.join(sourceFixture.root, 'docs/PRODUCT.md'))).toEqual(changedProductBytes);
@@ -11185,28 +12387,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(acceptedRaw.completed_observations).toContainEqual(syntheticObservation);
         const acceptedJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(acceptedJournal);
+
         const completedDeveloper = acceptedJournal.state.completed
           .flatMap((wave) => wave.items)
           .find((item) => item.request.action_id === issuedDeveloper.request.action_id);
+
         assert.ok(completedDeveloper);
         expect(completedDeveloper.issue_id).toBe(developerIssueId);
         expect(completedDeveloper.observation).toEqual(syntheticObservation);
         const acceptedHost = sessionLedger.hostState.readHostStateSnapshot(sourceFixture.identity);
         assert.ok(acceptedHost.work && acceptedHost.ledger);
+
         const completedAttempt = acceptedHost.work.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === developerHostAttemptId,
         );
+
         assert.ok(completedAttempt);
         expect(completedAttempt.status).toBe('completed');
         assert.ok(acceptedHost.work.lease);
+
         const executionTicket = acceptedHost.ledger.tickets.find(
           (ticket) => ticket.ticket_id === acceptedHost.work?.lease?.ticket_id,
         );
+
         assert.ok(executionTicket);
         expect(executionTicket.exclusive_resources).toEqual(['execution:' + sourceFixture.identity.work_id]);
+
         const releasedWriterTicket = acceptedHost.ledger.tickets.find(
           (ticket) => ticket.ticket_id === issuedLease.ticket_id,
         );
+
         assert.ok(releasedWriterTicket);
         expect(releasedWriterTicket.status).toBe('released');
         expect(releasedWriterTicket.active_resources).toEqual([]);
@@ -11214,16 +12424,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         pendingNativeIssue = false;
         const validationVersion = acceptedJournal.version;
         pendingNativeIssue = true;
+
         const validationRaw = requireRecord(
           await runSuccessfully([...args, ...expected(validationVersion), '--issue-wave', 'true']),
           'Issued validation wave',
         );
+
         const validationIssued = parseTestRunPayload(validationRaw);
         expect(validationIssued.status).toBe('wave_issued');
         const validationActions = requireIssuedActions(validationIssued);
         expect(validationActions).toHaveLength(2);
         expect(validationActions.every((item) => item.request.stage_id === 'validate_focused')).toBe(true);
         assert.ok(Array.isArray(validationRaw.issued_actions));
+
         for (const rawAction of validationRaw.issued_actions) {
           const issuedAction = requireRecord(rawAction, 'Issued validation action');
           const implementation = requireRecord(issuedAction.implementation_result, 'Issued implementation result');
@@ -11235,6 +12448,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             changed_paths: ['docs/PRODUCT.md'],
           });
         }
+
         const validationJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(validationJournal);
         expect(validationIssued.state_version).toEqual(validationJournal.version);
@@ -11246,13 +12460,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(afterValidationIssue.work.execution.assignment_attempts).toEqual(
           acceptedHost.work.execution.assignment_attempts,
         );
+
         const validationTicket = afterValidationIssue.ledger.tickets.find(
           (ticket) => ticket.ticket_id === afterValidationIssue.work?.lease?.ticket_id,
         );
+
         assert.ok(validationTicket);
         expect(validationTicket.exclusive_resources).toEqual(['execution:' + sourceFixture.identity.work_id]);
         expect(validationRaw.validation_receipt_statuses).toEqual([]);
         let validatorVersion = validationJournal.version;
+
         for (const item of validationActions) {
           const summary = JSON.stringify({
             schema: 'VidaValidatorVerdict/v1',
@@ -11260,6 +12477,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             findings: [],
             evidence_refs: ['local://fixture/controlled-validator-result'],
           });
+
           const observation = {
             schema: 'VidaSessionObservation/v1',
             action_id: item.request.action_id,
@@ -11271,28 +12489,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             output_digest: canonicalJsonDigest(summary),
             evidence_refs: ['local://fixture/controlled-validator-result'],
           };
+
           const reportFile = path.join(sourceFixture.root, `validator-${item.request.assignment_index}.json`);
           writeFileSync(reportFile, JSON.stringify(observation), { flag: 'wx' });
+
           const reported = parseTestRunPayload(
             await runSuccessfully([...args, ...expected(validatorVersion), '--report', reportFile]),
           );
+
           validatorVersion = requireStateVersion(reported.state_version);
           const observedJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
           assert.ok(observedJournal);
+
           const observedItems: readonly unknown[] = [
             ...observedJournal.state.items,
             ...observedJournal.state.completed.flatMap((wave) => wave.items),
           ];
+
           const observedItem = requireRecord(
             observedItems.find((candidate) => {
               const entry = requireRecord(candidate, 'Observed validator journal item');
+
               return requireRecord(entry.request, 'Observed validator request').action_id === item.request.action_id;
             }),
             'Matching observed validator journal item',
           );
+
           expect(observedItem.issue_id).toBe(item.issue_id);
           expect(observedItem.observation).toEqual(observation);
         }
+
         pendingNativeIssue = false;
         const nextJournal = sessionLedger.resume(sourceFixture.identity.work_id, 1);
         assert.ok(nextJournal);
@@ -11302,14 +12528,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const stage = sourceFixture.config.workflows.task_execution?.stages.find(
               (entry) => entry.id === item.request.stage_id,
             );
+
             return stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1');
           }),
         ).toBe(true);
         pendingNativeIssue = true;
+
         const testerRaw = requireRecord(
           await runSuccessfully([...args, ...expected(validatorVersion), '--issue-wave', 'true']),
           'Issued tester with observed validation receipts',
         );
+
         expect(testerRaw.status).toBe('wave_issued');
         const testerActions = requireIssuedActions(parseTestRunPayload(testerRaw));
         expect(testerActions).toHaveLength(nextJournal.state.items.length);
@@ -11326,6 +12555,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(receipt.verdict).toBe('pass');
               expect(receipt.implementation_fingerprint).toBe(acceptedJournal.state.source_scope?.digest);
               assert.equal(typeof receipt.validator_role, 'string');
+
               return receipt.validator_role;
             })
             .sort((left, right) => String(left).localeCompare(String(right))),
@@ -11337,15 +12567,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         if (sessionLedger) {
           const ledgerToClose = sessionLedger;
           sessionLedger = undefined;
+
           try {
             ledgerToClose.close();
           } catch (error) {
             failures.push(error);
           }
         }
+
         if (fixture) {
           const ownerToClose = fixture;
           fixture = undefined;
+
           try {
             await ownerToClose.close();
           } catch (error) {
@@ -11353,13 +12586,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           }
         }
       }
+
       if (failures.length > 0 || !completed) {
         if (root) process.stderr.write(`Retained failed native synthesis CLI fixture: ${root}\n`);
+
         if (failures.length === 1) throw failures[0];
+
         if (failures.length > 1)
           throw new AggregateError(failures, 'Native synthesis CLI operation or resource close failed');
         throw new Error('Native synthesis CLI fixture did not complete');
       }
+
       if (root && pendingNativeIssue)
         process.stderr.write(
           JSON.stringify({
@@ -11378,6 +12615,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let observerLedger: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined;
       let completed = false;
       const failures: unknown[] = [];
+
       try {
         fixture = await createInitialSourceWorkFixture({
           cooperativeSynthesis: true,
@@ -11399,6 +12637,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const oldItem = pausedFixture.item;
         const oldActionId = oldItem.request.action_id;
         const oldIssueId = pausedFixture.issueId;
+
         const repair = [
           '--kind',
           'readonly-dispatch',
@@ -11423,19 +12662,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--native-handle',
           pausedFixture.plan.prior_native_handle,
         ];
+
         const planned = requireRecord(
           await runReconcileArtifacts(['--mode', 'plan', ...repair]),
           'readonly repair plan',
         );
+
         expect(planned.status).toBe('planned');
+
         const applied = requireRecord(
           await runReconcileArtifacts(['--mode', 'apply', ...repair.slice(0, 6)]),
           'readonly repair apply',
         );
+
         expect(applied.status).toBe('prepared');
         expect(applied.old_issue_outcome).toBe('unknown');
 
         await sourceFixture.close();
+
         const args = [
           '--project-root',
           sourceFixture.root,
@@ -11460,21 +12704,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--workflow',
           initial.work.binding.workflow_id,
         ];
+
         const expected = (version: StateVersion) => [
           '--expected-revision',
           String(version.revision),
           '--expected-digest',
           version.digest,
         ];
+
         const issuedRaw = requireRecord(
           await run([...args, ...expected(pausedFixture.journal.version), '--issue-wave', 'true']),
           'issued readonly replacement',
         );
+
         const issued = parseTestRunPayload({
           schema: issuedRaw.schema,
           status: issuedRaw.status,
           state_version: issuedRaw.state_version,
         });
+
         assert.ok(Array.isArray(issuedRaw.issued_actions));
         expect(issuedRaw.issued_actions).toHaveLength(1);
         const replacement = requireRecord(issuedRaw.issued_actions[0], 'readonly replacement action');
@@ -11487,6 +12735,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(replacementRequest.stage_id).toBe('research_parallel');
         expect(replacement.instruction_activation).toBeDefined();
         const sourceId = 'replacement-admitted-source';
+
         const output = {
           schema: 'VidaResearchObservationOutput/v1',
           topic: 'Replacement read-only research',
@@ -11550,7 +12799,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
           readiness: 'informational',
         };
+
         const summary = JSON.stringify(output);
+
         const reportPath = path.join(
           sourceFixture.root,
           '.agent',
@@ -11558,6 +12809,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           sourceFixture.identity.work_id,
           'replacement-report.json',
         );
+
         const observation = (reportSummary: string): SessionBridgeObservation => ({
           schema: 'VidaSessionObservation/v1',
           action_id: replacementActionId,
@@ -11569,6 +12821,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           output_digest: canonicalJsonDigest(reportSummary),
           evidence_refs: [sourceId],
         });
+
         const foreignReportPath = path.join(path.dirname(reportPath), 'replacement-foreign-report.json');
         writeFileSync(
           foreignReportPath,
@@ -11576,12 +12829,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           { flag: 'wx' },
         );
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
+
         const databaseRelativePath = path.relative(
           sourceFixture.root,
           sessionHandoffDatabasePath(sourceFixture.root, sourceFixture.config),
         );
+
         const inspectReplacementState = () =>
           inspectHostWorkspaceDatabase(sourceFixture.root, databaseRelativePath, workspaceId);
+
         const beforeDenied = inspectReplacementState();
         const issuedJournal = beforeDenied.journals[0];
         const activation = issuedJournal?.state.items[0]?.research_activation;
@@ -11589,10 +12845,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(issuedJournal?.state.items[0]?.research_normalization).toBeUndefined();
         const activationHistoryFile = path.join(sourceFixture.root, activation.plan.history_path);
         const activationHistory = readFileSync(activationHistoryFile);
+
         const retrieved = requireRecord(
           await run([...args, ...expected(requireStateVersion(issued.state_version)), '--issue-wave', 'true']),
           'retrieved readonly replacement',
         );
+
         expect(retrieved.status).toBe('wave_retrieved');
         expect(retrieved.issued_actions).toEqual(issuedRaw.issued_actions);
         expect(retrieved.state_version).toEqual(issued.state_version);
@@ -11607,6 +12865,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         writeFileSync(reportPath, JSON.stringify(observation(summary)), { flag: 'wx' });
         const reportOpens = spyOn(fs, 'openSync');
         let reported: Record<string, unknown>;
+
         try {
           reported = requireRecord(
             await run([...args, ...expected(requireStateVersion(issued.state_version)), '--report', reportPath]),
@@ -11616,6 +12875,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           reportOpens.mockRestore();
         }
+
         expect(reported.status).toBe('replacement_observed');
         expect(reported.prior_issue_outcome).toBe('unknown');
         expect(reported.issued_actions).toEqual([]);
@@ -11630,10 +12890,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(replacementResult?.observation).toEqual({ ...observation(summary), action_id: oldActionId });
         const normalization = replacementResult?.research_normalization;
         assert.ok(normalization);
+
         const normalizedRecord = requireRecord(
           parseJsonUnknown(readFileSync(path.join(sourceFixture.root, normalization.record_path), 'utf8')),
           'normalized replacement research',
         );
+
         expect(normalizedRecord).toMatchObject({
           schema: 'ResearchResult/v1',
           work_item_id: sourceFixture.identity.work_id,
@@ -11654,19 +12916,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } catch (error) {
           failures.push(error);
         }
+
         try {
           await fixture?.close();
         } catch (error) {
           failures.push(error);
         }
       }
+
       if (failures.length > 0 || !completed) {
         if (root) process.stderr.write(`Retained failed readonly replacement report fixture: ${root}\n`);
+
         if (failures.length === 1) throw failures[0];
+
         if (failures.length > 1)
           throw new AggregateError(failures, 'Readonly replacement report or resource close failed');
         throw new Error('Readonly replacement public report fixture did not complete');
       }
+
       if (root)
         process.stderr.write(
           JSON.stringify({
@@ -11685,6 +12952,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let completed = false;
       const failures: unknown[] = [];
       const marker = new Error('second research activation preparation failed');
+
       try {
         fixture = await createInitialSourceWorkFixture({
           researchSynthesis: true,
@@ -11698,6 +12966,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(sourceScope && sourceFixture.store && sourceFixture.bridge && sourceFixture.ledger);
         const projectId = sourceFixture.identity.project_ids[0];
         assert.ok(projectId);
+
         const args = [
           '--project-root',
           sourceFixture.root,
@@ -11722,6 +12991,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--workflow',
           'task_execution',
         ];
+
         await bindControlledRuntimeInitialization(sourceFixture.root, sourceFixture.config, sourceFixture.store);
         const ownerToClose = fixture;
         fixture = undefined;
@@ -11733,6 +13003,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--expected-digest',
           version.digest,
         ];
+
         const prepared = parseTestRunPayload(await run(args));
         const preparedVersion = requireStateVersion(prepared.state_version);
         const databaseRelativePath = sessionHandoffDatabaseRelativePath(sourceFixture.config);
@@ -11743,11 +13014,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         activationSpy = spyOn(observedResearchActivation, 'issueObservedResearchActivation').mockImplementation(
           async (activationInput) => {
             activationCalls += 1;
+
             if (activationCalls === 2) throw marker;
+
             return await activate(activationInput);
           },
         );
         let issueFailure: unknown;
+
         try {
           await run([...args, ...expected(preparedVersion), '--issue-wave', 'true']);
         } catch (error) {
@@ -11756,13 +13030,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           activationSpy.mockRestore();
           activationSpy = undefined;
         }
+
         expect(issueFailure).toBe(marker);
         expect(activationCalls).toBe(2);
 
         const beforeRecovery = readSnapshot();
+
         const beforeJournal = beforeRecovery.journals.find(
           (entry) => entry.work_id === sourceFixture.identity.work_id && entry.attempt === 1,
         );
+
         assert.ok(beforeJournal);
         expect(beforeJournal.state.research_wave_exposure).toBe('preparing');
         expect(beforeJournal.state.items).toHaveLength(2);
@@ -11787,9 +13064,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(beforeJournal.state.items[1]?.research_activation).toBeUndefined();
         expect(beforeJournal.state.items.every((item) => item.observation === null)).toBe(true);
         expect(beforeJournal.state.items.every((item) => item.host_reservation === undefined)).toBe(true);
+
         const beforeWork = beforeRecovery.work.find(
           (entry) => entry.identity.work_id === sourceFixture.identity.work_id,
         );
+
         assert.ok(beforeWork);
         expect(beforeWork.state.execution.assignment_attempts).toEqual([]);
 
@@ -11797,6 +13076,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           await run([...args, ...expected(beforeJournal.version), '--issue-wave', 'true']),
           'Recovered public research wave result',
         );
+
         const recovered = parseTestRunPayload(recoveredRaw);
         expect(recovered.status).toBe('wave_recovered');
         expect(recovered.research_preparation_status).toBe('exposure_possible');
@@ -11804,9 +13084,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(recoveredActions).toHaveLength(2);
         expect(recoveredActions.map((action) => action.issue_id)).toEqual(originalIssueIds);
         const afterRecovery = readSnapshot();
+
         const recoveredJournal = afterRecovery.journals.find(
           (entry) => entry.work_id === sourceFixture.identity.work_id && entry.attempt === 1,
         );
+
         assert.ok(recoveredJournal);
         expect(recovered.state_version).toEqual(recoveredJournal.version);
         expect(recoveredJournal.state.research_wave_exposure).toBe('possible');
@@ -11828,11 +13110,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(afterRecovery.ledger).toEqual(beforeRecovery.ledger);
 
         let repeatedIssueFailure: unknown;
+
         try {
           await run([...args, ...expected(requireStateVersion(recovered.state_version)), '--issue-wave', 'true']);
         } catch (error) {
           repeatedIssueFailure = error;
         }
+
         expect(repeatedIssueFailure).toMatchObject({
           code: 'GAP-VIDA-RUN-EXECUTION-001',
           message:
@@ -11853,19 +13137,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } catch (error) {
           failures.push(error);
         }
+
         try {
           await fixture?.close();
         } catch (error) {
           failures.push(error);
         }
       }
+
       if (failures.length > 0 || !completed) {
         if (root) process.stderr.write(`Retained failed research preparation recovery fixture: ${root}\n`);
+
         if (failures.length === 1) throw failures[0];
+
         if (failures.length > 1)
           throw new AggregateError(failures, 'Research preparation recovery assertions or resource close failed');
         throw new Error('Research preparation recovery fixture did not complete');
       }
+
       if (root)
         process.stderr.write(
           JSON.stringify({
@@ -11881,6 +13170,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let root: string | undefined;
       let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
       let completed = false;
+
       try {
         fixture = await createInitialSourceWorkFixture({
           researchSynthesis: true,
@@ -11894,6 +13184,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(sourceScope && sourceFixture.store && sourceFixture.bridge && sourceFixture.ledger);
         const projectId = sourceFixture.identity.project_ids[0];
         assert.ok(projectId);
+
         const args = [
           '--project-root',
           sourceFixture.root,
@@ -11918,6 +13209,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--workflow',
           'task_execution',
         ];
+
         await bindControlledRuntimeInitialization(sourceFixture.root, sourceFixture.config, sourceFixture.store);
         await sourceFixture.bridge.close();
         sourceFixture.bridge = null;
@@ -11933,6 +13225,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--expected-digest',
           version.digest,
         ];
+
         const prepared = parseTestRunPayload(await run(args));
         const preparedVersion = requireStateVersion(prepared.state_version);
         const issued = parseTestRunPayload(await run([...args, ...expected(preparedVersion), '--issue-wave', 'true']));
@@ -11944,6 +13237,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
         const databasePath = sessionHandoffDatabasePath(sourceFixture.root, sourceFixture.config);
         const database = new Database(databasePath);
+
         try {
           const row = database
             .query(
@@ -11954,14 +13248,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             payload: string;
             digest: string;
           } | null;
+
           assert.ok(row);
+
           const state = JSON.parse(row.payload) as {
             research_wave_exposure?: string;
             items: { readonly issue_id: string | null }[];
           };
+
           expect(state.research_wave_exposure).toBe('possible');
           expect(state.items).toHaveLength(2);
           expect(state.items.every((item) => item.issue_id !== null)).toBe(true);
+
           const partial = {
             ...state,
             research_wave_exposure: 'preparing' as const,
@@ -11971,9 +13269,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               delete unprepared.host_reservation;
               delete unprepared.research_activation;
               delete unprepared.research_normalization;
+
               return unprepared as typeof item;
             }),
           };
+
           const update = database
             .query(
               'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
@@ -11988,6 +13288,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               row.revision,
               row.digest,
             );
+
           expect(update.changes).toBe(1);
           journalVersion = { revision: row.revision + 1, digest: canonicalJsonDigest(partial) };
         } finally {
@@ -12003,11 +13304,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(journal.state.items[0]?.issue_id).toBe(issuedAction.issue_id);
         assert.ok(journalVersion);
         const validatingLedger = openConfiguredMastraSessionLedger(sourceFixture.root);
+
         try {
           expect(validatingLedger.resume(sourceFixture.identity.work_id, 1)?.state).toEqual(journal.state);
         } finally {
           validatingLedger.close();
         }
+
         await Promise.resolve(
           expect(run([...args, ...expected(journalVersion), '--issue-wave', 'true'])).rejects.toMatchObject({
             code: 'GAP-VIDA-RUN-EXECUTION-001',
@@ -12032,24 +13335,30 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     test('validates an accepted delivery proposal through public run', async () => {
       let fixture: FailedFinalCorrectionFixture | undefined;
+
       let completed = false,
         pendingAssuranceIssue = false;
+
       try {
         fixture = await createFailedFinalCorrectionFixture('passing', { noEffectRetry: 'next-writer' });
         const assuranceFixture = fixture;
+
         const delivery = fixture.journal.state.completed
           .flatMap((wave) => wave.items)
           .find((item) => item.request.stage_id === 'prepare_delivery');
+
         assert.ok(delivery?.issue_id && delivery.observation);
         expect(delivery.observation).toMatchObject({
           action_id: delivery.request.action_id,
           issue_id: delivery.issue_id,
           status: 'reported_complete',
         });
+
         const deliveryProposal = requireRecord(
           parseJsonUnknown(delivery.observation.summary),
           'accepted delivery proposal summary',
         );
+
         expect(deliveryProposal).toMatchObject({
           schema: 'VidaDeliveryProposal/v1',
           destination: 'isolated-fixture',
@@ -12065,10 +13374,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(writerAttempt.previous_attempt_id).toBeNull();
         const sourceScope = fixture.journal.state.source_scope;
         assert.ok(sourceScope);
+
         const preparation = requireRecord(
           parseJsonUnknown(readFileSync(path.join(fixture.root, fixture.preparationPath), 'utf8')),
           'fixture final assurance preparation',
         );
+
         if (typeof preparation.delivery_manifest_path !== 'string')
           throw new Error('Fixture preparation has no declared delivery manifest path.');
         const deliveryManifestPath = preparation.delivery_manifest_path;
@@ -12091,6 +13402,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const projectId = fixture.identity.project_ids[0];
         assert.ok(projectId);
         const version = fixture.journal.version;
+
         const runArgs = [
             '--project-root',
             fixture.root,
@@ -12123,13 +13435,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ],
           publicRun = async (args: string[]): Promise<Record<string, unknown> & { state_version: StateVersion }> => {
             const result = requireRecord(await run([...runArgs, ...args]), 'public final assurance operation result');
+
             const typedResult = parseTestRunPayload({
               schema: result.schema,
               status: result.status,
               state_version: result.state_version,
             });
+
             return { ...result, state_version: requireStateVersion(typedResult.state_version) };
           };
+
         const terminalHost = fixture.store.readHostStateSnapshot(fixture.identity);
         const terminalJournal = fixture.ledger.resume(fixture.identity.work_id, 1);
         assert.ok(terminalJournal);
@@ -12149,6 +13464,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
         const currentSourcePath = path.join(fixture.root, 'AGENT.sidecar.md');
         const currentSourceBytes = readFileSync(currentSourcePath);
+
         try {
           writeFileSync(
             currentSourcePath,
@@ -12160,6 +13476,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } finally {
           writeFileSync(currentSourcePath, currentSourceBytes);
         }
+
         expect(readFileSync(currentSourcePath)).toEqual(currentSourceBytes);
         const terminalRetry = await publicRun([]);
         expect(terminalRetry.delivery_instruction).toEqual(instruction);
@@ -12167,6 +13484,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(fixture.store.readHostStateSnapshot(fixture.identity)).toEqual(terminalHost);
         expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
         assert.ok(work.execution.run_id);
+
         const engineBinding = {
           repositoryRoot: fixture.root,
           config: fixture.config,
@@ -12175,19 +13493,23 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           workflowId: fixture.producerInput.workflowId,
           runId: work.execution.run_id,
         };
+
         const beforeStaleEngine = readSessionEngineSnapshot(engineBinding);
         assert.ok(beforeStaleEngine);
         const preparationPath = path.join(fixture.root, fixture.preparationPath);
         const preparationBytes = readFileSync(preparationPath);
         assert.ok(typeof preparation.clear_path === 'string');
+
         const preservedPaths = [
           'docs/agent-instructions/documentation-policy.v1.json',
           preparation.clear_path,
           deliveryManifestPath,
         ].map((relative) => path.join(assuranceFixture.root, relative));
+
         const preservedBytes = preservedPaths.map((file) => readFileSync(file));
         const retrySourcePaths = sourceScope.entries.map((entry) => entry.path);
         const beforeRetrySource = snapshotDeclaredSources(requireSafeRepositoryAccess(fixture.root), retrySourcePaths);
+
         const expectPreparationInputsUnchanged = () => {
           expect(readFileSync(preparationPath)).toEqual(preparationBytes);
           expect(preservedPaths.map((file) => readFileSync(file))).toEqual(preservedBytes);
@@ -12198,6 +13520,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ),
           ).toEqual([]);
         };
+
         expect(fixture.store.readFinalAssurance(fixture.identity, 1)).toBeNull();
         expect(version).toEqual(terminalJournal.version);
         const staleVersion = { ...version, digest: (version.digest[0] === 'a' ? 'b' : 'a') + version.digest.slice(1) };
@@ -12250,40 +13573,50 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(fixture.store.readFinalAssurance(fixture.identity, 1)).toEqual(beforeRetryAssurance);
         expect(readSessionEngineSnapshot(engineBinding)).toEqual(beforeRetryEngine);
         pendingAssuranceIssue = true;
+
         const issueReviews = await publicRun([
           ...expected(requireStateVersion(assurance.state_version)),
           '--issue-wave',
           'true',
         ]);
+
         expect(issueReviews.status).toBe('assurance_wave_issued');
         expect(issueReviews.assurance_status).toBe('issued_outcome_uncertain');
         expect(issueReviews.next_actions).toEqual([]);
         assert.ok(Array.isArray(issueReviews.issued_actions));
+
         const issuedReviews = issueReviews.issued_actions.map((action) =>
           requireRecord(action, 'issued final assurance review'),
         );
+
         expect(issuedReviews.map((action) => [action.kind, action.perspective])).toEqual([
           ['review', 'correctness'],
           ['review', 'security'],
           ['review', 'assurance'],
         ]);
         expect(issuedReviews.every((action) => typeof action.issue_id === 'string')).toBe(true);
+
         const reportBody = (
           action: Record<string, unknown>,
           kind: 'review' | 'reverse',
           review?: Record<string, unknown>,
         ) => {
           const packet = requireRecord(action.packet, 'issued assurance packet');
+
           const actionId = action.action_id,
             issueId = action.issue_id;
+
           if (typeof actionId !== 'string' || typeof issueId !== 'string')
             throw new Error('Issued assurance action lacks its returned IDs.');
+
           let reviewActionId: string | undefined,
             reviewIssueId: string | undefined,
             agentId = `fixture:reviewer-${String(action.perspective)}`,
             historyId = `fixture:review-history-${String(action.perspective)}`;
+
           if (kind === 'reverse') {
             const acceptedReview = requireRecord(review, 'accepted review observation');
+
             if (
               typeof acceptedReview.action_id !== 'string' ||
               typeof acceptedReview.issue_id !== 'string' ||
@@ -12296,6 +13629,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             agentId = acceptedReview.agent_id;
             historyId = acceptedReview.history_id;
           }
+
           return {
             schema: kind === 'review' ? 'FinalAssuranceReview/v1' : 'FinalAssuranceReverse/v1',
             work_id: packet.work_id,
@@ -12321,8 +13655,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ...(kind === 'review' ? { findings: [] } : {}),
           };
         };
+
         const reportPathFor = (kind: string, action: Record<string, unknown>) => {
           const perspective = String(action.perspective);
+
           return path.join(
             assuranceFixture.root,
             '.agent',
@@ -12331,12 +13667,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             `${kind}-${perspective}.json`,
           );
         };
+
         const firstReview = issuedReviews[0];
         assert.ok(firstReview);
         const firstReviewPath = reportPathFor('final-review', firstReview);
         writeFileSync(firstReviewPath, JSON.stringify(reportBody(firstReview, 'review')));
+
         const hostBeforeStaleReport = fixture.store.readHostStateSnapshot(fixture.identity),
           finalBeforeStaleReport = fixture.store.readFinalAssurance(fixture.identity, 1);
+
         assert.ok(finalBeforeStaleReport);
         await Promise.resolve(
           expect(
@@ -12351,6 +13690,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         let currentVersion = requireStateVersion(issueReviews.state_version),
           finalReviewResult: Record<string, unknown> | undefined;
+
         for (const [index, review] of issuedReviews.entries()) {
           const reportPath = reportPathFor('final-review', review);
           writeFileSync(reportPath, JSON.stringify(reportBody(review, 'review')));
@@ -12359,13 +13699,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(reported.status).toBe('assurance_reported');
           currentVersion = requireStateVersion(reported.state_version);
           finalReviewResult = reported;
+
           if (review === firstReview) {
             const retry = await publicRun([...expected(currentVersion), '--report', reportPath]);
             expect(retry.status).toBe('assurance_report_retrieved');
             expect(retry.state_version).toEqual(reported.state_version);
+
             const hostBeforeConflict = fixture.store.readHostStateSnapshot(fixture.identity),
               finalBeforeConflict = fixture.store.readFinalAssurance(fixture.identity, 1),
               conflictingReportPath = reportPathFor('conflicting-final-review', review);
+
             writeFileSync(
               conflictingReportPath,
               JSON.stringify({ ...reportBody(review, 'review'), findings: ['conflicting retry'] }),
@@ -12378,22 +13721,27 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(fixture.store.readHostStateSnapshot(fixture.identity)).toEqual(hostBeforeConflict);
             expect(fixture.store.readFinalAssurance(fixture.identity, 1)).toEqual(finalBeforeConflict);
           }
+
           if (index < issuedReviews.length - 1) {
             expect(reported.assurance_status).toBe('issued_outcome_uncertain');
             expect(reported.next_actions).toEqual([]);
           } else {
             assert.ok(Array.isArray(reported.next_actions));
+
             const reportedReverseActions = reported.next_actions.map((action) =>
               requireRecord(action, 'third-review response reverse action'),
             );
+
             expect(reportedReverseActions.map((action) => [action.kind, action.perspective])).toEqual([
               ['reverse', 'correctness'],
               ['reverse', 'security'],
               ['reverse', 'assurance'],
             ]);
+
             const hostBeforeRetry = fixture.store.readHostStateSnapshot(fixture.identity),
               finalBeforeRetry = fixture.store.readFinalAssurance(fixture.identity, 1),
               retry = await publicRun([...expected(expectedBeforeReport), '--report', reportPath]);
+
             assert.ok(finalBeforeRetry);
             expect(finalBeforeRetry.version).toEqual(reported.state_version);
             expect(retry.status).toBe('assurance_report_retrieved');
@@ -12405,17 +13753,21 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             finalReviewResult = retry;
           }
         }
+
         assert.ok(finalReviewResult);
         expect(finalReviewResult.assurance_status).toBe('ready');
         assert.ok(Array.isArray(finalReviewResult.next_actions));
+
         const reverseActions = finalReviewResult.next_actions.map((action) =>
           requireRecord(action, 'public next final assurance reverse action'),
         );
+
         expect(reverseActions.map((action) => [action.kind, action.perspective])).toEqual([
           ['reverse', 'correctness'],
           ['reverse', 'security'],
           ['reverse', 'assurance'],
         ]);
+
         for (const reverse of reverseActions) {
           expect(reverse.issue_id).toBeNull();
           expect(reverse.target_agent_id).toBeNull();
@@ -12431,12 +13783,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             issuedReviews.find((candidate) => candidate.perspective === reverse.perspective)?.issue_id,
           );
         }
+
         const issueReverses = await publicRun([...expected(currentVersion), '--issue-wave', 'true']);
         expect(issueReverses.status).toBe('assurance_wave_issued');
         assert.ok(Array.isArray(issueReverses.issued_actions));
+
         const issuedReverses = issueReverses.issued_actions.map((action) =>
           requireRecord(action, 'issued final assurance reverse'),
         );
+
         expect(issuedReverses.map((action) => [action.kind, action.perspective])).toEqual([
           ['reverse', 'correctness'],
           ['reverse', 'security'],
@@ -12444,6 +13799,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ]);
         currentVersion = requireStateVersion(issueReverses.state_version);
         let reverseResult: Record<string, unknown> | undefined;
+
         for (const [index, reverse] of issuedReverses.entries()) {
           const acceptedReview = requireRecord(
             fixture.store
@@ -12452,9 +13808,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               ?.observation,
             'persisted perspective review observation',
           );
+
           expect(reverse.target_agent_id).toBe(acceptedReview.agent_id);
           const reportPath = reportPathFor('final-reverse', reverse);
           writeFileSync(reportPath, JSON.stringify(reportBody(reverse, 'reverse', acceptedReview)));
+
           if (index === issuedReverses.length - 1) {
             const hostBeforeDelivery = fixture.store.readHostStateSnapshot(fixture.identity);
             const journalBeforeDelivery = fixture.ledger.resume(fixture.identity.work_id, 1);
@@ -12462,12 +13820,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const manifestBytes = readFileSync(manifestFile);
             const manifest = requireRecord(parseJsonUnknown(manifestBytes.toString('utf8')), 'delivery manifest');
             let blocked: Awaited<ReturnType<typeof publicRun>>;
+
             try {
               writeFileSync(manifestFile, JSON.stringify({ ...manifest, work_id: 'foreign-work' }));
               blocked = await publicRun([...expected(currentVersion), '--report', reportPath]);
             } finally {
               writeFileSync(manifestFile, manifestBytes);
             }
+
             expect(blocked.status).toBe('assurance_reported');
             expect(blocked.assurance_status).toBe('reviewed');
             expect(blocked.delivery_gap).toBe('GAP-FINAL-ASSURANCE-001: current explicit delivery manifest missing');
@@ -12478,6 +13838,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             assert.ok(accepted);
             expect(accepted.version).toEqual(blocked.state_version);
             expect(accepted.state.actions.every((entry) => entry.issue_id && entry.observation)).toBe(true);
+
             for (const entry of accepted.state.actions) {
               const receiptPath = path.join(
                 fixture.root,
@@ -12486,35 +13847,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 work.binding.lifecycle_work_id,
                 `final-${entry.action_id}.json`,
               );
+
               expect(parseJsonUnknown(readFileSync(receiptPath, 'utf8'))).toEqual(entry.observation);
             }
+
             expectPreparationInputsUnchanged();
             currentVersion = blocked.state_version;
           }
+
           const reported = await publicRun([...expected(currentVersion), '--report', reportPath]);
           expect(reported.delivery_gap).toBeNull();
           expect(reported.status).toBe(index === issuedReverses.length - 1 ? 'delivery' : 'assurance_reported');
           currentVersion = requireStateVersion(reported.state_version);
           reverseResult = reported;
         }
+
         assert.ok(reverseResult);
         expect(reverseResult.assurance_status).toBe('reviewed');
         const finalAssurance = fixture.store.readFinalAssurance(fixture.identity, 1);
         assert.ok(finalAssurance);
         expect(finalAssurance.version).toEqual(currentVersion);
         expect(finalAssurance.state.actions.every((action) => action.issue_id && action.observation)).toBe(true);
+
         for (const action of finalAssurance.state.actions) {
           const observation = action.observation;
           assert.ok(observation);
+
           if (typeof action.issue_id !== 'string') throw new Error('Persisted assurance issue ID is absent.');
           expect(observation.action_id).toBe(action.action_id);
           expect(observation.issue_id).toBe(action.issue_id);
+
           if (action.kind === 'reverse') {
             if (observation.schema !== 'FinalAssuranceReverse/v1')
               throw new Error('Persisted reverse action has a non-reverse observation.');
+
             const pairedReview = finalAssurance.state.actions.find(
               (candidate) => candidate.kind === 'review' && candidate.perspective === action.perspective,
             );
+
             if (!pairedReview || typeof pairedReview.issue_id !== 'string' || !pairedReview.observation)
               throw new Error('Persisted reverse action lacks its accepted review binding.');
             expect(observation.schema).toBe('FinalAssuranceReverse/v1');
@@ -12522,19 +13892,23 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(observation.review_issue_id).toBe(pairedReview.issue_id);
           }
         }
+
         const completedHost = fixture.store.readHostStateSnapshot(fixture.identity);
         assert.ok(completedHost.work);
         expect(completedHost.work.lifecycle.phase).toBe('DELIVERY');
         const deliveryManifest = requireRecord(reverseResult.delivery_manifest, 'public delivery manifest');
+
         const deliveryReference = completedHost.work.lifecycle.references.find(
           (reference) => reference.kind === 'delivery_manifest' && reference.disposition === 'current',
         );
+
         assert.ok(deliveryReference);
         assert.ok(typeof deliveryManifest.path === 'string');
         expect(deliveryReference.path).toBe(deliveryManifest.path);
         markInitialSourceTimingPhase('case.assurance.complete');
         const witnessHost = fixture.store.readHostStateSnapshot(fixture.identity);
         const witnessGeneration = 'fixture-completed-delivery';
+
         const payloadManifest = Buffer.from(
           JSON.stringify({
             schema: 'FixtureEvidencePayload/v1',
@@ -12542,9 +13916,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             runtime_acceptance: false,
           }),
         );
+
         const payloadManifestPath = path.join(fixture.root, 'fixture-evidence-payload.json');
         writeFileSync(payloadManifestPath, payloadManifest, { flag: 'wx' });
         const payloadManifestSha256 = createHash('sha256').update(payloadManifest).digest('hex');
+
         const witnessArgs = [
           ...runArgs,
           '--export-staged-witness',
@@ -12552,6 +13928,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--payload-manifest-sha256',
           payloadManifestSha256,
         ];
+
         const exported = requireRecord(await runSuccessfully(witnessArgs), 'completed staged witness export');
         expect(exported.status).toBe('staged_witness_exported');
         const exportDirectory = path.join(fixture.root, '.agent', 'cutover', witnessGeneration);
@@ -12571,19 +13948,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const witnessEvidenceBytes = readFileSync(path.join(exportDirectory, 'staged_runtime.json'));
         expect(exported.path).toBe(`.agent/cutover/${witnessGeneration}/staged_runtime.json`);
         expect(exported.sha256).toBe(createHash('sha256').update(witnessEvidenceBytes).digest('hex'));
+
         const witnessEvidence = requireRecord(
           parseJsonUnknown(witnessEvidenceBytes.toString('utf8')),
           'staged witness evidence',
         );
+
         expect(witnessEvidence.witness).toEqual({
           path: `.agent/cutover/${witnessGeneration}/witness.json`,
           sha256: createHash('sha256').update(witnessBytes).digest('hex'),
         });
+
         const expectedObservations = terminalJournal.state.completed.flatMap((wave) =>
           wave.items.map((item) => item.observation),
         );
+
         assert.ok(Array.isArray(witnessEvidence.observations));
         expect(witnessEvidence.observations).toHaveLength(expectedObservations.length);
+
         for (const [index, reference] of witnessEvidence.observations.entries()) {
           const ref = requireRecord(reference, 'staged observation reference');
           expect(ref.path).toBe(`.agent/cutover/${witnessGeneration}/observation-${index}.json`);
@@ -12591,6 +13973,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(ref.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
           expect(parseJsonUnknown(bytes.toString('utf8'))).toEqual(expectedObservations[index]);
         }
+
         const exportBeforeRetry = snapshotAuthorityFixture(exportDirectory);
         await assert.rejects(run(witnessArgs), { code: 'EEXIST' });
         expect(snapshotAuthorityFixture(exportDirectory)).toEqual(exportBeforeRetry);
@@ -12611,6 +13994,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let completed = false;
       let clockHeld = false;
       const failures: unknown[] = [];
+
       try {
         fixture = await createInitialSourceWorkFixture({ onRoot: (value) => (root = value) });
         const sourceFixture = fixture;
@@ -12638,11 +14022,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         });
         assert.ok(sourceFixture.bridge);
         const engineBeforeRetirement = await sourceFixture.bridge.snapshot();
+
         const sourceBeforeRetirement = snapshotDeclaredSources(
           requireSafeRepositoryAccess(sourceFixture.root),
           sourceFixture.documents,
         );
+
         expect(compareScopedSourceSnapshots(sourceScope, sourceBeforeRetirement)).toEqual([]);
+
         const retirementPath = path.join(
           sourceFixture.root,
           '.agent',
@@ -12650,8 +14037,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           sourceFixture.identity.work_id,
           'interrupted-source-inspect.json',
         );
+
         const retirementBytes = Buffer.from(JSON.stringify({ identity: sourceFixture.identity, attempt: 1 }));
         writeFileSync(retirementPath, retirementBytes, { flag: 'wx' });
+
         const retirementArgs = [
           '--retire-interrupted-source-owner',
           'true',
@@ -12664,6 +14053,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           path.relative(sourceFixture.root, retirementPath),
         ];
+
         const foreignOwnerArgs = [...retirementArgs];
         foreignOwnerArgs[foreignOwnerArgs.indexOf('--native-session-handle') + 1] =
           input.nativeSessionHandle + '-foreign';
@@ -12703,6 +14093,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         const projectId = sourceFixture.identity.project_ids[0];
         assert.ok(projectId);
+
         const args = [
           '--project-root',
           sourceFixture.root,
@@ -12727,13 +14118,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--workflow',
           'task_execution',
         ];
+
         const expected = (version: StateVersion) => [
           '--expected-revision',
           String(version.revision),
           '--expected-digest',
           version.digest,
         ];
+
         const changedPath = sourceFixture.documents[0];
+
         const sourceAuthorizationReference = before.work.lifecycle.references.find(
           (reference) =>
             reference.kind === 'execution_approval' &&
@@ -12741,15 +14135,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             reference.disposition === 'current' &&
             reference.decision === 'approved',
         );
+
         assert.ok(sourceAuthorizationReference);
         const sourceAuthorizationBytes = readFileSync(path.join(sourceFixture.root, sourceAuthorizationReference.path));
         expect(createHash('sha256').update(sourceAuthorizationBytes).digest('hex')).toBe(
           sourceAuthorizationReference.sha256,
         );
+
         const sourceAuthorization = requireRecord(
           parseJsonUnknown(sourceAuthorizationBytes.toString('utf8')),
           'initial Source writer authorization',
         );
+
         expect(sourceAuthorization.scope_digest).not.toBe(before.work.binding.work_source_revision);
         await assert.rejects(
           run([
@@ -12769,14 +14166,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           path.join(sourceFixture.root, changedPath),
           readFileSync(path.join(sourceFixture.root, changedPath), 'utf8') + 'public initial-source writer report\n',
         );
+
         const sourceAfter = snapshotDeclaredSources(
           requireSafeRepositoryAccess(sourceFixture.root),
           sourceFixture.documents,
         );
+
         const changedPaths = compareScopedSourceSnapshots(sourceScope, sourceAfter)
           .map((change) => change.path)
           .sort();
+
         expect(changedPaths).toEqual([changedPath]);
+
         const reportPath = path.join(
           sourceFixture.root,
           '.agent',
@@ -12784,7 +14185,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           sourceFixture.identity.work_id,
           'initial-source-writer-report.json',
         );
+
         const summary = 'The issued initial Source writer changed one implementation path.';
+
         const observation: SessionBridgeObservation = {
           schema: 'VidaSessionObservation/v1',
           action_id: item.request.action_id,
@@ -12798,6 +14201,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           changed_paths: changedPaths,
           evidence_refs: ['fixture://initial-source-public-writer'],
         };
+
         await assert.rejects(
           run([...args, ...expected(before.journalVersion), '--issue-wave', 'true']),
           /Initial Source continuation does not match the current scoped Source snapshot/,
@@ -12815,10 +14219,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         expect(continuationState(sourceFixture)).toEqual(before);
         writeFileSync(reportPath, JSON.stringify(observation), { flag: 'wx' });
+
         const raw = requireRecord(
           await runSuccessfully([...args, ...expected(before.journalVersion), '--report', reportPath]),
           'accepted public initial Source writer report',
         );
+
         const result = parseTestRunPayload(raw);
         expect(raw.mastra_run_id).toBe(before.work.execution.run_id);
         const after = continuationState(sourceFixture);
@@ -12826,13 +14232,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(sourceFixture.store.readInitialSourceContinuationReceipt(sourceFixture.identity, 1)).toEqual(
           originalReceipt,
         );
+
         const observedItem = [...after.journal.completed.flatMap((wave) => wave.items), ...after.journal.items].find(
           (candidate) => candidate.request.action_id === item.request.action_id,
         );
+
         expect(observedItem?.observation).toEqual(observation);
+
         const completedAttempt = after.work.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === issued.hostAttemptId,
         );
+
         expect(completedAttempt).toMatchObject({
           status: 'completed',
           result: observation,
@@ -12846,10 +14256,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ),
         ).toBe(false);
         const reportBytes = readFileSync(reportPath);
+
         const retried = requireRecord(
           await runSuccessfully([...args, ...expected(after.journalVersion), '--report', reportPath]),
           'retried public initial Source writer report',
         );
+
         expect(retried.mastra_run_id).toBe(before.work.execution.run_id);
         expect(continuationState(sourceFixture)).toEqual(after);
         expect(readFileSync(reportPath).equals(reportBytes)).toBe(true);
@@ -12862,19 +14274,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         } catch (error) {
           failures.push(error);
         }
+
         try {
           if (clockHeld) setSystemTime();
         } catch (error) {
           failures.push(error);
         }
       }
+
       if (failures.length > 0 || !completed) {
         if (root) process.stderr.write(`Retained failed initial Source public report fixture: ${root}\n`);
+
         if (failures.length === 1) throw failures[0];
+
         if (failures.length > 1)
           throw new AggregateError(failures, 'Initial Source public report assertions or resource close failed');
         throw new Error('Initial Source public report fixture did not complete');
       }
+
       if (root) rmSync(root, { recursive: true, force: true });
     }, 60_000);
 
@@ -12882,6 +14299,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       let root: string | undefined;
       let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
       let completed = false;
+
       try {
         fixture = await createInitialSourceWorkFixture({
           researchSynthesis: true,
@@ -12894,6 +14312,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(initialSourceScope && sourceFixture.store && sourceFixture.bridge && sourceFixture.ledger);
         expect(initial.work.lifecycle.phase).toBe('INTAKE');
         expect(initial.work.execution.assignment_attempts).toEqual([]);
+
         const initialAuthority = initial.work.lifecycle.references.find(
           (reference) =>
             reference.kind === 'execution_approval' &&
@@ -12901,11 +14320,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             reference.disposition === 'current' &&
             reference.decision === 'approved',
         );
+
         assert.ok(initialAuthority);
         const initialAuthorityBytes = readFileSync(path.join(sourceFixture.root, initialAuthority.path));
         expect(createHash('sha256').update(initialAuthorityBytes).digest('hex')).toBe(initialAuthority.sha256);
         const projectId = sourceFixture.identity.project_ids[0];
         assert.ok(projectId);
+
         const args = [
           '--project-root',
           sourceFixture.root,
@@ -12930,6 +14351,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--workflow',
           'task_execution',
         ];
+
         await bindControlledRuntimeInitialization(sourceFixture.root, sourceFixture.config, sourceFixture.store);
         await sourceFixture.bridge.close();
         sourceFixture.bridge = null;
@@ -12945,6 +14367,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--expected-digest',
           version.digest,
         ];
+
         const prepared = parseTestRunPayload(await run(args));
         const preparedVersion = requireStateVersion(prepared.state_version);
         const issued = parseTestRunPayload(await run([...args, ...expected(preparedVersion), '--issue-wave', 'true']));
@@ -12957,6 +14380,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const sourceEntry = initialSourceScope.entries[0];
         assert.ok(sourceEntry);
         const sourceId = 'accepted-initial-source';
+
         const summary = JSON.stringify({
           schema: 'VidaResearchObservationOutput/v1',
           topic: 'Initial source recovery prerequisite',
@@ -13020,6 +14444,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
           readiness: 'informational',
         });
+
         const reportPath = path.join(
           sourceFixture.root,
           '.agent',
@@ -13027,6 +14452,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           sourceFixture.identity.work_id,
           'initial-research-report.json',
         );
+
         writeFileSync(
           reportPath,
           JSON.stringify({
@@ -13041,31 +14467,40 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             evidence_refs: [sourceId],
           }),
         );
+
         const reported = requireRecord(
           await run([...args, ...expected(issuedVersion), '--report', reportPath]),
           'accepted initial research report',
         );
+
         expect(reported.resume_status).toBe('ready');
 
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
+
         const databaseRelativePath = path.relative(
           sourceFixture.root,
           sessionHandoffDatabasePath(sourceFixture.root, sourceFixture.config),
         );
+
         const inspectRecoveryState = () =>
           inspectHostWorkspaceDatabase(sourceFixture.root, databaseRelativePath, workspaceId);
+
         const beforeRecovery = inspectRecoveryState();
         const recoveryWork = beforeRecovery.work[0];
         const recoveryJournal = beforeRecovery.journals[0];
         assert.ok(recoveryWork?.state.lease && beforeRecovery.ledger && recoveryJournal);
         const recoveryLease = recoveryWork.state.lease;
+
         const recoveryTicket = beforeRecovery.ledger.tickets.find(
           (ticket) => ticket.ticket_id === recoveryLease.ticket_id,
         );
+
         assert.ok(recoveryTicket?.expires_at);
+
         const recoveryClaims = beforeRecovery.ledger.claims.filter(
           (claim) => claim.ticket_id === recoveryLease.ticket_id && claim.status === 'active',
         );
+
         expect(recoveryClaims).toHaveLength(1);
         expect(recoveryClaims[0]).toMatchObject({
           work_id: recoveryWork.identity.work_id,
@@ -13094,6 +14529,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             (item) => item.issue_id === null && item.observation === null && item.host_reservation === undefined,
           ),
         ).toBe(true);
+
         const approvedAuthority = recoveryWork.state.lifecycle.references.find(
           (reference) =>
             reference.kind === 'execution_approval' &&
@@ -13101,15 +14537,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             reference.disposition === 'current' &&
             reference.decision === 'approved',
         );
+
         assert.ok(approvedAuthority);
         expect(approvedAuthority.sha256).toBe(initialAuthority.sha256);
         const recoveryVersion = recoveryJournal.version;
+
         const recoveryExpiresAt = expiredOwnerTime(sourceFixture, {
           work: recoveryWork.state,
           ledger: beforeRecovery.ledger,
         });
+
         try {
           setSystemTime(new Date(recoveryExpiresAt));
+
           const recovered = requireRecord(
             await run([
               ...args,
@@ -13125,6 +14565,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ]),
             'authorized expired initial-source recovery',
           );
+
           expect(recovered.status).toBe('inspected');
           expect(recovered.work_id).toBe(sourceFixture.identity.work_id);
           const afterRecovery = inspectRecoveryState();
@@ -13133,19 +14574,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(recoveredWork.state.lease.thread_id).toBe(recoveryLease.thread_id);
           expect(recoveredWork.state.lease.generation).toBe(recoveryLease.generation);
           expect(recoveredWork.state.lease.ticket_id).not.toBe(recoveryLease.ticket_id);
+
           const retiredTicket = afterRecovery.ledger.tickets.find(
             (ticket) => ticket.ticket_id === recoveryLease.ticket_id,
           );
+
           const retiredClaim = afterRecovery.ledger.claims.find((claim) => claim.ticket_id === recoveryLease.ticket_id);
+
           const successorTicket = afterRecovery.ledger.tickets.find(
             (ticket) => ticket.ticket_id === recoveredWork.state.lease!.ticket_id,
           );
+
           const successorClaims = afterRecovery.ledger.claims.filter(
             (claim) => claim.ticket_id === recoveredWork.state.lease!.ticket_id && claim.status === 'active',
           );
+
           const rebind = afterRecovery.ledger.rebinds.find(
             (entry) => entry.previous_ticket_id === recoveryLease.ticket_id,
           );
+
           expect({ retiredTicket: retiredTicket?.status, retiredClaim: retiredClaim?.status }).toEqual({
             retiredTicket: 'read_only',
             retiredClaim: 'recovered',
@@ -13191,6 +14638,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const dependenciesLink = path.join(root, 'vida-agent', 'node_modules');
         const fixture = ownedMutationFixture(root, 90_000, path.join(root, 'vida-agent'));
         let completed = false;
+
         try {
           markInitialSourceTimingPhase('selected.fixture.started');
           const { args, config } = createFixture(root, 'vida-agent');
@@ -13199,6 +14647,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const generation = `selected-${randomUUID()}`;
           const generationRoot = path.join(root, '.agent', 'cutover', generation);
           mkdirSync(generationRoot, { recursive: true });
+
           const selectorIntent = {
             schema: 'ActiveRuntimeSelector/v1',
             generation,
@@ -13210,11 +14659,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             payload_manifest_sha256: 'c'.repeat(64),
             state_policy: 'clean_start_no_ticket_transfer',
           };
+
           const evidence = Object.fromEntries(
             ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'].map((kind) => {
               const relativePath = `.agent/cutover/${generation}/${kind}-evidence.json`;
               const bytes = Buffer.from(record({ schema: 'FixtureCutoverEvidence/v1', kind }));
               writeFileSync(path.join(root, ...relativePath.split('/')), bytes);
+
               return [
                 kind,
                 {
@@ -13227,6 +14678,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               ];
             }),
           );
+
           const activationDecision = {
             schema: 'VidaCutoverActivationDecision/v1',
             actor: 'fixture',
@@ -13238,9 +14690,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             pointer: 'fixture:activation',
             selector_intent_sha256: createHash('sha256').update(record(selectorIntent)).digest('hex'),
           };
+
           const activationDecisionSha256 = createHash('sha256').update(record(activationDecision)).digest('hex');
           const selector = { ...selectorIntent, activation_decision_sha256: activationDecisionSha256 };
           const selectorSha256 = createHash('sha256').update(record(selector)).digest('hex');
+
           const selectorCommit = {
             schema: 'VidaPreparedSelectorCommit/v1',
             cutover_id: generation,
@@ -13248,6 +14702,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             activation_decision_sha256: selector.activation_decision_sha256,
             selector_sha256: selectorSha256,
           };
+
           const journal = {
             schema: 'VidaPreparedInstallJournal/v1',
             cutover_id: generation,
@@ -13257,6 +14712,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             state_policy: selector.state_policy,
             status: 'installing',
           };
+
           const ready = {
             schema: 'VidaPreparedInstallReady/v1',
             cutover_id: generation,
@@ -13264,6 +14720,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             state_policy: selector.state_policy,
             status: 'ready_for_selector',
           };
+
           const releasedLock = {
             schema: 'VidaCutoverMaintenanceLock/v1',
             cutover_id: generation,
@@ -13279,6 +14736,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             activation_decision_path: `.agent/cutover/${generation}/activation-decision.v1.json`,
             activation_decision_sha256: selector.activation_decision_sha256,
           };
+
           const release = {
             schema: 'VidaCutoverMaintenanceRelease/v1',
             cutover_id: generation,
@@ -13286,13 +14744,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             lock_sha256: createHash('sha256').update(record(releasedLock)).digest('hex'),
             status: 'released_by_explicit_operator_action',
           };
+
           const records: readonly (readonly [string, Record<string, unknown>, Record<string, unknown>])[] = [
             ['prepared-install.json', journal, { plan_sha256: 'd'.repeat(64) }],
             ['install-ready.json', ready, { status: 'not-ready' }],
             ['maintenance-lock.released.v1.json', releasedLock, { cutover_id: 'other-generation' }],
             ['maintenance-release.v1.json', release, { lock_sha256: 'd'.repeat(64) }],
           ];
+
           writeFileSync(path.join(root, '.agent', 'active-runtime-selector.v1.json'), record(selector));
+
           for (const [name, value] of records) writeFileSync(path.join(generationRoot, name), record(value));
           writeFileSync(path.join(generationRoot, 'activation-decision.v1.json'), record(activationDecision));
           writeFileSync(path.join(generationRoot, 'selector-commit.json'), record(selectorCommit));
@@ -13308,25 +14769,32 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const databasePath = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
           const bundlePath = path.join(root, 'vida-agent');
           const retainedBundlePath = path.join(root, '.vida-agent-fixture-original');
+
           const withPackageIdentity = async <T>(action: () => T | Promise<T>): Promise<T> => {
             renameSync(bundlePath, retainedBundlePath);
             let bundleRestored = false;
+
             try {
               symlinkSync(packageRoot, bundlePath, process.platform === 'win32' ? 'junction' : 'dir');
+
               return await action();
             } finally {
               const currentBundle = lstatSync(bundlePath, { throwIfNoEntry: false });
+
               if (currentBundle?.isSymbolicLink()) unlinkSync(bundlePath);
+
               if (!existsSync(bundlePath)) renameSync(retainedBundlePath, bundlePath);
               bundleRestored =
                 existsSync(bundlePath) && !lstatSync(bundlePath).isSymbolicLink() && !existsSync(retainedBundlePath);
               expect(bundleRestored).toBe(true);
             }
           };
+
           const runWithPackageIdentity = async (expected: { code: string; message: string }, runArgs = admitted.args) =>
             withPackageIdentity(async () => {
               await Promise.resolve(expect(run(runArgs)).rejects.toMatchObject(expected));
             });
+
           const initializeHostDatabase = () => {
             markInitialSourceTimingPhase('selected.database.started');
             mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -13343,20 +14811,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             database.close();
             markInitialSourceTimingPhase('selected.database.ready');
           };
+
           markInitialSourceTimingPhase('selected.authority.ready');
+
           if (selectorPhase === 'released') {
             const invalidDecision = {
               ...activationDecision,
               evidence: { ...evidence, parity: { ...evidence.parity, unexpected: 'reject-extra-field' } },
             };
+
             const invalidDecisionSha256 = createHash('sha256').update(record(invalidDecision)).digest('hex');
             const invalidSelector = { ...selector, activation_decision_sha256: invalidDecisionSha256 };
             const invalidSelectorSha256 = createHash('sha256').update(record(invalidSelector)).digest('hex');
+
             const invalidCommit = {
               ...selectorCommit,
               activation_decision_sha256: invalidDecisionSha256,
               selector_sha256: invalidSelectorSha256,
             };
+
             const invalidEvidenceSelectorPath = path.join(root, '.agent', 'active-runtime-selector.v1.json');
             const invalidEvidenceDecisionPath = path.join(generationRoot, 'activation-decision.v1.json');
             const invalidEvidenceCommitPath = path.join(generationRoot, 'selector-commit.json');
@@ -13389,9 +14862,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             initializeHostDatabase();
 
             const inspectWorkId = `inspect-absent-${randomUUID()}`;
+
             const inspectArgs = admitted.args.map((value, index) =>
               admitted.args[index - 1] === '--work-id' ? inspectWorkId : value,
             );
+
             const selectorPath = path.join(root, '.agent', 'active-runtime-selector.v1.json');
             const cutoffPath = path.join(generationRoot, 'cutoff-witness.json');
             const selectorBytes = readFileSync(selectorPath);
@@ -13412,6 +14887,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             ).toEqual([]);
             const databaseRelativePath = path.relative(root, databasePath).replaceAll('\\', '/');
             const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
+
             const expectReadOnlyRefusal = async (expected: { code: string; message: string }) => {
               const beforeAuthority = snapshotAuthorityFixture(path.join(root, '.agent'));
               const beforeDatabase = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
@@ -13420,6 +14896,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(beforeAuthority);
               expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(beforeDatabase);
             };
+
             await withPackageIdentity(async () => {
               const preparedInstallPath = path.join(generationRoot, 'prepared-install.json');
               const preparedInstallBytes = readFileSync(preparedInstallPath);
@@ -13431,6 +14908,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               const releasedLockBytes = readFileSync(releasedLockPath);
               const maintenanceReleasePath = path.join(generationRoot, 'maintenance-release.v1.json');
               const maintenanceReleaseBytes = readFileSync(maintenanceReleasePath);
+
               try {
                 writeFileSync(selectorPath, record({ ...selector, state_policy: 'forward_only_preserve_work' }));
                 await expectReadOnlyRefusal({
@@ -13456,29 +14934,36 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 });
 
                 const invalidDecisionShape = { ...activationDecision, unexpected: 'reject-extra-field' };
+
                 const invalidDecisionShapeSha256 = createHash('sha256')
                   .update(record(invalidDecisionShape))
                   .digest('hex');
+
                 const invalidShapeSelector = {
                   ...selector,
                   activation_decision_sha256: invalidDecisionShapeSha256,
                 };
+
                 const invalidShapeSelectorSha256 = createHash('sha256')
                   .update(record(invalidShapeSelector))
                   .digest('hex');
+
                 const invalidShapeCommit = {
                   ...selectorCommit,
                   activation_decision_sha256: invalidDecisionShapeSha256,
                   selector_sha256: invalidShapeSelectorSha256,
                 };
+
                 const invalidShapeReleasedLock = {
                   ...releasedLock,
                   activation_decision_sha256: invalidDecisionShapeSha256,
                 };
+
                 const invalidShapeMaintenanceRelease = {
                   ...release,
                   lock_sha256: createHash('sha256').update(record(invalidShapeReleasedLock)).digest('hex'),
                 };
+
                 writeFileSync(selectorPath, record(invalidShapeSelector));
                 writeFileSync(activationDecisionPath, record(invalidDecisionShape));
                 writeFileSync(selectorCommitPath, record(invalidShapeCommit));
@@ -13496,6 +14981,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 writeFileSync(releasedLockPath, releasedLockBytes);
                 writeFileSync(maintenanceReleasePath, maintenanceReleaseBytes);
               }
+
               expect(readFileSync(selectorPath).equals(selectorBytes)).toBe(true);
               expect(readFileSync(preparedInstallPath).equals(preparedInstallBytes)).toBe(true);
               expect(readFileSync(activationDecisionPath).equals(activationDecisionBytes)).toBe(true);
@@ -13506,6 +14992,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               const forwardIntentPath = path.join(generationRoot, 'forward-intent.v1.json');
               expect(existsSync(forwardIntentPath)).toBe(false);
               const beforeForwardAuthority = snapshotAuthorityFixture(path.join(root, '.agent'));
+
               try {
                 writeFileSync(forwardIntentPath, record({ schema: 'WrongForwardUpdateIntent/v1' }));
                 writeFileSync(selectorPath, record({ ...selector, state_policy: 'clean_start_no_ticket_transfer' }));
@@ -13522,6 +15009,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 writeFileSync(selectorPath, selectorBytes);
                 rmSync(forwardIntentPath, { force: true });
               }
+
               expect(existsSync(forwardIntentPath)).toBe(false);
               expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(beforeForwardAuthority);
 
@@ -13531,9 +15019,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 ['repair-decision.v1.json', 'VidaActiveLauncherRepairDecision/v1'],
                 ['repair-selector-commit.v1.json', 'VidaActiveLauncherRepairSelectorCommit/v1'],
               ] as const;
+
               const repairPaths = repairRecords.map(([name]) => path.join(generationRoot, name));
               expect(repairPaths.every((file) => !existsSync(file))).toBe(true);
               const beforeRepairAuthority = snapshotAuthorityFixture(path.join(root, '.agent'));
+
               try {
                 for (const [name, schema] of repairRecords)
                   writeFileSync(path.join(generationRoot, name), record({ schema }));
@@ -13553,13 +15043,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 });
               } finally {
                 writeFileSync(selectorPath, selectorBytes);
+
                 for (const file of repairPaths) rmSync(file, { force: true });
               }
+
               expect(repairPaths.every((file) => !existsSync(file))).toBe(true);
               expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(beforeRepairAuthority);
             });
             expect(fixture.invoke(admitted.admissionArgs, 0).runtime_selector_observed).toBe(true);
           }
+
           if (selectorPhase === 'released') {
             for (const [name, value, changed] of records) {
               const file = path.join(generationRoot, name);
@@ -13571,14 +15064,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               });
               writeFileSync(file, record(value));
             }
+
             const retainedPath = path.join(generationRoot, 'maintenance-lock.released.v1.json');
             const releasePath = path.join(generationRoot, 'maintenance-release.v1.json');
+
             const lockFieldChanges: readonly (readonly [string, string])[] = [
               ['cutover_id', 'other-generation'],
               ['plan_sha256', 'd'.repeat(64)],
               ['archive_manifest_sha256', 'd'.repeat(64)],
               ['payload_manifest_sha256', 'd'.repeat(64)],
             ];
+
             for (const [field, value] of lockFieldChanges) {
               const changedLock = { ...releasedLock, [field]: value };
               writeFileSync(retainedPath, record(changedLock));
@@ -13594,6 +15090,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               writeFileSync(retainedPath, record(releasedLock));
               writeFileSync(releasePath, record(release));
             }
+
             for (const changed of [{ cutover_id: 'other-generation' }, { status: 'not-released' }]) {
               writeFileSync(releasePath, record({ ...release, ...changed }));
               expect(fixture.invoke(admitted.args, 1)).toMatchObject({
@@ -13603,6 +15100,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               });
               writeFileSync(releasePath, record(release));
             }
+
             const cutoffPath = path.join(generationRoot, 'cutoff-witness.json');
             const witness = requireRecord(parseJsonUnknown(readFileSync(cutoffPath, 'utf8')), 'cutoff witness');
             unlinkSync(cutoffPath);
@@ -13611,6 +15109,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               message:
                 'The new-work cutoff witness could not be recorded. Next action: inspect the exact work and check its issued contract before retrying.',
             });
+
             for (const changed of [
               { generation: 'other-generation' },
               { selector_sha256: 'd'.repeat(64) },
@@ -13624,6 +15123,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   'The new-work cutoff witness could not be recorded. Next action: inspect the exact work and check its issued contract before retrying.',
               });
             }
+
             writeFileSync(cutoffPath, record(witness));
             const cutoffLock = path.join(generationRoot, 'cutoff-witness.lock');
             writeFileSync(cutoffLock, 'held');
@@ -13634,6 +15134,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             });
             unlinkSync(cutoffLock);
           }
+
           writeFileSync(
             path.join(root, '.agent', 'active-runtime-selector.v1.json'),
             record({
@@ -13646,6 +15147,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             message:
               'The active runtime selector or cutover journal is invalid. Next action: inspect the exact work and check its issued contract before retrying.',
           });
+
           if (selectorPhase === 'staged') {
             const stagedGeneration = `staged-${randomUUID()}`;
             const stagedRoot = path.join(root, '.agent', 'cutover', stagedGeneration);
@@ -13654,6 +15156,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             delete stagedSelector.payload_manifest_sha256;
             delete stagedSelector.state_policy;
             delete stagedSelector.activation_decision_sha256;
+
             const stagedJournal = {
               schema: 'VidaCutoverStageJournal/v1',
               cutover_id: stagedGeneration,
@@ -13662,13 +15165,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               selector_sha256: createHash('sha256').update(record(stagedSelector)).digest('hex'),
               status: 'staged',
             };
+
             const stagedLock: Record<string, unknown> = { ...releasedLock, cutover_id: stagedGeneration };
             delete stagedLock.payload_manifest_sha256;
+
             const stagedReceipt = {
               ...release,
               cutover_id: stagedGeneration,
               lock_sha256: createHash('sha256').update(record(stagedLock)).digest('hex'),
             };
+
             const stagedJournalPath = path.join(stagedRoot, 'journal.json');
             const stagedLockPath = path.join(stagedRoot, 'maintenance-lock.released.v1.json');
             const stagedReleasePath = path.join(stagedRoot, 'maintenance-release.v1.json');
@@ -13685,15 +15191,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 first_admitted_work_attempt: null,
               }),
             );
+
             const stagedArgs = args.map((value, index) =>
               args[index - 1] === '--work-id' ? `mutation-run-${randomUUID()}` : value,
             );
+
             const stagedAdmitted = prepareMutationIntake(stagedArgs, config);
             initializeHostDatabase();
             const inspectWorkId = `inspect-staged-${randomUUID()}`;
+
             const inspectArgs = stagedAdmitted.args.map((value, index) =>
               stagedAdmitted.args[index - 1] === '--work-id' ? inspectWorkId : value,
             );
+
             const selectorPath = path.join(root, '.agent', 'active-runtime-selector.v1.json');
             const cutoffPath = path.join(stagedRoot, 'cutoff-witness.json');
             const selectorBytes = readFileSync(selectorPath);
@@ -13703,10 +15213,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             acquireStorageReadAdmission(root, workspaceId, databaseRelativePath).close();
             const beforeDatabaseInspection = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
             expect(beforeDatabaseInspection.admission_attempts).toEqual([]);
+
             const inspected = requireRecord(
               await withPackageIdentity(() => run([...inspectArgs, '--inspect', 'true'])),
               'staged selector public inspection',
             );
+
             expect(inspected).toMatchObject({ schema: 'VidaLocalSessionInspection/v1', status: 'inspected' });
             expect(inspected.diagnosis).toMatchObject({ reason: 'session_absent' });
             expect(readFileSync(selectorPath).equals(selectorBytes)).toBe(true);
@@ -13718,6 +15230,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const stagedLockBytes = readFileSync(stagedLockPath);
             const stagedReleaseBytes = readFileSync(stagedReleasePath);
             const beforeIncompleteStagedJournal = snapshotAuthorityFixture(path.join(root, '.agent'));
+
             try {
               writeFileSync(stagedJournalPath, record({ ...stagedJournal, status: 'not-staged' }));
               await runWithPackageIdentity(
@@ -13730,16 +15243,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             } finally {
               writeFileSync(stagedJournalPath, stagedJournalBytes);
             }
+
             expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(beforeIncompleteStagedJournal);
             expect(readFileSync(stagedJournalPath).equals(stagedJournalBytes)).toBe(true);
             expect(inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId)).toEqual(
               afterDatabaseInspection,
             );
             const inconsistentLock = { ...stagedLock, payload_manifest_sha256: 'd'.repeat(64) };
+
             const inconsistentReceipt = {
               ...stagedReceipt,
               lock_sha256: createHash('sha256').update(record(inconsistentLock)).digest('hex'),
             };
+
             try {
               writeFileSync(stagedLockPath, record(inconsistentLock));
               writeFileSync(stagedReleasePath, record(inconsistentReceipt));
@@ -13754,6 +15270,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               writeFileSync(stagedLockPath, stagedLockBytes);
               writeFileSync(stagedReleasePath, stagedReleaseBytes);
             }
+
             expect(readFileSync(selectorPath).equals(selectorBytes)).toBe(true);
             expect(readFileSync(stagedJournalPath).equals(stagedJournalBytes)).toBe(true);
             expect(readFileSync(stagedLockPath).equals(stagedLockBytes)).toBe(true);
@@ -13769,6 +15286,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             let cutoverMoved = false;
             let selectorMoved = false;
             let emptyCutoverCreated = false;
+
             try {
               renameSync(cutoverRoot, retainedCutoverRoot);
               cutoverMoved = true;
@@ -13778,10 +15296,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               emptyCutoverCreated = true;
               expect(readdirSync(cutoverRoot)).toEqual([]);
               expect(existsSync(selectorPath)).toBe(false);
+
               const inspectedWithoutSelector = requireRecord(
                 await withPackageIdentity(() => run([...inspectArgs, '--inspect', 'true'])),
                 'empty cutover public inspection',
               );
+
               expect(inspectedWithoutSelector).toMatchObject({
                 schema: 'VidaLocalSessionInspection/v1',
                 status: 'inspected',
@@ -13794,13 +15314,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               );
             } finally {
               if (emptyCutoverCreated) rmSync(cutoverRoot, { recursive: true, force: true });
+
               if (cutoverMoved) renameSync(retainedCutoverRoot, cutoverRoot);
+
               if (selectorMoved) renameSync(retainedSelectorPath, selectorPath);
             }
+
             expect(snapshotAuthorityFixture(cutoverRoot)).toEqual(cutoverBeforeInspection);
             expect(readFileSync(selectorPath).equals(selectorBytes)).toBe(true);
             const invalidBindingBytes = Buffer.from(record({ ...stagedSelector, runtime: 'foreign-runtime' }));
             writeFileSync(selectorPath, invalidBindingBytes);
+
             try {
               const beforeInvalidBindingInspection = snapshotAuthorityFixture(path.join(root, '.agent'));
               await runWithPackageIdentity(
@@ -13821,11 +15345,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             } finally {
               writeFileSync(selectorPath, selectorBytes);
             }
+
             expect(readFileSync(selectorPath).equals(selectorBytes)).toBe(true);
             const forwardIntentPath = path.join(stagedRoot, 'forward-intent.v1.json');
             expect(existsSync(forwardIntentPath)).toBe(false);
             const beforeForwardMarker = snapshotAuthorityFixture(path.join(root, '.agent'));
             let forwardMarkerOwned = false;
+
             try {
               forwardMarkerOwned = true;
               writeFileSync(forwardIntentPath, record({ schema: 'VidaForwardUpdateMaintenance/v1' }));
@@ -13848,9 +15374,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             } finally {
               if (forwardMarkerOwned) rmSync(forwardIntentPath, { force: true });
             }
+
             expect(existsSync(forwardIntentPath)).toBe(false);
             expect(snapshotAuthorityFixture(path.join(root, '.agent'))).toEqual(beforeForwardMarker);
             expect(fixture.invoke(stagedAdmitted.admissionArgs, 0).runtime_selector_observed).toBe(true);
+
             for (const changed of [
               { cutover_id: 'other-generation' },
               { plan_sha256: 'd'.repeat(64) },
@@ -13866,6 +15394,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               });
             }
           }
+
           completed = true;
         } finally {
           if (completed && !fixture.hasUnknown()) {
@@ -13900,16 +15429,21 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       'Stopped-source capture requires exact separate capture signal',
       'Terminal owner release requires its exact separate signal',
     ];
+
     expect(runSpecialModeOptions).toHaveLength(messages.length);
     const precedingSelectors = new Set<string>();
+
     for (const [index, contract] of runSpecialModeOptions.entries()) {
       const message = messages[index];
+
       if (!message) throw new Error(`Missing special-command refusal for ${contract.selector}`);
+
       for (const args of [
         [contract.selector, 'false'],
         ['--mode', 'true', contract.selector],
       ])
         await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
+
       for (const conflict of contract.conflicts ?? []) {
         if (precedingSelectors.has(conflict)) continue;
         await assert.rejects(
@@ -13917,6 +15451,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           (error: unknown) => error instanceof Error && error.message === message,
         );
       }
+
       precedingSelectors.add(contract.selector);
     }
   });
@@ -14016,10 +15551,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ],
       },
     ];
+
     for (const entry of cases) {
       const refuseOnEmptyRoot = async (argsForRoot: (root: string) => string[], message: string) => {
         const root = mkdtempSync(path.join(tmpdir(), 'vida-run-special-empty-'));
         let complete = false;
+
         try {
           await assert.rejects(
             run([entry.selector, 'true', ...argsForRoot(root)]),
@@ -14032,8 +15569,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           else process.stderr.write(`Retained failed run-special empty root: ${root}\n`);
         }
       };
+
       await refuseOnEmptyRoot(entry.wrong, entry.wrongMessage);
+
       if (entry.invalid && entry.invalidMessage) await refuseOnEmptyRoot(entry.invalid, entry.invalidMessage);
+
       if ('missingMode' in entry)
         await refuseOnEmptyRoot(entry.missingMode, 'Recovery review mode or argument set invalid');
     }
@@ -14041,8 +15581,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
   test('interrupted source retirement decoders reject malformed requests before database access', async () => {
     type Mode = 'inspect' | 'apply';
+
     type DecoderCase = { mode: Mode; change: (input: Record<string, unknown>) => void };
+
     const cases: DecoderCase[] = [];
+
     for (const mode of ['inspect', 'apply'] as const) {
       cases.push(
         {
@@ -14076,6 +15619,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
         },
       );
+
       for (const attempt of ['1', 0, 1.5, 9007199254740992])
         cases.push({
           mode,
@@ -14084,6 +15628,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
         });
     }
+
     for (const field of ['actionId', 'issueId', 'decisionPointer']) {
       cases.push(
         {
@@ -14100,6 +15645,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         },
       );
     }
+
     for (const field of ['expectedWork', 'expectedLedger', 'expectedJournal']) {
       for (const malformed of [
         null,
@@ -14115,6 +15661,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
         });
     }
+
     for (const generation of ['0', -1, 0.5, 9007199254740992])
       cases.push({
         mode: 'apply',
@@ -14122,6 +15669,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           input.expectedMaintenanceGeneration = generation;
         },
       });
+
     for (const [field, value] of [
       ['extra', true],
       ['schema', 'wrong-schema'],
@@ -14141,14 +15689,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-interrupted-decoder-'));
     let complete = false;
+
     try {
       const { config, initializationPath } = createFixture(root);
+
       const configPath = path.join(root, 'agent-runtime.config.v1.yaml'),
         requestPath = path.join(root, 'request.json');
+
       const configBefore = readFileSync(configPath),
         initializationBefore = readFileSync(initializationPath);
+
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
+
       const makeInput = (mode: Mode): Record<string, unknown> => ({
         identity: {
           repository_id: `${config.repository.repository_id}-foreign`,
@@ -14177,7 +15730,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             }
           : {}),
       });
+
       let finalBytes = '';
+
       for (const entry of [
         ...cases,
         { mode: 'inspect' as const, change: null },
@@ -14212,6 +15767,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
         expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
       }
+
       expect(snapshotAuthorityFixture(root)).toEqual(
         fixtureBefore.map((entry) =>
           entry.path === 'request.json' ? { ...entry, bytes: Buffer.from(finalBytes).toString('base64') } : entry,
@@ -14282,9 +15838,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         message: 'Recovery caller-history export shape invalid',
       },
     ];
+
     for (const entry of cases) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-special-request-'));
       let complete = false;
+
       try {
         const { config, initializationPath } = createFixture(root);
         const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
@@ -14316,25 +15874,34 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       mode: 'prepare' | 'begin' | 'complete' | 'inspect';
       mutate: (input: Record<string, unknown>) => void;
     };
+
     const cases: DecoderCase[] = [];
+
     const add = (name: string, mode: DecoderCase['mode'], mutate: DecoderCase['mutate']) =>
       cases.push({ name, mode, mutate });
+
     const objectAt = (value: Record<string, unknown>, key: string) =>
       requireRecord(value[key], `recovery decoder fixture ${key}`);
+
     const requestAt = (value: Record<string, unknown>) => objectAt(value, 'request');
     const sourceAt = (value: Record<string, unknown>) => objectAt(requestAt(value), 'source');
+
     const entryAt = (value: Record<string, unknown>) => {
       const entries = sourceAt(value).entries;
       assert.ok(Array.isArray(entries), 'recovery decoder fixture entries');
+
       return requireRecord(entries[0], 'recovery decoder fixture entry');
     };
+
     const versionAt = (value: Record<string, unknown>, key: string) => objectAt(requestAt(value), key);
 
     for (const key of ['identity', 'attempt', 'baselinePath', 'callerSession', 'controllerId', 'userInstructionRef']) {
       add(`outer missing ${key}`, 'inspect', (input) => delete input[key]);
     }
+
     add('outer identity is not a record', 'inspect', (input) => (input.identity = null));
     add('outer identity has an extra key', 'inspect', (input) => (objectAt(input, 'identity').extra = 'fixture'));
+
     for (const [key, invalid] of [
       ['repository_id', null],
       ['project_ids', {}],
@@ -14344,12 +15911,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       add(`outer identity ${key} type`, 'inspect', (input) => (objectAt(input, 'identity')[key] = invalid));
       add(`outer identity missing ${key}`, 'inspect', (input) => delete objectAt(input, 'identity')[key]);
     }
+
     add('outer identity project_ids item type', 'inspect', (input) => (objectAt(input, 'identity').project_ids = [1]));
     add('outer attempt type', 'inspect', (input) => (input.attempt = '1'));
     add('outer baselinePath type', 'inspect', (input) => (input.baselinePath = null));
+
     for (const key of ['callerSession', 'controllerId', 'userInstructionRef']) {
       add(`outer ${key} type`, 'inspect', (input) => (input[key] = null));
     }
+
     add('outer unknown key', 'inspect', (input) => (input.extra = 'fixture'));
     add('prepare mode rejects a request key', 'prepare', (input) => (input.request = {}));
     add('inspect mode requires request', 'inspect', (input) => delete input.request);
@@ -14359,6 +15929,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     add('binding is not a record', 'begin', (input) => (input.request = null));
     add('binding has an extra key', 'begin', (input) => (requestAt(input).extra = 'fixture'));
+
     for (const key of [
       'identity',
       'attempt',
@@ -14375,12 +15946,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     ]) {
       add(`binding missing ${key}`, 'begin', (input) => delete requestAt(input)[key]);
     }
+
     add('binding identity is not a record', 'begin', (input) => (requestAt(input).identity = null));
     add(
       'binding identity has an extra key',
       'begin',
       (input) => (objectAt(requestAt(input), 'identity').extra = 'fixture'),
     );
+
     for (const [key, invalid] of [
       ['repository_id', null],
       ['project_ids', {}],
@@ -14390,15 +15963,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       add(`binding identity ${key} type`, 'begin', (input) => (objectAt(requestAt(input), 'identity')[key] = invalid));
       add(`binding identity missing ${key}`, 'begin', (input) => delete objectAt(requestAt(input), 'identity')[key]);
     }
+
     add(
       'binding identity project_ids item type',
       'begin',
       (input) => (objectAt(requestAt(input), 'identity').project_ids = [1]),
     );
     add('binding attempt type', 'begin', (input) => (requestAt(input).attempt = '1'));
+
     for (const key of ['callerSession', 'controllerId', 'userInstructionRef', 'historicalOwner']) {
       add(`binding ${key} type`, 'begin', (input) => (requestAt(input)[key] = null));
     }
+
     for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal']) {
       add(`binding ${key} record`, 'begin', (input) => (requestAt(input)[key] = null));
       add(`binding ${key} missing revision`, 'begin', (input) => delete versionAt(input, key).revision);
@@ -14407,36 +15983,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       add(`binding ${key} digest type`, 'begin', (input) => (versionAt(input, key).digest = null));
       add(`binding ${key} extra key`, 'begin', (input) => (versionAt(input, key).extra = true));
     }
+
     add('binding maintenanceGeneration type', 'begin', (input) => (requestAt(input).maintenanceGeneration = '1'));
     add('source snapshot is not a record', 'begin', (input) => (requestAt(input).source = null));
     add('source snapshot has an extra key', 'begin', (input) => (sourceAt(input).extra = true));
+
     for (const key of ['schema', 'entries', 'digest']) {
       add(`source snapshot missing ${key}`, 'begin', (input) => delete sourceAt(input)[key]);
     }
+
     add('source snapshot schema', 'begin', (input) => (sourceAt(input).schema = 'ScopedSourceSnapshot/v0'));
     add('source snapshot entries type', 'begin', (input) => (sourceAt(input).entries = {}));
     add('source snapshot digest type', 'begin', (input) => (sourceAt(input).digest = null));
     add('source entry is not a record', 'begin', (input) => (sourceAt(input).entries = [null]));
     add('source entry has an extra key', 'begin', (input) => (entryAt(input).extra = true));
+
     for (const key of ['path', 'exists', 'bytes', 'sha256']) {
       add(`source entry missing ${key}`, 'begin', (input) => delete entryAt(input)[key]);
     }
+
     add('source entry path type', 'begin', (input) => (entryAt(input).path = null));
     add('source entry exists type', 'begin', (input) => (entryAt(input).exists = 1));
     add('source entry bytes type', 'begin', (input) => (entryAt(input).bytes = {}));
     add('source entry sha256 type', 'begin', (input) => (entryAt(input).sha256 = 1));
     add('binding context must be a record', 'begin', (input) => (requestAt(input).context = []));
+
     for (const field of ['bytes', 'sha256']) {
       add(`nullable source entry ${field} preserves later context refusal`, 'begin', (input) => {
         entryAt(input)[field] = null;
         requestAt(input).context = [];
       });
     }
+
     add('empty source entries preserve later context refusal', 'begin', (input) => {
       sourceAt(input).entries = [];
       requestAt(input).context = [];
     });
     add('complete mode requires observation', 'complete', (input) => delete input.observation);
+
     for (const value of [null, false, 0, '']) {
       add(
         `complete mode rejects falsey observation ${String(value)}`,
@@ -14447,12 +16031,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-recovery-review-shape-'));
     let complete = false;
+
     try {
       const { config } = createFixture(root);
       const requestPath = path.join(root, 'request.json');
       const integrationsDigest = canonicalJsonDigest(config.integrations);
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
+
       const makeInput = (mode: DecoderCase['mode']): Record<string, unknown> => {
         const identity = {
           repository_id: config.repository.repository_id,
@@ -14460,7 +16046,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           integrations_digest: integrationsDigest,
           work_id: 'unaccepted-fixture-work',
         };
+
         const version = (digest: string) => ({ revision: 1, digest });
+
         const input: Record<string, unknown> = {
           identity,
           attempt: 1,
@@ -14469,6 +16057,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           controllerId: 'fixture-controller',
           userInstructionRef: 'fixture:pointer',
         };
+
         if (mode !== 'prepare') {
           input.request = {
             identity: { ...identity },
@@ -14489,17 +16078,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             context: {},
           };
         }
+
         if (mode === 'complete') input.observation = { fixture: 'unaccepted-observation' };
+
         return input;
       };
+
       for (const entry of cases) {
         const input = makeInput(entry.mode);
         entry.mutate(input);
         const requestBytes = Buffer.from(record(input));
         writeFileSync(requestPath, requestBytes);
+
         const before = fixtureBefore.map((item) =>
           item.path === 'request.json' ? { ...item, bytes: requestBytes.toString('base64') } : item,
         );
+
         await assert.rejects(
           run(['--recovery-review', 'true', '--mode', entry.mode, '--project-root', root, '--request', 'request.json']),
           (error: unknown) =>
@@ -14510,6 +16104,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
         expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
       }
+
       complete = true;
     } finally {
       if (complete) rmSync(root, { recursive: true, force: true });
@@ -14523,6 +16118,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       schema: string;
       predicates: readonly string[];
     };
+
     type DecoderCase = {
       name: string;
       selector: SelectorContract;
@@ -14530,6 +16126,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       argv?: (args: string[]) => string[];
       error?: string;
     } & ({ mutate: (request: Record<string, unknown>) => void; raw?: never } | { raw: string; mutate?: never });
+
     const selectors: readonly SelectorContract[] = [
       {
         selector: '--release-historical-owner',
@@ -14552,23 +16149,31 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         predicates: ['readonly_bookkeeping'],
       },
     ];
+
     const cases: DecoderCase[] = [];
+
     const add = (
       name: string,
       selector: SelectorContract,
       mode: DecoderCase['mode'],
       mutate: NonNullable<DecoderCase['mutate']>,
     ) => cases.push({ name, selector, mode, mutate });
+
     const historical = selectors[0];
+
     if (!historical) throw new Error('historical owner release selector contract is missing');
+
     const identityAt = (request: Record<string, unknown>) =>
       requireRecord(request.identity, 'historical owner release identity');
+
     const inspectionAt = (request: Record<string, unknown>) =>
       requireRecord(request.inspection, 'historical owner release inspection');
+
     const versionAt = (request: Record<string, unknown>, key: string) =>
       requireRecord(inspectionAt(request)[key], `historical owner release ${key}`);
 
     cases.push({ name: 'malformed JSON', selector: historical, mode: 'inspect', raw: '{' });
+
     for (const raw of ['null', '[]', '0', ' '.repeat(65_536)])
       cases.push({
         name: `non-record or boundary JSON (${raw.length} bytes)`,
@@ -14583,8 +16188,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       raw: 'x'.repeat(65_537),
       error: 'Historical release request exceeds bound',
     });
+
     const withValue = (args: string[], flag: string, value: string) =>
       args.map((item, index) => (args[index - 1] === flag ? value : item));
+
     const argumentCases: readonly {
       name: string;
       argv: (args: string[]) => string[];
@@ -14640,10 +16247,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         error: 'Historical release references must be bounded repository-relative paths',
       })),
     ];
+
     for (const entry of argumentCases) cases.push({ ...entry, selector: historical, mode: 'inspect', raw: '{}' });
+
     for (const key of ['schema', 'identity', 'attempt', 'userRequestPointer', 'requestIntent', 'predicate']) {
       add(`header missing ${key}`, historical, 'inspect', (request) => delete request[key]);
     }
+
     add('header has an extra key', historical, 'inspect', (request) => (request.extra = 'fixture'));
     add(
       'schema value differs',
@@ -14653,9 +16263,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     );
     add('identity is not a record', historical, 'inspect', (request) => (request.identity = null));
     add('identity has an extra key', historical, 'inspect', (request) => (identityAt(request).extra = 'fixture'));
+
     for (const key of ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) {
       add(`identity missing ${key}`, historical, 'inspect', (request) => delete identityAt(request)[key]);
     }
+
     for (const [key, invalid] of [
       ['repository_id', null],
       ['project_ids', {}],
@@ -14664,6 +16276,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     ] as const) {
       add(`identity ${key} type`, historical, 'inspect', (request) => (identityAt(request)[key] = invalid));
     }
+
     add('identity project id item type', historical, 'inspect', (request) => (identityAt(request).project_ids = [1]));
     add('attempt type', historical, 'inspect', (request) => (request.attempt = '1'));
     add('request pointer type', historical, 'inspect', (request) => (request.userRequestPointer = null));
@@ -14676,6 +16289,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       inspectionAt(request).extra = true;
       inspectionAt(request).nativeSessionHandle = null;
     });
+
     for (const key of ['expectedWork', 'expectedLedger', 'expectedJournal']) {
       add(`inspection missing ${key}`, historical, 'apply', (request) => delete inspectionAt(request)[key]);
       add(`inspection ${key} is not a record`, historical, 'apply', (request) => (inspectionAt(request)[key] = null));
@@ -14700,12 +16314,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         (request) => (versionAt(request, key).extra = true),
       );
     }
+
     add(
       'inspection maintenance generation type',
       historical,
       'apply',
       (request) => (inspectionAt(request).expectedMaintenanceGeneration = '1'),
     );
+
     for (const key of [
       'baseline_binding',
       'receipt_binding',
@@ -14717,6 +16333,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     ]) {
       add(`inspection missing ${key}`, historical, 'apply', (request) => delete inspectionAt(request)[key]);
     }
+
     for (const key of [
       'baseline_binding',
       'receipt_binding',
@@ -14727,12 +16344,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     ]) {
       add(`inspection ${key} type`, historical, 'apply', (request) => (inspectionAt(request)[key] = null));
     }
+
     add(
       'inspection preimage binding type',
       historical,
       'apply',
       (request) => (inspectionAt(request).preimage_binding = false),
     );
+
     for (const value of [null, 'fixture-preimage-binding']) {
       add(
         `nullable preimage binding ${String(value)} still rejects later malformed binding`,
@@ -14744,18 +16363,21 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         },
       );
     }
+
     for (const requestIntent of ['next_work', 'linked_correction']) {
       add(`request intent ${requestIntent} still rejects later malformed key set`, historical, 'inspect', (request) => {
         request.requestIntent = requestIntent;
         request.preimage_ref = 'preimage.json';
       });
     }
+
     for (const predicate of historical.predicates) {
       add(`allowed predicate ${predicate} still rejects malformed preimage rule`, historical, 'inspect', (request) => {
         request.predicate = predicate;
         request.preimage_ref = predicate === 'settled_writer_failed_validators' ? null : 'preimage.json';
       });
     }
+
     add('writer predicate requires preimage reference', historical, 'inspect', (request) => {
       request.predicate = 'settled_writer_failed_validators';
       delete request.preimage_ref;
@@ -14772,6 +16394,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     );
 
     const aliases = selectors.slice(1);
+
     for (const selector of aliases) {
       for (const mode of ['inspect', 'apply'] as const) {
         for (const predicate of selector.predicates) {
@@ -14780,6 +16403,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             request.preimage_ref = 'preimage.json';
           });
         }
+
         add(`${selector.selector} rejects another schema`, selector, mode, (request) => {
           request.schema = 'HistoricalOwnerReleaseRequest/v1';
         });
@@ -14790,6 +16414,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           if (mode === 'inspect') request.inspection = {};
           else request.inspection = null;
         });
+
         if (selector.predicates[0] !== 'settled_writer_failed_validators') {
           add(`${selector.selector} rejects writer-only preimage reference`, selector, mode, (request) => {
             request.preimage_ref = 'preimage.json';
@@ -14800,20 +16425,25 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-historical-owner-shape-'));
     let complete = false;
+
     try {
       const { config } = createFixture(root);
       const requestPath = path.join(root, 'request.json');
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
+
       const identity = {
         repository_id: config.repository.repository_id,
         project_ids: config.projects.map((project) => project.project_id),
         integrations_digest: canonicalJsonDigest(config.integrations),
         work_id: 'unaccepted-historical-owner-fixture',
       };
+
       const makeRequest = (selector: SelectorContract, mode: DecoderCase['mode']): Record<string, unknown> => {
         const predicate = selector.predicates[0];
+
         if (!predicate) throw new Error('historical owner release predicate is missing');
+
         const request: Record<string, unknown> = {
           schema: selector.schema,
           identity: { ...identity },
@@ -14822,7 +16452,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           requestIntent: 'next_work',
           predicate,
         };
+
         if (predicate === 'settled_writer_failed_validators') request.preimage_ref = 'preimage.json';
+
         if (mode === 'apply') {
           request.inspection = {
             expectedWork: { revision: 1, digest: 'fixture-work-version' },
@@ -14838,16 +16470,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             nativeSessionHandle: 'fixture-native-session',
           };
         }
+
         return request;
       };
+
       for (const entry of cases) {
         const request = makeRequest(entry.selector, entry.mode);
         entry.mutate?.(request);
         const requestBytes = Buffer.from(entry.raw ?? record(request));
         writeFileSync(requestPath, requestBytes);
+
         const expectedAfterimage = fixtureBefore.map((item) =>
           item.path === 'request.json' ? { ...item, bytes: requestBytes.toString('base64') } : item,
         );
+
         const argv = [
           entry.selector.selector,
           'true',
@@ -14862,6 +16498,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           'request.json',
         ];
+
         await assert.rejects(
           run(entry.argv?.(argv) ?? argv),
           (error: unknown) =>
@@ -14873,6 +16510,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
         expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
       }
+
       complete = true;
     } finally {
       if (complete) rmSync(root, { recursive: true, force: true });
@@ -14923,7 +16561,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
   test('run retired-source decoder rejects deeper malformed request fields before native reads or workspace writes', async () => {
     const expectedMessage = 'Retired-source request workspace or owner binding differs';
+
     type DecoderPrefix = ReturnType<typeof retiredSourceDecoderRequest>;
+
     const cases = [
       {
         name: 'maintenance generation type',
@@ -15043,9 +16683,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         }),
       },
     ];
+
     for (const entry of cases) {
       const root = mkdtempSync(path.join(tmpdir(), 'vida-run-retired-decoder-'));
       let complete = false;
+
       try {
         const { config, initializationPath } = createFixture(root),
           configPath = path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -15055,6 +16697,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           requestBytes = Buffer.from(`${JSON.stringify(entry.change(base))}\n`),
           configBefore = readFileSync(configPath),
           initializationBefore = readFileSync(initializationPath);
+
         const args = [
           '--capture-retired-source',
           'true',
@@ -15065,6 +16708,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           'request.json',
         ];
+
         writeFileSync(requestPath, JSON.stringify(base));
         await assert.rejects(run(args), { name: 'ZodError' });
         writeFileSync(requestPath, requestBytes);
@@ -15127,6 +16771,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   });
 
   type StoppedDecoderPrefix = ReturnType<typeof stoppedSourceDecoderRequest>;
+
   const stoppedSourceDecoderMalformedCases = [
     [
       'request byte bounds',
@@ -15210,6 +16855,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       for (const [index, entry] of cases.entries()) {
         const root = mkdtempSync(path.join(tmpdir(), 'vida-run-stopped-decoder-'));
         let complete = false;
+
         try {
           const { config, initialization, initializationPath } = createFixture(root);
           const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
@@ -15217,6 +16863,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const configBefore = readFileSync(configPath);
           const initializationBefore = readFileSync(initializationPath);
           const request = stoppedSourceDecoderRequest(initialization);
+
           const args = [
             '--capture-stopped-source',
             'true',
@@ -15227,6 +16874,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             '--request',
             'request.json',
           ];
+
           if (index === 0) {
             writeFileSync(requestPath, JSON.stringify(request));
             await assert.rejects(
@@ -15239,12 +16887,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 error.path === path.join(root, 'missing-terminal-record.json'),
             );
           }
+
           const payload = Buffer.from(JSON.stringify(entry.change(request)));
           const requestBytes = 'byteLength' in entry ? Buffer.alloc(entry.byteLength, 0x20) : payload;
+
           if ('byteLength' in entry) {
             expect(payload.length).toBeLessThanOrEqual(entry.byteLength);
             payload.copy(requestBytes);
           }
+
           writeFileSync(requestPath, requestBytes);
           const message = 'message' in entry ? entry.message : 'Capture workspace/root binding differs';
           await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
@@ -15266,6 +16917,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test('run stopped-source capture rejects an unrecognized terminal record before workspace access', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-run-stopped-terminal-'));
     let complete = false;
+
     try {
       const { config, initialization, initializationPath } = createFixture(root),
         configPath = path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -15283,7 +16935,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         terminalBytes = Buffer.from('{}\n'),
         configBefore = readFileSync(configPath),
         initializationBefore = readFileSync(initializationPath);
+
       writeFileSync(requestPath, requestBytes);
+
       for (const [byteLength, message] of [
         [terminalBytes.length, 'actual terminal fixture evidence differs'],
         [65536, 'actual terminal fixture evidence differs'],
@@ -15314,6 +16968,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(existsSync(path.join(root, 'fixture.sqlite'))).toBe(false);
         expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
       }
+
       complete = true;
     } finally {
       if (complete) rmSync(root, { recursive: true, force: true });
@@ -15331,6 +16986,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     test('run stopped-source apply rejects an escaping authorization path before validating review receipts', async () => {
       await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
         const fixture = createFixture(false, true);
+
         const workId = `stopped-source-${randomUUID()}`,
           ownerHandle = `fixture-owner-${randomUUID()}`,
           nativeActor = `fixture-source-${randomUUID()}`,
@@ -15341,6 +16997,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           admittedWork = admitted.host.work,
           workVersion = admitted.host.workVersion,
           ledgerVersion = admitted.host.ledgerVersion;
+
         if (!admittedWork || !workVersion || !ledgerVersion)
           throw Error('Stopped-source authorization fixture did not admit complete Host state');
 
@@ -15408,10 +17065,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           current_tmp_only_turn_id: `temporary-turn-${workId}`,
           owner_thread_id: ownerHandle,
         };
+
         writeFileSync(requestPath, record(request));
         writeFileSync(terminalPath, record(terminal));
         writeFileSync(planPath, record({ schema: 'StoppedSourceCapturePlan/v1', request_digest: 'wrong-digest' }));
         writeFileSync(authorizationPath, record({}));
+
         for (const reviewPath of reviewPaths) writeFileSync(reviewPath, record({}));
 
         const args = [
@@ -15424,13 +17083,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           'request.json',
         ];
+
         const assertRefusalPreservedFixture = (before: ReadonlyMap<string, Buffer>) => {
           for (const [file, bytes] of before) expect(readFileSync(file).equals(bytes)).toBe(true);
           expect(inspectHostWorkspaceDatabase(fixture.root, databaseRelativePath, fixture.store.workspaceId)).toEqual(
             workspaceBefore,
           );
         };
+
         const captureInput = () => new Map(protectedPaths.map((file) => [file, readFileSync(file)] as const));
+
         const authorizationPrefix = {
           action: 'source.capture-failed-and-release',
           owner_thread_id: ownerHandle,
@@ -15439,6 +17101,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           source_turn_id: terminal.source_turn_id,
           status: 'approved_exact_manifest',
         };
+
         writeFileSync(
           requestPath,
           record({
@@ -15454,6 +17117,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         assertRefusalPreservedFixture(escapingAuthorizationBefore);
         writeFileSync(requestPath, record(request));
+
         for (const [byteLength, message] of [
           [65536, 'Capture exact manifest/owner authorization differs'],
           [65537, 'Capture authorization exceeds bound'],
@@ -15465,6 +17129,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
           assertRefusalPreservedFixture(before);
         }
+
         const malformedAuthorizations = [
           { label: 'top-level schema', value: { ...authorizationPrefix, schema: 7, reviews: [] } },
           {
@@ -15476,6 +17141,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             },
           },
         ];
+
         for (const entry of malformedAuthorizations) {
           writeFileSync(authorizationPath, record(entry.value));
           const before = captureInput();
@@ -15498,6 +17164,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               candidate_binding: candidateBinding,
               receipt_ref: `review-${index}.json`,
             };
+
             writeFileSync(
               reviewPaths[index - 1]!,
               record({
@@ -15510,8 +17177,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 request_digest: requestDigest,
               }),
             );
+
             return review;
           });
+
         const authorization = {
           schema: 'StoppedSourceCaptureAuthorization/v1',
           action: 'source.capture-failed-and-release',
@@ -15522,11 +17191,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           status: 'approved_exact_manifest',
           reviews,
         };
+
         writeFileSync(authorizationPath, record(authorization));
 
         const reviewPath = reviewPaths[0];
         assert.ok(reviewPath);
         const originalReviewBytes = readFileSync(reviewPath);
+
         for (const [byteLength, message] of [
           [65536, 'Capture frozen review receipt differs'],
           [65537, 'Capture review receipt exceeds bound'],
@@ -15538,6 +17209,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
           assertRefusalPreservedFixture(before);
         }
+
         writeFileSync(reviewPath, originalReviewBytes);
 
         const before = captureInput();
@@ -15571,6 +17243,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     status: 'interrupted',
     items,
   });
+
   const retiredDecoderArtifact = (
     turns: unknown[],
     threadId = 'fixture-thread',
@@ -15579,6 +17252,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     schema,
     data: { thread: { id: threadId, status: { type: 'interrupted' } }, turns },
   });
+
   const retiredDecoderCommand = (outputText = 'fixture readonly output') => ({
     id: 'fixture-command',
     type: 'commandExecution',
@@ -15587,6 +17261,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     exitCode: 0,
     output: { text: outputText, truncated: false },
   });
+
   const untrustedIssuedAction = {
     request: { action_id: 'foreign-action', stage_id: 'foreign-stage', scope_digest: 'd'.repeat(64) },
     action: { action_id: 'foreign-action', stage_id: 'foreign-stage', scope_digest: 'd'.repeat(64) },
@@ -15600,8 +17275,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       digest: 'e'.repeat(64),
     },
   };
+
   const unmatchedRequest = { ...untrustedIssuedAction.request, action_id: 'a'.repeat(64) };
   const unmatchedAction = { ...untrustedIssuedAction.action, action_id: 'a'.repeat(64) };
+
   const noIssuedActionOutput = JSON.stringify([
     null,
     { status: 'wave_issued', issue_id: 'foreign-issue', host_attempt_id: 'foreign-attempt' },
@@ -15630,11 +17307,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     },
     0,
   ]);
+
   const retiredDecoderBaselineArtifact = retiredDecoderArtifact([
     retiredDecoderTurn([retiredDecoderCommand(noIssuedActionOutput)]),
   ]);
+
   const retiredDecoderBaselineBytes = Buffer.from(JSON.stringify(retiredDecoderBaselineArtifact));
   // These matching strings are untrusted decoder inputs, never an admitted issue or native witness.
+
   const untrustedBoundAction = {
     ...untrustedIssuedAction,
     request: unmatchedRequest,
@@ -15643,12 +17323,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     host_attempt_id: 'b'.repeat(64),
     development_packet: { ...untrustedIssuedAction.development_packet, work_item_id: 'unaccepted-fixture-work' },
   };
+
   const untrustedBoundWave = {
     status: 'wave_issued',
     issue_id: untrustedBoundAction.issue_id,
     host_attempt_id: untrustedBoundAction.host_attempt_id,
     packet_id: untrustedBoundAction.development_packet.packet_id,
   };
+
   const retiredDecoderIssuedArtifact = (actions: unknown[], waves: unknown[], extraItems: unknown[] = []) =>
     retiredDecoderArtifact([
       retiredDecoderTurn([
@@ -15656,12 +17338,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ...extraItems,
       ]),
     ]);
+
   const untrustedEditCommand =
     'def edit(file,transform):\n p=root/file\n p.write_bytes(transform(p.read_bytes()))\nedit("docs/untrusted.ts", transform)';
 
   test('untrusted retired-source decoder reaches missing workspace refusal without accepting a capture', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-retired-decoder-scope-'));
     let complete = false;
+
     try {
       const { config, initializationPath } = createFixture(root);
       const sourcePath = 'docs/untrusted.ts';
@@ -15671,6 +17355,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const ownerHandle = `fixture-owner-${randomUUID()}`;
       const base = retiredSourceDecoderRequest(config, root, ownerHandle);
       const summary = 'Untrusted parser input, never an admitted native outcome';
+
       const request = {
         ...base,
         nativeTurnEvidenceRef: '.tmp/untrusted-turn.json',
@@ -15711,6 +17396,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ],
         },
       };
+
       const artifact = retiredDecoderIssuedArtifact(
         [untrustedBoundAction],
         [untrustedBoundWave],
@@ -15723,6 +17409,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
         ],
       );
+
       const artifactPath = path.join(root, '.tmp/untrusted-turn.json');
       const requestPath = path.join(root, 'request.json');
       const requestBytes = Buffer.from(JSON.stringify(request));
@@ -15734,6 +17421,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       writeFileSync(artifactPath, artifactBytes);
       writeFileSync(requestPath, requestBytes);
       expect(existsSync(path.join(root, config.control.work_root))).toBe(false);
+
       const args = [
         '--capture-retired-source',
         'true',
@@ -15744,8 +17432,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         '--request',
         'request.json',
       ];
+
       const alteredCandidate = Buffer.from(candidateBytes);
       alteredCandidate[0] = alteredCandidate[0]! ^ 1;
+
       try {
         writeFileSync(candidatePath, alteredCandidate);
         await assert.rejects(run(args), { message: 'Retired-source candidate changed after attribution' });
@@ -15754,11 +17444,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       } finally {
         writeFileSync(candidatePath, candidateBytes);
       }
+
       await assert.rejects(run(args), (error: unknown) => {
         assert.ok(error && typeof error === 'object' && 'code' in error && 'path' in error);
         assert.equal(error.code, 'ENOENT');
         assert.ok(typeof error.path === 'string');
         assert.equal(path.basename(error.path), path.basename(config.control.work_root));
+
         return true;
       });
       expect(readFileSync(requestPath)).toEqual(requestBytes);
@@ -16290,6 +17982,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       for (const [index, entry] of cases.entries()) {
         const root = mkdtempSync(path.join(tmpdir(), 'vida-run-retired-native-'));
         let complete = false;
+
         try {
           const { config, initializationPath } = createFixture(root),
             configPath = path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -16341,7 +18034,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               '--request',
               'request.json',
             ];
+
           let expectedRequestBytes = requestBytes;
+
           const assertUnchanged = (
             expectedArtifact: typeof artifactBytes,
             fileKind?: RetiredSourceNativeCase['fileKind'],
@@ -16349,27 +18044,35 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(readFileSync(configPath)).toEqual(configBefore);
             expect(readFileSync(initializationPath)).toEqual(initializationBefore);
             expect(readFileSync(requestPath)).toEqual(expectedRequestBytes);
+
             if (fileKind === 'directory') {
               expect(lstatSync(artifactPath).isDirectory()).toBe(true);
               expect(readdirSync(artifactPath)).toEqual([]);
             } else expect(readFileSync(artifactPath)).toEqual(expectedArtifact);
+
             if (fileKind === 'symlink') {
               expect(lstatSync(artifactPath).isSymbolicLink()).toBe(true);
               expect(readlinkSync(artifactPath)).toBe(targetPath);
             }
+
             if (fileKind === 'hardlink') {
               expect(lstatSync(artifactPath).nlink).toBe(2);
               expect(lstatSync(artifactPath).ino).toBe(lstatSync(targetPath).ino);
             }
+
             if (fileKind === 'symlink' || fileKind === 'hardlink')
               expect(readFileSync(targetPath)).toEqual(artifactBytes);
+
             if (patchBytes !== undefined) expect(readFileSync(patchPath)).toEqual(patchBytes);
             expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
             expect(existsSync(path.join(root, '.agent', 'work'))).toBe(false);
           };
+
           mkdirSync(path.dirname(artifactPath), { recursive: true });
           writeFileSync(requestPath, requestBytes);
+
           if (patchBytes !== undefined) writeFileSync(patchPath, patchBytes);
+
           if (index === 0) {
             // Each group checks the shared control once; candidate fixtures stay isolated.
             writeFileSync(artifactPath, retiredDecoderBaselineBytes);
@@ -16380,20 +18083,26 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             );
             assertUnchanged(retiredDecoderBaselineBytes);
           }
+
           let candidateBytes = artifactBytes;
+
           if (entry.reference !== undefined) {
             expectedRequestBytes = Buffer.from(JSON.stringify({ ...request, nativeTurnEvidenceRef: entry.reference }));
             writeFileSync(requestPath, expectedRequestBytes);
           }
+
           if (entry.requestByteLength !== undefined) {
             expect(requestBytes.length).toBeLessThanOrEqual(entry.requestByteLength);
             expectedRequestBytes = Buffer.alloc(entry.requestByteLength, 0x20);
             requestBytes.copy(expectedRequestBytes);
             writeFileSync(requestPath, expectedRequestBytes);
           }
+
           if (entry.fileKind !== undefined && index === 0) unlinkSync(artifactPath);
+
           if (entry.fileKind === 'symlink' || entry.fileKind === 'hardlink') {
             writeFileSync(targetPath, artifactBytes);
+
             if (entry.fileKind === 'symlink') symlinkSync(targetPath, artifactPath);
             else linkSync(targetPath, artifactPath);
           } else if (entry.fileKind === 'directory') {
@@ -16404,6 +18113,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           } else {
             writeFileSync(artifactPath, artifactBytes);
           }
+
           await assert.rejects(
             run(args),
             (error: unknown) => error instanceof Error && error.message === entry.message,
@@ -16422,6 +18132,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 test('persists a terminal failed delivery report without delivery preparation', async () => {
   let fixture: Omit<FailedFinalCorrectionFixture, 'preparationPath'> | undefined;
   let completed = false;
+
   try {
     fixture = await createFailedFinalCorrectionFixture('passing', {
       preparationInputs: false,
@@ -16434,6 +18145,7 @@ test('persists a terminal failed delivery report without delivery preparation', 
     assert.ok(work);
     const projectId = fixture.identity.project_ids[0];
     assert.ok(projectId);
+
     const runArgs = [
       '--project-root',
       fixture.root,
@@ -16458,6 +18170,7 @@ test('persists a terminal failed delivery report without delivery preparation', 
       '--workflow',
       fixture.producerInput.workflowId,
     ];
+
     const reportPath = path.join(
       fixture.root,
       '.agent',
@@ -16465,7 +18178,9 @@ test('persists a terminal failed delivery report without delivery preparation', 
       fixture.identity.work_id,
       'failed-delivery-report.json',
     );
+
     const summary = 'Terminal delivery GAP: fixture stopped before delivery instruction.';
+
     const observation: SessionBridgeObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: delivery.request.action_id,
@@ -16477,8 +18192,10 @@ test('persists a terminal failed delivery report without delivery preparation', 
       output_digest: canonicalJsonDigest(summary),
       evidence_refs: ['local://fixture/failed-delivery-gap'],
     };
+
     writeFileSync(reportPath, JSON.stringify(observation));
     const hostBefore = fixture.store.readHostStateSnapshot(fixture.identity);
+
     const reportArgs = [
       ...runArgs,
       '--report',
@@ -16488,6 +18205,7 @@ test('persists a terminal failed delivery report without delivery preparation', 
       '--expected-digest',
       fixture.journal.version.digest,
     ];
+
     const reported = requireRecord(await run(reportArgs), 'terminal failed delivery report');
     expect(reported).toMatchObject({
       status: 'reported',
@@ -16540,6 +18258,7 @@ test('failed prewriter owner recovery rejects non-string arguments before reposi
     ['--mode', { length: 1 }, '--project-root', '/unused', '--request', 'request.json'],
     ['--mode', undefined, '--project-root', '/unused', '--request', 'request.json'],
   ];
+
   for (const args of cases) {
     expect(() => {
       Reflect.apply(recoverFailedPrewriterOwner, undefined, [args]);

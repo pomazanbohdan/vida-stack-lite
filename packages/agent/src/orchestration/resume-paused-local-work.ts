@@ -6,10 +6,13 @@ import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/e
 function requireResume(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`paused local work resume: ${message}`);
 }
+
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 
 type ReleasedTicket = CoordinationLedger['tickets'][number];
+
 type ReleasedClaim = CoordinationLedger['claims'][number];
+
 type ReleaseOperation = CoordinationLedger['operations'][number];
 
 function assertReleasedClaim(ticket: ReleasedTicket, claim: ReleasedClaim): void {
@@ -23,6 +26,7 @@ function assertReleasedClaim(ticket: ReleasedTicket, claim: ReleasedClaim): void
     'released owner claim provenance differs',
   );
 }
+
 function assertOwnerRelease(ticket: ReleasedTicket, release: ReleaseOperation): void {
   requireResume(
     release.work_id === ticket.work_id &&
@@ -33,9 +37,11 @@ function assertOwnerRelease(ticket: ReleasedTicket, release: ReleaseOperation): 
     'released owner provenance differs',
   );
 }
+
 function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket, release: ReleaseOperation): void {
   const from = release.from_ledger_revision,
     to = release.to_ledger_revision;
+
   requireResume(
     typeof from === 'number' &&
       Number.isSafeInteger(from) &&
@@ -78,12 +84,14 @@ export function selectPausedLocalOwner(
         ticket.thread_id === nativeSessionHandle &&
         ticket.status === 'released',
     );
+
   const release = ledger.operations.find(
     (operation) =>
       operation.ticket_id === prior?.ticket_id &&
       operation.kind === 'release' &&
       operation.thread_id === nativeSessionHandle,
   );
+
   const oldClaim = ledger.claims.find((claim) => claim.ticket_id === prior?.ticket_id && claim.status === 'released');
   requireResume(
     prior &&
@@ -99,13 +107,16 @@ export function selectPausedLocalOwner(
   assertReleasedClaim(prior, oldClaim);
   assertOwnerRelease(prior, release);
   assertReleaseHistory(ledger, prior, release);
+
   const contenders = ledger.tickets.filter(
     (ticket) =>
       ticket.ticket_id !== prior.ticket_id &&
       ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
       ticket.exclusive_resources.some((resource) => prior.exclusive_resources.includes(resource)),
   );
+
   requireResume(contenders.length === 0, 'overlapping earlier owner must be queued or reconciled');
+
   return { prior, oldClaim };
 }
 
@@ -162,6 +173,7 @@ export function resumePausedLocalWork(input: {
       ),
     'paused work authority or scoped source changed',
   );
+
   const { prior, oldClaim } = selectPausedLocalOwner(
     work,
     host.ledger,
@@ -169,10 +181,12 @@ export function resumePausedLocalWork(input: {
     input.nativeSessionHandle,
     input.sourceDigest,
   );
+
   const now = input.now ?? new Date().toISOString();
   requireResume(Number.isFinite(Date.parse(now)), 'resume timestamp invalid');
   const sequence = host.ledger.next_sequence;
   const generation = host.ledger.open_generation;
+
   const ticketId =
     'ticket-' +
     canonicalJsonDigest({
@@ -181,9 +195,11 @@ export function resumePausedLocalWork(input: {
       sequence,
       generation,
     }).slice(0, 40);
+
   const claimId = 'claim-' + canonicalJsonDigest({ ticketId, source: input.sourceDigest }).slice(0, 40);
   const expiry = new Date(Date.parse(now) + 60 * 60 * 1000).toISOString();
   const resources = [...prior.exclusive_resources];
+
   const ticket = {
     ...prior,
     ticket_id: ticketId,
@@ -196,6 +212,7 @@ export function resumePausedLocalWork(input: {
     blocked_resources: [],
     created_at: now,
   };
+
   const claim = {
     ...oldClaim,
     claim_id: claimId,
@@ -206,6 +223,7 @@ export function resumePausedLocalWork(input: {
     created_at: now,
     renewed_at: now,
   };
+
   const nextWork = {
     ...work,
     revision: work.revision + 1,
@@ -217,6 +235,7 @@ export function resumePausedLocalWork(input: {
       next_action: 'Resume exact scoped work under the new source lease.',
     },
   };
+
   const nextLedger = {
     ...host.ledger,
     revision: host.ledger.revision + 1,
@@ -224,10 +243,12 @@ export function resumePausedLocalWork(input: {
     tickets: [...host.ledger.tickets, ticket],
     claims: [...host.ledger.claims, claim],
   };
+
   requireResume(
     same(input.ledger.resume(input.identity.work_id, input.attempt)?.version, input.expectedJournal),
     'native journal changed before exact lease resume',
   );
+
   const saved = input.store.compareAndSwapHostState({
     expectedWork: input.expectedWork,
     expectedLedger: input.expectedLedger,
@@ -236,7 +257,9 @@ export function resumePausedLocalWork(input: {
     nextWork,
     nextLedger,
   });
+
   const after = input.ledger.resume(input.identity.work_id, input.attempt)?.version;
+
   return {
     status: same(after, input.expectedJournal) ? 'resumed' : 'inspect_required',
     ticket_id: ticketId,

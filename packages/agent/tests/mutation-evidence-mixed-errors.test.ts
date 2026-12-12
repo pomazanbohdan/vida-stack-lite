@@ -15,11 +15,13 @@ function junitReport(
   { tests, assertions, failures, errors = 0 }: { tests: number; assertions: number; failures: number; errors?: number },
 ) {
   const errorCounter = errors ? ` errors="${errors}"` : '';
+
   return `<testsuites name="bun test" tests="${tests}" assertions="${assertions}" failures="${failures}" skipped="0"${errorCounter}><testsuite name="tests/one.test.mjs" file="tests/one.test.mjs" tests="${tests}" assertions="${assertions}" failures="${failures}" skipped="0"${errorCounter}>${testcases}</testsuite></testsuites>`;
 }
 
 const assertionFailure =
   '<testcase name="[mutation-body:1] assertion detects changed behavior" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>';
+
 const runtimeError =
   '<testcase name="another case fails during setup" classname="" file="tests/one.test.mjs" assertions="0"><error type="Error">module initialization failed</error></testcase>';
 
@@ -44,6 +46,7 @@ test.each([
     '<testcase name="[mutation-body:1] generic matcher error" classname="" file="tests/one.test.mjs" assertions="3"><failure type="Error">' +
     message +
     '</failure></testcase>';
+
   expect(() =>
     junitOutcome(
       junitReport(failure, { tests: 1, assertions: 3, failures: 1 }),

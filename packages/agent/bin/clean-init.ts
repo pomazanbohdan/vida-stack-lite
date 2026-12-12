@@ -38,35 +38,47 @@ function isOperationId(value: string | undefined): value is UUID {
 
 export function cleanInitializationArguments(args: readonly string[]): Parsed {
   const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
+
   if (!mode) throw Error('Invalid clean-init mode');
   const scalar = new Map<string, string>();
   const mappings: string[] = [];
   const allowed = cliOptionsForMode(cliCommandContracts['clean-init'].options, mode);
+
   for (let index = 1; index < args.length;) {
     const key = args[index];
     const option = allowed.find(({ name }) => name === key);
+
     if (!option) throw Error('Invalid clean-init option');
+
     if (option.name === '--project') {
       const value = args[index + 1];
+
       if (!value || value.startsWith('--') || !/^[a-z0-9][a-z0-9-]{0,63}=[^=]+$/u.test(value))
         throw Error('Invalid --project mapping');
       mappings.push(value);
       index += 2;
       continue;
     }
+
     const value = args[index + 1];
+
     if (!value || value.startsWith('--') || scalar.has(option.name)) throw Error(`Invalid or duplicate ${option.name}`);
     scalar.set(option.name, value);
     index += 2;
   }
+
   const projectRoot = scalar.get('--project-root');
+
   if (!projectRoot || !path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
     throw Error('--project-root must be canonical and absolute');
+
   if (mode === 'inspect') return { mode, projectRoot };
+
   if (mode === 'resume' || mode === 'retire') {
     const operationId = scalar.get('--operation-id');
     const planBinding = scalar.get('--approve-plan');
     const pendingSha256 = scalar.get('--pending-sha256');
+
     if (
       !isOperationId(operationId) ||
       !planBinding ||
@@ -75,15 +87,20 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
       !sha256Pattern.test(pendingSha256)
     )
       throw Error(`${mode} requires --operation-id, --approve-plan and exact --pending-sha256`);
+
     return { mode, projectRoot, operationId, planBinding, pendingSha256 };
   }
+
   const repository = scalar.get('--repository');
+
   if (!repository || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(repository) || mappings.length === 0)
     throw Error(`${mode} requires --repository and one or more --project`);
   validateProjectMappings(mappings);
   const executorModel = scalar.get('--executor-model');
+
   if (executorModel !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModel))
     throw Error('Invalid --executor-model');
+
   if (mode === 'plan')
     return {
       mode,
@@ -94,8 +111,10 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
     };
   const operationId = scalar.get('--operation-id');
   const planBinding = scalar.get('--approve-plan');
+
   if (!isOperationId(operationId) || !planBinding || !sha256Pattern.test(planBinding))
     throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
+
   return {
     mode,
     projectRoot,
@@ -109,6 +128,7 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
 
 export async function cleanInitializationResult(args: readonly string[]): Promise<unknown> {
   const parsed = cleanInitializationArguments(args);
+
   const {
     applyConsumerCleanInitialization,
     inspectConsumerCleanInitialization,
@@ -116,7 +136,9 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
     retireConsumerCleanInitialization,
     resumeConsumerCleanInitialization,
   } = await import('./consumer-clean-initialization-operation.ts');
+
   if (parsed.mode === 'inspect') return inspectConsumerCleanInitialization(parsed.projectRoot);
+
   if (parsed.mode === 'plan')
     return planConsumerCleanInitialization({
       projectRoot: parsed.projectRoot,
@@ -124,6 +146,7 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
       projectMappings: parsed.projectMappings,
       ...(parsed.executorModel === undefined ? {} : { executorModel: parsed.executorModel }),
     });
+
   if (parsed.mode === 'apply') {
     const plan = planConsumerCleanInitialization(
       {
@@ -134,24 +157,29 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
       },
       parsed.operationId,
     );
+
     if (plan.operation.binding !== parsed.planBinding) throw Error('Approved plan binding differs from current inputs');
+
     return applyConsumerCleanInitialization({
       operation: plan.operation,
       expectedState: { pending_sha256: null },
       authorization: { action: 'apply', operation_id: parsed.operationId, plan_binding: parsed.planBinding },
     });
   }
+
   const mutation = {
     repositoryRoot: parsed.projectRoot,
     operationId: parsed.operationId,
     planBinding: parsed.planBinding,
     expectedState: { pending_sha256: parsed.pendingSha256 },
   };
+
   const authorization = {
     action: parsed.mode,
     operation_id: parsed.operationId,
     plan_binding: parsed.planBinding,
   } as const;
+
   return parsed.mode === 'resume'
     ? resumeConsumerCleanInitialization({ ...mutation, authorization })
     : retireConsumerCleanInitialization({ ...mutation, authorization });
@@ -160,6 +188,7 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
+
     if (args[0] === '--help') {
       const { cliMetadataResult } = await import('./cli-metadata.ts');
       process.stdout.write(`${JSON.stringify(cliMetadataResult(['clean-init', ...args], {}))}\n`);

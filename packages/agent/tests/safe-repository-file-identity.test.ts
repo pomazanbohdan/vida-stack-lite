@@ -20,8 +20,10 @@ test.skipIf(process.platform !== 'win32' && !safeRepositoryProviderAvailable)(
   () => {
     const safeDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'agent-file-identity-')));
     let passed = false;
+
     try {
       const observe = requireSafeRepositoryAccess(safeDir).observeFileIdentity;
+
       if (!observe) throw new Error('native provider did not expose file identity');
       const data = path.join(safeDir, 'data');
       mkdirSync(data);
@@ -43,16 +45,20 @@ test.skipIf(process.platform !== 'win32' && !safeRepositoryProviderAvailable)(
       expect(() => observe('data', 'directory')).toThrow();
       expect(() => observe('../escape', 'escape')).toThrow();
       expect(() => observe('data/missing', 'missing')).toThrow();
+
       if (process.platform === 'linux') {
         symlinkSync('item', path.join(data, 'link'));
         expect(() => observe('data/link', 'link')).toThrow();
       }
+
       renameSync(safeDir, safeDir + '-moved');
+
       try {
         expect(() => observe('data/item', 'missing root')).toThrow();
       } finally {
         renameSync(safeDir + '-moved', safeDir);
       }
+
       passed = true;
     } finally {
       if (passed) rmSync(safeDir, { recursive: true, force: true });

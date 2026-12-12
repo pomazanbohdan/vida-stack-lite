@@ -29,6 +29,7 @@ import { sessionActionsForWave } from './session-handoff.js';
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const receiptByteLimit = 64 * 1024 * 1024;
+
 const receiptKeys = [
   'schema',
   'continuation_id',
@@ -51,6 +52,7 @@ const receiptKeys = [
   'runtime_acceptance',
   'status',
 ] as const;
+
 function receiptEnvelope(value: unknown): asserts value is InitialSourceContinuationReceipt {
   requireInitial(
     isPlainRecord(value) &&
@@ -60,6 +62,7 @@ function receiptEnvelope(value: unknown): asserts value is InitialSourceContinua
       ),
     'receipt envelope keys differ',
   );
+
   for (const key of receiptKeys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireInitial(
@@ -72,40 +75,52 @@ function receiptEnvelope(value: unknown): asserts value is InitialSourceContinua
   }
 }
 /** Preserve each retained component's domain bounds and actual envelope depth. */
+
 function serializeInitialSourceContinuationReceipt(receipt: InitialSourceContinuationReceipt, depth = 0): string {
   canonicalJsonAtDepth(null, depth);
   receiptEnvelope(receipt);
+
   const payload = canonicalJsonComponents(receipt, depth, (value, at, key) =>
     key === 'prior_ledger' || key === 'successor_ledger'
       ? coordinationLedgerJson(value, at)
       : canonicalJsonAtDepth(value, at),
   );
+
   requireInitial(Buffer.byteLength(payload, 'utf8') <= receiptByteLimit, 'receipt exceeds its 64 MiB envelope limit');
+
   return payload;
 }
+
 export function initialSourceContinuationRecord(receipt: InitialSourceContinuationReceipt): {
   payload: string;
   digest: string;
 } {
   const payload = serializeInitialSourceContinuationReceipt(receipt);
+
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
+
 export function readInitialSourceContinuationRecord(payload: string, digest: string): InitialSourceContinuationReceipt {
   requireInitial(
     typeof payload === 'string' && Buffer.byteLength(payload, 'utf8') <= receiptByteLimit && digestPattern.test(digest),
     'stored receipt record exceeds its bound or has an invalid digest',
   );
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(payload);
   } catch {
     throw new Error('initial source continuation: stored receipt JSON is invalid');
   }
+
   const receipt = validateInitialSourceContinuationReceipt(parsed),
     encoded = initialSourceContinuationRecord(receipt);
+
   requireInitial(encoded.payload === payload && encoded.digest === digest, 'stored receipt checksum differs');
+
   return receipt;
 }
+
 export function snapshotInitialSourceContinuationReceipt(
   receipt: InitialSourceContinuationReceipt,
 ): InitialSourceContinuationReceipt {
@@ -205,6 +220,7 @@ function validVersion(value: unknown): value is StateVersion {
 function validSourceScope(value: unknown): value is ScopedSourceSnapshot {
   if (!exactKeys(value, ['schema', 'entries', 'digest'])) return false;
   const scope = value as unknown as ScopedSourceSnapshot;
+
   return (
     scope.schema === 'ScopedSourceSnapshot/v1' &&
     digestPattern.test(scope.digest) &&
@@ -232,6 +248,7 @@ function validSourceScope(value: unknown): value is ScopedSourceSnapshot {
 function validSnapshot(value: unknown): value is SessionBridgeSnapshot {
   if (!exactKeys(value, ['run_id', 'status', 'step_id', 'requests', 'observations'])) return false;
   const snapshot = value as unknown as SessionBridgeSnapshot;
+
   return (
     typeof snapshot.run_id === 'string' &&
     snapshot.run_id.length > 0 &&
@@ -279,11 +296,13 @@ export function validateInitialSourceContinuationRequest(
     'priorEngineSnapshot',
     'currentInitialRequest',
   ];
+
   requireInitial(exactKeys(value, keys), 'request fields are invalid');
   const request = value as unknown as InitialSourceContinuationRequest;
   const { work, ledger, journal } = state;
   const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
   const claims = ledger.claims.filter((entry) => entry.ticket_id === ticket?.ticket_id && entry.status === 'active');
+
   const approvalRefs = work.lifecycle.references.filter(
     (reference) =>
       reference.kind === 'execution_approval' &&
@@ -390,6 +409,7 @@ export function validateInitialSourceContinuationRequest(
   const stage = config.workflows[work.binding.workflow_id]?.stages.find(
     (entry) => entry.id === journal.items[0]!.request.stage_id,
   );
+
   const assignment = stage?.assignments[journal.items[0]!.request.assignment_index];
   const profile = assignment && config.agents.profiles[assignment.profile];
   requireInitial(
@@ -432,6 +452,7 @@ export function validateInitialSourceContinuationRequest(
       ),
     'Source bridge changed paths, readonly action, ownership or FIFO',
   );
+
   return request;
 }
 
@@ -451,9 +472,11 @@ export function projectCurrentInitialSourceRequest(input: {
     attempt: input.attempt,
     scope_digest: input.currentSourceScope.digest,
   };
+
   const actions = sessionActionsForWave(input.config, input.selection, context, input.workflowId, 0, []);
   requireInitial(actions.length === 1, 'current config no longer has one initial assignment');
   const action = actions[0]!;
+
   const request = buildSessionBridgeRequest({
     runId: input.runId,
     workflowId: input.workflowId,
@@ -470,6 +493,7 @@ export function projectCurrentInitialSourceRequest(input: {
     ),
     priorResults: [],
   });
+
   return parseSessionBridgeRequest(request);
 }
 
@@ -497,6 +521,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
     'runtime_acceptance',
     'status',
   ];
+
   requireInitial(exactKeys(value, keys), 'receipt fields are invalid');
   const receipt = value as unknown as InitialSourceContinuationReceipt;
   serializeInitialSourceContinuationReceipt(receipt);
@@ -537,6 +562,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       ),
     'receipt changes the original run/contracts/permission or contains an issued action',
   );
+
   const request = receipt.request,
     original = receipt.prior_work,
     successor = receipt.successor_work,
@@ -570,6 +596,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
         reference.disposition === 'current' &&
         reference.decision === 'approved',
     );
+
   requireInitial(
     same(request.identity, {
       repository_id: original.binding.repository_id,
@@ -730,5 +757,6 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       successorLedger.rebinds.length === priorLedger.rebinds.length + 1,
     'receipt does not preserve the full same-attempt Work, contract, authorization, lease, journal and coordination lineage',
   );
+
   return receipt;
 }

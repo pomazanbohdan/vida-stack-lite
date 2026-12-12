@@ -35,11 +35,13 @@ function requireValidation(condition: unknown, message: string): asserts conditi
 /** Agent text is evidence data; it cannot select the validator role, packet, or source fingerprint. */
 export function parseObservedValidatorVerdict(observation: SessionBridgeObservation): ObservedValidatorVerdict {
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(observation.summary);
   } catch {
     throw new Error('observed validation: validator summary is not structured JSON');
   }
+
   const verdict = verdictSchema.parse(parsed);
   requireValidation(
     canonicalJsonDigest(verdict.evidence_refs) === canonicalJsonDigest(observation.evidence_refs),
@@ -50,6 +52,7 @@ export function parseObservedValidatorVerdict(observation: SessionBridgeObservat
     'validator status differs from structured verdict',
   );
   validateObservedEvidenceReferences(verdict.evidence_refs);
+
   return verdict;
 }
 
@@ -66,10 +69,12 @@ export function issueObservedValidationReceipt(input: {
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
 }): ValidationReceipt {
   const { repositoryRoot, config, packet, implementationResult, journal, actionId, authority } = input;
+
   if (journal.state.corrective_execution) {
     requireValidation(input.host?.work, 'corrective receipt requires current Host binding');
     validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
   }
+
   const { retainedValidation } = input;
   requireValidation(
     !retainedValidation ||
@@ -79,9 +84,11 @@ export function issueObservedValidationReceipt(input: {
   );
   const observedJournal = retainedValidation?.journal ?? journal;
   const completed = observedJournal.state.completed.flatMap((entry) => entry.items);
+
   const matches = (retainedValidation ? [...completed, ...observedJournal.state.items] : completed).filter(
     (item) => item.request.action_id === actionId && item.issue_id && item.observation,
   );
+
   requireValidation(matches.length === 1, 'validator has no unique persisted observation');
   const item = matches[0]!;
   requireValidation(!retainedValidation || retainedValidation.item === item, 'retained validation item differs');
@@ -106,6 +113,7 @@ export function issueObservedValidationReceipt(input: {
   const scope = journal.state.source_scope;
   requireValidation(scope, 'full recorded Source scope is required');
   const paths = scope.entries.map(({ path }) => path);
+
   const source =
     input.sourceStore && input.host
       ? snapshotAdmittedTaskSources({
@@ -116,11 +124,13 @@ export function issueObservedValidationReceipt(input: {
           attempt: journal.state.attempt,
         })
       : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
+
   requireValidation(
     source.digest === implementationResult.implementation_fingerprint,
     'source changed after implementation evidence',
   );
   const selection = { team: packet.team_id, ...packet.work_item };
+
   const actions = sessionActionsForWave(
     config,
     selection,
@@ -130,6 +140,7 @@ export function issueObservedValidationReceipt(input: {
     [],
     observedJournal.state.corrective_execution ?? undefined,
   );
+
   const action = actions.find((item) => item.action_id === request.action_id);
   requireValidation(
     action?.stage_kind === 'validate' &&
@@ -148,6 +159,7 @@ export function issueObservedValidationReceipt(input: {
     'validator observation is not bound to the issued action',
   );
   const verdict = parseObservedValidatorVerdict(observation);
+
   const receiptId =
     'validation-' +
     canonicalJsonDigest({
@@ -157,6 +169,7 @@ export function issueObservedValidationReceipt(input: {
       implementation_fingerprint: implementationResult.implementation_fingerprint,
       observation_digest: observation.output_digest,
     }).slice(0, 40);
+
   return authority.issueValidationReceipt({
     receipt_id: receiptId,
     packet_id: packet.packet_id,

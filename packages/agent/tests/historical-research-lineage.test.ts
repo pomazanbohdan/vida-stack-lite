@@ -7,6 +7,7 @@ import { createHistoricalResearchFixture } from './helpers/historical-research-f
 
 test('historical research lineage reads an admitted prefix without a write gate and rejects altered lineage', () => {
   const f = createHistoricalResearchFixture();
+
   const input: Parameters<typeof readHistoricalObservedResearchLineage>[0] = {
     root: f.root,
     feature: f.feature,
@@ -14,9 +15,11 @@ test('historical research lineage reads an admitted prefix without a write gate 
     activation_plan: f.activationPlan,
     activation_use: f.activationUse,
   };
+
   const read = () => readHistoricalObservedResearchLineage(input);
   const bytes = (relative: string) => readFileSync(path.join(f.root, ...relative.split('/')));
   const original = { record: bytes(f.recordPath), history: bytes(f.historyPath), changelog: bytes(f.changelogPath) };
+
   try {
     expect(read()).toEqual(f.result);
     expect(bytes(f.recordPath)).toEqual(original.record);
@@ -39,6 +42,7 @@ test('historical research lineage reads an admitted prefix without a write gate 
       ...f.activationPlan,
       binding: { ...f.activationPlan.binding, scope_id: 'foreign-scope' },
     };
+
     const foreignActivationPlan = { ...foreignBody, digest: canonicalJsonDigest(foreignBody) };
     expect(() => readHistoricalObservedResearchLineage({ ...input, activation_plan: foreignActivationPlan })).toThrow();
     expect(bytes(f.recordPath)).toEqual(original.record);

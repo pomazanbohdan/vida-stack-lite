@@ -18,13 +18,16 @@ export async function installedStrykerCli(root: string): Promise<string> {
   const packageRoot = path.join(root, 'node_modules/@stryker-mutator/core');
   const installed: unknown = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
   const declared: unknown = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+
   if (!isRecord(installed) || installed.name !== '@stryker-mutator/core' || !isRecord(declared))
     throw new Error('Installed Stryker Core package owner is invalid.');
+
   const dependencies = isRecord(declared.devDependencies)
     ? declared.devDependencies
     : isRecord(declared.dependencies)
       ? declared.dependencies
       : null;
+
   if (
     !dependencies ||
     typeof dependencies['@stryker-mutator/core'] !== 'string' ||
@@ -36,7 +39,9 @@ export async function installedStrykerCli(root: string): Promise<string> {
     throw new Error('Installed Stryker Core does not match its exact package owner and CLI entry.');
   const cli = path.join(packageRoot, installed.bin.stryker);
   const info = await lstat(cli);
+
   if (!info.isFile() || info.isSymbolicLink()) throw new Error('Installed Stryker Core CLI must be a regular file.');
+
   return cli;
 }
 
@@ -58,6 +63,7 @@ function trackModuleConstantReads(content: string, file: string, mutantIds: Read
   traverse(tree, {
     VariableDeclarator(declaration) {
       const { id, init } = declaration.node;
+
       if (
         id.type !== 'Identifier' ||
         !declaration.parentPath.isVariableDeclaration({ kind: 'const' }) ||
@@ -75,6 +81,7 @@ function trackModuleConstantReads(content: string, file: string, mutantIds: Read
       )
         return;
       const [coverage, original] = init.alternate.expressions;
+
       if (
         original?.type !== 'StringLiteral' ||
         original.value === init.consequent.value ||
@@ -87,8 +94,10 @@ function trackModuleConstantReads(content: string, file: string, mutantIds: Read
       )
         return;
       const binding = declaration.scope.getBinding(id.name);
+
       if (!binding?.constant || binding.path !== declaration) return;
       const activation = `${init.test.callee.name}(${JSON.stringify(init.test.arguments[0].value)})`;
+
       for (const reference of binding.referencePaths) {
         if (
           !reference.isIdentifier() ||
@@ -98,6 +107,7 @@ function trackModuleConstantReads(content: string, file: string, mutantIds: Read
         )
           continue;
         const { start, end } = reference.node;
+
         if (start == null || end == null) throw new Error('Module constant read lacks captured positions.');
         const name = content.slice(start, end);
         const shorthand = reference.parentPath.isObjectProperty({ shorthand: true });
@@ -111,8 +121,10 @@ function trackModuleConstantReads(content: string, file: string, mutantIds: Read
     },
   });
   let result = content;
+
   for (const edit of edits.sort((left, right) => right.start - left.start))
     result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+
   return result;
 }
 
@@ -127,22 +139,28 @@ export async function generateMutationImage(
     binding.partition_sources.map((row) => row.path),
     binding.partition_sources,
   );
+
   if (!selected) throw new Error('Mutation generation captured Source binding is invalid.');
+
   const files = selected.sourceInputs.map((source) => {
     const bytes = captured[source.path];
+
     if (!bytes || sha256(bytes) !== source.sha256) throw new Error('Mutation generation captured Source differs.');
+
     return {
       name: path.join(root, source.path),
       content: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
       mutate: true as const,
     };
   });
+
   const cli = await installedStrykerCli(root);
   const coreFile = await realpath(path.join(path.dirname(path.dirname(cli)), 'package.json'));
   const requireCore = createRequire(coreFile);
   const instrumenterFile = requireCore.resolve('@stryker-mutator/instrumenter/package.json');
   const core: unknown = JSON.parse(await readFile(coreFile, 'utf8'));
   const installed: unknown = JSON.parse(await readFile(instrumenterFile, 'utf8'));
+
   if (
     !isRecord(core) ||
     !isRecord(core.dependencies) ||
@@ -156,14 +174,17 @@ export async function generateMutationImage(
   const entry = requireCore.resolve('@stryker-mutator/instrumenter');
   const entryHash = sha256(await readFile(entry));
   const loaded: unknown = await import(pathToFileURL(entry).href);
+
   if (!isRecord(loaded) || typeof loaded.Instrumenter !== 'function')
     throw new Error('Public mutation instrumenter is unavailable.');
   const warnings: string[] = [];
   const noop = () => undefined;
   const disabled = () => false;
+
   const warn = (message: string) => {
     warnings.push(message);
   };
+
   const logger: Logger = {
     trace: noop,
     debug: noop,
@@ -178,21 +199,28 @@ export async function generateMutationImage(
     isErrorEnabled: disabled,
     isFatalEnabled: disabled,
   };
+
   const instrumenter = Reflect.construct(loaded.Instrumenter, [logger]) as Instrumenter;
   const generated = await instrumenter.instrument(files, { plugins: null, ignorers: [], excludedMutations: [] });
+
   if (warnings.length || sha256(await readFile(entry)) !== entryHash)
     throw new Error('Mutation generation warnings or instrumenter drift prevent admission.');
   const seen = new Set<string>();
   const mutantIds = new Set(generated.mutants.map((mutant) => mutant.id));
+
   const imageFiles = generated.files.map((file) => {
     const relative = path.relative(root, file.name).replaceAll('\\', '/');
+
     if (!selected.sources.includes(relative) || seen.has(relative) || typeof file.content !== 'string')
       throw new Error('Mutation instrumented image differs from its exact Source domain.');
     seen.add(relative);
     const content = trackModuleConstantReads(file.content, relative, mutantIds);
+
     return { path: relative, content, sha256: sha256(content) };
   });
+
   if (seen.size !== selected.sources.length) throw new Error('Mutation instrumented image is incomplete.');
+
   return {
     schema: 'MutationGeneratedImage/v1' as const,
     generator: {

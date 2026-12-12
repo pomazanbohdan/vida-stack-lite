@@ -99,12 +99,15 @@ type DeepReadonly<T> = T extends readonly unknown[]
   : T extends object
     ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> }
     : T;
+
 export type CoverageReviewMetadata = DeepReadonly<Omit<CoverageInputs, 'input_bytes'>>;
+
 export type CurrentCoverageReviewCallback = (input: {
   metadata: CoverageReviewMetadata;
   scope: Readonly<CoverageReviewScope>;
   consumer_configuration?: DeepReadonly<Awaited<ReturnType<typeof captureCoverageConsumerBinding>>>;
 }) => unknown;
+
 export type RunBunCoverageOptions = {
   args?: string[];
   focusedDiagnostic?: FocusedDiagnosticSelection;
@@ -120,20 +123,26 @@ export type RunBunCoverageOptions = {
 
 function freezeCopiedReviewValue(value: unknown): unknown {
   if (Array.isArray(value)) return Object.freeze(value.map(freezeCopiedReviewValue));
+
   if (typeof value === 'object' && value !== null) {
     const copy: Record<string, unknown> = {};
+
     for (const [key, member] of Object.entries(value)) copy[key] = freezeCopiedReviewValue(member);
+
     return Object.freeze(copy);
   }
+
   return value;
 }
 
 function freezeCopiedReviewMetadata(inputs: CoverageInputs): CoverageReviewMetadata {
   const { input_bytes: _privateCapture, ...metadata } = inputs;
+
   return freezeCopiedReviewValue(metadata) as CoverageReviewMetadata;
 }
 
 const mainRuntimeCoreShardSources = ['src/runtime-kernel.ts'] as const;
+
 const mainRuntimeCoreShardTests: readonly InputDigest[] = [
   {
     path: 'tests/configured-workflow.test.ts',
@@ -156,7 +165,9 @@ const mainRuntimeCoreShardTests: readonly InputDigest[] = [
     sha256: '7de674ab7ef3f01b3974253ba1002cc95996c1afe53fa8f612188328f67f6632',
   },
 ];
+
 const mainRuntimeCoreShardReviewRef = 'packages/agent/TESTING.md#main-runtime-core-focused-shard-resource-review';
+
 const hostStateTestDigests = {
   'tests/automatic-work-absorption.test.ts': '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
   'tests/bun/host-state.test.ts': '8790219359f5f82bfba71220e5a82d999cd8c6ac6f675433155234d31254a55d',
@@ -166,6 +177,7 @@ const hostStateTestDigests = {
   'tests/bun/terminal-assurance-evidence.test.ts': '99763a0d63d2d4eb19b576e9a3fdbccf86c0aca49a6308434dbe3283f2cf9627',
   'tests/stopped-source-capture.test.ts': '88ce74a716974a7b3667efbfbf6e398599e4d1377bb2f61274f77bef53930a8f',
 } satisfies Record<(typeof hostStateContour.tests)[number], string>;
+
 const hostStateShardTests = hostStateContour.tests.map((file) => ({
   path: file,
   sha256: hostStateTestDigests[file],
@@ -175,6 +187,7 @@ function sameStrings(actual: readonly string[], expected: readonly string[]): bo
   if (actual.length !== expected.length) return false;
   const sortedActual = [...actual].sort();
   const sortedExpected = [...expected].sort();
+
   return sortedActual.every((value, index) => value === sortedExpected[index]);
 }
 
@@ -187,6 +200,7 @@ export function focusedCoverageShardReview(
   const sources = hostState ? hostStateContour.sources : mainRuntimeCoreShardSources;
   const tests = hostState ? hostStateShardTests : mainRuntimeCoreShardTests;
   const selectedTests = tests.map(({ path: file }) => file);
+
   if (
     selection.contour !== contour ||
     !sameStrings(selection.sources, sources) ||
@@ -196,12 +210,14 @@ export function focusedCoverageShardReview(
 
   return ({ metadata, scope, consumer_configuration }) => {
     const callerNamespace = consumer_configuration?.root_identity_sha256 ?? '';
+
     if (
       hostState &&
       (scope.platform !== 'linux' || scope.provider !== 'linux-proc-fd' || !/^[a-f0-9]{64}$/u.test(callerNamespace))
     )
       return null;
     const capturedSelection = metadata.test_selection;
+
     if (
       capturedSelection.mode !== 'focused-diagnostic' ||
       capturedSelection.contour !== contour ||
@@ -216,10 +232,12 @@ export function focusedCoverageShardReview(
       return null;
 
     const selected = new Set(selectedTests);
+
     const capturedTests = metadata.test_inputs
       .filter(({ path: file }) => selected.has(file))
       .map(({ path: file, sha256: digest }) => ({ path: file, sha256: digest }))
       .sort((left, right) => left.path.localeCompare(right.path));
+
     if (JSON.stringify(capturedTests) !== JSON.stringify(tests)) return null;
 
     const sharedResources: Readonly<Record<string, readonly string[]>> = hostState
@@ -230,7 +248,9 @@ export function focusedCoverageShardReview(
           ],
         }
       : {};
+
     const reviewScopeSha256 = canonicalCoverageReviewScope(scope);
+
     return {
       schema: 'VidaCoverageShardEligibility/v1',
       scope: { ...scope },
@@ -258,16 +278,21 @@ export function assertCurrentCoverageSdkFreshness(root: string, inputs: Coverage
     return;
   const selected = sdkFormationInputsFromQualityCapture(inputs);
   const artifacts = new Map<string, Buffer>();
+
   for (const file of ['dist/sdk-formation.json', ...expectedJavascriptFiles.map((member) => `dist/src/${member}`)]) {
     const bytes = inputs.input_bytes[file];
+
     if (!bytes) throw new Error(`Captured SDK formation artifact is missing: ${file}`);
     artifacts.set(file, bytes);
   }
+
   captureSelectedSdkJavascriptOutputsFromCapturedBytes(root, selected.selectedInputs, artifacts);
 }
+
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 
 type SourceDigest = InputDigest;
+
 type RunManifest = {
   schema: 'VidaBunCoverageRun/v2' | 'VidaBunCoverageRun/v3';
   run_id: string;
@@ -296,6 +321,7 @@ type RunManifest = {
   shard_invocations?: CoverageShardInvocation[];
   shard_temporary_root?: string;
 };
+
 type ChildOutcome = {
   shard_id: string;
   status: number | null;
@@ -368,6 +394,7 @@ function writeAtomic(file: string, value: unknown): string {
   const serialized = JSON.stringify(value, null, 2) + '\n';
   writeFileSync(temporary, serialized, { flag: 'wx', mode: 0o600 });
   renameSync(temporary, file);
+
   return serialized;
 }
 
@@ -388,6 +415,7 @@ function recordCoverageTerminalObservations(
   recordOutcome: () => void,
 ): void {
   const errors: unknown[] = [];
+
   for (const record of [() => recordCoverageProducerGroup(supervisorPath, runId, group), recordOutcome]) {
     try {
       record();
@@ -395,7 +423,9 @@ function recordCoverageTerminalObservations(
       errors.push(error);
     }
   }
+
   if (errors.length === 1) throw errors[0];
+
   if (errors.length) throw new AggregateError(errors, 'Coverage terminal observation writes failed.');
 }
 
@@ -432,6 +462,7 @@ export function collectCoverageShardReport(input: {
   group: CoverageProducerGroup;
 }) {
   const { root, manifestPath, manifest, group } = input;
+
   try {
     validateCoverageShardLaunchBinding(
       {
@@ -446,6 +477,7 @@ export function collectCoverageShardReport(input: {
   } catch (error) {
     rejectPureReportValidator(error);
   }
+
   if (
     !group.reservationSafeToRelease ||
     group.outcomes.length !== manifest.shard_invocations.length ||
@@ -453,11 +485,15 @@ export function collectCoverageShardReport(input: {
   )
     reportRejected('Coverage shard producer group is incomplete or unaccounted.');
   const shards = group.outcomes.map((outcome) => successfulCoverageShardTerminal(manifest, outcome));
+
   const processes = manifest.shard_invocations.flatMap((invocation) => {
     const terminal = shards.find((row) => row.shard_id === invocation.shard_id);
+
     if (!terminal) throw new Error('Coverage shard terminal is missing.');
+
     return capturedCoverageShardReceipts(invocation, terminal);
   });
+
   return {
     schema: 'VidaBunCoverageReport/v2' as const,
     run_id: manifest.run_id,
@@ -490,8 +526,10 @@ export function focusedCoverageDiagnosticReport(input: {
   functions: ReadonlyMap<string, FunctionRow[]>;
 }) {
   const { root, report, coverage, inputs, sourceMaps, functions } = input;
+
   if (inputs.test_selection.mode !== 'focused-diagnostic')
     throw new Error('Focused coverage projection requires a focused selection.');
+
   return {
     ...report,
     schema: 'VidaBunFocusedCoverageDiagnostic/v1' as const,
@@ -503,6 +541,7 @@ export function focusedCoverageDiagnosticReport(input: {
       const absolute = path.resolve(root, entry.path);
       const fileCoverage = coverage[absolute];
       const sourceMap = sourceMaps[absolute];
+
       if (!fileCoverage || !sourceMap) throw new Error('Focused diagnostic source counters are missing: ' + entry.path);
       validateCoverageLocations(
         entry.path,
@@ -510,6 +549,7 @@ export function focusedCoverageDiagnosticReport(input: {
         fileCoverage,
         sourceMap.branchMap,
       );
+
       return {
         file: entry.path,
         coverage: coverageApi
@@ -541,6 +581,7 @@ function successfulCoverageShardTerminal(
     !manifest.shard_invocations.some((row) => row.shard_id === outcome.shard_id)
   )
     throw new Error('Coverage shard outcome is unsuccessful, unknown or unaccounted.');
+
   return {
     run_id: manifest.run_id,
     shard_id: outcome.shard_id,
@@ -556,18 +597,23 @@ function capturedCoverageShardReceipts(invocation: CoverageShardInvocation, term
   const names = readdirSync(invocation.output_paths.receipt_directory)
     .filter((name) => name.endsWith('.json'))
     .sort();
+
   if (!names.length) reportRejected('Coverage shard has no process receipts.');
+
   return names.map((name) => {
     const bytes = readFileSync(path.join(invocation.output_paths.receipt_directory, name));
     let raw: unknown;
+
     try {
       raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     } catch {
       reportRejected('Coverage shard process receipt is not valid JSON: ' + name);
     }
+
     if (typeof raw === 'object' && raw !== null && 'cli_children' in raw)
       reportRejected('Coverage shards cannot carry serial CLI child counters.');
     const receipt = decodeCoverageShardProcessEvidence(raw);
+
     if (
       !receipt ||
       receipt.run_id !== terminal.run_id ||
@@ -575,6 +621,7 @@ function capturedCoverageShardReceipts(invocation: CoverageShardInvocation, term
       receipt.pid !== terminal.pid
     )
       reportRejected('Coverage shard receipt does not match its accounted native terminal.');
+
     return {
       file: terminal.shard_id + '/' + name,
       pid: receipt.pid,
@@ -597,20 +644,27 @@ export function prepareCoverageShardLaunches(input: {
   wrapped_invocation?: boolean;
 }) {
   const selectionMode = input.test_selection_mode ?? 'full-current-test-set';
+
   if (selectionMode !== 'full-current-test-set' && selectionMode !== 'focused-diagnostic')
     throw new Error('Coverage shards require a current input selection.');
+
   const eligibility = resolveCoverageShardEligibility({
     mode: 'current',
     envelope: input.eligibility,
     scope: input.scope,
     selectedTests: input.selected_test_inputs,
   });
+
   if (eligibility.status !== 'eligible') return eligibility;
+
   if (!path.isAbsolute(input.root) || path.resolve(input.root) !== input.root)
     throw new Error('Coverage shard package root is not canonical and absolute.');
+
   if (!/^[0-9a-f-]{36}$/u.test(input.run_id)) throw new Error('Coverage shard run identity is invalid.');
+
   if ((input.environment.BUN_OPTIONS ?? '').trim())
     throw new Error('Ambient BUN_OPTIONS are unsupported for coverage.');
+
   if (
     coverageReviewEnvironmentSha256(
       { ...input.environment, TMPDIR: input.temporary_root },
@@ -622,6 +676,7 @@ export function prepareCoverageShardLaunches(input: {
       reason: 'review-environment-stale-or-mismatched',
       reviewScopeSha256: eligibility.reviewScopeSha256,
     };
+
   const runDirectory = path.join(
     input.root,
     'coverage',
@@ -630,11 +685,13 @@ export function prepareCoverageShardLaunches(input: {
     'runs',
     input.run_id,
   );
+
   const snapshotDirectory = path.join(runDirectory, 'snapshot');
   const manifestPath = path.join(runDirectory, 'manifest.json');
   const tests = input.selected_test_inputs.map(({ path: file }) => file).sort();
   const invocations: CoverageShardInvocation[] = [];
   const launches: PreparedCoverageProducer[] = [];
+
   for (const assignment of eligibility.plan.waves[0]!.assignments) {
     const outputs = coverageShardOutputPaths(
       input.root,
@@ -643,6 +700,7 @@ export function prepareCoverageShardLaunches(input: {
       input.temporary_root,
       selectionMode,
     );
+
     const args = [
       'test',
       '--timeout',
@@ -656,6 +714,7 @@ export function prepareCoverageShardLaunches(input: {
       `--reporter-outfile=${outputs.junit_file}`,
       ...assignment.tests.map((file) => './' + file),
     ];
+
     const env: NodeJS.ProcessEnv = {
       ...input.environment,
       TMPDIR: outputs.temp_directory,
@@ -680,6 +739,7 @@ export function prepareCoverageShardLaunches(input: {
       JEST_WORKER_ID: '1',
       AGENT_RUNTIME_NATIVE_COVERAGE_MAIN: '1',
     };
+
     delete env.BUN_OPTIONS;
     Object.freeze(args);
     Object.freeze(env);
@@ -693,6 +753,7 @@ export function prepareCoverageShardLaunches(input: {
     });
     launches.push({ shard_id: assignment.shard_id, args, cwd: input.root, env });
   }
+
   const binding: CoverageShardRunBinding = {
     schema: 'VidaBunCoverageRun/v3',
     run_id: input.run_id,
@@ -706,11 +767,15 @@ export function prepareCoverageShardLaunches(input: {
     shard_invocations: invocations,
     snapshot_directory: snapshotDirectory,
   };
+
   validateCoverageShardLaunchBinding(binding, eligibility.plan, input.root, input.temporary_root);
+
   for (const invocation of invocations) Object.freeze(invocation);
+
   for (const launch of launches) Object.freeze(launch);
   Object.freeze(invocations);
   Object.freeze(launches);
+
   return { status: 'prepared' as const, plan: eligibility.plan, binding, invocations, launches };
 }
 
@@ -732,29 +797,37 @@ export function prepareCurrentCoverageShardLaunches(input: {
 }) {
   if ((input.environment.BUN_OPTIONS ?? '').trim())
     throw new Error('Ambient BUN_OPTIONS are unsupported for coverage.');
+
   if (!path.isAbsolute(input.temporary_root) || path.resolve(input.temporary_root) !== input.temporary_root)
     throw new Error('Coverage shard temporary root is not canonical and absolute.');
+
   const fallback = (reason: string, artifactSha256?: string, reviewScopeSha256?: string) => ({
     status: 'serial-fallback' as const,
     reason,
     ...(artifactSha256 === undefined ? {} : { artifact_sha256: artifactSha256 }),
     ...(reviewScopeSha256 === undefined ? {} : { review_scope_sha256: reviewScopeSha256 }),
   });
+
   const testSelectionMode = input.inputs.test_selection.mode;
+
   if (testSelectionMode === 'published-baseline-bun-native') return fallback('historical-mode');
 
   let packageAccess: SafeRepositoryAccess;
+
   try {
     packageAccess = requireSafeRepositoryAccess(input.root);
   } catch {
     return fallback('package-safe-access-unavailable');
   }
+
   let envelope: unknown;
   let artifactSha256: string | undefined;
+
   if (!input.reviewCurrentInputs) {
     if (typeof packageAccess.readVerifiedCaptureBytes !== 'function')
       return fallback('verified-review-reader-unavailable');
     let bytes: Buffer;
+
     try {
       bytes = packageAccess.readVerifiedCaptureBytes(
         coverageShardEligibilityPath,
@@ -764,7 +837,9 @@ export function prepareCurrentCoverageShardLaunches(input: {
     } catch {
       return fallback('review-artifact-unavailable');
     }
+
     artifactSha256 = sha256(bytes);
+
     try {
       envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     } catch {
@@ -775,8 +850,10 @@ export function prepareCurrentCoverageShardLaunches(input: {
   const environment = { ...input.environment };
   const temporaryRoot = input.temporary_root;
   environment.TMPDIR = temporaryRoot;
+
   if (input.consumerConfiguration)
     environment.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = input.consumerConfiguration.repository_root;
+
   const scope = buildCoverageReviewScope({
     packageAccess,
     inputs: input.inputs,
@@ -786,18 +863,22 @@ export function prepareCurrentCoverageShardLaunches(input: {
     ...(input.wrappedInvocation === undefined ? {} : { wrappedInvocation: input.wrappedInvocation }),
     ...(input.consumerConfiguration === undefined ? {} : { consumerConfiguration: input.consumerConfiguration }),
   });
+
   const reviewScopeSha256 = canonicalCoverageReviewScope(scope);
   const selected = new Set(input.inputs.tests);
   const selectedTestInputs = input.inputs.test_inputs.filter((row) => selected.has(row.path));
+
   if (
     selected.size !== input.inputs.tests.length ||
     selectedTestInputs.length !== input.inputs.tests.length ||
     new Set(selectedTestInputs.map((row) => row.path)).size !== input.inputs.tests.length
   )
     return fallback('captured-test-selection-incomplete', artifactSha256, reviewScopeSha256);
+
   if (input.reviewCurrentInputs) {
     const metadata = freezeCopiedReviewMetadata(input.inputs);
     const frozenScope = Object.freeze({ ...scope });
+
     try {
       envelope = input.reviewCurrentInputs({
         metadata,
@@ -814,6 +895,7 @@ export function prepareCurrentCoverageShardLaunches(input: {
       return fallback('review-callback-failed', undefined, reviewScopeSha256);
     }
   }
+
   const prepared = prepareCoverageShardLaunches({
     root: input.root,
     temporary_root: temporaryRoot,
@@ -825,8 +907,10 @@ export function prepareCurrentCoverageShardLaunches(input: {
     environment,
     ...(input.wrappedInvocation === undefined ? {} : { wrapped_invocation: input.wrappedInvocation }),
   });
+
   if (prepared.status !== 'prepared')
     return fallback(prepared.reason, artifactSha256, prepared.reviewScopeSha256 ?? reviewScopeSha256);
+
   return {
     ...prepared,
     ...(artifactSha256 === undefined ? {} : { artifact_sha256: artifactSha256 }),
@@ -840,22 +924,28 @@ export async function superviseCoverageProducers(
 ): Promise<CoverageProducerGroup> {
   const prepared = snapshotCoverageProducerLaunches(launches);
   const outcomesByLaunch: Array<Promise<CoverageProducerOutcome> | CoverageProducerOutcome> = [];
+
   for (let index = 0; index < prepared.length; index++) {
     const launch = prepared[index]!;
     let allowance: number;
     let terminalWait: number;
+
     try {
       allowance = budget.remaining(launch.maximum_duration_ms);
       terminalWait = Math.max(0, budget.cleanupTimeout());
     } catch (error) {
       const spent = error instanceof Error && error.message === 'Execution budget exhausted before child launch.';
+
       for (let remaining = index; remaining < prepared.length; remaining++)
         outcomesByLaunch[remaining] = unattemptedCoverageProducer(prepared[remaining]!, error, spent);
       break;
     }
+
     outcomesByLaunch[index] = runCoverageProducer(launch, allowance, terminalWait);
   }
+
   const outcomes = await Promise.all(outcomesByLaunch.map((outcome) => Promise.resolve(outcome)));
+
   return {
     outcomes,
     reservationSafeToRelease: outcomes.every((outcome) =>
@@ -872,19 +962,24 @@ function snapshotCoverageProducerLaunches(launches: readonly PreparedCoveragePro
     throw new Error('Invalid coverage producer group size.');
   const ids = new Set<string>();
   const prepared: PreparedCoverageProducer[] = [];
+
   for (const value of launches as readonly unknown[]) {
     if (!isPreparedCoverageProducer(value)) throw new Error('Invalid coverage producer launch descriptor.');
     const launch = snapshotCoverageProducer(value);
+
     if (!isPreparedCoverageProducer(launch)) throw new Error('Invalid coverage producer launch descriptor.');
+
     if (ids.has(launch.shard_id)) throw new Error('Invalid coverage producer launch descriptor.');
     ids.add(launch.shard_id);
     prepared.push(launch);
   }
+
   return prepared;
 }
 
 function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCoverageProducer {
   const logFd = launch.log_fd;
+
   return {
     shard_id: launch.shard_id,
     args: [...launch.args],
@@ -898,15 +993,21 @@ function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCov
 function isPreparedCoverageProducer(value: unknown): value is PreparedCoverageProducer {
   if (typeof value !== 'object' || value === null) return false;
   const launch = value as PreparedCoverageProducer;
+
   if (typeof launch.shard_id !== 'string' || !launch.shard_id) return false;
+
   if (!Array.isArray(launch.args) || launch.args.some((arg) => typeof arg !== 'string')) return false;
+
   if (typeof launch.cwd !== 'string' || !launch.cwd) return false;
+
   return isCoverageProducerOptions(launch);
 }
 
 function isCoverageProducerOptions(launch: PreparedCoverageProducer): boolean {
   if (!launch.env || typeof launch.env !== 'object') return false;
+
   if (launch.log_fd !== undefined && (!Number.isSafeInteger(launch.log_fd) || launch.log_fd < 0)) return false;
+
   return (
     launch.maximum_duration_ms === undefined ||
     (Number.isSafeInteger(launch.maximum_duration_ms) &&
@@ -941,6 +1042,7 @@ function runCoverageProducer(
   terminalWait: number,
 ): Promise<CoverageProducerOutcome> {
   let child: ChildProcess;
+
   try {
     const output = launch.log_fd ?? 'inherit';
     child = spawnChild(process.execPath, [...launch.args], {
@@ -953,13 +1055,16 @@ function runCoverageProducer(
   } catch (error) {
     return Promise.resolve(coverageProducerOutcome(launch, null, null, null, String(error)));
   }
+
   try {
     return observeCoverageProducerClose(launch, child, allowance, terminalWait);
   } catch (error) {
     try {
       child.kill('SIGKILL');
     } catch {}
+
     child.unref();
+
     return Promise.resolve(coverageProducerOutcome(launch, positivePid(child.pid), null, null, String(error)));
   }
 }
@@ -976,6 +1081,7 @@ function coverageProducerOutcome(
   error: string | null,
 ): CoverageProducerOutcome {
   const producerTerminalKnown = pid !== null && coverageProducerTerminalKnown({ pid, status, signal });
+
   return {
     shard_id: launch.shard_id,
     status,
@@ -997,22 +1103,27 @@ function observeCoverageProducerClose(
   terminalWait: number,
 ): Promise<CoverageProducerOutcome> {
   const pid = positivePid(child.pid);
+
   return new Promise((resolve) => {
     let settled = false;
     let spawnError: Error | undefined;
     let timeoutObserved = false;
+
     const finish = (code: number | null, signalValue: NodeJS.Signals | null | undefined, timedOut: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
       const signal = signalValue ?? null;
+
       if (timedOut) {
         try {
           child.kill('SIGKILL');
         } catch {}
+
         child.unref();
       }
+
       const error = spawnError ?? (timedOut ? 'Producer close was not observed within its bounded wait.' : null);
       resolve({
         ...coverageProducerOutcome(launch, pid, code, signal, error === null ? null : String(error)),
@@ -1020,14 +1131,17 @@ function observeCoverageProducerClose(
         unknown: timeoutObserved || Boolean(error) || signal !== null || !Number.isInteger(code) || pid === null,
       });
     };
+
     const deadlineTimer = setTimeout(() => {
       timeoutObserved = true;
+
       try {
         child.kill('SIGKILL');
       } catch (error) {
         spawnError = error instanceof Error ? error : new Error(String(error));
       }
     }, allowance);
+
     const timer = setTimeout(() => finish(null, null, true), allowance + terminalWait);
     child.once('error', (error: Error) => {
       spawnError = error;
@@ -1043,21 +1157,26 @@ export function coverageProducerTerminalKnown(
   return Number.isInteger(result.pid) && result.pid > 0 && (Number.isInteger(result.status) || Boolean(result.signal));
 }
 /** A definite spawn-time failure permits reservation disposal without proving child termination or effects. */
+
 export function coverageProducerReservationSafeToRelease(
   result: Pick<SpawnSyncReturns<unknown>, 'pid' | 'status' | 'signal' | 'error'>,
 ): boolean {
   const error = result.error;
+
   const errorCode =
     error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
       ? error.code
       : null;
+
   return result.pid === 0 && result.status === null && result.signal === null && errorCode === 'ENOENT';
 }
 
 function ownErrorString(error: unknown, key: 'name' | 'code' | 'message'): string | null {
   if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return null;
+
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, key);
+
     return descriptor && 'value' in descriptor && typeof descriptor.value === 'string'
       ? descriptor.value.slice(0, 512)
       : null;
@@ -1074,6 +1193,7 @@ export function coveragePhaseProducerObservation(
   const reservationSafeToRelease = producerTerminalKnown || coverageProducerReservationSafeToRelease(result);
   const error = result.error ?? null;
   const errorCode = ownErrorString(error, 'code');
+
   return {
     phase,
     launch_attempted: true,
@@ -1097,6 +1217,7 @@ export function coveragePhaseProducerObservation(
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputRoot = path.join(root, 'coverage', 'bun-unified');
+
 export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promise<void> {
   // One command-entry allowance covers pin resolution, current typecheck,
   // capture, the direct producer, CRAP and final report work.
@@ -1104,33 +1225,43 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   const rawArgs = options.args ?? process.argv.slice(2);
   const wrappedInvocation = rawArgs.length === 1 && rawArgs[0] === '--wrapper-review-clocks';
   const args = wrappedInvocation ? [] : rawArgs;
+
   if (args.some((arg) => arg !== '--published-baseline=b549951'))
     throw new Error('Unsupported Bun coverage runner argument.');
+
   if (args.length > 1) throw new Error('Bun coverage runner accepts one baseline selection flag.');
   const selectionMode = args.length ? 'published-baseline-bun-native' : 'current';
+
   const fuzz =
     options.fuzzContour === undefined
       ? undefined
       : maintainedFuzzSelections().find((selection) => selection.contour === options.fuzzContour);
+
   if (options.fuzzContour !== undefined && (!fuzz || options.focusedDiagnostic))
     throw new Error('Fuzz evidence requires one maintained fuzz contour.');
   const focused = fuzz ?? options.focusedDiagnostic;
   const focusedShardReview = focused && !fuzz ? focusedCoverageShardReview(focused) : undefined;
+
   if (focused && (args.length || options.reviewCurrentInputs))
     throw new Error('Focused coverage diagnostics cannot use historical selection or input review callbacks.');
   const runOutputRoot = focused ? path.join(outputRoot, 'diagnostics') : outputRoot;
+
   if ((options.reviewCurrentInputs || options.prepareSdkInputs) && selectionMode !== 'current')
     throw new Error('Current input review callbacks are unsupported for historical coverage.');
   const pinnedBun = await readBunPin(root);
+
   if (process.versions.bun !== pinnedBun) throw new Error(`Unified coverage requires Bun ${pinnedBun}.`);
 
   function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
+
   function record(value: unknown, description: string): Record<string, unknown> {
     if (!isRecord(value)) reportRejected(`Invalid Istanbul map: ${description}`);
+
     return value;
   }
+
   function childEnvironment(
     manifest: RunManifest,
     manifestPath: string,
@@ -1138,18 +1269,22 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     runId: string,
   ): NodeJS.ProcessEnv {
     const prior = process.env.BUN_OPTIONS ?? '';
+
     if (prior.trim()) throw new Error('Ambient BUN_OPTIONS are unsupported for coverage.');
     const environment = { ...process.env };
     delete environment.BUN_OPTIONS;
     delete environment.VIDA_QUALITY_IMAGE_MANIFEST;
     delete environment.VIDA_QUALITY_IMAGE_SHA256;
     delete environment.VIDA_BUN_FUZZ_RESULT_FILE;
+
     if (fuzz) environment.VIDA_BUN_FUZZ_RESULT_FILE = path.join(reportDirectory, fuzzResultFile);
     const consumer = manifest.execution_scope?.consumer_configuration;
+
     if (process.env.VIDA_QUALITY_IMAGE_MANIFEST !== undefined && consumer) {
       environment.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = consumer.repository_root;
       environment.AGENT_RUNTIME_TEST_CONTEXT_ROOT = consumer.repository_root;
     }
+
     return {
       ...environment,
       VIDA_BUN_COVERAGE_ROOT: root,
@@ -1165,12 +1300,15 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       AGENT_RUNTIME_NATIVE_COVERAGE_MAIN: '1',
     };
   }
+
   function bunTestInvocation(tests: string[], manifest: RunManifest, manifestPath: string, reportDirectory: string) {
     const execution = manifest.test_selection.published_execution;
     const snapshotRoot = path.join(root, ...manifest.snapshot_directory.split('/'));
     const fixture = manifest.test_selection.published_fixture;
+
     if (execution && !fixture) throw new Error('Published baseline fixture root is missing.');
     const executionRoot = execution && fixture ? path.join(snapshotRoot, fixture.directory) : root;
+
     const args = execution
       ? execution.argv.map((arg) => snapshotArgument(arg, executionRoot))
       : [
@@ -1182,9 +1320,12 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           `--config=${path.join(snapshotRoot, 'bunfig.toml')}`,
           ...tests.map((file) => `./${file}`),
         ];
+
     const configIndex = args.findIndex((arg) => arg.startsWith('--config='));
+
     if (configIndex < 0) throw new Error('Bun coverage invocation has no captured config.');
     args.splice(configIndex, 0, '--preload', path.join(snapshotRoot, 'tooling', 'bun-coverage-preload.ts'));
+
     if (execution || manifest.execution_scope.test_case_plan)
       args.splice(
         configIndex,
@@ -1193,6 +1334,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         '--reporter-outfile=' + path.join(reportDirectory, 'suite.junit.xml'),
       );
     const env = childEnvironment(manifest, manifestPath, reportDirectory, manifest.run_id);
+
     if (execution) {
       Object.assign(env, execution.env);
       // Moving exact tests into the captured tree retains their original configured root.
@@ -1200,18 +1342,21 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     } else if (manifest.execution_scope.consumer_configuration)
       env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = manifest.execution_scope.consumer_configuration.repository_root;
     env.VIDA_BUN_COVERAGE_ACTIVE_ARGV = JSON.stringify(args);
+
     return { args, env, cwd: executionRoot };
   }
 
   function snapshotArgument(argument: string, snapshotRoot: string) {
     for (const option of ['--env-file=', '--config='])
       if (argument.startsWith(option)) return option + path.join(snapshotRoot, argument.slice(option.length));
+
     return argument;
   }
 
   function sealSnapshotTree(directory: string, fixtureDependencyLink?: string, fixtureRoot?: string) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const target = path.join(directory, entry.name);
+
       if (entry.isSymbolicLink()) {
         if (target !== fixtureDependencyLink || readlinkSync(target) !== path.join(root, 'node_modules'))
           throw new Error('Unexpected link in coverage snapshot: ' + target);
@@ -1220,6 +1365,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     }
     // Published package reads retain their real sibling CAS sidecars. Files are
     // readonly and byte-checked; same-UID directory modes are not a sandbox.
+
     chmodSync(
       directory,
       fixtureRoot && (directory === fixtureRoot || directory.startsWith(fixtureRoot + path.sep)) ? 0o700 : 0o500,
@@ -1235,6 +1381,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     const sourcePaths = Object.keys(record(receipt.coverage, `${name}.coverage`)).map((file) =>
       path.relative(root, path.resolve(file)).replaceAll('\\', '/'),
     );
+
     try {
       assertPublishedFixtureProcess(manifest.test_selection.published_fixture, receipt, [
         ...manifest.tests,
@@ -1250,8 +1397,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     } catch (error) {
       rejectPureReportValidator(error);
     }
+
     requireSnapshotIdentity(receipt, expected, name);
     const serialEnvironment = manifest.execution_scope.serial_environment_sha256;
+
     if (serialEnvironment !== undefined && receipt.environment_sha256 !== serialEnvironment)
       reportRejected('Coverage serial environment differs from its manifest: ' + name);
     requireSnapshotLoadedInputs(receipt, manifest, expected.loaded_inputs, name);
@@ -1264,6 +1413,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       JSON.stringify(receipt.active_argv) !== expected.active_argv
     )
       reportRejected('Coverage process snapshot metadata differs from its manifest: ' + name);
+
     if (JSON.stringify(receipt.preload_input) !== expected.preload_input)
       reportRejected('Coverage process preload identity differs from its manifest: ' + name);
   }
@@ -1276,11 +1426,14 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   ) {
     requireExternalModuleInputs(receipt.external_module_inputs, name);
     const loaded = receipt.loaded_inputs;
+
     if (!Array.isArray(loaded)) reportRejected('Coverage process loaded-input receipt is missing: ' + name);
     const loadedItems: unknown[] = loaded;
     const seen = snapshotLoadedPaths(loadedItems, expected, name);
+
     for (const test of manifest.tests)
       if (!seen.has(test)) reportRejected('Selected test was not snapshot-loaded: ' + test);
+
     for (const required of [
       'tooling/bun-coverage-preload.ts',
       'tooling/bun-coverage-evidence.ts',
@@ -1294,8 +1447,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     if (!Array.isArray(values)) reportRejected('Coverage process external-module receipt is missing: ' + name);
     const seen = new Set<string>();
     const items: unknown[] = values;
+
     for (const value of items) {
       const item = record(value, `${name}.external-module`);
+
       if (
         typeof item.path !== 'string' ||
         typeof item.sha256 !== 'string' ||
@@ -1311,8 +1466,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   function snapshotLoadedPaths(loaded: unknown[], expected: Map<string, string>, name: string): Set<string> {
     const seen = new Set<string>();
+
     for (const value of loaded) {
       const item = record(value, `${name}.loaded-input`);
+
       if (
         typeof item.path !== 'string' ||
         typeof item.sha256 !== 'string' ||
@@ -1322,6 +1479,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         reportRejected('Coverage process loaded an unbound local input: ' + name);
       seen.add(item.path);
     }
+
     return seen;
   }
 
@@ -1341,13 +1499,17 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         timeout: commandBudget.remaining(),
         windowsHide: true,
       });
+
       return outcomeFromSynchronousProducer(result);
     }
+
     operationOutcome.test_reservation_safe_to_release = false;
+
     const group = await superviseCoverageProducers(
       [{ shard_id: 'bun-test', args: invocation.args, cwd: invocation.cwd, env: invocation.env }],
       commandBudget,
     );
+
     operationOutcome.producer_group = group;
     operationOutcome.test_reservation_safe_to_release = group.reservationSafeToRelease;
     terminalKnown =
@@ -1361,7 +1523,9 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       persistOperationOutcome,
     );
     const outcome = group.outcomes[0];
+
     if (!outcome) throw new Error('Coverage producer supervisor returned no outcome.');
+
     return {
       shard_id: outcome.shard_id,
       status: outcome.status,
@@ -1401,6 +1565,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       producerTerminalKnown || coverageProducerReservationSafeToRelease(result);
     operationOutcome.execution_complete = true;
     persistOperationOutcome();
+
     if (result.error || result.signal || !Number.isInteger(result.status))
       return {
         shard_id: 'bun-test',
@@ -1412,6 +1577,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         reservationSafeToRelease:
           coverageProducerTerminalKnown(result) || coverageProducerReservationSafeToRelease(result),
       };
+
     return {
       shard_id: 'bun-test',
       status: result.status,
@@ -1425,6 +1591,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   const lock = acquireCoverageRunLock(outputRoot);
   const runId = randomUUID();
+
   const operationOutcome: CoverageRunOutcomeInput = {
     run_id: runId,
     selection: { mode: selectionMode, fingerprint: null, ...(focused ? { contour: focused.contour } : {}) },
@@ -1436,19 +1603,24 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     quality_complete: false,
     quality_passed: null,
   };
+
   let fuzzCapture: { manifestSha256: string; resultFile: string; tests: InputDigest[] } | undefined;
   let fuzzOutcome: { outcome: ReturnType<typeof buildCoverageRunOutcome>; bytes: string } | undefined;
+
   function persistOperationOutcome(): void {
     const directory = path.join(runOutputRoot, 'operation-outcomes');
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const outcome = buildCoverageRunOutcome(operationOutcome);
     const bytes = writeAtomic(path.join(directory, runId + '.json'), outcome);
+
     if (fuzz) fuzzOutcome = { outcome, bytes };
   }
+
   let terminalKnown = true;
   let executionFailed = false;
   let executionError: unknown;
   const openShardLogFds: number[] = [];
+
   try {
     // Historical baseline evidence retains its original declared tool closure;
     // only current production runs the current Source typecheck.
@@ -1456,6 +1628,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       if ((process.env.BUN_OPTIONS ?? '').trim()) throw new Error('Ambient BUN_OPTIONS are unsupported for coverage.');
       commandBudget.remaining();
       const typecheckAllowance = commandBudget.remaining();
+
       const typecheck = spawnSync(process.execPath, ['run', 'typecheck:pinned'], {
         cwd: root,
         env: {
@@ -1468,6 +1641,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         killSignal: 'SIGKILL',
         windowsHide: true,
       });
+
       if (typecheck.error || typecheck.signal || !Number.isInteger(typecheck.status)) {
         const observation = coveragePhaseProducerObservation('typecheck', typecheck);
         operationOutcome.phase_producer_observations = [observation];
@@ -1481,12 +1655,15 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
               : 'Pinned coverage typecheck outcome is UNKNOWN; preserve the run lock.',
         );
       }
+
       const typecheckObservation = coveragePhaseProducerObservation('typecheck', typecheck);
       operationOutcome.phase_producer_observations = [typecheckObservation];
       terminalKnown = typecheckObservation.reservationSafeToRelease;
       persistOperationOutcome();
+
       if (typecheck.status !== 0) throw new Error('Pinned coverage typecheck failed.');
     }
+
     const lockedInputs = await qualityInputs(
       root,
       fuzz ? ['tooling/fuzz-evidence.ts', 'tooling/run-bun-fuzz.ts'] : [],
@@ -1495,6 +1672,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         ? (input) => options.prepareSdkInputs!({ ...input, remainingMs: () => commandBudget.remaining() })
         : undefined,
     );
+
     operationOutcome.selection.fingerprint = lockedInputs.test_fingerprint;
     operationOutcome.input_fingerprints = {
       source: lockedInputs.source_fingerprint,
@@ -1504,24 +1682,31 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     operationOutcome.input_proofs = { source: true, tests: true, configuration: true, hashes: true };
     commandBudget.remaining();
     const capturedPin = lockedInputs.input_bytes['.bun-version'];
+
     if (!capturedPin || new TextDecoder('utf-8', { fatal: true }).decode(capturedPin).trim() !== pinnedBun)
       throw new Error('Captured Bun version differs from the selected runtime pin.');
     assertCurrentCoverageSdkFreshness(root, lockedInputs);
+
     const requiresConsumer =
       selectionMode === 'current' &&
       lockedInputs.test_inputs.some((entry) => entry.path === 'tests/configured-context.ts');
+
     const imageContext = requiresConsumer
       ? coverageImageTestContext(root, runId, focused !== undefined, lockedInputs, process.env)
       : null;
+
     await prepareCoverageImageTestContext(imageContext, lockedInputs);
+
     const consumerConfiguration = requiresConsumer
       ? await captureCoverageConsumerBinding(root, coverageImageConsumerEnvironment(imageContext, process.env))
       : undefined;
+
     commandBudget.remaining();
     const runtimeExecutableSha256 = sha256(readFileSync(process.execPath));
     const { input_bytes: inputBytes, ...evidence } = lockedInputs;
     const externalTemporaryRoot = path.resolve(process.env.TMPDIR ?? tmpdir());
     const shardReview = options.reviewCurrentInputs ?? focusedShardReview;
+
     const shardPreparation =
       selectionMode === 'current' && (!focused || focusedShardReview !== undefined)
         ? prepareCurrentCoverageShardLaunches({
@@ -1537,6 +1722,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
             ...(consumerConfiguration ? { consumerConfiguration } : {}),
           })
         : undefined;
+
     const preparedShards = shardPreparation?.status === 'prepared' ? shardPreparation : undefined;
     operationOutcome.expected_producer_count = preparedShards?.launches.length ?? 1;
     operationOutcome.phase = 'prepared';
@@ -1548,34 +1734,44 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     mkdirSync(reportDirectory, { recursive: true, mode: 0o700 });
     chmodSync(reportDirectory, 0o700);
     mkdirSync(path.join(reportDirectory, 'observations'), { mode: 0o700 });
+
     for (const [file, bytes] of Object.entries(inputBytes)) {
       const target = path.join(snapshotDirectory, ...file.split('/'));
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes, { flag: 'wx', mode: 0o400 });
     }
+
     const publishedFixture = evidence.test_selection.published_fixture;
     const fixtureRoot = publishedFixture ? path.join(snapshotDirectory, publishedFixture.directory) : undefined;
     const fixtureDependencyLink = fixtureRoot ? path.join(fixtureRoot, 'node_modules') : undefined;
+
     const fixtureOutputs = fixtureRoot
       ? [path.join(fixtureRoot, 'coverage'), path.join(fixtureRoot, 'coverage', 'bun-native')]
       : [];
+
     if (fixtureDependencyLink) symlinkSync(path.join(root, 'node_modules'), fixtureDependencyLink, 'dir');
+
     for (const directory of fixtureOutputs) mkdirSync(directory, { recursive: true, mode: 0o700 });
     const sourceMapEntries: [string, FileCoverageData][] = [];
     const focusedFunctions = new Map<string, FunctionRow[]>();
     const instrumentedSources: InstrumentedSourceDigest[] = [];
     let instrumentedTotalBytes = 0;
+
     for (const entry of evidence.sources) {
       const absolute = path.resolve(root, entry.path);
       const bytes = inputBytes[entry.path];
+
       if (!bytes) throw new Error(`Immutable source snapshot is missing: ${entry.path}`);
       const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+
       const transformed = instrumentSource(
         absolute,
         source,
         focused ? (ast) => focusedFunctions.set(entry.path, functionInventory(source, entry.path, ast)) : undefined,
       );
+
       const artifactBytes = Buffer.from(transformed.code, 'utf8');
+
       if (
         artifactBytes.length > maxInstrumentedArtifactBytes ||
         instrumentedTotalBytes + artifactBytes.length > maxInstrumentedArtifactsBytes
@@ -1594,14 +1790,17 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       });
       sourceMapEntries.push([absolute, transformed.fileCoverage]);
     }
+
     commandBudget.remaining();
     sealSnapshotTree(snapshotDirectory, fixtureDependencyLink, fixtureRoot);
     // Published tests intentionally write coverage-subject scratch here. These
     // Outputs carry no measurement authority; captured files are byte-checked.
+
     for (const directory of fixtureOutputs) chmodSync(directory, 0o700);
     const sourceMaps: Record<string, FileCoverageData> = Object.fromEntries(sourceMapEntries);
     const snapshotRelative = path.relative(root, snapshotDirectory).replaceAll('\\', '/');
     const testCasePlan = focused ? await prepareCoverageTestCases(lockedInputs) : undefined;
+
     const manifest: RunManifest = {
       schema: preparedShards ? 'VidaBunCoverageRun/v3' : 'VidaBunCoverageRun/v2',
       run_id: runId,
@@ -1667,25 +1866,33 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       },
       active_argv: [],
     };
+
     const manifestPath = path.join(runDirectory, 'manifest.json');
+
     const invocation = preparedShards
       ? { args: [], env: {} as NodeJS.ProcessEnv, cwd: root }
       : bunTestInvocation(evidence.tests, manifest, manifestPath, reportDirectory);
+
     commandBudget.remaining();
     manifest.active_argv = invocation.args;
+
     if (focusedCliCoverage(manifest)) manifest.execution_scope.cli_fixture_temporary_root = path.resolve(tmpdir());
+
     if (!preparedShards && focused?.contour === 'bun-cli-run') {
       invocation.env.BUN_TEST_WORKER_ID = '1';
       invocation.env.JEST_WORKER_ID = '1';
       manifest.execution_scope.serial_environment_sha256 = coverageEnvironmentSha256(invocation.env);
     }
+
     const manifestBytes = writeAtomic(manifestPath, manifest);
+
     if (fuzz)
       fuzzCapture = {
         manifestSha256: sha256(manifestBytes),
         resultFile: path.join(reportDirectory, fuzzResultFile),
         tests: manifest.test_inputs.filter(({ path: file }) => manifest.tests.includes(file)),
       };
+
     if (preparedShards) {
       for (const shardInvocation of preparedShards.invocations) {
         const outputs = shardInvocation.output_paths;
@@ -1697,17 +1904,23 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         openShardLogFds.push(openSync(outputs.log_file, 'wx', 0o600));
       }
     }
+
     chmodSync(runDirectory, 0o500);
     let shardGroup: CoverageProducerGroup | undefined;
     let outcome: ChildOutcome | undefined;
     operationOutcome.phase = 'execution';
+
     if (preparedShards) {
       const launches = preparedShards.launches.map((launch, index) => {
         const logFd = openShardLogFds[index];
+
         if (logFd === undefined) throw new Error('Coverage shard caller-owned log descriptor is missing.');
+
         return { ...launch, log_fd: logFd };
       });
+
       const errors: unknown[] = [];
+
       try {
         terminalKnown = false;
         operationOutcome.test_reservation_safe_to_release = false;
@@ -1729,20 +1942,25 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       } catch (error) {
         errors.push(error);
       }
+
       while (openShardLogFds.length) {
         const fd = openShardLogFds.shift()!;
+
         try {
           closeSync(fd);
         } catch (error) {
           errors.push(error);
         }
       }
+
       if (errors.length === 1) throw errors[0];
+
       if (errors.length > 1) throw new AggregateError(errors, 'Coverage shard supervision and log closure failed.');
     } else {
       const result = await runBunTests(evidence.tests, manifest, manifestPath, reportDirectory, invocation);
       const { producerTerminalKnown, reservationSafeToRelease, ...serialOutcome } = result;
       outcome = serialOutcome;
+
       if (outcome.unknown) {
         terminalKnown =
           reservationSafeToRelease &&
@@ -1758,7 +1976,9 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         );
       }
     }
+
     const shardOutcomeErrors: unknown[] = [];
+
     if (shardGroup) {
       try {
         assertCoverageShardOutcomesKnown(shardGroup);
@@ -1766,13 +1986,18 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         shardOutcomeErrors.push(error);
       }
     }
+
     const exits = operationOutcome.producer_group?.outcomes;
+
     if (testCasePlan && terminalKnown && exits?.length) {
       const assignments = preparedShards?.plan.waves.flatMap((wave) => wave.assignments) ?? [];
+
       const junitFiles = new Map(
         preparedShards?.invocations.map(({ shard_id, output_paths }) => [shard_id, output_paths.junit_file]),
       );
+
       const tests = new Map(assignments.map(({ shard_id, tests }) => [shard_id, tests]));
+
       try {
         const observed = await captureCoverageTestCases({
           runId,
@@ -1782,9 +2007,11 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           readReport(shardId) {
             const shardFile = junitFiles.get(shardId);
             const shardTests = tests.get(shardId);
+
             if (preparedShards && (!shardFile || !shardTests))
               throw new Error('Test case report is missing its shard assignment: ' + shardId);
             const file = shardFile ?? path.join(reportDirectory, 'suite.junit.xml');
+
             return {
               path: path.relative(root, file).replaceAll('\\', '/'),
               bytes: readContourArtifact(file),
@@ -1792,6 +2019,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
             };
           },
         });
+
         if (observed) operationOutcome.test_cases = observed;
       } catch (error) {
         if (shardOutcomeErrors.length) shardOutcomeErrors.push(error);
@@ -1799,17 +2027,22 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         else await writeContourOutput('stderr', 'Test case observation gap: ' + String(error) + '\n');
       }
     }
+
     if (shardOutcomeErrors.length === 1) throw shardOutcomeErrors[0];
+
     if (shardOutcomeErrors.length > 1)
       throw new AggregateError(shardOutcomeErrors, 'Coverage shard outcome and test case observation failed.');
+
     if (outcome && outcome.status !== 0 && !(publishedFixture && outcome.status === 1))
       throw new Error('Bun Test coverage suite failed.');
     operationOutcome.phase = 'report';
     commandBudget.remaining();
+
     const historicalJUnitBytes =
       publishedFixture && outcome?.status === 1
         ? readFileSync(path.join(reportDirectory, 'suite.junit.xml'))
         : undefined;
+
     if (historicalJUnitBytes) {
       try {
         historicalReferenceJUnit(historicalJUnitBytes, fixtureRoot!, evidence.tests);
@@ -1817,12 +2050,15 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         rejectPureReportValidator(error);
       }
     }
+
     let historicalInventory: { process_file: string; pid: number; child_id: number } | undefined;
+
     if (publishedFixture) assertCoverageSnapshotBytes(snapshotDirectory, inputBytes);
 
     let finalReport: Record<string, unknown>;
     let focusedCounters: Record<string, FileCoverageData> | undefined;
     let publishedReference: ReturnType<typeof parseHistoricalReference> | undefined;
+
     if (preparedShards) {
       if (!shardGroup) throw new Error('Coverage shard group disappeared before report assembly.');
       finalReport = collectCoverageShardReport({
@@ -1831,6 +2067,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         manifest: manifest as ShardReportManifest,
         group: shardGroup,
       });
+
       if (focused) {
         try {
           focusedCounters = validateCapturedFocusedShardCounters(root, finalReport, lockedInputs, manifest.source_maps);
@@ -1840,10 +2077,13 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       }
     } else {
       if (!outcome) throw new Error('Serial coverage producer has no terminal outcome.');
+
       const reportFiles = readdirSync(reportDirectory)
         .filter((file) => file.endsWith('.json'))
         .sort();
+
       if (!reportFiles.length) reportRejected('Bun coverage run produced no per-process reports.');
+
       if (focusedCliCoverage(manifest) && reportFiles.length !== 1)
         reportRejected('Focused CLI counters require exactly one parent coverage process.');
       const childCoverageMaps: Record<string, unknown>[] = [];
@@ -1852,6 +2092,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       const expectedPathSet = new Set(expectedPaths);
       let expectedSourceIdentity: string | undefined;
       const preload = manifest.tool_inputs.find((entry) => entry.path === 'tooling/bun-coverage-preload.ts');
+
       const expectedReceipt: SnapshotReceiptBinding = {
         module_inputs: JSON.stringify(manifest.module_inputs),
         execution_scope: JSON.stringify(manifest.execution_scope),
@@ -1864,17 +2105,22 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           ]),
         ),
       };
+
       const manifestDigest = sha256(readFileSync(manifestPath));
+
       for (const name of reportFiles) {
         const reportPath = path.join(reportDirectory, name);
         const processBytes = readFileSync(reportPath);
         let reportValue: unknown;
+
         try {
           reportValue = JSON.parse(processBytes.toString('utf8'));
         } catch {
           reportRejected('Per-process coverage report is not valid JSON: ' + name);
         }
+
         const report = record(reportValue, `${name}.report`);
+
         if (
           report.schema !== 'VidaBunCoverageProcess/v1' ||
           report.run_id !== runId ||
@@ -1886,6 +2132,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           JSON.stringify(report.sources) !== (expectedSourceIdentity ??= JSON.stringify(evidence.sources))
         )
           reportRejected('Foreign or stale per-process coverage report: ' + name);
+
         if (typeof report.pid !== 'number' || !Number.isSafeInteger(report.pid) || report.pid < 1)
           reportRejected('Invalid coverage report process identity.');
         requireSnapshotReceipt(report, manifest, expectedReceipt, name);
@@ -1904,6 +2151,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
             (rows) => snapshotLoadedPaths(rows, expectedReceipt.loaded_inputs, name + '.cli'),
           ),
         );
+
         if (historicalJUnitBytes && publishedFixture && fixtureRoot) {
           if (historicalInventory) throw new Error('Historical inventory has duplicate process observations.');
           historicalInventory = {
@@ -1912,10 +2160,13 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
             child_id: historicalInventoryChildId(report, publishedFixture, fixtureRoot),
           };
         }
+
         const coverage = record(report.coverage, `${name}.coverage`);
+
         const paths = Object.keys(coverage)
           .map((file) => path.resolve(file))
           .sort();
+
         if (paths.some((file) => !expectedPathSet.has(file)))
           reportRejected('Per-process report contains an unexpected source: ' + name);
         childCoverageMaps.push(coverage);
@@ -1926,12 +2177,16 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           sha256: sha256(processBytes),
         });
       }
+
       const mergedCoverage = mergeCoverageShardCounters(manifest.source_maps, childCoverageMaps);
+
       const mergedPaths = Object.keys(mergedCoverage)
         .map((file) => path.resolve(file))
         .sort();
+
       if (JSON.stringify(mergedPaths) !== JSON.stringify(expectedPaths))
         reportRejected('Merged coverage source set differs from maintained inventory.');
+
       try {
         publishedReference = historicalJUnitBytes
           ? parseHistoricalReference(
@@ -1954,6 +2209,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       } catch (error) {
         rejectPureReportValidator(error);
       }
+
       finalReport = {
         ...(publishedReference ? { published_reference: publishedReference } : {}),
         schema: 'VidaBunCoverageReport/v1',
@@ -1977,8 +2233,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         processes: processReceipts,
         coverage: mergedCoverage,
       };
+
       if (focused) focusedCounters = mergedCoverage;
     }
+
     if (focused) {
       if (!focusedCounters) throw new Error('Focused coverage counters are missing.');
       finalReport = focusedCoverageDiagnosticReport({
@@ -1990,19 +2248,25 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         functions: focusedFunctions,
       });
     }
+
     const finalPath = focused
       ? path.join(runOutputRoot, runId + '.focused-coverage.json')
       : path.join(outputRoot, 'coverage-final.json');
+
     commandBudget.remaining();
+
     if (focused) {
       assertCoverageSnapshotBytes(snapshotDirectory, inputBytes);
       const currentInputs = await readQualityInputs(root, Object.keys(inputBytes));
+
       for (const [file, bytes] of currentInputs)
         if (!bytes.equals(inputBytes[file]!)) throw new Error('Focused coverage input changed: ' + file);
       commandBudget.remaining();
     }
+
     await assertCoverageImageTestContext(imageContext, lockedInputs);
     const published = writeAtomic(finalPath, finalReport);
+
     if (focused && !fuzz && process.env.VIDA_QUALITY_IMAGE_MANIFEST === undefined) {
       try {
         recordContourReport(root, finalReport, finalPath, sha256(published));
@@ -2010,11 +2274,13 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         await writeContourOutput('stderr', 'Contour projection output gap: ' + String(error) + '\n');
       }
     }
+
     if (focused)
       await writeContourOutput(
         'stdout',
         JSON.stringify({ schema: 'VidaBunFocusedCoverageDiagnosticLocation/v1', report: finalPath }) + '\n',
       );
+
     if (publishedReference) {
       await writeContourOutput(
         'stderr',
@@ -2022,9 +2288,11 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       );
       process.exitCode = 1;
     }
+
     for (const gateScript of selectionMode === 'current' && !focused ? ['tooling/crap-gate.ts'] : []) {
       operationOutcome.phase = 'quality';
       const capturedGate = path.join(snapshotDirectory, ...gateScript.split('/'));
+
       const gate = spawnSync(process.execPath, [capturedGate], {
         cwd: root,
         env: {
@@ -2039,6 +2307,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         maxBuffer: 64 * 1024 * 1024,
         windowsHide: true,
       });
+
       const qualityObservation = coveragePhaseProducerObservation('quality', gate);
       operationOutcome.phase_producer_observations = [
         ...(operationOutcome.phase_producer_observations ?? []),
@@ -2048,27 +2317,33 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         qualityObservation.reservationSafeToRelease &&
         (operationOutcome.producer_group?.reservationSafeToRelease ?? true) &&
         operationOutcome.phase_producer_observations.every((observation) => observation.reservationSafeToRelease);
+
       if (!gate.error && !gate.signal && Number.isInteger(gate.status)) {
         operationOutcome.quality_complete = true;
         operationOutcome.quality_passed = gate.status === 0;
       }
+
       persistOperationOutcome();
       await writeContourOutput('stdout', gate.stdout ?? '');
       await writeContourOutput('stderr', gate.stderr ?? '');
       const validationObservationPath = path.join(reportDirectory, 'observations', 'report-validation.json');
       let validationBytes: Buffer | undefined;
+
       try {
         validationBytes = readFileSync(validationObservationPath);
       } catch (error) {
         if (!isRecord(error) || error.code !== 'ENOENT') throw error;
       }
+
       if (validationBytes) {
         let observation: unknown;
+
         try {
           observation = JSON.parse(validationBytes.toString('utf8'));
         } catch {
           reportRejected('Coverage report validation observation is not valid JSON.');
         }
+
         if (
           !isRecord(observation) ||
           Object.keys(observation).sort().join(',') !==
@@ -2083,6 +2358,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           reportRejected('Coverage report validation observation does not match this operation.');
         operationOutcome.report_validated = true;
       }
+
       if (gate.error || gate.signal || gate.status === null) {
         throw new Error(
           qualityObservation.producerTerminalKnown
@@ -2092,28 +2368,35 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
               : `${gateScript} outcome is UNKNOWN; preserve the run lock for reconciliation.`,
         );
       }
+
       if (gate.status !== 0) throw new Error(`${gateScript} failed.`);
+
       if (operationOutcome.report_validated !== true)
         throw new Error('Coverage quality producer did not record report validation completion.');
     }
+
     operationOutcome.phase = 'complete';
     persistOperationOutcome();
   } catch (error) {
     if (error instanceof CoverageReportRejectedError) operationOutcome.report_rejected = true;
     executionFailed = true;
     const closeErrors: unknown[] = [];
+
     while (openShardLogFds.length) {
       const fd = openShardLogFds.shift()!;
+
       try {
         closeSync(fd);
       } catch (closeError) {
         closeErrors.push(closeError);
       }
     }
+
     executionError = closeErrors.length
       ? new AggregateError([error, ...closeErrors], 'Coverage execution and caller-owned shard log closure failed.')
       : error;
     operationOutcome.original_error = executionError;
+
     try {
       persistOperationOutcome();
     } catch (recordError) {
@@ -2123,8 +2406,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       );
     }
   }
+
   let cleanupFailed = false;
   let cleanupError: unknown;
+
   if (terminalKnown) {
     try {
       if (!releaseCoverageRunLock(lock)) throw new Error('Owned coverage lock disappeared before terminal cleanup.');
@@ -2134,6 +2419,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       operationOutcome.original_error = executionFailed
         ? new AggregateError([executionError, error], 'Coverage execution and lock cleanup both failed.')
         : error;
+
       try {
         persistOperationOutcome();
       } catch (recordError) {
@@ -2144,6 +2430,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       }
     }
   }
+
   if (focused && !fuzz && process.env.VIDA_QUALITY_IMAGE_MANIFEST === undefined) {
     try {
       recordContourReport(
@@ -2155,14 +2442,17 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       await writeContourOutput('stderr', 'Contour operation projection output gap: ' + String(error) + '\n');
     }
   }
+
   if (fuzz && fuzzCapture && fuzzOutcome) {
     try {
       const producer = operationOutcome.producer_group?.outcomes[0];
       const exit = producer ? observedCoverageProducerExit(producer) : null;
+
       const resultBytes =
         terminalKnown && (exit === 0 || exit === 1)
           ? readBoundedInput(fuzzCapture.resultFile, runOutputRoot, 'Fuzz property output', true)
           : null;
+
       const { report } = fuzzTerminalReceipt({
         runId,
         contour: fuzz.contour,
@@ -2172,6 +2462,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         outcomeBytes: fuzzOutcome.bytes,
         ...(resultBytes ? { resultBytes } : {}),
       });
+
       const file = path.join(runOutputRoot, runId + '.fuzz.json');
       writeAtomic(file, report);
       await writeContourOutput('stdout', JSON.stringify({ schema: 'VidaFuzzRunLocation/v1', report: file }) + '\n');
@@ -2182,9 +2473,12 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       cleanupFailed = true;
     }
   }
+
   if (executionFailed && cleanupFailed)
     throw new AggregateError([executionError, cleanupError], 'Coverage execution and lock cleanup both failed.');
+
   if (executionFailed) throw executionError;
+
   if (cleanupFailed) throw cleanupError;
 }
 
@@ -2202,6 +2496,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   else if (existsSync(path.resolve(root, '../../tooling/agent/run-coverage.ts'))) {
     const adapter = path.resolve(root, '../../tooling/agent/run-coverage.ts');
     const adapterModule = (await import(pathToFileURL(adapter).href)) as unknown;
+
     if (!isCoverageAdapter(adapterModule)) throw new Error('Current coverage adapter entrypoint is missing.');
     await adapterModule.runCoverage();
   } else await runBunCoverage();

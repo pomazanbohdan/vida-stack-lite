@@ -44,10 +44,12 @@ import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 import { CampaignResourceError } from '../tooling/contour-campaign.ts';
 
 const root = path.resolve('/mutation-map-fixture');
+
 const sources = [
   { path: 'src/one.ts', sha256: 'a'.repeat(64) },
   { path: 'src/two.ts', sha256: 'b'.repeat(64) },
 ];
+
 const binding: MutationMapBinding = {
   run_id: '00000000-0000-4000-8000-000000000001',
   partition: 'one',
@@ -66,6 +68,7 @@ function plan(id = '0', file = 'src/one.ts'): MutantTestPlan {
     replacement: 'false',
     location: { start: { line: 0, column: 0 }, end: { line: 0, column: 4 } },
   };
+
   return {
     plan: PlanKind.Run,
     mutant,
@@ -99,20 +102,25 @@ function nativeProofFixture() {
       start: { line: index, column: 0 },
       end: { line: index, column: 4 },
     };
+
     return item;
   });
+
   const universe = mutationGeneratedUniverse(
     root,
     binding,
     items.map(({ mutant }) => mutant),
   );
+
   const planned = planMutationBatches(root, binding, universe, 2);
   const tests = ['tests/one.test.ts', 'tests/two.test.ts'];
+
   const artifact = (file: string, digest: string): NativeMutationArtifactRef => ({
     file,
     bytes: 12,
     sha256: sha256(digest),
   });
+
   const launcher = (file: string, digest: string, exitCode: number) => ({
     artifact: artifact(file, digest),
     result: {
@@ -135,6 +143,7 @@ function nativeProofFixture() {
       },
     },
   });
+
   const receipt = (id: string | null, digest: string) => ({
     artifact: artifact(id === null ? 'baseline-receipt.json' : `mutant-${id}-receipt.json`, digest),
     launcher: launcher(
@@ -147,6 +156,7 @@ function nativeProofFixture() {
     active_mutant_id: id,
     activation_hit_count: id === null ? 0 : 1,
   });
+
   const batches: NativeMutationProofEvidence['batches'][number][] = planned.batches.map((batch, index) => ({
     artifact: artifact(`batch-${index}.json`, String.fromCharCode(98 + index)),
     value: {
@@ -166,10 +176,13 @@ function nativeProofFixture() {
       })),
     },
   }));
+
   const receipts = new Map<string, NativeMutationReceiptReference>(
     universe.mutants.map((row, index) => [row.local_id, receipt(row.local_id, String.fromCharCode(100 + index))]),
   );
+
   const baselineReceipt = receipt(null, 'g');
+
   const evidence: NativeMutationProofEvidence & { receipts: typeof receipts } = {
     tests,
     artifacts: {
@@ -189,6 +202,7 @@ function nativeProofFixture() {
     batches,
     receipts,
   };
+
   return { universe, planned, evidence };
 }
 
@@ -237,6 +251,7 @@ test('native batch pilot keeps exact declared contours and finite per-batch boun
   const declared = [
     { name: 'one', sources: ['src/one.ts'], tests: ['tests/one.test.ts'], report: 'one.json', environment: 'bun' },
   ];
+
   const selected = selectMutationBatchPilot(['--contour', 'one', '--batch-size', '8', '--max-batches', '2'], declared);
   expect(selected.partition).toBe(declared[0]!);
   expect(selected.batchSize).toBe(8);
@@ -249,6 +264,7 @@ test('native batch pilot keeps exact declared contours and finite per-batch boun
   expect(() =>
     selectMutationBatchPilot(['--contour', 'one', '--capture-per-test-diagnostic', '--admit-complete'], declared),
   ).toThrow('cannot use complete admission');
+
   for (const selector of ['--diagnostic-mutant-id', '--diagnostic-mutant-ids'])
     expect(() =>
       selectMutationBatchPilot(['--contour', 'one', '--capture-per-test-diagnostic', selector, '1'], declared),
@@ -257,6 +273,7 @@ test('native batch pilot keeps exact declared contours and finite per-batch boun
   expect(() => selectMutationBatchPilot(['--contour', 'one'], [{ ...declared[0]!, environment: 'windows' }])).toThrow(
     'main and Bun',
   );
+
   for (const args of [
     [],
     ['--contour', 'foreign'],
@@ -273,10 +290,12 @@ test('native targeted diagnostics require one immutable-plan mutant and never al
   const declared = [
     { name: 'one', sources: ['src/one.ts'], tests: ['tests/one.test.ts'], report: 'one.json', environment: 'bun' },
   ];
+
   const args = ['--contour', 'one', '--batch-size', '1', '--diagnostic-mutant-id', '178'];
   const selected = selectMutationBatchPilot(args, declared);
   expect(selected).toHaveProperty('diagnosticMutantId', '178');
   expect(selected.admitComplete).toBe(false);
+
   for (const denied of [
     [...args, '--admit-complete'],
     [...args, '--max-batches', '2'],
@@ -288,9 +307,11 @@ test('native targeted diagnostics require one immutable-plan mutant and never al
 
 test('isolated workers reserve diagnostics and complete requests for the same reviewed contours', () => {
   const name = 'bun-project-upgrade-existing-storage-image';
+
   const declared = [
     { name, sources: ['src/one.ts'], tests: ['tests/one.test.ts'], report: 'one.json', environment: 'bun' },
   ];
+
   expect(selectMutationBatchPilot(['--contour', name], declared).isolatedWorkers).toBe(false);
   expect(selectMutationBatchPilot(['--contour', name, '--isolated-workers'], declared).isolatedWorkers).toBe(true);
   expect(selectMutationBatchPilot(['--contour', name, '--isolated-workers'], declared).maximumWorkers).toBeUndefined();
@@ -301,11 +322,13 @@ test('isolated workers reserve diagnostics and complete requests for the same re
     selectMutationBatchPilot(['--contour', name, '--isolated-workers', '--workers', '2'], declared).maximumWorkers,
   ).toBe(2);
   expect(() => selectMutationBatchPilot(['--contour', name, '--workers', '4'], declared)).toThrow('requires isolated');
+
   for (const count of ['0', '1', '3', '5', '04', '2.0', 'Infinity'])
     expect(() =>
       selectMutationBatchPilot(['--contour', name, '--isolated-workers', '--workers', count], declared),
     ).toThrow('exactly 2 or 4');
   expect(selectMutationBatchPilot(['--contour', name, '--admit-complete'], declared).admitComplete).toBe(true);
+
   for (const contour of [
     name,
     'bun-fs-safe-attestation',
@@ -315,6 +338,7 @@ test('isolated workers reserve diagnostics and complete requests for the same re
     'bun-project-upgrade-storage-admission',
   ]) {
     const partition = [{ ...declared[0]!, name: contour }];
+
     if (contour === 'bun-project-upgrade-storage-admission') {
       expect(() =>
         selectMutationBatchPilot(['--contour', contour, '--isolated-workers', '--workers', '4'], partition),
@@ -324,6 +348,7 @@ test('isolated workers reserve diagnostics and complete requests for the same re
           .maximumWorkers,
       ).toBe(2);
     }
+
     expect(selectMutationBatchPilot(['--contour', contour], partition).isolatedWorkers).toBe(false);
     expect(selectMutationBatchPilot(['--contour', contour, '--isolated-workers'], partition).isolatedWorkers).toBe(
       true,
@@ -333,6 +358,7 @@ test('isolated workers reserve diagnostics and complete requests for the same re
       isolatedWorkers: true,
       admitComplete: true,
     });
+
     for (const suffix of [
       ['--capture-per-test-diagnostic'],
       ['--batch-size', '1', '--diagnostic-mutant-id', '1'],
@@ -348,6 +374,7 @@ test('isolated workers reserve diagnostics and complete requests for the same re
       ),
     ).toThrow();
   }
+
   expect(() =>
     selectMutationBatchPilot(['--contour', 'foreign', '--isolated-workers'], [{ ...declared[0]!, name: 'foreign' }]),
   ).toThrow('reviewed contour');
@@ -363,10 +390,12 @@ test('native diagnostic ID sets require bounded unique IDs and remain incompatib
   const declared = [
     { name: 'one', sources: ['src/one.ts'], tests: ['tests/one.test.ts'], report: 'one.json', environment: 'bun' },
   ];
+
   const args = ['--contour', 'one', '--batch-size', '1', '--diagnostic-mutant-ids', '178,240'];
   const selected = selectMutationBatchPilot(args, declared);
   expect(selected).toHaveProperty('diagnosticMutantIds', ['178', '240']);
   expect(selected).toHaveProperty('diagnosticMutantId', undefined);
+
   for (const denied of [
     [...args, '--admit-complete'],
     [...args, '--max-batches', '2'],
@@ -442,6 +471,7 @@ test('native mutant allowance uses the measured baseline policy within the exist
   expect(nativeMutationCommandAllowance(1.25)).toBe(10_003);
   expect(nativeMutationCommandAllowance(90_000)).toBe(190_000);
   expect(nativeMutationCommandAllowance(200_000)).toBe(190_000);
+
   for (const invalid of [NaN, Infinity, -Infinity, -1, Number.MAX_SAFE_INTEGER + 1])
     expect(() => nativeMutationCommandAllowance(invalid)).toThrow('baseline elapsed time is invalid');
 });
@@ -449,18 +479,22 @@ test('native mutant allowance uses the measured baseline policy within the exist
 test('native batch keeps its first observation when storage denies the next launch', async () => {
   const calls: string[] = [];
   const progress: number[] = [];
+
   const result = await collectNativeMutationBatch(
     { identities: ['a', 'b'], local_ids: ['1', '2'] },
     () => 1000,
     async (id) => {
       calls.push(id);
+
       if (id === '2') throw new CampaignResourceError('/owned', '2147033088');
+
       return { status: 'killed' };
     },
     (_row, completed) => {
       progress.push(completed);
     },
   );
+
   expect(calls).toEqual(['1', '2']);
   expect(progress).toEqual([1]);
   expect(result.results).toEqual([{ identity: 'a', local_id: '1', status: 'killed' }]);
@@ -472,18 +506,22 @@ test('native batch keeps its first observation when storage denies the next laun
 test('native batch does not launch an unattempted ID after its budget is spent', async () => {
   let checks = 0;
   const calls: string[] = [];
+
   const result = await collectNativeMutationBatch(
     { identities: ['a', 'b'], local_ids: ['1', '2'] },
     () => {
       if (++checks === 2) throw new Error('budget spent');
+
       return 1000;
     },
     async (id) => {
       calls.push(id);
+
       return { status: 'passed' };
     },
     () => undefined,
   );
+
   expect(calls).toEqual(['1']);
   expect(result.results).toEqual([{ identity: 'a', local_id: '1', status: 'survived' }]);
   expect(result.budgetExhausted).toBe(true);
@@ -494,16 +532,19 @@ test('native batch does not launch an unattempted ID after its budget is spent',
 test('native batch refuses a truncated allowance before launching a producer', async () => {
   const calls: Array<{ id: string; allowance: number }> = [];
   const minimumAllowance = 20_000;
+
   const result = await collectNativeMutationBatch(
     { identities: ['a', 'b'], local_ids: ['1', '2'] },
     () => (calls.length === 0 ? minimumAllowance : minimumAllowance - 1),
     async (id, allowance) => {
       calls.push({ id, allowance });
+
       return { status: 'passed' };
     },
     () => undefined,
     minimumAllowance,
   );
+
   expect(calls).toEqual([{ id: '1', allowance: minimumAllowance }]);
   expect(result.results).toEqual([{ identity: 'a', local_id: '1', status: 'survived' }]);
   expect(result.budgetExhausted).toBe(true);
@@ -513,10 +554,13 @@ test('native batch refuses a truncated allowance before launching a producer', a
 
 test('native batch validates its minimum and leaves an undersized first allowance unattempted', async () => {
   let calls = 0;
+
   const invoke = async () => {
     calls++;
+
     return { status: 'passed' as const };
   };
+
   for (const invalid of [0, -1, 1.5, Infinity, NaN])
     await expectRejection(
       collectNativeMutationBatch(
@@ -528,6 +572,7 @@ test('native batch validates its minimum and leaves an undersized first allowanc
       ),
       'minimum allowance is invalid',
     );
+
   const result = await collectNativeMutationBatch(
     { identities: ['a'], local_ids: ['1'] },
     () => 9_999,
@@ -535,6 +580,7 @@ test('native batch validates its minimum and leaves an undersized first allowanc
     () => undefined,
     10_000,
   );
+
   expect(calls).toBe(0);
   expect(result.results).toEqual([]);
   expect(result.budgetExhausted).toBe(true);
@@ -547,10 +593,12 @@ test('native batch preserves thrown undefined separately from an unattempted ID'
     () => 1000,
     async (id) => {
       if (id === '2') throw undefined;
+
       return { status: 'passed' };
     },
     () => undefined,
   );
+
   expect(result.results).toEqual([{ identity: 'a', local_id: '1', status: 'survived' }]);
   expect(result.failure).toEqual({ error: undefined });
   expect(result.resourceBlocked).toBeUndefined();
@@ -560,17 +608,20 @@ test('native batch preserves thrown undefined separately from an unattempted ID'
 test('native batch retains its observation when progress publication itself fails', async () => {
   const error = new Error('progress capture failed');
   let calls = 0;
+
   const result = await collectNativeMutationBatch(
     { identities: ['a', 'b'], local_ids: ['1', '2'] },
     () => 1000,
     async () => {
       calls++;
+
       return { status: 'killed' };
     },
     () => {
       throw error;
     },
   );
+
   expect(calls).toBe(1);
   expect(result.results).toEqual([{ identity: 'a', local_id: '1', status: 'killed' }]);
   expect(result.failure?.error).toBe(error);
@@ -578,15 +629,18 @@ test('native batch retains its observation when progress publication itself fail
 
 test('native batch stops on UNKNOWN without classifying later IDs', async () => {
   const calls: string[] = [];
+
   const result = await collectNativeMutationBatch(
     { identities: ['a', 'b', 'c'], local_ids: ['1', '2', '3'] },
     () => 1000,
     async (id) => {
       calls.push(id);
+
       return id === '2' ? { status: 'unknown', reason: 'runtime error' } : { status: 'passed' };
     },
     () => undefined,
   );
+
   expect(calls).toEqual(['1', '2']);
   expect(result.results).toEqual([
     { identity: 'a', local_id: '1', status: 'survived' },
@@ -604,6 +658,7 @@ test('native batch rejects a broken identity pairing before invoking the runner'
       () => 1000,
       async () => {
         calls++;
+
         return { status: 'passed' };
       },
       () => undefined,
@@ -619,6 +674,7 @@ test.each(['temporary', 'shared-memory'])(
     const parentRoot = mkdtempSync(
       path.join(storage === 'shared-memory' ? '/dev/shm' : tmpdir(), 'native-mutation-dependencies-'),
     );
+
     mkdirSync(path.join(parentRoot, '.tmp'));
     const directory = mkdtempSync(path.join(parentRoot, '.tmp', 'native-mutation-sandbox-control-'));
     const dependencies = path.join(parentRoot, 'node_modules');
@@ -656,9 +712,12 @@ test.each(['temporary', 'shared-memory'])(
   `,
     );
     let completed = false;
+
     try {
       const bwrap = Bun.which('bwrap');
+
       if (!bwrap) throw new Error('Native sandbox control requires bwrap.');
+
       const result = await executeMutationCommand(
         nativeMutationBatchCommand(bwrap, directory, sandbox, scratch, process.execPath, parentRoot),
         sandbox,
@@ -669,6 +728,7 @@ test.each(['temporary', 'shared-memory'])(
           stderrFile: path.join(directory, 'stderr.log'),
         },
       );
+
       expect(result.exitCode).toBe(0);
       expect(result.timedOut).toBe(false);
       expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
@@ -720,6 +780,7 @@ test('mutation batches own every generated identity once without changing genera
 
 test('mutation batch planning rejects invalid limits and changed parent identities', () => {
   const universe = mutationPartitionMap(root, binding, [plan()]);
+
   for (const limit of [0, -1, 1.5, Infinity])
     expect(() => planMutationBatches(root, binding, universe, limit)).toThrow('batch limit');
   expect(() => planMutationBatches(root, { ...binding, test_fingerprint: '0'.repeat(64) }, universe, 2)).toThrow(
@@ -738,6 +799,7 @@ test('mutation batches preserve local activation IDs alongside canonical identit
   const planned = planMutationBatches(root, binding, universe, 2);
   expect(planned.batches).toHaveLength(1);
   expect(planned.batches[0]?.local_ids.slice().sort()).toEqual(['0', '1']);
+
   for (const batch of planned.batches)
     for (const [index, identity] of batch.identities.entries())
       expect(universe.mutants.find((row) => row.identity === identity)?.local_id).toBe(batch.local_ids[index]);
@@ -748,6 +810,7 @@ test('mutation batches preserve local activation IDs alongside canonical identit
 
 test('native partition proof joins exact complete killed pairs and custody references', () => {
   const fixture = nativeProofFixture();
+
   const proof = validateNativeMutationPartitionProof(
     root,
     binding,
@@ -755,6 +818,7 @@ test('native partition proof joins exact complete killed pairs and custody refer
     fixture.planned,
     fixture.evidence,
   );
+
   expect(proof.schema).toBe('NativeMutationPartitionProof/v1');
   expect(proof.qualification_scope).toBe('partition');
   expect(proof.full_qualification).toBe(false);
@@ -943,6 +1007,7 @@ test('native partition proof requires launcher exits to agree with its admitted 
       });
     });
   }
+
   expectRejectedNativeProof((fixture) => {
     fixture.evidence.baseline.native_receipt.launcher.result.exitCode = 1;
   });
@@ -966,6 +1031,7 @@ test('native partition proof requires outer launcher output and process-group cu
     const firstId = fixture.universe.mutants[0]!.local_id;
     const receipt = fixture.evidence.receipts.get(firstId)!;
     const capture = receipt.launcher.result.output_capture;
+
     if (!capture?.complete) throw new Error('Expected a complete fixture capture.');
     fixture.evidence.receipts.set(firstId, {
       ...receipt,
@@ -1001,8 +1067,10 @@ test('mutation batch universe binding stays bounded beyond the ordinary canonica
   const items = Array.from({ length: 1000 }, (_, index) => {
     const item = plan(String(index));
     item.mutant.location = { start: { line: index * 2, column: 0 }, end: { line: index * 2, column: 4 } };
+
     return item;
   });
+
   const universe = mutationPartitionMap(root, binding, items);
   const forward = planMutationBatches(root, binding, universe, 64);
   const reversed = planMutationBatches(root, binding, { ...universe, mutants: [...universe.mutants].reverse() }, 64);
@@ -1018,6 +1086,7 @@ test('canonical mutant identity survives local ID renumbering and normalizes the
   expect(mutationMapIdentity(root, sources, renumbered.mutant, 0)).toEqual(key);
   expect(mutationMapIdentity(root, sources, result(before), 1)).toEqual(key);
   expect(key.location).toEqual({ start: { line: 1, column: 1 }, end: { line: 1, column: 5 } });
+
   for (const changed of [
     { ...before.mutant, replacement: 'true' },
     { ...before.mutant, mutatorName: 'Other' },
@@ -1044,14 +1113,17 @@ test('map rejects foreign paths, duplicate canonical identities and inconsistent
   expect(() => mutationPartitionMap(root, binding, [plan('0', '../foreign.ts')])).toThrow('Source binding');
   expect(() => mutationPartitionMap(root, binding, [plan(), plan('1')])).toThrow('duplicate');
   const map = mutationPartitionMap(root, binding, [plan(), plan('1', 'src/two.ts')]);
+
   const reported = [plan(), plan('1', 'src/two.ts')].map((item) => ({
     file: item.mutant.fileName,
     mutant: result(item),
   }));
+
   expect(validateMutationPartitionMap(map, root, binding, reported).sourceCounts).toEqual({
     'src/one.ts': 1,
     'src/two.ts': 1,
   });
+
   for (const rows of [
     reported.slice(0, 1),
     [...reported, reported[0]!],
@@ -1070,6 +1142,7 @@ test('global map preserves source, pending and omitted platform lanes and uses p
     { name: 'windows', environment: 'windows', sources: ['src/one.ts'] },
     { name: 'pending', environment: 'pending', sources: ['src/two.ts'] },
   ];
+
   const map = globalMutationMap(
     binding,
     sources,
@@ -1087,6 +1160,7 @@ test('global map preserves source, pending and omitted platform lanes and uses p
       ],
     ]),
   );
+
   expect(map.globally_qualified).toBe(false);
   expect(
     map.sources[0]?.assignments.map(({ partition, status, mutant_count }) => ({ partition, status, mutant_count })),
@@ -1106,6 +1180,7 @@ test('a complete global map keeps every required platform distinct and rejects m
     environment: name,
     sources: sources.map(({ path }) => path),
   }));
+
   const observations = new Map(
     partitions.map(({ name }) => [
       name,
@@ -1116,17 +1191,21 @@ test('a complete global map keeps every required platform distinct and rejects m
       },
     ]),
   );
+
   const map = {
     ...globalMutationMap(binding, sources, partitions, ['linux', 'windows'], new Set(), observations),
     globally_qualified: true,
   };
+
   expect(() => assertGlobalMutationMap(map, binding, sources, partitions)).not.toThrow();
+
   const missingPlatform = {
     ...map,
     sources: map.sources.map((source, index) =>
       index ? source : { ...source, assignments: source.assignments.slice(0, 1) },
     ),
   };
+
   expect(() => assertGlobalMutationMap(missingPlatform, binding, sources, partitions)).toThrow('partition matrix');
   expect(() =>
     assertGlobalMutationMap({ ...map, sources: map.sources.slice(0, 1) }, binding, sources, partitions),
@@ -1144,6 +1223,7 @@ test('map event Killed remains unconfirmed and every planned ID needs its matchi
   expect(event.confirmed_status).toBe('unconfirmed');
   const statuses = new Map([['0', 'Killed']]);
   expect(() => validateMutationMapEvents([event], validated.localIds, statuses)).not.toThrow();
+
   for (const events of [
     [],
     [event, event],
@@ -1166,6 +1246,7 @@ test('parent reads each map artifact once and rejects partial journal or a forge
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
   const planBytes = encode(map);
   const eventBytes = encode(mutationResultMapRow(root, binding, result(item)));
+
   const terminal = {
     schema: 'MutationMapTerminal/v1',
     binding,
@@ -1174,6 +1255,7 @@ test('parent reads each map artifact once and rejects partial journal or a forge
     plan: { file: 'one.map-plan.json', bytes: planBytes.length, sha256: sha256(planBytes) },
     events: { file: 'one.map-events.jsonl', bytes: eventBytes.length, sha256: sha256(eventBytes) },
   };
+
   const dryRun = {
     schema: 'MutationMapDryRun/v1',
     binding,
@@ -1186,22 +1268,29 @@ test('parent reads each map artifact once and rejects partial journal or a forge
     },
     confirmed_status: 'unconfirmed',
   };
+
   const files = new Map([
     ['one.map-plan.json', planBytes],
     ['one.map-terminal.json', encode(terminal)],
     ['one.map-events.jsonl', eventBytes],
     ['one.map-dry-run.json', encode(dryRun)],
   ]);
+
   const reads: string[] = [];
+
   const read = async (file: string) => {
     reads.push(file);
     const bytes = files.get(file);
+
     if (!bytes) throw new Error('missing');
+
     return bytes;
   };
+
   const reported = [{ file: item.mutant.fileName, mutant: result(item) }];
   expect((await confirmPartitionMutationMap(root, binding, read, reported)).terminal).toBe(true);
   expect(reads).toEqual(['one.map-plan.json', 'one.map-terminal.json', 'one.map-events.jsonl', 'one.map-dry-run.json']);
+
   for (const result of [
     { status: 'complete' },
     { status: 'complete', tests: [] },
@@ -1217,6 +1306,7 @@ test('parent reads each map artifact once and rejects partial journal or a forge
     files.set('one.map-dry-run.json', encode({ ...dryRun, result }));
     await expectRejection(confirmPartitionMutationMap(root, binding, read, reported), 'dry run');
   }
+
   files.set('one.map-dry-run.json', encode(dryRun));
   files.set('one.map-terminal.json', encode({ ...terminal, events: { ...terminal.events, sha256: '0'.repeat(64) } }));
   await expectRejection(confirmPartitionMutationMap(root, binding, read, reported), 'terminal receipt');
@@ -1227,12 +1317,15 @@ test('parent reads each map artifact once and rejects partial journal or a forge
 function perTestEvidence(file = 'tests/one.test.ts') {
   const token = Buffer.from(file).toString('base64url');
   const name = (id: number) => `[mutation-body:${id}] [mutation-file:${token}] row ${id}`;
+
   const planned: Pick<MutationPerTestCapture, 'describes' | 'hooks' | 'registrations'> = {
     describes: [{ test_file: file, describe_id: 1, parent_ids: [], title: 'suite' }],
     hooks: [{ test_file: file, hook_id: 1, hook: 'beforeEach', describe_ids: [1] }],
     registrations: [1, 2].map((body_id) => ({ test_file: file, body_id, expected_failure: false, describe_ids: [1] })),
   };
+
   const coverage = { static: { '0': 1 }, perTest: { [`${file}#body:1`]: { '0': 2 } } };
+
   const capture = {
     schema: 'MutationPerTestCapture/v2',
     ...structuredClone(planned),
@@ -1243,6 +1336,7 @@ function perTestEvidence(file = 'tests/one.test.ts') {
       { test_file: file, kind: 'body', id: 1, outcome: 'returned', elapsed_ms: 1 },
     ],
   };
+
   const dryRun = {
     schema: 'MutationMapDryRun/v1',
     binding,
@@ -1259,12 +1353,15 @@ function perTestEvidence(file = 'tests/one.test.ts') {
       })),
     },
   };
+
   const junit = `<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="1"><testsuite file="${file}" tests="2" assertions="1" failures="0" skipped="1"><testcase name="${name(1)}" file="${file}" assertions="1"/><testcase name="${name(2)}" file="${file}" assertions="0"><skipped/></testcase></testsuite></testsuites>`;
+
   const localIds = validateMutationPartitionMap(
     mutationPartitionMap(root, binding, [plan(), plan('1', 'src/two.ts')]),
     root,
     binding,
   ).localIds;
+
   return {
     capture,
     dryRun,
@@ -1284,6 +1381,7 @@ function registrationOnlyEvidence(file = 'tests/one.test.ts') {
   input.capture.registrations[0]!.expected_failure = true;
   input.capture.registrations[0]!.describe_ids = [1, 2];
   input.capture.registrations[1]!.describe_ids = [1];
+
   const capture: MutationPerTestCapture = {
     ...input.capture,
     schema: 'MutationPerTestCapture/v2',
@@ -1291,6 +1389,7 @@ function registrationOnlyEvidence(file = 'tests/one.test.ts') {
     coverage_observed: false,
     mutant_coverage: { static: {}, perTest: {} },
   };
+
   input.expected.planned = {
     describes: structuredClone(input.capture.describes),
     hooks: structuredClone(input.capture.hooks),
@@ -1298,26 +1397,34 @@ function registrationOnlyEvidence(file = 'tests/one.test.ts') {
   };
   const token = Buffer.from(file).toString('base64url');
   const names = [1, 2].map((id) => `[mutation-body:${id}] [mutation-file:${token}] row ${id}`);
+
   const caseXml = (name: string, caseFile = file, skipped = true) =>
     `<testcase name="${name}" file="${caseFile}" assertions="0">${skipped ? '<skipped/>' : ''}</testcase>`;
+
   const junit = (cases: string[], caseFiles = cases.map(() => file), skippedCases = cases.length) => {
     const count = cases.length;
     const testcases = cases.map((name, index) => caseXml(name, caseFiles[index], index < skippedCases)).join('');
+
     return `<testsuites name="bun test" tests="${count}" assertions="0" failures="0" skipped="${skippedCases}"><testsuite file="${file}" tests="${count}" assertions="0" failures="0" skipped="${skippedCases}">${testcases}</testsuite></testsuites>`;
   };
+
   input.junit = junit(names);
+
   return { ...input, capture, junitFor: junit, names };
 }
 
 test('registration-only per-test capture returns a detached plan for a complete all-skipped probe', () => {
   const input = registrationOnlyEvidence();
   const file = input.expected.tests[0]!;
+
   const planned = {
     describes: structuredClone(input.capture.describes),
     hooks: structuredClone(input.capture.hooks),
     registrations: structuredClone(input.capture.registrations),
   };
+
   const capture: unknown = input.capture;
+
   const result = validateMutationPerTestRegistration({
     capture,
     junit: input.junit,
@@ -1325,6 +1432,7 @@ test('registration-only per-test capture returns a detached plan for a complete 
     exitCode: input.exitCode,
     tests: [file],
   });
+
   expect(result).toEqual({
     qualification: 'registration-only',
     origin_qualified: false,
@@ -1362,6 +1470,7 @@ test('registration-only qualification permits aggregate static module coverage w
 test('registration-only plan can be reused by the passing-baseline consistency join', () => {
   const registration = registrationOnlyEvidence();
   const file = registration.expected.tests[0]!;
+
   const planned = validateMutationPerTestRegistration({
     capture: registration.capture,
     junit: registration.junit,
@@ -1369,6 +1478,7 @@ test('registration-only plan can be reused by the passing-baseline consistency j
     exitCode: registration.exitCode,
     tests: [file],
   }).planned;
+
   const baseline = perTestEvidence(file);
   baseline.expected.planned = structuredClone(planned);
   baseline.capture.describes = structuredClone(planned.describes);
@@ -1391,6 +1501,7 @@ test('registration-only plan can be reused by the passing-baseline consistency j
 test('registration-only probe refuses internally consistent skipped cases that claim assertions', () => {
   const input = registrationOnlyEvidence();
   // Root, suite and the first skipped case agree on one asserted expression.
+
   for (let index = 0; index < 3; index++) input.junit = input.junit.replace('assertions="0"', 'assertions="1"');
   expect(() =>
     validateMutationPerTestRegistration({
@@ -1425,6 +1536,7 @@ test.each([
   const input = registrationOnlyEvidence();
   const file = input.expected.tests[0]!;
   const cases = [...input.names];
+
   switch (change) {
     case 'nonzero-exit':
       input.exitCode = 1;
@@ -1502,6 +1614,7 @@ test.each([
       input.capture.mutant_coverage.static['0'] = 1;
       break;
   }
+
   expect(() =>
     validateMutationPerTestRegistration({
       capture: input.capture,
@@ -1517,6 +1630,7 @@ test('per-test parent diagnostic joins complete registration, JUnit, scopes and 
   const input = perTestEvidence();
   const covered = input.expected.localIds.get('0');
   const uncovered = input.expected.localIds.get('1');
+
   if (!covered || !uncovered) throw new Error('Fixture mutant universe is incomplete.');
   expect(validateMutationPerTestJoin(input)).toEqual({
     qualification: 'diagnostic-only',
@@ -1543,6 +1657,7 @@ test('per-test capture reader preserves unobserved registration planning without
   expect(readMutationPerTestCapture(value).coverage_observed).toBe(false);
   expect(() => validateMutationPerTestJoin(input)).toThrow('not observed');
   expect(() => readMutationPerTestCapture({ ...input.capture, schema: 'MutationPerTestCapture/v1' })).toThrow();
+
   for (const malformed of [
     { ...input.capture, registrations: [{ body_id: 1 }] },
     { ...input.capture, invocations: [{ ...input.capture.invocations[0], outcome: 'foreign' }] },
@@ -1566,9 +1681,11 @@ test('per-test parent keeps equal body IDs in different original files distinct'
   Object.assign(input.capture.mutant_coverage.perTest, second.capture.mutant_coverage.perTest);
   Object.assign(input.dryRun.result.mutantCoverage.perTest, second.dryRun.result.mutantCoverage.perTest);
   input.dryRun.result.tests.push(...second.dryRun.result.tests);
+
   const suites = [input.junit, second.junit]
     .map((xml) => xml.replace(/^<testsuites[^>]*>/u, '').replace(/<\/testsuites>$/u, ''))
     .join('');
+
   input.junit = `<testsuites name="bun test" tests="4" assertions="2" failures="0" skipped="2">${suites}</testsuites>`;
   expect(validateMutationPerTestJoin(input).body_mutants.map((row) => row.body)).toEqual([
     'tests/one.test.ts#body:1',
@@ -1586,10 +1703,12 @@ test('per-test parent distinguishes once-per-suite hooks from skipped sibling de
   input.expected.planned.describes.push(structuredClone(sibling));
   input.capture.registrations[1]!.describe_ids = [2];
   input.expected.planned.registrations[1]!.describe_ids = [2];
+
   for (const [index, hook] of ['beforeAll', 'afterAll', 'beforeAll', 'afterAll'].entries()) {
     const row = { test_file: file, hook_id: index + 2, hook, describe_ids: index < 2 ? [1] : [2] };
     input.capture.hooks.push(row);
     input.expected.planned.hooks.push(structuredClone(row));
+
     if (index < 2)
       input.capture.invocations.push({
         test_file: file,
@@ -1601,6 +1720,7 @@ test('per-test parent distinguishes once-per-suite hooks from skipped sibling de
         elapsed_ms: 1,
       });
   }
+
   expect(() => validateMutationPerTestJoin(input)).not.toThrow();
 });
 
@@ -1613,10 +1733,13 @@ test('per-test parent distinguishes an expected thrown baseline from a mutation 
   input.capture.invocations[1]!.outcome = 'returned';
   expect(() => validateMutationPerTestJoin(input)).toThrow('invocation');
   input.capture.invocations[1]!.outcome = 'threw';
+
   for (const coverage of [input.capture.mutant_coverage, input.dryRun.result.mutantCoverage]) {
     for (const key of Object.keys(coverage.static)) Reflect.deleteProperty(coverage.static, key);
+
     for (const key of Object.keys(coverage.perTest)) Reflect.deleteProperty(coverage.perTest, key);
   }
+
   expect(validateMutationPerTestJoin(input)).toMatchObject({
     body_mutants: [],
     static_mutants: [],
@@ -1655,6 +1778,7 @@ test.each([
   'duplicate-dry-body',
 ])('per-test parent diagnostic refuses %s', (change) => {
   const input = perTestEvidence();
+
   switch (change) {
     case 'missing-body':
       input.capture.registrations.pop();
@@ -1743,5 +1867,6 @@ test.each([
       input.dryRun.result.tests.push({ ...input.dryRun.result.tests[0]! });
       break;
   }
+
   expect(() => validateMutationPerTestJoin(input)).toThrow();
 });

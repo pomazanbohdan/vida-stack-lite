@@ -46,6 +46,7 @@ test('isRecord retains the generic non-null non-array object predicate', () => {
       expectReturned(() => isRecord(value)),
       true,
     );
+
   for (const value of [null, undefined, [], 'record', 1, true])
     assert.equal(
       expectReturned(() => isRecord(value)),
@@ -106,15 +107,18 @@ test('errorMessage returns a stable fallback when reflection or coercion fails',
   );
 
   let descriptorCalls = 0;
+
   const descriptorError = new Proxy(new Error('hidden'), {
     getOwnPropertyDescriptor(target, property) {
       if (property === 'message') {
         descriptorCalls += 1;
         throw new Error('descriptor trap failed');
       }
+
       return Reflect.getOwnPropertyDescriptor(target, property);
     },
   });
+
   assert.equal(
     expectReturned(() => errorMessage(descriptorError)),
     fallback,
@@ -129,12 +133,14 @@ test('errorMessage returns a stable fallback when reflection or coercion fails',
   );
 
   let coercionCalls = 0;
+
   const throwingCoercion = {
     toString() {
       coercionCalls += 1;
       throw new Error('coercion failed');
     },
   };
+
   assert.equal(
     expectReturned(() => errorMessage(throwingCoercion)),
     fallback,

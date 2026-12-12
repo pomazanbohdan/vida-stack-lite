@@ -15,6 +15,7 @@ import { sessionHandoffDatabasePath, sessionHandoffDatabaseRelativePath } from '
 import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw.js';
 
 type WorkStateRepairInput = Parameters<HostStateStore['repairCorrectionGeneration']>[0];
+
 function requireRepair(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`vida work-state repair: ${message}`);
 }
@@ -24,12 +25,14 @@ function collectRepairArguments(args: readonly string[]): Record<string, string>
   requireRepair(contract?.optionsByMode, 'work-state command declaration missing');
   const options = new Set(Object.values(contract.optionsByMode).flat());
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index];
     const value = args[index + 1];
     requireRepair(flag && options.has(flag) && value && !values[flag], 'invalid or duplicate arguments');
     values[flag] = value;
   }
+
   return values;
 }
 
@@ -51,11 +54,15 @@ function repairOperationInput(
   );
   const operationId = suppliedOperationId ?? 'inspect';
   const actor = values['--actor'];
+
   if (mode === 'plan') {
     requireRepair(actor && actor.trim(), 'only plan accepts and requires attribution');
+
     return { mode, operationId, actor };
   }
+
   requireRepair(!actor, 'only plan accepts and requires attribution');
+
   return { mode, operationId };
 }
 
@@ -83,17 +90,21 @@ export function runWorkStateRepair(args: readonly string[]) {
     !values['--authority'] || values['--authority'] === 'correction-generation',
     'unsupported repair authority',
   );
+
   if (mode === 'inspect' && !values['--authority'])
     return inspectCliHostWorkspaceDatabase(root, databasePath, workspaceId);
   const database = openCliHostStateDatabase(root, databasePath, workspaceId);
+
   return withWorkspaceDatabaseClose(
     database,
     () => {
       const store = createCliHostStateStore(database, workspaceId);
+
       const operation =
         values['--authority'] === 'correction-generation'
           ? store.repairCorrectionGeneration.bind(store)
           : store.repairRequestTransitionFields.bind(store);
+
       return operation(input);
     },
     closeWorkspaceDatabaseWithAdmission,

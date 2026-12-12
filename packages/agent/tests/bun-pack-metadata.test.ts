@@ -20,12 +20,14 @@ function tarEntry(input: TarFixtureEntry): Buffer {
   header.write('00000000000\0', 136, 12, 'ascii');
   header.fill(0x20, 148, 156);
   header.write(input.type ?? '0', 156, 1, 'ascii');
+
   if (input.link) header.write(input.link, 157, 100, 'utf8');
   header.write('ustar\0', 257, 6, 'ascii');
   header.write('00', 263, 2, 'ascii');
   const checksum = header.reduce((sum, byte) => sum + byte, 0);
   header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
   const padding = Buffer.alloc((512 - (body.length % 512)) % 512);
+
   return Buffer.concat([header, body, padding]);
 }
 
@@ -37,6 +39,7 @@ function fixture(bytes: Buffer): { archive: string; dispose: () => void } {
   const directory = mkdtempSync(path.join(tmpdir(), 'vida-bun-pack-metadata-'));
   const file = path.join(directory, 'vida-agent-2.4.6.tgz');
   writeFileSync(file, bytes);
+
   return { archive: file, dispose: () => rmSync(directory, { recursive: true, force: true }) };
 }
 
@@ -49,7 +52,9 @@ test('reads sorted regular file inventory and full integrity from the produced a
     { path: 'package/package.json', body: packageJson },
     { path: 'package/a.d.ts', body: 'export declare const a: 1;' },
   ]);
+
   const owned = fixture(bytes);
+
   try {
     expect(await readBunPackMetadata({ archive: owned.archive, ...expected })).toEqual([
       {
@@ -88,6 +93,7 @@ test('rejects duplicate and non-canonical archive paths', async () => {
     ],
   ]) {
     const owned = fixture(archive(entries));
+
     try {
       await expectRejection(
         readBunPackMetadata({ archive: owned.archive, ...expected }),
@@ -119,6 +125,7 @@ test('rejects links, directories, foreign roots and archive identity mismatches'
     ],
   ]) {
     const owned = fixture(archive(entries));
+
     try {
       await expectRejection(
         readBunPackMetadata({ archive: owned.archive, ...expected }),
@@ -130,6 +137,7 @@ test('rejects links, directories, foreign roots and archive identity mismatches'
   }
 
   const owned = fixture(archive([{ path: 'package/package.json', body: packageJson }]));
+
   try {
     await expectRejection(
       readBunPackMetadata({ archive: owned.archive, ...expected, version: '2.4.7' }),
@@ -146,6 +154,7 @@ test('rejects links, directories, foreign roots and archive identity mismatches'
 
 test('rejects archive and expanded-file sizes before materializing unbounded input', async () => {
   const archiveBound = fixture(Buffer.from('small placeholder'));
+
   try {
     truncateSync(archiveBound.archive, 256 * 1024 * 1024 + 1);
     await expectRejection(readBunPackMetadata({ archive: archiveBound.archive, ...expected }), /rejected|size limit/u);
@@ -159,6 +168,7 @@ test('rejects archive and expanded-file sizes before materializing unbounded inp
       { path: 'package/large.bin', declaredSize: 64 * 1024 * 1024 + 1 },
     ]),
   );
+
   try {
     await expectRejection(readBunPackMetadata({ archive: oversizedEntry.archive, ...expected }), /size limit/u);
   } finally {
@@ -173,7 +183,9 @@ for (const [target, otherTarget, asset] of [
   test(`accepts only the selected ${target} native asset above the generic file bound`, async () => {
     const body = Buffer.alloc(64 * 1024 * 1024 + 1);
     const pattern = randomFillSync(Buffer.alloc(8 * 1024));
+
     for (let offset = 0; offset < body.length; offset += pattern.length) pattern.copy(body, offset);
+
     const owned = fixture(
       gzipSync(
         archive([
@@ -182,6 +194,7 @@ for (const [target, otherTarget, asset] of [
         ]),
       ),
     );
+
     try {
       const result = await readBunPackMetadata({ archive: owned.archive, ...expected, nativeTarget: target });
       expect(result[0]?.files).toContainEqual({ path: `dist/standalone/${asset}`, size: body.length });
@@ -193,6 +206,7 @@ for (const [target, otherTarget, asset] of [
     } finally {
       owned.dispose();
     }
+
     const wrongName = fixture(
       gzipSync(
         archive([
@@ -201,6 +215,7 @@ for (const [target, otherTarget, asset] of [
         ]),
       ),
     );
+
     try {
       await expectRejection(
         readBunPackMetadata({ archive: wrongName.archive, ...expected, nativeTarget: target }),
@@ -222,6 +237,7 @@ test('preserves the native and manifest bounds and rejects unsupported targets',
         { path: `package/dist/standalone/${asset}`, declaredSize: 240 * 1024 * 1024 + 1 },
       ]),
     );
+
     try {
       await expectRejection(
         readBunPackMetadata({ archive: oversized.archive, ...expected, nativeTarget: target }),
@@ -231,9 +247,11 @@ test('preserves the native and manifest bounds and rejects unsupported targets',
       oversized.dispose();
     }
   }
+
   const manifest = fixture(
     gzipSync(archive([{ path: 'package/package.json', body: Buffer.alloc(1024 * 1024 + 1, 0x20) }])),
   );
+
   try {
     await expectRejection(
       readBunPackMetadata({ archive: manifest.archive, ...expected, nativeTarget: 'bun-linux-x64' }),
@@ -259,6 +277,7 @@ test('rejects corrupt checksums and truncated archive bodies', async () => {
   const validZstd = zstdCompressSync(archive([{ path: 'package/package.json', body: packageJson }]));
   expect(await readBunPackBytes({ bytes: validZstd, ...expected })).toHaveLength(1);
   const corruptZstd = validZstd.subarray(0, validZstd.length - 6);
+
   for (const [label, bytes] of [
     ['checksum', checksum],
     ['truncated', truncated],
@@ -289,8 +308,10 @@ test('rejects gzip content above the existing decompression ratio', async () => 
       { path: 'package/zeros.bin', body: Buffer.alloc(8 * 1024 * 1024) },
     ]),
   );
+
   await expectRejection(readBunPackBytes({ bytes, ...expected }), /ratio/u);
 });
+
 test('rejects an archive that exceeds the entry count limit', async () => {
   const files = Array.from({ length: 20_000 }, (_, index) => ({ path: `package/${index}.js` }));
   const bytes = archive([{ path: 'package/package.json', body: packageJson }, ...files]);

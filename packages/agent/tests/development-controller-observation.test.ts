@@ -25,6 +25,7 @@ import {
 import { prepareDevelopmentController } from '../bin/development-controller.ts';
 
 type ChildInvocation = Parameters<typeof invokeObservedControllerChild>[0];
+
 type ObservedChildResult = ReturnType<typeof invokeObservedControllerChild>;
 
 interface RunChildOptions {
@@ -45,10 +46,12 @@ function isJsonRecord(value: unknown): value is JsonRecord {
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
+
 const fixtureParent = path.join(
   packageRoot,
   '.tmp/core-windows-resume-20261002/native15-observation-verification-20261006/fixtures',
 );
+
 const roles = ['qualifier-repair-inspect', 'qualifier-repair-plan', 'qualifier-repair-apply'];
 const roots: string[] = [];
 const preserve = new Set<string>();
@@ -58,6 +61,7 @@ mkdirSync(fixtureParent, { recursive: true });
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(fixtureParent, 'controller-'));
   roots.push(root);
+
   return root;
 }
 
@@ -66,6 +70,7 @@ function script(root: string, name: string, source: string): string {
   mkdirSync(directory, { recursive: true });
   const file = path.join(directory, name);
   writeFileSync(file, source, 'utf8');
+
   return file;
 }
 
@@ -80,6 +85,7 @@ function runChild(controllerRoot: string, file: string, options: RunChildOptions
     ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer }),
     ...(options.nestedChildren === undefined ? {} : { nestedChildren: options.nestedChildren }),
   };
+
   return invokeObservedControllerChild(request);
 }
 
@@ -87,33 +93,41 @@ function asRecord(value: unknown, description: string): JsonRecord {
   if (!isJsonRecord(value)) {
     throw new TypeError(`${description} must be an object`);
   }
+
   return value;
 }
 
 function asString(value: unknown, description: string): string {
   if (typeof value !== 'string') throw new TypeError(`${description} must be a string`);
+
   return value;
 }
 
 function asNumber(value: unknown, description: string): number {
   if (typeof value !== 'number') throw new TypeError(`${description} must be a number`);
+
   return value;
 }
 
 function jsonText(value: unknown): string {
   const serialized = JSON.stringify(value);
+
   if (serialized === undefined) throw new TypeError('value cannot be represented as JSON');
+
   return serialized;
 }
 
 function nestedFile(files: ReadonlyMap<string, string>, role: string): string {
   const file = files.get(role);
+
   if (file === undefined) throw new Error(`missing child script for ${role}`);
+
   return file;
 }
 
 function capturedText(value: ObservedChildResult['stdout']): string {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
+
   if (typeof value === 'string') return value;
   throw new TypeError('child output is unavailable');
 }
@@ -123,11 +137,13 @@ function latestRun(controllerRoot: string): string {
   const ids = readdirSync(observations).filter((name) => name !== 'active');
   assert.equal(ids.length, 1);
   const runId = asString(ids[0], 'observation run id');
+
   return path.join(observations, runId);
 }
 
 function receipt(controllerRoot: string, relative = 'controller-child.json'): JsonRecord {
   const value: unknown = JSON.parse(readFileSync(path.join(latestRun(controllerRoot), relative), 'utf8'));
+
   return asRecord(value, 'controller observation receipt');
 }
 
@@ -138,6 +154,7 @@ function restartAttempt(controllerRoot: string, marker: string): void {
     `import { invokeObservedControllerChild } from ${jsonText(new URL('../bin/development-controller-observation.ts', import.meta.url).href)};\n` +
       `try { invokeObservedControllerChild({ controllerRoot: process.env.TEST_CONTROLLER_ROOT, executable: process.execPath, args: [process.env.TEST_MARKER_CHILD], cwd: process.cwd(), env: process.env }); process.stdout.write('launched'); } catch { process.stdout.write('blocked'); }\n`,
   );
+
   const attempt = spawnSync(process.execPath, [file], {
     cwd: packageRoot,
     env: { ...process.env, TEST_CONTROLLER_ROOT: controllerRoot, TEST_MARKER_CHILD: marker },
@@ -145,6 +162,7 @@ function restartAttempt(controllerRoot: string, marker: string): void {
     windowsHide: true,
     timeout: 10_000,
   });
+
   assert.equal(attempt.error, undefined);
   assert.equal(attempt.signal, null);
   assert.equal(attempt.status, 0, attempt.stderr);
@@ -161,11 +179,14 @@ const internalEnvironmentKeys = [
 
 function installInternalEnvironment(values: Readonly<Record<string, string>>): () => void {
   const previous = new Map(internalEnvironmentKeys.map((key) => [key, process.env[key]]));
+
   for (const key of internalEnvironmentKeys) delete process.env[key];
   Object.assign(process.env, values);
+
   return () => {
     for (const key of internalEnvironmentKeys) {
       const value = previous.get(key);
+
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
@@ -199,6 +220,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) {
     if (!preserve.has(root)) rmSync(root, { recursive: true, force: true });
   }
+
   preserve.clear();
 });
 
@@ -247,6 +269,7 @@ test('controller config identity uses the no-write verified observation path', (
     path.join(repositoryRoot, '.vida', '.activation.v1.json.cas.lock'),
     path.join(repositoryRoot, '.vida', '.project-upgrade.v1.json.cas.lock'),
   ];
+
   const before = lockPaths.map(existsSync);
   const identity = readRuntimeConfigIdentityForObservation(repositoryRoot);
   expect(identity.bundle).toBe('vida-agent');
@@ -266,32 +289,42 @@ for (const mode of ['invalid-api', 'foreign-bundle', 'loader-error', 'loader-und
     const controllerRoot = path.join(scratch, 'controller');
     const calls: string[] = [];
     const bodyError = new Error('runtime config loader failed');
+
     const readRuntimeConfigIdentityForObservation =
       mode === 'invalid-api'
         ? 42
         : (root: string) => {
             calls.push(root);
+
             if (mode === 'loader-error') throw bodyError;
+
             if (mode === 'loader-undefined') throw undefined;
+
             return { bundle: 'foreign', repository_id: 'fixture', project_ids: [] };
           };
+
     let completed = false;
+
     try {
       await mock.module(runtimeConfigUrl, () => ({
         ...originalRuntimeConfig,
         readRuntimeConfigIdentityForObservation,
       }));
+
       const expected =
         mode === 'invalid-api'
           ? 'Development controller runtime config API is invalid.'
           : 'Development controller is restricted to the Source logical packages/agent bundle.';
+
       await assert.rejects(
         () => prepareDevelopmentController({ target: repositoryRoot, controllerRoot }),
         (error) => {
           if (mode === 'loader-error') return error === bodyError;
+
           if (mode === 'loader-undefined') return error === undefined;
           assert.ok(error instanceof Error);
           assert.equal(error.message, expected);
+
           return true;
         },
       );
@@ -303,6 +336,7 @@ for (const mode of ['invalid-api', 'foreign-bundle', 'loader-error', 'loader-und
       const restored: unknown = await import(runtimeConfigUrl);
       assert.ok(isJsonRecord(restored));
       assert.equal(restored.loadRuntimeConfig, originalRuntimeConfig.loadRuntimeConfig);
+
       if (completed) preserve.delete(scratch);
     }
   });
@@ -313,6 +347,7 @@ function privatePackage(controllerRoot: string): { readonly root: string; readon
   const observer = path.join(root, 'bin/development-controller-observation.ts');
   copyFileSync(path.join(packageRoot, 'bin/development-controller-observation.ts'), observer);
   copyFileSync(path.join(packageRoot, '.bun-version'), path.join(root, '.bun-version'));
+
   return { root, observer };
 }
 
@@ -322,6 +357,7 @@ test('captures launch runtime context before a child removes its private package
   const stdout = Buffer.from([0x00, 0x70, 0xff, 0x0a]);
   const stderr = Buffer.from([0x65, 0x00, 0xc3, 0x28]);
   const pin = path.join(fixture.root, '.bun-version');
+
   const child = script(
     controllerRoot,
     'remove-private-pin.mjs',
@@ -331,6 +367,7 @@ test('captures launch runtime context before a child removes its private package
       `process.stderr.write(Buffer.from(${jsonText([...stderr])}));\n` +
       `process.exitCode = 23;\n`,
   );
+
   const driver = path.join(fixture.root, 'invoke.mjs');
   writeFileSync(
     driver,
@@ -339,6 +376,7 @@ test('captures launch runtime context before a child removes its private package
       `process.stdout.write(JSON.stringify({ status: result.status, observation_complete: result.observation_complete }));\n`,
     'utf8',
   );
+
   const attempt = spawnSync(process.execPath, [driver], {
     cwd: packageRoot,
     env: { ...process.env, TEST_CONTROLLER_ROOT: controllerRoot, TEST_CHILD: child },
@@ -372,11 +410,13 @@ test('retains exact raw streams and command context outside a cleaned qualificat
   const controllerRoot = fixtureRoot();
   const stdout = Buffer.from([0x00, 0x41, 0xff, 0x0a]);
   const stderr = Buffer.from([0x42, 0x00, 0xc3, 0x28]);
+
   const file = script(
     controllerRoot,
     'success.mjs',
     `process.stdout.write(Buffer.from(${jsonText([...stdout])})); process.stderr.write(Buffer.from(${jsonText([...stderr])}));\n`,
   );
+
   const fixture = path.join(controllerRoot, 'qualification-fixture');
   mkdirSync(fixture);
   const result = runChild(controllerRoot, file);
@@ -450,11 +490,13 @@ test('retains a timed out child as UNKNOWN and denies launch after a parent proc
   preserve.add(controllerRoot);
   const marker = path.join(controllerRoot, 'second-child-ran');
   const started = path.join(controllerRoot, 'first-child-started');
+
   const file = script(
     controllerRoot,
     'timed-child.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(started)}, 'started'); setInterval(() => {}, 1000);\n`,
   );
+
   const result = runChild(controllerRoot, file, { timeout: 200 });
   assert.ok(result.error || result.signal || result.status !== 0);
   assert.equal(result.observation_complete, false);
@@ -466,11 +508,13 @@ test('retains a timed out child as UNKNOWN and denies launch after a parent proc
 test('rejects an existing compound reservation and a linked observation root before launch', () => {
   const collisionRoot = fixtureRoot();
   const collisionMarker = path.join(collisionRoot, 'must-not-run');
+
   const markerChild = script(
     collisionRoot,
     'mark.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(collisionMarker)}, 'ran');\n`,
   );
+
   mkdirSync(path.join(collisionRoot, 'observations/active'), { recursive: true });
   assert.throws(() => runChild(collisionRoot, markerChild), /observation/i);
   assert.equal(existsSync(collisionMarker), false);
@@ -480,11 +524,13 @@ test('rejects an existing compound reservation and a linked observation root bef
   mkdirSync(outside);
   symlinkSync(outside, path.join(linkedRoot, 'observations'), process.platform === 'win32' ? 'junction' : 'dir');
   const linkedMarker = path.join(linkedRoot, 'must-not-run');
+
   const linkedChild = script(
     linkedRoot,
     'linked-mark.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(linkedMarker)}, 'ran');\n`,
   );
+
   assert.throws(() => runChild(linkedRoot, linkedChild), /observation|linked/i);
   assert.equal(existsSync(linkedMarker), false);
 });
@@ -493,6 +539,7 @@ test('strips caller supplied observation context before launching a controller c
   const controllerRoot = fixtureRoot();
   preserve.add(controllerRoot);
   const marker = path.join(controllerRoot, 'caller-context-child-ran');
+
   const child = script(
     controllerRoot,
     'caller-context.mjs',
@@ -501,6 +548,7 @@ test('strips caller supplied observation context before launching a controller c
       `let nestedBlocked = false; try { invokeNestedObservedControllerChild({ role: ${jsonText(roles[0]!)}, executable: process.execPath, args: [${jsonText(marker)}], cwd: process.cwd() }); } catch (error) { nestedBlocked = error instanceof Error && /lacks its active compound context/.test(error.message); }\n` +
       `process.stdout.write(JSON.stringify({ leaked: keys.filter((key) => process.env[key] !== undefined), nestedBlocked }));\n`,
   );
+
   const result = runChild(controllerRoot, child, {
     env: {
       VIDA_CONTROLLER_OBSERVATION_ROOT: controllerRoot,
@@ -521,11 +569,13 @@ test('refuses nested launches without every controller-owned command-context val
   const controllerRoot = fixtureRoot();
   preserve.add(controllerRoot);
   const marker = path.join(controllerRoot, 'must-not-run');
+
   const markerChild = script(
     controllerRoot,
     'untrusted-nested-context.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(marker)}, 'ran');\n`,
   );
+
   const observations = path.join(controllerRoot, 'observations');
   const runId = 'untrusted-run';
   const runRoot = path.join(observations, runId);
@@ -535,6 +585,7 @@ test('refuses nested launches without every controller-owned command-context val
     const incompleteContext: Record<string, string> = { ...completeContext };
     delete incompleteContext[missingKey];
     const restore = installInternalEnvironment(incompleteContext);
+
     try {
       assert.throws(() => invokeNestedWithMarker(markerChild), /lacks its active compound context/);
       assert.equal(existsSync(marker), false, `${missingKey} must be required before child launch`);
@@ -545,9 +596,11 @@ test('refuses nested launches without every controller-owned command-context val
 
   mkdirSync(path.join(controllerRoot, 'not-observations', runId), { recursive: true });
   const nonCanonicalRoot = path.join(controllerRoot, 'not-observations');
+
   const restore = installInternalEnvironment(
     contextVariables(nonCanonicalRoot, runId, 'untrusted-token', path.join(nonCanonicalRoot, runId)),
   );
+
   try {
     assert.throws(() => invokeNestedWithMarker(markerChild), /nested observation location differs/);
     assert.equal(existsSync(marker), false);
@@ -557,6 +610,7 @@ test('refuses nested launches without every controller-owned command-context val
 
   const canonicalObservations = path.join(controllerRoot, 'observations');
   mkdirSync(path.join(canonicalObservations, 'different-run'), { recursive: true });
+
   const restoreWrongRunId = installInternalEnvironment(
     contextVariables(
       canonicalObservations,
@@ -565,6 +619,7 @@ test('refuses nested launches without every controller-owned command-context val
       path.join(canonicalObservations, 'different-run'),
     ),
   );
+
   try {
     assert.throws(() => invokeNestedWithMarker(markerChild), /nested observation location differs/);
     assert.equal(existsSync(marker), false);
@@ -575,12 +630,14 @@ test('refuses nested launches without every controller-owned command-context val
   const restoreWrongParent = installInternalEnvironment(
     contextVariables(canonicalObservations, runId, 'untrusted-token', path.join(controllerRoot, 'elsewhere')),
   );
+
   try {
     assert.throws(() => invokeNestedWithMarker(markerChild), /nested observation location differs/);
     assert.equal(existsSync(marker), false);
   } finally {
     restoreWrongParent();
   }
+
   preserve.delete(controllerRoot);
 });
 
@@ -626,6 +683,7 @@ test('binds nested launch context to a well-formed current reservation before ch
       message: /nested reservation is incomplete/,
     },
   ];
+
   const controllerRoot = fixtureRoot();
   preserve.add(controllerRoot);
   const observations = path.join(controllerRoot, 'observations');
@@ -633,15 +691,18 @@ test('binds nested launch context to a well-formed current reservation before ch
   const runRoot = path.join(observations, runId);
   const active = path.join(observations, 'active');
   const marker = path.join(controllerRoot, 'reservation-child-must-not-run');
+
   const markerChild = script(
     controllerRoot,
     'reservation-child.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(marker)}, 'ran');\n`,
   );
+
   mkdirSync(path.join(runRoot, 'nested'), { recursive: true });
   mkdirSync(active);
   const token = 'current-token';
   const restore = installInternalEnvironment(contextVariables(observations, runId, token, runRoot));
+
   try {
     for (const scenario of cases) {
       const reservation: Record<string, unknown> = {
@@ -653,6 +714,7 @@ test('binds nested launch context to a well-formed current reservation before ch
         expected_nested: roles,
         created_at: '2026-10-18T00:00:00.000Z',
       };
+
       scenario.mutate(reservation);
       writeFileSync(path.join(active, 'reservation.json'), `${JSON.stringify(reservation)}\n`);
       assert.throws(() => invokeNestedWithMarker(markerChild), scenario.message, scenario.name);
@@ -661,6 +723,7 @@ test('binds nested launch context to a well-formed current reservation before ch
   } finally {
     restore();
   }
+
   preserve.delete(controllerRoot);
 });
 
@@ -673,11 +736,13 @@ test('rejects a linked active reservation before issuing the nested child', () =
   const active = path.join(observations, 'active');
   const token = 'current-token';
   const marker = path.join(controllerRoot, 'linked-reservation-child-ran');
+
   const markerChild = script(
     controllerRoot,
     'linked-reservation.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(marker)}, 'ran');\n`,
   );
+
   mkdirSync(path.join(runRoot, 'nested'), { recursive: true });
   mkdirSync(active);
   const externalReservation = path.join(controllerRoot, 'external-reservation.json');
@@ -695,12 +760,14 @@ test('rejects a linked active reservation before issuing the nested child', () =
   );
   symlinkSync(externalReservation, path.join(active, 'reservation.json'), 'file');
   const restore = installInternalEnvironment(contextVariables(observations, runId, token, runRoot));
+
   try {
     assert.throws(() => invokeNestedWithMarker(markerChild), /active reservation is not a regular file/);
     assert.equal(existsSync(marker), false);
   } finally {
     restore();
   }
+
   preserve.delete(controllerRoot);
 });
 
@@ -748,11 +815,13 @@ test('runs a declared nested child through the public in-process API with its ac
   const token = 'valid-nested-token';
   const role = asString(roles[0], 'nested role');
   const marker = path.join(controllerRoot, 'valid-nested-child-ran');
+
   const markerChild = script(
     controllerRoot,
     'valid-nested-child.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(marker)}, 'ran'); process.stdout.write('nested-ok');\n`,
   );
+
   mkdirSync(path.join(runRoot, 'nested'), { recursive: true });
   mkdirSync(active);
   writeFileSync(
@@ -769,6 +838,7 @@ test('runs a declared nested child through the public in-process API with its ac
   );
 
   const restore = installInternalEnvironment(contextVariables(observations, runId, token, runRoot));
+
   try {
     const result = invokeNestedObservedControllerChild({
       role,
@@ -777,6 +847,7 @@ test('runs a declared nested child through the public in-process API with its ac
       cwd: packageRoot,
       timeout: 1000,
     });
+
     assert.equal(result.status, 0);
     assert.equal(capturedText(result.stdout), 'nested-ok');
     assert.equal(existsSync(marker), true);
@@ -789,6 +860,7 @@ test('runs a declared nested child through the public in-process API with its ac
   } finally {
     restore();
   }
+
   preserve.delete(controllerRoot);
 });
 
@@ -797,15 +869,19 @@ test('correlates only the declared qualification children and denies independent
   const marker = path.join(controllerRoot, 'forbidden-child-ran');
   const helperUrl = new URL('../bin/development-controller-observation.ts', import.meta.url).href;
   const nestedFiles = new Map<string, string>();
+
   for (const role of roles) {
     nestedFiles.set(role, script(controllerRoot, `${role}.mjs`, `process.stdout.write(${jsonText(role)});\n`));
   }
+
   const forbidden = script(
     controllerRoot,
     'forbidden.mjs',
     `import { writeFileSync } from 'node:fs'; writeFileSync(${jsonText(marker)}, 'ran');\n`,
   );
+
   const firstRole = asString(roles[0], 'first nested role');
+
   const parent = script(
     controllerRoot,
     'compound-parent.mjs',
@@ -816,14 +892,17 @@ test('correlates only the declared qualification children and denies independent
       `let duplicate = false; try { invokeNestedObservedControllerChild({ role: ${jsonText(firstRole)}, executable: process.execPath, args: [${jsonText(forbidden)}], cwd: process.cwd(), timeout: 30000 }); } catch { duplicate = true; }\n` +
       `if (!independent || !duplicate) process.exit(22); process.stdout.write('independent=blocked;duplicate=blocked');\n`,
   );
+
   const result = runChild(controllerRoot, parent, {
     nestedChildren: roles,
     env: { TEST_NESTED_FILES: roles.map((role) => nestedFile(nestedFiles, role)).join('|') },
   });
+
   assert.equal(result.status, 0, capturedText(result.stderr));
   assert.equal(result.observation_complete, true);
   assert.equal(capturedText(result.stdout), 'independent=blocked;duplicate=blocked');
   assert.equal(existsSync(marker), false);
+
   for (const role of roles) {
     assert.equal(receipt(controllerRoot, `nested/${role}.json`).capture_status, 'complete');
   }
@@ -834,10 +913,13 @@ test('marks a missing declared nested receipt UNKNOWN and retains the active res
   preserve.add(controllerRoot);
   const helperUrl = new URL('../bin/development-controller-observation.ts', import.meta.url).href;
   const nestedFiles = new Map<string, string>();
+
   for (const role of roles) {
     nestedFiles.set(role, script(controllerRoot, `${role}.mjs`, `process.stdout.write(${jsonText(role)});\n`));
   }
+
   const omittedRole = asString(roles[2], 'omitted nested role');
+
   const parent = script(
     controllerRoot,
     'missing-nested-receipt-parent.mjs',
@@ -845,6 +927,7 @@ test('marks a missing declared nested receipt UNKNOWN and retains the active res
       `for (const role of ${jsonText(roles.slice(0, 2))}) { const file = process.env.TEST_NESTED_FILES.split('|')[${jsonText(roles)}.indexOf(role)]; const result = invokeNestedObservedControllerChild({ role, executable: process.execPath, args: [file], cwd: process.cwd(), timeout: 500 }); if (result.status !== 0) process.exit(21); }\n` +
       `process.stdout.write('parent-finished');\n`,
   );
+
   const result = runChild(controllerRoot, parent, {
     nestedChildren: roles,
     timeout: 1000,
@@ -877,9 +960,11 @@ test('retains UNKNOWN when final compound receipt persistence fails after child 
   preserve.add(controllerRoot);
   const helperUrl = new URL('../bin/development-controller-observation.ts', import.meta.url).href;
   const nestedFiles = new Map<string, string>();
+
   for (const role of roles) {
     nestedFiles.set(role, script(controllerRoot, `${role}.mjs`, `process.stdout.write(${jsonText(role)});\n`));
   }
+
   const parent = script(
     controllerRoot,
     'persistence-failure-parent.mjs',
@@ -888,6 +973,7 @@ test('retains UNKNOWN when final compound receipt persistence fails after child 
       `for (const role of ${jsonText(roles)}) { const result = invokeNestedObservedControllerChild({ role, executable: process.execPath, args: [process.env.TEST_NESTED_FILES.split('|')[${jsonText(roles)}.indexOf(role)]], cwd: process.cwd(), timeout: 30000 }); if (result.status !== 0) process.exit(21); }\n` +
       `fs.mkdirSync(path.join(process.env.VIDA_CONTROLLER_OBSERVATION_RUN_ROOT, 'parent-complete.json'));\n`,
   );
+
   assert.throws(
     () =>
       runChild(controllerRoot, parent, {
@@ -899,9 +985,11 @@ test('retains UNKNOWN when final compound receipt persistence fails after child 
   );
   const runRoot = latestRun(controllerRoot);
   assert.equal(receipt(controllerRoot).capture_status, 'complete');
+
   for (const role of roles) {
     assert.equal(receipt(controllerRoot, `nested/${role}.json`).capture_status, 'complete');
   }
+
   assert.equal(existsSync(path.join(runRoot, 'parent-complete.json')), true);
   assert.equal(existsSync(path.join(controllerRoot, 'observations/active/reservation.json')), true);
   restartAttempt(controllerRoot, path.join(controllerRoot, 'second-child-ran'));

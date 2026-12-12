@@ -15,13 +15,17 @@ type FileObservation = { type: string; path: string; identity: string; size: num
 
 function containerRecords(targets: readonly string[]) {
   const paths = new Set<string>();
+
   for (const target of targets) {
     const parts = target.split('/');
+
     for (let count = 1; count < parts.length; count += 1) {
       const parent = parts.slice(0, count).join('/');
+
       if (parent !== '.agent') paths.add(parent);
     }
   }
+
   return [...paths].sort().map((path) => ({ path, state: 'not-started', identity: null as string | null }));
 }
 
@@ -94,6 +98,7 @@ function populatedDraft() {
   ];
   value.protected_paths = ['.agent/coordination', '.agent/work', 'docs'];
   value.containers = containerRecords(value.moves.map((move) => move.target));
+
   return value;
 }
 
@@ -116,6 +121,7 @@ describe('clean initialization v2 contract', () => {
       policy,
       '.agent/runtime-initialization.v1.json',
     ];
+
     for (const source of receiptSources) {
       const value = draft();
       value.inventory[0]!.path = source;
@@ -124,6 +130,7 @@ describe('clean initialization v2 contract', () => {
       value.containers = containerRecords(value.moves.map((move) => move.target));
       expect(sealCleanInitializationOperationV2(value).moves[0]!.source).toBe(source);
     }
+
     const maximum = draft();
     const sources = [...receiptSources].sort();
     maximum.inventory = sources.map((source, index) => ({
@@ -189,11 +196,13 @@ describe('clean initialization v2 contract', () => {
     sidecar.moves[0]!.source = 'AGENT.sidecar.md';
     sidecar.moves[0]!.target = `${archiveRoot}/AGENT.sidecar.md`;
     expect(() => sealCleanInitializationOperationV2(sidecar)).toThrow();
+
     const directory = {
       ...draft(),
       inventory: [{ type: 'directory', path: 'AGENTS.md', identity: 'agents-id', children: [] }],
       moves: [{ ...draft().moves[0]!, type: 'directory' }],
     };
+
     expect(() => sealCleanInitializationOperationV2(directory)).toThrow();
     const project = draft();
     project.moves[0]!.kind = 'project';
@@ -298,6 +307,7 @@ describe('clean initialization v2 contract', () => {
 
   test('binds preserved, protected, and inventory observations while excluding legal progress', () => {
     const record = sealCleanInitializationOperationV2(populatedDraft());
+
     for (const changed of [
       {
         ...record,
@@ -311,19 +321,24 @@ describe('clean initialization v2 contract', () => {
     ]) {
       expect(() => validateCleanInitializationOperationV2(changed)).toThrow();
     }
+
     const unmatched = draft();
     unmatched.inventory[0]!.path = 'agent-runtime.config.v1.yaml';
     expect(() => sealCleanInitializationOperationV2(unmatched)).toThrow('move inventory identity');
+
     const changedIdentity = {
       ...record,
       inventory: record.inventory.map((entry, index) => (index === 0 ? { ...entry, identity: 'other-id' } : entry)),
     };
+
     expect(() => validateCleanInitializationOperationV2(changedIdentity)).toThrow('move inventory identity');
+
     const progressed = {
       ...record,
       phase: 'archiving',
       moves: record.moves.map((move, index) => (index === 0 ? { ...move, state: 'issued' } : move)),
     };
+
     expect(validateCleanInitializationOperationV2(progressed).binding).toBe(record.binding);
   });
 
@@ -356,6 +371,7 @@ describe('clean initialization v2 contract', () => {
     initializationWithoutPrepared.phase = 'initializing';
     initializationWithoutPrepared.initialization = 'issued';
     expect(() => sealCleanInitializationOperationV2(initializationWithoutPrepared)).toThrow();
+
     const prepared = {
       intent: 'opaque',
       rootIdentity: 'root-id',
@@ -363,6 +379,7 @@ describe('clean initialization v2 contract', () => {
       projectIdentities: ['project-id'],
       resourceDigest: digest,
     };
+
     expect(() => sealCleanInitializationOperationV2({ ...inProgress, prepared })).toThrow('early initialization');
     const complete = { ...inProgress, phase: 'complete', prepared, initialization: 'completed' };
     expect(sealCleanInitializationOperationV2(complete).phase).toBe('complete');
@@ -412,8 +429,10 @@ describe('clean initialization v2 contract', () => {
     expect(() => validateCleanInitializationOperationV2({ ...oversizedFile, binding: digest })).toThrow(
       'shape or serialized size',
     );
+
     const { decodeCleanInitializationOperation, sealCleanInitializationOperation } =
       await import('../bin/consumer-clean-initialization.ts');
+
     const v1 = sealCleanInitializationOperation({
       schema: 'ConsumerCleanInitializationOperation/v1',
       version: 1,
@@ -440,6 +459,7 @@ describe('clean initialization v2 contract', () => {
       prepared: null,
       initialization: 'not-started',
     });
+
     expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(v1)))).toEqual(v1);
     expect(() => validateCleanInitializationOperationV2(v1)).toThrow();
     expect(() => decodeCleanInitializationOperationV2(Buffer.from(JSON.stringify(v1)))).toThrow();

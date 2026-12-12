@@ -10,6 +10,7 @@ type ReconcileCliRouteSummaryInput = {
   note?: string | undefined;
   example?: string | undefined;
 };
+
 import { freezeCliDeclaration } from './cli-command-contracts.ts';
 
 // Pure CLI declarations shared by reconciliation parsers and help rendering.
@@ -33,6 +34,7 @@ type ReconcileCliContract = {
   baseOptions?: string[];
   optionsByBasisMode?: Record<string, Record<string, string[]>>;
 };
+
 export const reconcileCliContracts: Readonly<Record<string, ReconcileCliContract>> = freezeCliDeclaration({
   'research-records': {
     modes: ['inspect', 'plan', 'apply', 'resume', 'restore'],
@@ -583,12 +585,15 @@ function reconcileOptionNames() {
     ...Object.values(contract.optionsByMode ?? {}).flat(),
     ...Object.values(contract.optionsByBasisMode ?? {}).flatMap((modeSet) => Object.values(modeSet).flat()),
   ]);
+
   return [...new Set(options)];
 }
 
 export function reconcileAllowedOptions(kind: string) {
   const contract = reconcileCliContracts[kind];
+
   if (!contract) return [];
+
   return [
     ...new Set([
       ...Object.values(contract.optionsByMode ?? {}).flat(),
@@ -599,9 +604,11 @@ export function reconcileAllowedOptions(kind: string) {
 
 function runtimeCodeExpectedOptions(contract: ReconcileCliContract, mode: string, values: Record<string, string>) {
   const byBasis = contract.optionsByBasisMode;
+
   if (!byBasis) return undefined;
   const basis = values['--basis'];
   const modeOptions = (basis && Object.hasOwn(byBasis, basis) ? byBasis[basis] : byBasis.default)?.[mode];
+
   return modeOptions ? [...modeOptions] : undefined;
 }
 
@@ -612,6 +619,7 @@ function workStateExpectedOptions(
   options: string[],
 ) {
   const optional = contract.optionalByMode?.[mode] ?? [];
+
   return [...options.filter((key) => !optional.includes(key)), ...optional.filter((key) => Object.hasOwn(values, key))];
 }
 
@@ -621,6 +629,7 @@ function documentationPolicyExpectedOptions(
   options: string[],
 ) {
   const hasOptionalGroup = Object.hasOwn(values, '--forward-operation') || Object.hasOwn(values, '--payload-root');
+
   return hasOptionalGroup ? [...options] : options.filter((key) => !contract.optionalGroups?.flat().includes(key));
 }
 
@@ -636,15 +645,20 @@ function modeSpecificExpectedOptions(
   options: string[],
 ) {
   if (hasDeclaredOptionalModeOptions(contract, mode)) return workStateExpectedOptions(contract, mode, values, options);
+
   if (kind === 'documentation-policy') return documentationPolicyExpectedOptions(contract, values, options);
+
   return [...options];
 }
 
 export function reconcileExpectedOptions(kind: string, mode: string | undefined, values: Record<string, string> = {}) {
   const contract = reconcileCliContracts[kind];
+
   if (!contract || mode === undefined) return undefined;
+
   if (kind === 'runtime-code') return runtimeCodeExpectedOptions(contract, mode, values);
   const options = contract.optionsByMode?.[mode];
+
   return options ? modeSpecificExpectedOptions(kind, contract, mode, values, options) : undefined;
 }
 
@@ -655,6 +669,7 @@ export function assertReconcileOptionKeys(
   message: string = 'reconciliation option set differs',
 ) {
   const expected = reconcileExpectedOptions(kind, mode, values);
+
   if (!expected || JSON.stringify(Object.keys(values).sort()) !== JSON.stringify([...expected].sort()))
     throw new Error(message);
 }
@@ -697,6 +712,7 @@ const optionTypes: Readonly<Record<string, string>> = freezeCliDeclaration({
   '--owner-correction-ref': 'owner-correction reference',
   '--expected-request-id': 'request identifier',
 });
+
 const helpSampleValues: Readonly<Record<string, string>> = freezeCliDeclaration({
   '--project-root': '/workspace/project',
   '--repair-id': 'repair-example',
@@ -735,6 +751,7 @@ const helpSampleValues: Readonly<Record<string, string>> = freezeCliDeclaration(
 
 function reconcileExample(required: string[], kind: string, mode: string) {
   const prefix = `vida-agent reconcile-artifacts${kind === 'research-records' ? '' : ` --kind ${kind}`} --mode ${mode}`;
+
   return `${prefix}${required
     .filter((name) => !['--kind', '--mode'].includes(name))
     .map((name) => ` ${name} ${helpSampleValues[name] ?? 'VALUE'}`)
@@ -772,7 +789,9 @@ function validRuntimeHelpSelection(
 
 function runtimeHelpModeSet(contract: ReconcileCliContract, basis: string | undefined) {
   const sets = contract.optionsByBasisMode;
+
   if (!sets) return undefined;
+
   return (basis ? sets[basis] : undefined) ?? sets.default;
 }
 
@@ -812,13 +831,16 @@ function runtimeCodeHelpResult(
   mode: string,
 ) {
   const details = runtimeCodeHelpDetails(kind, required, options, modeValues, basisValues);
+
   const samples: Record<string, string | undefined> = {
     ...helpSampleValues,
     '--kind': kind,
     '--basis': basis,
     '--mode': mode,
   };
+
   const example = `vida-agent reconcile-artifacts${required.map((name) => ` ${name} ${samples[name] ?? 'VALUE'}`).join('')}`;
+
   return {
     kind,
     purpose: `${kind} artifact reconciliation.`,
@@ -841,12 +863,16 @@ function runtimeCodeHelp(
 ) {
   if (!validRuntimeHelpSelection(contract, mode, basis)) return undefined;
   const modeSet = runtimeHelpModeSet(contract, basis);
+
   if (!modeSet) return undefined;
   const options = mode ? modeSet[mode] : undefined;
+
   if (basis && mode && !options) return undefined;
+
   if (!mode || !options) return genericRuntimeCodeHelp(kind, contract);
   const required = options.filter((name) => name !== '--basis' || basis !== undefined);
   const modeValues = Object.keys(modeSet);
+
   return runtimeCodeHelpResult(kind, required, options, modeValues, contract.bases ?? [], basis, mode);
 }
 
@@ -866,6 +892,7 @@ function requiredModeOptions(
 ) {
   const common =
     kind === 'research-records' ? ['--mode', '--project-root', '--repair-id'] : ['--kind', '--mode', '--project-root'];
+
   return [...new Set([...common, ...(contract.requiredByMode?.[mode] ?? [])])].filter(
     (name) => options.includes(name) && !optional.includes(name),
   );
@@ -882,6 +909,7 @@ function standardReconcileHelpDetails(
   const required = requiredModeOptions(kind, contract, mode, options, optional);
   const modeValues = Object.keys(contract.optionsByMode ?? {});
   const optionDetails = reconcileOptionDetails(options, required, optional, kind, modeValues, contract.bases);
+
   return {
     kind,
     purpose: `${kind} artifact reconciliation.`,
@@ -907,6 +935,7 @@ function standardReconcileHelp(
 ) {
   if (mode && !contract.modes.includes(mode)) return undefined;
   const options = mode ? contract.optionsByMode?.[mode] : undefined;
+
   if (!mode || !options)
     return {
       kind,
@@ -914,12 +943,15 @@ function standardReconcileHelp(
       modes: [...contract.modes],
       ...(contract.bases ? { bases: [...contract.bases] } : {}),
     };
+
   return standardReconcileHelpDetails(kind, contract, mode, basis, options);
 }
 
 export function reconcileHelp(kind: string, mode?: string, basis?: string) {
   const contract = reconcileCliContracts[kind];
+
   if (!contract) return undefined;
+
   return kind === 'runtime-code'
     ? runtimeCodeHelp(kind, contract, mode, basis)
     : standardReconcileHelp(kind, contract, mode, basis);
@@ -929,11 +961,14 @@ function reconcileCommandRoutes(kind: string, contract: ReconcileCliContract) {
   if (kind !== 'runtime-code')
     return contract.modes.flatMap((mode) => {
       const detail = reconcileHelp(kind, mode);
+
       return detail ? [reconcileRouteSummary(detail)] : [];
     });
+
   return Object.entries(contract.optionsByBasisMode ?? {}).flatMap(([basis, modes]) =>
     Object.keys(modes).flatMap((mode) => {
       const detail = reconcileHelp(kind, mode, basis === 'default' ? undefined : basis);
+
       return detail ? [reconcileRouteSummary(detail)] : [];
     }),
   );
@@ -958,6 +993,7 @@ function reconcileRouteSummary(detail: ReconcileCliRouteSummaryInput) {
 export function reconcileCommandHelp() {
   const kinds = reconcileKinds.map((kind) => {
     const contract = reconcileCliContracts[kind] as ReconcileCliContract;
+
     return {
       kind,
       modes: [...contract.modes],
@@ -965,10 +1001,12 @@ export function reconcileCommandHelp() {
       routes: reconcileCommandRoutes(kind, contract),
     };
   });
+
   const defaultContract = reconcileCliContracts['research-records'] as ReconcileCliContract;
   const options = reconcileOptionNames();
   const modeValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.modes))];
   const basisValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.bases ?? []))];
+
   const optionDetails = options.map((name) => ({
     name,
     arity: 1,
@@ -979,12 +1017,15 @@ export function reconcileCommandHelp() {
     ...(name === '--basis' ? { values: basisValues } : {}),
     ...(() => {
       if (['--kind', '--mode', '--basis'].includes(name)) return {};
+
       const values = [
         ...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.values?.[name] ?? [])),
       ];
+
       return values.length ? { values } : {};
     })(),
   }));
+
   return {
     optionDetails,
     kinds,

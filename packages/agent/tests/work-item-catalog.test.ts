@@ -12,10 +12,12 @@ describe('canonical work item catalog', () => {
       { kind: 'task', code: 'TASK' },
       { kind: 'research', code: 'RESEARCH' },
     ]);
+
     for (const entry of WORK_ITEM_TYPES) {
       expect(getWorkItemType(entry.kind)).toBe(entry);
       expect(getWorkItemType(entry.code)).toBe(entry);
     }
+
     expect(Object.isFrozen(WORK_ITEM_TYPES)).toBe(true);
     expect(WORK_ITEM_TYPES.every(Object.isFrozen)).toBe(true);
   });

@@ -48,6 +48,7 @@ test('clean-init parser accepts only explicit plan and read-only inspect inputs'
       'a'.repeat(64),
     ]).mode,
   ).toBe('apply');
+
   for (const mode of ['resume', 'retire'] as const) {
     expect(
       cleanInitializationArguments([
@@ -125,6 +126,7 @@ test('clean-init executor-model option is scoped to plan/apply with the supporte
     planBinding: binding,
     executorModel: 'swe-2-flash-medium',
   });
+
   for (const args of [
     ['inspect', '--project-root', root, '--executor-model', 'm'],
     [
@@ -213,6 +215,7 @@ test('clean-init is present in public command contracts and package dispatch', (
   const modes = ['plan', 'inspect', 'apply', 'resume', 'retire'];
   expect(cliCommandContracts['clean-init'].syntax).toContain(modes.join('|'));
   expect(cliMetadataResult(['clean-init', '--help'], {})).toMatchObject({ status: 'help', modes });
+
   for (const mode of modes)
     expect(cliMetadataResult(['clean-init', '--help', mode], {})).toMatchObject({ status: 'help', mode });
   expect(() => cliMetadataResult(['clean-init', '--help', 'archive'], {})).toThrow('unsupported clean-init help mode');
@@ -230,6 +233,7 @@ test('clean-init entrypoint is complete in the maintained package inventory', ()
 
 test('clean-init mutation modes allow exactly the options their parsers consume', () => {
   const recoveryOptions = ['--project-root', '--operation-id', '--approve-plan', '--pending-sha256'];
+
   const expectedOptions = {
     apply: ['--project-root', '--repository', '--project', '--operation-id', '--approve-plan', '--executor-model'],
     resume: recoveryOptions,
@@ -249,6 +253,7 @@ test('clean-init parser preserves required-input and error-order diagnostics', (
   const operationId = '00000000-0000-4000-8000-000000000001';
   const binding = 'a'.repeat(64);
   const pending = [...resume, '--operation-id', operationId, '--approve-plan', binding];
+
   const failures = [
     [['archive'], 'Invalid clean-init mode'],
     [[...plan, '--project', 'agent'], 'Invalid --project mapping'],
@@ -275,6 +280,7 @@ test('clean-init parser preserves required-input and error-order diagnostics', (
 
 async function runCleanInitCli(args: readonly string[], exitCode: number) {
   const packageRoot = path.resolve(import.meta.dirname, '..');
+
   const result = await runBoundedSubprocess(
     process.execPath,
     ['--no-env-file', '--no-install', '--config=bunfig.toml', 'bin/clean-init.ts', ...args],
@@ -285,6 +291,7 @@ async function runCleanInitCli(args: readonly string[], exitCode: number) {
       terminateOnOutputLimit: true,
     },
   );
+
   expect(result).toMatchObject({
     closeObserved: true,
     exitCode,
@@ -294,11 +301,13 @@ async function runCleanInitCli(args: readonly string[], exitCode: number) {
     stdoutTruncated: false,
     stderrTruncated: false,
   });
+
   return { stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
 }
 
 function runCleanInitSync(args: readonly string[]) {
   const packageRoot = path.resolve(import.meta.dirname, '..');
+
   return spawnSync(
     process.execPath,
     [

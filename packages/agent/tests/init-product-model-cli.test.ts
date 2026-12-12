@@ -29,13 +29,16 @@ function approvedModel() {
   const value: unknown = parseYaml(
     readFileSync(new URL('../docs/decisions/configuration/project-config.proposed.yaml', import.meta.url), 'utf8'),
   );
+
   if (!isPlainRecord(value)) throw Error('Approved model must be an object');
+
   return productModelSchema.parse({ schema: 'ProductModel/v1', version: 1, ...value });
 }
 
 test('complete canonical product-model CLI forwards exact approved choices without prompting', async () => {
   const fixture = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-model-cli-')));
   let completed = false;
+
   try {
     const projectRoot = path.join(fixture, 'not-observed');
     const model = approvedModel();
@@ -44,9 +47,11 @@ test('complete canonical product-model CLI forwards exact approved choices witho
       input,
       JSON.stringify({ projectRoot, model, reconcile: false, legacyProjectIdMap: { plugin: 'codex' } }),
     );
+
     const requests: unknown[] = [],
       output: string[] = [],
       errors: unknown[] = [];
+
     const exit: { exitCode: number | undefined } = { exitCode: undefined };
     await initMain({
       isMain: true,
@@ -56,6 +61,7 @@ test('complete canonical product-model CLI forwards exact approved choices witho
       exit,
       initialize: (request) => {
         requests.push(request);
+
         return { initialized: true };
       },
     });
@@ -85,6 +91,7 @@ test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed
   async ({ args }) => {
     const output: string[] = [],
       errors: unknown[] = [];
+
     let calls = 0;
     const exit: { exitCode: number | undefined } = { exitCode: undefined };
     await initMain({
@@ -95,6 +102,7 @@ test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed
       exit,
       initialize: () => {
         calls++;
+
         return {};
       },
     });
@@ -111,6 +119,7 @@ test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed
 test('public v2 configuration plan adapts the complete model and explicit identity map', () => {
   const model = approvedModel();
   const binding = 'a'.repeat(64);
+
   const value = {
     schema: 'ConsumerConfigurationPlan/v2',
     operation_id: `config-${binding}`,
@@ -124,6 +133,7 @@ test('public v2 configuration plan adapts the complete model and explicit identi
     },
     changes: { added_projects: [], team_project_grants: [], relocation: 'none' },
   };
+
   expect(requestFromPlan(value, path.resolve('.')).request).toEqual({
     schema: 'ConsumerConfigurationRequest/v2',
     version: 2,
@@ -138,6 +148,7 @@ test('public v2 configuration plan adapts the complete model and explicit identi
 async function withInputFixture(run: (root: string) => Promise<void> | void): Promise<void> {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-model-input-')));
   let completed = false;
+
   try {
     await run(root);
     completed = true;
@@ -153,14 +164,17 @@ test.each([{ parentExists: false }, { parentExists: true }])(
     await withInputFixture(async (root) => {
       const projectRoot = path.join(root, 'project');
       mkdirSync(projectRoot);
+
       if (parentExists) mkdirSync(path.join(projectRoot, 'packages'));
       const sentinel = path.join(projectRoot, 'owned.txt');
       writeFileSync(sentinel, 'existing bytes');
       const existing = new Set(readdirSync(projectRoot, { recursive: true, encoding: 'utf8' }));
       const file = path.join(root, 'setup.json');
       writeFileSync(file, JSON.stringify({ projectRoot, model: approvedModel(), reconcile: false }));
+
       const output: string[] = [],
         errors: unknown[] = [];
+
       const exit: { exitCode: number | undefined } = { exitCode: undefined };
       await initMain({
         isMain: true,
@@ -181,17 +195,22 @@ test.each([{ parentExists: false }, { parentExists: true }])(
 test('real init persists the complete product model and receipt', async () => {
   await withInputFixture(async (root) => {
     const approved = approvedModel();
+
     const model = productModelSchema.parse({
       ...approved,
       repository: { ...approved.repository, prefix: 'MODEL' },
       projects: [...approved.projects].reverse(),
     });
+
     const projectRoot = path.join(root, 'project');
+
     for (const project of model.projects) mkdirSync(path.join(projectRoot, project.project_root), { recursive: true });
     const file = path.join(root, 'setup.yaml');
     writeFileSync(file, stringify({ projectRoot, model, reconcile: false }));
+
     const output: string[] = [],
       errors: unknown[] = [];
+
     const exit: { exitCode: number | undefined } = { exitCode: undefined };
     await initMain({
       isMain: true,
@@ -236,6 +255,7 @@ test('real init persists the complete product model and receipt', async () => {
       productModel: model,
       reconcileExisting: true,
     });
+
     expect(repeated).toEqual({ status: 'existing', receipt: receiptPath, config_digest: digest });
     expect(readFileSync(configurationPath)).toEqual(configurationBytes);
     expect(readFileSync(receiptFile)).toEqual(receiptBytes);
@@ -246,11 +266,13 @@ test('real init persists the complete product model and receipt', async () => {
 test('init refuses conflicting explicit model mappings before writing', async () => {
   await withInputFixture(async (projectRoot) => {
     const model = approvedModel();
+
     for (const project of model.projects) mkdirSync(path.join(projectRoot, project.project_root), { recursive: true });
     mkdirSync(path.join(projectRoot, 'extra'));
     const projectMappings = model.projects.map((project) => project.project_id + '=' + project.project_root);
     const request = { projectRoot, repository: model.repository.repository_id, projectMappings, productModel: model };
     const before = readdirSync(projectRoot).sort();
+
     for (const conflicting of [
       { ...request, repository: 'different-repository' },
       { ...request, projectMappings: [...projectMappings, 'extra=extra'] },
@@ -269,7 +291,9 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
   const out: string[] = [],
     err: unknown[] = [],
     requests: unknown[] = [];
+
   const exit: { exitCode: number | undefined } = { exitCode: undefined };
+
   return {
     out,
     err,
@@ -284,6 +308,7 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
         exit,
         initialize: (request) => {
           requests.push(request);
+
           return { initialized: true };
         },
         ...(port === undefined ? {} : { setupPort: port }),
@@ -297,6 +322,7 @@ test.each(['--input', '--product-model'])(
     await withInputFixture(async (root) => {
       const file = path.join(root, 'setup.yaml'),
         model = approvedModel();
+
       writeFileSync(
         file,
         stringify({
@@ -306,12 +332,14 @@ test.each(['--input', '--product-model'])(
           legacyProjectIdMap: { plugin: 'codex' },
         }),
       );
+
       const cli = initHarness([flag, file], {
         interactive: true,
         prompt: () => {
           throw Error('Complete input must not prompt');
         },
       });
+
       await cli.run();
       expect(cli.err).toEqual([]);
       expect(cli.requests).toHaveLength(1);
@@ -336,12 +364,14 @@ test.each([
   await withInputFixture(async (root) => {
     const file = path.join(root, 'setup.yaml');
     writeFileSync(file, contents ?? '');
+
     const cli = initHarness(['--input', file], {
       interactive: true,
       prompt: () => {
         throw Error('Invalid input must not prompt');
       },
     });
+
     await cli.run();
     expect(cli.err).toEqual([]);
     expect(cli.requests).toEqual([]);
@@ -374,6 +404,7 @@ test.each(['dual input flags', 'legacy/model mix', 'conflicting root', 'conflict
     await withInputFixture(async (root) => {
       const file = path.join(root, 'input.json');
       writeFileSync(file, JSON.stringify({ projectRoot: root, model: approvedModel(), reconcile: false }));
+
       const extra =
         kind === 'dual input flags'
           ? ['--product-model', file]
@@ -382,6 +413,7 @@ test.each(['dual input flags', 'legacy/model mix', 'conflicting root', 'conflict
             : kind === 'conflicting root'
               ? ['--project-root', path.join(root, 'different')]
               : ['--reconcile-existing'];
+
       const cli = initHarness(['--input', file, ...extra]);
       await cli.run();
       expect(cli.requests).toEqual([]);
@@ -401,12 +433,14 @@ test('injected cancellation and invalid explicit model leave the target unobserv
     model.repository.prefix = 'lowercase';
     const file = path.join(root, 'input.json');
     writeFileSync(file, JSON.stringify({ projectRoot: root, model, reconcile: false }));
+
     const invalid = initHarness(['--input', file], {
       interactive: true,
       prompt: () => {
         throw Error('Invalid explicit value must not prompt');
       },
     });
+
     await invalid.run();
     expect(invalid.requests).toEqual([]);
     expect(JSON.parse(invalid.out[0] ?? 'null')).toMatchObject({ status: 'refused', reason: 'invalid_model' });
@@ -422,9 +456,11 @@ test('configure no-TTY and cancellation stop before target access and set CLI st
       prompt: async () => ({ kind: 'cancelled' }),
     }),
   ).toEqual({ status: 'cancelled' });
+
   const output: string[] = [],
     errors: unknown[] = [],
     exit: { exitCode: number | undefined } = { exitCode: undefined };
+
   await configureMain(
     ['plan', '--project-root', missingRoot],
     { log: (value) => output.push(String(value)), error: (value) => errors.push(value) },
@@ -440,6 +476,7 @@ test('configure no-TTY and cancellation stop before target access and set CLI st
 test('v2 public plans refuse mismatched model/repository/mappings and invalid identity maps', () => {
   const model = approvedModel(),
     binding = 'b'.repeat(64);
+
   const plan = {
     schema: 'ConsumerConfigurationPlan/v2',
     operation_id: `config-${binding}`,
@@ -453,6 +490,7 @@ test('v2 public plans refuse mismatched model/repository/mappings and invalid id
     },
     changes: { added_projects: [], team_project_grants: [], relocation: 'none' },
   };
+
   for (const request of [
     { ...plan.request, repository: 'different' },
     { ...plan.request, projects: [{ id: 'unexpected', root: '.' }] },

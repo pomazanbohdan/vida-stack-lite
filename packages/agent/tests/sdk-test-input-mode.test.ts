@@ -15,6 +15,7 @@ const roots: string[] = [];
 function temporaryRoot(prefix: string): string {
   const root = mkdtempSync(path.join(os.tmpdir(), prefix));
   roots.push(root);
+
   return root;
 }
 
@@ -25,6 +26,7 @@ function captureFixture(
   },
 ) {
   const root = temporaryRoot('sdk-test-input-capture-');
+
   return { root, ...sdkArtifactFixture(root, identity) };
 }
 
@@ -32,6 +34,7 @@ function deliveryFixture(receipt: unknown): string {
   const root = temporaryRoot('sdk-test-input-delivery-');
   mkdirSync(path.join(root, 'dist'));
   writeFileSync(path.join(root, 'dist/sdk-formation.json'), JSON.stringify(receipt) + '\n');
+
   return root;
 }
 
@@ -60,6 +63,7 @@ test('captured SDK test inputs accept the exact test receipt and return owned em
   expect(captured.evidence).toBe('selected-input-inventory-and-output-integrity');
   expect(captured.paths).toEqual(expectedJavascriptFiles.map((file) => `dist/src/${file}`).sort());
   const output = value.outputs[0];
+
   if (!output) throw new Error('fixture output is missing');
   const returned = captured.readBytes(output.path);
   returned[0] = 0;
@@ -78,6 +82,7 @@ test.each([
 test.each(['input', 'output', 'version'] as const)('test input receipt rejects %s drift', async (drift) => {
   const value = captureFixture();
   const receipt = value.receipt();
+
   if (drift === 'input') {
     const changed = new Map(value.selectedInputs);
     changed.set('src/nested/transitive.ts', Buffer.from('drifted selected source\n'));
@@ -85,18 +90,23 @@ test.each(['input', 'output', 'version'] as const)('test input receipt rejects %
       captureSelectedSdkJavascriptOutputs(value.root, changed),
       /selected package formation bytes/u,
     );
+
     return;
   }
+
   if (drift === 'output') {
     const output = value.outputs[0];
+
     if (!output) throw new Error('fixture output is missing');
     writeFileSync(path.join(value.root, output.path), 'changed emitted output\n');
     await expectRejection(
       captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs),
       /differs from its formation receipt/u,
     );
+
     return;
   }
+
   receipt.version = '9.9.9';
   value.writeReceipt(receipt);
   await expectRejection(

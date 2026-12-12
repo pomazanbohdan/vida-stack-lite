@@ -14,6 +14,7 @@ export interface WorkflowObligations {
   readonly deployment_verification: boolean;
   readonly completion: CompletionProfile;
 }
+
 interface ObligationSet {
   source_effect: boolean;
   source_plan_required: boolean;
@@ -24,6 +25,7 @@ interface ObligationSet {
   delivery_prepare: boolean;
   deployment_verification: boolean;
 }
+
 const EFFECTS = new Set<EffectClass>(['read', 'source_write', 'test_execute', 'delivery_prepare', 'delivery_execute']);
 const COMPLETIONS = new Set<CompletionProfile>(['source_only', 'artifact', 'deployment']);
 const RISKS = new Set<WorkflowLifecycleRisk>(['low', 'medium', 'high']);
@@ -48,6 +50,7 @@ function emptyObligations(): ObligationSet {
 function obligationsForRisk(risk: WorkflowLifecycleRisk): ObligationSet {
   if (!RISKS.has(risk)) refuse('Unknown workflow lifecycle risk.');
   const high = risk === 'high';
+
   return {
     ...emptyObligations(),
     security_prewrite: high,
@@ -59,15 +62,20 @@ function obligationsForRisk(risk: WorkflowLifecycleRisk): ObligationSet {
 
 function obligationsForEffects(effects: readonly EffectClass[]): ObligationSet {
   const result = emptyObligations();
+
   for (const effect of effects) {
     if (!EFFECTS.has(effect)) refuse('Unknown workflow effect class.');
+
     if (effect === 'source_write') {
       result.source_effect = true;
       result.source_plan_required = true;
     }
+
     if (effect === 'test_execute') result.independent_tester = true;
+
     if (effect === 'delivery_prepare' || effect === 'delivery_execute') result.delivery_prepare = true;
   }
+
   return result;
 }
 
@@ -76,12 +84,15 @@ function completionObligations(completion: CompletionProfile): ObligationSet {
   const result = emptyObligations();
   result.deployment_verification = completion === 'deployment';
   result.delivery_prepare = completion !== 'source_only';
+
   return result;
 }
 
 function mergeObligationSets(...sets: readonly ObligationSet[]): ObligationSet {
   const merged = emptyObligations();
+
   for (const set of sets) for (const key of Object.keys(merged) as (keyof ObligationSet)[]) merged[key] ||= set[key];
+
   return merged;
 }
 
@@ -97,10 +108,12 @@ export function deriveWorkflowObligations(input: {
   const effects = obligationsForEffects(input.effects);
   const completion = completionObligations(input.completion);
   const combined = mergeObligationSets(risks, effects, completion);
+
   return Object.freeze({ ...combined, completion: input.completion });
 }
 
 export type WorkflowStageKind = 'research' | 'synthesize' | 'develop' | 'validate' | 'test' | 'deliver';
+
 export type WorkflowActorClass =
   | 'analyst'
   | 'source_writer'
@@ -108,6 +121,7 @@ export type WorkflowActorClass =
   | 'test_executor'
   | 'delivery_planner'
   | 'delivery_operator';
+
 export type WorkflowObligationGate =
   | 'source_plan'
   | 'security_prewrite'
@@ -115,6 +129,7 @@ export type WorkflowObligationGate =
   | 'focused_requirements'
   | 'focused_security'
   | 'independent_test';
+
 export interface WorkflowObligationActor {
   readonly id: string;
   readonly class: WorkflowActorClass;
@@ -122,6 +137,7 @@ export interface WorkflowObligationActor {
   readonly capabilities: readonly string[];
   readonly allowed_effects: readonly EffectClass[];
 }
+
 export interface WorkflowObligationAssignment {
   readonly actor: WorkflowObligationActor;
   readonly contract?: WorkflowObligationGate;
@@ -129,6 +145,7 @@ export interface WorkflowObligationAssignment {
   readonly role: string;
   readonly profile: string;
 }
+
 export interface WorkflowObligationStage {
   readonly id: string;
   readonly kind: WorkflowStageKind;
@@ -138,6 +155,7 @@ export interface WorkflowObligationStage {
   readonly produces: readonly string[];
   readonly required_after: readonly string[];
 }
+
 export interface WorkflowObligationGraph {
   readonly obligations: WorkflowObligations;
   readonly stages: readonly WorkflowObligationStage[];
@@ -151,6 +169,7 @@ const STAGE_ACTOR_CLASSES: Readonly<Record<WorkflowStageKind, readonly WorkflowA
   test: ['test_executor'],
   deliver: ['delivery_planner', 'delivery_operator'],
 });
+
 const GATE_ORDER: readonly WorkflowObligationGate[] = [
   'source_plan',
   'security_prewrite',
@@ -159,18 +178,22 @@ const GATE_ORDER: readonly WorkflowObligationGate[] = [
   'focused_security',
   'independent_test',
 ];
+
 const PREWRITE_GATES = new Set<WorkflowObligationGate>(['source_plan', 'security_prewrite']);
+
 const FOCUSED_GATES = new Set<WorkflowObligationGate>([
   'focused_correctness',
   'focused_requirements',
   'focused_security',
 ]);
+
 const READ_ONLY_FORBIDDEN_EFFECTS: readonly EffectClass[] = [
   'source_write',
   'test_execute',
   'delivery_prepare',
   'delivery_execute',
 ];
+
 const GATE_SPECS: Readonly<
   Record<
     WorkflowObligationGate,
@@ -240,6 +263,7 @@ const GATE_SPECS: Readonly<
     produces: 'TestReceipt/v1',
   },
 });
+
 const GATE_CONTRACTS = new Set<WorkflowObligationGate>(GATE_ORDER);
 
 interface GraphIndex {
@@ -247,6 +271,7 @@ interface GraphIndex {
   readonly dependencies: ReadonlyMap<string, ReadonlySet<string>>;
   readonly dependents: ReadonlyMap<string, ReadonlySet<string>>;
 }
+
 interface GateEntry {
   readonly stage: WorkflowObligationStage;
   readonly assignment: WorkflowObligationAssignment;
@@ -254,10 +279,12 @@ interface GateEntry {
 
 function stageIndex(stages: readonly WorkflowObligationStage[]): ReadonlyMap<string, WorkflowObligationStage> {
   const byId = new Map<string, WorkflowObligationStage>();
+
   for (const stage of stages) {
     if (byId.has(stage.id)) refuse('Workflow stage ids must be unique: ' + stage.id);
     byId.set(stage.id, stage);
   }
+
   return byId;
 }
 
@@ -267,7 +294,9 @@ function dependencyMaps(stages: readonly WorkflowObligationStage[]): {
 } {
   const dependencies = new Map(stages.map((stage) => [stage.id, new Set(stage.required_after)]));
   const dependents = new Map(stages.map((stage) => [stage.id, new Set<string>()]));
+
   for (const stage of stages) for (const dependency of stage.required_after) dependents.get(dependency)!.add(stage.id);
+
   return { dependencies, dependents };
 }
 
@@ -284,6 +313,7 @@ function releaseDependents(
   for (const dependent of dependents.get(id)!) {
     const left = remaining.get(dependent)! - 1;
     remaining.set(dependent, left);
+
     if (left === 0) ready.push(dependent);
   }
 }
@@ -295,35 +325,42 @@ function assertAcyclic(
   const remaining = new Map([...dependencies].map(([id, stageDependencies]) => [id, stageDependencies.size]));
   const ready = acyclicReady(dependencies);
   let visited = 0;
+
   while (ready.length > 0) {
     const id = ready.pop()!;
     visited += 1;
     releaseDependents(id, dependents, remaining, ready);
   }
+
   if (visited !== dependencies.size) refuse('Workflow stage dependencies contain a cycle.');
 }
 
 function buildGraphIndex(stages: readonly WorkflowObligationStage[]): GraphIndex {
   const byId = stageIndex(stages);
+
   for (const stage of stages)
     for (const dependency of stage.required_after)
       if (!byId.has(dependency)) refuse('Workflow stage ' + stage.id + ' depends on unknown stage ' + dependency);
   const { dependencies, dependents } = dependencyMaps(stages);
   assertAcyclic(dependencies, dependents);
+
   return { stages, dependencies, dependents };
 }
 
 function reachableSet(index: GraphIndex, from: string): Set<string> {
   const seen = new Set<string>([from]);
   const pending = [from];
+
   while (pending.length > 0) {
     const current = pending.pop()!;
     const unseen = [...index.dependents.get(current)!].filter((id) => !seen.has(id));
+
     for (const id of unseen) {
       seen.add(id);
       pending.push(id);
     }
   }
+
   return seen;
 }
 
@@ -337,8 +374,10 @@ function producerStages(index: GraphIndex, artifact: string): WorkflowObligation
 
 function assertProducedArtifact(index: GraphIndex, stage: WorkflowObligationStage, artifact: string): void {
   const producers = producerStages(index, artifact);
+
   if (producers.length === 0) refuse('Workflow stage ' + stage.id + ' consumes ' + artifact + ' without a producer.');
   const upstream = producers.some((producer) => producer.id !== stage.id && reaches(index, producer.id, stage.id));
+
   if (!upstream) refuse('Workflow stage ' + stage.id + ' consumes ' + artifact + ' without an upstream producer.');
 }
 
@@ -351,6 +390,7 @@ function assertArtifactFlow(index: GraphIndex): void {
 function assertAssignmentClasses(index: GraphIndex): void {
   for (const stage of index.stages) {
     const allowed = STAGE_ACTOR_CLASSES[stage.kind] as readonly WorkflowActorClass[] | undefined;
+
     for (const assignment of stage.assignments)
       if (allowed === undefined || !allowed.includes(assignment.actor.class))
         refuse(
@@ -368,7 +408,9 @@ function assertAssignmentClasses(index: GraphIndex): void {
 function addStageGateEntries(grouped: Map<WorkflowObligationGate, GateEntry[]>, stage: WorkflowObligationStage): void {
   for (const assignment of stage.assignments) {
     const contract = assignment.contract;
+
     if (contract === undefined) continue;
+
     if (!GATE_CONTRACTS.has(contract)) refuse('Workflow assignment has an unknown obligation contract.');
     const entries = grouped.get(contract) ?? [];
     entries.push({ stage, assignment });
@@ -378,7 +420,9 @@ function addStageGateEntries(grouped: Map<WorkflowObligationGate, GateEntry[]>, 
 
 function groupGateEntries(index: GraphIndex): Map<WorkflowObligationGate, GateEntry[]> {
   const grouped = new Map<WorkflowObligationGate, GateEntry[]>();
+
   for (const stage of index.stages) addStageGateEntries(grouped, stage);
+
   return grouped;
 }
 
@@ -391,8 +435,10 @@ function assertGateContract(gate: WorkflowObligationGate, entry: GateEntry): voi
   const spec = GATE_SPECS[gate];
   const { stage, assignment } = entry;
   const actor = assignment.actor;
+
   if (stage.kind !== spec.stageKind)
     refuse('Workflow obligation ' + gate + ' requires a ' + spec.stageKind + ' stage.');
+
   if (actor.class !== spec.actorClass || !actor.capabilities.includes(spec.capability))
     refuse(
       'Workflow obligation ' +
@@ -403,13 +449,17 @@ function assertGateContract(gate: WorkflowObligationGate, entry: GateEntry): voi
         spec.capability +
         '.',
     );
+
   for (const effect of spec.requiredEffects)
     if (!actor.allowed_effects.includes(effect))
       refuse('Workflow obligation ' + gate + ' requires effect ' + effect + '.');
+
   if (spec.forbiddenEffects.some((effect) => actor.allowed_effects.includes(effect)))
     refuse('Workflow obligation ' + gate + ' actor effects are not permitted.');
+
   if (!stage.produces.includes(spec.produces))
     refuse('Workflow obligation ' + gate + ' must produce ' + spec.produces + '.');
+
   for (const artifact of spec.consumes)
     if (!stage.consumes.includes(artifact)) refuse('Workflow obligation ' + gate + ' must consume ' + artifact + '.');
 }
@@ -418,16 +468,20 @@ function gateEntries(index: GraphIndex): Map<WorkflowObligationGate, GateEntry> 
   const grouped = groupGateEntries(index);
   const result = new Map<WorkflowObligationGate, GateEntry>();
   const actorIds = new Set<string>();
+
   for (const gate of GATE_ORDER) {
     const entries = grouped.get(gate);
+
     if (entries !== undefined && entries.length > 1)
       refuse('Workflow obligation ' + gate + ' has more than one producer.');
     const entry = entries?.[0];
+
     if (entry === undefined) continue;
     assertGateContract(gate, entry);
     assertGateActorUnique(actorIds, entry.assignment.actor.id);
     result.set(gate, entry);
   }
+
   return result;
 }
 
@@ -470,6 +524,7 @@ function assertAuthoritativeOutputs(index: GraphIndex): void {
 function compatibleWriterStage(stage: WorkflowObligationStage): boolean {
   if (stage.mode !== 'single' || stage.assignments.length !== 1) return false;
   const actor = stage.assignments[0]!.actor;
+
   return (
     actor.class === 'source_writer' &&
     actor.capabilities.includes('source_write') &&
@@ -484,19 +539,25 @@ function compatibleWriterStage(stage: WorkflowObligationStage): boolean {
 
 function sourceWriter(index: GraphIndex): GateEntry | undefined {
   const develops = index.stages.filter((stage) => stage.kind === 'develop');
+
   if (develops.length > 1) refuse('Workflow requires exactly one develop stage.');
   const stage = develops[0];
+
   if (stage === undefined) return undefined;
+
   if (!compatibleWriterStage(stage))
     refuse('Source workflow requires exactly one develop stage and one compatible Source writer.');
+
   return { stage, assignment: stage.assignments[0]! };
 }
 
 function sourceWritingCount(index: GraphIndex): number {
   let count = 0;
+
   for (const stage of index.stages)
     for (const assignment of stage.assignments)
       if (assignment.actor.allowed_effects.includes('source_write')) count += 1;
+
   return count;
 }
 
@@ -507,21 +568,27 @@ function addUpstreamAuthors(
   targetStageId: string,
 ): void {
   if (!reaches(index, stage.id, targetStageId)) return;
+
   for (const assignment of stage.assignments) authors.add(assignment.actor.id);
 }
 
 function upstreamAuthors(index: GraphIndex, artifact: string, targetStageId: string): Set<string> {
   const authors = new Set<string>();
+
   for (const stage of producerStages(index, artifact)) addUpstreamAuthors(authors, index, stage, targetStageId);
+
   return authors;
 }
 
 function sourceAuthors(index: GraphIndex, writerStageId: string, writerActorId: string): Set<string> {
   const packetAuthors = upstreamAuthors(index, 'DevelopmentTaskPacket/v1', writerStageId);
   const planAuthors = upstreamAuthors(index, 'TestPlan/v1', writerStageId);
+
   if (planAuthors.size === 0) refuse('Source workflow requires a TestPlan/v1 plan author upstream of the writer.');
   const authors = new Set([...packetAuthors, ...planAuthors]);
+
   if (authors.has(writerActorId)) refuse('Source writer cannot be a packet or plan author.');
+
   return authors;
 }
 
@@ -532,8 +599,11 @@ function requiredGates(obligations: WorkflowObligations): Set<WorkflowObligation
     'focused_requirements',
     'independent_test',
   ]);
+
   if (obligations.security_prewrite) required.add('security_prewrite');
+
   if (obligations.focused_security) required.add('focused_security');
+
   return required;
 }
 
@@ -554,6 +624,7 @@ function assertPrewriteGate(
   if (!reaches(index, entry.stage.id, writer.stage.id))
     refuse('Workflow obligation ' + gate + ' must be upstream of the Source writer.');
   const actorId = entry.assignment.actor.id;
+
   if (authors.has(actorId) || actorId === writer.assignment.actor.id)
     refuse('Workflow obligation ' + gate + ' actor must be independent of authors and the Source writer.');
 }
@@ -565,8 +636,10 @@ function assertPostwriteGate(
   authors: ReadonlySet<string>,
 ): void {
   const actorId = entry.assignment.actor.id;
+
   if (actorId === writer.assignment.actor.id)
     refuse('Workflow obligation ' + gate + ' actor must be independent of the Source writer.');
+
   if (gate === 'independent_test' && authors.has(actorId))
     refuse('Workflow obligation independent_test actor must be independent of the packet and plan authors.');
 }
@@ -589,13 +662,17 @@ function validateSourceObligations(
 ): void {
   const writer = sourceWriter(index);
   const count = sourceWritingCount(index);
+
   if (!obligations.source_effect) {
     if (writer !== undefined || count !== 0)
       refuse('Workflow obligations source_effect does not match the actual Source writer.');
+
     return;
   }
+
   if (writer === undefined)
     refuse('Source workflow requires exactly one develop stage and one compatible Source writer.');
+
   if (count !== 1) refuse('Source workflow requires exactly one source-writing assignment.');
   const authors = sourceAuthors(index, writer.stage.id, writer.assignment.actor.id);
   assertRequiredGates(gates, requiredGates(obligations));

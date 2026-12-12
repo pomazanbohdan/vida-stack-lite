@@ -7,6 +7,7 @@ export function expectReturned<T>(operation: () => T): T {
   assert.doesNotThrow(() => {
     result = { value: operation() };
   });
+
   return result!.value;
 }
 
@@ -16,7 +17,9 @@ export async function expectAsyncReturned<T>(operation: () => Promise<T>): Promi
   await assert.doesNotReject(async () => {
     result = { value: await operation() };
   });
+
   if (result === undefined) throw new Error('Expected async operation to fulfill.');
+
   return result.value;
 }
 
@@ -24,13 +27,16 @@ export async function expectAsyncReturned<T>(operation: () => Promise<T>): Promi
 export async function rejectionReason(operation: unknown): Promise<unknown> {
   let rejected = false;
   let reason: unknown;
+
   try {
     await operation;
   } catch (error) {
     rejected = true;
     reason = error;
   }
+
   expect(rejected).toBe(true);
+
   return reason;
 }
 

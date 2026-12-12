@@ -38,17 +38,21 @@ import {
 } from './safe-repository-access.js';
 
 export { PROJECT_UPGRADE_OPERATION_PATH } from './project-paths.js';
+
 const byteLimit = 8 * 1024 * 1024;
 const label = 'VIDA project upgrade';
 const digest = (text: string): string => new Bun.CryptoHasher('sha256').update(text).digest('hex');
 const id = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+
 const attribution = z
   .string()
   .min(1)
   .max(2048)
   .refine((value) => value === value.trim() && !/\p{Cc}/u.test(value));
+
 const text = z.string().refine((value) => Buffer.from(value, 'utf8').toString('utf8') === value);
+
 const relative = z
   .string()
   .min(1)
@@ -58,8 +62,10 @@ const relative = z
       !path.posix.isAbsolute(value) &&
       value.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
   );
+
 const fileSchema = z.strictObject({ path: relative, before: text.nullable(), after: text });
 const dependencySchema = z.strictObject({ path: relative, bytes: text.nullable() });
+
 const planSchema = z.strictObject({
   schema: z.literal('VidaProjectUpgradePlan/v1'),
   operation_id: id,
@@ -78,6 +84,7 @@ const planSchema = z.strictObject({
   dependencies: z.array(dependencySchema).min(1).max(256),
   files: z.array(fileSchema).min(7).max(256),
 });
+
 const operationSchema = z.strictObject({
   schema: z.literal('VidaProjectUpgradeOperation/v1'),
   revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -131,11 +138,15 @@ const operationSchema = z.strictObject({
     .nullable(),
   activation: text.nullable(),
 });
+
 export type ProjectUpgradePlan = z.infer<typeof planSchema>;
+
 export type ProjectUpgradeOperation = z.infer<typeof operationSchema>;
+
 const validatedOperations = new WeakSet<object>();
 let originalConfiguration: { bytes: string; config: ReturnType<typeof validateRuntimeConfig> } | undefined;
 // One process-local marker for a pure closure; no files, live ownership or authority are cached.
+
 let verifiedArtifactPlanDigest: string | null = null;
 
 function requireUpgrade(condition: unknown, message: string): asserts condition {
@@ -144,10 +155,13 @@ function requireUpgrade(condition: unknown, message: string): asserts condition 
 
 function image(access: SafeRepositoryAccess, file: string): string | null {
   const observation = repositoryReadOnlyObservation(access);
+
   if (!observation.fileExists(file, label)) {
     requireUpgrade(!observation.fileExists(file, label), 'target appeared during observation');
+
     return null;
   }
+
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(observation.readBytes(file, label));
 }
 
@@ -156,6 +170,7 @@ function bundleDigest(): string {
   const read = access.readVerifiedCaptureBytes ?? access.readBytes;
   const prefix = 'runtime-package/';
   const files = runtimePackageCodePaths('runtime-package', access);
+
   return canonicalJsonDigest(
     files.map((file) => ({
       path: file,
@@ -167,10 +182,12 @@ function bundleDigest(): string {
 function originalConfig(plan: ProjectUpgradePlan) {
   const source = plan.dependencies.find((entry) => entry.path === LEGACY_RUNTIME_CONFIGURATION_PATH);
   requireUpgrade(source?.bytes !== null && source?.bytes !== undefined, 'original configuration is missing');
+
   if (originalConfiguration?.bytes === source.bytes) return originalConfiguration.config;
   // Only exact original YAML data is memoized; filesystem, bundle and Host proofs stay live.
   const config = freezeJsonValue(validateRuntimeConfig(parseRuntimeConfigDocument(source.bytes)));
   originalConfiguration = { bytes: source.bytes, config };
+
   return config;
 }
 
@@ -211,6 +228,7 @@ export function validateProjectUpgradeOperation(value: unknown): ProjectUpgradeO
     'duplicate dependency',
   );
   const config = originalConfig(plan);
+
   if (operation.initial_database !== null) {
     requireUpgrade(plan.database_mode === 'fresh', 'existing storage cannot receive an empty image');
     const initial = validateInitialWorkspaceDatabaseImage(operation.initial_database);
@@ -220,6 +238,7 @@ export function validateProjectUpgradeOperation(value: unknown): ProjectUpgradeO
       'initial database belongs to another intent',
     );
   }
+
   if (operation.existing_database !== null) {
     requireUpgrade(plan.database_mode === 'existing', 'fresh storage cannot contain a merged image');
     operation.existing_database = validateUnifiedDatabaseImage(operation.existing_database);
@@ -231,6 +250,7 @@ export function validateProjectUpgradeOperation(value: unknown): ProjectUpgradeO
       'existing image is bound to another operation',
     );
   }
+
   requireUpgrade(
     config.repository.repository_id === plan.repository_id &&
       canonicalJson(config.projects.map((entry) => entry.project_id).sort()) === canonicalJson(plan.project_ids),
@@ -242,6 +262,7 @@ export function validateProjectUpgradeOperation(value: unknown): ProjectUpgradeO
   assertActivationProgress(operation);
   const frozen = freezeJsonValue(operation);
   validatedOperations.add(frozen);
+
   return frozen;
 }
 
@@ -256,16 +277,20 @@ function assertPreparedArtifactClosure(
   requireUpgrade(prepared.input_digest === plan.input_digest, 'prepared configuration binding differs');
   requireUpgrade(plan.files.length === prepared.files.length, 'prepared artifact inventory differs');
   const originalPolicy = plan.dependencies.find((entry) => entry.path === 'AGENTS.md')?.bytes;
+
   for (const [index, output] of prepared.files.entries()) {
     const file = plan.files[index]!;
     requireUpgrade(
       file.path === output.path && file.after === output.after,
       'prepared output differs from the bundle converter',
     );
+
     const allowed =
       file.path === 'AGENTS.md' ? file.before === originalPolicy : file.before === null || file.before === file.after;
+
     requireUpgrade(allowed, 'existing artifact conflicts with legacy upgrade');
   }
+
   verifiedArtifactPlanDigest = verifiedPlanDigest;
 }
 
@@ -284,7 +309,9 @@ function assertActivationProgress(operation: ProjectUpgradeOperation): void {
     'unknown_retirement',
     'completed',
   ];
+
   requireUpgrade(closure.includes(operation.phase) === (operation.activation !== null), 'activation state differs');
+
   if (operation.activation === null) return;
   requireUpgrade(operation.next_file === operation.plan.files.length, 'activation requires the complete file closure');
   const value: unknown = JSON.parse(operation.activation);
@@ -316,6 +343,7 @@ function assertStorageProgress(operation: ProjectUpgradeOperation): void {
     fresh || (operation.initial_database === null && operation.staging_identity === null),
     'existing storage cannot receive bootstrap effects',
   );
+
   if (!fresh) {
     requireUpgrade(
       (operation.existing_database !== null) ===
@@ -330,16 +358,20 @@ function assertStorageProgress(operation: ProjectUpgradeOperation): void {
         ].includes(operation.storage_phase),
       'existing merge image differs from journal phase',
     );
+
     const mergeStaged = ['merge_staged', 'merge_moving', 'merge_published', 'merge_unknown_move'].includes(
       operation.storage_phase,
     );
+
     requireUpgrade(mergeStaged === (operation.staging_identity !== null), 'existing staging identity differs');
     requireUpgrade(
       ['planned', 'fenced'].includes(operation.phase) || operation.storage_phase === 'merge_published',
       'configuration requires a prepared existing merge image',
     );
+
     return;
   }
+
   requireUpgrade(operation.existing_database === null, 'fresh storage cannot contain an existing merge image');
   requireUpgrade(
     operation.storage_phase === 'absent' || operation.initial_database !== null,
@@ -347,6 +379,7 @@ function assertStorageProgress(operation: ProjectUpgradeOperation): void {
   );
   const staged = ['staged', 'moving', 'published', 'unknown_move'].includes(operation.storage_phase);
   requireUpgrade(staged === (operation.staging_identity !== null), 'staging identity differs from storage phase');
+
   if (operation.staging_identity !== null)
     requireUpgrade(
       operation.staging_identity.size === operation.initial_database?.size &&
@@ -367,6 +400,7 @@ function assertPublicationProgress(operation: ProjectUpgradeOperation): void {
       operation.next_file === 0,
     'unfenced publication progress',
   );
+
   if (operation.phase.startsWith('intent') || operation.phase === 'unknown_intent_move')
     requireUpgrade(
       ['existing', 'absent'].includes(operation.storage_phase),
@@ -385,6 +419,7 @@ function assertPublicationProgress(operation: ProjectUpgradeOperation): void {
 
 export function projectUpgradeFenceBinding(operation: ProjectUpgradeOperation): MaintenanceFenceBinding {
   const current = validateProjectUpgradeOperation(operation);
+
   return freezeJsonValue({
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: current.plan.project_ids,
@@ -416,6 +451,7 @@ function readOperation(
     operation.plan.operation_id === operationId && operation.plan.repository_root === access.repository_root,
     'foreign operation or repository',
   );
+
   return { bytes, operation };
 }
 
@@ -426,6 +462,7 @@ function assertDependencies(access: SafeRepositoryAccess, plan: ProjectUpgradePl
       canonicalJson(plan.dependencies.map((entry) => entry.path)),
     'local instruction inventory changed',
   );
+
   for (const entry of plan.dependencies) {
     const current = image(access, entry.path);
     const output = plan.files.find((file) => file.path === entry.path && file.before === entry.bytes);
@@ -446,6 +483,7 @@ function assertUpgradeOwner(
     'trusted configured Host owner required',
   );
   store.assertWorkingRepositoryRoot(access.repository_root);
+
   if (operation.plan.database_mode === 'existing') store.assertConfiguredDatabase(originalConfig(operation.plan));
   else {
     requireUpgrade(
@@ -461,6 +499,7 @@ function assertUpgradeOwner(
       operation.initial_database.binding,
     );
   }
+
   assertDependencies(access, operation.plan);
   requireUpgrade(bundleDigest() === operation.plan.bundle_digest, 'executing bundle changed');
 }
@@ -475,6 +514,7 @@ function assertRetainedUpgradeFence(
     'same-operation maintenance fence required',
   );
   const receipt = { fence, token: operation.plan.token };
+
   if (fence.status === 'held') store.assertMaintenanceFence(receipt);
   else {
     requireUpgrade(
@@ -485,6 +525,7 @@ function assertRetainedUpgradeFence(
     );
     store.assertReleasedMaintenanceFence(receipt);
   }
+
   return receipt;
 }
 
@@ -496,11 +537,13 @@ export function assertProjectInitializationUpgradeOwner(
 ): void {
   const access = requireSafeRepositoryAccess(repositoryRoot);
   requireUpgrade(!access.fileExists(PROJECT_UPGRADE_OPERATION_PATH, label), 'upgrade is not retired');
+
   const operation = readOperation(
     access,
     receipt.operation_id,
     projectUpgradeHistoryPath(receipt.operation_id),
   ).operation;
+
   requireUpgrade(operation.phase === 'completed', 'completed upgrade required');
   assertUpgradeOwner(access, store, operation);
   const fence = assertRetainedUpgradeFence(store, operation);
@@ -515,6 +558,7 @@ export function assertProjectInitializationUpgradeOwner(
     projectInitializationIdentityDigest(receipt) === validateProjectActivation(activation).receipt_identity_digest,
     'initialization identity differs from activation',
   );
+
   for (const file of operation.plan.files) {
     if (file.path !== PROJECT_INITIALIZATION_PATH)
       requireUpgrade(image(access, file.path) === file.after, 'initialization artifact changed');

@@ -36,12 +36,15 @@ function fixtureRoot(repositoryLayout = false): string {
   const base = mkdtempSync(path.join(os.tmpdir(), 'quality-input-projections-'));
   temporaryRoots.push(base);
   const root = repositoryLayout ? path.join(base, 'packages/agent') : base;
+
   const write = (relative: string, contents = 'fixture\n'): void => {
     const file = path.join(root, relative);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, contents);
   };
+
   write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
+
   for (const source of [
     'src/host-state.ts',
     'src/lifecycle/lifecycle-state.ts',
@@ -52,17 +55,20 @@ function fixtureRoot(repositoryLayout = false): string {
     write(source, 'export const fixture = true;\n');
   write('bin/cli-metadata.ts', 'export const fixture = true;\n');
   write('tests/fixture.test.mjs', "test('inert fixture', () => {});\n");
+
   for (const file of [...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts'])
     if (file !== 'package.json') write(file);
   write('schemas/fixture.schema.json', '{}\n');
   write('templates/fixture.template.yaml', 'fixture: true\n');
   write('instructions/fixture.md', 'fixture\n');
+
   return root;
 }
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
 async function expectRejected(action: () => Promise<unknown>, expected: RegExp): Promise<void> {
   await expectRejection(Promise.resolve().then(action), expected);
 }
@@ -93,12 +99,14 @@ describe('final quality input projections', () => {
 
   test('admits only the four repository context inputs through canonical captured paths', () => {
     const root = path.resolve('/synthetic/repository/packages/agent');
+
     for (const file of contextFiles) {
       const actual = path.resolve(root, '../..', file);
       const logical = `_repository/test-context/${file}`;
       expect(canonicalCapturedModulePath(root, actual)).toBe(logical);
       expect(capturedModuleAbsolutePath(root, logical)).toBe(actual);
     }
+
     for (const file of ['.vida/config.json', '.agent/work/history.json', 'package.json', '../AGENTS.md'])
       expect(() => capturedModuleAbsolutePath(root, `_repository/test-context/${file}`)).toThrow();
     expect(canonicalCapturedModulePath(root, path.resolve(root, '../../.agent/work/history.json'))).toBeNull();
@@ -112,13 +120,16 @@ describe('final quality input projections', () => {
     const repositoryRoot = path.resolve(root, '../..');
     writeFileSync(path.join(root, 'tests/configured-context.ts'), 'export const context = true;\n');
     writeFileSync(path.join(root, 'tests/fixture.test.mjs'), "import './configured-context.ts';\n");
+
     for (const file of contextFiles) {
       const absolute = path.join(repositoryRoot, file);
       mkdirSync(path.dirname(absolute), { recursive: true });
       writeFileSync(absolute, `captured ${file}\n`);
     }
+
     const selection = { coverage: [], mutation: [], guard: [] };
     const before = await qualityInputProjections(root, selection);
+
     for (const owner of [before.coverage, before.mutation, before.guard]) {
       for (const file of contextFiles) {
         const logical = `_repository/test-context/${file}`;
@@ -128,8 +139,10 @@ describe('final quality input projections', () => {
         });
         expect(owner.input_bytes[logical]?.toString()).toBe(`captured ${file}\n`);
       }
+
       expect(owner.test_selection.tests).toEqual(['tests/fixture.test.mjs']);
     }
+
     writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'changed context\n');
     const after = await qualityInputProjections(root, selection);
     expect(after.mutation.tool_fingerprint).not.toBe(before.mutation.tool_fingerprint);
@@ -142,12 +155,14 @@ describe('final quality input projections', () => {
 
   test('captures the complete execution image beside the unchanged focused numeric selection', async () => {
     const root = fixtureRoot();
+
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'execution-image',
       sources: ['src/host-state.ts'],
       tests: ['tests/fixture.test.mjs'],
     };
+
     for (const [file, value] of [
       ['tsconfig.json', '{"compilerOptions":{"strict":true}}\n'],
       ['tsconfig.checked-js.json', '{"extends":"./bin/tsconfig.json"}\n'],
@@ -174,6 +189,7 @@ describe('final quality input projections', () => {
     expect(image.tool_inputs.map(({ path: file }) => file)).toContain('src/lifecycle/lifecycle-state.ts');
     expect(image.tool_inputs.map(({ path: file }) => file)).toContain('bin/cli-metadata.ts');
     expect(image.tool_inputs.map(({ path: file }) => file)).not.toContain('src/host-state.ts');
+
     for (const file of [
       'tsconfig.json',
       'tsconfig.checked-js.json',
@@ -189,6 +205,7 @@ describe('final quality input projections', () => {
         sha256: createHash('sha256').update(bytes!).digest('hex'),
       });
     }
+
     expect(ordinary.tool_inputs.map(({ path: file }) => file)).not.toContain('bin/tsconfig.json');
     expect(sdkFormationInputDigestsFromQualityCapture(image)).toBeNull();
     await expectRejected(() => restoreSdkFormationInputsFromQualityCapture(root, image, []), /non-SDK/u);
@@ -209,6 +226,7 @@ describe('final quality input projections', () => {
     );
 
     const linked = fixtureRoot();
+
     for (const file of [
       'tsconfig.checked-js.json',
       'bin/tsconfig.json',
@@ -220,6 +238,7 @@ describe('final quality input projections', () => {
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, 'fixture\n');
     }
+
     symlinkSync(path.join(linked, 'src/host-state.ts'), path.join(linked, 'tsconfig.json'));
     await expectRejected(
       () =>
@@ -235,17 +254,20 @@ describe('final quality input projections', () => {
 
   test('restores the exact SDK formation snapshot from image path and digest rows', async () => {
     const root = fixtureRoot();
+
     const write = (file: string, contents: string | Buffer): void => {
       const target = path.join(root, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, contents);
     };
+
     write('tests/sdk-package-compatibility.test.ts', "test('sdk fixture', () => {});\n");
     write('package.json', JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' } }));
     write('bun.lock', 'fixture lock\n');
     write('.bun-version', `${Bun.version}\n`);
     write('bunfig.toml', '[install]\n');
     write('tooling/build-package.ts', 'export const fixture = true;\n');
+
     for (const file of [
       'tsconfig.json',
       'tsconfig.checked-js.json',
@@ -256,12 +278,15 @@ describe('final quality input projections', () => {
     ])
       write(file, '{}\n');
     const sdkInputs = await captureSdkFormationInputs(root);
+
     const outputRows = expectedJavascriptFiles.map((member) => {
       const file = `dist/src/${member}`;
       const bytes = Buffer.from('export const fixture = true;\n');
       write(file, bytes);
+
       return { path: file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
     });
+
     write(
       'dist/sdk-formation.json',
       JSON.stringify({
@@ -284,14 +309,18 @@ describe('final quality input projections', () => {
           'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
       }),
     );
+
     const image = await executionImageQualityInputs(root, [], {
       mode: 'focused-diagnostic',
       contour: 'sdk-image-roundtrip',
       sources: ['src/host-state.ts'],
       tests: ['tests/sdk-package-compatibility.test.ts'],
     });
+
     const rows = sdkFormationInputDigestsFromQualityCapture(image);
+
     if (!rows) throw new Error('SDK image capture omitted its formation path and digest rows.');
+
     const rehydrated = {
       ...image,
       sources: image.sources.map((entry) => ({ ...entry })),
@@ -302,6 +331,7 @@ describe('final quality input projections', () => {
         Object.entries(image.input_bytes).map(([file, bytes]) => [file, Buffer.from(bytes)]),
       ),
     };
+
     await restoreSdkFormationInputsFromQualityCapture(root, rehydrated, rows);
     expect([...sdkFormationInputsFromQualityCapture(rehydrated).selectedInputs.keys()]).toEqual([...sdkInputs.keys()]);
     await expectRejected(
@@ -328,15 +358,19 @@ describe('final quality input projections', () => {
     const root = fixtureRoot(true);
     const snapshot = path.join(root, 'coverage/bun-unified/runs/fixture/snapshot');
     const files = ['_repository/test-context/AGENTS.md', '_repository/tooling/agent/fixture.ts'];
+
     for (const file of files) {
       const absolute = path.join(snapshot, file);
       mkdirSync(path.dirname(absolute), { recursive: true });
       writeFileSync(absolute, `retained ${file}\n`);
     }
+
     const captured = await readQualityInputs(snapshot, files, 'snapshot');
     expect([...captured.keys()].sort()).toEqual([...files].sort());
+
     for (const file of files) expect(captured.get(file)?.toString()).toBe(`retained ${file}\n`);
     await expectRejected(() => readQualityInputs(snapshot, files), /outside admitted roots/u);
+
     for (const file of ['../escape', '_repository/test-context/.vida/config.json'])
       await expectRejected(() => readQualityInputs(snapshot, [file], 'snapshot'), /malformed|outside admitted roots/u);
     const linked = path.join(snapshot, files[0]!);
@@ -352,10 +386,12 @@ describe('final quality input projections', () => {
       tool_inputs: [{ path: 'tooling/bun-coverage-evidence.ts', sha256: 'c'.repeat(64) }],
       test_selection: { mode: 'full-current-test-set' as const, tests: ['tests/sdk-package-compatibility.test.ts'] },
     };
+
     const currentSelection = {
       mode: 'full-current-test-set' as const,
       tests: ['tests/sdk-package-compatibility.test.ts', 'tests/new-case.test.ts'],
     };
+
     const current = {
       sources: anchor.sources,
       test_inputs: [
@@ -371,16 +407,19 @@ describe('final quality input projections', () => {
       ],
       test_selection: currentSelection,
     };
+
     const changes: CoverageReviewGitChange[] = [
       { status: 'A', path: 'tests/helpers/new-fixture.ts' },
       { status: 'A', path: 'tests/new-case.test.ts' },
       { status: 'M', path: 'src/current.ts' },
     ];
+
     const discovered = coverageReviewInputPaths(anchor, changes, current);
     expect(discovered).toMatchObject({
       added_tests: ['tests/helpers/new-fixture.ts', 'tests/new-case.test.ts'],
       selected_tests: ['tests/sdk-package-compatibility.test.ts', 'tests/new-case.test.ts'],
     });
+
     for (const file of [
       'tooling/coverage-run-outcome.ts',
       'tsconfig.json',
@@ -388,6 +427,7 @@ describe('final quality input projections', () => {
       ...expectedJavascriptFiles.map((file) => 'dist/src/' + file),
     ])
       expect(discovered.added_tools).toContain(file);
+
     for (const file of [
       'src/current.ts',
       'tests/helpers/new-fixture.ts',
@@ -424,6 +464,7 @@ describe('final quality input projections', () => {
         tests: ['tests/deleted.test.ts', 'tests/modified.test.ts', 'tests/renamed-old.test.ts'],
       },
     };
+
     const current = {
       sources: [
         { path: 'src/added.ts', sha256: '9'.repeat(64) },
@@ -450,6 +491,7 @@ describe('final quality input projections', () => {
         tests: ['tests/added.test.ts', 'tests/modified.test.ts', 'tests/renamed-new.test.ts'],
       },
     };
+
     const changes = [
       { status: 'A' as const, path: 'src/added.ts' },
       { status: 'M' as const, path: 'src/modified.ts' },
@@ -560,6 +602,7 @@ describe('final quality input projections', () => {
       ],
       test_selection: { mode: 'full-current-test-set' as const, tests: ['tests/sdk-package-compatibility.test.ts'] },
     };
+
     const current = {
       sources: [],
       test_inputs: [],
@@ -621,22 +664,26 @@ describe('final quality input projections', () => {
         },
       ),
     ).toThrow('requires a current test selection');
+
     const anchor = {
       sources: [],
       test_inputs: [{ path: 'tests/old.test.ts', sha256: 'a'.repeat(64) }],
       tool_inputs: coverageToolInputs.map((file) => ({ path: file, sha256: 'b'.repeat(64) })),
       test_selection: { mode: 'full-current-test-set' as const, tests: ['tests/old.test.ts'] },
     };
+
     const current = {
       ...anchor,
       test_inputs: [...anchor.test_inputs, { path: 'tests/new.test.ts', sha256: 'c'.repeat(64) }],
       test_selection: { mode: 'full-current-test-set' as const, tests: ['tests/new.test.ts', 'tests/old.test.ts'] },
     };
+
     const changes: CoverageReviewGitChange[] = [
       { status: 'A', path: 'tests/new.test.ts' },
       { status: 'M', path: 'tests/old.test.ts' },
       { status: 'M', path: 'README.md' },
     ];
+
     const result = coverageReviewInputPaths(anchor, changes, current);
     expect(result.added_tests).toEqual(['tests/new.test.ts']);
     expect(result.added_tools).toEqual([]);
@@ -693,6 +740,7 @@ describe('final quality input projections', () => {
     const declarationPaths = ['word', 'edge-name', 'nested.name', 'їм’я'].flatMap((name) =>
       ['ts', 'mts', 'cts'].map((extension) => `tooling/${name}.d.${extension}`),
     );
+
     const runtimePaths = [
       'src/run.ts',
       'tests/edge-name.test.ts',
@@ -700,12 +748,15 @@ describe('final quality input projections', () => {
       'schemas/input.json',
       'assets/probe.svg',
     ];
+
     const entries = (paths: string[]) => paths.map((file) => ({ path: file, sha256: '0'.repeat(64) }));
+
     const inputs = {
       sources: entries(runtimePaths.slice(0, 1)),
       test_inputs: entries(runtimePaths.slice(1, 2)),
       tool_inputs: entries([...declarationPaths, ...runtimePaths.slice(2), 'tooling/no-extension']),
     };
+
     expect(capturedModuleInputs(inputs)).toEqual(
       entries(runtimePaths).sort((left, right) => left.path.localeCompare(right.path)),
     );
@@ -718,14 +769,17 @@ describe('final quality input projections', () => {
 
   test('projects disjoint measured Source and tool inputs from one shared guard capture', async () => {
     const root = fixtureRoot();
+
     const projections = await qualityInputProjections(root, {
       coverage: ['tooling/coverage-gate.ts'],
       mutation: [...mutationToolInputs, ...coverageToolInputs, ...mutationToolInputs],
       guard: [...mutationToolInputs, 'tooling/quality-final.ts'],
     });
+
     for (const name of ['coverage', 'mutation', 'guard'] as const)
       expect(projections[name].sources.map(({ path: file }) => file)).toContain('bin/cli-metadata.ts');
     const contractPaths = ['schemas/fixture.schema.json', 'templates/fixture.template.yaml', 'instructions/fixture.md'];
+
     const expectedPaths = {
       coverage: [...new Set([...coverageToolInputs, 'tooling/coverage-gate.ts', ...contractPaths])].sort(),
       mutation: [...new Set([...coverageToolInputs, ...mutationToolInputs, ...contractPaths])].sort(),
@@ -733,6 +787,7 @@ describe('final quality input projections', () => {
         ...new Set([...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts', ...contractPaths]),
       ].sort(),
     };
+
     for (const name of ['coverage', 'mutation', 'guard'] as const) {
       const numericSources = new Set(projections[name].sources.map(({ path: file }) => file));
       expect(qualityFingerprint(projections[name])).toMatch(/^[0-9a-f]{64}$/u);
@@ -746,9 +801,11 @@ describe('final quality input projections', () => {
       expect(new Set(projections[name].tool_inputs.map(({ path: file }) => file)).size).toBe(
         projections[name].tool_inputs.length,
       );
+
       for (const directory of ['schemas/', 'templates/', 'instructions/'])
         expect(projections[name].tool_inputs.some(({ path: file }) => file.startsWith(directory))).toBe(true);
     }
+
     expect(Object.isFrozen(projections)).toBe(true);
     expect(Object.isFrozen(projections.guard)).toBe(true);
     expect(Object.isFrozen(projections.guard.tool_inputs)).toBe(true);
@@ -756,14 +813,18 @@ describe('final quality input projections', () => {
     expect(projections.coverage.input_bytes['tooling/coverage-gate.ts']).toBe(
       projections.guard.input_bytes['tooling/coverage-gate.ts'],
     );
+
     const sharedPaths = Object.keys(projections.coverage.input_bytes).filter(
       (file) => file in projections.mutation.input_bytes && file in projections.guard.input_bytes,
     );
+
     expect(sharedPaths.length).toBeGreaterThan(0);
+
     for (const file of sharedPaths) {
       expect(projections.coverage.input_bytes[file]).toBe(projections.mutation.input_bytes[file]);
       expect(projections.mutation.input_bytes[file]).toBe(projections.guard.input_bytes[file]);
     }
+
     expect(projections.guard).not.toHaveProperty('status');
     expect(projections.guard).not.toHaveProperty('qualification');
   });
@@ -785,11 +846,13 @@ describe('final quality input projections', () => {
       mutation: [],
       guard: [],
     });
+
     for (const name of ['coverage', 'mutation', 'guard'] as const) {
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-runtime.ts');
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-leaf.ts');
       expect(projections[name].module_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-leaf.ts');
     }
+
     expect(projections.coverage.input_bytes['tooling/discovered-leaf.ts']).toBe(
       projections.mutation.input_bytes['tooling/discovered-leaf.ts'],
     );
@@ -828,15 +891,19 @@ describe('final quality input projections', () => {
       sources: [source],
       tests: [testFile],
     });
+
     expect(inputs.sources.map(({ path: file }) => file)).toEqual([source]);
     expect(inputs.tests).toEqual([testFile]);
+
     for (const file of [dispatcher, dependency, protectedInit]) {
       const sha256 = createHash('sha256')
         .update(readFileSync(path.join(root, file)))
         .digest('hex');
+
       expect(inputs.tool_inputs).toContainEqual({ path: file, sha256 });
       expect(inputs.module_inputs).toContainEqual({ path: file, sha256 });
     }
+
     expect(inputs.input_bytes[unrelated]).toBeUndefined();
     expect(inputs.input_bytes[initWorker]).toBeUndefined();
   });
@@ -911,14 +978,17 @@ describe('final quality input projections', () => {
     ['CRLF', '\r\n'],
   ] as const)('scans CLI imports after a hashbang while preserving captured %s bytes', async (_label, lineEnding) => {
     const root = fixtureRoot();
+
     const cliBytes = Buffer.from(
       `#!/usr/bin/env node${lineEnding}import { leaf } from '../tooling/hashbang-leaf.ts';${lineEnding}export { leaf };${lineEnding}`,
     );
+
     writeFileSync(path.join(root, 'tests/fixture.test.mjs'), "import '../bin/vida-agent.ts';\n");
     writeFileSync(path.join(root, 'bin/vida-agent.ts'), cliBytes);
     writeFileSync(path.join(root, 'tooling/hashbang-leaf.ts'), 'export const leaf = true;\n');
 
     const projections = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+
     for (const name of ['coverage', 'mutation', 'guard'] as const) {
       const inputs = projections[name];
       const cli = inputs.sources.find(({ path: file }) => file === 'bin/vida-agent.ts');
@@ -929,6 +999,7 @@ describe('final quality input projections', () => {
       expect(cli?.sha256).toBe(createHash('sha256').update(cliBytes).digest('hex'));
       expect(inputs.module_inputs.map(({ path: file }) => file)).toContain('tooling/hashbang-leaf.ts');
     }
+
     expect(projections.coverage.input_bytes['bin/vida-agent.ts']).toBe(
       projections.mutation.input_bytes['bin/vida-agent.ts'],
     );
@@ -941,12 +1012,15 @@ describe('final quality input projections', () => {
     const repository = mkdtempSync(path.join(os.tmpdir(), 'quality-repository-tooling-'));
     temporaryRoots.push(repository);
     const root = path.join(repository, 'packages/agent');
+
     const write = (relative: string, contents = 'fixture\n'): void => {
       const file = path.join(root, relative);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, contents);
     };
+
     write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
+
     for (const source of [
       'src/host-state.ts',
       'src/lifecycle/lifecycle-state.ts',
@@ -960,6 +1034,7 @@ describe('final quality input projections', () => {
       'tests/fixture.test.mjs',
       "import { assurance } from '../../../tooling/agent/release-assurance.ts';\ntest('repository tool', () => expect(assurance).toBe(true));\n",
     );
+
     for (const file of [...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts'])
       if (file !== 'package.json') write(file);
     write('schemas/fixture.schema.json', '{}\n');
@@ -976,6 +1051,7 @@ describe('final quality input projections', () => {
     writeFileSync(computedPathAdapter, computedPathAdapterBytes);
 
     const projections = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+
     for (const name of ['coverage', 'mutation', 'guard'] as const) {
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain(
         '_repository/tooling/agent/release-assurance.ts',
@@ -1001,6 +1077,7 @@ describe('final quality input projections', () => {
     temporaryRoots.push(repository);
     const root = path.join(repository, 'packages/agent');
     const packageFixture = fixtureRoot();
+
     for (const source of [
       'package.json',
       'src/host-state.ts',
@@ -1026,6 +1103,7 @@ describe('final quality input projections', () => {
           : readFileSync(path.join(packageFixture, source)),
       );
     }
+
     await expectRejected(
       () => qualityInputProjections(root, { coverage: [], mutation: [], guard: [] }),
       /outside admitted package roots|unadmitted repository/u,
@@ -1050,6 +1128,7 @@ describe('final quality input projections', () => {
 
   test('captures mutation runner dependencies without borrowing unrelated test imports or SDK artifacts', async () => {
     const root = fixtureRoot();
+
     try {
       writeFileSync(
         path.join(root, 'tooling/mutation-command-runner.ts'),
@@ -1062,12 +1141,14 @@ describe('final quality input projections', () => {
         path.join(root, 'tests/unselected.test.ts'),
         "import '../tooling/mutation-limits.ts';\ntest('unselected', () => {});\n",
       );
+
       const selection = {
         mode: 'focused-diagnostic' as const,
         contour: 'fixture-contour',
         sources: ['src/host-state.ts'],
         tests: ['tests/fixture.test.mjs'],
       };
+
       const before = await qualityInputs(root, mutationToolInputs, selection);
       expect(before.input_bytes[dependency]).toEqual(original);
       expect(before.tool_inputs.filter(({ path: file }) => file === dependency)).toEqual([
@@ -1096,6 +1177,7 @@ describe('final quality input projections', () => {
     const root = fixtureRoot();
     const cliMetadataInputs = ['bin/cli-error-properties.ts', 'bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'];
     const toolBytes = Buffer.from('export const metadata = true;\n');
+
     for (const file of cliMetadataInputs) writeFileSync(path.join(root, file), toolBytes);
     writeFileSync(
       path.join(root, 'tests/fixture.test.mjs'),
@@ -1116,12 +1198,14 @@ describe('final quality input projections', () => {
       sources: ['src/host-state.ts'],
       tests: ['tests/fixture.test.mjs'],
     });
+
     const otherTest = await coverageInputs(root, {
       mode: 'focused-diagnostic',
       contour: 'fixture-contour',
       sources: ['src/host-state.ts'],
       tests: ['tests/other.test.ts'],
     });
+
     const otherSource = await coverageInputs(root, {
       mode: 'focused-diagnostic',
       contour: 'fixture-contour',
@@ -1137,12 +1221,14 @@ describe('final quality input projections', () => {
     });
     expect(selected.sources.map(({ path: file }) => file)).toEqual(['src/host-state.ts']);
     const toolSha256 = createHash('sha256').update(toolBytes).digest('hex');
+
     for (const file of cliMetadataInputs) {
       const identity = { path: file, sha256: toolSha256 };
       expect(selected.tool_inputs).toContainEqual(identity);
       expect(selected.module_inputs).toContainEqual(identity);
       expect(selected.input_bytes[file]).toEqual(toolBytes);
     }
+
     expect(selected.tests).toEqual(['tests/fixture.test.mjs']);
     expect(selected.test_inputs.map(({ path: file }) => file)).toEqual([
       'tests/fixture.test.mjs',
@@ -1170,12 +1256,14 @@ describe('final quality input projections', () => {
     );
     const original = Buffer.from('# Maintained fixture package data\n');
     writeFileSync(path.join(root, 'TESTING.md'), original);
+
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'fixture-data-input',
       sources: ['src/host-state.ts'],
       tests: ['tests/fixture.test.mjs'],
     };
+
     try {
       const unrelated = await coverageInputs(root, selection);
       expect(unrelated.input_bytes['TESTING.md']).toBeUndefined();
@@ -1223,24 +1311,29 @@ describe('final quality input projections', () => {
     const helper = path.join(root, reader);
     mkdirSync(path.dirname(helper), { recursive: true });
     writeFileSync(helper, 'export const fixture = true;\n');
+
     for (const file of files) {
       const target = path.join(root, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, '# Original fixture data\n');
     }
+
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'copied-fixture-data',
       sources: ['src/host-state.ts'],
       tests: ['tests/fixture.test.mjs'],
     };
+
     try {
       const unrelated = await coverageInputs(root, selection);
+
       for (const file of files) expect(unrelated.input_bytes[file]).toBeUndefined();
       writeFileSync(path.join(root, selection.tests[0]!), `import './${reader.slice('tests/'.length)}';\n`);
       const before = await coverageInputs(root, selection);
       expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
       expect(before.tests).toEqual(selection.tests);
+
       for (const file of files) {
         expect(before.input_bytes[file]?.toString()).toBe('# Original fixture data\n');
         expect(before.tool_inputs.filter((entry) => entry.path === file)).toHaveLength(1);
@@ -1269,11 +1362,13 @@ describe('final quality input projections', () => {
     mkdirSync(path.join(root, 'docs'));
     const shared = Buffer.alloc(4 * 1024 * 1024);
     const byteBound = new Map<string, Buffer>([[helper, module]]);
+
     for (let index = 0; index < 31; index++) byteBound.set(`src/retained-${index}.ts`, shared);
     byteBound.set('src/remaining.ts', shared.subarray(module.byteLength));
     await expectRejected(() => captureRuntimeInputClosure(root, [helper], [], [], byteBound), /aggregate byte limit/u);
     expect(byteBound.has('TESTING.md')).toBe(false);
     const pathBound = new Map<string, Buffer>([[helper, module]]);
+
     for (let index = 1; index < 20000; index++) pathBound.set(`src/retained-${index}.ts`, module);
     await expectRejected(() => captureRuntimeInputClosure(root, [helper], [], [], pathBound), /path limit/u);
     expect(pathBound.has('TESTING.md')).toBe(false);
@@ -1281,6 +1376,7 @@ describe('final quality input projections', () => {
 
   test('captures the contained controller fixture without widening to docs', async () => {
     const root = fixtureRoot();
+
     try {
       const selection = {
         mode: 'focused-diagnostic' as const,
@@ -1288,6 +1384,7 @@ describe('final quality input projections', () => {
         sources: ['src/host-state.ts'],
         tests: ['tests/fixture.test.mjs'],
       };
+
       const helper = 'tests/contained-controller-fixture.ts';
       const testing = 'TESTING.md';
       const initCore = 'bin/init-core.ts';
@@ -1304,10 +1401,12 @@ describe('final quality input projections', () => {
       const before = await coverageInputs(root, selection);
       expect(before.sources.map((entry) => entry.path)).toEqual(selection.sources);
       expect(before.tests).toEqual(selection.tests);
+
       for (const file of [testing, initCore]) {
         expect(before.module_inputs.filter((entry) => entry.path === file)).toHaveLength(1);
         expect(before.tool_inputs.filter((entry) => entry.path === file)).toHaveLength(1);
       }
+
       for (const file of [
         'schemas/fixture.schema.json',
         'templates/fixture.template.yaml',
@@ -1316,6 +1415,7 @@ describe('final quality input projections', () => {
         expect(before.input_bytes[file]?.equals(readFileSync(path.join(root, file)))).toBe(true);
         expect(before.tool_inputs.map(({ path: input }) => input)).toContain(file);
       }
+
       expect(before.input_bytes[catalog]).toBeUndefined();
       expect(before.tool_inputs.map(({ path: input }) => input)).not.toContain(catalog);
       writeFileSync(path.join(root, catalog), 'changed, still irrelevant\n');
@@ -1349,9 +1449,11 @@ describe('final quality input projections', () => {
     const leaf = 'src/contracts/computed-leaf.ts';
     const data = 'src/contracts/computed-data.json';
     mkdirSync(path.join(root, 'src/contracts'));
+
     const subjectBytes = Buffer.from(
       "import './computed-leaf.ts';\nimport './computed-data.json';\nexport const subject = true;\n",
     );
+
     writeFileSync(path.join(root, subject), subjectBytes);
     writeFileSync(path.join(root, leaf), "import './envelopes.ts';\nexport const leaf = true;\n");
     writeFileSync(path.join(root, data), '{"enabled":true}\n');
@@ -1359,17 +1461,20 @@ describe('final quality input projections', () => {
       path.join(root, testPath),
       "const subject = ['..', 'src', 'contracts', 'envelopes.ts'].join('/'); void require(subject);\ntest('computed root', () => {});\n",
     );
+
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'computed-root-fixture',
       sources: ['src/host-state.ts'],
       tests: [testPath],
     };
+
     try {
       const before = await coverageInputs(root, selection);
       expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
       expect(before.tests).toEqual(selection.tests);
       expect(before.input_bytes[subject]).toEqual(subjectBytes);
+
       for (const file of [subject, leaf, data]) {
         expect(before.tool_inputs.map(({ path: captured }) => captured)).toContain(file);
         expect(before.module_inputs.filter(({ path: captured }) => captured === file)).toEqual([
@@ -1381,6 +1486,7 @@ describe('final quality input projections', () => {
           },
         ]);
       }
+
       writeFileSync(path.join(root, data), '{"enabled":false}\n');
       const after = await coverageInputs(root, selection);
       expect(after.source_fingerprint).toBe(before.source_fingerprint);
@@ -1409,6 +1515,7 @@ describe('final quality input projections', () => {
       path.join(root, 'tests/fixture.test.mjs'),
       "const adapterPath = ['../bin', 'local-release-artifacts.ts'].join('/'); void import(adapterPath);\ntest('computed adapter', () => {});\n",
     );
+
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'legacy-service-custody',
@@ -1445,15 +1552,19 @@ describe('final quality input projections', () => {
     );
 
     const repositoryAdapter = path.join(repository, 'tooling/agent/release-local.ts');
+
     const adapterBytes = Buffer.from(
       "import { sdkCompatibilityManifest } from '../../packages/agent/tooling/pack-sdk.ts';\nexport const release = sdkCompatibilityManifest;\n",
     );
+
     mkdirSync(path.dirname(repositoryAdapter), { recursive: true });
     writeFileSync(repositoryAdapter, adapterBytes);
     const packSdk = 'tooling/pack-sdk.ts';
+
     const packSdkBytes = Buffer.from(
       "import { value } from './pack-sdk-leaf.ts';\nexport const sdkCompatibilityManifest = value;\n",
     );
+
     writeFileSync(path.join(root, packSdk), packSdkBytes);
     const packSdkLeaf = 'tooling/pack-sdk-leaf.ts';
     writeFileSync(path.join(root, packSdkLeaf), 'export const value = true;\n');
@@ -1464,7 +1575,9 @@ describe('final quality input projections', () => {
       sources: ['src/host-state.ts'],
       tests: [testPath],
     };
+
     const before = await coverageInputs(root, selection);
+
     for (const file of [`${repositoryToolingInputPrefix}/release-local.ts`, packSdk, packSdkLeaf])
       expect(before.module_inputs.map(({ path: captured }) => captured)).toContain(file);
     expect(before.input_bytes[packSdk]).toEqual(packSdkBytes);
@@ -1521,12 +1634,14 @@ describe('final quality input projections', () => {
         path.join(root, testPath),
         `import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); test('fresh subject', () => { const file = load.resolve(${JSON.stringify('../' + source)}); delete load.cache[file]; load(file); });\n`,
       );
+
       const selection = {
         mode: 'focused-diagnostic' as const,
         contour,
         sources: [source],
         tests: [testPath],
       };
+
       const before = await coverageInputs(root, selection);
       expect(before.module_inputs.map(({ path: file }) => file)).toContain(dependency);
       expect(before.tool_inputs.map(({ path: file }) => file)).toContain(dependency);
@@ -1542,6 +1657,7 @@ describe('final quality input projections', () => {
 
   test('rejects empty, duplicate and foreign focused diagnostic selections', async () => {
     const root = fixtureRoot();
+
     const select = (sources: string[], tests: string[]) =>
       coverageInputs(root, { mode: 'focused-diagnostic', contour: 'fixture-contour', sources, tests });
 

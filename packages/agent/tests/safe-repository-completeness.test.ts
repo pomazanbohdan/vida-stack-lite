@@ -25,6 +25,7 @@ import * as realFsSafeFileLock from '@openclaw/fs-safe/file-lock';
 import type { FileLockAcquireOptions } from '@openclaw/fs-safe/file-lock';
 
 type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
+
 type NativeBinding = {
   openBeneath: (
     rootFd: number,
@@ -33,6 +34,7 @@ type NativeBinding = {
   ) => { fd: number; containment: 'kernel-atomic' | 'best-effort' };
   renameReplace: (...args: NativePathArgs) => void;
 };
+
 type LockFailureKind =
   | 'replacement'
   | 'identity-present'
@@ -43,6 +45,7 @@ type LockFailureKind =
   | 'outside'
   | 'untyped'
   | 'root-replaced';
+
 function isNativeBinding(value: unknown): value is NativeBinding {
   return (
     typeof value === 'object' &&
@@ -58,11 +61,16 @@ function nativeModuleBinding(moduleValue: unknown): NativeBinding | undefined {
   if (typeof moduleValue !== 'object' || moduleValue === null || !('getNativeBinding' in moduleValue)) {
     throw new TypeError('Native module has an invalid shape');
   }
+
   const getNativeBinding = moduleValue.getNativeBinding;
+
   if (typeof getNativeBinding !== 'function') throw new TypeError('Native module has no binding accessor');
   const value: unknown = getNativeBinding.call(moduleValue);
+
   if (value === undefined) return undefined;
+
   if (!isNativeBinding(value)) throw new TypeError('Native binding has an invalid shape');
+
   return value;
 }
 
@@ -74,6 +82,7 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
       encoding: 'utf8',
       timeout: 120_000,
     });
+
     if (!child.error && !child.signal && Number.isInteger(child.status) && child.status !== 0)
       console.error(`${child.stdout}\n${child.stderr}`);
     expect(child.error).toBeUndefined();
@@ -84,18 +93,21 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
     );
   }, 180_000);
 }
+
 const roots: string[] = [];
 const require = createRequire(import.meta.url);
 const packageReadGate: { denied: boolean } = { denied: false };
 let lockFault: { target: string; afterAcquisition?: () => () => void; afterRelease?: () => never } | undefined;
 const realOpenRootFileSync = realFsSafeAdvanced.openRootFileSync;
 const realWithFileLock = realFsSafeFileLock.withFileLock;
+
 if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISOLATED === '1') {
   void mock.module('@openclaw/fs-safe/advanced', () => {
     return {
       ...realFsSafeAdvanced,
       openRootFileSync: (options: Parameters<typeof realFsSafeAdvanced.openRootFileSync>[0]) => {
         if (packageReadGate.denied && options.boundaryLabel === 'fs-safe package attestation') return { ok: false };
+
         return realOpenRootFileSync(options);
       },
     };
@@ -108,27 +120,34 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
       run: () => Promise<T>,
     ): Promise<T> => {
       const fault = lockFault?.target === target ? lockFault : undefined;
+
       const value = await realWithFileLock(target, options, async () => {
         const restore = fault?.afterAcquisition?.();
+
         try {
           return await run();
         } finally {
           restore?.();
         }
       });
+
       fault?.afterRelease?.();
+
       return value;
     },
   }));
 }
+
 const { detectSafeRepositoryAccess, requireSafeRepositoryAccess, safeRepositoryProviderAvailable } =
   await import('../src/config/safe-repository-access.ts');
+
 const safeRepositorySuite =
   process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISOLATED !== '1' ? describe.skip : describe;
 
 function root(): string {
   const created = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-safe-')));
   roots.push(created);
+
   return created;
 }
 
@@ -136,8 +155,10 @@ afterEach(() => {
   packageReadGate.denied = false;
   lockFault = undefined;
   __setFsSafeTestHooksForTest(undefined);
+
   while (roots.length) {
     const ownedRoot = roots.pop();
+
     if (ownedRoot === undefined) throw new Error('Fixture root stack underflow');
     rmSync(ownedRoot, { recursive: true, force: true });
   }
@@ -145,6 +166,7 @@ afterEach(() => {
 
 function disappearanceError(repositoryRoot: string, kind: 'identity' | 'deleted'): Error {
   if (kind === 'identity') return new FsSafeError('path-mismatch', 'opened file disappeared');
+
   return Object.assign(new Error('deleted opened file'), {
     code: 'EPERM',
     syscall: 'stat',
@@ -156,8 +178,10 @@ safeRepositorySuite('safe repository access completeness', () => {
   afterAll(() => process.stdout.write('BUN_TEST_SUITE_COMPLETE:safe repository access completeness\n'));
   test('Windows reused creator retains exclusive writes and collision denial', async () => {
     if (process.platform !== 'win32') return;
+
     const repositoryRoot = root(),
       creator = await requireSafeRepositoryAccess(repositoryRoot).prepareExclusiveCreation();
+
     await creator.ensureDirectory('data', 'owned directory');
     await creator.writeExclusive('data/one.txt', 'one', 'owned first file');
     await creator.writeExclusive('data/two.txt', 'two', 'owned second file');
@@ -170,15 +194,19 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows cached-await root replacement denies %s before effects',
     async (mode) => {
       if (process.platform !== 'win32') return;
+
       const fixture = root(),
         repositoryRoot = path.join(fixture, 'root'),
         moved = path.join(fixture, 'moved');
+
       mkdirSync(repositoryRoot);
       const creator = await requireSafeRepositoryAccess(repositoryRoot).prepareExclusiveCreation();
+
       const pending =
         mode === 'write'
           ? creator.writeExclusive('target.txt', 'owned fixture', 'owned race file')
           : creator.ensureDirectory('target', 'owned race directory');
+
       queueMicrotask(() => {
         expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
         expect(path.dirname(path.resolve(moved))).toBe(fixture);
@@ -196,14 +224,18 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows reused creator denies unavailable package attestation before %s',
     async (mode) => {
       if (process.platform !== 'win32') return;
+
       const repositoryRoot = root(),
         creator = await requireSafeRepositoryAccess(repositoryRoot).prepareExclusiveCreation();
+
       packageReadGate.denied = true;
+
       try {
         const pending =
           mode === 'write'
             ? creator.writeExclusive('target.txt', 'owned fixture', 'owned denied file')
             : creator.ensureDirectory('target', 'owned denied directory');
+
         await Promise.resolve(
           expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
         );
@@ -218,11 +250,14 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows cached %s denies attestation drift during await',
     async (mode) => {
       if (process.platform !== 'win32') return;
+
       const repositoryRoot = root(),
         access = requireSafeRepositoryAccess(repositoryRoot);
+
       await access.prepareExclusiveCreation();
       writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
       let calls = 0;
+
       const pending = {
         create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned create'),
         lock: () => access.withExclusiveLockAsync('resource', 'owned lock', async () => ++calls),
@@ -234,9 +269,11 @@ safeRepositorySuite('safe repository access completeness', () => {
             'owned CAS',
           ),
       }[mode]();
+
       queueMicrotask(() => {
         packageReadGate.denied = true;
       });
+
       try {
         await Promise.resolve(
           expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
@@ -256,14 +293,17 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows cached %s denies root replacement during await',
     async (mode) => {
       if (process.platform !== 'win32') return;
+
       const fixture = root(),
         repositoryRoot = path.join(fixture, 'root'),
         moved = path.join(fixture, 'moved');
+
       mkdirSync(repositoryRoot);
       writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
       const access = requireSafeRepositoryAccess(repositoryRoot);
       await access.prepareExclusiveCreation();
       let calls = 0;
+
       const pending = {
         create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned root-race create'),
         lock: () => access.withExclusiveLockAsync('resource', 'owned root-race lock', async () => ++calls),
@@ -275,6 +315,7 @@ safeRepositorySuite('safe repository access completeness', () => {
             'owned root-race CAS',
           ),
       }[mode]();
+
       queueMicrotask(() => {
         expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
         expect(path.dirname(path.resolve(moved))).toBe(fixture);
@@ -284,11 +325,13 @@ safeRepositorySuite('safe repository access completeness', () => {
       await Promise.resolve(expect(pending).rejects.toThrow(/root.*(changed|identity)/));
       expect(calls).toBe(0);
       expect(readFileSync(path.join(moved, 'payload.txt'), 'utf8')).toBe('before');
+
       for (const location of [repositoryRoot, moved]) {
         expect(existsSync(path.join(location, 'created.txt'))).toBe(false);
         expect(existsSync(path.join(location, 'resource.lock'))).toBe(false);
         expect(existsSync(path.join(location, 'payload.txt.cas.lock.lock'))).toBe(false);
       }
+
       expect(existsSync(path.join(repositoryRoot, 'payload.txt'))).toBe(false);
     },
   );
@@ -297,8 +340,10 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows missing %s lock is contention before callback entry',
     async (kind) => {
       if (process.platform !== 'win32') return;
+
       const repositoryRoot = root(),
         access = requireSafeRepositoryAccess(repositoryRoot);
+
       const sidecar = path.join(repositoryRoot, 'resource.lock');
       const failure = disappearanceError(repositoryRoot, kind);
       writeFileSync(path.join(repositoryRoot, 'resource'), 'protected payload');
@@ -339,17 +384,24 @@ safeRepositorySuite('safe repository access completeness', () => {
     'root-replaced',
   ])('Windows %s lock failure remains denied', async (kind) => {
     if (process.platform !== 'win32') return;
+
     const repositoryRoot = root(),
       access = requireSafeRepositoryAccess(repositoryRoot);
+
     const sidecar = path.join(repositoryRoot, 'resource.lock'),
       other = path.join(repositoryRoot, 'other');
+
     const movedRoot = path.join(path.dirname(repositoryRoot), path.basename(repositoryRoot) + '-moved');
     let failure = disappearanceError(repositoryRoot, kind === 'identity-present' ? 'identity' : 'deleted');
+
     if (kind === 'permission')
       failure = Object.assign(new Error('permission denial'), { code: 'EPERM', syscall: 'stat', path: sidecar });
+
     if (kind === 'wrong-syscall')
       failure = Object.assign(new Error('wrong syscall'), { code: 'EPERM', syscall: 'open', path: sidecar });
+
     if (kind === 'outside') failure = new FsSafeError('outside-workspace', 'outside');
+
     if (kind === 'untyped') failure = Object.assign(new Error('not a typed identity error'), { code: 'path-mismatch' });
     writeFileSync(other, 'other payload');
     writeFileSync(sidecar, '{}');
@@ -357,14 +409,19 @@ safeRepositorySuite('safe repository access completeness', () => {
     __setFsSafeTestHooksForTest({
       afterOpen: (file) => {
         if (path.resolve(file) !== sidecar) return;
+
         if (kind !== 'identity-present') unlinkSync(sidecar);
+
         if (kind === 'replacement') writeFileSync(sidecar, 'replacement');
+
         if (kind === 'junction') {
           const directory = path.join(repositoryRoot, 'linked-directory');
           mkdirSync(directory);
           symlinkSync(directory, sidecar, 'junction');
         }
+
         if (kind === 'hardlink') linkSync(other, sidecar);
+
         if (kind === 'root-replaced') {
           expect(path.dirname(movedRoot)).toBe(path.dirname(repositoryRoot));
           expect(existsSync(movedRoot)).toBe(false);
@@ -372,6 +429,7 @@ safeRepositorySuite('safe repository access completeness', () => {
           roots.push(movedRoot);
           mkdirSync(repositoryRoot);
         }
+
         throw failure;
       },
     });
@@ -388,11 +446,14 @@ safeRepositorySuite('safe repository access completeness', () => {
     'Windows %s errors never become acquisition contention',
     async (stage) => {
       if (process.platform !== 'win32') return;
+
       const repositoryRoot = root(),
         access = requireSafeRepositoryAccess(repositoryRoot);
+
       const target = path.join(repositoryRoot, 'resource');
       const failure = disappearanceError(repositoryRoot, 'deleted');
       let calls = 0;
+
       if (stage === 'release') {
         lockFault = {
           target,
@@ -402,11 +463,14 @@ safeRepositorySuite('safe repository access completeness', () => {
           },
         };
       }
+
       await Promise.resolve(
         expect(
           access.withExclusiveLockAsync('resource', 'fixture', async () => {
             calls++;
+
             if (stage === 'callback') throw failure;
+
             return 'effect occurred';
           }),
         ).rejects.toBe(failure),
@@ -450,6 +514,7 @@ safeRepositorySuite('safe repository access completeness', () => {
       ),
     );
     expect(() => access.ensureDirectory('data', 'data directory')).not.toThrow();
+
     if (process.platform === 'win32') {
       expect(() => access.removeFile('data/value.txt', 'value file')).toThrow(/parent-handle delete/);
       expect(access.readText('data/value.txt', 'value file')).toBe('after');
@@ -457,6 +522,7 @@ safeRepositorySuite('safe repository access completeness', () => {
       access.removeFile('data/value.txt', 'value file');
       expect(access.fileExists('data/value.txt', 'value file')).toBe(false);
     }
+
     expect(access.readText('value.txt', 'value file')).toBe('before');
   });
 
@@ -483,6 +549,7 @@ safeRepositorySuite('safe repository access completeness', () => {
     writeFileSync(path.join(repositoryRoot, 'fault.txt'), 'before');
     const nativeModule: unknown = require(path.resolve('node_modules/@openclaw/fs-safe/dist/native.js'));
     const binding = nativeModuleBinding(nativeModule);
+
     if (!binding) throw new Error('Native binding is unavailable');
     const original = binding.renameReplace;
     lockFault = {
@@ -492,6 +559,7 @@ safeRepositorySuite('safe repository access completeness', () => {
           original(...args);
           throw new Error('injected post-rename fault');
         };
+
         return () => {
           binding.renameReplace = original;
         };
@@ -508,8 +576,10 @@ safeRepositorySuite('safe repository access completeness', () => {
 
   test('Windows replacement rejects a hardlinked target without changing either name', async () => {
     if (process.platform !== 'win32') return;
+
     const repositoryRoot = root(),
       access = requireSafeRepositoryAccess(repositoryRoot);
+
     writeFileSync(path.join(repositoryRoot, 'original.txt'), 'before');
     linkSync(path.join(repositoryRoot, 'original.txt'), path.join(repositoryRoot, 'alias.txt'));
     await Promise.resolve(
@@ -534,17 +604,23 @@ safeRepositorySuite('safe repository access completeness', () => {
     ['result', 'content'],
   ] as const)('Windows replacement rejects %s %s drift', async (surface, fault) => {
     if (process.platform !== 'win32') return;
+
     const repositoryRoot = root(),
       access = requireSafeRepositoryAccess(repositoryRoot);
+
     const target = path.join(repositoryRoot, 'race.txt');
     writeFileSync(target, 'before');
     const nativeModule: unknown = require(path.resolve('node_modules/@openclaw/fs-safe/dist/native.js'));
     const binding = nativeModuleBinding(nativeModule);
+
     if (!binding) throw new Error('Native binding is unavailable');
+
     const originalOpen = binding.openBeneath,
       originalRename = binding.renameReplace;
+
     let stageOpens = 0,
       injected = false;
+
     const changeFile = (file: string): void => {
       if (fault === 'identity') {
         const bytes = readFileSync(file);
@@ -556,23 +632,31 @@ safeRepositorySuite('safe repository access completeness', () => {
         const after = statSync(file, { bigint: true });
         expect([after.dev, after.ino, after.size]).toEqual([before.dev, before.ino, before.size]);
       }
+
       injected = true;
     };
+
     lockFault = {
       target: target + '.cas.lock',
       afterAcquisition: () => {
         binding.openBeneath = (rootFd, relPath, flags) => {
           if (/^\.race\.txt\.[^.]+\.native\.tmp$/.test(relPath)) {
             stageOpens++;
+
             if (surface === 'target' && stageOpens === 1) changeFile(target);
+
             if (surface === 'staging' && stageOpens === 2) changeFile(path.join(repositoryRoot, relPath));
           }
+
           return originalOpen(rootFd, relPath, flags);
         };
+
         binding.renameReplace = (...args: NativePathArgs) => {
           originalRename(...args);
+
           if (surface === 'result') changeFile(target);
         };
+
         return () => {
           binding.openBeneath = originalOpen;
           binding.renameReplace = originalRename;
@@ -612,6 +696,7 @@ safeRepositorySuite('safe repository access completeness', () => {
     expect(() => access.readText('.git/config', 'repository metadata')).toThrow(/unsafe path segment/);
     expect(() => access.readBytes('', 'empty')).toThrow(/escapes/);
     expect(() => access.assertDirectory('missing', 'missing')).toThrow();
+
     if (process.platform === 'win32') {
       expect(() => access.removeFile('new.txt', 'file')).toThrow(/parent-handle delete/);
       expect(access.readText('new.txt', 'file')).toBe('x');

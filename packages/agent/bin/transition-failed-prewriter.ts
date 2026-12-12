@@ -28,6 +28,7 @@ const requireTransition: (condition: unknown, message: string) => asserts condit
   if (!condition) throw Error(`failed prewriter transition: ${message}`);
 };
 /** @param {unknown} left @param {unknown} right */
+
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 
 /** @param {import('../src/host-state.ts').HostStateStore} store
@@ -38,24 +39,33 @@ function committedTransitionJournalVersion(
   request: import('../src/orchestration/failed-prewriter-transition.ts').FailedPrewriterTransitionRequest,
 ): import('../src/host-state.ts').StateVersion {
   const receipt = store.readFailedPrewriterRecoveryReceipt(request.identity, request.attempt);
+
   if (!receipt || !same(receipt.request, request))
     throw Error('failed prewriter transition: committed recovery receipt differs from its request');
+
   return receipt.journal_version;
 }
 
 type WorkIdentity = import('../src/host-state.ts').WorkIdentity;
+
 type StateVersion = import('../src/host-state.ts').StateVersion;
+
 type HostTransitionSnapshot = ReturnType<import('../src/host-state.ts').HostStateStore['transitionFailedPrewriter']>;
+
 type DeliveredWorkContinuationReceipt = import('../src/host-state.ts').DeliveredWorkContinuationReceipt;
+
 type ConfiguredFrontierReceipt =
   import('../src/orchestration/delivered-work-continuation-repair.ts').ConfiguredFrontierReceipt;
+
 type FailedPrewriterTransitionRequest =
   import('../src/orchestration/failed-prewriter-transition.ts').FailedPrewriterTransitionRequest;
+
 interface TransitionOptions {
   mode: 'inspect' | 'apply' | 'status';
   root: string;
   requestPath: string;
 }
+
 type TransitionResult =
   | {
       status: 'failed_prewriter_transition_recorded';
@@ -85,6 +95,7 @@ type TransitionResult =
       rights_granted: false;
       runtime_accepted: false;
     };
+
 interface TransitionInput {
   schema: 'FailedPrewriterTransitionInput/v1';
   identity: WorkIdentity;
@@ -104,18 +115,23 @@ function transitionOptions(args: readonly string[]): TransitionOptions {
   requireTransition(args.length === 6, 'mode, root and input are required');
   /** @type {Map<string, string>} */
   const values = new Map<string, string>();
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
+
     requireTransition(key !== undefined && !values.has(key) && value, 'arguments invalid');
     values.set(key, value);
   }
+
   const mode = values.get('--mode'),
     root = values.get('--project-root'),
     requestPath = values.get('--request');
+
   requireTransition([...values.keys()].sort().join(',') === '--mode,--project-root,--request', 'argument set invalid');
   requireTransition(mode === 'inspect' || mode === 'apply' || mode === 'status', 'argument set invalid');
   requireTransition(root !== undefined && path.isAbsolute(root) && requestPath !== undefined, 'argument set invalid');
+
   return { mode, root, requestPath };
 }
 
@@ -139,6 +155,7 @@ function transitionIdentity(value: unknown): WorkIdentity {
       typeof work_id === 'string',
     'project identity invalid',
   );
+
   return { repository_id, project_ids, integrations_digest, work_id };
 }
 
@@ -190,6 +207,7 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
     typeof value.attempt === 'number' && Number.isSafeInteger(value.attempt) && value.attempt > 0,
     'input attempt invalid',
   );
+
   return {
     schema: 'FailedPrewriterTransitionInput/v1',
     identity: transitionIdentity(value.identity),
@@ -223,14 +241,18 @@ function isConfiguredFrontierReceipt(
 export function transitionFailedPrewriter(args: readonly string[]): TransitionResult {
   const { mode, root, requestPath } = transitionOptions(args),
     access = requireSafeRepositoryAccess(root);
+
   const bytes = access.readBytes(requestPath, 'failed prewriter transition input');
   requireTransition(bytes.length > 0 && bytes.length <= 1024 * 1024, 'input exceeds bound');
   /** @type {unknown} */
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+
   const inspecting = mode !== 'apply',
     input = transitionInput(parsed, inspecting);
+
   const config = loadRuntimeConfig(root),
     project = loadProjectSetContext(root, config, input.identity.repository_id, input.identity.project_ids);
+
   requireTransition(
     same(input.identity, {
       repository_id: project.repository_id,
@@ -244,9 +266,11 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
   const file = sessionHandoffDatabasePath(root, config);
   assertCliWorkspaceDatabaseFile(access, file);
   const database = openCliWorkspaceDatabase(root, file, workspaceId, inspecting);
+
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
     const recorded = store.readFailedPrewriterRecoveryReceipt(input.identity, input.attempt);
+
     if (recorded) {
       requireTransition(
         recorded.request.recovery_id === input.recovery_id &&
@@ -254,8 +278,10 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
           (inspecting || same(input.request, recorded.request)),
         'recorded recovery intent differs',
       );
+
       const snapshot = store.readWorkSessionSnapshot(input.identity, input.attempt),
         current = snapshot.host;
+
       requireTransition(snapshot.journal, 'selected recovery journal is unavailable');
       const view = store.readConfiguredFrontierRecoveryView(input.identity, input.attempt);
       requireTransition(
@@ -264,6 +290,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
           same(current.work?.binding, effectiveConfiguredFrontier(view).currentBinding),
         'recorded recovery current binding differs',
       );
+
       return {
         status: 'failed_prewriter_transition_recorded',
         work_version: recorded.work_version,
@@ -276,11 +303,14 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
         effects_reissued: false,
       };
     }
+
     requireTransition(mode !== 'status', 'recovery has no recorded result');
     const original = store.readDeliveredWorkContinuationReceipt(input.identity, input.attempt);
+
     const snapshot = store.readWorkSessionSnapshot(input.identity, input.attempt),
       host = snapshot.host,
       journal = snapshot.journal;
+
     requireTransition(
       isConfiguredFrontierReceipt(original) &&
         host.work &&
@@ -307,6 +337,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
     const intakeRef = original.prior_work.artifacts.find((item) => item.artifact_id === 'local-session-intake');
     requireTransition(intakeRef, 'protected original intake missing');
     const intake = readAdmittedSessionIntakeForWork(root, original.prior_work);
+
     const inspectEndpoint = (currentConfig = loadRuntimeConfig(root)) =>
       verifyConfiguredNativeEndpoint({
         root,
@@ -324,7 +355,9 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
         systemUpdateRef: input.systemUpdateRef,
         sourceCorrectionRef: input.sourceCorrectionRef,
       });
+
     const endpoint = inspectEndpoint();
+
     const request = validateFailedPrewriterTransitionRequest(
       {
         schema: 'FailedPrewriterTransitionRequest/v1',
@@ -344,6 +377,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
       },
       original,
     );
+
     if (inspecting)
       return {
         status: 'failed_prewriter_transition_ready',
@@ -353,16 +387,19 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
         same_attempt: true,
       };
     requireTransition(same(request, input.request), 'frozen transition or current versions changed');
+
     const result = store.transitionFailedPrewriter({
       request,
       verifyCurrent: (current, retained) => {
         const fresh = inspectEndpoint();
+
         const freshProject = loadProjectSetContext(
           root,
           loadRuntimeConfig(root),
           input.identity.repository_id,
           input.identity.project_ids,
         );
+
         requireTransition(
           same(retained, original) &&
             same(current.currentSourceScope, fresh.currentSourceScope) &&
@@ -374,6 +411,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
         );
       },
     });
+
     return {
       status: 'failed_prewriter_transition_applied',
       work_version: result.workVersion,

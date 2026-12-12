@@ -70,23 +70,28 @@ export async function createStagedRuntimeWitness(input: {
     'persisted Mastra journal is absent',
   );
   const configBytes = access.readBytes('agent-runtime.config.v1.yaml', 'staged witness config');
+
   const physical = path.join(repositoryRoot, databasePath),
     before = lstatSync(physical);
+
   requireWitness(before.isFile() && !before.isSymbolicLink() && before.nlink === 1, 'journal database path is unsafe');
   requireWitness(
     Buffer.from(configBytes.toString('utf8'), 'utf8').equals(configBytes),
     'staged configuration is not UTF-8',
   );
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
+
   return withHostStateExclusiveTransaction({ repositoryRoot, databaseRelativePath: databasePath, workspaceId }, () => {
     const database = openAdmittedWorkspaceDatabase(repositoryRoot, databasePath, workspaceId, true);
     let snapshot;
+
     try {
       const governance = database
         .query(
           "SELECT record_key,revision,payload,digest FROM agent_host_governance WHERE workspace_id=? AND store_id='vida-session-producers' AND kind='operation'",
         )
         .all(workspaceId) as { record_key: string; revision: number; payload: string; digest: string }[];
+
       for (const row of governance) {
         const record = validateHostOperationReservation(JSON.parse(row.payload));
         requireWitness(
@@ -105,11 +110,13 @@ export async function createStagedRuntimeWitness(input: {
           'engine producer is unknown or invalid',
         );
       }
+
       const row = database
         .query(
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
         .get(workspaceId, workId, attempt) as { revision: number; payload: string; digest: string } | null;
+
       requireWitness(row && Number.isSafeInteger(row.revision) && row.revision > 0, 'persisted journal is absent');
       const state = parseMastraSessionLedgerState(JSON.parse(row.payload));
       requireWitness(
@@ -127,11 +134,13 @@ export async function createStagedRuntimeWitness(input: {
           new Set(state.completed.map((wave) => wave.step_id)).size === state.completed.length,
         'journal identity or checksum differs',
       );
+
       if (state.corrective_execution)
         requireWitness(
           correctiveExecutionSchema.parse(state.corrective_execution).engine_run_id === state.run_id,
           'corrective engine differs',
         );
+
       if (state.source_scope)
         requireWitness(
           state.source_scope.schema === 'ScopedSourceSnapshot/v1' &&
@@ -139,8 +148,10 @@ export async function createStagedRuntimeWitness(input: {
               canonicalJsonDigest({ schema: state.source_scope.schema, entries: state.source_scope.entries }),
           'source scope is invalid',
         );
+
       for (const item of [...state.items, ...state.completed.flatMap((wave) => wave.items)]) {
         parseSessionBridgeRequest(item.request);
+
         if (item.observation) parseSessionBridgeObservation(item.observation);
         requireWitness(
           validateResearchJournalItem(item, state) &&
@@ -159,6 +170,7 @@ export async function createStagedRuntimeWitness(input: {
           'journal item binding differs',
         );
       }
+
       snapshot = {
         state,
         version: { revision: row.revision, digest: row.digest },
@@ -167,6 +179,7 @@ export async function createStagedRuntimeWitness(input: {
     } finally {
       closeWorkspaceDatabaseWithAdmission(database);
     }
+
     requireWitness(
       snapshot !== null &&
         snapshot.state.schema === 'MastraSessionLedger/v1' &&
@@ -199,6 +212,7 @@ export async function createStagedRuntimeWitness(input: {
       observed.every((item) => item.request.scope_digest === scopeDigest),
       'persisted journal scope differs between actions',
     );
+
     const mastra = readSessionEngineSnapshot({
       repositoryRoot,
       config,
@@ -209,6 +223,7 @@ export async function createStagedRuntimeWitness(input: {
       lifecycleRisk,
       correctiveExecution: snapshot.state.corrective_execution ?? undefined,
     });
+
     const journalObservations = observed.map((item) => item.observation);
     requireWitness(
       mastra?.status === 'success' &&
@@ -218,6 +233,7 @@ export async function createStagedRuntimeWitness(input: {
         canonicalJsonDigest(mastra.observations) === canonicalJsonDigest(journalObservations),
       'persisted Mastra run is not the same successful completed journal',
     );
+
     const body = {
       schema: 'VidaStagedRuntimeWitness/v1' as const,
       payload_manifest_sha256: payloadManifestSha256,
@@ -234,6 +250,7 @@ export async function createStagedRuntimeWitness(input: {
       mastra_status: 'success' as const,
       mastra_observations_digest: canonicalJsonDigest(mastra.observations),
     };
+
     requireWitness(
       access.readBytes('agent-runtime.config.v1.yaml', 'staged witness final config').equals(configBytes),
       'configuration changed during inspection',
@@ -247,6 +264,7 @@ export async function createStagedRuntimeWitness(input: {
         after.dev === before.dev,
       'journal database was substituted',
     );
+
     return { ...body, digest: canonicalJsonDigest(body) };
   });
 }

@@ -18,12 +18,14 @@ const encoded = (bytes: Uint8Array) => ({
   base64: Buffer.from(bytes).toString('base64'),
   sha256: createHash('sha256').update(bytes).digest('hex'),
 });
+
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('frozen relocation validates capture and rejects altered structure and associations', async () => {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-frozen-relocation-')));
   let succeeded = false;
+
   try {
     await mkdir(path.join(root, 'old', 'nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
@@ -35,6 +37,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
     const capture = captureConsumerConfiguration(request);
     const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
     const relocation = freezeConsumerRelocation(request, capture, identity);
+
     const record = (): ConsumerConfigurationOperation => ({
       schema: 'ConsumerConfigurationOperation/v1',
       version: 1,
@@ -50,6 +53,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
       progress: 'intent',
       relocation,
     });
+
     expect(validateConsumerConfigurationOperation(record())).toEqual(record());
     const inventory = relocation.inventory[0]!;
     const file = inventory.files[0]!;
@@ -57,10 +61,12 @@ test('frozen relocation validates capture and rejects altered structure and asso
     expect(file.state).toBe('not-started');
     expect(file.size).toBe(Buffer.byteLength('sentinel'));
     expect('bytes' in file).toBe(false);
+
     const changedFile = (change: object): unknown => ({
       ...record(),
       relocation: { ...relocation, inventory: [{ ...inventory, files: [{ ...file, ...change }] }] },
     });
+
     const invalid: unknown[] = [
       { ...record(), relocation: { ...relocation, extra: true } },
       changedFile({ state: 'unknown' }),
@@ -86,6 +92,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
       },
       { ...record(), relocation: undefined },
     ];
+
     for (const candidate of invalid) expect(() => validateConsumerConfigurationOperation(candidate)).toThrow();
     const capturedItem = capture.relocationInventory[0]!;
     const capturedFile = capturedItem.files[0]!;
@@ -102,6 +109,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (succeeded) expect(performance.now()).toBeLessThan(deadline);
   }
 }, 30000);

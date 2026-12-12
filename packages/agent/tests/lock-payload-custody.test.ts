@@ -20,6 +20,7 @@ if (!isolated && !underStryker) {
         timeout: 120_000,
         maxBuffer: 2 * 1024 * 1024,
       });
+
       if (child.status !== 0) console.error(`${child.stdout ?? ''}\n${child.stderr ?? ''}`);
       expect(child.error).toBeUndefined();
       expect(child.signal).toBeNull();
@@ -40,6 +41,7 @@ if (!isolated && !underStryker) {
   let payloadLockPath: string | undefined;
   let payloadRootPath: string | undefined;
   let reclaimGuardOwnerPath: string | undefined;
+
   type CasAdmissionObservation = {
     readonly failure: Error;
     creates: number;
@@ -49,6 +51,7 @@ if (!isolated && !underStryker) {
     cleanupFsyncAfterLock: boolean;
     parentCloseArmed: boolean;
   };
+
   let activeCasAdmission: CasAdmissionObservation | undefined;
   let failPayloadFsync = false;
   let payloadFsyncCount = 0;
@@ -65,7 +68,9 @@ if (!isolated && !underStryker) {
   let payloadCloseValue: unknown = payloadCloseFailure;
   let failPayloadClose = false;
   let releaseCurrentLockFd: number | undefined;
+
   type DescriptorIdentity = { readonly dev: bigint; readonly ino: bigint };
+
   const ownedDescriptorIdentities = new Map<number, DescriptorIdentity>();
   const outstandingCloseFailures = new Map<number, DescriptorIdentity>();
   const ownedLockCloseFailure = Object.assign(new Error('injected owned lock close failure'), { code: 'EIO' });
@@ -85,9 +90,12 @@ if (!isolated && !underStryker) {
 
   function isWatchedReclaimGuardDirectory(directory: string | Buffer | URL): boolean {
     if (!watchedReclaimGuardPath || typeof directory !== 'string') return false;
+
     if (path.basename(directory) !== path.basename(watchedReclaimGuardPath)) return false;
     const parent = path.dirname(directory);
+
     if (parent === path.dirname(watchedReclaimGuardPath)) return true;
+
     try {
       return readlinkSync(parent) === path.dirname(watchedReclaimGuardPath);
     } catch {
@@ -98,12 +106,15 @@ if (!isolated && !underStryker) {
   function observeQuarantineRemoval(removedPath: string | Buffer | URL): void {
     if (!postDeleteFsyncRoot || !postDeleteFsyncQuarantine || typeof removedPath !== 'string') return;
     let parentPath = path.dirname(removedPath);
+
     try {
       parentPath = readlinkSync(parentPath);
     } catch {
       // A direct path already names its actual parent.
     }
+
     const basename = path.basename(removedPath);
+
     if (
       parentPath === postDeleteFsyncRoot &&
       basename.startsWith(postDeleteFsyncQuarantine.prefix) &&
@@ -117,22 +128,27 @@ if (!isolated && !underStryker) {
     unlinkSync(...args: Parameters<typeof actualFs.unlinkSync>): ReturnType<typeof actualFs.unlinkSync> {
       const result = actualFs.unlinkSync(...args);
       observeQuarantineRemoval(args[0]);
+
       return result;
     },
     rmdirSync(...args: Parameters<typeof actualFs.rmdirSync>): ReturnType<typeof actualFs.rmdirSync> {
       const result = actualFs.rmdirSync(...args);
       observeQuarantineRemoval(args[0]);
+
       return result;
     },
     mkdirSync(...args: Parameters<typeof actualFs.mkdirSync>): ReturnType<typeof actualFs.mkdirSync> {
       const [directory] = args;
+
       if (watchReclaimGuardMkdir && isWatchedReclaimGuardDirectory(directory)) watchedReclaimGuardMkdirAttempts += 1;
+
       return actualFs.mkdirSync(...args);
     },
     openSync(file: string | Buffer | URL, flags: number | string, mode?: number | string): number {
       const fd = actualFs.openSync(file, flags, mode);
       const descriptorPath = readlinkSync(`/proc/self/fd/${fd}`);
       const cas = activeCasAdmission;
+
       if (
         cas &&
         payloadRootPath &&
@@ -153,6 +169,7 @@ if (!isolated && !underStryker) {
         postDeleteFsyncCount = 0;
         postDeleteFsyncFailure = cas.failure;
       }
+
       if (
         cas &&
         payloadRootPath &&
@@ -162,8 +179,10 @@ if (!isolated && !underStryker) {
         path.dirname(descriptorPath) === payloadRootPath
       ) {
         const parentMatch = typeof file === 'string' ? /^\/proc\/self\/fd\/(\d+)\//.exec(file) : null;
+
         if (!parentMatch) throw new Error('CAS O_EXCL lock create did not expose its descriptor-relative parent');
         const parentFd = Number(parentMatch[1]);
+
         if (readlinkSync(`/proc/self/fd/${parentFd}`) !== payloadRootPath)
           throw new Error('Observed CAS lock parent descriptor does not name the test root');
         cas.parentFd = parentFd;
@@ -173,10 +192,12 @@ if (!isolated && !underStryker) {
         cas.lockPath = descriptorPath;
         cas.creates += 1;
       }
+
       if (payloadLockPath && descriptorPath === payloadLockPath && ownedLockFd === undefined) {
         ownedLockFd = fd;
         ownedDescriptorIdentities.set(fd, descriptorIdentity(fd));
       }
+
       if (
         payloadRootPath &&
         descriptorPath === payloadRootPath &&
@@ -186,6 +207,7 @@ if (!isolated && !underStryker) {
         ownedParentFd = fd;
         ownedDescriptorIdentities.set(fd, descriptorIdentity(fd));
       }
+
       if (
         failPayloadClose &&
         releaseCallbackSettled &&
@@ -194,23 +216,28 @@ if (!isolated && !underStryker) {
         fd !== ownedLockFd
       )
         releaseCurrentLockFd = fd;
+
       return fd;
     },
     closeSync(fd: number): void {
       if (fd === ownedLockFd || fd === ownedParentFd) {
         ownedCloseAttempts.push(fd);
+
         if (fd === ownedLockFd && failOwnedLockClose) {
           failOwnedLockClose = false;
           outstandingCloseFailures.set(fd, descriptorIdentity(fd));
           throw ownedLockCloseValue;
         }
+
         if (fd === ownedParentFd && failOwnedParentClose) {
           failOwnedParentClose = false;
           outstandingCloseFailures.set(fd, descriptorIdentity(fd));
           throw ownedParentCloseFailure;
         }
       }
+
       const descriptorPath = readlinkSync(`/proc/self/fd/${fd}`);
+
       if (payloadLockPath && failPayloadClose && (descriptorPath === payloadLockPath || fd === releaseCurrentLockFd)) {
         failPayloadClose = false;
         failedPayloadFd = fd;
@@ -219,14 +246,17 @@ if (!isolated && !underStryker) {
         payloadCloseValue = payloadCloseFailure;
         throw failure;
       }
+
       actualFs.closeSync(fd);
     },
     fsyncSync(fd: number): void {
       const descriptorPath = readlinkSync(`/proc/self/fd/${fd}`);
+
       if (postDeleteFsyncRoot && descriptorPath === postDeleteFsyncRoot && postDeleteRemovalObserved) {
         postDeleteFsyncCount += 1;
         postDeleteRemovalObserved = false;
         const cas = activeCasAdmission;
+
         if (cas) {
           if (
             cas.creates !== 1 ||
@@ -239,26 +269,33 @@ if (!isolated && !underStryker) {
           failOwnedParentClose = true;
           cas.parentCloseArmed = true;
         }
+
         throw postDeleteFsyncFailure;
       }
+
       if (reclaimGuardOwnerPath && descriptorPath === reclaimGuardOwnerPath) {
         reclaimGuardFsyncCount += 1;
+
         if (failReclaimGuardFsync && releaseCallbackSettled) {
           failReclaimGuardFsync = false;
           reclaimGuardFsyncSawSettledCallback = releaseCallbackSettled;
           const error = reclaimGuardFsyncFailure;
+
           if (!error) throw new Error('release fsync fault was armed without its error');
           throw error;
         }
       }
+
       if (payloadLockPath && descriptorPath === payloadLockPath) {
         payloadFsyncCount += 1;
+
         if (failPayloadFsync) {
           failPayloadFsync = false;
           failedPayloadFd = fd;
           throw payloadFailure;
         }
       }
+
       actualFs.fsyncSync(fd);
     },
   }));
@@ -269,6 +306,7 @@ if (!isolated && !underStryker) {
   function freshRoot(): string {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-lock-payload-custody-'));
     roots.push(root);
+
     return root;
   }
 
@@ -296,51 +334,64 @@ if (!isolated && !underStryker) {
     postDeleteFsyncQuarantine = { prefix: quarantinePrefix, suffix: quarantineSuffix };
     postDeleteRemovalObserved = false;
     postDeleteFsyncCount = 0;
+
     const failure = Object.assign(new Error('injected parent fsync after quarantine removal'), {
       code: 'EIO',
     });
+
     postDeleteFsyncFailure = failure;
+
     return failure;
   }
 
   function expectClosedWithEbafd(fd: number): void {
     let descriptorError: unknown;
+
     try {
       fstatSync(fd);
     } catch (error) {
       descriptorError = error;
     }
+
     const descriptorErrorCode =
       typeof descriptorError === 'object' && descriptorError !== null && 'code' in descriptorError
         ? descriptorError.code
         : undefined;
+
     expect(descriptorErrorCode).toBe('EBADF');
   }
 
   function descriptorIdentity(fd: number): DescriptorIdentity {
     const stats = actualFs.fstatSync(fd, { bigint: true });
+
     return { dev: stats.dev, ino: stats.ino };
   }
 
   function closeOnlyCapturedDescriptor(fd: number | undefined, expectedPath: string): void {
     if (fd === undefined) return;
     let actualPath: string;
+
     try {
       actualPath = readlinkSync(`/proc/self/fd/${fd}`);
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+
       if (code === 'EBADF' || code === 'ENOENT') return;
       throw error;
     }
+
     const retainedIdentity = outstandingCloseFailures.get(fd);
+
     if (retainedIdentity) {
       const current = descriptorIdentity(fd);
+
       if (current.dev !== retainedIdentity.dev || current.ino !== retainedIdentity.ino) {
         throw new Error('Captured fixture descriptor inode changed before cleanup');
       }
     } else if (actualPath !== expectedPath && actualPath !== expectedPath + ' (deleted)') {
       throw new Error('Captured fixture descriptor path changed before cleanup');
     }
+
     actualFs.closeSync(fd);
     outstandingCloseFailures.delete(fd);
   }
@@ -376,6 +427,7 @@ if (!isolated && !underStryker) {
     );
     expect(beforeBytes).toBeDefined();
     expect(beforeIdentity).toBeDefined();
+
     if (!beforeBytes || !beforeIdentity) throw new Error('owned lock beforeimage was not captured');
     expect(Buffer.from(bytes)).toEqual(Buffer.from(beforeBytes));
     const afterIdentity = lstatSync(target, { bigint: true });
@@ -394,6 +446,7 @@ if (!isolated && !underStryker) {
     failPayloadFsync = true;
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'payload custody failure', () => {
         callbackCalls += 1;
@@ -402,24 +455,30 @@ if (!isolated && !underStryker) {
     } catch (error) {
       observedError = error;
     }
+
     expect(observedError).toBe(payloadFailure);
     expect(callbackCalls).toBe(0);
     expect(payloadFsyncCount).toBe(1);
 
     const descriptor = failedPayloadFd;
     expect(descriptor).toBeDefined();
+
     if (descriptor === undefined) throw new Error('payload fsync descriptor was not captured');
     let descriptorError: unknown;
+
     try {
       fstatSync(descriptor);
     } catch (error) {
       descriptorError = error;
     }
+
     expect(descriptorError).toBeDefined();
+
     const descriptorErrorCode =
       typeof descriptorError === 'object' && descriptorError !== null && 'code' in descriptorError
         ? descriptorError.code
         : undefined;
+
     expect(descriptorErrorCode).toBe('EBADF');
 
     const beforeBytes = readFileSync(payloadLockPath);
@@ -469,9 +528,11 @@ if (!isolated && !underStryker) {
     const label = 'admission guard cleanup failure';
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', label, () => {
         callbackCalls += 1;
+
         return 'must not enter after admission cleanup failure';
       });
     } catch (error) {
@@ -482,17 +543,21 @@ if (!isolated && !underStryker) {
     expect(callbackCalls).toBe(0);
     expect(postDeleteFsyncCount).toBe(1);
     expect(actualFs.existsSync(guardPath)).toBe(false);
+
     const expectedBytes = Buffer.from(
       JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }),
     );
+
     expect(readFileSync(target)).toEqual(expectedBytes);
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     expect(lockFd).toBeDefined();
     expect(parentFd).toBeDefined();
+
     if (lockFd === undefined || parentFd === undefined) throw new Error('admission descriptors were not captured');
     const beforeIdentity = ownedDescriptorIdentities.get(lockFd);
     expect(beforeIdentity).toBeDefined();
+
     if (!beforeIdentity) throw new Error('admission lock descriptor identity was not captured');
     const afterIdentity = lstatSync(target, { bigint: true });
     expect(afterIdentity.dev).toBe(beforeIdentity.dev);
@@ -514,6 +579,7 @@ if (!isolated && !underStryker) {
     failOwnedParentClose = true;
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', label, () => {
         callbackCalls += 1;
@@ -523,6 +589,7 @@ if (!isolated && !underStryker) {
     }
 
     expect(observedError).toBeInstanceOf(AggregateError);
+
     if (!(observedError instanceof AggregateError))
       throw new Error('admission and parent close errors were not preserved');
     expect(observedError.errors).toEqual([admissionError, ownedParentCloseFailure]);
@@ -530,17 +597,21 @@ if (!isolated && !underStryker) {
     expect(callbackCalls).toBe(0);
     expect(postDeleteFsyncCount).toBe(1);
     expect(actualFs.existsSync(guardPath)).toBe(false);
+
     const expectedBytes = Buffer.from(
       JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }),
     );
+
     expect(readFileSync(target)).toEqual(expectedBytes);
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     expect(lockFd).toBeDefined();
     expect(parentFd).toBeDefined();
+
     if (lockFd === undefined || parentFd === undefined) throw new Error('admission descriptors were not captured');
     const lockIdentity = ownedDescriptorIdentities.get(lockFd);
     expect(lockIdentity).toBeDefined();
+
     if (!lockIdentity) throw new Error('admission lock identity was not captured');
     const retained = lstatSync(target, { bigint: true });
     expect(retained.dev).toBe(lockIdentity.dev);
@@ -548,6 +619,7 @@ if (!isolated && !underStryker) {
     expect(readFileSync(target)).toEqual(expectedBytes);
     expectClosedWithEbafd(lockFd);
     const parentIdentity = ownedDescriptorIdentities.get(parentFd);
+
     if (parentIdentity === undefined) throw new Error('admission parent identity was not captured');
     expect(descriptorIdentity(parentFd)).toEqual(parentIdentity);
     closeOnlyCapturedDescriptor(parentFd, root);
@@ -563,16 +635,19 @@ if (!isolated && !underStryker) {
     reclaimGuardOwnerPath = undefined;
     postDeleteFsyncRoot = undefined;
     postDeleteFsyncQuarantine = undefined;
+
     const cas: CasAdmissionObservation = {
       failure: Object.assign(new Error('injected CAS admission guard cleanup failure'), { code: 'EIO' }),
       creates: 0,
       cleanupFsyncAfterLock: false,
       parentCloseArmed: false,
     };
+
     activeCasAdmission = cas;
     failOwnedParentClose = false;
     const label = 'CAS admission plus parent close failure';
     let observedError: unknown;
+
     try {
       access.fileExists('missing-target.txt', label);
     } catch (error) {
@@ -585,6 +660,7 @@ if (!isolated && !underStryker) {
     expect(postDeleteFsyncCount).toBe(1);
     expect(cas.cleanupFsyncAfterLock).toBe(true);
     expect(observedError).toBeInstanceOf(AggregateError);
+
     if (!(observedError instanceof AggregateError))
       throw new Error('CAS admission and parent close errors were not preserved');
     expect(observedError.errors).toEqual([cas.failure, ownedParentCloseFailure]);
@@ -598,15 +674,19 @@ if (!isolated && !underStryker) {
     expect(guardPath).toBeDefined();
     expect(lockFd).toBeDefined();
     expect(parentFd).toBeDefined();
+
     if (!target || !guardPath || lockFd === undefined || parentFd === undefined || cas.parentFd === undefined)
       throw new Error('CAS admission syscall identities were not captured');
     expect(actualFs.existsSync(guardPath)).toBe(false);
+
     const expectedBytes = Buffer.from(
       JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }),
     );
+
     expect(readFileSync(target)).toEqual(expectedBytes);
     const lockIdentity = ownedDescriptorIdentities.get(lockFd);
     expect(lockIdentity).toBeDefined();
+
     if (!lockIdentity) throw new Error('CAS lock descriptor identity was not captured');
     const retainedLock = lstatSync(target, { bigint: true });
     expect(retainedLock.dev).toBe(lockIdentity.dev);
@@ -614,6 +694,7 @@ if (!isolated && !underStryker) {
     expect(readFileSync(target)).toEqual(expectedBytes);
     expectClosedWithEbafd(lockFd);
     const parentIdentity = ownedDescriptorIdentities.get(parentFd);
+
     if (parentIdentity === undefined) throw new Error('CAS parent descriptor identity was not captured');
     expect(descriptorIdentity(parentFd)).toEqual(parentIdentity);
     expect(parentFd).toBe(cas.parentFd);
@@ -645,6 +726,7 @@ if (!isolated && !underStryker) {
         });
 
         watchReclaimGuardMkdir = true;
+
         try {
           access.withExclusiveLock('owner.lock', 'nested contender', () => {
             contenderCalls += 1;
@@ -661,6 +743,7 @@ if (!isolated && !underStryker) {
         const after = actualFs.lstatSync(target, { bigint: true });
         expect(after.dev).toBe(before.dev);
         expect(after.ino).toBe(before.ino);
+
         return 'owner released';
       }),
     ).toBe('owner released');
@@ -688,6 +771,7 @@ if (!isolated && !underStryker) {
       const guardPath = lockPath(root) + '.reclaim';
       const ownerPath = path.join(guardPath, 'owner.json');
       actualFs.mkdirSync(guardPath, 0o700);
+
       const ownerBytes =
         entry.owner === 'malformed'
           ? '{malformed'
@@ -697,8 +781,11 @@ if (!isolated && !underStryker) {
               owner_token: '00000000-0000-4000-8000-000000000000',
               acquired_at: new Date().toISOString(),
             });
+
       actualFs.writeFileSync(ownerPath, ownerBytes);
+
       if (entry.extraEntry) actualFs.writeFileSync(path.join(guardPath, 'retain.txt'), 'retained');
+
       if (entry.aged) {
         actualFs.utimesSync(ownerPath, new Date(0), new Date(0));
         actualFs.utimesSync(guardPath, new Date(0), new Date(0));
@@ -743,6 +830,7 @@ if (!isolated && !underStryker) {
     failPayloadClose = true;
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'payload and close failure', () => {
         callbackCalls += 1;
@@ -753,10 +841,13 @@ if (!isolated && !underStryker) {
 
     const descriptor = failedPayloadFd;
     expect(descriptor).toBeDefined();
+
     if (descriptor === undefined) throw new Error('failed payload descriptor was not captured');
     let assertionsPassed = false;
+
     try {
       expect(observedError).toBeInstanceOf(AggregateError);
+
       if (!(observedError instanceof AggregateError)) throw new Error('lock setup did not aggregate cleanup failure');
       expect(observedError.errors).toHaveLength(2);
       expect(observedError.errors[0]).toBe(payloadFailure);
@@ -788,6 +879,7 @@ if (!isolated && !underStryker) {
       // Test teardown closes the deliberately still-open descriptor without retrying production cleanup.
       if (outstandingCloseFailures.delete(descriptor)) actualFs.closeSync(descriptor);
     }
+
     if (assertionsPassed) completedRoots.add(root);
   });
 
@@ -799,17 +891,20 @@ if (!isolated && !underStryker) {
 
     const label = 'sync release flush failure';
     const releaseError = reclaimGuardFsyncFailure;
+
     if (!releaseError) throw new Error('release fsync fault was not prepared');
     let callbackCalls = 0;
     let beforeBytes: Buffer | undefined;
     let beforeIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', label, () => {
         callbackCalls += 1;
         beforeBytes = readFileSync(lockPath(root));
         beforeIdentity = lstatSync(lockPath(root), { bigint: true });
         releaseCallbackSettled = true;
+
         return 'sync callback complete';
       });
     } catch (error) {
@@ -819,6 +914,7 @@ if (!isolated && !underStryker) {
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let assertionsPassed = false;
+
     try {
       expect(observedError).toBe(releaseError);
       expect(callbackCalls).toBe(1);
@@ -826,6 +922,7 @@ if (!isolated && !underStryker) {
       expect(reclaimGuardFsyncSawSettledCallback).toBe(true);
       expect(lockFd).toBeDefined();
       expect(parentFd).toBeDefined();
+
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned lock descriptors were not captured');
       expect(lockFd).not.toBe(parentFd);
       expectClosedWithEbafd(lockFd);
@@ -836,6 +933,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (assertionsPassed) completedRoots.add(root);
   });
 
@@ -849,11 +947,13 @@ if (!isolated && !underStryker) {
     const removalError = armPostDeleteFsync(root, '.' + path.basename(target) + '.', '.reclaimed');
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'release removal plus current fd close failure', () => {
         callbackCalls += 1;
         releaseCallbackSettled = true;
         failPayloadClose = true;
+
         return 'operation completed once';
       });
     } catch (error) {
@@ -861,6 +961,7 @@ if (!isolated && !underStryker) {
     }
 
     expect(observedError).toBeInstanceOf(AggregateError);
+
     if (!(observedError instanceof AggregateError))
       throw new Error('release removal and current fd close were not aggregated');
     expect(observedError.errors).toEqual([removalError, payloadCloseFailure]);
@@ -874,14 +975,17 @@ if (!isolated && !underStryker) {
     expect(lockFd).toBeDefined();
     expect(parentFd).toBeDefined();
     expect(currentFd).toBeDefined();
+
     if (lockFd === undefined || parentFd === undefined || currentFd === undefined)
       throw new Error('release descriptors were not captured');
     expect(currentFd).not.toBe(lockFd);
+
     if (releaseCurrentLockFd === undefined) throw new Error('release read descriptor was not captured');
     expect(currentFd).toBe(releaseCurrentLockFd);
     expectClosedWithEbafd(lockFd);
     expectClosedWithEbafd(parentFd);
     const lockIdentity = ownedDescriptorIdentities.get(lockFd);
+
     if (lockIdentity === undefined) throw new Error('release lock identity was not captured');
     expect(descriptorIdentity(currentFd)).toEqual(lockIdentity);
     expect(actualFs.existsSync(target)).toBe(false);
@@ -900,6 +1004,7 @@ if (!isolated && !underStryker) {
     let calls = 0;
     let threw = false;
     let caught: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'release read close failure', () => {
         calls += 1;
@@ -911,6 +1016,7 @@ if (!isolated && !underStryker) {
       threw = true;
       caught = error;
     }
+
     expect(threw).toBe(true);
     expect(caught).toBe(failure);
     expect(calls).toBe(1);
@@ -918,9 +1024,11 @@ if (!isolated && !underStryker) {
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     const currentFd = failedPayloadFd;
+
     if (lockFd === undefined || parentFd === undefined || currentFd === undefined)
       throw new Error('release close descriptors were not captured');
     const lockIdentity = ownedDescriptorIdentities.get(lockFd);
+
     if (lockIdentity === undefined) throw new Error('release close lock identity was not captured');
     expectClosedWithEbafd(lockFd);
     expectClosedWithEbafd(parentFd);
@@ -937,6 +1045,7 @@ if (!isolated && !underStryker) {
     let callbackCalls = 0;
     let threw = false;
     let caught: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'release cleanup undefined', () => {
         callbackCalls += 1;
@@ -947,12 +1056,14 @@ if (!isolated && !underStryker) {
       threw = true;
       caught = error;
     }
+
     expect(threw).toBe(true);
     expect(caught).toBeUndefined();
     expect(callbackCalls).toBe(1);
     expect(postDeleteFsyncCount).toBe(1);
     expect(actualFs.existsSync(lockPath(root))).toBe(false);
     expect(actualFs.existsSync(lockPath(root) + '.reclaim')).toBe(false);
+
     if (ownedLockFd === undefined || ownedParentFd === undefined)
       throw new Error('owned descriptors were not captured');
     expectClosedWithEbafd(ownedLockFd);
@@ -968,11 +1079,13 @@ if (!isolated && !underStryker) {
     const label = 'sync callback and release failure';
     const callbackError = new Error('sync operation sentinel');
     const releaseError = reclaimGuardFsyncFailure;
+
     if (!releaseError) throw new Error('release fsync fault was not prepared');
     let callbackCalls = 0;
     let beforeBytes: Buffer | undefined;
     let beforeIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', label, () => {
         callbackCalls += 1;
@@ -988,8 +1101,10 @@ if (!isolated && !underStryker) {
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let assertionsPassed = false;
+
     try {
       expect(observedError).toBeInstanceOf(AggregateError);
+
       if (!(observedError instanceof AggregateError))
         throw new Error('callback and release errors were not aggregated');
       expect(observedError.errors).toHaveLength(2);
@@ -1000,6 +1115,7 @@ if (!isolated && !underStryker) {
       expect(reclaimGuardFsyncSawSettledCallback).toBe(true);
       expect(lockFd).toBeDefined();
       expect(parentFd).toBeDefined();
+
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned lock descriptors were not captured');
       expect(lockFd).not.toBe(parentFd);
       expectClosedWithEbafd(lockFd);
@@ -1010,6 +1126,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (assertionsPassed) completedRoots.add(root);
   });
 
@@ -1021,11 +1138,13 @@ if (!isolated && !underStryker) {
 
     const label = 'async release flush failure';
     const releaseError = reclaimGuardFsyncFailure;
+
     if (!releaseError) throw new Error('release fsync fault was not prepared');
     let callbackCalls = 0;
     let beforeBytes: Buffer | undefined;
     let beforeIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
     let observedError: unknown;
+
     try {
       await access.withExclusiveLockAsync('owner.lock', label, async () => {
         callbackCalls += 1;
@@ -1033,6 +1152,7 @@ if (!isolated && !underStryker) {
         beforeBytes = readFileSync(lockPath(root));
         beforeIdentity = lstatSync(lockPath(root), { bigint: true });
         releaseCallbackSettled = true;
+
         return 'async callback complete';
       });
     } catch (error) {
@@ -1042,6 +1162,7 @@ if (!isolated && !underStryker) {
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let assertionsPassed = false;
+
     try {
       expect(observedError).toBe(releaseError);
       expect(callbackCalls).toBe(1);
@@ -1049,6 +1170,7 @@ if (!isolated && !underStryker) {
       expect(reclaimGuardFsyncSawSettledCallback).toBe(true);
       expect(lockFd).toBeDefined();
       expect(parentFd).toBeDefined();
+
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned lock descriptors were not captured');
       expect(lockFd).not.toBe(parentFd);
       expectClosedWithEbafd(lockFd);
@@ -1059,6 +1181,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (assertionsPassed) completedRoots.add(root);
   });
 
@@ -1082,9 +1205,11 @@ if (!isolated && !underStryker) {
     const failure = armPostDeleteFsync(root, '.' + path.basename(guardPath) + '.', '.reclaimed');
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'post-delete stale guard fsync', () => {
         callbackCalls += 1;
+
         return 'must not acquire';
       });
     } catch (error) {
@@ -1113,9 +1238,11 @@ if (!isolated && !underStryker) {
     const failure = armPostDeleteFsync(root, '.' + path.basename(target) + '.', '.reclaimed');
     let callbackCalls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'post-delete stale lock fsync', () => {
         callbackCalls += 1;
+
         return 'must not acquire';
       });
     } catch (error) {
@@ -1140,10 +1267,12 @@ if (!isolated && !underStryker) {
     let callbackCalls = 0;
     let result: unknown;
     let observedError: unknown;
+
     try {
       result = access.withExclusiveLock('owner.lock', 'post-delete release guard fsync', () => {
         callbackCalls += 1;
         failure = armPostDeleteFsync(root, '.' + path.basename(guardPath) + '.', '.released');
+
         return 'callback result is withheld by failed durability confirmation';
       });
     } catch (error) {
@@ -1171,6 +1300,7 @@ if (!isolated && !underStryker) {
       let calls = 0;
       let didThrow = false;
       let observedError: unknown;
+
       try {
         if (mode === 'sync') {
           access.withExclusiveLock('owner.lock', 'sync undefined callback', () => {
@@ -1188,11 +1318,13 @@ if (!isolated && !underStryker) {
         didThrow = true;
         observedError = error;
       }
+
       const lockFd = ownedLockFd;
       const parentFd = ownedParentFd;
       expect(didThrow).toBe(true);
       expect(observedError).toBeUndefined();
       expect(calls).toBe(1);
+
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned descriptors were not captured');
       expectClosedWithEbafd(lockFd);
       expectClosedWithEbafd(parentFd);
@@ -1208,6 +1340,7 @@ if (!isolated && !underStryker) {
     resetOwnedCloseCase(root);
     let calls = 0;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'lock close EIO', () => {
         calls += 1;
@@ -1216,9 +1349,11 @@ if (!isolated && !underStryker) {
     } catch (error) {
       observedError = error;
     }
+
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let passed = false;
+
     try {
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned descriptors were not captured');
       expect(observedError).toBe(ownedLockCloseFailure);
@@ -1232,6 +1367,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (passed) completedRoots.add(root);
   });
 
@@ -1240,6 +1376,7 @@ if (!isolated && !underStryker) {
     const access = requireSafeRepositoryAccess(root);
     resetOwnedCloseCase(root);
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'parent close EIO', () => {
         failOwnedParentClose = true;
@@ -1247,9 +1384,11 @@ if (!isolated && !underStryker) {
     } catch (error) {
       observedError = error;
     }
+
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let passed = false;
+
     try {
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned descriptors were not captured');
       expect(observedError).toBe(ownedParentCloseFailure);
@@ -1262,6 +1401,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (passed) completedRoots.add(root);
   });
 
@@ -1271,6 +1411,7 @@ if (!isolated && !underStryker) {
     resetOwnedCloseCase(root);
     let didThrow = false;
     let observedError: unknown;
+
     try {
       access.withExclusiveLock('owner.lock', 'undefined close failure', () => {
         ownedLockCloseValue = undefined;
@@ -1280,9 +1421,11 @@ if (!isolated && !underStryker) {
       didThrow = true;
       observedError = error;
     }
+
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let passed = false;
+
     try {
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned descriptors were not captured');
       expect(didThrow).toBe(true);
@@ -1295,6 +1438,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (passed) completedRoots.add(root);
   });
 
@@ -1306,11 +1450,13 @@ if (!isolated && !underStryker) {
     const label = 'async callback release and close failures';
     const callbackError = new Error('async operation sentinel');
     const releaseError = reclaimGuardFsyncFailure;
+
     if (!releaseError) throw new Error('release fsync fault was not prepared');
     let calls = 0;
     let beforeBytes: Buffer | undefined;
     let beforeIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined;
     let observedError: unknown;
+
     try {
       await access.withExclusiveLockAsync('owner.lock', label, async () => {
         calls += 1;
@@ -1325,12 +1471,15 @@ if (!isolated && !underStryker) {
     } catch (error) {
       observedError = error;
     }
+
     const lockFd = ownedLockFd;
     const parentFd = ownedParentFd;
     let passed = false;
+
     try {
       if (lockFd === undefined || parentFd === undefined) throw new Error('owned descriptors were not captured');
       expect(observedError).toBeInstanceOf(AggregateError);
+
       if (!(observedError instanceof AggregateError))
         throw new Error('operation and cleanup errors were not aggregated');
       expect(observedError.errors).toEqual([
@@ -1350,6 +1499,7 @@ if (!isolated && !underStryker) {
       closeOnlyCapturedDescriptor(lockFd, lockPath(root));
       closeOnlyCapturedDescriptor(parentFd, root);
     }
+
     if (passed) completedRoots.add(root);
   });
 
@@ -1357,9 +1507,11 @@ if (!isolated && !underStryker) {
     void mock.module('node:fs', () => actualFs);
     outstandingCloseFailures.forEach((identity, fd) => {
       const current = descriptorIdentity(fd);
+
       if (current.dev !== identity.dev || current.ino !== identity.ino) {
         throw new Error('Retained fixture descriptor identity changed before final cleanup');
       }
+
       actualFs.closeSync(fd);
       outstandingCloseFailures.delete(fd);
     });

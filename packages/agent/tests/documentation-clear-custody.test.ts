@@ -9,6 +9,7 @@ test.each(['timeout', 'signal', 'missing-status', 'denial'] as const)(
   async (outcome) => {
     const root = mkdtempSync(path.join(tmpdir(), 'clear-custody-regression-'));
     let terminalKnown = false;
+
     try {
       const program = `
 import { mock, expect as originalExpect } from 'bun:test';
@@ -45,9 +46,11 @@ try { await body(); } catch (error) { failure = error; }
 if (!fixtureRoot || !failure) throw new Error('Controlled child did not reject the actual case');
 process.stdout.write(JSON.stringify({ retained: exists(fixtureRoot), message: String(failure), launches, timeout }));
 `;
+
       const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
         timeoutMs: 5000,
       });
+
       terminalKnown = result.closeObserved && !result.timedOut && result.childError === null && result.signal === null;
       expect(terminalKnown, subprocessFailure('CLEAR custody regression child', result)).toBe(true);
       expect(result.exitCode, subprocessFailure('CLEAR custody regression child', result)).toBe(0);
@@ -57,6 +60,7 @@ process.stdout.write(JSON.stringify({ retained: exists(fixtureRoot), message: St
       expect(observed).toHaveProperty('launches', 1);
       expect(observed).toHaveProperty('timeout', 30_000);
       expect(observed).toHaveProperty('retained', outcome !== 'denial');
+
       if (outcome !== 'denial') expect(observed).toHaveProperty('message', expect.stringContaining('UNKNOWN'));
       else expect(observed).toHaveProperty('message', expect.not.stringContaining('UNKNOWN'));
     } finally {
@@ -70,6 +74,7 @@ process.stdout.write(JSON.stringify({ retained: exists(fixtureRoot), message: St
 test('shared public CLI runner retains abnormal receipts and keeps ordinary denials terminal', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'public-cli-custody-regression-'));
   let terminalKnown = false;
+
   try {
     const program = `
 import { mock } from 'bun:test';
@@ -99,9 +104,11 @@ const receipts = readFileSync(receiptPath, 'utf8').trim().split('\\n').map((line
 process.stdout.write(JSON.stringify({ events, retained: receipts.map((entry) => entry.retained_fixture_root ?? null),
   timedOut: receipts.map((entry) => entry.timed_out), statuses: receipts.map((entry) => entry.status) }));
 `;
+
     const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
       timeoutMs: 5000,
     });
+
     terminalKnown = result.closeObserved && !result.timedOut && result.childError === null && result.signal === null;
     expect(terminalKnown, subprocessFailure('shared CLI custody regression', result)).toBe(true);
     expect(result.exitCode, subprocessFailure('shared CLI custody regression', result)).toBe(0);

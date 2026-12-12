@@ -10,6 +10,7 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 
 function closedResult(exitCode = 1): MutationProcessResult {
   const stream = { bytes: 0, retained_bytes: 0, sha256: sha256(''), truncated: false };
+
   return {
     exitCode,
     signal: null,
@@ -34,12 +35,14 @@ async function fixture() {
   const input = { directory, outputRoot, partition: 'one', mutantId: '1', processResult: closedResult() };
   const paths = mutationRunnerEvidencePaths(outputRoot, 'one', '1');
   const originals = new Map<string, Buffer<ArrayBuffer>>();
+
   for (const [role, file] of Object.entries(paths)) {
     if (role === 'adapterDirectory') continue;
     const bytes = role === 'bodyEvents' ? Buffer.alloc(0) : Buffer.from('raw ' + role + '\n');
     await writeFile(file, bytes);
     originals.set(path.basename(file), bytes);
   }
+
   for (const relative of [
     'mutation-assertion-context.ts',
     'a'.repeat(64) + '.ts',
@@ -51,12 +54,14 @@ async function fixture() {
     await writeFile(file, bytes);
     originals.set(path.relative(outputRoot, file), bytes);
   }
+
   return { input, paths, originals };
 }
 
 async function withFixture(run: (current: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
   const current = await fixture();
   let complete = false;
+
   try {
     await run(current);
     complete = true;
@@ -72,6 +77,7 @@ test.each([0, 1])(
     await withFixture(async ({ input, originals }) => {
       input.processResult.exitCode = exitCode;
       await publishNativeMutationOutput(input);
+
       for (const [relative, bytes] of originals) {
         expect(await readFile(path.join(input.directory, relative))).toEqual(bytes);
         expect(await readFile(path.join(input.outputRoot, relative))).toEqual(bytes);
@@ -159,6 +165,7 @@ test('deep adapter trees and aggregate excess are rejected before canonical writ
     await expectRejection(publishNativeMutationOutput(input), 'outside its bound');
     await rm(path.join(paths.adapterDirectory, 'nested'), { recursive: true });
     const bytes = Buffer.alloc(4 * 1024 * 1024, 'x');
+
     for (let index = 0; index < 9; index++)
       await writeFile(path.join(paths.adapterDirectory, `large-${index}.ts`), bytes);
     await expectRejection(publishNativeMutationOutput(input), 'aggregate bound');

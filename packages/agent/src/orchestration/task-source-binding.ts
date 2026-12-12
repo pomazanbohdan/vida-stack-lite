@@ -107,8 +107,10 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   );
   const expectedHost = validateExpectedHost(value.expected_host);
   const canonicalHostRoot = canonicalAbsolutePath(value.canonical_host_root, 'canonical host root');
+
   const sourceRoot =
     value.source_root === undefined ? undefined : canonicalAbsolutePath(value.source_root, 'task source root');
+
   requireBinding(
     typeof value.work_id === 'string' && value.work_id.length > 0 && value.work_id.length <= 128,
     'work ID is invalid',
@@ -128,6 +130,7 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   );
   const projectIds = canonicalProjectIds(value.project_ids);
   const context = validateTaskSourceContext(value);
+
   const request: TaskSourceBindingRequest = Object.freeze({
     schema: value.schema,
     operation: value.operation,
@@ -144,10 +147,12 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
     project_ids: projectIds,
     ...context,
   });
+
   requireBinding(
     canonicalJsonDigest(request) === canonicalJsonDigest(value),
     'task source request contains unexpected or noncanonical fields',
   );
+
   return request;
 }
 
@@ -180,6 +185,7 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     value.reason === undefined || (typeof value.reason === 'string' && value.reason.length <= 512),
     'task source report reason is invalid',
   );
+
   const report: TaskSourceBindingReport = Object.freeze({
     schema: value.schema,
     operation: value.operation,
@@ -191,10 +197,12 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     binding,
     ...(value.reason === undefined ? {} : { reason: value.reason }),
   });
+
   requireBinding(
     canonicalJsonDigest(report) === canonicalJsonDigest(value),
     'task source report contains unexpected or noncanonical fields',
   );
+
   return report;
 }
 
@@ -215,6 +223,7 @@ export function validateTaskSourceBindingExchange(
     canonicalJsonDigest(report.expected_host) === canonicalJsonDigest(request.expected_host),
     'task source report Host CAS references do not match its request',
   );
+
   if (report.binding !== null) {
     const binding = report.binding;
     requireBinding(binding.operation === request.operation, 'task source binding operation does not match its request');
@@ -262,6 +271,7 @@ export function validateTaskSourceBindingExchange(
       'task source binding ProjectContext does not match its request',
     );
   }
+
   return report;
 }
 
@@ -271,6 +281,7 @@ function requireBinding(condition: unknown, message: string): asserts condition 
 
 function validateOperationId(value: unknown, label: string): string {
   requireBinding(typeof value === 'string' && operationPattern.test(value), `${label} is invalid`);
+
   return value;
 }
 
@@ -289,10 +300,13 @@ function validateCanonicalBranchRef(value: unknown): string {
   requireBinding(value.length <= 1024, 'branch ref is too long');
   const name = value.slice('refs/heads/'.length);
   const components = name.split('/');
+
   const hasForbiddenCharacter = Array.from(name).some((character) => {
     const code = character.codePointAt(0) ?? 0;
+
     return code < 0x21 || code === 0x7f || '~^:?*['.includes(character) || character === '\\';
   });
+
   requireBinding(
     name.length > 0 &&
       !name.startsWith('/') &&
@@ -307,6 +321,7 @@ function validateCanonicalBranchRef(value: unknown): string {
       ),
     'branch ref is not a canonical Git head reference',
   );
+
   return value;
 }
 
@@ -314,6 +329,7 @@ function canonicalAbsolutePath(value: unknown, label: string): string {
   requireBinding(typeof value === 'string' && value.length > 0 && path.isAbsolute(value), `${label} must be absolute`);
   const resolved = path.resolve(value);
   requireBinding(resolved === value, `${label} must be canonical`);
+
   return resolved;
 }
 
@@ -323,6 +339,7 @@ function validateStateVersion(candidate: unknown, label: string): StateVersion {
   requireBinding(Object.keys(value).sort().join(',') === 'digest,revision', `${label} contains unexpected fields`);
   requireBinding(Number.isSafeInteger(value.revision) && value.revision > 0, `${label} revision is invalid`);
   requireBinding(typeof value.digest === 'string' && digestPattern.test(value.digest), `${label} digest is invalid`);
+
   return Object.freeze({ revision: value.revision, digest: value.digest });
 }
 
@@ -349,6 +366,7 @@ function validateExpectedHost(candidate: unknown): TaskSourceExpectedHost {
     Number.isSafeInteger(value.maintenance_generation) && value.maintenance_generation >= 0,
     'maintenance generation is invalid',
   );
+
   return Object.freeze({
     work: validateStateVersion(value.work, 'expected work version'),
     ledger: validateStateVersion(value.ledger, 'expected ledger version'),
@@ -369,6 +387,7 @@ function validateTaskSourceContext(value: TaskSourceContextBinding): TaskSourceC
     typeof value.project_context_digest === 'string' && digestPattern.test(value.project_context_digest),
     'ProjectContext digest is invalid',
   );
+
   return Object.freeze({
     config_digest: value.config_digest,
     project_context_digest: value.project_context_digest,
@@ -378,6 +397,7 @@ function validateTaskSourceContext(value: TaskSourceContextBinding): TaskSourceC
 /** An omitted task source keeps the current host repository root. This function performs no I/O. */
 export function resolveTaskSourceRoot(canonicalHostRoot: string, sourceRoot?: string): string {
   const host = canonicalAbsolutePath(canonicalHostRoot, 'canonical host root');
+
   return sourceRoot === undefined ? host : canonicalAbsolutePath(sourceRoot, 'task source root');
 }
 
@@ -387,8 +407,10 @@ export function taskSourceResourcePair(repositoryRoot: string, request: TaskSour
     request.operation !== 'inspect' && request.source_root !== undefined && request.branch_ref !== undefined,
     'TaskSource resource reservation requires an explicit branch and Source root',
   );
+
   const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root),
     rootKey = process.platform === 'win32' ? sourceRoot.toLocaleLowerCase('en-US') : sourceRoot;
+
   return [`branch:${request.branch_ref}`, `worktree:${rootKey}`].sort();
 }
 
@@ -404,6 +426,7 @@ export function resolveTaskSourceFileRoot(input: {
   readonly sourceScopeDigest: string;
 }): string {
   const hostRoot = canonicalAbsolutePath(input.canonicalHostRoot, 'canonical Host root');
+
   if (input.binding === null) return hostRoot;
   const binding = validateTaskSourceBinding(input.binding);
   requireBinding(
@@ -418,6 +441,7 @@ export function resolveTaskSourceFileRoot(input: {
       binding.source_scope.digest === input.sourceScopeDigest,
     'current Host task-source binding differs from the admitted file context',
   );
+
   return binding.source_root;
 }
 
@@ -434,13 +458,16 @@ export function resolveCurrentTaskSourceFileRoot(input: {
     work !== null && work !== undefined && work.lease !== null,
     'current Host lease is required for task source root',
   );
+
   const identity: WorkIdentity = {
     repository_id: work.binding.repository_id,
     project_ids: work.binding.project_ids,
     integrations_digest: work.binding.integrations_digest,
     work_id: work.binding.lifecycle_work_id,
   };
+
   let binding: TaskSourceBinding | null;
+
   try {
     binding = input.store.readCurrentTaskSourceBinding(identity, work.lease.thread_id, input.attempt);
   } catch (error) {
@@ -448,12 +475,14 @@ export function resolveCurrentTaskSourceFileRoot(input: {
     if (error instanceof Error && error.message === 'task source binding read context is invalid') return hostRoot;
     throw error;
   }
+
   return resolveTaskSourceRoot(hostRoot, binding?.source_root);
 }
 
 /** Exact fixed Git invocations. The caller invokes native Git and retains the actual observations. */
 export function taskSourceGitArgv(sourceRoot: string): readonly (readonly string[])[] {
   const root = canonicalAbsolutePath(sourceRoot, 'task source root');
+
   return Object.freeze([
     Object.freeze(['-C', root, 'rev-parse', '--show-toplevel']),
     Object.freeze(['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir']),
@@ -466,6 +495,7 @@ function oneLine(value: unknown, label: string): string {
   requireBinding(typeof value === 'string', `${label} output must be text`);
   const line = value.endsWith('\r\n') ? value.slice(0, -2) : value.endsWith('\n') ? value.slice(0, -1) : value;
   requireBinding(line.length > 0 && !/[\r\n\0]/.test(line), `${label} output must contain exactly one nonempty line`);
+
   return line;
 }
 
@@ -480,10 +510,13 @@ export function parseTaskSourceGitObservation(
   requireBinding(topLevel === root, 'Git top-level does not match the task source root');
   const commonOutput = oneLine(outputs[1], 'Git common directory');
   const commonDir = canonicalAbsolutePath(path.resolve(root, commonOutput), 'Git common directory');
+
   const rawBranch =
     outputs[2] === '' || outputs[2] === '\n' || outputs[2] === '\r\n' ? '' : oneLine(outputs[2], 'Git branch');
+
   const head = oneLine(outputs[3], 'Git HEAD').toLowerCase();
   requireBinding(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head), 'Git HEAD must be a full object ID');
+
   return Object.freeze({
     source_root: root,
     common_dir: commonDir,
@@ -504,6 +537,7 @@ function canonicalProjectIds(projectIds: readonly string[]): readonly string[] {
       new Set(sorted).size === sorted.length,
     'project set must contain unique canonical project IDs',
   );
+
   return Object.freeze(sorted);
 }
 
@@ -520,6 +554,7 @@ function validateScope(scope: TaskSourceScope): TaskSourceScope {
     'source scope entries are invalid',
   );
   let previous = '';
+
   for (const entry of scope.entries) {
     requireBinding(
       entry !== null &&
@@ -543,6 +578,7 @@ function validateScope(scope: TaskSourceScope): TaskSourceScope {
     );
     previous = entry.path;
     requireBinding(typeof entry.exists === 'boolean', 'source scope existence flag is invalid');
+
     if (entry.exists) {
       requireBinding(
         Number.isSafeInteger(entry.bytes) && (entry.bytes as number) >= 0,
@@ -559,8 +595,10 @@ function validateScope(scope: TaskSourceScope): TaskSourceScope {
       );
     }
   }
+
   const body = { schema: scope.schema, entries: scope.entries };
   requireBinding(scope.digest === canonicalJsonDigest(body), 'source scope digest does not match its entries');
+
   return Object.freeze({
     schema: scope.schema,
     entries: Object.freeze(
@@ -590,10 +628,12 @@ export function createTaskSourceBinding(input: CreateTaskSourceBindingInput): Ta
   const request = validateTaskSourceBindingRequest(input.request);
   const sourceScope = validateScope(input.source_scope);
   const sourceRoot = resolveTaskSourceRoot(request.canonical_host_root, request.source_root);
+
   const canonicalHostCommonDir = canonicalAbsolutePath(
     input.canonical_host_common_dir,
     'canonical host Git common directory',
   );
+
   const git = input.git;
   requireBinding(
     canonicalAbsolutePath(git.source_root, 'task source root') === sourceRoot,
@@ -612,16 +652,19 @@ export function createTaskSourceBinding(input: CreateTaskSourceBindingInput): Ta
         !Array.from(git.branch).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)),
     'Git branch is invalid',
   );
+
   if (request.branch_ref !== undefined) {
     requireBinding(
       git.branch === request.branch_ref.slice('refs/heads/'.length),
       'observed Git branch does not match the requested branch ref',
     );
   }
+
   requireBinding(
     typeof git.head === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(git.head),
     'Git HEAD is invalid',
   );
+
   return Object.freeze({
     schema: 'TaskSourceBinding/v1',
     operation: request.operation,
@@ -653,6 +696,7 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
   const value = candidate as TaskSourceBinding;
   requireBinding(value.schema === 'TaskSourceBinding/v1', 'task source binding schema is invalid');
   requireOperation(value.operation);
+
   const request: TaskSourceBindingRequest = {
     schema: 'TaskSourceBindingRequest/v1',
     operation: value.operation,
@@ -670,6 +714,7 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
     config_digest: value.config_digest,
     project_context_digest: value.project_context_digest,
   };
+
   const binding = createTaskSourceBinding({
     request,
     source_scope: value.source_scope,
@@ -682,9 +727,11 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
       cwd: value.cwd,
     },
   });
+
   requireBinding(
     canonicalJsonDigest(binding) === canonicalJsonDigest(value),
     'task source binding contains unexpected or noncanonical fields',
   );
+
   return binding;
 }

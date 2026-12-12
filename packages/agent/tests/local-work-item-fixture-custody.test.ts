@@ -16,6 +16,7 @@ async function createMarkedFixture(): Promise<MarkedFixture> {
   const { root } = await createLocalWorkItemFixture();
   const markerPath = path.join(root, 'task2-custody.marker');
   await writeFile(markerPath, markerBytes, { flag: 'wx' });
+
   return { root, markerPath, marker: markerBytes };
 }
 
@@ -26,11 +27,15 @@ async function assertRetained(fixture: MarkedFixture): Promise<void> {
 
 async function runWithOutcome<TResult>(outcome: TResult): Promise<TResult> {
   let fixture!: MarkedFixture;
+
   const actual = await withLocalWorkItemFixtureCase(async () => {
     fixture = await createMarkedFixture();
+
     return outcome;
   });
+
   await assertRetained(fixture);
+
   return actual;
 }
 
@@ -39,6 +44,7 @@ async function captureThrown<T>(
 ): Promise<{ readonly didThrow: boolean; readonly error: unknown }> {
   try {
     await operation();
+
     return { didThrow: false, error: undefined };
   } catch (error) {
     return { didThrow: true, error };
@@ -47,10 +53,12 @@ async function captureThrown<T>(
 
 function controlledClock(values: readonly number[]): { readonly now: () => number; readonly calls: () => number } {
   let index = 0;
+
   return {
     now: () => {
       const value = values[Math.min(index, values.length - 1)]!;
       index += 1;
+
       return value;
     },
     calls: () => index,
@@ -75,23 +83,27 @@ test('retains false and expected non-applied body outcomes', async () => {
 test('preserves thrown error identity and thrown undefined while retaining roots', async () => {
   const sentinel = new Error('owned body failure');
   let errorFixture!: MarkedFixture;
+
   const errorResult = await captureThrown(() =>
     withLocalWorkItemFixtureCase(async () => {
       errorFixture = await createMarkedFixture();
       throw sentinel;
     }),
   );
+
   expect(errorResult.didThrow).toBe(true);
   expect(errorResult.error).toBe(sentinel);
   await assertRetained(errorFixture);
 
   let undefinedFixture!: MarkedFixture;
+
   const undefinedResult = await captureThrown(() =>
     withLocalWorkItemFixtureCase(async () => {
       undefinedFixture = await createMarkedFixture();
       throw undefined;
     }),
   );
+
   expect(undefinedResult.didThrow).toBe(true);
   expect(undefinedResult.error).toBeUndefined();
   await assertRetained(undefinedFixture);
@@ -100,10 +112,12 @@ test('preserves thrown error identity and thrown undefined while retaining roots
 test('a body at its deadline cannot qualify success', async () => {
   const clock = controlledClock([0, 5_000, 5_000]);
   let fixture!: MarkedFixture;
+
   const result = await captureThrown(() =>
     withLocalWorkItemFixtureCase(
       async () => {
         fixture = await createMarkedFixture();
+
         return 'late body result';
       },
       { monotonic_now: clock.now },
@@ -120,10 +134,12 @@ test('a body at its deadline cannot qualify success', async () => {
 test('checks the same deadline after owned cleanup completes', async () => {
   const clock = controlledClock([0, 4_999, 5_000]);
   let fixture!: MarkedFixture;
+
   const result = await captureThrown(() =>
     withLocalWorkItemFixtureCase(
       async () => {
         fixture = await createMarkedFixture();
+
         return 'body completed before deadline';
       },
       { monotonic_now: clock.now },
@@ -139,23 +155,31 @@ test('checks the same deadline after owned cleanup completes', async () => {
 
 test('keeps an unsettled case active until its body settles', async () => {
   let releaseBody!: () => void;
+
   const bodyGate = new Promise<void>((resolve) => {
     releaseBody = resolve;
   });
+
   let signalReady!: () => void;
+
   const ready = new Promise<void>((resolve) => {
     signalReady = resolve;
   });
+
   let fixture: MarkedFixture | undefined;
+
   const first = withLocalWorkItemFixtureCase(async () => {
     try {
       fixture = await createMarkedFixture();
     } finally {
       signalReady();
     }
+
     await bodyGate;
+
     return 'settled';
   });
+
   const firstOutcome = first.then(
     (value) => ({ status: 'fulfilled' as const, value }),
     (error: unknown) => ({ status: 'rejected' as const, error }),

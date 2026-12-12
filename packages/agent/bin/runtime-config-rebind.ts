@@ -56,18 +56,29 @@ import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-sessi
 import { standaloneRuntime } from './bun.ts';
 import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.js';
 /** Closed set at the dynamic SQL identifier boundary. */
+
 type RebindSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
+
 type RebindWorkState = import('../src/host-state.ts').WorkState;
+
 type RebindCoordinationLedger = import('../src/contracts/envelopes.ts').CoordinationLedger;
+
 type RebindSafeRepositoryAccess = import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
+
 type RebindAgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
+
 type RebindConfiguredContext = import('../src/orchestration/configured-context.ts').ConfiguredContext;
+
 type RebindInitializationReceipt = import('../src/config/initialization-record.ts').RuntimeInitializationReceipt;
+
 type RebindHashInput = string | NodeJS.ArrayBufferView;
+
 function configPrefix(value: string): string {
   const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
   return /^[A-Z]/.test(cleaned) ? cleaned : 'P' + cleaned;
 }
+
 type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
   ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
   : T extends readonly (infer U)[]
@@ -75,12 +86,19 @@ type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
     : T extends object
       ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
       : T;
+
 type RebindSessionBridgeRequest = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest;
+
 type RebindSessionBridgeRunState = ReturnType<typeof parseSessionBridgeRunState>;
+
 type RebindSessionBridgeAction = import('../src/orchestration/session-handoff.ts').SessionAgentAction;
+
 type RebindSessionHandoffContext = import('../src/orchestration/session-handoff.ts').SessionHandoffContext;
+
 type RebindDatabase = import('bun:sqlite').Database;
+
 type RebindRecoveryReviewBinding = import('../src/host-state.ts').RecoveryReviewBinding;
+
 type RebindRecoveryReviewInput = Pick<
   RebindRecoveryReviewBinding,
   'identity' | 'attempt' | 'callerSession' | 'controllerId' | 'userInstructionRef'
@@ -91,7 +109,9 @@ type RebindRecoveryReviewInput = Pick<
   readonly request?: RebindRecoveryReviewBinding;
   readonly mode?: 'prepare' | 'begin' | 'complete' | 'inspect' | 'reserve' | 'resume';
 };
+
 type RebindHostStateStore = InstanceType<typeof HostStateStore>;
+
 type RebindInspectionReceipt =
   | {
       readonly fence?: import('../src/host-state.ts').MaintenanceFence | null;
@@ -100,9 +120,13 @@ type RebindInspectionReceipt =
     }
   | null
   | undefined;
+
 type RebindWorkIdentity = import('../src/host-state.ts').WorkIdentity;
+
 type RebindStateVersion = import('../src/host-state.ts').StateVersion;
+
 type RebindScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
+
 type RebindHistoricalTerminalCaptureRequest = {
   schema: 'HistoricalTerminalSynthesisCapture/v1';
   identity: RebindWorkIdentity;
@@ -119,20 +143,26 @@ type RebindHistoricalTerminalCaptureRequest = {
   body_base64: string;
   provenance: unknown;
 };
+
 type RebindMastraSessionLedgerState =
   import('../src/orchestration/persistent-session-handoff.js').MastraSessionLedgerState;
+
 type CheckedWorkStateRow = import('../src/config/host-persisted-row.js').WorkspaceStateSqlRow & {
   readonly kind: 'work';
   readonly value: RebindWorkState;
 };
+
 type CheckedCoordinationLedgerRow = import('../src/config/host-persisted-row.js').WorkspaceStateSqlRow & {
   readonly kind: 'ledger';
   readonly value: RebindCoordinationLedger;
 };
+
 type CheckedHostStateRow = CheckedWorkStateRow | CheckedCoordinationLedgerRow;
+
 type CheckedMastraLedgerRow = import('../src/config/host-persisted-row.js').WorkspaceMastraSqlRow & {
   readonly value: RebindMastraSessionLedgerState;
 };
+
 type CheckedGovernanceRow = import('../src/config/host-persisted-row.js').WorkspaceGovernanceSqlRow & {
   readonly value: Record<string, unknown> & { readonly status: string };
 };
@@ -237,6 +267,7 @@ function synthesisPredecessorResultIds(value: unknown): string[] {
   requireRebind(isUnknownArray(value) && value.length === 2, 'synthesis predecessor reference count differs');
   /** @type {string[]} */
   const ids = [];
+
   for (const reference of value) {
     requireRebind(
       hasExactKeys(reference, ['result_id', 'digest']) &&
@@ -248,6 +279,7 @@ function synthesisPredecessorResultIds(value: unknown): string[] {
     );
     ids.push(reference.result_id);
   }
+
   return ids;
 }
 
@@ -288,6 +320,7 @@ type FrozenSourceBeforeimageBinding = {
   sha256: string;
   snapshot_digest: string;
 };
+
 type FrozenPriorSystemUpdateBinding = {
   schema: string;
   path: string;
@@ -308,6 +341,7 @@ type FrozenPriorSystemUpdateBinding = {
   runtime_accepted: false;
   developer_unblocked: false;
 };
+
 type SourceCorrectionOperationView = {
   schema: 'SourceDeliveryConfigRebindOperation/v1';
   revision: number;
@@ -335,6 +369,7 @@ type SourceCorrectionOperationView = {
     token: string;
   };
 };
+
 type RebindOperationView = {
   schema: 'ConfigRebindOperation/v1' | 'SourceDeliveryConfigRebindOperation/v1';
   revision: number;
@@ -348,6 +383,7 @@ type RebindOperationView = {
     repository_root: string;
   };
 };
+
 type SourceCorrectionOriginalOperation = {
   readonly path: string;
   readonly sha256: string;
@@ -356,6 +392,7 @@ type SourceCorrectionOriginalOperation = {
   readonly phase: 'fenced';
   readonly maintenance_released: false;
 };
+
 type SourceCorrectionConfigView = {
   readonly schema: 'RuntimeConfigSourceCorrectionConfig/v1';
   readonly baseline_config_digest: string;
@@ -366,6 +403,7 @@ type SourceCorrectionConfigView = {
   readonly baseline_receipt_sha256: string;
   readonly initialization_schema_digest: string;
 };
+
 type SourceCorrectionCustodyView = {
   readonly schema: 'KnownTerminalCustodyBinding/v1';
   readonly work_id: string;
@@ -377,6 +415,7 @@ type SourceCorrectionCustodyView = {
   readonly journal_digest: string;
   readonly expected_maintenance_generation: number;
 };
+
 type SourceCorrectionFenceBindingView = {
   readonly schema: 'MaintenanceFenceBinding/v1';
   readonly project_ids: readonly string[];
@@ -387,6 +426,7 @@ type SourceCorrectionFenceBindingView = {
   readonly closure_digest: string;
   readonly bundle_digest: string;
 };
+
 type SourceCorrectionFenceView = {
   readonly schema: 'MaintenanceFence/v1';
   readonly workspace_id: string;
@@ -396,6 +436,7 @@ type SourceCorrectionFenceView = {
   readonly binding: SourceCorrectionFenceBindingView;
   readonly token_digest: string;
 };
+
 type SourceCorrectionRequestView = {
   readonly schema: 'RuntimeConfigSourceCorrectionRequest/v1';
   readonly request_id: string;
@@ -431,7 +472,9 @@ type SourceCorrectionRequestView = {
   }[];
   readonly authorized_changed_paths: readonly string[];
 };
+
 type SourceCorrectionManifestInput = { readonly path: string; readonly bytes: number; readonly sha256: string };
+
 type SourceCorrectionBuildManifest = {
   readonly version: string;
   readonly pin: string;
@@ -440,6 +483,7 @@ type SourceCorrectionBuildManifest = {
   readonly asset: { readonly file: string; readonly bytes: number; readonly sha256: string };
   readonly inputs: readonly SourceCorrectionManifestInput[];
 };
+
 type SourceCorrectionCiResult = {
   readonly request_id: string;
   readonly operation_id: string;
@@ -455,6 +499,7 @@ type SourceCorrectionCiResult = {
   readonly asset: { readonly file: string; readonly bytes: number; readonly sha256: string };
   readonly checks: readonly unknown[];
 };
+
 type SourceCorrectionCiDelivery = {
   readonly profile: string;
   readonly conclusion: string;
@@ -468,6 +513,7 @@ type SourceCorrectionCiDelivery = {
   readonly result_sha256: string;
   readonly result: SourceCorrectionCiResult;
 };
+
 type SourceCorrectionInstallationReceipt = {
   readonly source_path: string;
   readonly source_sha256: string;
@@ -481,6 +527,7 @@ type SourceCorrectionInstallationReceipt = {
   readonly path: string;
   readonly sha256: string;
 };
+
 type SourceCorrectionEffectivePath = {
   readonly command_path: string;
   readonly bytes: number;
@@ -489,6 +536,7 @@ type SourceCorrectionEffectivePath = {
   readonly version: string;
   readonly target: string;
 };
+
 type SourceCorrectionReportView = {
   readonly request_id: string;
   readonly operation_id: string;
@@ -503,7 +551,9 @@ type SourceCorrectionReportView = {
   readonly effective_path: SourceCorrectionEffectivePath;
   readonly native_self_attestation: unknown;
 };
+
 type SourceCorrectionExternalReportView = Omit<SourceCorrectionReportView, 'native_self_attestation'>;
+
 type SourceCorrectionArtifactView = {
   readonly schema: 'RuntimeConfigSourceCorrectionRepair/v1';
   readonly status: 'requested' | 'applied';
@@ -514,7 +564,9 @@ type SourceCorrectionArtifactView = {
   readonly completion?: unknown;
   readonly digest: string;
 };
+
 type RebindConfigBytesReader = Pick<RebindSafeRepositoryAccess, 'readBytes'>;
+
 type ClosedSourceDeliveryInput = {
   readonly access: RebindSafeRepositoryAccess;
   readonly root: string;
@@ -524,9 +576,11 @@ type ClosedSourceDeliveryInput = {
   readonly artifact: SourceCorrectionArtifactView;
   readonly store: RebindHostStateStore;
 };
+
 type ClosedSourceDeliveryTransition = { readonly completion: unknown; readonly baseline_config_digest: string };
 
 type RebindRunOptions = { readonly onPhase?: ((phase: string) => void) | undefined };
+
 export type ConfigureProfileRebindRequest = {
   readonly projectRoot: string;
   readonly operationId: string;
@@ -547,6 +601,7 @@ const requireRebind: (valid: unknown, message: string) => asserts valid = (valid
 
 function parseJsonUnknown(text: string): unknown {
   const value: unknown = JSON.parse(text);
+
   return value;
 }
 
@@ -555,6 +610,7 @@ function assertFencePresent(
 ): asserts fence is import('../src/host-state.ts').MaintenanceFence {
   requireRebind(fence !== null, 'maintenance fence is missing');
 }
+
 const sha = (bytes: RebindHashInput): string => createHash('sha256').update(bytes).digest('hex');
 const MAX_ORIGINAL_CONTEXT_EXPORT_BYTES = 262144;
 const MAX_CONFIGURED_CONTEXT_REFERENCES = 16;
@@ -575,19 +631,24 @@ const profileOperationId = /^profile-config-[a-z0-9][a-z0-9._-]{0,64}$/;
 const profileYamlByteLimit = 1024 * 1024;
 const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const ajv = new Ajv2020({ strict: true, allErrors: true });
+
 const operationSchemaValue = parseJsonUnknown(
   readFileSync(new URL('../schemas/config-rebind-operation.v1.schema.json', import.meta.url), 'utf8'),
 );
+
 const sourceCorrectionSchemaValue = parseJsonUnknown(
   readFileSync(new URL('../schemas/runtime-config-source-correction-repair.v1.schema.json', import.meta.url), 'utf8'),
 );
+
 requireRebind(
   isPlainRecord(operationSchemaValue) && isPlainRecord(sourceCorrectionSchemaValue),
   'rebind schemas must be JSON objects',
 );
+
 const operationSchema = operationSchemaValue;
 const sourceCorrectionSchema = sourceCorrectionSchemaValue;
 const validateOperation = ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (operationSchema));
+
 const validateDeliveryOperation = ajv.compile(
   /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ ({
     ...operationSchema,
@@ -598,6 +659,7 @@ const validateDeliveryOperation = ajv.compile(
     },
   }),
 );
+
 const operationValidator = (delivery: boolean) => (delivery ? validateDeliveryOperation : validateOperation);
 
 function isRebindOperation(value: unknown, delivery: boolean): value is RebindOperationView {
@@ -623,14 +685,18 @@ function validateSourceCorrection(value: unknown): value is SourceCorrectionArti
     ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (sourceCorrectionSchema))(value) === true
   );
 }
+
 const sourceCorrectionDefinitions = sourceCorrectionSchema.$defs;
+
 requireRebind(
   isPlainRecord(sourceCorrectionDefinitions) && isPlainRecord(sourceCorrectionDefinitions.report),
   'source correction report schema definition is missing',
 );
+
 const sourceCorrectionReportSchema = sourceCorrectionDefinitions.report;
 const requiredReportFields = sourceCorrectionReportSchema.required;
 const reportProperties = sourceCorrectionReportSchema.properties;
+
 requireRebind(
   Array.isArray(requiredReportFields) &&
     requiredReportFields.every((field) => typeof field === 'string') &&
@@ -638,10 +704,13 @@ requireRebind(
   'source correction report schema fields are malformed',
 );
 /** @type {string[]} */
+
 const externalReportRequired = [];
+
 for (const field of requiredReportFields) {
   if (typeof field === 'string' && field !== 'native_self_attestation') externalReportRequired.push(field);
 }
+
 const externalSourceCorrectionReportSchema = {
   ...sourceCorrectionReportSchema,
   required: externalReportRequired,
@@ -663,12 +732,14 @@ function validateExternalSourceCorrectionReport(value: unknown): value is Source
 function assertExternalSourceCorrectionReport(value: unknown): asserts value is SourceCorrectionExternalReportView {
   requireRebind(validateExternalSourceCorrectionReport(value), 'external source correction report schema invalid');
 }
+
 const operationDigest = (operation: { readonly schema: string; readonly plan: unknown }) =>
   canonicalJsonDigest(
     operation.schema === 'SourceDeliveryConfigRebindOperation/v1'
       ? { schema: operation.schema, plan: operation.plan }
       : operation.plan,
   );
+
 const validateReadonlyOwner = ajv.compile(workSchema);
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
@@ -686,6 +757,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 
 function sortedTextValues(value: unknown): string[] {
   requireRebind(isStringArray(value), 'Host resource list is malformed');
+
   return [...value].sort((left, right) => left.localeCompare(right));
 }
 
@@ -697,12 +769,14 @@ function hasControlCharacter(value: string) {
   for (const character of value) {
     if ((character.codePointAt(0) ?? 32) < 32) return true;
   }
+
   return false;
 }
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
+
 type RebindMastraRunSnapshot = {
   readonly runId: string;
   readonly status: string;
@@ -732,6 +806,7 @@ type OriginalContextAction = {
   readonly attempt: number;
   readonly context: unknown;
 };
+
 type OriginalContextEntry = {
   readonly id: string;
   readonly kind: 'official' | 'local' | 'skill';
@@ -742,14 +817,18 @@ type OriginalContextEntry = {
 function stableVersionParts(value: unknown): [number, number, number] | null {
   if (typeof value !== 'string' || !stableVersion.test(value)) return null;
   const parts = value.split('.').map(Number);
+
   return parts.every(Number.isSafeInteger) ? (parts as [number, number, number]) : null;
 }
 
 function isCurrentOrLaterStableVersion(candidate: unknown, baseline: unknown) {
   const left = stableVersionParts(candidate),
     right = stableVersionParts(baseline);
+
   if (!left || !right) return false;
+
   for (const index of [0, 1, 2] as const) if (left[index] !== right[index]) return left[index] > right[index];
+
   return true;
 }
 
@@ -800,6 +879,7 @@ function parseOriginalContextAction(entry: unknown): OriginalContextAction {
   assertOriginalContextStage(entry.stage_id);
   assertOriginalContextWork(entry.work_id);
   assertOriginalContextAttempt(entry.attempt);
+
   return {
     action_id: entry.action_id,
     wave_index: entry.wave_index,
@@ -814,22 +894,26 @@ function validateOriginalContextCollection(value: unknown): Map<string, Original
   if (value === undefined) return new Map();
   requireRebind(isUnknownArray(value) && value.length > 0, 'original context collection must be a nonempty array');
   let serialized;
+
   try {
     serialized = JSON.stringify(value);
   } catch {
     requireRebind(false, 'original context collection is not JSON data');
   }
+
   requireRebind(
     Buffer.byteLength(serialized, 'utf8') <= MAX_ORIGINAL_CONTEXT_EXPORT_BYTES,
     'original context collection exceeds bound',
   );
   /** @type {Map<string, OriginalContextAction>} */
   const byAction = new Map<string, OriginalContextAction>();
+
   for (const entry of value) {
     const action = parseOriginalContextAction(entry);
     requireRebind(!byAction.has(action.action_id), 'original context action is duplicated');
     byAction.set(action.action_id, action);
   }
+
   return byAction;
 }
 
@@ -851,6 +935,7 @@ function historicalConfiguredContext(
   usedOriginalContextActions: Set<string>,
 ) {
   const retained = originalByAction.get(action.action_id);
+
   if (!retained) return configuredContextForStage(root, current, workflowId, action.stage_id, context);
   requireRebind(
     retained.wave_index === waveIndex &&
@@ -860,6 +945,7 @@ function historicalConfiguredContext(
     'original configured context action slot differs',
   );
   usedOriginalContextActions.add(action.action_id);
+
   return validateOriginalConfiguredContext(
     retained.context,
     original,
@@ -879,6 +965,7 @@ function assertRecoveryReviewVersions(inspected: ReturnType<typeof inspectHistor
     inspected.owner.version && inspected.workspace.ledger_version && inspected.journal.version,
     'original recovery versions are unavailable',
   );
+
   return {
     work: inspected.owner.version,
     ledger: inspected.workspace.ledger_version,
@@ -912,6 +999,7 @@ function assertHistoricalRunInput(
   const input = parseSessionBridgeRunState(value.context.input);
   assertHistoricalRunIdentity(input, value, state, attempt, work, engineRow);
   assertHistoricalInputBindings(input, work, identity);
+
   return { snapshot: value, input };
 }
 
@@ -958,8 +1046,10 @@ function expectedOriginalContextEntries(
 ): OriginalContextEntry[] {
   const stage = config.workflows[workflowId]?.stages.find((candidate) => candidate.id === stageId);
   requireRebind(stage, 'original context stage is missing');
+
   const sourceIds = stage.context_source_ids ?? [],
     skillRefs = stage.context_skill_refs ?? [];
+
   requireRebind(
     isStringArray(sourceIds) &&
       isStringArray(skillRefs) &&
@@ -968,6 +1058,7 @@ function expectedOriginalContextEntries(
     'original context selection is invalid',
   );
   const expected: OriginalContextEntry[] = [];
+
   for (const id of sourceIds) {
     const matches = config.knowledge.sources.filter((candidate) => candidate.id === id);
     const source = uniqueOriginalContextSource(matches);
@@ -978,6 +1069,7 @@ function expectedOriginalContextEntries(
       title: source.title,
     });
   }
+
   for (const location of skillRefs) {
     requireRebind(
       typeof location === 'string' && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
@@ -985,6 +1077,7 @@ function expectedOriginalContextEntries(
     );
     expected.push({ id: location, kind: 'skill', location, title: path.basename(path.dirname(location)) });
   }
+
   return expected.sort((left, right) =>
     left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
   );
@@ -996,6 +1089,7 @@ function uniqueOriginalContextSource(
   requireRebind(matches.length === 1, 'original context source selection is not unique');
   const source = matches[0];
   requireRebind(source !== undefined, 'original context source selection is not unique');
+
   return source;
 }
 
@@ -1021,6 +1115,7 @@ function validateOriginalConfiguredContext(
   const expected = expectedOriginalContextEntries(config, workflowId, stageId);
   requireRebind(entries.length === expected.length, 'original configured context selection differs');
   let totalBytes = 0;
+
   for (let index = 0; index < expected.length; index++) {
     const { entry, selected } = originalContextEntryPair(entries, expected, index);
     requireRebind(
@@ -1031,6 +1126,7 @@ function validateOriginalConfiguredContext(
         entry.title === selected.title,
       'original configured context entry selection differs',
     );
+
     if (selected.kind === 'official') {
       requireRebind(
         entry.status === 'unfetched_reference' &&
@@ -1042,6 +1138,7 @@ function validateOriginalConfiguredContext(
       );
       continue;
     }
+
     requireRebind(
       entry.status === 'local_excerpt' &&
         typeof entry.sha256 === 'string' &&
@@ -1061,6 +1158,7 @@ function validateOriginalConfiguredContext(
     );
     const encoded = Buffer.from(entry.content, 'utf8');
     requireRebind(encoded.toString('utf8') === entry.content, 'original configured context text is invalid UTF-8');
+
     if (!entry.truncated) {
       requireRebind(
         encoded.length === entry.bytes && sha(encoded) === entry.sha256,
@@ -1068,9 +1166,11 @@ function validateOriginalConfiguredContext(
       );
     }
   }
+
   const { digest, ...body } = value;
   requireRebind(digest === canonicalJsonDigest(body), 'original configured context self binding differs');
   // The guards above validate the entire context; preserve the retained body.
+
   return structuredClone<unknown>(value) as RebindConfiguredContext;
 }
 
@@ -1081,7 +1181,9 @@ function originalContextEntryPair(
 ): { readonly entry: unknown; readonly selected: OriginalContextEntry } {
   const entry = entries[index],
     selected = expected[index];
+
   requireRebind(entry !== undefined && selected !== undefined, 'original configured context entry is missing');
+
   return { entry, selected };
 }
 
@@ -1091,10 +1193,12 @@ function captureInitializationReceiptSchema() {
     'schemas/runtime-initialization.v1.schema.json',
     'initialization schema',
   );
+
   const schemaValue = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   requireRebind(isPlainRecord(schemaValue), 'initialization schema must be a JSON object');
   const schema = /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (schemaValue);
   const validate = new Ajv2020({ strict: true, allErrors: true }).compile<RebindInitializationReceipt>(schema);
+
   return { digest: sha(bytes), validate };
 }
 
@@ -1105,11 +1209,13 @@ function parseInitializationReceipt(
   const value = parseJsonUnknown(text);
   const schema = capturedSchema ?? captureInitializationReceiptSchema();
   requireRebind(schema.validate(value), 'initialization receipt schema invalid');
+
   return { value, schema };
 }
 
 function readReceipt(access: RebindSafeRepositoryAccess) {
   const bytes = access.readBytes(receiptPath, 'initialization receipt');
+
   return { bytes, ...parseInitializationReceipt(bytes.toString('utf8')) };
 }
 
@@ -1123,6 +1229,7 @@ function sameIdentity(root: string, config: RebindAgentRuntimeConfig, receipt: R
       receipt.bundle === config.runtime.bundle,
     'initialization project/integration/workspace identity differs',
   );
+
   return projects;
 }
 
@@ -1134,6 +1241,7 @@ const prewriterWorkflows: readonly (readonly [string, string])[] = [
   ['task_execution', 'develop_task'],
 ];
 /** @type {readonly string[]} */
+
 const prewriterRoles = ['source-planner', 'security-prewriter'];
 
 function sameJson(left: unknown, right: unknown) {
@@ -1157,7 +1265,9 @@ function normalizePrewriterWorkflow(
   const original = oldConfig.workflows[workflowId],
     candidate = normalized.workflows[workflowId],
     beforeReview = target.workflows[workflowId];
+
   if (!original || !candidate || !beforeReview) return false;
+
   const originalDeveloper = original.stages.find((stage) => stage.id === developerId),
     developer = candidate.stages.find((stage) => stage.id === developerId),
     reviewStages = beforeReview.stages.filter((stage) => stage.id === 'review_source_prewrite'),
@@ -1169,6 +1279,7 @@ function normalizePrewriterWorkflow(
     expectedStageIndex = maintainedTemplate.workflows[workflowId]?.stages.findIndex(
       (stage) => stage.id === 'review_source_prewrite',
     );
+
   if (
     !originalDeveloper ||
     !developer ||
@@ -1186,6 +1297,7 @@ function normalizePrewriterWorkflow(
     )
   )
     return false;
+
   if (!prewriterWorkflowEdgesMatch(original, beforeReview, developerId)) return false;
   candidate.stages = candidate.stages.filter((stage) => stage.id !== 'review_source_prewrite');
   developer.required_after = ['synthesize_task'];
@@ -1193,6 +1305,7 @@ function normalizePrewriterWorkflow(
     ...candidate.edges.filter((edge) => !edge.includes('review_source_prewrite')),
     ['synthesize_task', developerId],
   ]);
+
   return true;
 }
 
@@ -1225,6 +1338,7 @@ function prewriterWorkflowEdgesMatch(
     reviewEdge = /** @type {[string, string]} */ (['review_source_prewrite', developerId]),
     originalEdge = /** @type {[string, string]} */ (['synthesize_task', developerId]),
     reviewEdges = beforeReview.edges.filter((edge) => edge.includes('review_source_prewrite'));
+
   return (
     sameJson(reviewEdges, [synthesizedEdge, reviewEdge]) &&
     !beforeReview.edges.some((edge) => sameJson(edge, originalEdge)) &&
@@ -1237,6 +1351,7 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
     targetExecutor = target.agents.profiles.executor,
     oldDevelopmentTeam = oldConfig.teams['default-development'],
     targetDevelopmentTeam = target.teams['default-development'];
+
   if (
     oldConfig.runtime.bundle !== 'packages/agent' ||
     target.runtime.bundle !== 'packages/agent' ||
@@ -1255,9 +1370,12 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
     return false;
 
   let maintainedTemplate;
+
   try {
     const project = oldConfig.projects[0];
+
     if (!project) return false;
+
     const projectId = project.project_id,
       templateYaml = readRuntimePackageResourceText(
         runtimePackageAccess(),
@@ -1269,17 +1387,22 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
         .replaceAll('{{PROJECT}}', projectId)
         .replaceAll('{{PRODUCT_PREFIX}}', configPrefix(projectId))
         .replaceAll('{{BUNDLE}}', oldConfig.runtime.bundle);
+
     maintainedTemplate = parseRuntimeConfigYaml(templateYaml);
   } catch {
     return false;
   }
+
   const expectedArtifact = maintainedTemplate.artifact_contracts['LifecyclePreparationObservation/v1'];
+
   if (!expectedArtifact || !sameJson(target.artifact_contracts['LifecyclePreparationObservation/v1'], expectedArtifact))
     return false;
+
   for (const role of prewriterRoles) {
     const expectedRole = maintainedTemplate.agents.role_instructions[role],
       expectedDevelopmentTeam = maintainedTemplate.teams['default-development'],
       expectedMapping = expectedDevelopmentTeam?.roles[role];
+
     if (
       !expectedRole ||
       !expectedMapping ||
@@ -1292,10 +1415,12 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
   const normalized = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>;
   const normalizedDevelopmentTeam = normalized.teams['default-development'];
   requireRebind(normalizedDevelopmentTeam, 'default development team is missing');
+
   for (const role of prewriterRoles) {
     delete normalized.agents.role_instructions[role];
     delete normalizedDevelopmentTeam.roles[role];
   }
+
   delete normalized.artifact_contracts['LifecyclePreparationObservation/v1'];
 
   for (const [workflowId, developerId] of prewriterWorkflows)
@@ -1303,11 +1428,13 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
       return false;
 
   const baseline = structuredClone(oldConfig) as DeepMutable<RebindAgentRuntimeConfig>;
+
   for (const [workflowId] of prewriterWorkflows) {
     const workflow = baseline.workflows[workflowId];
     requireRebind(workflow, 'prewriter workflow is missing from baseline');
     workflow.edges = normalizedWorkflowEdges(workflow.edges);
   }
+
   return sameJson(normalized, baseline);
 }
 
@@ -1317,16 +1444,21 @@ export function isExactProfileRebindDelta(
 ): boolean {
   if (oldConfig.schema !== 'AgentRuntimeConfig/v1' || target.schema !== 'AgentRuntimeConfig/v1') return false;
   const normalized = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>;
+
   for (const id of ['executor', 'reviewer-correctness', 'reviewer-requirements']) {
     const before = oldConfig.agents.profiles[id],
       after = normalized.agents.profiles[id];
+
     if (!before || !after) return false;
     after.model = before.model;
     after.reasoning = before.reasoning;
   }
+
   const beforeArchitect = oldConfig.agents.profiles.architect,
     afterArchitect = normalized.agents.profiles.architect;
+
   if (beforeArchitect && afterArchitect) afterArchitect.reasoning = beforeArchitect.reasoning;
+
   return sameJson(normalized, oldConfig) && runtimeConfigDigest(target) !== runtimeConfigDigest(oldConfig);
 }
 
@@ -1334,11 +1466,13 @@ function boundedProfileYaml(access: RebindSafeRepositoryAccess, activeSourceDige
   return {
     readBytes(name, label) {
       const bytes = access.readCapturedBytes(name, label, profileYamlByteLimit);
+
       if (name === configPath)
         requireRebind(
           runtimeConfigYamlSourceDigest(bytes) === activeSourceDigest,
           'active profile YAML changed during planning',
         );
+
       return bytes;
     },
   };
@@ -1363,17 +1497,22 @@ function targetConfig(
 ) {
   const bytes = access.readBytes(targetPath, 'authored target YAML');
   const target = validateRuntimeConfigRepairTargetBytes(bytes, root, runtimeConfigurationSourceFor(oldConfig));
+
   if (profileChange) {
     requireRebind(
       isExactProfileRebindDelta(oldConfig, target),
       'only executor and reviewer model and reasoning, and architect reasoning, may change',
     );
+
     return { bytes, config: target };
   }
+
   const unchanged = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>,
     unchangedExecutor = unchanged.agents.profiles.executor,
     oldExecutor = oldConfig.agents.profiles.executor;
+
   applyTargetExecutorBaseline(unchangedExecutor, oldExecutor, unchanged, target, oldConfig);
+
   return { bytes, config: target };
 }
 
@@ -1418,16 +1557,20 @@ export function inspectHistoricalOwnerContext(
   const originalContextByAction = validateOriginalContextCollection(originalContexts),
     /** @type {Set<string>} */
     usedOriginalContextActions = new Set<string>();
+
   const access = requireSafeRepositoryAccess(root),
     current = loadRuntimeConfig(root);
+
   requireRebind(
     typeof baselinePath === 'string' && baselinePath.length <= 2048,
     'historical baseline reference invalid',
   );
   const baselineBytes = access.readBytes(baselinePath, 'original configuration');
   requireRebind(baselineBytes.length <= 1024 * 1024, 'historical baseline exceeds bound');
+
   const config = validateRuntimeConfigRepairTargetBytes(baselineBytes, root),
     receipt = readReceipt(access);
+
   sameIdentity(root, config, receipt.value);
   sameIdentity(root, current, receipt.value);
   requireRebind(
@@ -1446,6 +1589,7 @@ export function inspectHistoricalOwnerContext(
       ),
     'historical initialization schema differs',
   );
+
   if (runtimeConfigDigest(current) !== runtimeConfigDigest(config)) targetConfig(access, root, config, configPath);
   const project = loadProjectSetContext(root, current, config.repository.repository_id, identity.project_ids);
   requireRebind(
@@ -1457,24 +1601,31 @@ export function inspectHistoricalOwnerContext(
       attempt > 0,
     'historical project or attempt differs',
   );
+
   const workspace = inspectCliHostWorkspaceDatabase(
     root,
     sessionHandoffDatabasePath(root, current),
     receipt.value.workspace_id,
   );
+
   const owners = workspace.work.filter((row) => canonicalJsonDigest(row.identity) === canonicalJsonDigest(identity));
   const journals = workspace.journals.filter((row) => row.work_id === identity.work_id && row.attempt === attempt);
   requireRebind(
     owners.length === 1 && journals.length === 1,
     'historical work/journal missing or ambiguous; inert release is unsupported',
   );
+
   const owner = owners[0],
     journal = journals[0];
+
   requireRebind(owner !== undefined && journal !== undefined, 'historical work/journal row is missing');
+
   const work = owner.state,
     state = parseMastraSessionLedgerState(journal.state);
+
   const hostDatabase = database(root, current, true);
   let maintenanceGeneration;
+
   try {
     maintenanceGeneration = createCliHostStateStore(hostDatabase, state.workspace_id).readHostStateSnapshot(
       identity,
@@ -1482,6 +1633,7 @@ export function inspectHistoricalOwnerContext(
   } finally {
     closeWorkspaceDatabaseWithAdmission(hostDatabase);
   }
+
   requireRebind(
     work.binding.config_digest === runtimeConfigDigest(config) &&
       state.workspace_id === receipt.value.workspace_id &&
@@ -1492,12 +1644,14 @@ export function inspectHistoricalOwnerContext(
   );
   const file = sessionBridgeDatabasePath(root, config);
   const engine = openCliWorkspaceDatabase(root, file, state.workspace_id, true);
+
   try {
     const rows = queryWorkspaceRowsUnknown(
       engine,
       'SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
       [state.run_id],
     );
+
     const engineRowValue = rows[0];
     requireRebind(
       rows.length === 1 &&
@@ -1509,19 +1663,23 @@ export function inspectHistoricalOwnerContext(
     const engineRow = engineRowValue;
     const snapshotText = engineRow.snapshot;
     requireRebind(typeof snapshotText === 'string', 'historical engine snapshot text is malformed');
+
     const snapshotValue = parseJsonUnknown(snapshotText),
       historicalInput = assertHistoricalRunInput(snapshotValue, state, attempt, work, engineRow, identity),
       input = historicalInput.input,
       snapshot = historicalInput.snapshot;
+
     const context = { work_id: state.work_id, attempt, scope_digest: input.scope_digest };
     requireRebind(
       sessionBridgeRunId(state.workspace_id, context, input.workflow_id) === state.run_id,
       'historical original run identity differs',
     );
+
     const waves = Object.entries(snapshot.context)
       .filter(([key]) => /^wave-\d+$/.test(key))
       .map(([key, value]) => ({ index: Number(key.slice(5)), value }))
       .sort((a, b) => a.index - b.index);
+
     const frontiers = waves.filter((entry) => isHistoricalFrontierSnapshot(entry.value));
     requireRebind(
       frontiers.length === 1 &&
@@ -1532,6 +1690,7 @@ export function inspectHistoricalOwnerContext(
     const allItems = [...state.completed.flatMap((wave) => wave.items), ...state.items];
     const prior = { ...input, observations: [...input.observations] };
     let matched = 0;
+
     for (const { index, value: wave } of waves) {
       requireRebind(isPlainRecord(wave) && isPlainRecord(wave.payload), 'historical engine wave shape differs');
       requireRebind(
@@ -1541,6 +1700,7 @@ export function inspectHistoricalOwnerContext(
       // Current loader brands topology only after the executor-only delta was proved.
       // Historical requests and rights retain the original configuration binding.
       const actions = sessionActionsForWave(current, input.selection, context, input.workflow_id, index, []);
+
       const requests = actions.map((action) => {
         const configuredContext = historicalConfiguredContext(
           root,
@@ -1555,6 +1715,7 @@ export function inspectHistoricalOwnerContext(
           originalContextByAction,
           usedOriginalContextActions,
         );
+
         return buildSessionBridgeRequest({
           runId: state.run_id,
           workflowId: input.workflow_id,
@@ -1566,6 +1727,7 @@ export function inspectHistoricalOwnerContext(
           priorResults: prior.observations,
         });
       });
+
       const items = allItems.filter((item) => item.request.wave_index === index);
       requireRebind(
         requests.length > 0 &&
@@ -1581,6 +1743,7 @@ export function inspectHistoricalOwnerContext(
         'historical original configured requests differ',
       );
       matched += items.length;
+
       if (wave.status === 'success') {
         const resumePayload = wave.resumePayload;
         requireRebind(
@@ -1602,6 +1765,7 @@ export function inspectHistoricalOwnerContext(
             !Object.hasOwn(wave, 'suspendPayload'),
           'historical engine accepted observations differ',
         );
+
         for (const observation of observations) prior.observations.push(observation);
         requireRebind(
           canonicalJsonDigest(wave.output) === canonicalJsonDigest(prior),
@@ -1615,11 +1779,13 @@ export function inspectHistoricalOwnerContext(
           'historical engine suspended requests differ',
         );
     }
+
     requireRebind(
       usedOriginalContextActions.size === originalContextByAction.size,
       'original configured context collection contains an extra or foreign action',
     );
     requireRebind(matched === allItems.length, 'historical journal has extra engine actions');
+
     for (const item of allItems) {
       if (item.observation) {
         const observation = parseSessionBridgeObservation(item.observation);
@@ -1632,6 +1798,7 @@ export function inspectHistoricalOwnerContext(
         );
       }
     }
+
     return {
       config,
       current,
@@ -1656,6 +1823,7 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
   const root = input.repositoryRoot;
   requireRebind(path.isAbsolute(root) && path.resolve(root) === root, 'recovery root invalid');
   const originalContexts = input.originalContexts === undefined ? undefined : structuredClone(input.originalContexts);
+
   const historical = () =>
     inspectHistoricalOwnerContext(root, input.baselinePath, input.identity, input.attempt, originalContexts);
 
@@ -1668,6 +1836,7 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
     runtime: value.runtime_binding,
     original_source: value.ledgerState.source_scope?.digest,
   });
+
   const inspected = historical();
   const ticket = inspected.workspace.ledger?.tickets.find((t) => t.work_id === input.identity.work_id);
   requireRebind(ticket, 'original recovery owner unavailable');
@@ -1675,6 +1844,7 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
   requireRebind(sourceScope, 'original recovery source scope unavailable');
   const recoveryVersions = assertRecoveryReviewVersions(inspected);
   /** @type {RebindRecoveryReviewBinding} */
+
   const fresh = {
     identity: input.identity,
     attempt: input.attempt,
@@ -1693,13 +1863,16 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
     context: contextBinding(inspected),
   };
   // Exact caller history is required on resume; never reconstruct a changed request.
+
   const request = input.request === undefined ? fresh : input.request;
   const historicalInspection = input.mode === 'inspect' && input.request !== undefined;
 
   const inspectionIdentity = (value: RebindRecoveryReviewBinding) => {
     const { runtime: _runtime, ...context } = value.context;
+
     return { ...value, source: value.source.entries.map((entry) => entry.path), context };
   };
+
   requireRebind(
     canonicalJsonDigest(historicalInspection ? inspectionIdentity(request) : request) ===
       canonicalJsonDigest(historicalInspection ? inspectionIdentity(fresh) : fresh),
@@ -1707,6 +1880,7 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
   );
   const frozen = structuredClone(request);
   const db = database(root, inspected.current, input.mode === 'inspect');
+
   try {
     const store = createCliHostStateStore(
       db,
@@ -1717,20 +1891,24 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
       undefined,
       root,
     );
+
     if (historicalInspection) {
       const operationKey = canonicalJsonDigest({
         identity: frozen.identity,
         attempt: frozen.attempt,
         action: 'recovery-review',
       });
+
       const operation = store.inspectOperation('vida-recovery-reviews', operationKey);
       requireRebind(
         operation && operation.request_digest === canonicalJsonDigest(frozen),
         'recovery retained request differs',
       );
+
       const readonly = () => {
         throw new Error('vida runtime-config rebind: inspection grants no recovery effects');
       };
+
       return Object.freeze({
         request: structuredClone(frozen),
         operation,
@@ -1740,6 +1918,7 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
         close: () => closeWorkspaceDatabaseWithAdmission(db),
       });
     }
+
     const handle = store.openRecoveryReview(
       frozen,
       () => {
@@ -1751,21 +1930,26 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
       },
       input.request === undefined ? 'reserve' : 'resume',
     );
+
     let closed = false;
     const live = () => requireRebind(!closed, 'recovery route is closed');
+
     return Object.freeze({
       request: structuredClone(frozen),
       operation: handle.operation,
       inspect: () => {
         live();
+
         return store.inspectRecoveryReview(handle);
       },
       begin: () => {
         live();
+
         return store.beginRecoveryReview(handle);
       },
       complete: (observed: unknown) => {
         live();
+
         return store.completeRecoveryReview(handle, observed);
       },
       close: () => {
@@ -1803,6 +1987,7 @@ function checkedRows(
 function checkedRows(db: RebindDatabase, table: 'agent_host_governance', workspace: string): CheckedGovernanceRow[];
 function checkedRows(db: import('bun:sqlite').Database, table: RebindSqlTable, workspace: string) {
   const read = () => readCheckedWorkspaceRows(db, table, workspace);
+
   return db.inTransaction ? read() : db.transaction(read).deferred();
 }
 
@@ -1812,44 +1997,57 @@ function readCheckedWorkspaceRows(db: RebindDatabase, table: RebindSqlTable, wor
     present === null || (isPlainRecord(present) && present.name === table),
     `${table} sqlite_master row is malformed`,
   );
+
   if (!present) return [];
+
   const oversized = queryWorkspaceRowUnknown(
     db,
     `SELECT 1 AS oversized FROM ${table} WHERE workspace_id=? AND length(CAST(payload AS BLOB))>? LIMIT 1`,
     [workspace, MAX_CANONICAL_BYTES],
   );
+
   requireRebind(
     oversized === null || (isPlainRecord(oversized) && oversized.oversized === 1),
     `${table} payload-budget query row is malformed`,
   );
   requireRebind(!oversized, `${table} row payload exceeds canonical byte budget`);
+
   const projection =
     table === 'agent_host_state'
       ? 'workspace_id,kind,id,revision,payload,digest,CAST(payload AS BLOB) AS raw_payload_bytes'
       : table === 'agent_host_mastra_session_ledger'
         ? 'workspace_id,work_id,attempt,revision,payload,digest,CAST(payload AS BLOB) AS raw_payload_bytes'
         : 'workspace_id,store_id,kind,record_key,revision,payload,digest,CAST(payload AS BLOB) AS raw_payload_bytes';
+
   const rows = queryWorkspaceRowsUnknown(
     db,
     `SELECT ${projection} FROM ${table} WHERE workspace_id=? ORDER BY payload`,
     [workspace],
   );
+
   return rows.map((unknownRow) => decodeCheckedWorkspaceRow(db, table, unknownRow, workspace));
 }
 
 function decodeCheckedWorkspaceRow(db: RebindDatabase, table: RebindSqlTable, unknownRow: unknown, workspace: string) {
   const decoded = decodeWorkspaceSqlRow(table, unknownRow, workspace, db);
+
   if (decoded.table === 'agent_host_state' && decoded.kind === 'work') {
     if (!isCheckedWorkState(decoded.value)) throw new Error('Host Work payload does not match work-state.v1');
+
     return { ...decoded, value: decoded.value };
   }
+
   if (decoded.table === 'agent_host_state' && decoded.kind === 'ledger') {
     if (!isCheckedCoordinationLedger(decoded.value)) throw new Error('Host coordination ledger payload is invalid');
+
     return { ...decoded, value: decoded.value };
   }
+
   if (decoded.table === 'agent_host_mastra_session_ledger')
     return { ...decoded, value: parseMastraSessionLedgerState(decoded.value) };
+
   if (!isCheckedGovernanceValue(decoded.value)) throw new Error('governance payload status is invalid');
+
   return { ...decoded, value: decoded.value };
 }
 
@@ -1866,7 +2064,9 @@ function checkedRowBindings(
 
 export function cooperativeReadonlyAssignments(config: RebindAgentRuntimeConfig, request: RebindSessionBridgeRequest) {
   const stage = config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
+
   if (!stage || !Number.isSafeInteger(request.assignment_index) || request.assignment_index < 0) return false;
+
   const candidates = stage.assignments.filter(
     (assignment, rawIndex) =>
       assignment.role === request.role &&
@@ -1874,6 +2074,7 @@ export function cooperativeReadonlyAssignments(config: RebindAgentRuntimeConfig,
       stage.assignments.slice(0, rawIndex).filter((prior) => prior.risk_flags === undefined).length <=
         request.assignment_index,
   );
+
   return candidates.length > 0 && candidates.every((assignment) => isCooperativeReadonlyAssignment(config, assignment));
 }
 
@@ -1882,8 +2083,10 @@ function isCooperativeReadonlyAssignment(
   assignment: RebindAgentRuntimeConfig['workflows'][string]['stages'][number]['assignments'][number],
 ) {
   const profile = config.agents.profiles[assignment.profile];
+
   if (!profile) return false;
   const tools = config.agents.tool_policies[profile.tools_policy];
+
   return (
     profile.mutation_scope === 'none' &&
     tools?.source_write === false &&
@@ -1906,6 +2109,7 @@ function readonlyUnknown(
 ) {
   const state = row.value,
     request = parseSessionBridgeRequest(item.request);
+
   requireRebind(
     state.schema === 'MastraSessionLedger/v1' &&
       state.workspace_id === row.workspace_id &&
@@ -1919,6 +2123,7 @@ function readonlyUnknown(
       item.research_normalization === undefined,
     'issued native outcome is pending/unknown: original journal authority invalid',
   );
+
   return readonlyUnknownFrozenEngine(root, config, row, item, host);
 }
 
@@ -1944,12 +2149,14 @@ function assertReadonlyFrozenProjectBinding(
     ),
     'original project integration authority differs',
   );
+
   const project = loadProjectSetContext(
     root,
     currentConfig,
     config.repository.repository_id,
     ownerRow.value.binding.project_ids,
   );
+
   requireRebind(
     canonicalJsonDigest(project.project_ids) === canonicalJsonDigest(ownerRow.value.binding.project_ids) &&
       ownerRow.value.binding.integrations_digest === project.integrations_digest,
@@ -1986,6 +2193,7 @@ function assertReadonlyFrozenRunAuthority(
       ) === state.run_id,
     'issued native outcome is pending/unknown: frozen config/run authority differs',
   );
+
   return input;
 }
 
@@ -1997,6 +2205,7 @@ function isReadonlyFrozenWaveRequest(
 ): boolean {
   if (!isPlainRecord(value) || !isPlainRecord(value.payload) || !isPlainRecord(value.suspendPayload)) return false;
   const requests = value.suspendPayload.requests;
+
   return (
     Array.isArray(requests) &&
     value.payload.config_digest === input.config_digest &&
@@ -2011,6 +2220,7 @@ function isReadonlyFrozenWaveRequest(
 function isUniqueReadonlyWaveRequest(requests: readonly unknown[], request: RebindSessionBridgeRequest): boolean {
   const matches = (entry: unknown): boolean => isReadonlyWaveRequestAction(entry, request);
   const candidate = requests.find(matches);
+
   return requests.filter(matches).length === 1 && canonicalJsonDigest(candidate) === canonicalJsonDigest(request);
 }
 
@@ -2029,6 +2239,7 @@ function readonlyUnknownFrozenEngine(
 ) {
   const state = row.value,
     request = parseSessionBridgeRequest(item.request);
+
   requireRebind(
     state.schema === 'MastraSessionLedger/v1' &&
       state.workspace_id === row.workspace_id &&
@@ -2040,9 +2251,11 @@ function readonlyUnknownFrozenEngine(
     'issued native outcome is pending/unknown: original journal authority invalid',
   );
   assertReadonlyFrozenSourceScope(state, request);
+
   const owner = host
     .filter(isCheckedWorkRow)
     .filter((entry) => entry.kind === 'work' && entry.value.binding?.lifecycle_work_id === state.work_id);
+
   const ownerRow = owner[0];
   requireRebind(
     owner.length === 1 &&
@@ -2060,12 +2273,14 @@ function readonlyUnknownFrozenEngine(
   assertReadonlyFrozenProjectBinding(root, config, ownerRow);
   const file = sessionBridgeDatabasePath(root, config);
   const original = openCliWorkspaceDatabase(root, file, state.workspace_id, true);
+
   try {
     const rows = queryWorkspaceRowsUnknown(
       original,
       'SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
       [state.run_id],
     );
+
     const recordValue = rows[0];
     requireRebind(
       rows.length === 1 &&
@@ -2080,8 +2295,10 @@ function readonlyUnknownFrozenEngine(
     requireRebind(typeof snapshotText === 'string', 'issued engine snapshot text is malformed');
     const snapshotValue = parseJsonUnknown(snapshotText);
     assertReadonlyFrozenSnapshot(snapshotValue);
+
     const snapshot = snapshotValue,
       input = assertReadonlyFrozenRunAuthority(snapshot, state, request, record, config);
+
     const wave = snapshot.context[`wave-${request.wave_index}`];
     requireRebind(
       isReadonlyFrozenWaveRequest(wave, input, state, request),
@@ -2104,6 +2321,7 @@ function readonlyUnknownFrozenEngine(
       cooperativeReadonlyAssignments(config, request),
       'issued native outcome is pending/unknown: capability is not cooperative readonly',
     );
+
     return { run_id: state.run_id, snapshot: record.snapshot };
   } finally {
     closeWorkspaceDatabaseWithAdmission(original);
@@ -2119,13 +2337,16 @@ function readonlyBookkeepingUnknown(
   store: RebindHostStateStore,
 ) {
   if (!item.research_activation) return null;
+
   const state = row.value,
     ownerRows = host
       .filter(isCheckedWorkRow)
       .filter((entry) => entry.kind === 'work' && entry.value.binding?.lifecycle_work_id === state.work_id),
     ledgerRows = host.filter(isCheckedLedgerRow);
+
   const ownerEntry = ownerRows[0],
     ledgerEntry = ledgerRows[0];
+
   requireRebind(ownerEntry !== undefined && ledgerEntry !== undefined, 'readonly bookkeeping Host rows are missing');
   requireRebind(
     item.issue_id !== null &&
@@ -2140,6 +2361,7 @@ function readonlyBookkeepingUnknown(
       ownerEntry.value.execution.status === 'suspended',
     'readonly bookkeeping UNKNOWN owner or Journal differs',
   );
+
   const owner = ownerEntry.value,
     identity = {
       repository_id: owner.binding.repository_id,
@@ -2147,6 +2369,7 @@ function readonlyBookkeepingUnknown(
       integrations_digest: owner.binding.integrations_digest,
       work_id: state.work_id,
     };
+
   requireRebind(
     HostStateStore.isHostStateStore(store) && store.workspaceId === row.workspace_id,
     'readonly bookkeeping inspector Host workspace differs',
@@ -2164,6 +2387,7 @@ function readonlyBookkeepingUnknown(
         canonicalJsonDigest({ revision: ledgerEntry.revision, digest: ledgerEntry.digest }),
     'readonly bookkeeping current Host snapshot differs',
   );
+
   const intake = readAdmittedSessionIntake(root, store, identity),
     nativeSessionHandle = intake.native_session_handle,
     requestIntents: readonly RebindHistoricalTerminalCaptureRequest['request_intent'][] = [
@@ -2183,6 +2407,7 @@ function readonlyBookkeepingUnknown(
         /\p{Cc}/u.test(operation.decision_pointer)
       )
         return [];
+
       const matchingIntents = requestIntents.filter(
         (requestIntent) =>
           operation.operation_id ===
@@ -2195,8 +2420,10 @@ function readonlyBookkeepingUnknown(
               journal: row.digest,
             }).slice(0, 40),
       );
+
       return matchingIntents.length > 0 ? [{ operation, matchingIntents }] : [];
     });
+
   requireRebind(
     currentReleaseCandidates.length === 1,
     'readonly bookkeeping original current release operation is missing or ambiguous',
@@ -2215,6 +2442,7 @@ function readonlyBookkeepingUnknown(
       snapshot.ledgerVersion !== null,
     'readonly bookkeeping original release operation fields are invalid',
   );
+
   const releaseKeys = [
       'schema',
       'operation_id',
@@ -2235,6 +2463,7 @@ function readonlyBookkeepingUnknown(
       release.decision_pointer.length > 0 &&
       release.decision_pointer.length <= 2048 &&
       !/\p{Cc}/u.test(release.decision_pointer);
+
   requireRebind(
     hasExactKeys(release, releaseKeys) &&
       release.schema === 'CoordinationOperation/v1' &&
@@ -2253,17 +2482,23 @@ function readonlyBookkeepingUnknown(
       Number.isFinite(Date.parse(release.created_at)),
     'readonly bookkeeping original release operation differs',
   );
+
   const ticketRows = snapshot.ledger.tickets.filter((ticket) => ticket.ticket_id === release.ticket_id),
     claimRows = snapshot.ledger.claims.filter((claim) => claim.ticket_id === release.ticket_id);
+
   requireRebind(
     ticketRows.length === 1 && claimRows.length === 1,
     'readonly bookkeeping original released ticket or claim is missing or ambiguous',
   );
+
   const ticket = ticketRows[0],
     claim = claimRows[0];
+
   requireRebind(ticket !== undefined && claim !== undefined, 'readonly bookkeeping ticket or claim is missing');
+
   const activationBinding = item.research_activation.plan?.binding,
     resources = [...(ticket.exclusive_resources ?? [])].sort();
+
   requireRebind(
     isReadonlyBookkeepingActivationBinding(
       activationBinding,
@@ -2281,6 +2516,7 @@ function readonlyBookkeepingUnknown(
   const inspections = [];
   const projectId = identity.project_ids[0];
   requireRebind(projectId, 'readonly bookkeeping project identity is missing');
+
   for (const requestIntent of requestIntents) {
     try {
       const inspected = inspectHistoricalOwnerWork({
@@ -2306,6 +2542,7 @@ function readonlyBookkeepingUnknown(
           work_id: identity.work_id,
         },
       });
+
       if (
         canonicalJsonDigest(inspected.workVersion) === canonicalJsonDigest(snapshot.workVersion) &&
         canonicalJsonDigest(inspected.ledgerVersion) === canonicalJsonDigest(snapshot.ledgerVersion)
@@ -2315,18 +2552,22 @@ function readonlyBookkeepingUnknown(
       // A failed bounded predicate inspection is not evidence for either intent.
     }
   }
+
   requireRebind(
     inspections.length === 1 && inspections[0] === matchingIntents[0],
     'readonly bookkeeping predicate inspection did not uniquely validate the retained release',
   );
+
   const overlapping = snapshot.ledger.tickets.filter(
     (other) =>
       other.ticket_id !== ticket.ticket_id &&
       ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
       other.exclusive_resources.some((resource) => resources.includes(resource)),
   );
+
   requireRebind(overlapping.length === 0, 'readonly bookkeeping scope has a current overlapping owner');
   const engine = readonlyUnknownFrozenEngine(root, config, row, item, host);
+
   return {
     ...engine,
     outcome: 'UNKNOWN',
@@ -2373,6 +2614,7 @@ function isReadonlyBookkeepingTicketOwner(
   nativeSessionHandle: string,
 ): boolean {
   if (!isPlainRecord(activationBinding)) return false;
+
   return (
     ticket.status === 'released' &&
     release.ticket_id === activationBinding.lease_ticket_id &&
@@ -2391,6 +2633,7 @@ function isReadonlyBookkeepingTicketResources(
   claim: RebindCoordinationLedger['claims'][number],
 ): boolean {
   if (!isPlainRecord(activationBinding)) return false;
+
   return (
     ticket.generation === activationBinding.lease_generation &&
     ticket.expires_at === null &&
@@ -2427,12 +2670,15 @@ function storedBase64(value: unknown, label: string, maximumBytes: number): { by
   const bytes = Buffer.from(value, 'base64');
   requireRebind(bytes.length <= maximumBytes && bytes.toString('base64') === value, `${label} base64 invalid`);
   let text;
+
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     requireRebind(false, `${label} is not valid UTF-8`);
   }
+
   requireRebind(Buffer.from(text, 'utf8').equals(bytes), `${label} UTF-8 bytes are not canonical`);
+
   try {
     return { bytes, value: parseJsonUnknown(text) };
   } catch {
@@ -2453,9 +2699,11 @@ function readonlyKnownTerminal(
   maintenanceReceipt: RebindInspectionReceipt,
 ) {
   const state = row.value;
+
   const ownerState = host
     .filter(isCheckedWorkRow)
     .find((entry) => entry.value.binding?.lifecycle_work_id === state.work_id)?.value;
+
   const ownerIdentity = ownerState?.binding
     ? {
         repository_id: ownerState.binding.repository_id,
@@ -2464,8 +2712,10 @@ function readonlyKnownTerminal(
         work_id: ownerState.binding.lifecycle_work_id,
       }
     : undefined;
+
   if (!ownerIdentity) return null;
   const receipt = store.readHistoricalTerminalSynthesisCapture(ownerIdentity, state.attempt, item.request.action_id);
+
   if (!receipt) return null;
 
   const provenanceKeys = [
@@ -2520,6 +2770,7 @@ function readonlyKnownTerminal(
       'accepted_result',
       'runtime_acceptance',
     ];
+
   requireRebind(
     hasExactKeys(receipt, receiptKeys) &&
       hasExactKeys(receipt.request, requestKeys) &&
@@ -2552,12 +2803,15 @@ function readonlyKnownTerminal(
       .filter(isCheckedWorkRow)
       .filter((entry) => entry.kind === 'work' && entry.value.binding?.lifecycle_work_id === state.work_id),
     ledgerRows = host.filter(isCheckedLedgerRow);
+
   const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation,
     currentMaintenanceGeneration = store.readHostStateSnapshot(receipt.identity).maintenanceGeneration,
     heldMaintenanceFence = maintenanceReceipt?.fence,
     verifiedUnfencedStatus = verifiedMaintenanceStatus(db, store, maintenanceReceipt);
+
   const ownerRow = ownerRows[0],
     ledgerRow = ledgerRows[0];
+
   requireRebind(ownerRow !== undefined && ledgerRow !== undefined, 'known terminal synthesis Host rows are missing');
   requireRebind(
     maintenanceGenerationMatches(
@@ -2595,6 +2849,7 @@ function readonlyKnownTerminal(
     synthesisStage = config.workflows[item.request.workflow_id]?.stages.find(
       (stage) => stage.id === item.request.stage_id,
     );
+
   requireRebind(
     item.request.workflow_id === owner.binding.workflow_id &&
       item.request.stage_id === 'synthesize_task' &&
@@ -2617,11 +2872,14 @@ function readonlyKnownTerminal(
         operation.from_ledger_revision === request.expected_ledger.revision &&
         operation.to_ledger_revision === receipt.ledger_version.revision,
     );
+
   requireRebind(releaseOperations.length === 1, 'known terminal synthesis release operation differs');
   const release = releaseOperations[0];
   requireRebind(release, 'known terminal synthesis release operation is missing');
+
   const tickets = ledger.tickets.filter((entry) => entry.ticket_id === release.ticket_id),
     claims = ledger.claims.filter((entry) => entry.ticket_id === release.ticket_id);
+
   const ticket = tickets[0];
   requireRebind(
     ticket && Array.isArray(release.resources) && release.resources.every((resource) => typeof resource === 'string'),
@@ -2659,15 +2917,18 @@ function readonlyKnownTerminal(
     'known terminal synthesis body custody digest differs',
   );
   let body;
+
   try {
     body = parseSessionBridgeObservation(parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes)));
   } catch {
     requireRebind(false, 'known terminal synthesis body custody is not valid JSON');
   }
+
   const provenance = receipt.provenance,
     input = storedBase64(provenance.input_bytes_base64, 'synthesis input', 65536).value,
     report = storedBase64(provenance.report_bytes_base64, 'synthesis report', 262144).value,
     summary = typeof body.summary === 'string' ? parseJsonUnknown(body.summary) : null;
+
   requireRebind(isSynthesisInputEvidence(input), 'known terminal synthesis input evidence is invalid');
   requireRebind(isSynthesisReportEvidence(report), 'known terminal synthesis report evidence is invalid');
   const predecessorResultIds = synthesisPredecessorResultIds(provenance.predecessor_refs);
@@ -2711,6 +2972,7 @@ function readonlyKnownTerminal(
       new Set(predecessorResultIds).size === 2,
     'known terminal synthesis denial or provenance differs',
   );
+
   const predecessors = admittedResearchResultsForSynthesis({
       repositoryRoot: root,
       config,
@@ -2725,17 +2987,20 @@ function readonlyKnownTerminal(
     predecessorRefs = predecessors
       .map((result) => ({ result_id: result.result_id, digest: result.digest }))
       .sort((left, right) => left.result_id.localeCompare(right.result_id));
+
   requireRebind(
     predecessors.length === 2 &&
       canonicalJsonDigest(provenance.predecessor_refs) === canonicalJsonDigest(predecessorRefs),
     'known terminal synthesis predecessor references differ from admitted Journal results',
   );
   let denial;
+
   try {
     denial = parseJsonUnknown(report.stderr);
   } catch {
     requireRebind(false, 'known terminal synthesis denial is not JSON');
   }
+
   requireRebind(isPlainRecord(denial), 'known terminal synthesis denial shape is invalid');
   requireRebind(
     denial.schema === 'VidaAgentRunResult/v1' &&
@@ -2753,7 +3018,9 @@ function readonlyKnownTerminal(
     host_reservation: _reservation,
     ...activationFreeItem
   } = item;
+
   const engine = readonlyUnknown(root, config, row, activationFreeItem, host);
+
   return {
     ...engine,
     terminal_status: 'known_terminal_unaccepted',
@@ -2797,37 +3064,48 @@ function historicalConfigResolver(
 ): (expectedDigest: string) => RebindAgentRuntimeConfig {
   const configurations = new Map([[runtimeConfigDigest(config), config]]);
   let loaded = false;
+
   return (expectedDigest) => {
     const cached = configurations.get(expectedDigest);
+
     if (cached) return cached;
+
     if (!loaded) {
       loaded = true;
       const access = requireSafeRepositoryAccess(root);
       const directories = access.listFiles(config.control.work_root, 'retained config operation directories');
       requireRebind(directories.length <= 512, 'retained config operation directory bound exceeded');
+
       for (const id of directories) {
         if (!identifier.test(id)) continue;
         const directory = path.posix.join(config.control.work_root, id);
         const info = lstatSync(path.join(root, directory));
+
         if (!info.isDirectory() || info.isSymbolicLink()) continue;
         access.assertDirectory(directory, 'retained config operation directory');
+
         const retainedOperations: readonly (readonly [string, boolean])[] = [
           [operationName, false],
           [deliveryOperationName, true],
         ];
+
         for (const [name, delivery] of retainedOperations) {
           const reference = path.posix.join(directory, name);
+
           if (!access.fileExists(reference, 'retained config operation')) continue;
           const { value } = readOperation(access, reference, id, root, delivery);
+
           if (value.phase !== 'applied' || value.maintenance_released !== true) continue;
           requireRebind(
             value.plan.workspace_id === workspace && value.plan.repository_id === config.repository.repository_id,
             'retained historical config operation belongs to another workspace',
           );
+
           const versions: readonly (readonly [string, string])[] = [
             [value.plan.baseline_yaml, value.plan.old_config_digest],
             [value.plan.target_yaml, value.plan.target_config_digest],
           ];
+
           for (const [yaml, digest] of versions) {
             const original = validateRuntimeConfigRepairTargetBytes(Buffer.from(yaml), root);
             requireRebind(
@@ -2840,8 +3118,10 @@ function historicalConfigResolver(
         }
       }
     }
+
     const resolved = configurations.get(expectedDigest);
     requireRebind(resolved, 'bound original configuration is unavailable');
+
     return resolved;
   };
 }
@@ -2855,6 +3135,7 @@ export function currentState(
   maintenanceReceipt?: RebindInspectionReceipt,
 ): string {
   const hostRows = checkedRows(db, 'agent_host_state', workspace);
+
   for (const row of hostRows) {
     if (row.kind === 'work')
       requireRebind(
@@ -2862,6 +3143,7 @@ export function currentState(
           row.value.execution.assignment_attempts.every((item) => !['started', 'uncertain'].includes(item.status)),
         'active/uncertain work blocks rebind',
       );
+
     if (row.kind === 'ledger')
       requireRebind(
         row.value.tickets.every((item) => !['queued', 'active'].includes(item.status)) &&
@@ -2869,10 +3151,12 @@ export function currentState(
         'queued/active ownership blocks rebind',
       );
   }
+
   const mastraRows = checkedRows(db, 'agent_host_mastra_session_ledger', workspace);
   const frozen = [];
   const originalConfig = historicalConfigResolver(root, config, workspace);
   let terminalReceiptStore = existingStore;
+
   for (const row of mastraRows) {
     for (const item of row.value.items)
       if (item.issue_id !== null && item.observation === null) {
@@ -2882,15 +3166,18 @@ export function currentState(
             HostStateStore.isHostStateStore(terminalReceiptStore) && terminalReceiptStore.workspaceId === workspace,
             'terminal synthesis reader Host workspace differs',
           );
+
           const owners = hostRows
             .filter(isCheckedWorkRow)
             .filter((entry) => entry.value.binding?.lifecycle_work_id === row.work_id);
+
           const owner = owners[0];
           requireRebind(
             owners.length === 1 && owner !== undefined && validateReadonlyOwner(owner.value),
             'historical UNKNOWN Work is missing or ambiguous',
           );
           const boundConfig = originalConfig(owner.value.binding.config_digest);
+
           const recognized =
             readonlyKnownTerminal(
               db,
@@ -2902,12 +3189,15 @@ export function currentState(
               terminalReceiptStore,
               maintenanceReceipt,
             ) ?? readonlyBookkeepingUnknown(root, boundConfig, row, item, hostRows, terminalReceiptStore);
+
           if (recognized) {
             frozen.push(recognized);
             continue;
           }
+
           const completed = row.value.completed,
             completedItems = completed.flatMap((wave) => wave.items);
+
           requireRebind(
             [...completedItems, ...row.value.items].every(isActivationFreeUnknownItem),
             'generic readonly UNKNOWN requires activation-free Journal history',
@@ -2922,11 +3212,13 @@ export function currentState(
         }
       }
   }
+
   const governanceRows = checkedRows(db, 'agent_host_governance', workspace);
   requireRebind(
     governanceRows.every((row) => !['reserved', 'commit_unknown'].includes(row.value.status)),
     'governance effect pending/unknown',
   );
+
   return canonicalJsonDigest({
     host: checkedRowBindings(hostRows),
     mastra: checkedRowBindings(mastraRows),
@@ -2943,6 +3235,7 @@ function selector(access: RebindSafeRepositoryAccess) {
   const bytes = access.readBytes(selectorPath, 'active selector');
   const value = parseJsonUnknown(bytes.toString('utf8'));
   requireRebind(isActiveRuntimeSelector(value), 'selected bundle identity invalid');
+
   return { bytes, value };
 }
 
@@ -3021,10 +3314,12 @@ function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config:
   const packageRoot = path.join(access.repository_root, bundle);
   const inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot));
   assertSourceRuntimeInventory(inventory);
+
   const source = snapshotDeclaredSources(
     access,
     inventory.map((file) => bundle + '/' + file),
   );
+
   assertSourceInventoryPresent(source);
   const selection = snapshotDeclaredSources(access, [selectorPath, 'package.json']);
   assertSourceSelectorAbsent(selection);
@@ -3033,24 +3328,32 @@ function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config:
       source.entries.find((entry) => entry.path === manifestPath)?.sha256 === sha(manifest),
     'Source workspace or package manifest changed during capture',
   );
+
   return { selectorDigest: selection.digest, source };
 }
 
 function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig, profileChange = false) {
   const bundle = config.runtime.bundle;
+
   if (bundle === 'packages/agent') {
     const { selectorDigest, source } = captureSourceRuntimeBinding(access, config);
+
     return { selector_digest: selectorDigest, bundle_digest: source.digest };
   }
+
   const selectedExists = access.fileExists(selectorPath, 'active selector presence');
+
   if (profileChange && !selectedExists && bundle === 'vida-agent') {
     const native = currentNativeSelfAttestation();
     requireRebind(native, 'initialized consumer profile rebind requires the executing standalone runtime');
+
     return { selector_digest: canonicalJsonDigest(native), bundle_digest: native.resource_payload_id };
   }
+
   requireRebind(selectedExists, 'selector absence is supported only for the Source project');
   const selected = selector(access);
   requireRebind(typeof selected.value.payload_manifest_sha256 === 'string', 'selector payload digest invalid');
+
   return { selector_digest: sha(selected.bytes), bundle_digest: selected.value.payload_manifest_sha256 };
 }
 
@@ -3066,16 +3369,19 @@ function frozenPlan(
   const reader = boundedProfileYaml(access, capturedRuntimeConfigurationBinding(config).source_digest);
   const baselineBytes = reader.readBytes(baselinePath, 'local accepted baseline YAML');
   const baselineYaml = baselineBytes.toString('utf8');
+
   if (!delivery)
     requireRebind(
       Buffer.from(baselineYaml, 'utf8').equals(baselineBytes),
       'profile baseline YAML is not canonical UTF-8',
     );
   const receipt = readReceipt(access);
+
   if (delivery) {
     sameIdentity(root, config, receipt.value);
     config = validateRuntimeConfigRepairTargetBytes(baselineBytes, root);
   }
+
   const projects = sameIdentity(root, config, receipt.value);
   const baselineConfigDigest = runtimeConfigDigest(config);
   requireRebind(
@@ -3086,6 +3392,7 @@ function frozenPlan(
   const target = targetConfig(reader, root, config, request.targetPath, true);
   const schemaDigest = receipt.schema.digest;
   requireRebind(receipt.value.schema_sha256 === schemaDigest, 'baseline initialization schema differs');
+
   const plan = {
     operation_id: request.operationId,
     actor: request.actor,
@@ -3105,6 +3412,7 @@ function frozenPlan(
     state_digest: currentState(db, receipt.value.workspace_id, root, config),
     token: randomUUID(),
   };
+
   const operation = {
     schema: delivery ? 'SourceDeliveryConfigRebindOperation/v1' : 'ConfigRebindOperation/v1',
     revision: 1,
@@ -3115,7 +3423,9 @@ function frozenPlan(
       ? canonicalJsonDigest({ schema: 'SourceDeliveryConfigRebindOperation/v1', plan })
       : canonicalJsonDigest(plan),
   };
+
   requireRebind(operationValidator(delivery)(operation), 'operation schema invalid');
+
   return operation;
 }
 
@@ -3132,6 +3442,7 @@ function isFrozenOperationBinding(
       value.plan.repository_root === root &&
       value.plan_digest === operationDigest(value)
     );
+
   return (
     isRebindOperation(value, false) &&
     value.schema === 'ConfigRebindOperation/v1' &&
@@ -3174,6 +3485,7 @@ function readOperation(
   /** @type {unknown} */
   const value = parseJsonUnknown(bytes.toString('utf8'));
   requireRebind(isFrozenOperationBinding(value, id, root, delivery), 'frozen operation invalid or foreign');
+
   return { bytes, value };
 }
 
@@ -3184,6 +3496,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     identifier.test(operationId) && !profileOperationId.test(operationId),
     'normal config operation identity invalid',
   );
+
   const access = requireSafeRepositoryAccess(root),
     operationPath = `${config.control.work_root}/${operationId}/${operationName}`,
     stored = readOperation(access, operationPath, operationId, root, false),
@@ -3192,6 +3505,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     before = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     after = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.target_yaml), root),
     receipt = readReceipt(access);
+
   sameIdentity(root, config, receipt.value);
   const projects = config.projects.map((project) => project.project_id).sort();
   requireRebind(
@@ -3218,6 +3532,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
   );
   const hostDatabase = database(root, config, true);
   let release;
+
   try {
     release = createCliHostStateStore(hostDatabase, plan.workspace_id).readMaintenanceFence();
     requireRebind(
@@ -3228,6 +3543,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
   } finally {
     closeWorkspaceDatabaseWithAdmission(hostDatabase);
   }
+
   return {
     ...stored,
     operationPath,
@@ -3254,6 +3570,7 @@ function readRootBoundBytes(file: string, maximum: number, label: string, root: 
       !hasNulOrLineBreak(file),
     `${label} path invalid`,
   );
+
   const opened = openRootFileSync({
     absolutePath: file,
     rootPath: root,
@@ -3263,12 +3580,15 @@ function readRootBoundBytes(file: string, maximum: number, label: string, root: 
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   requireRebind(opened.ok, `${label} is not a safe root-bound file`);
   const fd = opened.fd;
   let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     const before = fstatSync(fd, { bigint: true }),
       namedBefore = lstatSync(file, { bigint: true });
+
     requireRebind(
       before.isFile() &&
         namedBefore.isFile() &&
@@ -3284,14 +3604,17 @@ function readRootBoundBytes(file: string, maximum: number, label: string, root: 
     );
     const bytes = Buffer.alloc(Number(before.size));
     let offset = 0;
+
     while (offset < bytes.length) {
       const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
       requireRebind(count > 0, `${label} ended during read`);
       offset += count;
     }
+
     const after = fstatSync(fd, { bigint: true }),
       namedAfter = lstatSync(file, { bigint: true }),
       extra = Buffer.alloc(1);
+
     requireRebind(
       after.isFile() &&
         namedAfter.isFile() &&
@@ -3309,6 +3632,7 @@ function readRootBoundBytes(file: string, maximum: number, label: string, root: 
         readSync(fd, extra, 0, 1, bytes.length) === 0,
       `${label} changed during read`,
     );
+
     return bytes;
   } catch (error) {
     outcome = { ok: false, error };
@@ -3333,11 +3657,13 @@ function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
   );
   const entries: RebindScopedSourceSnapshot['entries'][number][] = [];
   let prior = '';
+
   for (const entry of value.entries) {
     requireRebind(isValidSourceSnapshotEntry(entry, prior), 'source snapshot entry is invalid or unsorted');
     entries.push(entry);
     prior = entry.path;
   }
+
   return { schema: 'ScopedSourceSnapshot/v1', entries, digest: value.digest };
 }
 
@@ -3346,6 +3672,7 @@ function isValidSourceSnapshotEntry(
   prior: string,
 ): value is RebindScopedSourceSnapshot['entries'][number] {
   if (!hasExactKeys(value, ['path', 'exists', 'bytes', 'sha256']) || !isPlainRecord(value)) return false;
+
   return (
     isCanonicalSnapshotPath(value.path) &&
     value.path > prior &&
@@ -3420,9 +3747,11 @@ function sourceBeforeimageSnapshot(
     'retained source custody inventory differs',
   );
   let total = 0;
+
   for (let index = 0; index < recorded.entries.length; index += 1) {
     const entry = recorded.entries[index],
       beforeimage = value.beforeimages[index];
+
     requireRebind(entry !== undefined, 'retained source snapshot entry is missing');
     requireRebind(
       hasExactKeys(beforeimage, ['path', 'bytes_base64']) &&
@@ -3441,11 +3770,13 @@ function sourceBeforeimageSnapshot(
     total += bytes.length;
     requireRebind(total <= 64 * 1024 * 1024, 'retained source beforeimages exceed the source bound');
   }
+
   return recorded;
 }
 
 export function currentNativeSelfAttestation() {
   const runtime = standaloneRuntime();
+
   if (!runtime) return null;
   requireRebind(
     typeof process.versions.bun === 'string' &&
@@ -3463,12 +3794,14 @@ export function currentNativeSelfAttestation() {
   const packageBytes = readFileSync(path.join(runtime.root, 'package.json'));
   const packageManifestValue = parseJsonUnknown(packageBytes.toString('utf8'));
   requireRebind(isPackageManifest(packageManifestValue), 'native package manifest is malformed');
+
   const packageManifest = packageManifestValue,
     pin = readFileSync(path.join(runtime.root, '.bun-version'), 'utf8').trim(),
     executableBytes = readFileSync(runtime.executable),
     payloadPrefix = packageManifest.version + '-',
     basename = path.basename(runtime.root),
     payloadId = basename.startsWith(payloadPrefix) ? basename.slice(payloadPrefix.length) : '';
+
   requireRebind(
     packageManifest.name === 'vida-agent' &&
       stableVersionParts(packageManifest.version) !== null &&
@@ -3477,6 +3810,7 @@ export function currentNativeSelfAttestation() {
       /^[a-f0-9]{64}$/.test(payloadId),
     'native executable, package, pin or resource payload identity differs',
   );
+
   return {
     schema: 'VidaAgentNativeSelfAttestation/v1',
     executable_path: runtime.executable,
@@ -3494,6 +3828,7 @@ export function currentNativeSelfAttestation() {
 function samePath(left: string, right: string) {
   const a = path.resolve(left),
     b = path.resolve(right);
+
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
@@ -3502,6 +3837,7 @@ function requireEffectivePath(executable: string) {
     entries = String(process.env.PATH ?? '')
       .split(path.delimiter)
       .filter(Boolean);
+
   requireRebind(
     entries.some((entry) => samePath(entry, directory)),
     'installed command directory is absent from effective PATH',
@@ -3517,6 +3853,7 @@ function streamedNativeAssetDigest(
     Number.isSafeInteger(expectedBytes) && expectedBytes > 0 && expectedBytes <= MAX_NATIVE_ASSET_BYTES,
     'native installation source asset exceeds its bounded size',
   );
+
   const absolutePath = path.join(access.repository_root, ...relative.split('/')),
     opened = openRootFileSync({
       absolutePath,
@@ -3527,8 +3864,10 @@ function streamedNativeAssetDigest(
       rejectSymlinks: true,
       allowedType: 'file',
     });
+
   requireRebind(opened.ok, 'native installation source asset is unsafe');
   let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     const openedMetadata = fstatSync(opened.fd),
       initialDescriptor = fstatSync(opened.fd, { bigint: true }),
@@ -3545,6 +3884,7 @@ function streamedNativeAssetDigest(
       left.size === right.size &&
       left.mtimeNs === right.mtimeNs &&
       left.ctimeNs === right.ctimeNs;
+
     requireRebind(
       sameFileIdentity(opened, initialDescriptor) &&
         opened.stat.isFile() &&
@@ -3558,25 +3898,32 @@ function streamedNativeAssetDigest(
         initialDescriptor.size === BigInt(expectedBytes),
       'native installation source asset changed before read',
     );
+
     const hash = createHash('sha256'),
       chunk = Buffer.alloc(1024 * 1024);
+
     let bytesRead = 0;
+
     for (;;) {
       const length = Math.min(chunk.length, expectedBytes - bytesRead + 1),
         count = readSync(opened.fd, chunk, 0, length, bytesRead);
+
       if (count === 0) break;
       bytesRead += count;
       requireRebind(bytesRead <= expectedBytes, 'native installation source asset grew beyond its declared size');
       hash.update(chunk.subarray(0, count));
     }
+
     const finalDescriptor = fstatSync(opened.fd, { bigint: true }),
       finalName = lstatSync(absolutePath, { bigint: true });
+
     requireRebind(
       bytesRead === expectedBytes &&
         sameVersion(initialDescriptor, finalDescriptor) &&
         sameVersion(finalDescriptor, finalName),
       'native installation source asset changed during read',
     );
+
     return hash.digest('hex');
   } catch (error) {
     outcome = { ok: false, error };
@@ -3599,6 +3946,7 @@ function validateSourceCorrectionReport(
 ) {
   assertExternalSourceCorrectionReport(report);
   const completeReport = { ...report, native_self_attestation: selfAttestation };
+
   const body = {
     schema: 'RuntimeConfigSourceCorrectionRepair/v1',
     status: 'applied',
@@ -3607,13 +3955,16 @@ function validateSourceCorrectionReport(
     request,
     report: completeReport,
   };
+
   const artifact = { ...body, digest: canonicalJsonDigest(body) };
   requireRebind(validateSourceCorrection(artifact), 'source correction report or request schema invalid');
+
   const manifest = completeReport.build_manifest,
     ci = completeReport.ci_delivery,
     result = ci.result,
     expectedChecks = [{ id: 'native-build', status: 'passed' }],
     target = `bun-${process.platform.replace('win32', 'windows')}-${process.arch}`;
+
   requireRebind(
     selfAttestation &&
       manifest.version === request.new_source_manifest.version &&
@@ -3656,8 +4007,10 @@ function validateSourceCorrectionReport(
   );
   /** @type {Map<string, SourceCorrectionManifestInput>} */
   const inputByPath = new Map<string, SourceCorrectionManifestInput>();
+
   let totalInputBytes = 0,
     previous = '';
+
   for (const input of manifest.inputs) {
     requireRebind(
       isCanonicalNativeManifestInputPath(input.path, previous),
@@ -3678,22 +4031,28 @@ function validateSourceCorrectionReport(
     inputByPath.set(input.path, input);
     previous = input.path;
   }
+
   for (const entry of request.new_source.entries) {
     requireRebind(
       entry.exists && entry.path.startsWith('packages/agent/'),
       'current runtime Source inventory is incomplete',
     );
+
     const relative = entry.path.slice('packages/agent/'.length),
       input = inputByPath.get(relative);
+
     requireRebind(
       input && input.bytes === entry.bytes && input.sha256 === entry.sha256,
       'native manifest omits or changes a current runtime Source input',
     );
   }
+
   const currentPath = selfAttestation.executable_path;
   requireEffectivePath(currentPath);
+
   const installation = completeReport.installation_receipt,
     sourcePath = installation.source_path;
+
   requireRebind(
     isCurrentNativeInstallationSourcePath(sourcePath, access),
     'installed source asset path is not a current project file',
@@ -3719,6 +4078,7 @@ function validateSourceCorrectionReport(
       completeReport.effective_path.target === target,
     'installed receipt, command PATH or native executable differs',
   );
+
   return artifact;
 }
 
@@ -3757,9 +4117,11 @@ function validateSourceCorrectionArtifact(value: unknown): SourceCorrectionArtif
   );
   validSourceSnapshot(value.request.old_source);
   validSourceSnapshot(value.request.new_source);
+
   const manifestEntry = value.request.new_source.entries.find(
     (entry) => entry.path === value.request.new_source_manifest.path,
   );
+
   requireRebind(
     value.request.publish_operation_id !== value.request.operation_id &&
       value.request.new_source_manifest.path === 'packages/agent/package.json' &&
@@ -3773,6 +4135,7 @@ function validateSourceCorrectionArtifact(value: unknown): SourceCorrectionArtif
       manifestEntry.sha256 === value.request.new_source_manifest.sha256,
     'Source package release version or publication identity differs from its frozen Source snapshot',
   );
+
   return value;
 }
 
@@ -3791,6 +4154,7 @@ function assertAppliedSourceCorrectionArtifact(
 
 function readRetainedSourceCustody(access: RebindSafeRepositoryAccess, relative: string): Buffer {
   const label = 'retained source custody';
+
   return access.withExclusiveLock(relative, label, () =>
     readRootBoundBytes(
       path.join(access.repository_root, relative),
@@ -3808,11 +4172,13 @@ function readSourceCorrectionArtifact(
   const bytes = access.readBytes(relative, 'source correction repair');
   requireRebind(bytes.length <= 16 * 1024 * 1024, 'source correction repair exceeds bound');
   let value;
+
   try {
     value = parseJsonUnknown(bytes.toString('utf8'));
   } catch {
     requireRebind(false, 'source correction repair is not valid JSON');
   }
+
   return validateSourceCorrectionArtifact(value);
 }
 
@@ -3834,11 +4200,13 @@ function originalSourceDeliveryOperation({
     'retained source custody bytes changed after source repair',
   );
   let beforeimage;
+
   try {
     beforeimage = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(beforeimageBytes));
   } catch {
     requireRebind(false, 'retained source custody is not bounded UTF-8 JSON');
   }
+
   requireRebind(
     hasExactKeys(beforeimage, [
       'purpose',
@@ -3862,11 +4230,13 @@ function originalSourceDeliveryOperation({
   const originalSnapshot = sourceBeforeimageSnapshot(beforeimage, request.operation_id, operationPath, operationBytes);
   /** @type {unknown} */
   let original;
+
   try {
     original = parseJsonUnknown(operationBytes.toString('utf8'));
   } catch {
     requireRebind(false, 'retained original delivery operation is not JSON');
   }
+
   assertDeliveryRebindOperation(original);
   requireRebind(
     original.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
@@ -3891,6 +4261,7 @@ function originalSourceDeliveryOperation({
       canonicalJsonDigest(operation.plan) === canonicalJsonDigest(original.plan),
     'source delivery close operation differs from its retained original bytes',
   );
+
   return original;
 }
 
@@ -3910,6 +4281,7 @@ function closedSourceDeliveryTransition({
   store,
 }: ClosedSourceDeliveryInput): ClosedSourceDeliveryTransition {
   assertAppliedSourceCorrectionArtifact(artifact);
+
   const request = artifact.request,
     originalOperation = originalSourceDeliveryOperation({ access, operationPath, operation, request }),
     plan = operation.plan,
@@ -3925,6 +4297,7 @@ function closedSourceDeliveryTransition({
       ...parseInitializationReceipt(plan.baseline_receipt).value,
       config_digest: plan.target_config_digest,
     });
+
   requireRebind(
     operationBytes.length > 0 &&
       sha(operationBytes) === sha(access.readBytes(operationPath, 'closed delivery operation')) &&
@@ -3957,13 +4330,16 @@ function closedSourceDeliveryTransition({
   );
   const selfAttestation = currentNativeSelfAttestation();
   requireRebind(selfAttestation, 'closed source delivery proof requires the current installed native package');
+
   const { native_self_attestation: recordedSelf, ...externalReport } = artifact.report,
     validated = validateSourceCorrectionReport(externalReport, request, access, selfAttestation);
+
   requireRebind(
     canonicalJsonDigest(recordedSelf) === canonicalJsonDigest(selfAttestation) &&
       canonicalJsonDigest(validated.report) === canonicalJsonDigest(artifact.report),
     'closed source delivery report differs from the current installed native package',
   );
+
   const completion = {
     schema: 'RuntimeConfigDeliveryTransition/v1',
     operation_path: operationPath,
@@ -3981,10 +4357,12 @@ function closedSourceDeliveryTransition({
     native_self_attestation_digest: canonicalJsonDigest(selfAttestation),
     runtime_accepted: false,
   };
+
   requireRebind(
     !artifact.completion || canonicalJsonDigest(artifact.completion) === canonicalJsonDigest(completion),
     'retained closed source delivery transition differs from current postconditions',
   );
+
   return {
     completion,
     baseline_config_digest: originalOperation.plan.old_config_digest,
@@ -4008,10 +4386,12 @@ export async function readClosedSourceConfigTransition(
   const access = requireSafeRepositoryAccess(root);
   const directory = `${config.control.work_root}/${operationId}`;
   const operationPath = `${directory}/${deliveryOperationName}`;
+
   return access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
     const operation = readOperation(access, operationPath, operationId, root, true);
     requireRebind(store.workspaceId === operation.value.plan.workspace_id, 'closed source delivery workspace differs');
     const artifact = readSourceCorrectionArtifact(access, `${directory}/${sourceCorrectionName}`);
+
     const proof = closedSourceDeliveryTransition({
       access,
       root,
@@ -4021,6 +4401,7 @@ export async function readClosedSourceConfigTransition(
       artifact,
       store,
     });
+
     return {
       status: 'closed_config_transition_proven',
       operation_id: operationId,
@@ -4071,11 +4452,13 @@ function exactContext(
   sameIdentity(root, target, receipt.value);
   const binding = runtimeBinding(access, old, true);
   const verifyCurrentState = () => currentState(db, plan.workspace_id, root, old, hostStore, maintenanceReceipt);
+
   const stateMatches =
     releasedProfileFence ||
     (maintenanceReceipt
       ? hostStore.withMaintenanceInspection(maintenanceReceipt, verifyCurrentState)
       : verifyCurrentState()) === plan.state_digest;
+
   requireRebind(
     baselineReceipt.config_digest === plan.old_config_digest &&
       baselineReceipt.workspace_id === plan.workspace_id &&
@@ -4101,14 +4484,17 @@ function exactContext(
     (baseline && operation.schema !== 'SourceDeliveryConfigRebindOperation/v1') || currentYaml.equals(targetYaml),
     'authored YAML bytes differ from frozen target/baseline',
   );
+
   const nextReceipt = json({
     ...baselineReceipt,
     config_digest: plan.target_config_digest,
   });
+
   const receiptText = receipt.bytes.toString('utf8');
   const oldReceipt = receiptText === plan.baseline_receipt;
   requireRebind(oldReceipt || receiptText === nextReceipt, 'initialization receipt changed outside rebind');
   requireRebind(!baseline || oldReceipt, 'profile rebind receipt cannot precede target YAML');
+
   return { baseline, oldReceipt, nextReceipt, receiptBytes: receipt.bytes };
 }
 
@@ -4125,9 +4511,11 @@ export async function runConfigureProfileRebind(
     'profile rebind requires a canonical physical project root',
   );
   requireRebind(profileOperationId.test(operationId), 'profile rebind operation ID must begin with profile-config-');
+
   if (request.mode === 'plan') {
     const { targetPath, baselinePath } = request;
     requireRebind(isCanonicalSnapshotPath(targetPath), 'profile target must be a canonical repository-relative path');
+
     if (baselinePath !== undefined)
       requireRebind(
         isCanonicalSnapshotPath(baselinePath) && baselinePath !== configPath && targetPath === configPath,
@@ -4136,6 +4524,7 @@ export async function runConfigureProfileRebind(
   } else {
     requireRebind(/^[a-f0-9]{64}$/.test(request.approval), 'profile rebind requires the exact plan digest');
   }
+
   return executeProfileRebind(request, options);
 }
 
@@ -4147,33 +4536,43 @@ function profileOperationIsDelivery(
 ): boolean {
   const standard = access.fileExists(`${directory}/${operationName}`, 'profile rebind operation');
   const delivery = access.fileExists(`${directory}/${deliveryOperationName}`, 'profile adoption operation');
+
   if (planning) {
     requireRebind(!standard && !delivery, 'profile operation already exists');
+
     return adopt;
   }
+
   requireRebind(standard !== delivery, 'profile operation is missing or ambiguous');
+
   return delivery;
 }
 
 async function executeProfileRebind(request: ConfigureProfileRebindRequest, { onPhase }: RebindRunOptions = {}) {
   const { projectRoot: root, mode, operationId: id } = request;
+
   const access = requireSafeRepositoryAccess(root),
     config = loadRuntimeConfig(root);
+
   assertProfileConfigurationAvailable(access, runtimeConfigurationSourceFor(config));
   const operationDirectory = `${config.control.work_root}/${id}`;
+
   const delivery = profileOperationIsDelivery(
     access,
     operationDirectory,
     mode === 'plan',
     request.mode === 'plan' && request.baselinePath !== undefined,
   );
+
   const operationPath = `${operationDirectory}/${delivery ? deliveryOperationName : operationName}`;
   const db = database(root, config, mode === 'plan');
+
   try {
     if (request.mode === 'plan') {
       const operation = frozenPlan(request, config, access, db);
       access.ensureDirectory(operationDirectory, 'config rebind operation directory');
       access.writeExclusive(operationPath, json(operation), 'config rebind operation');
+
       return {
         status: 'planned',
         operation_id: id,
@@ -4184,12 +4583,16 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         target_config_digest: operation.plan.target_config_digest,
       };
     }
+
     return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
       let stored = readOperation(access, operationPath, id, root, delivery),
         operation = stored.value;
+
       requireRebind(operation.plan_digest === request.approval, 'profile operation plan digest differs from approval');
+
       const plan = operation.plan,
         binding = fenceBinding(plan, operation.plan_digest);
+
       const profileResult = {
         status: 'applied',
         operation_id: id,
@@ -4206,13 +4609,16 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
 
       const context = (fence: import('../src/host-state.ts').MaintenanceFence | null, releasedProfileFence = false) =>
         exactContext(access, root, operation, db, store, receiptFor(fence), releasedProfileFence);
+
       const verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier = {
         principal: 'vida-agent-project-config-rebind',
         projectIds: plan.project_ids,
         verifyAcquisition: (requested, prior) => {
           requireRebind(db.inTransaction, 'maintenance acquisition must verify inside the Host transaction');
+
           const acquisitionReceipt =
             prior?.status === 'held' ? { fence: prior, token: plan.token } : { fence: null, unfenced: true, prior };
+
           requireRebind(
             canonicalJsonDigest(requested) === canonicalJsonDigest(binding) &&
               canonicalJsonDigest(prior) === canonicalJsonDigest(observedMaintenance) &&
@@ -4230,7 +4636,9 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         verify: async (held) => {
           const current = context(held);
           const complete = operation.phase === 'applied' && !current.baseline && !current.oldReceipt;
+
           if (!complete || canonicalJsonDigest(held.binding) !== canonicalJsonDigest(binding)) return null;
+
           return {
             schema: 'MaintenanceReleaseAuthorization/v1',
             principal: verifier.principal,
@@ -4240,8 +4648,10 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
           };
         },
       };
+
       const store = createCliHostStateStore(db, plan.workspace_id, undefined, undefined, undefined, verifier, root);
       const observedMaintenance = store.readMaintenanceFence();
+
       const own =
         observedMaintenance && canonicalJsonDigest(observedMaintenance.binding) === canonicalJsonDigest(binding);
 
@@ -4252,16 +4662,21 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         stored = { bytes: Buffer.from(contents), value: next };
         operation = next;
       };
+
       if (operation.phase === 'applied' && own && observedMaintenance?.status === 'released') {
         const completed = context(observedMaintenance, true);
         requireRebind(!completed.baseline && !completed.oldReceipt, 'released profile operation afterimages differ');
+
         if (!operation.maintenance_released) await save('applied', true);
+
         return profileResult;
       }
+
       requireRebind(!operation.maintenance_released, 'exact released profile maintenance fence is unavailable');
       requireRebind(operation.phase !== 'abandoned_no_effect', 'profile operation was abandoned');
       const current = context(observedMaintenance);
       let held = observedMaintenance;
+
       if (operation.phase === 'planned') {
         requireRebind(
           (delivery || current.baseline) && current.oldReceipt,
@@ -4274,6 +4689,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         onPhase?.('fenced');
       } else requireRebind(own, 'foreign or absent maintenance fence');
       assertFencePresent(held);
+
       if (!delivery && operation.phase === 'fenced' && current.baseline) {
         requireRebind(held.status === 'held', 'profile YAML write needs the held maintenance fence');
         store.assertMaintenanceFence({ fence: held, token: plan.token });
@@ -4286,7 +4702,9 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         );
         onPhase?.('yaml_published');
       }
+
       const observed = context(held);
+
       if (operation.phase === 'fenced' && observed.baseline)
         return {
           status: 'author_config_required',
@@ -4296,7 +4714,9 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
           writes_receipt: false,
         };
       requireRebind(!observed.baseline, 'target authored root YAML required');
+
       if (held.status === 'held') store.assertMaintenanceFence({ fence: held, token: plan.token });
+
       if (observed.oldReceipt) {
         requireRebind(operation.phase === 'fenced' && held.status === 'held', 'receipt write needs fenced phase');
         await access.withExclusiveLockAsync(receiptPath, 'configuration receipt rebind', async () => {
@@ -4311,9 +4731,12 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         });
         onPhase?.('receipt_rebound');
       }
+
       requireRebind(!context(held).oldReceipt, 'rebound receipt not observed');
+
       if (operation.phase !== 'applied') await save('applied');
       onPhase?.('applied');
+
       if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
       else
         requireRebind(
@@ -4322,6 +4745,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
         );
       onPhase?.('released');
       await save('applied', true);
+
       return profileResult;
     });
   } finally {

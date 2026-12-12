@@ -8,10 +8,13 @@ export function hasUnresolvedFixtureOperations(database: Database): boolean {
     const rows: readonly unknown[] = database
       .query("SELECT payload FROM agent_host_governance WHERE kind='operation'")
       .all();
+
     return rows.some((row) => {
       if (!isPlainRecord(row) || typeof row.payload !== 'string') return true;
+
       try {
         const operation = validateHostOperationReservation(JSON.parse(row.payload));
+
         return operation.status === 'reserved' || operation.status === 'commit_unknown';
       } catch {
         return true;

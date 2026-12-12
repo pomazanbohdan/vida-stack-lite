@@ -39,6 +39,7 @@ const authorizationSchema = z
     native_session_handle: z.string().min(1).max(256),
   })
   .strict();
+
 export type LocalSourceWriteAuthorization = z.infer<typeof authorizationSchema>;
 
 export function readLocalSourceWriteAuthorization(
@@ -49,8 +50,10 @@ export function readLocalSourceWriteAuthorization(
   readonly sha256: string;
 } {
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(relativePath, 'local source authorization');
+
   if (bytes.length > 32768) throw new Error('local source authorization exceeds the bounded artifact size');
   const authorization = authorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
+
   return { authorization, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
@@ -64,6 +67,7 @@ export function createLocalSourceWriteApprovalVerifier(
   resolvePreflightContext?: SourceWritePreflightContextResolver,
 ): WorkflowAttemptApprovalVerifier {
   const principal = 'trusted-local-session-source-write';
+
   return {
     principal,
     verify: async (request) => {
@@ -71,6 +75,7 @@ export function createLocalSourceWriteApprovalVerifier(
       const store = getStore();
       const current = store.readHostStateSnapshot(request.identity);
       const work = current.work;
+
       if (
         !work ||
         !work.lease ||
@@ -81,6 +86,7 @@ export function createLocalSourceWriteApprovalVerifier(
       )
         return null;
       const journal = store.readWorkSessionJournal(request.identity);
+
       const initialContinuation = journal
         ? readInitialSourceContinuationLineageView(store, request.identity, journal.attempt)
         : null;
@@ -88,9 +94,12 @@ export function createLocalSourceWriteApprovalVerifier(
       // authorization may join the B request only through the Host-stored
       // successor receipt. A successor coexisting with an initial or
       // configured-frontier continuation is ambiguous and joins nothing.
+
       let successorReceipt: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>;
+
       try {
         successorReceipt = journal ? store.readHistoricalCorrectiveSuccessor(request.identity, journal.attempt) : null;
+
         if (
           successorReceipt &&
           (initialContinuation || store.readConfiguredFrontierRecoveryView(request.identity, journal!.attempt))
@@ -99,10 +108,13 @@ export function createLocalSourceWriteApprovalVerifier(
       } catch {
         return null;
       }
+
       const references = work.lifecycle.references.filter((item) => isCurrentLocalSourceAuthorizationReference(item));
+
       if (references.length !== 1) return null;
       const reference = references[0]!;
       let authorizationSourceRevision: string;
+
       try {
         authorizationSourceRevision = acceptedSourceAuthorizationRevision(
           work,
@@ -113,15 +125,19 @@ export function createLocalSourceWriteApprovalVerifier(
       } catch {
         return null;
       }
+
       if (reference.scope_id !== work.binding.scope_id || reference.source_revision !== authorizationSourceRevision)
         return null;
       let bound;
+
       try {
         bound = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
       } catch {
         return null;
       }
+
       const { authorization, sha256 } = bound;
+
       const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
         receipt: successorReceipt,
         identity: request.identity,
@@ -131,6 +147,7 @@ export function createLocalSourceWriteApprovalVerifier(
         currentConfigDigest: request.config_digest,
         correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state, successorReceipt),
       });
+
       if (
         sha256 !== reference.sha256 ||
         authorization.work_id !== request.identity.work_id ||
@@ -163,26 +180,33 @@ export function createLocalSourceWriteApprovalVerifier(
       )
         return null;
       const config = loadRuntimeConfig(repositoryRoot);
+
       if (runtimeConfigDigest(config) !== request.config_digest) return null;
       const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
       const assignment = stage?.assignments[request.assignment_index];
+
       if (!assignment || config.agents.profiles[assignment.profile]?.mutation_scope !== 'repository_source')
         return null;
       const ticket = current.ledger?.tickets.find((item) => item.ticket_id === request.lease.ticket_id);
+
       const claim = current.ledger?.claims.find(
         (item) =>
           item.ticket_id === request.lease.ticket_id &&
           item.thread_id === request.lease.thread_id &&
           item.status === 'active',
       );
+
       const expiresAt = Math.min(
         Date.parse(ticket?.expires_at ?? ''),
         Date.parse(claim?.lease_expires_at ?? ''),
         Date.now() + 300000,
       );
+
       if (!ticket || ticket.status !== 'active' || !claim || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
         return null;
+
       if (!resolvePreflightContext) return null;
+
       const unsigned = {
         schema: 'EdictumWorkflowApproval/v1' as const,
         stage_id: request.stage_id,
@@ -194,10 +218,13 @@ export function createLocalSourceWriteApprovalVerifier(
         approved_at: new Date().toISOString(),
         expires_at: new Date(expiresAt).toISOString(),
       };
+
       const receipt = { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
       const hostApproval = canonicalHostSourceWriteApproval(request, principal, receipt);
+
       try {
         const context = await resolvePreflightContext(request, current);
+
         if (!context || canonicalJsonDigest(context.hostSnapshot) !== canonicalJsonDigest(current)) return null;
         await produceSourceWritePreflightApproval({
           repositoryRoot,
@@ -207,7 +234,9 @@ export function createLocalSourceWriteApprovalVerifier(
           hostApproval,
         });
         const latest = store.readHostStateSnapshot(request.identity);
+
         if (canonicalJsonDigest(latest) !== canonicalJsonDigest(current)) return null;
+
         return receipt;
       } catch {
         return null;

@@ -10,10 +10,13 @@ import { configuredTestContext } from './configured-context.ts';
 // context capabilities required by Cedar authorization.
 const { repositoryRoot, config, context } = configuredTestContext();
 const projectId = context.project_ids[0];
+
 if (projectId === undefined) throw new Error('Fuzz fixture requires a configured project');
+
 function configuredAuthorizer() {
   const authorizer = expectReturned(() => createConfiguredProjectAuthorizer(repositoryRoot, config));
   expect(typeof authorizer).toBe('function');
+
   return authorizer;
 }
 
@@ -34,6 +37,7 @@ describe('deterministic configured-authorization fuzz boundaries', () => {
 
   test('configured authorization rejects malformed requests with matched trusted identity', () => {
     const authorizer = configuredAuthorizer();
+
     const request = {
       principal: 'fuzz-principal',
       role: 'developer-orchestrator',
@@ -45,6 +49,7 @@ describe('deterministic configured-authorization fuzz boundaries', () => {
       registryHash: context.registry_hash,
       operationHash: 'a'.repeat(64),
     };
+
     const identity = {
       schema: 'TrustedProjectIdentity/v1' as const,
       source: 'authenticated-context' as const,
@@ -54,6 +59,7 @@ describe('deterministic configured-authorization fuzz boundaries', () => {
       project: request.project,
       registry_hash: context.registry_hash,
     };
+
     const allowed = expectReturned(() => authorizer(request, identity, context));
     expect(allowed).toBeDefined();
     expect(allowed).toMatchObject({ decision: 'allow' });

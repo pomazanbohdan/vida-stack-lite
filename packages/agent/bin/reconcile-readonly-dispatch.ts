@@ -28,9 +28,11 @@ type ReadOnlyDispatchPlan = ReturnType<typeof planReadOnlyDispatchRepair>;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
+
 function isStateVersion(value: unknown): value is { revision: number; digest: string } {
   return (
     isRecord(value) &&
@@ -39,6 +41,7 @@ function isStateVersion(value: unknown): value is { revision: number; digest: st
     typeof value.digest === 'string'
   );
 }
+
 function hasPlanIdentity(value: Record<string, unknown>): boolean {
   return (
     typeof value.repair_id === 'string' &&
@@ -53,6 +56,7 @@ function hasPlanIdentity(value: Record<string, unknown>): boolean {
     Number.isSafeInteger(value.attempt)
   );
 }
+
 function hasPlanRequest(value: Record<string, unknown>): boolean {
   return (
     typeof value.logical_action_id === 'string' &&
@@ -66,9 +70,11 @@ function hasPlanRequest(value: Record<string, unknown>): boolean {
     typeof value.source_digest === 'string'
   );
 }
+
 function isMaintenanceGeneration(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
+
 function hasPlanResult(value: Record<string, unknown>): boolean {
   return (
     value.replacement_generation === 1 &&
@@ -82,8 +88,10 @@ function hasPlanResult(value: Record<string, unknown>): boolean {
     typeof value.digest === 'string'
   );
 }
+
 function isReadOnlyDispatchPlan(value: unknown): value is ReadOnlyDispatchPlan {
   if (!isRecord(value)) return false;
+
   const expected = [
     'schema',
     'repair_id',
@@ -114,6 +122,7 @@ function isReadOnlyDispatchPlan(value: unknown): value is ReadOnlyDispatchPlan {
     'status',
     'digest',
   ];
+
   return (
     value.schema === 'VidaReadOnlyDispatchRepairPlan/v2' &&
     Object.keys(value).sort().join('|') === expected.sort().join('|') &&
@@ -126,16 +135,20 @@ function isReadOnlyDispatchPlan(value: unknown): value is ReadOnlyDispatchPlan {
 const requireCommand: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw new Error(`vida repair artifacts: ${message}`);
 };
+
 function requiredOption(values: Record<string, string>, key: string): string {
   const value = values[key];
   requireCommand(typeof value === 'string', `required option ${key} is missing`);
+
   return value;
 }
+
 const planFile = (repairId: string): string => `.agent/work/${repairId}/read-only-dispatch-plan.v1.json`;
 
 function argsObject(args: string[]): Record<string, string> {
   requireCommand(args.length % 2 === 0, 'read-only dispatch arguments must be paired');
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
@@ -149,6 +162,7 @@ function argsObject(args: string[]): Record<string, string> {
     );
     values[key] = value;
   }
+
   const mode = requiredOption(values, '--mode');
   const projectRoot = requiredOption(values, '--project-root');
   const repairId = requiredOption(values, '--repair-id');
@@ -168,6 +182,7 @@ function argsObject(args: string[]): Record<string, string> {
     JSON.stringify(keys) === JSON.stringify(expected),
     'read-only dispatch has missing or unexpected arguments',
   );
+
   return values;
 }
 
@@ -181,6 +196,7 @@ function readPlan(root: string, repairId: string): ReadOnlyDispatchPlan {
     isReadOnlyDispatchPlan(plan) && raw.equals(Buffer.from(`${JSON.stringify(plan, null, 2)}\n`)),
     'read-only dispatch plan is not exact canonical JSON',
   );
+
   return plan;
 }
 
@@ -230,9 +246,11 @@ export function runReadOnlyDispatchRepair(args: string[]): {
   );
   const database = openCliWorkspaceDatabase(root, databasePath, workspaceId, mode === 'inspect' || mode === 'plan');
   let closeOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
+
   try {
     if (['inspect', 'plan'].includes(mode)) {
       const projectIds = requiredOption(values, '--projects').split(',');
+
       const plan = planReadOnlyDispatchRepair({
         database,
         repositoryRoot: root,
@@ -248,7 +266,9 @@ export function runReadOnlyDispatchRepair(args: string[]): {
         actor: requiredOption(values, '--actor'),
         timestamp: requiredOption(values, '--timestamp'),
       });
+
       if (mode === 'plan') writePlan(root, repairId, plan);
+
       return {
         status: mode === 'plan' ? 'planned' : 'repairable_current_v1',
         repair_id: plan.repair_id,
@@ -257,14 +277,17 @@ export function runReadOnlyDispatchRepair(args: string[]): {
         new_dispatch_generation: plan.replacement_generation,
       };
     }
+
     const plan = readPlan(root, repairId);
     const project = loadProjectSetContext(root, config, config.repository.repository_id, plan.project_ids);
+
     const identity = {
       repository_id: project.repository_id,
       project_ids: project.project_ids,
       integrations_digest: project.integrations_digest,
       work_id: plan.work_id,
     };
+
     const host = createCliHostStateStore(
       database,
       workspaceId,
@@ -274,11 +297,13 @@ export function runReadOnlyDispatchRepair(args: string[]): {
       undefined,
       root,
     ).readHostStateSnapshot(identity);
+
     requireCommand(
       host.work?.lease === null && host.work.execution.status === 'suspended',
       'rightful owner must be cooperatively paused before dispatch repair',
     );
     const saved = applyReadOnlyDispatchRepair({ database, plan, current: { repositoryRoot: root, config } });
+
     return {
       status: 'prepared',
       repair_id: saved.repair_id,

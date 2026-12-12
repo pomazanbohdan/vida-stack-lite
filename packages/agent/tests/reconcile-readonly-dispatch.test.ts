@@ -44,6 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function field(value: unknown, key: string): unknown {
   if (!isRecord(value)) throw new Error(`reconcile result is missing ${key}`);
+
   return value[key];
 }
 
@@ -57,7 +58,9 @@ function dispatchStorageSnapshot(database: Database): readonly unknown[] {
     const exists: unknown = database
       .query("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?")
       .get(table);
+
     const rows: unknown = exists ? database.query(`SELECT * FROM ${table}`).all() : null;
+
     return { table, rows };
   });
 }
@@ -74,6 +77,7 @@ function completedObservation(actionId: string, issueId: string): SessionBridgeO
     output_digest: canonicalJsonDigest('Completed read-only fixture observation.'),
     evidence_refs: ['fixture:evidence'],
   } satisfies SessionBridgeObservation;
+
   return observationSchema.parse(candidate);
 }
 
@@ -81,13 +85,16 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
   const contextRoot = configuredTestContext().repositoryRoot;
   const root = mkdtempSync(path.join(tmpdir(), 'vida-readonly-dispatch-'));
   let database: Database | undefined;
+
   try {
     const put = (relative: string, bytes: Buffer) => {
       const target = path.join(root, relative);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes);
     };
+
     mkdirSync(path.join(root, '.git'));
+
     for (const relative of [
       'AGENTS.md',
       'AGENT.sidecar.md',
@@ -96,17 +103,20 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
     ])
       put(relative, readFileSync(path.join(contextRoot, relative)));
     const config = loadRuntimeConfig(root);
+
     const fixturePaths = loadProjectSetContext(
       root,
       config,
       config.repository.repository_id,
       config.projects.map((project) => project.project_id),
     );
+
     for (const profile of fixturePaths.path_bindings) {
       for (const target of profile.paths) {
         if (target.expected_type === 'directory') mkdirSync(target.resolved, { recursive: true });
       }
     }
+
     const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
     const projectIds = ['agent'];
     const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds);
@@ -121,10 +131,12 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
     const fixtureDatabase = openHostStateDatabase(root, sessionHandoffDatabaseRelativePath(config), workspaceId);
     database = fixtureDatabase;
     const store = new HostStateStore(fixtureDatabase, workspaceId, undefined, undefined, undefined, undefined, root);
+
     if (bindRuntime) await bindControlledRuntimeInitialization(root, config, store);
     fixtureDatabase.exec(
       'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT, work_id TEXT, attempt INTEGER, revision INTEGER, payload TEXT, digest TEXT, PRIMARY KEY(workspace_id,work_id,attempt))',
     );
+
     const putRow = (table: string, keys: readonly (string | number)[], value: unknown, revision = 1): void => {
       fixtureDatabase
         .query(
@@ -134,7 +146,9 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
         )
         .run(...keys, revision, canonicalJson(value), canonicalJsonDigest(value));
     };
+
     const workKey = JSON.stringify([project.repository_id, projectIds, project.integrations_digest, workId]);
+
     const binding = {
       repository_id: project.repository_id,
       project_ids: projectIds,
@@ -156,6 +170,7 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       schema_digest: '4'.repeat(64),
       runtime_code_digest: '5'.repeat(64),
     };
+
     const work = {
       schema: 'WorkState/v1',
       workspace_id: workspaceId,
@@ -211,8 +226,10 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       },
       artifacts: [],
     };
+
     putRow('agent_host_state', [workspaceId, 'work', workKey], work);
     const releasedResources = ['file:AGENT.sidecar.md'];
+
     const releasedTicket = {
       schema: 'CoordinationTicket/v1',
       ticket_id: 'fixture-released-ticket',
@@ -233,6 +250,7 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       blocked_resources: [],
       created_at: '2026-09-28T10:00:00.000Z',
     };
+
     const releasedClaim = {
       schema: 'WorkstreamClaim/v1',
       claim_id: 'fixture-released-claim',
@@ -246,6 +264,7 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       created_at: '2026-09-28T10:00:00.000Z',
       renewed_at: '2026-09-28T10:00:00.000Z',
     };
+
     const releasedOperation = {
       schema: 'CoordinationOperation/v1',
       operation_id: 'fixture-owner-release',
@@ -261,6 +280,7 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       decision_pointer: 'fixture:original-cooperative-pause',
       created_at: '2026-09-28T10:00:00.000Z',
     };
+
     putRow(
       'agent_host_state',
       [workspaceId, 'ledger', 'shared'],
@@ -282,10 +302,12 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       },
       2,
     );
+
     const request = (action: string, assignment: number, role: string): SessionBridgeRequest => {
       const configDigest = runtimeConfigDigest(config);
       const stageId = 'research_parallel';
       const waveIndex = 0;
+
       const candidate = {
         schema: 'VidaSessionRequest/v1',
         run_id: 'run-fixture',
@@ -309,8 +331,10 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
           prior_results: [],
         }),
       } satisfies SessionBridgeRequest;
+
       return requestSchema.parse(candidate);
     };
+
     const mastra = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: workspaceId,
@@ -334,12 +358,15 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
       ],
       completed: [],
     };
+
     putRow('agent_host_mastra_session_ledger', [workspaceId, workId, attempt], mastra, 9);
     const seededDatabase = database;
+
     if (!seededDatabase) throw new Error('fixture Host database was not opened');
     database = undefined;
     closeWorkspaceDatabaseWithAdmission(seededDatabase);
     const common = ['--kind', 'readonly-dispatch', '--project-root', root, '--repair-id', 'fixture-dispatch'];
+
     const args = (mode: string): string[] => [
       '--mode',
       mode,
@@ -365,14 +392,18 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
           ]
         : []),
     ];
+
     return { root, args, databasePath, workspaceId, workId, attempt, actionId, issueId };
   } catch (error) {
     try {
       if (database) closeWorkspaceDatabaseWithAdmission(database);
     } catch (closeError) {
       console.error(`Retained read-only dispatch fixture root after setup and close failures: ${root}`);
-      throw new AggregateError([error, closeError], 'read-only dispatch fixture setup and database close failed');
+      throw new AggregateError([error, closeError], 'read-only dispatch fixture setup and database close failed', {
+        cause: closeError,
+      });
     }
+
     console.error(`Retained read-only dispatch fixture root after setup failure: ${root}`);
     throw error;
   }
@@ -381,10 +412,13 @@ async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}):
 function finishFixture(value: Fixture, succeeded: boolean): void {
   if (!succeeded) {
     console.error(`Retained read-only dispatch fixture root after case failure: ${value.root}`);
+
     return;
   }
+
   console.log(`Cleaning owned read-only dispatch fixture root: ${value.root}`);
   rmSync(value.root, { recursive: true, force: false });
+
   if (existsSync(value.root)) throw new Error(`read-only dispatch fixture cleanup incomplete: ${value.root}`);
   console.log(`Removed owned read-only dispatch fixture root: ${value.root}`);
 }
@@ -392,6 +426,7 @@ function finishFixture(value: Fixture, succeeded: boolean): void {
 test('sole public reconcile CLI plans and applies one paused read-only dispatch intent', async () => {
   const value = await fixture();
   let succeeded = false;
+
   try {
     const inspected: unknown = await runReconcileArtifacts(value.args('inspect'));
     expect(field(inspected, 'status')).toBe('repairable_current_v1');
@@ -403,12 +438,14 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
     const planPath = path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json');
     const planValue: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
     expect(isRecord(planValue)).toBe(true);
+
     if (!isRecord(planValue)) throw new Error('prepared read-only dispatch plan is malformed');
     expect(planValue.schema).toBe('VidaReadOnlyDispatchRepairPlan/v2');
     expect(typeof planValue.maintenance_generation).toBe('number');
     expect(planValue.maintenance_generation).toBe(0);
     expect(Number.isSafeInteger(planValue.maintenance_generation)).toBe(true);
     const planDigest = planValue.digest;
+
     if (typeof planDigest !== 'string') throw new Error('prepared read-only dispatch plan digest is malformed');
     const planBody: Record<string, unknown> = { ...planValue };
     delete planBody.digest;
@@ -420,22 +457,27 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
     expect(field(applied, 'old_issue_outcome')).toBe('unknown');
     expect(await runReconcileArtifacts(value.args('resume'))).toEqual(applied);
     const db = new Database(value.databasePath, { readonly: true });
+
     try {
       const countRow: unknown = db.query('SELECT COUNT(*) AS count FROM agent_host_readonly_dispatch_repair').get();
       expect(isRecord(countRow) && countRow.count).toBe(1);
       const oldRow: unknown = db.query('SELECT payload FROM agent_host_mastra_session_ledger').get();
+
       if (!isRecord(oldRow) || typeof oldRow.payload !== 'string')
         throw new Error('persisted session ledger row is malformed');
       const oldLedger: unknown = JSON.parse(oldRow.payload);
+
       if (!isRecord(oldLedger) || !Array.isArray(oldLedger.items))
         throw new Error('persisted session ledger is malformed');
       const oldItem: unknown = oldLedger.items[1];
+
       if (!isRecord(oldItem)) throw new Error('persisted session item is malformed');
       expect(oldItem.issue_id).toBe(value.issueId);
       expect(oldItem.observation).toBeNull();
     } finally {
       db.close();
     }
+
     succeeded = true;
   } finally {
     finishFixture(value, succeeded);
@@ -445,12 +487,15 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
 test('public read-only dispatch CLI rejects a missing required option without changing persisted state', async () => {
   const value = await fixture();
   let succeeded = false;
+
   try {
     const args = value.args('inspect');
     const projectsIndex = args.indexOf('--projects');
+
     if (projectsIndex < 0) throw new Error('read-only dispatch fixture projects option is missing');
     args.splice(projectsIndex, 2);
     const database = new Database(value.databasePath, { readonly: true });
+
     try {
       const before = dispatchStorageSnapshot(database);
       await expectRejection(
@@ -461,6 +506,7 @@ test('public read-only dispatch CLI rejects a missing required option without ch
     } finally {
       database.close();
     }
+
     expect(existsSync(path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json'))).toBe(
       false,
     );
@@ -473,28 +519,35 @@ test('public read-only dispatch CLI rejects a missing required option without ch
 test('public read-only dispatch CLI rejects malformed generations without changing persisted state', async () => {
   const value = await fixture();
   let succeeded = false;
+
   try {
     await runReconcileArtifacts(value.args('plan'));
     const planPath = path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json');
     const originalPlanBytes = readFileSync(planPath);
     const planValue: unknown = JSON.parse(originalPlanBytes.toString('utf8'));
+
     if (!isRecord(planValue)) throw new Error('prepared read-only dispatch plan is malformed');
+
     const dispatchState = (): readonly unknown[] => {
       const database = new Database(value.databasePath, { readonly: true });
+
       try {
         return dispatchStorageSnapshot(database);
       } finally {
         database.close();
       }
     };
+
     const beforeRejectedApplies = dispatchState();
     writeFileSync(planPath, 'null\n');
     let malformedPlanRejection: unknown;
+
     try {
       await runReconcileArtifacts(value.args('apply'));
     } catch (error) {
       malformedPlanRejection = error;
     }
+
     expect(malformedPlanRejection).toBeInstanceOf(Error);
     expect(malformedPlanRejection).toHaveProperty(
       'message',
@@ -506,11 +559,13 @@ test('public read-only dispatch CLI rejects malformed generations without changi
     const malformedActivationPlan = { ...planValue, prior_activation: { use: {}, plan: {} } };
     writeFileSync(planPath, `${JSON.stringify(malformedActivationPlan, null, 2)}\n`);
     let malformedActivationRejection: unknown;
+
     try {
       await runReconcileArtifacts(value.args('apply'));
     } catch (error) {
       malformedActivationRejection = error;
     }
+
     expect(malformedActivationRejection).toBeInstanceOf(Error);
     expect(malformedActivationRejection).toHaveProperty(
       'message',
@@ -519,15 +574,18 @@ test('public read-only dispatch CLI rejects malformed generations without changi
     expect(dispatchState()).toEqual(beforeRejectedApplies);
 
     writeFileSync(planPath, originalPlanBytes);
+
     for (const invalidGeneration of [-1, 0.5, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
       const invalidPlan = { ...planValue, maintenance_generation: invalidGeneration };
       writeFileSync(planPath, `${JSON.stringify(invalidPlan, null, 2)}\n`);
       let rejection: unknown;
+
       try {
         await runReconcileArtifacts(value.args('apply'));
       } catch (error) {
         rejection = error;
       }
+
       expect(rejection).toBeInstanceOf(Error);
       expect(rejection).toHaveProperty(
         'message',
@@ -535,6 +593,7 @@ test('public read-only dispatch CLI rejects malformed generations without changi
       );
       expect(dispatchState()).toEqual(beforeRejectedApplies);
     }
+
     writeFileSync(planPath, originalPlanBytes);
     const applied: unknown = await runReconcileArtifacts(value.args('apply'));
     expect(field(applied, 'status')).toBe('prepared');
@@ -547,12 +606,15 @@ test('public read-only dispatch CLI rejects malformed generations without changi
 test('successor consumer atomically switches issue generation and rejects a late old report', async () => {
   const value = await fixture({ bindRuntime: true });
   let succeeded = false;
+
   try {
     await runReconcileArtifacts(value.args('plan'));
     await runReconcileArtifacts(value.args('apply'));
     let ledger = openConfiguredMastraSessionLedger(value.root);
+
     try {
       const before = ledger.resume(value.workId, value.attempt);
+
       if (!before) throw new Error('pre-replacement session snapshot is missing');
       expect(before.resume_status).toBe('issued_outcome_uncertain');
       const changed = ledger.activateReadOnlyReplacement(value.workId, value.attempt, before.version, value.actionId);
@@ -560,9 +622,11 @@ test('successor consumer atomically switches issue generation and rejects a late
       expect(changed.dispatch.dispatch_action_id).not.toBe(value.actionId);
       expect(changed.dispatch.prior_issue_id).toBe(value.issueId);
       const replacementItem = changed.snapshot.state.items.find((item) => item.request.action_id === value.actionId);
+
       if (!replacementItem) throw new Error('replacement session item is missing');
       expect(replacementItem.issue_id).toBe(changed.dispatch.issue_id);
       const replacementScope = changed.snapshot.state.source_scope;
+
       if (!replacementScope) throw new Error('replacement source scope is missing');
       ledger.close();
       ledger = openConfiguredMastraSessionLedger(value.root);
@@ -576,6 +640,7 @@ test('successor consumer atomically switches issue generation and rejects a late
           issue_id: value.issueId,
           host_attempt_id: undefined,
         };
+
         void Reflect.apply(ledger.report.bind(ledger), ledger, [
           value.workId,
           value.attempt,
@@ -584,6 +649,7 @@ test('successor consumer atomically switches issue generation and rejects a late
         ]);
       }).toThrow(/matching open issuance/);
       const summary = 'Replacement code research completed for the same scoped request.';
+
       const report = {
         schema: 'VidaSessionObservation/v1',
         action_id: changed.dispatch.dispatch_action_id,
@@ -595,27 +661,32 @@ test('successor consumer atomically switches issue generation and rejects a late
         output_digest: canonicalJsonDigest(summary),
         evidence_refs: ['.agent/work/replacement-research.md'],
       } satisfies Parameters<typeof ledger.reportReadOnlyReplacement>[3];
+
       ledger.close();
       const original = new Database(value.databasePath);
       let planPayload: string;
       let planDigest: string;
       let planValue: Record<string, unknown>;
+
       try {
         const row: unknown = original
           .query(
             'SELECT payload,digest FROM agent_host_readonly_dispatch_repair WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=? AND generation=1',
           )
           .get(value.workspaceId, value.workId, value.attempt, value.actionId);
+
         if (!isRecord(row) || typeof row.payload !== 'string' || typeof row.digest !== 'string')
           throw new Error('persisted replacement plan row is malformed');
         planPayload = row.payload;
         planDigest = row.digest;
         const parsed: unknown = JSON.parse(planPayload);
+
         if (!isRecord(parsed)) throw new Error('persisted replacement plan is malformed');
         planValue = parsed;
       } finally {
         original.close();
       }
+
       for (const corruption of [
         { payload: canonicalJson({ ...planValue, status: 'corrupt' }), digest: planDigest },
         { payload: canonicalJson({ ...planValue, repair_id: 'tampered-plan' }), digest: planDigest },
@@ -623,17 +694,20 @@ test('successor consumer atomically switches issue generation and rejects a late
       ]) {
         const tamper = new Database(value.databasePath);
         let beforeStorage: readonly unknown[];
+
         try {
           const changedRow = tamper
             .query(
               'UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=? AND generation=1',
             )
             .run(corruption.payload, corruption.digest, value.workspaceId, value.workId, value.attempt, value.actionId);
+
           expect(changedRow.changes).toBe(1);
           beforeStorage = dispatchStorageSnapshot(tamper);
         } finally {
           tamper.close();
         }
+
         ledger = openConfiguredMastraSessionLedger(value.root);
         expect(() =>
           ledger.reportReadOnlyReplacement(
@@ -647,13 +721,16 @@ test('successor consumer atomically switches issue generation and rejects a late
         expect(ledger.resume(value.workId, value.attempt)?.version).toEqual(changed.snapshot.version);
         ledger.close();
         const after = new Database(value.databasePath, { readonly: true });
+
         try {
           expect(dispatchStorageSnapshot(after)).toEqual(beforeStorage);
         } finally {
           after.close();
         }
       }
+
       const restore = new Database(value.databasePath);
+
       try {
         restore
           .query(
@@ -663,7 +740,9 @@ test('successor consumer atomically switches issue generation and rejects a late
       } finally {
         restore.close();
       }
+
       ledger = openConfiguredMastraSessionLedger(value.root);
+
       const observed = ledger.reportReadOnlyReplacement(
         value.workId,
         value.attempt,
@@ -671,7 +750,9 @@ test('successor consumer atomically switches issue generation and rejects a late
         report,
         replacementScope,
       );
+
       const observedItem = observed.state.items.find((item) => item.request.action_id === value.actionId);
+
       if (!observedItem?.observation) throw new Error('replacement observation is missing');
       expect(observedItem.observation.action_id).toBe(value.actionId);
       expect(observedItem.observation.issue_id).toBe(changed.dispatch.issue_id);
@@ -686,11 +767,14 @@ test('successor consumer atomically switches issue generation and rejects a late
         ),
       ).toThrow(/CAS version/);
       const out = new Database(value.databasePath, { readonly: true });
+
       try {
         const outcomeRow: unknown = out.query('SELECT payload FROM agent_host_readonly_dispatch_outcome').get();
+
         if (!isRecord(outcomeRow) || typeof outcomeRow.payload !== 'string')
           throw new Error('persisted dispatch outcome row is malformed');
         const outcome: unknown = JSON.parse(outcomeRow.payload);
+
         if (!isRecord(outcome) || !isRecord(outcome.raw_observation))
           throw new Error('persisted dispatch outcome is malformed');
         expect(outcome.raw_observation.action_id).toBe(changed.dispatch.dispatch_action_id);
@@ -701,6 +785,7 @@ test('successor consumer atomically switches issue generation and rejects a late
     } finally {
       ledger.close();
     }
+
     succeeded = true;
   } finally {
     finishFixture(value, succeeded);
@@ -710,19 +795,23 @@ test('successor consumer atomically switches issue generation and rejects a late
 test('persisted v1 read-only dispatch plans remain readable', async () => {
   const value = await fixture({ bindRuntime: true });
   let succeeded = false;
+
   try {
     await runReconcileArtifacts(value.args('plan'));
     await runReconcileArtifacts(value.args('apply'));
     const database = new Database(value.databasePath);
+
     try {
       const rowValue: unknown = database
         .query(
           'SELECT payload FROM agent_host_readonly_dispatch_repair WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=? AND generation=1',
         )
         .get(value.workspaceId, value.workId, value.attempt, value.actionId);
+
       if (!isRecord(rowValue) || typeof rowValue.payload !== 'string')
         throw new Error('persisted read-only dispatch plan row is malformed');
       const parsedPlan: unknown = JSON.parse(rowValue.payload);
+
       if (!isRecord(parsedPlan) || typeof parsedPlan.digest !== 'string')
         throw new Error('persisted read-only dispatch plan is malformed');
       const legacyPlan: Record<string, unknown> = { ...parsedPlan, schema: 'VidaReadOnlyDispatchRepairPlan/v1' };
@@ -730,19 +819,23 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
       delete legacyPlan.digest;
       const digest = canonicalJsonDigest(legacyPlan);
       legacyPlan.digest = digest;
+
       const updated = database
         .query(
           'UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=? AND generation=1',
         )
         .run(canonicalJson(legacyPlan), digest, value.workspaceId, value.workId, value.attempt, value.actionId);
+
       expect(updated.changes).toBe(1);
     } finally {
       database.close();
     }
 
     const ledger = openConfiguredMastraSessionLedger(value.root);
+
     try {
       const prepared = ledger.preparedReadOnlyReplacement(value.workId, value.attempt, value.actionId);
+
       if (!prepared) throw new Error('persisted v1 plan was not admitted as a prepared replacement');
       expect(prepared.native_session_handle).toBe('fixture-original-native-session');
       expect(typeof prepared.plan_digest).toBe('string');
@@ -750,11 +843,13 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
     } finally {
       ledger.close();
     }
+
     succeeded = true;
   } finally {
     finishFixture(value, succeeded);
   }
 });
+
 test('public read-only dispatch CLI preserves a body failure when admitted database close also fails', async () => {
   const value = await fixture();
   let succeeded = false;
@@ -765,12 +860,17 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
   let bodyFailure: { error: unknown } | undefined;
   const closeError = new Error('injected read-only dispatch source close interruption');
   const originalOpen = workspaceDatabaseCli.openCliWorkspaceDatabase.bind(workspaceDatabaseCli);
+
   const openSpy = spyOn(workspaceDatabaseCli, 'openCliWorkspaceDatabase').mockImplementation((...args) => {
     const database = originalOpen(...args);
+
     if (injectCloseFailure) sourceDatabase = database;
+
     return database;
   });
+
   const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
+
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
     this: Database,
     force?: boolean,
@@ -780,6 +880,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
       sourceClosePending = true;
       throw closeError;
     }
+
     originalClose.call(this, force);
   });
 
@@ -789,6 +890,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
     injectCloseFailure = true;
 
     let failure: unknown;
+
     try {
       await runReconcileArtifacts(value.args('apply'));
     } catch (error) {
@@ -796,6 +898,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
     }
 
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('body and close failures were not aggregated');
     expect(failure.errors).toHaveLength(2);
     expect(failure.errors[0]).toBeInstanceOf(Error);
@@ -803,9 +906,11 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
       message: 'vida repair artifacts: read-only dispatch plan is not exact canonical JSON',
     });
     expect(failure.errors[1]).toBeInstanceOf(AggregateError);
+
     if (!(failure.errors[1] instanceof AggregateError)) throw new Error('admitted close failure was not retained');
     expect(failure.errors[1].errors).toEqual([closeError]);
     expect(closeAttempts).toBe(1);
+
     if (!sourceDatabase) throw new Error('public CLI did not expose its admitted source handle to close');
     expect(sourceDatabase.query<{ value: number }, []>('SELECT 1 AS value').get()).toEqual({ value: 1 });
 
@@ -817,6 +922,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
   } catch (error) {
     bodyFailure = { error };
   }
+
   try {
     completeOwnedCleanup(
       [
@@ -836,7 +942,9 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
     finishFixture(value, false);
     throw error;
   }
+
   finishFixture(value, succeeded);
+
   if (bodyFailure) throw bodyFailure.error;
 });
 
@@ -845,8 +953,10 @@ test.each(['error', 'undefined'] as const)(
   async (failureKind) => {
     const value = await fixture();
     const planPath = path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json');
+
     const writeError: unknown =
       failureKind === 'error' ? new Error('injected read-only dispatch plan write interruption') : undefined;
+
     const closeError = new Error('injected read-only dispatch plan descriptor close interruption');
     const events: string[] = [];
     const originalOpenSync = fs.openSync;
@@ -860,21 +970,26 @@ test.each(['error', 'undefined'] as const)(
 
     const openSpy = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
       const descriptor = originalOpenSync(...args);
+
       if (typeof args[0] === 'string' && path.resolve(args[0]) === planPath) {
         planDescriptor = descriptor;
         planOpenFlags = args[1];
         events.push('open');
       }
+
       return descriptor;
     });
+
     const writeSpy = spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
       if (typeof args[0] === 'number' && args[0] === planDescriptor) {
         writeAttempts += 1;
         events.push('write');
         throw writeError;
       }
+
       return originalWriteFileSync(...args);
     });
+
     const closeSpy = spyOn(fs, 'closeSync').mockImplementation((...args: Parameters<typeof fs.closeSync>) => {
       if (typeof args[0] === 'number' && args[0] === planDescriptor) {
         closeAttempts += 1;
@@ -882,11 +997,13 @@ test.each(['error', 'undefined'] as const)(
         events.push('close');
         throw closeError;
       }
+
       return originalCloseSync(...args);
     });
 
     try {
       let cliFailure: unknown;
+
       try {
         await runReconcileArtifacts(value.args('plan'));
       } catch (error) {
@@ -894,12 +1011,15 @@ test.each(['error', 'undefined'] as const)(
       }
 
       expect(cliFailure).toBeInstanceOf(AggregateError);
+
       if (!(cliFailure instanceof AggregateError))
         throw new Error('plan body and descriptor close were not aggregated');
       expect(cliFailure.errors).toEqual([writeError, closeError]);
       expect(planDescriptor).toBeDefined();
+
       if (planDescriptor === undefined) throw new Error('public plan writer did not expose its exclusive descriptor');
       const closedDescriptor = planDescriptor;
+
       if (typeof planOpenFlags !== 'number' || (planOpenFlags & fs.constants.O_EXCL) === 0)
         throw new Error('public plan writer did not use exclusive creation for the observed descriptor');
       expect(writeAttempts).toBe(1);
@@ -916,23 +1036,28 @@ test.each(['error', 'undefined'] as const)(
       [
         () => {
           closeSpy.mockRestore();
+
           return undefined;
         },
         () => {
           writeSpy.mockRestore();
+
           return undefined;
         },
         () => {
           openSpy.mockRestore();
+
           return undefined;
         },
         () => {
           console.error(`Retained read-only dispatch plan failure fixture root: ${value.root}`);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (primaryFailure) throw primaryFailure.error;
   },
 );

@@ -8,7 +8,9 @@ import {
   PROJECT_CONFIGURATION_PATHS,
   type RuntimeConfigurationSource,
 } from './project-paths.js';
+
 export { PROJECT_CONFIGURATION_PATHS } from './project-paths.js';
+
 import {
   MAX_CONFIG_BYTES,
   RuntimeConfigError,
@@ -19,7 +21,9 @@ import {
 } from './runtime-config.js';
 
 const COMPONENT_REFERENCES = Object.freeze({ agents: 'agents.yaml', flows: 'flows.yaml' });
+
 type ComponentKey = keyof typeof PROJECT_CONFIGURATION_PATHS;
+
 type PartitionedField =
   | 'schema'
   | 'version'
@@ -49,9 +53,11 @@ interface ComposedProjectConfiguration {
   readonly documents: ProjectConfiguration;
   readonly config: AgentRuntimeConfig;
 }
+
 interface ProjectConfigurationComposition extends ComposedProjectConfiguration {
   readonly captured: Readonly<Record<ComponentKey, string>>;
 }
+
 export interface ParsedProjectConfiguration extends ComposedProjectConfiguration {
   /** Binds every fixed input path and exact UTF-8 text, including schema and revision. */
   readonly input_digest: string;
@@ -61,21 +67,27 @@ export interface ParsedProjectConfiguration extends ComposedProjectConfiguration
 export function projectConfigurationInputDigest(inputs: unknown): string {
   const sources = snapshotRuntimeConfig(inputs);
   const keys = Object.keys(PROJECT_CONFIGURATION_PATHS) as ComponentKey[];
+
   if (!isPlainRecord(sources) || Object.keys(sources).length !== keys.length)
     throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
   const captured = sources as Record<ComponentKey, unknown>;
   const binding = new Bun.CryptoHasher('sha256').update('VidaProjectConfigurationInputs/v1\0');
   let bytes = 0;
+
   for (const key of keys) {
     const raw = captured[key];
+
     if (typeof raw !== 'string') throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
     const size = Buffer.byteLength(raw, 'utf8');
     bytes += size;
+
     if (bytes > MAX_CONFIG_BYTES) throw new RuntimeConfigError('Project configuration inputs exceed the byte budget.');
+
     if (Buffer.from(raw, 'utf8').toString('utf8') !== raw)
       throw new RuntimeConfigError('Project configuration input contains invalid Unicode.');
     binding.update(PROJECT_CONFIGURATION_PATHS[key]).update('\0').update(String(size)).update('\0').update(raw);
   }
+
   return binding.digest('hex');
 }
 
@@ -83,6 +95,7 @@ type AjvConstructor = new (options: Record<string, unknown>) => {
   addSchema(schema: object): unknown;
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const AjvConstructor = Ajv2020 as unknown as AjvConstructor;
 let componentValidator: ValidateFunction<ProjectConfiguration> | undefined;
 
@@ -92,6 +105,7 @@ function validator(): ValidateFunction<ProjectConfiguration> {
     ajv.addSchema(runtimeSchema);
     componentValidator = ajv.compile<ProjectConfiguration>(componentsSchema);
   }
+
   return componentValidator;
 }
 
@@ -108,15 +122,18 @@ function compose(
     agents: snapshotRuntimeConfig(agents),
     flows: snapshotRuntimeConfig(flows),
   };
+
   if (!validator()(documents))
     throw new RuntimeConfigError('Project configuration component schema is invalid; use a supported upgrade.');
   const checkedDocuments = documents as ProjectConfiguration;
+
   if (
     checkedDocuments.project.config_id !== checkedDocuments.agents.config_id ||
     checkedDocuments.project.config_id !== checkedDocuments.flows.config_id
   )
     throw new RuntimeConfigError('Project configuration component identities differ.');
   const { schema: _schema, revision, components: _components, ...settings } = checkedDocuments.project;
+
   const config = validateRuntimeConfig(
     {
       ...settings,
@@ -131,6 +148,7 @@ function compose(
     repositoryRoot,
     source,
   );
+
   return Object.freeze({ documents: freezeJsonValue(documents), config });
 }
 
@@ -142,12 +160,15 @@ export function composeProjectConfigurationInputs(
 ): ProjectConfigurationComposition {
   const sources = snapshotRuntimeConfig(inputs);
   const keys = Object.keys(PROJECT_CONFIGURATION_PATHS) as ComponentKey[];
+
   if (!isPlainRecord(sources) || Object.keys(sources).length !== keys.length)
     throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
   const { project, agents, flows } = sources;
+
   if (typeof project !== 'string' || typeof agents !== 'string' || typeof flows !== 'string')
     throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
   const captured = Object.freeze({ project, agents, flows });
+
   return Object.freeze({
     ...compose(
       parseRuntimeConfigDocument(project),
@@ -167,6 +188,7 @@ export function parseProjectConfiguration(
   source: RuntimeConfigurationSource = LEGACY_RUNTIME_CONFIGURATION_PATH,
 ): ParsedProjectConfiguration {
   const { config, documents, captured } = composeProjectConfigurationInputs(inputs, repositoryRoot, source);
+
   return Object.freeze({
     documents,
     config,
@@ -180,6 +202,7 @@ export function splitRuntimeConfig(
   source: RuntimeConfigurationSource = LEGACY_RUNTIME_CONFIGURATION_PATH,
 ): ProjectConfiguration {
   const config = validateRuntimeConfig(value, undefined, source);
+
   const {
     schema: _schema,
     version: _version,
@@ -190,6 +213,7 @@ export function splitRuntimeConfig(
     workflow_bindings,
     ...project
   } = config;
+
   const result = compose(
     { ...project, schema: 'VidaProjectConfig/v1', revision: config_revision, components: COMPONENT_REFERENCES },
     { schema: 'VidaAgentsConfig/v1', config_id: config.config_id, revision: 1, agents, teams },
@@ -197,7 +221,9 @@ export function splitRuntimeConfig(
     undefined,
     source,
   );
+
   if (!Bun.deepEquals(config, result.config, true))
     throw new RuntimeConfigError('Project configuration conversion changed runtime values.');
+
   return result.documents;
 }

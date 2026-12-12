@@ -83,6 +83,7 @@ export interface JoinedPreparedOperationRow {
 }
 
 type JsonRecord = Record<string, unknown>;
+
 type CheckedTransitionInput = Omit<TaskSourceResourceTransitionInput, 'before' | 'authority'> & {
   readonly before: {
     readonly work: WorkState;
@@ -92,21 +93,26 @@ type CheckedTransitionInput = Omit<TaskSourceResourceTransitionInput, 'before' |
   };
   readonly authority: TaskSourceResourceTransitionAuthority;
 };
+
 type ValidatedPreparedOperation = {
   readonly operation: Readonly<JsonRecord>;
   readonly state_version: StateVersion;
 };
+
 type AjvCompiler = new (options?: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const Ajv = Ajv2020 as unknown as AjvCompiler;
 const digestSchema = { type: 'string', pattern: '^[a-f0-9]{64}$' } as const;
+
 const versionSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['revision', 'digest'],
   properties: { revision: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, digest: digestSchema },
 } as const;
+
 const ticketSchema = {
   type: 'object',
   additionalProperties: false,
@@ -137,6 +143,7 @@ const ticketSchema = {
     status_at_issue: { enum: ['queued', 'active'] },
   },
 } as const;
+
 const receiptSchema = {
   type: 'object',
   additionalProperties: false,
@@ -179,12 +186,14 @@ const receiptSchema = {
     ticket: ticketSchema,
   },
 } as const;
+
 const authoritySchema = {
   type: 'object',
   additionalProperties: false,
   required: ['source_authorization_sha256', 'source_scope_digest'],
   properties: { source_authorization_sha256: digestSchema, source_scope_digest: digestSchema },
 } as const;
+
 const preparedOperationSchema = {
   type: 'object',
   additionalProperties: false,
@@ -211,7 +220,9 @@ const preparedOperationSchema = {
     status: { const: 'prepared' },
   },
 } as const;
+
 const schemaCompiler = new Ajv({ allErrors: false });
+
 const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
   anyOf: [
     receiptSchema,
@@ -226,6 +237,7 @@ const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransition
     },
   ],
 });
+
 const validatePreparedShape = schemaCompiler.compile<JsonRecord>(preparedOperationSchema as object);
 const validateAuthorityShape = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema as object);
 
@@ -246,6 +258,7 @@ function checkedInput(input: TaskSourceResourceTransitionInput): CheckedTransiti
     'TaskSource resource transition requires a complete Host before snapshot',
   );
   reject(validateAuthorityShape(input.authority), 'TaskSource prepared authority shape invalid');
+
   return {
     ...input,
     before: {
@@ -263,6 +276,7 @@ function stateVersion(value: StateVersion): StateVersion {
     Number.isSafeInteger(value.revision) && value.revision > 0 && /^[a-f0-9]{64}$/.test(value.digest),
     'invalid StateVersion',
   );
+
   return value;
 }
 
@@ -280,22 +294,29 @@ function expectedTicketResources(
   requested: readonly string[],
 ): string[] {
   const resources: string[] = [];
+
   for (const file of work.binding.implementation_paths) resources.push(`file:${file}`);
+
   for (const resource of predecessor.exclusive_resources)
     if (!resource.startsWith('file:') && !requested.includes(resource)) resources.push(resource);
+
   for (const resource of requested) resources.push(resource);
+
   return [...new Set(resources)].sort();
 }
 
 function uniqueTicket(tickets: readonly CoordinationTicket[], id: string | undefined): CoordinationTicket | undefined {
   let found: CoordinationTicket | undefined;
+
   for (const ticket of tickets) {
     if (ticket.ticket_id !== id) continue;
     reject(found === undefined, 'duplicate TaskSource reservation ticket');
     found = ticket;
   }
+
   return found;
 }
+
 function issuanceTicket(
   input: CheckedTransitionInput,
   request: TaskSourceBindingRequest,
@@ -305,8 +326,10 @@ function issuanceTicket(
   readonly predecessor: CoordinationTicket;
 } {
   const id = `task-source-ticket:${request.work_id}:${request.attempt}:${request.operation_id}`;
+
   const predecessor = uniqueTicket(input.before.ledger.tickets, input.before.work.lease?.ticket_id),
     target = uniqueTicket(input.nextLedger.tickets, id);
+
   reject(predecessor?.status === 'active', 'receipt has no active predecessor ticket');
   reject(
     uniqueTicket(input.before.ledger.tickets, id) === undefined,
@@ -341,6 +364,7 @@ function issuanceTicket(
       ),
     'TaskSource issuance ticket projection differs from request and prior reservation',
   );
+
   return { ticket: { ...target, status: target.status }, predecessor };
 }
 
@@ -358,6 +382,7 @@ function validateLivePair(
       ticket.status === 'active'
         ? { ticket_id: ticket.ticket_id, thread_id: request.thread_id, generation: ticket.generation }
         : work.lease;
+
   reject(
     same(
       [
@@ -403,6 +428,7 @@ function validateLivePair(
       }),
     'TaskSource resource transition Work postimage differs from exact issue projection',
   );
+
   return { successor_work_version: afterWorkVersion, successor_ledger_version: afterLedgerVersion };
 }
 
@@ -416,25 +442,34 @@ export function createTaskSourceResourceTransitionReceipt(
   input: TaskSourceResourceTransitionInput,
 ): TaskSourceResourceTransitionReceipt | undefined {
   const request = validateTaskSourceBindingRequest(input.request);
+
   if (input.additions.length === 0) return undefined;
   const checked = checkedInput(input);
+
   const requested = taskSourceResourcePair(request.canonical_host_root, request),
     priorResources = new Set(checked.before.work.binding.allowed_resources),
     successorResources = new Set(checked.nextWork.binding.allowed_resources),
     additions: string[] = [];
+
   for (const resource of requested) {
     reject(successorResources.has(resource), 'request resource missing from successor binding');
+
     if (!priorResources.has(resource)) additions.push(resource);
   }
+
   reject(same(additions, [...checked.additions].sort()), 'TaskSource additions or prepared authority shape differs');
+
   const priorWorkVersion = workVersion(checked.before.work),
     priorLedgerVersion = ledgerVersion(checked.before.ledger);
+
   reject(
     same([priorWorkVersion, priorLedgerVersion], [checked.before.workVersion, checked.before.ledgerVersion]),
     'TaskSource before snapshot StateVersions do not match their states',
   );
+
   const { ticket, predecessor } = issuanceTicket(checked, request, requested),
     successorVersions = validateLivePair(checked, request, requested, ticket, additions);
+
   const expectedLedger = taskSourceReservationLedger(
     checked.before.ledger,
     predecessor,
@@ -443,10 +478,12 @@ export function createTaskSourceResourceTransitionReceipt(
     request.source_root!,
     ticket.created_at,
   );
+
   reject(
     coordinationLedgerDigest(expectedLedger) === successorVersions.successor_ledger_version.digest,
     'TaskSource Ledger postimage differs from exact reservation',
   );
+
   const receipt: TaskSourceResourceTransitionReceipt = {
     ...resourceTransitionWitness(checked.before.work),
     workspace_id: checked.before.work.workspace_id,
@@ -475,6 +512,7 @@ export function createTaskSourceResourceTransitionReceipt(
       status_at_issue: ticket.status,
     },
   };
+
   return parseTaskSourceResourceTransitionReceipt(receipt);
 }
 
@@ -517,10 +555,12 @@ function validateTerminalWorkWitness(
 
 export function parseTaskSourceResourceTransitionReceipt(candidate: unknown): TaskSourceResourceTransitionReceipt {
   reject(validateReceiptShape(candidate), 'TaskSource resource transition receipt schema invalid');
+
   const receipt = candidate as TaskSourceResourceTransitionReceipt,
     request = validateTaskSourceBindingRequest(receipt.request),
     requested = taskSourceResourcePair(request.canonical_host_root, request),
     ticket = receipt.ticket;
+
   validateTerminalWorkWitness(receipt, request);
   reject(
     receipt.successor_work_version.revision === receipt.prior_work_version.revision + 1 &&
@@ -532,6 +572,7 @@ export function parseTaskSourceResourceTransitionReceipt(candidate: unknown): Ta
       same(receipt.added_resources, [...receipt.added_resources].sort()),
     'TaskSource resource receipt identity or version order invalid',
   );
+
   for (const resource of receipt.added_resources)
     reject(requested.includes(resource), 'receipt addition is not request-derived');
   reject(
@@ -548,8 +589,10 @@ export function parseTaskSourceResourceTransitionReceipt(candidate: unknown): Ta
     'receipt issuance ticket identity or resources invalid',
   );
   reject(ticket.integrations_digest === receipt.integrations_digest, 'receipt ticket integrations identity differs');
+
   for (const resource of requested)
     reject(ticket.exclusive_resources.includes(resource), 'receipt ticket omits a request resource');
+
   return receipt;
 }
 
@@ -562,6 +605,7 @@ export function rewindTaskSourceResourceBinding(
     requested = taskSourceResourcePair(receipt.request.canonical_host_root, receipt.request),
     binding = expectedBinding,
     candidateVersion = workVersion(candidate);
+
   reject(
     same(
       [
@@ -590,14 +634,19 @@ export function rewindTaskSourceResourceBinding(
       canonicalJsonDigest(binding) === receipt.successor_binding_digest,
     'receipt is future or does not match successor Work/binding',
   );
+
   const removed = new Set(receipt.added_resources),
     priorResources: string[] = [],
     expectedAdded: string[] = [];
+
   for (const resource of binding.allowed_resources) if (!removed.has(resource)) priorResources.push(resource);
+
   for (const resource of requested) {
     reject(binding.allowed_resources.includes(resource), 'request resource missing from successor binding');
+
     if (!priorResources.includes(resource)) expectedAdded.push(resource);
   }
+
   reject(
     same(expectedAdded.sort(), receipt.added_resources),
     'receipt is not the exact request-derived set difference',
@@ -607,6 +656,7 @@ export function rewindTaskSourceResourceBinding(
     canonicalJsonDigest(priorBinding) === receipt.prior_binding_digest,
     'receipt rewind differs from prior binding digest',
   );
+
   return priorBinding;
 }
 
@@ -618,10 +668,12 @@ export function validateJoinedPreparedTaskSourceOperation(
   reject(typeof row.payload === 'string', 'joined prepared payload is missing');
   const parsed: unknown = JSON.parse(row.payload);
   reject(validatePreparedShape(parsed), 'joined prepared operation schema invalid');
+
   const operation = parsed as JsonRecord,
     request = validateTaskSourceBindingRequest(operation.request),
     authority = operation.authority as TaskSourceResourceTransitionAuthority,
     requestDigest = canonicalJsonDigest(request);
+
   reject(
     same(
       [
@@ -658,6 +710,7 @@ export function validateJoinedPreparedTaskSourceOperation(
     ),
     'prepared request or authority differs from resource receipt',
   );
+
   return {
     operation,
     state_version: receipt.prepared_state_version,
@@ -676,6 +729,7 @@ export function taskSourceReservationLedger(
   const queued = sourceTicket.status === 'queued',
     ticketId = sourceTicket.ticket_id,
     existingTicket = ledger.tickets.some((ticket) => ticket.ticket_id === ticketId);
+
   const releasedPrior: CoordinationTicket = {
     ...prior,
     status: 'released',
@@ -683,6 +737,7 @@ export function taskSourceReservationLedger(
     blocked_resources: [],
     expires_at: null,
   };
+
   const nextTickets = ledger.tickets.map((ticket) =>
     ticket.ticket_id === ticketId
       ? sourceTicket
@@ -690,12 +745,15 @@ export function taskSourceReservationLedger(
         ? releasedPrior
         : ticket,
   );
+
   if (!existingTicket) nextTickets.push(sourceTicket);
+
   const nextClaims: CoordinationLedger['claims'][number][] = ledger.claims.map((claim) =>
     !queued && claim.ticket_id === prior.ticket_id && claim.status === 'active'
       ? { ...claim, status: 'released' as const, renewed_at: now }
       : claim,
   );
+
   if (!queued)
     nextClaims.push({
       schema: 'WorkstreamClaim/v1',
@@ -710,6 +768,7 @@ export function taskSourceReservationLedger(
       created_at: now,
       renewed_at: now,
     });
+
   const nextOperations: CoordinationLedger['operations'] = !queued
     ? [
         ...ledger.operations,
@@ -730,6 +789,7 @@ export function taskSourceReservationLedger(
         },
       ]
     : ledger.operations;
+
   return {
     ...ledger,
     revision: ledger.revision + 1,

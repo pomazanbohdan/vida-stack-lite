@@ -22,6 +22,7 @@ export const fsSafeApplicabilityReview = Object.freeze({
   source_sha256: 'd0c12f0f3168e558f2aa372f5866ff4c8d844af481c5924094639295094711c7',
   baseline_commit: 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6',
 });
+
 export const fsSafeBaselineAliases = Object.freeze([
   'src/config/fs-safe-attestation.ts',
   'src/config/fs-safe-attestation.mjs',
@@ -36,12 +37,14 @@ export function assertReviewedCurrentSourceBindings(
 ): void {
   if (!isRecord(review) || !Array.isArray(review.current_source_bindings))
     throw new Error('Scoped CRAP review requires explicit current Source bindings.');
+
   if (
     new Set(selectedSources).size !== selectedSources.length ||
     new Set(currentSources.map(({ path }) => path)).size !== currentSources.length
   )
     throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
   const byPath = new Map<string, string>();
+
   for (const raw of review.current_source_bindings) {
     if (
       !isRecord(raw) ||
@@ -51,16 +54,20 @@ export function assertReviewedCurrentSourceBindings(
       !/^[0-9a-f]{64}$/u.test(raw.sha256)
     )
       throw new Error('Scoped CRAP current Source binding is malformed.');
+
     if (byPath.has(raw.file)) throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
     byPath.set(raw.file, raw.sha256);
   }
+
   const actual = new Map(currentSources.map(({ path, sha256 }) => [path, sha256]));
+
   if (
     byPath.size !== selectedSources.length ||
     actual.size !== selectedSources.length ||
     selectedSources.some((file) => {
       const reviewed = byPath.get(file);
       const current = actual.get(file);
+
       return (
         reviewed === undefined || current === undefined || !/^[0-9a-f]{64}$/u.test(current) || reviewed !== current
       );
@@ -82,6 +89,7 @@ export function proveFsSafeCrapApplicability(input: {
 }) {
   const { review, summary, sourceMap } = input;
   const scope = fsSafeApplicabilityReview;
+
   if (
     input.reviewKey !== scope.key ||
     input.contour !== scope.contour ||
@@ -96,9 +104,11 @@ export function proveFsSafeCrapApplicability(input: {
   )
     throw new Error('CRAP applicability requires the exact independently reviewed data-only scope.');
   assertReviewedCurrentSourceBindings(review, [scope.source], input.sources);
+
   if (input.sources[0]?.sha256 !== scope.source_sha256)
     throw new Error('CRAP applicability Source differs from the pinned data-only review.');
   const original = review.original_baseline;
+
   if (
     !isRecord(original) ||
     original.ref !== 'b549951' ||
@@ -113,6 +123,7 @@ export function proveFsSafeCrapApplicability(input: {
   )
     throw new Error('CRAP applicability requires complete exact baseline alias absence.');
   const responsibility = review.responsibility_review;
+
   if (
     !isRecord(responsibility) ||
     responsibility.original_owner_path !== 'packages/agent/src/config/safe-repository-access.ts' ||
@@ -121,6 +132,7 @@ export function proveFsSafeCrapApplicability(input: {
     responsibility.finding.length < 16
   )
     throw new Error('CRAP applicability cannot transfer executable responsibility.');
+
   if (
     Object.keys(sourceMap.fnMap).length !== 0 ||
     Object.keys(sourceMap.branchMap).length !== 0 ||
@@ -134,6 +146,7 @@ export function proveFsSafeCrapApplicability(input: {
     )
   )
     throw new Error('CRAP applicability requires zero callables/branches and positive exact data coverage.');
+
   return {
     current_callable_count: 0,
     original_callable_count: 0,
@@ -174,7 +187,9 @@ export function assertFsSafeCrapApplicabilityReceipt(value: unknown): asserts va
     'maximum_crap',
     'limits',
   ];
+
   const scope = fsSafeApplicabilityReview;
+
   if (
     !isRecord(value) ||
     Object.keys(value).length !== keys.length ||
@@ -212,6 +227,7 @@ export function assertFsSafeCrapApplicabilityReceipt(value: unknown): asserts va
 }
 
 type FunctionRow = import('./function-inventory.js').FunctionRow;
+
 type BaselineFunctionBudget = {
   identity: string;
   current_identity: string;
@@ -222,10 +238,15 @@ type BaselineFunctionBudget = {
   max_crap: number;
   rationale: string;
 };
+
 type BaselineEvidenceRow = { identity: string; complexity: number; coverage: number; crap: number };
+
 type CoverageReport = Awaited<ReturnType<typeof validateCoverageReport>>['report'];
+
 type NewFunctionBudget = { identity: string; max_complexity: number; max_crap: number; rationale: string };
+
 type RemovalDisposition = { identity: string; rationale: string };
+
 type CheckedPlan = {
   baselineCoverageReportRef: string;
   baselineCoverageReportSha256: string;
@@ -237,14 +258,17 @@ type CheckedPlan = {
   newSources: Map<string, string>;
   removedSources: Map<string, string>;
 };
+
 type CoverageSummaryData = import('istanbul-lib-coverage').CoverageSummaryData;
 
 const root = path.resolve(
   process.env.VIDA_BUN_COVERAGE_ROOT ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..'),
 );
+
 const { createCoverageMap } = coverageApi;
 const baselineRef = 'b549951';
 // Published task review, fixed before the scoped candidate measurements; never caller-supplied correspondence.
+
 const scopedBudgetReviews = new Map([
   ['96b84a35491761ac85ed54b92d0ade0058b93acb:bun-cli-installer', 'scope_review_bun_cli_installer_20261206'],
   ['ebf74615669c6ecdc0d754fdc3ad6eaf6e954c56', 'scope_review_v1033'],
@@ -385,27 +409,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Last registered review wins. Append newer contour reviews after older ones; exact bytes/roles are still validated. */
 export function latestScopedCrapBudgetRef(contour: string, sources: readonly string[], plan: unknown): string | null {
   if (!isRecord(plan)) throw new Error('Expected reviewed lineage plan.');
+
   for (const [key, reviewKey] of [...scopedBudgetReviews].reverse()) {
     const [commit, selectedContour] = key.split(':');
+
     if (selectedContour) {
       if (selectedContour === contour) return commit!;
       continue;
     }
+
     const review = plan[reviewKey];
     const files = isRecord(review) && Array.isArray(review.files) ? review.files : [];
+
     if (sources.length && sources.every((file) => files.includes(file))) return commit!;
   }
+
   return null;
 }
+
 function reviewedSourcePaths(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((entry: unknown): entry is string => typeof entry === 'string'))
     throw new Error('Reviewed v3 Source additions and removals must be explicit path arrays.');
+
   return value;
 }
 
 function assertCrapPlanIdentity(value: unknown): asserts value is Record<string, unknown> {
   if (!isRecord(value) || value.schema !== 'VidaCrapBudgetPlan/v1' || value.baseline_ref !== baselineRef)
     throw new Error('CRAP budget plan schema or published baseline ref is invalid.');
+
   if (
     value.exhaustive === false ||
     value.executable === false ||
@@ -423,6 +455,7 @@ function assertCrapPlanDispositions(value: Record<string, unknown>): void {
     !Array.isArray(value.removed_sources)
   )
     throw new Error('CRAP budget plan requires reviewed baseline and exact source/function addition/removal arrays.');
+
   if (value.baseline_functions.length + value.removed_functions.length === 0)
     throw new Error('CRAP budget plan must include published baseline function dispositions.');
 }
@@ -437,6 +470,7 @@ function assertCrapPlanEvidence(value: Record<string, unknown>, repoRoot: string
     throw new Error('CRAP budget plan has no bound baseline coverage evidence.');
   const evidencePath = path.resolve(repoRoot, value.baseline_coverage_report_ref);
   const relativePath = path.relative(repoRoot, evidencePath).replaceAll('\\', '/');
+
   if (!relativePath || relativePath === '..' || relativePath.startsWith('../') || path.isAbsolute(relativePath))
     throw new Error('Baseline coverage evidence must remain inside the Source repository.');
 }
@@ -461,10 +495,12 @@ export function scopedCrapFunctionProof(
     throw new Error('Scoped CRAP proof requires exhaustive frozen original function rows.');
   const originals = new Map(published.map((row) => [row.identity, row]));
   const candidates = new Map(current.map((row) => [row.identity, row]));
+
   if (originals.size !== published.length || candidates.size !== current.length || current.length !== frozen.length)
     throw new Error('Scoped CRAP function inventories are incomplete or duplicated.');
   const originalIds = new Set<string>();
   const currentIds = new Set<string>();
+
   return frozen.map((raw: unknown) => {
     if (
       !isRecord(raw) ||
@@ -476,10 +512,12 @@ export function scopedCrapFunctionProof(
       throw new Error('Scoped CRAP frozen correspondence is malformed.');
     const original = originals.get(raw.identity);
     const candidate = candidates.get(raw.current_identity);
+
     if (!original || !candidate || originalIds.has(raw.identity) || currentIds.has(raw.current_identity))
       throw new Error('Scoped CRAP original/current correspondence must be exhaustive and one-to-one.');
     originalIds.add(raw.identity);
     currentIds.add(raw.current_identity);
+
     if (
       !Number.isSafeInteger(original.complexity) ||
       original.complexity < 1 ||
@@ -490,6 +528,7 @@ export function scopedCrapFunctionProof(
       raw.max_crap < original.complexity
     )
       throw new Error('Scoped CRAP ceilings do not satisfy the immutable original Source lower-bound proof.');
+
     if (
       candidate.coverage !== 1 ||
       !Number.isSafeInteger(candidate.complexity) ||
@@ -498,6 +537,7 @@ export function scopedCrapFunctionProof(
       candidate.complexity > original.complexity
     )
       throw new Error('Scoped CRAP current function is uncovered, malformed or exceeds its original Source ceiling.');
+
     return {
       identity: raw.identity,
       current_identity: raw.current_identity,
@@ -537,6 +577,7 @@ export function buildScopedCrapBudgetReportV1(input: {
   };
 }) {
   const { report, inputs } = input.validation;
+
   return {
     schema: 'VidaScopedCrapBudgetReport/v1',
     status: 'scoped-proof-pass',
@@ -572,16 +613,19 @@ export type ScopedSourceMapping = {
   readonly current_path: string;
   readonly rationale: string;
 };
+
 export type ScopedIdentityReuse = {
   readonly original_identity: string;
   readonly successor_identity: string;
   readonly rationale: string;
 };
+
 export type ScopedCrossRoleIdentityReuse = {
   readonly identity: string;
   readonly current_owner_original_identity: string;
   readonly rationale: string;
 };
+
 type ScopedCorrespondencePolicy =
   | {
       readonly source_mapping_kind: 'one-to-one';
@@ -607,6 +651,7 @@ function crossRoleIdentityReuse(raw: unknown): ScopedCrossRoleIdentityReuse {
     raw.rationale.trim().length < 8
   )
     throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
+
   return {
     identity: raw.identity,
     current_owner_original_identity: raw.current_owner_original_identity,
@@ -622,20 +667,27 @@ export function scopedCrossRoleIdentityReuses(
 ): ReadonlyMap<string, string> {
   if (!Array.isArray(raw)) throw new Error('Scoped CRAP v4 requires explicit cross-role identity reuse records.');
   const expected = new Map<string, string>();
+
   for (const [owner, identity] of retainedSuccessors) {
     if (owner !== identity && originalIds.has(identity)) expected.set(identity, owner);
   }
+
   const owners = new Map<string, string>();
+
   for (const candidate of raw) {
     const row = crossRoleIdentityReuse(candidate);
+
     if (owners.has(row.identity) || expected.get(row.identity) !== row.current_owner_original_identity)
       throw new Error('Scoped CRAP v4 cross-role identity reuse does not bind its actual retained owner.');
     owners.set(row.identity, row.current_owner_original_identity);
   }
+
   if (owners.size !== expected.size)
     throw new Error('Scoped CRAP v4 cross-role identity reuse inventory is incomplete.');
+
   return owners;
 }
+
 export type ScopedFunctionDisposition =
   | {
       readonly kind: 'retained';
@@ -669,25 +721,31 @@ export function scopedCrapDispositionProof(
   policy: ScopedCorrespondencePolicy = { source_mapping_kind: 'one-to-one' },
 ) {
   const sourceMappingKind = policy.source_mapping_kind;
+
   if (sourceMappingKind !== 'one-to-one' && sourceMappingKind !== 'reviewed-pairs')
     throw new Error('Scoped CRAP source mapping kind is invalid.');
+
   if (
     sourceMappingKind === 'one-to-one' &&
     (Object.hasOwn(policy, 'identity_reuses') || Object.hasOwn(policy, 'cross_role_identity_reuses'))
   )
     throw new Error('Scoped CRAP v2 cannot authorize identity reuse.');
   const identityReuses = sourceMappingKind === 'reviewed-pairs' ? policy.identity_reuses : [];
+
   if (!Array.isArray(identityReuses)) throw new Error('Scoped CRAP v3 requires explicit identity reuse records.');
+
   if (!current.length || !dispositions.length)
     throw new Error('Scoped CRAP v2 requires current function roles and explicit dispositions.');
   const originals = new Map(original.map((row) => [row.identity, row]));
   const candidates = new Map(current.map((row) => [row.identity, row]));
+
   if (originals.size !== original.length || candidates.size !== current.length)
     throw new Error('Scoped CRAP v2 inventories contain duplicate function identities.');
   const originalPathSet = new Set(originalSources);
   const currentPathSet = new Set(currentSources);
   const removedPathSet = new Set(removedSources);
   const newPathSet = new Set(newSources);
+
   if (
     originalPathSet.size !== originalSources.length ||
     currentPathSet.size !== currentSources.length ||
@@ -697,6 +755,7 @@ export function scopedCrapDispositionProof(
     throw new Error('Scoped CRAP v2 source inventories contain duplicate paths.');
   const pathMap = new Map<string, Set<string>>();
   const mappedCurrent = new Set<string>();
+
   for (const mapping of sourceMappings) {
     if (
       !originalPathSet.has(mapping.original_path) ||
@@ -712,6 +771,7 @@ export function scopedCrapDispositionProof(
     pathMap.set(mapping.original_path, destinations);
     mappedCurrent.add(mapping.current_path);
   }
+
   if (
     JSON.stringify([...pathMap.keys(), ...removedPathSet].sort()) !== JSON.stringify([...originalPathSet].sort()) ||
     JSON.stringify([...mappedCurrent, ...newPathSet].sort()) !== JSON.stringify([...currentPathSet].sort())
@@ -723,12 +783,15 @@ export function scopedCrapDispositionProof(
   const removed = new Set<string>();
   const added = new Set<string>();
   const result: Record<string, unknown>[] = [];
+
   for (const disposition of dispositions) {
     if (disposition.rationale.trim().length < 8) throw new Error('Scoped CRAP v2 disposition rationale is missing.');
+
     if (disposition.kind === 'retained') {
       const before = originals.get(disposition.identity);
       const after = candidates.get(disposition.current_identity);
       const ceiling = retainedCeilings.get(disposition.identity);
+
       if (
         !before ||
         !after ||
@@ -738,6 +801,7 @@ export function scopedCrapDispositionProof(
         !pathMap.get(before.file)?.has(after.file)
       )
         throw new Error('Scoped CRAP v2 retained correspondence is missing, duplicated or source-mismapped.');
+
       if (
         disposition.max_complexity !== ceiling.max_complexity ||
         disposition.max_crap !== ceiling.max_crap ||
@@ -747,6 +811,7 @@ export function scopedCrapDispositionProof(
         disposition.max_crap < before.complexity
       )
         throw new Error('Scoped CRAP v2 retained ceilings differ from frozen caps or original Source lower bound.');
+
       if (
         after.coverage !== 1 ||
         !Number.isSafeInteger(after.complexity) ||
@@ -772,8 +837,10 @@ export function scopedCrapDispositionProof(
       });
     } else if (disposition.kind === 'new') {
       const after = candidates.get(disposition.identity);
+
       if (!after || added.has(disposition.identity) || retainedCurrent.has(disposition.identity))
         throw new Error('Scoped CRAP v2 new function is missing or duplicated.');
+
       if (
         !Number.isSafeInteger(disposition.max_complexity) ||
         disposition.max_complexity < 1 ||
@@ -783,6 +850,7 @@ export function scopedCrapDispositionProof(
         disposition.max_crap > 10
       )
         throw new Error('Scoped CRAP v2 new function has no independently published positive caps.');
+
       if (
         after.coverage !== 1 ||
         !Number.isSafeInteger(after.complexity) ||
@@ -806,6 +874,7 @@ export function scopedCrapDispositionProof(
       });
     } else {
       const before = originals.get(disposition.identity);
+
       if (!before || removed.has(disposition.identity) || retainedOriginal.has(disposition.identity))
         throw new Error('Scoped CRAP v2 removed function is missing or duplicated.');
       removed.add(disposition.identity);
@@ -817,7 +886,9 @@ export function scopedCrapDispositionProof(
       });
     }
   }
+
   const allowedReuses = new Set<string>();
+
   for (const reuse of identityReuses) {
     if (
       !isRecord(reuse) ||
@@ -838,31 +909,39 @@ export function scopedCrapDispositionProof(
       );
     allowedReuses.add(reuse.original_identity);
   }
+
   const originalPartition = [...retainedOriginal.keys(), ...removed].sort();
   const currentPartition = [...retainedCurrent, ...added].sort();
+
   const crossRoleReuses = Object.hasOwn(policy, 'cross_role_identity_reuses')
     ? scopedCrossRoleIdentityReuses(policy.cross_role_identity_reuses, new Set(originals.keys()), retainedOriginal)
     : new Map<string, string>();
+
   if (
     [...removed].some((identity) => candidates.has(identity) && !crossRoleReuses.has(identity)) ||
     [...added].some((identity) => originals.has(identity) && !allowedReuses.has(identity))
   )
     throw new Error('Scoped CRAP v2 cannot reset a shared original/current identity as removed plus new.');
+
   if (
     JSON.stringify(originalPartition) !== JSON.stringify([...originals.keys()].sort()) ||
     JSON.stringify(currentPartition) !== JSON.stringify([...candidates.keys()].sort())
   )
     throw new Error('Scoped CRAP v2 dispositions do not partition exact original/current function inventories.');
+
   if (retainedOriginal.size !== retainedCurrent.size || retainedCeilings.size !== retainedOriginal.size)
     throw new Error('Scoped CRAP v2 retained ceiling inventory differs from retained function partition.');
+
   return result;
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const snapshotPath = process.env.VIDA_QUALITY_GIT_SNAPSHOT;
   const snapshotEnabled = Object.hasOwn(process.env, 'VIDA_QUALITY_GIT_SNAPSHOT');
+
   if (snapshotEnabled && (!snapshotPath || !path.isAbsolute(snapshotPath)))
     throw new Error('Quality Git snapshot path must be absolute.');
+
   const repoRootResult = snapshotEnabled
     ? undefined
     : spawnSync('git', ['rev-parse', '--show-toplevel'], {
@@ -872,33 +951,42 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
       });
+
   if (repoRootResult && (repoRootResult.status !== 0 || repoRootResult.signal || repoRootResult.error))
     throw new Error('CRAP budget gate cannot identify the Source repository root.');
   const repoRoot = snapshotEnabled ? path.resolve(root, '../..') : path.resolve(repoRootResult!.stdout.trim());
+
   const planPath = path.resolve(
     process.env.VIDA_CRAP_BUDGET_PLAN ??
       path.join(repoRoot, '.agent/work/core-runtime-reactivation/crap-budgets.v1.json'),
   );
+
   const coveragePath = path.resolve(
     process.env.VIDA_BUN_COVERAGE_REPORT ?? path.join(root, 'coverage/bun-unified/coverage-final.json'),
   );
+
   const reportPath = path.join(root, 'coverage', 'bun-unified', 'crap-budget-report.json');
 
   const maintainedSources = maintainedSourceInventory(root).mutationSources;
+
   if (process.argv[2] === '--inventory') {
     const requested = process.argv.slice(3);
+
     if (new Set(requested).size !== requested.length || requested.some((file) => !maintainedSources.includes(file)))
       throw new Error('Function inventory requires unique maintained source paths.');
     const selected = requested.length ? requested : maintainedSources;
+
     const captured = await Promise.all(
       selected.map(async (file) => {
         const bytes = await readFile(path.join(root, file));
+
         return {
           binding: { path: file, byte_length: bytes.byteLength, sha256: sha256(bytes) },
           functions: functionInventory(new TextDecoder('utf-8', { fatal: true }).decode(bytes), file),
         };
       }),
     );
+
     const output =
       JSON.stringify({
         schema: 'MaintainedFunctionInventory/v1',
@@ -908,14 +996,17 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         files: captured.map(({ binding }) => binding),
         functions: captured.flatMap(({ functions }) => functions),
       }) + '\n';
+
     await new Promise<void>((resolve, reject) => {
       process.stdout.write(output, (error) => (error ? reject(error) : resolve()));
     });
     process.exit(0);
   }
+
   const scopedArguments = process.argv.slice(2);
   const scoped = scopedArguments[0] === '--contour';
   const applicabilityNA = scopedArguments[4] === '--applicability-na';
+
   if (
     scoped
       ? (scopedArguments.length !== 4 && !(scopedArguments.length === 5 && applicabilityNA)) ||
@@ -926,9 +1017,11 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     throw new Error('Unsupported CRAP budget gate arguments.');
 
   let snapshotReader: ReturnType<typeof readQualityGitSnapshot> | undefined;
+
   if (snapshotEnabled) {
     if (!snapshotPath) throw new Error('Quality Git snapshot path must be absolute.');
     const snapshotBytes = await readFile(snapshotPath);
+
     if (sha256(snapshotBytes) !== process.env.VIDA_QUALITY_GIT_SNAPSHOT_SHA256)
       throw new Error('Quality Git snapshot differs from its caller-held digest.');
     const snapshotValue: unknown = JSON.parse(snapshotBytes.toString('utf8'));
@@ -945,32 +1038,41 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
   function evidencePathForPlan(value: Record<string, unknown>): string {
     assertCrapPlanPrerequisites(value, repoRoot);
+
     return path.resolve(repoRoot, value.baseline_coverage_report_ref as string);
   }
 
   async function historicalRuntimePathForPlan(value: Record<string, unknown>): Promise<string | undefined> {
     const reference = value.baseline_runtime_executable_ref;
+
     if (reference === undefined) return undefined;
+
     if (typeof reference !== 'string' || reference.trim().length < 8 || path.isAbsolute(reference))
       throw new Error('Historical baseline runtime reference is invalid.');
     const executablePath = path.resolve(repoRoot, reference);
     const relativePath = path.relative(repoRoot, executablePath).replaceAll('\\', '/');
+
     if (!relativePath || relativePath === '..' || relativePath.startsWith('../') || path.isAbsolute(relativePath))
       throw new Error('Historical baseline runtime must remain inside the Source repository.');
     const resolvedRoot = await realpath(repoRoot);
     let componentPath = repoRoot;
     let finalMetadata: Awaited<ReturnType<typeof lstat>> | undefined;
     const components = relativePath.split('/');
+
     for (const [index, component] of components.entries()) {
       componentPath = path.join(componentPath, component);
       const metadata = await lstat(componentPath);
+
       if (metadata.isSymbolicLink() || (index < components.length - 1 && !metadata.isDirectory()))
         throw new Error('Historical baseline runtime must be an in-repository regular file, not a symlink.');
       finalMetadata = metadata;
     }
+
     const resolvedPath = await realpath(executablePath);
+
     if (!finalMetadata) throw new Error('Historical baseline runtime path is empty.');
     const resolvedRelative = path.relative(resolvedRoot, resolvedPath).replaceAll('\\', '/');
+
     if (
       !finalMetadata.isFile() ||
       finalMetadata.isSymbolicLink() ||
@@ -980,6 +1082,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       path.isAbsolute(resolvedRelative)
     )
       throw new Error('Historical baseline runtime must be an in-repository regular file, not a symlink.');
+
     return executablePath;
   }
 
@@ -1009,8 +1112,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     )
       throw new Error('Baseline function evidence is malformed.');
     const formula = value.complexity ** 2 * (1 - value.coverage) ** 3 + value.complexity;
+
     if (Math.abs(value.crap - formula) > 1e-9)
       throw new Error('Baseline function CRAP differs from its coverage formula.');
+
     return value as BaselineEvidenceRow;
   }
 
@@ -1018,11 +1123,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!Array.isArray(value)) throw new Error('Baseline coverage evidence functions are missing.');
 
     const functions: Map<string, BaselineEvidenceRow> = new Map();
+
     for (const raw of value) {
       const entry = checkedEvidenceFunction(raw);
+
       if (functions.has(entry.identity)) throw new Error('Baseline function evidence is duplicated.');
       functions.set(entry.identity, entry);
     }
+
     return functions;
   }
 
@@ -1034,7 +1142,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   function publishedFileDigests(files: readonly string[], label: string) {
     return files.map((file) => {
       const source = baselineSource(file);
+
       if (source === null) throw new Error(`Published baseline ${label} is unavailable: ${file}`);
+
       return { path: file, sha256: sha256(Buffer.from(source, 'utf8')) };
     });
   }
@@ -1051,6 +1161,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   ) {
     const selectedTests = inputs.test_selection.tests;
     requireSameCoverageInput('test selection', inputs.tests, selectedTests);
+
     if (canonicalTestSelection(report.test_selection) !== canonicalTestSelection(inputs.test_selection))
       throw new Error('Published baseline test selection metadata differs from its bound inputs.');
   }
@@ -1060,6 +1171,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     selection: import('./bun-coverage-evidence.ts').CoverageInputs['test_selection'],
   ): boolean {
     const published = selection.published_contract_inputs?.some((entry) => entry.path === file) ?? false;
+
     return file.startsWith('tooling/') && !published;
   }
 
@@ -1075,6 +1187,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     requireSameCoverageInput('source bytes', inputs.sources, sourceDigests);
     requireSameCoverageInput('test bytes', inputs.test_inputs, testDigests);
     verifyPublishedTestSelection(report, inputs);
+
     for (const entry of inputs.tool_inputs) {
       if (isCurrentQualityTool(entry.path, inputs.test_selection)) {
         // The report validator already binds original producer tools to its
@@ -1083,10 +1196,13 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         // and exhaustive equality with frozen baseline CC/coverage/CRAP.
         continue;
       }
+
       const source = baselineSource(entry.path);
+
       if (source === null || sha256(Buffer.from(source, 'utf8')) !== entry.sha256)
         throw new Error(`Published baseline tool input differs from the selected commit: ${entry.path}`);
     }
+
     for (const key of [
       'sources',
       'tests',
@@ -1097,6 +1213,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       'tool_fingerprint',
     ] as const)
       requireSameCoverageInput(`coverage report ${key}`, report[key], inputs[key]);
+
     return sources;
   }
 
@@ -1110,22 +1227,29 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const evidencePath = evidencePathForPlan(value);
     const normalized = evidencePath.replaceAll('\\', '/');
     const suffix = '/coverage/bun-unified/coverage-final.json';
+
     if (!normalized.endsWith(suffix)) throw new Error('Published baseline evidence is not a Bun coverage report.');
     const packageRoot = path.resolve(normalized.slice(0, -suffix.length));
+
     if (path.basename(packageRoot) !== 'agent' || path.basename(path.dirname(packageRoot)) !== 'packages')
       throw new Error('Published baseline evidence must come from an isolated agent package root.');
     const bytes = await readFile(evidencePath);
+
     if (sha256(bytes) !== value.baseline_coverage_report_sha256)
       throw new Error('Baseline coverage evidence fingerprint differs from the frozen plan.');
+
     const options = {
       requireFullCoverage: false,
       testSelectionMode: 'published-baseline-bun-native' as const,
       reportBytes: bytes,
     };
+
     const runtimeExecutablePath = await historicalRuntimePathForPlan(value);
+
     const validation = runtimeExecutablePath
       ? await validateHistoricalBaselineCoverageReport(evidencePath, packageRoot, runtimeExecutablePath, options)
       : await validateCoverageReport(evidencePath, packageRoot, options);
+
     return { report: validation.report, packageRoot, inputs: validation.inputs, coverage: validation.coverage };
   }
 
@@ -1136,18 +1260,23 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   ) {
     const functions: BaselineEvidenceRow[] = [];
     const publishedFunctions = new Map<string, FunctionRow>();
+
     for (const file of sources) {
       const source = baselineSource(file);
+
       if (source === null) throw new Error(`Published baseline source is unavailable: ${file}`);
       const rows = functionInventory(source, file);
+
       for (const row of rows) {
         if (publishedFunctions.has(row.identity))
           throw new Error(`Duplicate published function identity: ${row.identity}`);
         publishedFunctions.set(row.identity, row);
       }
+
       const coverage = checkedCoverage[path.resolve(packageRoot, file)];
       functions.push(...baselineFunctionEvidenceForSource(file, rows, coverage));
     }
+
     return { functions, publishedFunctions };
   }
 
@@ -1155,6 +1284,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const { report, packageRoot, inputs, coverage } = await readBaselineCoverageReport(value);
     const sources = await verifyPublishedCoverageInputs(report, packageRoot, inputs);
     const snapshot = baselineFunctionEvidence(packageRoot, sources, coverage);
+
     return { evidence: checkedEvidenceFunctions(snapshot.functions), publishedFunctions: snapshot.publishedFunctions };
   }
 
@@ -1186,16 +1316,21 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
   function checkedBaselineBudget(raw: unknown): BaselineFunctionBudget {
     if (!hasFunctionCorrespondence(raw)) throw new Error('Baseline-to-current function correspondence is missing.');
+
     if (invalidBaselineMeasurements(raw)) throw new Error('Baseline function evidence is malformed.');
+
     if (invalidBaselineCeilings(raw)) throw new Error('Baseline function ceilings exceed frozen evidence.');
+
     if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
       throw new Error('Baseline function rationale is missing.');
     const complexity = raw.baseline_complexity as number;
     const coverage = raw.baseline_coverage as number;
     const crap = raw.baseline_crap as number;
     const formula = complexity ** 2 * (1 - coverage) ** 3 + complexity;
+
     if (Math.abs(crap - formula) > 1e-9)
       throw new Error('Baseline CRAP does not match its frozen complexity and coverage evidence.');
+
     return raw as BaselineFunctionBudget;
   }
 
@@ -1203,11 +1338,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!Array.isArray(values)) throw new Error('Frozen baseline functions are missing.');
 
     const functions: Map<string, BaselineFunctionBudget> = new Map();
+
     for (const raw of values) {
       const entry = checkedBaselineBudget(raw);
+
       if (functions.has(entry.identity)) throw new Error('Frozen baseline function is duplicated.');
       functions.set(entry.identity, entry);
     }
+
     return functions;
   }
 
@@ -1220,11 +1358,15 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const removedIds = [...removed.keys()].sort();
     const evidenceIds = [...evidence.keys()].sort();
     const partitionIds = [...budgetIds, ...removedIds].sort();
+
     if (JSON.stringify(partitionIds) !== JSON.stringify(evidenceIds))
       throw new Error('Frozen budgets and explicit removals do not partition the exact baseline coverage inventory.');
+
     for (const [identity, budget] of budgets) {
       const row = evidence.get(identity);
+
       if (!row) throw new Error(`Baseline coverage evidence is missing a function: ${identity}`);
+
       if (
         row.complexity !== budget.baseline_complexity ||
         row.coverage !== budget.baseline_coverage ||
@@ -1237,6 +1379,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   function checkedNewFunction(raw: unknown): NewFunctionBudget {
     if (!isRecord(raw) || typeof raw.identity !== 'string')
       throw new Error('New function budget identity is malformed.');
+
     if (
       !isPositiveSafeInteger(raw.max_complexity) ||
       !isPositiveSafeInteger(raw.max_crap) ||
@@ -1244,8 +1387,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       raw.max_crap > 10
     )
       throw new Error('New function budget is missing or exceeds the authorized ceiling of 10.');
+
     if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
       throw new Error('New function budget rationale is missing.');
+
     return raw as NewFunctionBudget;
   }
 
@@ -1253,11 +1398,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!Array.isArray(values)) throw new Error('New function budgets are missing.');
 
     const functions: Map<string, NewFunctionBudget> = new Map();
+
     for (const raw of values) {
       const entry = checkedNewFunction(raw);
+
       if (functions.has(entry.identity)) throw new Error('New function budget is duplicated.');
       functions.set(entry.identity, entry);
     }
+
     return functions;
   }
 
@@ -1269,6 +1417,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       raw.rationale.trim().length < 8
     )
       throw new Error('Removed function disposition is missing or lacks rationale.');
+
     return raw as RemovalDisposition;
   }
 
@@ -1276,11 +1425,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!Array.isArray(values)) throw new Error('Removed function dispositions are missing.');
 
     const removals: Map<string, RemovalDisposition> = new Map();
+
     for (const raw of values) {
       const entry = checkedRemoval(raw);
+
       if (removals.has(entry.identity)) throw new Error('Removed function disposition is duplicated.');
       removals.set(entry.identity, entry);
     }
+
     return removals;
   }
 
@@ -1288,13 +1440,16 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!Array.isArray(values)) throw new Error(`Invalid ${label} source dispositions.`);
 
     const entries: Map<string, string> = new Map();
+
     for (const raw of values) {
       if (!isRecord(raw) || typeof raw.path !== 'string' || typeof raw.rationale !== 'string')
         throw new Error(`Invalid ${label} source disposition.`);
+
       if (entries.has(raw.path) || raw.rationale.trim().length < 8)
         throw new Error(`Invalid ${label} source disposition.`);
       entries.set(raw.path, raw.rationale);
     }
+
     return entries;
   }
 
@@ -1302,11 +1457,13 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     baselineFunctions: Map<string, BaselineFunctionBudget>,
   ): Map<string, BaselineFunctionBudget> {
     const baselineByCurrent: Map<string, BaselineFunctionBudget> = new Map();
+
     for (const entry of baselineFunctions.values()) {
       if (baselineByCurrent.has(entry.current_identity))
         throw new Error(`Current function is mapped to multiple published functions: ${entry.current_identity}`);
       baselineByCurrent.set(entry.current_identity, entry);
     }
+
     return baselineByCurrent;
   }
 
@@ -1318,6 +1475,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const removed = checkedRemovals(value.removed_functions);
     requireExactBaseline(baselineFunctions, evidence, removed);
     const baselineByCurrent = baselineCurrentCorrespondence(baselineFunctions);
+
     return {
       baselineCoverageReportRef: value.baseline_coverage_report_ref as string,
       baselineCoverageReportSha256: value.baseline_coverage_report_sha256 as string,
@@ -1338,8 +1496,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       maxBuffer: 32 * 1024 * 1024,
       windowsHide: true,
     });
+
     if (result.error || result.signal || result.status === null || result.status !== 0)
       throw new Error(`Published Source query failed: git ${args.join(' ')}`);
+
     return new TextDecoder('utf-8', { fatal: true }).decode(result.stdout);
   }
 
@@ -1358,6 +1518,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   function listCommittedPaths(commit: string, prefixes: string[]): string[] {
     if (snapshotReader)
       return [...new Set(prefixes.flatMap((prefix) => snapshotReader.listPaths(resolveCommit(commit), prefix)))].sort();
+
     return gitText(['ls-tree', '-r', '--name-only', commit, '--', ...prefixes])
       .split(/\r?\n/u)
       .filter(Boolean);
@@ -1366,58 +1527,78 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   function baselineSources(): string[] {
     if (baselineSourcePaths) return baselineSourcePaths;
     const manifestText = readCommittedBlob(baselineRef, 'packages/agent/package.json');
+
     if (manifestText === null) throw new Error('Published package manifest is absent.');
     const manifest = JSON.parse(manifestText) as unknown;
+
     if (!isRecord(manifest) || !Array.isArray(manifest.files))
       throw new Error('Published package source inventory is invalid.');
     const patterns = manifest.files.filter((file) => typeof file === 'string' && /^(?:!?)(?:src|bin)\//u.test(file));
+
     const files = listCommittedPaths(baselineRef, ['packages/agent/src', 'packages/agent/bin'])
       .map((full) => full.slice('packages/agent/'.length))
       .filter((file) => /^src\/.+\.ts$|^bin\/.+\.mjs$/u.test(file));
+
     baselineSourcePaths = selectMaintainedSourcePaths(files, patterns as string[]);
+
     return baselineSourcePaths;
   }
 
   function baselineSource(file: string) {
     if (baselineTextByPath.has(file)) return baselineTextByPath.get(file) ?? null;
+
     if (snapshotReader) {
       const source = snapshotReader.readBlob(QUALITY_BASELINE_COMMIT, `packages/agent/${file}`);
+
       if (source === null) {
         baselineTextByPath.set(file, null);
+
         return null;
       }
+
       new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(source, 'utf8'));
       baselineTextByPath.set(file, source);
+
       return source;
     }
+
     const result = spawnSync('git', ['show', `${baselineRef}:packages/agent/${file}`], {
       cwd: repoRoot,
       timeout: 5000,
       maxBuffer: 32 * 1024 * 1024,
       windowsHide: true,
     });
+
     if (result.error || result.signal || result.status === null)
       throw new Error(`Published Source read is UNKNOWN: ${file}`);
+
     if (result.status !== 0) {
       if (
         /does not exist in/u.test(String(result.stderr)) ||
         /exists on disk, but not in/u.test(String(result.stderr))
       ) {
         baselineTextByPath.set(file, null);
+
         return null;
       }
+
       throw new Error(`Published Source lookup failed for ${file}: ${String(result.stderr)}`);
     }
+
     const source = new TextDecoder('utf-8', { fatal: true }).decode(result.stdout);
     baselineTextByPath.set(file, source);
+
     return source;
   }
 
   if (scoped) {
     const { mutationPartitions } = await import('./mutation-partitions.ts');
+
     const { validateFocusedCoverageReport, validateFocusedCoverageCounters } =
       await import('./bun-coverage-report-validator.js');
+
     const partition = mutationPartitions().find((row) => row.name === scopedArguments[1]);
+
     if (
       !partition?.sources?.length ||
       !partition.tests?.length ||
@@ -1425,17 +1606,22 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     )
       throw new Error('Scoped CRAP proof requires a complete declared executable contour.');
     const budgetCommit = scopedArguments[3]!;
+
     const reviewKey =
       scopedBudgetReviews.get(`${budgetCommit}:${partition.name}`) ?? scopedBudgetReviews.get(budgetCommit);
+
     if (reviewKey === undefined)
       throw new Error('Scoped CRAP proof requires the pinned published reviewed budget commit.');
+
     if (resolveCommit(budgetCommit) !== budgetCommit)
       throw new Error('Scoped CRAP budget reference is not an immutable commit.');
     const budgetFile = QUALITY_BUDGET_FILE;
     const budgetBytes = readCommittedBlob(budgetCommit, budgetFile);
+
     if (budgetBytes === null) throw new Error('Pinned CRAP budget bytes are absent.');
     const budgetSha256 = sha256(budgetBytes);
     const budget: unknown = JSON.parse(budgetBytes);
+
     if (
       !isRecord(budget) ||
       budget.schema !== 'VidaReviewedFunctionLineagePartial/v1' ||
@@ -1445,16 +1631,21 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       throw new Error('Scoped CRAP proof has no immutable reviewed function lineage.');
     const review = budget[reviewKey];
     const reviewedNA = isRecord(review) && review.schema === 'VidaReviewedCrapApplicabilityNA/v1';
+
     if (applicabilityNA !== reviewedNA)
       throw new Error('Data-only CRAP applicability requires its separate explicit N/A lane.');
     const reviewedFiles = isRecord(review) && Array.isArray(review.files) ? new Set(review.files) : new Set();
     const v2Review = isRecord(review) && Object.hasOwn(review, 'source_mappings');
+
     const sourceMappingKind =
       isRecord(review) && Object.hasOwn(review, 'source_mapping_kind') ? review.source_mapping_kind : 'one-to-one';
+
     if (sourceMappingKind !== 'one-to-one' && sourceMappingKind !== 'reviewed-pairs')
       throw new Error('Reviewed Source mapping kind is invalid.');
+
     if (sourceMappingKind === 'reviewed-pairs' && !v2Review)
       throw new Error('Reviewed Source pairs require explicit mappings; the route cannot fall back to v1.');
+
     if (
       sourceMappingKind === 'one-to-one' &&
       isRecord(review) &&
@@ -1463,25 +1654,32 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       )
     )
       throw new Error('Reviewed v2 correspondence cannot authorize identity reuse.');
+
     if (v2Review && !Array.isArray(review.source_mappings))
       throw new Error('Reviewed v2 source mappings are malformed; the route cannot fall back to v1.');
+
     if (!v2Review && partition.sources.some((file) => !reviewedFiles.has(file)))
       throw new Error('Scoped CRAP contour is outside the pinned independent source-lineage review.');
     const validateFocused = applicabilityNA ? validateFocusedCoverageCounters : validateFocusedCoverageReport;
+
     const validation = await validateFocused(coveragePath, root, {
       mode: 'focused-diagnostic',
       contour: partition.name,
       sources: partition.sources,
       tests: partition.tests,
     });
+
     const counterOnly = 'numeric_coverage_admission' in validation && validation.numeric_coverage_admission === false;
+
     if (applicabilityNA !== counterOnly)
       throw new Error('Scoped CRAP validation kind differs from its numeric or applicability lane.');
     assertReviewedCurrentSourceBindings(review, partition.sources, validation.inputs.sources);
+
     if (applicabilityNA) {
       if (budgetSha256 !== fsSafeApplicabilityReview.budget_sha256)
         throw new Error('CRAP applicability budget differs from its pinned review.');
       const baselineCommit = resolveCommit(baselineRef);
+
       const applicability = proveFsSafeCrapApplicability({
         reviewKey,
         review,
@@ -1492,7 +1690,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         summary: validation.totals,
         sourceMap: validation.canonical_source_maps[path.resolve(root, fsSafeApplicabilityReview.source)]!,
       });
+
       const report = validation.report;
+
       const result = {
         schema: 'VidaScopedCrapApplicabilityNA/v1',
         status: 'reviewed-not-applicable',
@@ -1518,23 +1718,29 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         ...applicability,
         limits: 'CRAP applicability only; no numeric score, mutation proof, local triple or global qualification.',
       };
+
       assertFsSafeCrapApplicabilityReceipt(result);
+
       const scopedPath = path.join(
         root,
         'coverage/bun-unified/diagnostics',
         `${report.run_id}.crap-applicability.json`,
       );
+
       await mkdir(path.dirname(scopedPath), { recursive: true });
       await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
       process.stdout.write(JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n');
       process.exit(0);
     }
+
     if (v2Review && isRecord(review) && Array.isArray(review.source_mappings)) {
       const identityReuses: ScopedIdentityReuse[] = [];
       let crossRoleIdentityReuses: ScopedCrossRoleIdentityReuse[] | undefined;
+
       if (sourceMappingKind === 'reviewed-pairs') {
         if (!Array.isArray(review.identity_reuses))
           throw new Error('Reviewed v3 correspondence requires explicit identity reuse records.');
+
         for (const row of review.identity_reuses) {
           if (
             !isRecord(row) ||
@@ -1550,14 +1756,17 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
             rationale: row.rationale,
           });
         }
+
         if (Object.hasOwn(review, 'cross_role_identity_reuses')) {
           if (!Array.isArray(review.cross_role_identity_reuses))
             throw new Error('Reviewed v4 correspondence requires explicit cross-role identity reuse records.');
           crossRoleIdentityReuses = [];
+
           for (const row of review.cross_role_identity_reuses)
             crossRoleIdentityReuses.push(crossRoleIdentityReuse(row));
         }
       }
+
       const sourceMappings: ScopedSourceMapping[] = review.source_mappings.map((raw: unknown) => {
         if (
           !isRecord(raw) ||
@@ -1567,59 +1776,78 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
           raw.rationale.trim().length < 8
         )
           throw new Error('Reviewed v2 source mapping is malformed or lacks rationale.');
+
         return { original_path: raw.original_path, current_path: raw.current_path, rationale: raw.rationale };
       });
+
       if (!Array.isArray(review.files) || !review.files.every((file) => typeof file === 'string'))
         throw new Error('Reviewed v2 original Source inventory is malformed.');
       const originalSources = [...review.files].sort((a, b) => a.localeCompare(b));
       const currentSources = [...partition.sources].sort((a, b) => a.localeCompare(b));
+
       if (new Set(review.files).size !== review.files.length)
         throw new Error('Reviewed v2 original Source paths are duplicated.');
       const mappedOriginal = new Set(sourceMappings.map((entry) => entry.original_path));
       const mappedCurrent = new Set(sourceMappings.map((entry) => entry.current_path));
+
       const removedSourcePaths =
         sourceMappingKind === 'reviewed-pairs'
           ? reviewedSourcePaths(review.removed_source_paths)
           : originalSources.filter((file) => !mappedOriginal.has(file));
+
       const newSourcePaths =
         sourceMappingKind === 'reviewed-pairs'
           ? reviewedSourcePaths(review.new_source_paths)
           : currentSources.filter((file) => !mappedCurrent.has(file));
+
       const originalSourceSet = new Set(originalSources);
+
       if (originalSourceSet.size !== originalSources.length)
         throw new Error('Reviewed v2 original source paths are duplicated.');
       const originalPathRows: FunctionRow[] = [];
       const originalSourceEvidence: { path: string; sha256: string }[] = [];
+
       for (const file of originalSources) {
         if (!baselineSources().includes(file))
           throw new Error('Reviewed v2 original Source is absent from immutable published inventory: ' + file);
         const source = baselineSource(file);
+
         if (source === null) throw new Error('Reviewed v2 original Source is missing: ' + file);
         originalSourceEvidence.push({ path: file, sha256: sha256(Buffer.from(source, 'utf8')) });
         originalPathRows.push(...functionInventory(source, file));
       }
+
       const currentRows: (Pick<FunctionRow, 'identity' | 'file' | 'complexity'> & BaselineFunctionEvidence)[] = [];
+
       for (const file of currentSources) {
         const bytes = validation.inputs.input_bytes[file];
+
         if (!bytes) throw new Error(`Current scoped Source is absent from its validated snapshot: ${file}`);
         const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         const rows = functionInventory(source, file);
         const measured = baselineFunctionEvidenceForSource(file, rows, validation.coverage[path.resolve(root, file)]);
+
         if (measured.length !== rows.length)
           throw new Error(`Scoped v2 current function evidence is incomplete: ${file}`);
+
         for (const [index, row] of rows.entries()) currentRows.push({ ...row, ...measured[index]! });
       }
+
       const identityIn = (identity: unknown, files: readonly string[]) =>
         typeof identity === 'string' && files.some((file) => identity.startsWith(file + '#'));
+
       const originalByIdentity = new Map(originalPathRows.map((row) => [row.identity, row]));
+
       const selectedRetained: unknown[] = budget.baseline_functions.filter(
         (raw: unknown) =>
           isRecord(raw) &&
           (identityIn(raw.identity, originalSources) || identityIn(raw.current_identity, currentSources)),
       );
+
       const currentIdentities = new Set(currentRows.map((row) => row.identity));
       const originalIdentities = new Set(originalPathRows.map((row) => row.identity));
       const retainedCeilings = new Map<string, { max_complexity: number; max_crap: number }>();
+
       const dispositions: ScopedFunctionDisposition[] = selectedRetained.map((raw: unknown) => {
         if (
           !isRecord(raw) ||
@@ -1630,6 +1858,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         )
           throw new Error('Reviewed v2 retained function mapping is malformed or lacks rationale.');
         const original = originalByIdentity.get(raw.identity);
+
         if (
           !original ||
           raw.baseline_complexity !== original.complexity ||
@@ -1640,6 +1869,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         )
           throw new Error('Reviewed v2 retained caps do not preserve exact original Source CC ceilings.');
         retainedCeilings.set(raw.identity, { max_complexity: raw.max_complexity, max_crap: raw.max_crap });
+
         return {
           kind: 'retained',
           identity: raw.identity,
@@ -1649,16 +1879,22 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
           rationale: raw.rationale,
         };
       });
+
       if (!Array.isArray(budget.new_functions) || !Array.isArray(budget.removed_functions))
         throw new Error('Reviewed v2 function additions/removals are missing.');
+
       const reviewedNewFunctions = checkedNewFunctions(
         budget.new_functions.filter((raw: unknown) => isRecord(raw) && identityIn(raw.identity, currentSources)),
       );
+
       for (const entry of reviewedNewFunctions.values()) dispositions.push({ kind: 'new', ...entry });
+
       const reviewedRemovedFunctions = checkedRemovals(
         budget.removed_functions.filter((raw: unknown) => isRecord(raw) && identityIn(raw.identity, originalSources)),
       );
+
       for (const entry of reviewedRemovedFunctions.values()) dispositions.push({ kind: 'removed', ...entry });
+
       const helperRows = scopedCrapDispositionProof(
         originalPathRows,
         currentRows,
@@ -1677,12 +1913,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
             }
           : { source_mapping_kind: sourceMappingKind },
       );
+
       if (
         [...reviewedRemovedFunctions.keys()].some((identity) => !originalIdentities.has(identity)) ||
         [...reviewedNewFunctions.keys()].some((identity) => !currentIdentities.has(identity))
       )
         throw new Error('Reviewed v2 new/removal rows do not name exact current/original function identities.');
       const report = validation.report;
+
       const result = {
         schema:
           crossRoleIdentityReuses !== undefined
@@ -1726,35 +1964,44 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         limits:
           'Scoped local admission only. Retained roles use original Source CC lower bounds with current exact full coverage; new roles use their own independently published caps; removals carry no cap. Complete quality closure remains separate.',
       };
+
       const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
       await mkdir(path.dirname(scopedPath), { recursive: true });
       await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
       process.stdout.write(JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n');
       process.exit(0);
     }
+
     const published: FunctionRow[] = [];
     const measured: BaselineFunctionEvidence[] = [];
     const originalSources: { path: string; sha256: string }[] = [];
+
     for (const file of partition.sources) {
       if (!baselineSources().includes(file))
         throw new Error('Scoped Source is absent from the published inventory: ' + file);
       const original = baselineSource(file);
+
       if (original === null) throw new Error('Scoped original Source is missing: ' + file);
       originalSources.push({ path: file, sha256: sha256(original) });
       published.push(...functionInventory(original, file));
       const source = validation.inputs.input_bytes[file];
+
       if (!source) throw new Error('Scoped current Source is absent from its validated snapshot: ' + file);
       const rows = functionInventory(new TextDecoder('utf-8', { fatal: true }).decode(source), file);
       measured.push(...baselineFunctionEvidenceForSource(file, rows, validation.coverage[path.resolve(root, file)]));
     }
+
     const selected = new Set(partition.sources);
+
     const frozen = budget.baseline_functions.filter(
       (row: unknown) =>
         isRecord(row) &&
         [row.identity, row.current_identity].some((id) => typeof id === 'string' && selected.has(id.split('#')[0]!)),
     );
+
     const functions = scopedCrapFunctionProof(published, measured, frozen);
     const report = validation.report;
+
     const result = buildScopedCrapBudgetReportV1({
       contour: partition.name,
       baselineRef,
@@ -1767,6 +2014,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       functions,
       validation,
     });
+
     const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
     await mkdir(path.dirname(scopedPath), { recursive: true });
     await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
@@ -1783,13 +2031,16 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
       });
+
   if (baselineCheck && (baselineCheck.status !== 0 || baselineCheck.signal || baselineCheck.error))
     throw new Error('Published CRAP baseline commit is unavailable.');
   const currentCoverage = await validateCoverageReport(coveragePath, root);
   // This diagnostic records the validator's completed work even if the later
   // budget-plan or CRAP check fails. It grants no numeric quality admission.
+
   if (process.env.VIDA_COVERAGE_RECORD_VALIDATION === '1') {
     const report = currentCoverage.report;
+
     const observationPath = path.join(
       root,
       'coverage',
@@ -1800,6 +2051,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       'observations',
       'report-validation.json',
     );
+
     await writeFile(
       observationPath,
       JSON.stringify({
@@ -1813,6 +2065,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       { flag: 'wx', mode: 0o600 },
     );
   }
+
   const planBytes = await readFile(planPath);
   const planValue: unknown = JSON.parse(planBytes.toString('utf8'));
   const plan = await checkedPlan(planValue);
@@ -1820,6 +2073,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const report = currentCoverage.report as CoverageReport;
   const coverage = createCoverageMap(currentCoverage.coverage);
   const inventory = maintainedSourceInventory(root);
+
   if (
     !isRecord(inventory) ||
     !Array.isArray(inventory.mutationSources) ||
@@ -1830,12 +2084,15 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const baseSources = baselineSources();
   const currentSourceSet = new Set(sources);
   const baselineSourceSet = new Set(baseSources);
+
   const addedSources = [...currentSourceSet]
     .filter((file) => !baselineSourceSet.has(file))
     .sort((left, right) => left.localeCompare(right));
+
   const missingSources = [...baselineSourceSet]
     .filter((file) => !currentSourceSet.has(file))
     .sort((left, right) => left.localeCompare(right));
+
   if (
     JSON.stringify(addedSources) !== JSON.stringify([...plan.newSources.keys()].sort()) ||
     JSON.stringify(missingSources) !== JSON.stringify([...plan.removedSources.keys()].sort())
@@ -1845,16 +2102,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const publishedFunctions = plan.publishedFunctions;
 
   const currentFunctions: Map<string, FunctionRow> = new Map();
+
   for (const file of sources) {
     const currentBytes = currentCoverage.inputs.input_bytes[file];
+
     if (!currentBytes) throw new Error(`Current source snapshot is missing: ${file}`);
     const source = new TextDecoder('utf-8', { fatal: true }).decode(currentBytes);
     const current = functionInventory(source, file);
     const absolute = path.resolve(root, file);
     const fc = coverage.fileCoverageFor(absolute);
     const generated = currentCoverage.canonical_source_maps[absolute];
+
     if (!generated) throw new Error(`Canonical Source coverage map is missing: ${file}`);
     validateCoverageLocations(file, source, fc, generated.branchMap);
+
     if (
       Object.keys(fc.fnMap).length !== current.length ||
       JSON.stringify(fc.fnMap) !== JSON.stringify(generated.fnMap) ||
@@ -1862,11 +2123,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     )
       throw new Error(`Function coverage mapping/cardinality mismatch: ${file}`);
     const summary = fc.toSummary().toJSON();
+
     for (const metric of ['functions', 'lines', 'statements', 'branches'] as Array<keyof CoverageSummaryData>)
       exactFullCoverage(summary, metric, file);
+
     for (const [id, counter] of Object.entries(fc.f))
       if (!Number.isSafeInteger(counter) || counter < 1)
         throw new Error(`Function counter is uncovered or invalid: ${file}.${id}`);
+
     for (const row of current) {
       if (currentFunctions.has(row.identity)) throw new Error(`Duplicate current function identity: ${row.identity}`);
       currentFunctions.set(row.identity, row);
@@ -1877,35 +2141,46 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const currentIds = new Set(currentFunctions.keys());
   const retainedBaselineIds = new Set(plan.baselineFunctions.keys());
   const retainedCurrentIds = new Set(plan.baselineByCurrent.keys());
+
   for (const [baselineIdentity, budget] of plan.baselineFunctions) {
     if (!baselineIds.has(baselineIdentity))
       throw new Error(`Function correspondence names a missing published function: ${baselineIdentity}`);
+
     if (!currentIds.has(budget.current_identity))
       throw new Error(`Function correspondence names a missing current function: ${budget.current_identity}`);
   }
+
   const newIds = [...currentIds]
     .filter((identity) => !retainedCurrentIds.has(identity))
     .sort((left, right) => left.localeCompare(right));
+
   const removedIds = [...baselineIds]
     .filter((identity) => !retainedBaselineIds.has(identity))
     .sort((left, right) => left.localeCompare(right));
+
   const plannedNew = [...plan.newFunctions.keys()].sort();
   const plannedRemoved = [...plan.removed.keys()].sort();
+
   if (JSON.stringify(newIds) !== JSON.stringify(plannedNew))
     throw new Error('New AST functions do not exactly match reviewed budget-plan identities.');
+
   if (JSON.stringify(removedIds) !== JSON.stringify(plannedRemoved))
     throw new Error('Missing AST functions do not exactly match reviewed removal dispositions.');
+
   if (plan.baselineByCurrent.size !== plan.baselineFunctions.size)
     throw new Error('Retained baseline-current function correspondence is not one-to-one.');
 
   const rows = [];
+
   for (const [identity, current] of currentFunctions) {
     const budget = plan.baselineByCurrent.get(identity);
     const baseline = budget ? publishedFunctions.get(budget.identity) : undefined;
+
     if (baseline && budget) {
       if (!budget || budget.baseline_complexity !== baseline.complexity)
         throw new Error(`Existing function has no matching frozen baseline budget: ${budget.identity}`);
       const crap = current.complexity;
+
       if (current.complexity > budget.max_complexity || crap > budget.max_crap)
         throw new Error(
           `Existing function exceeds its frozen complexity/CRAP budget: ${budget.identity} -> ${identity}`,
@@ -1928,8 +2203,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       });
     } else {
       const budget = plan.newFunctions.get(identity);
+
       if (!budget) throw new Error(`New function has no frozen task-plan budget: ${identity}`);
       const crap = current.complexity;
+
       if (current.complexity > budget.max_complexity || crap > budget.max_crap)
         throw new Error(`New function exceeds its frozen complexity/CRAP budget: ${identity}`);
       rows.push({
@@ -1948,8 +2225,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       });
     }
   }
+
   for (const [identity, disposition] of plan.removed) {
     const removedFunction = publishedFunctions.get(identity);
+
     if (!removedFunction || plan.baselineFunctions.has(identity))
       throw new Error(`Removed-function disposition does not match the AST diff: ${identity}`);
     rows.push({
@@ -1959,6 +2238,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       rationale: disposition.rationale,
     });
   }
+
   const result = {
     schema: 'VidaCrapBudgetReport/v1',
     status: 'pass',
@@ -1982,6 +2262,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     removed_sources: [...plan.removedSources].map(([path, rationale]) => ({ path, rationale })),
     functions: rows,
   };
+
   await mkdir(path.dirname(reportPath), { recursive: true });
   await writeFile(reportPath, JSON.stringify(result, null, 2) + '\n');
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');

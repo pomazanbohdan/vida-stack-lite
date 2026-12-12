@@ -64,6 +64,7 @@ describe('explicit project mapping contract', () => {
     Object.defineProperty(prototype, 'map', {
       value: () => {
         invoked += 1;
+
         return [{ id: 'alpha', root: '../outside' }];
       },
     });
@@ -78,6 +79,7 @@ describe('explicit project mapping contract', () => {
     Object.defineProperty(input, '0', {
       get() {
         invoked += 1;
+
         return 'alpha';
       },
     });
@@ -118,6 +120,7 @@ describe('explicit project mapping contract', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-mapping-native-'));
     const packageRoot = fileURLToPath(new URL('..', import.meta.url));
     let completed = false;
+
     try {
       const bundleRoot = createInitializationBundle(packageRoot, root);
       const mappedRoot = path.join(root, 'dir=segment');
@@ -130,6 +133,7 @@ describe('explicit project mapping contract', () => {
           ),
         ).rejects.toThrow(/configured project root alpha|ENOTDIR: .*dir=segment/),
       );
+
       for (const entry of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.agent'])
         expect(existsSync(path.join(root, entry))).toBe(false);
       expect(readFileSync(mappedRoot, 'utf8')).toBe('existing user file');

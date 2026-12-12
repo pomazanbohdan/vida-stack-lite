@@ -5,6 +5,7 @@ import schema from '../../schemas/documentation-clear-checkpoint.v1.schema.json'
 const Constructor = Ajv2020 as unknown as new (options: object) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const capturedSchema = structuredClone(schema);
 let compiled: ValidateFunction<Record<string, unknown>> | undefined;
 

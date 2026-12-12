@@ -24,6 +24,7 @@ import {
 import { configuredTestContext } from './configured-context.ts';
 
 type MutablePreflightInput = { -readonly [K in keyof SourceWritePreflightInput]: SourceWritePreflightInput[K] };
+
 interface FixtureOptions {
   corrective?: boolean;
   highRisk?: boolean;
@@ -36,6 +37,7 @@ interface FixtureOptions {
   withPreparations?: boolean;
   configuredProjectId?: string;
 }
+
 interface PreflightFixture {
   input: MutablePreflightInput;
   writerEvidenceRef: string;
@@ -55,17 +57,20 @@ function setProperty(target: object, key: string, value: unknown): void {
 
 function record(value: unknown, label: string): object {
   assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value), `${label} must be an object`);
+
   return value;
 }
 
 function observationRecords(value: unknown): object[] {
   assert.ok(Array.isArray(value), 'preparation observations must be an array');
+
   return value.map((item: unknown) => record(item, 'preparation observation'));
 }
 
 function workOf(fixtureValue: PreflightFixture): NonNullable<SourceWritePreflightInput['hostSnapshot']['work']> {
   const work = fixtureValue.input.hostSnapshot.work;
   assert.ok(work, 'fixture Host snapshot contains Work');
+
   return work;
 }
 
@@ -82,12 +87,15 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     withPreparations = true,
     configuredProjectId = 'agent',
   } = options;
+
   const lifecycleRisk = lifecycleRiskOverride ?? (highRisk ? 'high' : 'low');
   const taskRiskFlags = taskRiskFlagsOverride ?? (highRisk ? ['security'] : []);
   const workspaceId = sha(Buffer.from('workspace-1'));
+
   const securityRequired =
     lifecycleRisk === 'high' ||
     taskRiskFlags.some((flag) => ['security', 'data_loss', 'migration', 'high'].includes(flag));
+
   const ids = ['AC-1'],
     allowedPaths = ['packages/agent/src'],
     implementationPaths = ['packages/agent/src/orchestration'],
@@ -103,14 +111,17 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
   const config = clone(configured.config);
   const workflowId = 'implementation_change';
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw new Error('Current config lacks implementation_change workflow.');
   const sourceStage = workflow.stages.find((stage) => stage.id === 'develop_change');
   const prewriterStage = workflow.stages.find((stage) => stage.id === 'review_source_prewrite');
   const postwriterStage = workflow.stages.find((stage) => stage.id === 'validate_parallel');
   const writerAssignment = sourceStage?.assignments[0];
+
   const reviewerAssignmentIndex = prewriterStage?.assignments.findIndex(
     (assignment) => assignment.role === 'security-prewriter',
   );
+
   if (
     !sourceStage ||
     !prewriterStage ||
@@ -121,31 +132,43 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
   )
     throw new Error('Current config lacks the Source writer or configured prewriter reviewer.');
   const reviewerAssignment = prewriterStage.assignments[reviewerAssignmentIndex];
+
   if (!reviewerAssignment) throw new Error('Current config lacks the configured prewriter assignment.');
   const teamId = 'default-development';
   const reviewerRole = reviewerLocation === 'postwrite' ? 'security-data-validator' : reviewerAssignment.role;
   const reviewerStageId = reviewerLocation === 'postwrite' ? postwriterStage.id : prewriterStage.id;
+
   const reviewerIndex =
     reviewerLocation === 'postwrite'
       ? postwriterStage.assignments.findIndex((assignment) => assignment.role === reviewerRole)
       : reviewerAssignmentIndex;
+
   if (reviewerIndex < 0) throw new Error('Current config lacks the postwrite security reviewer.');
   const profile = config.agents.profiles[writerAssignment.profile];
   const writerPolicy = profile && config.agents.tool_policies[profile.tools_policy];
+
   if (!profile || !writerPolicy) throw new Error('Current Source writer profile is incomplete.');
+
   if (!writerCanWrite) setProperty(writerPolicy, 'source_write', false);
+
   if (!reviewerConfigured) {
     const securityProfile = config.agents.profiles[reviewerAssignment.profile];
+
     if (!securityProfile) throw new Error('Current prewriter reviewer profile is unavailable.');
     setProperty(securityProfile, 'mutation_scope', 'repository_source');
   }
+
   const project = config.projects.find((candidate) => candidate.project_id === 'agent');
+
   if (!project) throw new Error(`Current config lacks project ${configuredProjectId}.`);
+
   if (configuredProjectId !== project.project_id) setProperty(project, 'project_id', configuredProjectId);
   const configDigest = runtimeConfigDigest(config);
   const projectId = identity.project_ids[0];
+
   if (!projectId) throw new Error('Current ProjectContext has no project identity.');
   const baseRunId = 'run-1';
+
   const correctiveExecution = corrective
     ? correctiveExecutionSchema.parse({
         schema: 'CorrectiveExecution/v1',
@@ -160,9 +183,11 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
         },
       })
     : null;
+
   const runId = correctiveExecution?.engine_run_id ?? baseRunId;
   const writerActionId = 'e'.repeat(64);
   const reviewerActionId = 'f'.repeat(64);
+
   const makeJournalItem = (
     actionId: string,
     role: string,
@@ -171,8 +196,10 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     summary: string,
   ): MastraLedgerItem => {
     const outputDigest = canonicalJsonDigest(summary);
+
     const issueId =
       actionId === writerActionId ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222';
+
     return {
       request: {
         schema: 'VidaSessionRequest/v1',
@@ -202,6 +229,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
       },
     };
   };
+
   const writerItem = makeJournalItem(
     writerActionId,
     writerAssignment.role,
@@ -209,11 +237,14 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     0,
     'source preparation observed',
   );
+
   const reviewerItem =
     reviewerLocation === 'postwrite'
       ? makeJournalItem(reviewerActionId, reviewerRole, reviewerStageId, reviewerIndex, 'security review observed')
       : makeJournalItem(reviewerActionId, reviewerRole, reviewerStageId, reviewerIndex, 'security review observed');
+
   const journalItems = securityRequired && includeSecurityObservation ? [writerItem, reviewerItem] : [writerItem];
+
   const journal = {
     version: { revision: 1, digest: '' },
     state: {
@@ -229,12 +260,15 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     },
     resume_status: 'ready',
   } satisfies MastraSessionLedgerSnapshot;
+
   setProperty(journal.version, 'digest', canonicalJsonDigest(journal.state));
   const writerObservation = writerItem.observation;
   const reviewerObservation = reviewerItem.observation;
+
   if (!writerObservation || !reviewerObservation) {
     throw new Error('Fixture journal items must include their observations.');
   }
+
   const writerEvidenceRef = `artifact://session-observation/${runId}/${writerActionId}/${writerObservation.output_digest}`;
   const reviewerEvidenceRef = `artifact://session-observation/${runId}/${reviewerActionId}/${reviewerObservation.output_digest}`;
 
@@ -248,6 +282,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     implementation_paths: implementationPaths,
     attribution: { thread_id: lease.thread_id },
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     scope: 'scope-1',
@@ -255,8 +290,10 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     ac_ids: ids,
     contracts: [{ id: 'AC-1', definition: 'A source change is authorized', sr: 'scope-1', evidence: ['test'] }],
   };
+
   const scopeBytes = Buffer.from(JSON.stringify(scope));
   const acceptanceBytes = Buffer.from(JSON.stringify(acceptance));
+
   const binding = {
     repository_id: identity.repository_id,
     project_ids: identity.project_ids,
@@ -278,8 +315,10 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     schema_digest: 'schema-1',
     runtime_code_digest: 'runtime-1',
   } satisfies WorkState['binding'];
+
   const projectContext = clone(configured.context);
   setProperty(projectContext, 'config_digest', configDigest);
+
   const trustedIdentity = {
     schema: 'TrustedProjectIdentity/v1',
     source: 'authenticated-context',
@@ -289,6 +328,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     project: projectId,
     registry_hash: projectContext.registry_hash,
   } satisfies SourceWritePreflightInput['trustedIdentity'];
+
   const operation: Omit<WorkflowAttemptApprovalRequest, 'schema' | 'operation_hash'> = {
     store_id: 'store-1',
     action: 'source.write',
@@ -308,6 +348,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     attempt_id: '',
     lease,
   };
+
   setProperty(
     operation,
     'attempt_id',
@@ -318,6 +359,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
       previous_attempt_id: null,
     }),
   );
+
   const request = {
     schema: 'WorkflowAttemptApprovalRequest/v1',
     ...operation,
@@ -339,12 +381,15 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     ['change_impact_pre', ['affected_paths', 'invalidation', 'rollback']],
     ['documentation_validation', ['current_inventory', 'current_clear']],
   ] as const;
+
   const preparations = withPreparations
     ? mechanics.map(([kind, names]) => {
         const observations = names.map((mechanic) => {
           const evidenceRef = mechanic === 'prewriter_security_gate' ? reviewerEvidenceRef : writerEvidenceRef;
+
           return { mechanic, actual: 'Observed current evidence', evidence_ref: evidenceRef };
         });
+
         const record = lifecyclePreparationObservationSchema.parse({
           schema: 'LifecyclePreparationObservation/v1',
           record_id: `${kind}-1`,
@@ -362,7 +407,9 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
           observations,
           gaps: [],
         });
+
         const bytes = Buffer.from(JSON.stringify(record));
+
         const reference = {
           schema: 'LifecycleArtifactReference/v1',
           kind,
@@ -380,6 +427,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
           decision: null,
           disposition: 'current',
         } satisfies SourceWritePreflightInput['preparations'][number]['reference'];
+
         return { reference, bytes } satisfies SourceWritePreflightInput['preparations'][number];
       })
     : [];
@@ -435,6 +483,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     },
     artifacts: [],
   } satisfies WorkState;
+
   const ledger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: work.workspace_id,
@@ -451,6 +500,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     operations: [],
     retirements: [],
   } satisfies CoordinationLedger;
+
   const hostSnapshot = {
     work,
     ledger,
@@ -494,7 +544,9 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     source_revision: 'source-1',
     lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
+
   const taskPacket = { ...unsignedPacket, digest: canonicalJsonDigest(unsignedPacket) } satisfies DevelopmentTaskPacket;
+
   const authorization = {
     decision: 'allow',
     diagnostics: [],
@@ -515,7 +567,9 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
       issued_at: now(),
     },
   } satisfies SourceWritePreflightInput['authorization'];
+
   const hostApprovalPrincipal = 'trusted-host-local-source-write';
+
   const approvalFields = {
     schema: 'EdictumWorkflowApproval/v1',
     stage_id: request.stage_id,
@@ -527,16 +581,20 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     approved_at: new Date(Date.now() - 1000).toISOString(),
     expires_at: new Date(Date.now() + 60_000).toISOString(),
   } satisfies Parameters<typeof computeEdictumWorkflowApprovalEvidenceDigest>[0];
+
   const hostApprovalReceipt = {
     ...approvalFields,
     evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(approvalFields),
   };
+
   const hostApproval = canonicalHostSourceWriteApproval(request, hostApprovalPrincipal, hostApprovalReceipt);
+
   const edictumOperation = {
     operation_hash: request.operation_hash,
     tenant: trustedIdentity.tenant,
     project: trustedIdentity.project,
   };
+
   const edictumEvaluation = {
     action: 'pending_approval',
     reason: 'configured workflow requires host-local approval',
@@ -572,12 +630,14 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
 function replacePreparationRecord(fixtureValue: PreflightFixture, kind: string, change: (record: object) => void) {
   const entry = fixtureValue.input.preparations.find((item) => item.reference.kind === kind);
   assert.ok(entry, `preparation record ${kind} exists`);
+
   if (!entry) throw new Error(`preparation record ${kind} is missing`);
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(entry.bytes));
   assert.ok(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed));
   const preparation = record(parsed, `preparation record ${kind}`);
   change(preparation);
   const serialized = JSON.stringify(preparation);
+
   if (serialized === undefined) throw new Error(`Unable to serialize preparation record ${kind}.`);
   const nextBytes = Buffer.from(serialized);
   const nextReference = { ...entry.reference, sha256: sha(nextBytes) };
@@ -595,6 +655,7 @@ function replacePreparationRecord(fixtureValue: PreflightFixture, kind: string, 
     ...workVersion,
     digest: canonicalJsonDigest(work),
   });
+
   return entry;
 }
 
@@ -608,26 +669,31 @@ function correctivePlanningFixture(): PreflightFixture {
   const engineRunId = planning.run_id;
   setProperty(planning, 'run_id', workOf(value).execution.run_id);
   Reflect.deleteProperty(planning, 'corrective_execution');
+
   for (const wave of planning.completed) {
     for (const item of wave.items) {
       setProperty(item.request, 'run_id', planning.run_id);
       Reflect.deleteProperty(item.request, 'corrective_execution');
     }
   }
+
   setProperty(value.input, 'planningJournal', planning);
   setProperty(value.input.journal.state, 'completed', []);
   setProperty(value.input.journal.version, 'digest', canonicalJsonDigest(value.input.journal.state));
+
   for (const preparation of value.input.preparations) {
     replacePreparationRecord(value, preparation.reference.kind, (record) => {
       const bytes = JSON.stringify(record).replaceAll(
         `artifact://session-observation/${engineRunId}/`,
         `artifact://session-observation/${planning.run_id}/`,
       );
+
       const updated = lifecyclePreparationObservationSchema.parse(JSON.parse(bytes));
       setProperty(record, 'evidence_refs', updated.evidence_refs);
       setProperty(record, 'observations', updated.observations);
     });
   }
+
   return value;
 }
 
@@ -645,6 +711,7 @@ test('fully bound current preflight passes before Host attempt reservation', () 
 test('pending Host request preview remains valid when another assignment has prior history', () => {
   const value = fixture(),
     work = workOf(value);
+
   setProperty(work.execution, 'assignment_attempts', [
     {
       assignment_id: '1'.repeat(64),
@@ -713,6 +780,7 @@ test('corrective preflight rejects foreign planning lineage and ambiguous base o
     assert.throws(() => validateSourceWritePreflight(value.input), /planning journal/);
     assertNoAttemptMarker(value);
   }
+
   const ordinary = fixture();
   setProperty(ordinary.input, 'planningJournal', clone(ordinary.input.journal.state));
   assert.throws(() => validateSourceWritePreflight(ordinary.input), /planning journal/);
@@ -787,6 +855,7 @@ test('evidence uniqueness is per run and ignores structurally mismatched duplica
   setProperty(value.input.journal.state, 'items', [current]);
   setProperty(value.input.journal.version, 'digest', canonicalJsonDigest(value.input.journal.state));
   const evidence = sourcePreparationJournalEvidence(value.input.journal, workOf(value), planning);
+
   for (const runId of [planning.run_id, value.input.journal.state.run_id]) {
     assert.ok(
       evidence.has(
@@ -794,6 +863,7 @@ test('evidence uniqueness is per run and ignores structurally mismatched duplica
       ),
     );
   }
+
   for (const change of [
     (item: MastraLedgerItem) => setProperty(item.observation!, 'action_id', '0'.repeat(64)),
     (item: MastraLedgerItem) => setProperty(item.observation!, 'issue_id', 'foreign-issue'),
@@ -827,6 +897,7 @@ test('corrective preflight denies engine, base, generation and schema drift befo
     assert.throws(() => validateSourceWritePreflight(value.input), /same-thread journal/);
     assertNoAttemptMarker(value);
   }
+
   const missing = fixture({ corrective: true });
   setProperty(missing.input.journal.state, 'corrective_execution', null);
   setProperty(missing.input.journal.version, 'digest', canonicalJsonDigest(missing.input.journal.state));
@@ -898,9 +969,11 @@ test('stale runtime configuration and session journal versions fail before Host 
 
 test('a digest-invalid twin cannot supply configured reviewer attribution', () => {
   const value = fixture({ highRisk: true });
+
   const reviewer = value.input.journal.state.completed
     .flatMap((wave) => wave.items)
     .find((item) => item.request.role === 'security-prewriter');
+
   assert.ok(reviewer);
   const invalid = clone(reviewer);
   setProperty(reviewer.request, 'role', 'source-planner');
@@ -926,6 +999,7 @@ test('high-risk preflight accepts only the configured prewriter reviewer observa
     taskRiskFlags: ['high'],
     includeSecurityObservation: false,
   });
+
   assert.throws(() => validateSourceWritePreflight(packetHighWithoutSecurity.input), /prewriter security observation/);
   assertNoAttemptMarker(packetHighWithoutSecurity);
 
@@ -951,20 +1025,26 @@ test('high-risk preflight accepts only the configured prewriter reviewer observa
     const security = observations.find((item) => Reflect.get(item, 'mechanic') === 'prewriter_security_gate');
     assert.ok(security, 'security observation exists');
     setProperty(security, 'evidence_ref', writerEvidence.writerEvidenceRef);
+
     const evidenceRefs = observations.map((item) => {
       const evidenceRef: unknown = Reflect.get(item, 'evidence_ref');
+
       if (typeof evidenceRef !== 'string') throw new Error('Preparation evidence reference must be a string.');
+
       return evidenceRef;
     });
+
     setProperty(record, 'evidence_refs', [...new Set(evidenceRefs)]);
   });
   assert.throws(() => validateSourceWritePreflight(writerEvidence.input), /configured reviewer observation/);
   assertNoAttemptMarker(writerEvidence);
 
   const staleReviewer = fixture({ highRisk: true });
+
   const reviewerItem = staleReviewer.input.journal.state.completed
     .flatMap((wave) => wave.items)
     .find((item) => item.request.role === 'security-prewriter');
+
   assert.ok(reviewerItem, 'current journal includes the configured security prewriter');
   setProperty(reviewerItem.request, 'scope_digest', 'old-source-revision');
   setProperty(staleReviewer.input.journal.version, 'digest', canonicalJsonDigest(staleReviewer.input.journal.state));

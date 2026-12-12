@@ -144,6 +144,7 @@ if (!fixtureChild) {
       systemUpdateOperationId: 'fixture-current',
       nativeSelfAttestationDigest: '4'.repeat(64),
     });
+
     const target = {
       ...prior,
       currentRuntimeCodeDigest: '5'.repeat(64),
@@ -155,8 +156,10 @@ if (!fixtureChild) {
       systemUpdateOperationId: 'fixture-next',
       nativeSelfAttestationDigest: '7'.repeat(64),
     };
+
     expect(validateQualifiedRuntimeCodePreparedPlanRefresh(prior, target)).toEqual(target);
     expect(validateQualifiedRuntimeCodePreparedPlanRefresh(prior, prior)).toEqual(prior);
+
     for (const changed of [
       { identity: { ...prior.identity, repository_id: 'foreign' } },
       { identity: { ...prior.identity, project_ids: ['plugin'] } },
@@ -180,6 +183,7 @@ if (!fixtureChild) {
       expect(() => validateQualifiedRuntimeCodePreparedPlanRefresh(prior, { ...target, ...changed })).toThrow(
         /changed original identity, parent, Source or CAS/,
       );
+
     for (const changed of [
       { currentRuntimeCodeDigest: prior.oldRuntimeCodeDigest },
       { currentRuntimeCodePaths: ['../escape'] },
@@ -198,12 +202,14 @@ function removeOwnedFixtureParent(root: string) {
 
 async function withInitialWork<T>(callback: (fixture: InitialWorkFixture) => T | Promise<T>) {
   const f = await makeInitialWork();
+
   return withCleanup(
     async () => {
       try {
         return await callback(f);
       } catch (error) {
         const outputFile = process.env.VIDA_INITIAL_SOURCE_ENGINE_DIAGNOSTIC_FILE;
+
         if (typeof outputFile === 'string' && outputFile.length > 0 && f.originalEngine) {
           try {
             captureInitialSourceEngineDiagnostic({
@@ -217,11 +223,12 @@ async function withInitialWork<T>(callback: (fixture: InitialWorkFixture) => T |
               [error, diagnosticError],
               'Initial Source operation and diagnostic capture failed',
               {
-                cause: error,
+                cause: diagnosticError,
               },
             );
           }
         }
+
         throw error;
       }
     },
@@ -234,12 +241,15 @@ async function makeInitialWork(): Promise<InitialWorkFixture> {
   const f = await createInitialSourceWorkFixture(
     fixtureChild ? { parentRoot: requireString(fixtureParentRoot, 'initial-source subprocess fixture root') } : {},
   );
+
   let verified = false;
+
   return withCleanup(
     () => {
       expect(originalEngine(f).step_id).toBe('wave-0');
       expect(originalEngine(f).requests).toHaveLength(1);
       verified = true;
+
       return f;
     },
     () => (verified ? undefined : f.close()),
@@ -264,6 +274,7 @@ async function withExpiredOwnerAsync<T>(f: InitialWorkFixture, callback: () => P
   const expiredAt = expiredOwnerTime(f);
   const originalNow = Date.now;
   Date.now = () => expiredAt;
+
   return withCleanup(
     callback,
     () => {
@@ -279,8 +290,10 @@ async function bindFixtureRuntimeInitialization(f: InitialWorkFixture): Promise<
 
 function initialSourceRunArgs(f: InitialWorkFixture, scopeDigest: string) {
   const projectId = f.identity.project_ids[0];
+
   if (!projectId) throw new Error('Initial Source fixture has no project binding');
   const selection = admittedInput(f).selection;
+
   return [
     '--project-root',
     f.root,
@@ -313,16 +326,19 @@ function expectedRunVersion(version: StateVersion) {
 
 function requireRecord(value: unknown, label: string) {
   if (!isPlainRecord(value)) throw new Error(label + ' must be a plain record');
+
   return value;
 }
 
 function requireString(value: unknown, label: string) {
   if (typeof value !== 'string') throw new Error(label + ' must be a string');
+
   return value;
 }
 
 function requireStateVersion(value: unknown, label: string) {
   const version = requireRecord(value, label);
+
   if (
     typeof version.revision !== 'number' ||
     !Number.isSafeInteger(version.revision) ||
@@ -331,6 +347,7 @@ function requireStateVersion(value: unknown, label: string) {
     !/^[a-f0-9]{64}$/.test(version.digest)
   )
     throw new Error(label + ' is not a valid state version');
+
   return { revision: version.revision, digest: version.digest };
 }
 
@@ -340,18 +357,22 @@ function isUnknownArray(value: unknown): value is unknown[] {
 
 function requireArray(value: unknown, label: string) {
   if (!isUnknownArray(value)) throw new Error(label + ' must be an array');
+
   return value;
 }
 
 function firstValue<T>(values: readonly T[], label: string) {
   const value = values[0];
+
   if (value === undefined) throw new Error(label + ' is empty');
+
   return value;
 }
 
 function parsePendingRequests(value: unknown, label: string) {
   return requireArray(value, label).map((entry, index) => {
     const action = requireRecord(entry, label + '[' + index + ']');
+
     return parseSessionBridgeRequest(action.request);
   });
 }
@@ -361,25 +382,30 @@ function parseIssuedActions(value: unknown, label: string) {
     const action = requireRecord(entry, label + '[' + index + ']');
     const request = parseSessionBridgeRequest(action.request);
     const issueId = requireString(action.issue_id, label + '[' + index + '].issue_id');
+
     if (action.development_packet === undefined) return { request, issue_id: issueId };
     const packet = requireRecord(action.development_packet, label + '[' + index + '].development_packet');
+
     const constraints = requireArray(
       packet.implementation_constraints,
       label + '[' + index + '].implementation_constraints',
     ).map((constraint, constraintIndex) =>
       requireString(constraint, label + '[' + index + '].implementation_constraints[' + constraintIndex + ']'),
     );
+
     return { request, issue_id: issueId, development_packet: { implementation_constraints: constraints } };
   });
 }
 
 async function runAgent(args: readonly string[]) {
   const result: unknown = await runWithInitialSourceTiming(args, () => run([...args]));
+
   return result;
 }
 
 function parseInitialSourceInspection(value: unknown, f: InitialWorkFixture) {
   const result = requireRecord(value, 'initial-source inspect result');
+
   if (
     result.status !== 'initial_source_continuation_ready' ||
     result.next_operation !== 'apply' ||
@@ -388,6 +414,7 @@ function parseInitialSourceInspection(value: unknown, f: InitialWorkFixture) {
     result.runtime_acceptance !== false
   )
     throw new Error('initial-source inspect result has an invalid status or grants a result/right');
+
   return {
     status: 'initial_source_continuation_ready',
     next_operation: 'apply',
@@ -400,6 +427,7 @@ function parseInitialSourceInspection(value: unknown, f: InitialWorkFixture) {
 
 function parseInitialSourceCommandResult(value: unknown, expectedStatus: InitialSourceCommandResult['status']) {
   const result = requireRecord(value, 'initial-source command result');
+
   if (
     result.status !== expectedStatus ||
     result.rights_granted !== false ||
@@ -407,6 +435,7 @@ function parseInitialSourceCommandResult(value: unknown, expectedStatus: Initial
     result.runtime_acceptance !== false
   )
     throw new Error('initial-source command result has an invalid status or grants a result/right');
+
   return {
     status: expectedStatus,
     continuation_id: requireString(result.continuation_id, 'continuation_id'),
@@ -423,13 +452,16 @@ function parseInitialSourceCommandResult(value: unknown, expectedStatus: Initial
 async function expectRejectedMessage(pending: Promise<unknown>, pattern: RegExp) {
   let rejected = false;
   let rejection: unknown;
+
   try {
     await pending;
   } catch (error) {
     rejected = true;
     rejection = error;
   }
+
   if (!rejected) throw new Error('Expected the operation to reject with ' + pattern);
+
   if (!(rejection instanceof Error) || !pattern.test(rejection.message))
     throw new Error('The operation rejected with an unexpected error', { cause: rejection });
 }
@@ -472,6 +504,7 @@ async function runOwnedInitialSourceFixture(name: string) {
           timeoutMs: 180_000,
         },
       );
+
       successfulExitObserved =
         result.closeObserved &&
         !result.timedOut &&
@@ -483,7 +516,9 @@ async function runOwnedInitialSourceFixture(name: string) {
         !result.stdoutTruncated &&
         !result.stderrTruncated;
       process.stderr.write(result.stderr);
+
       if (!successfulExitObserved) throw new Error(subprocessFailure('initial-source fixture subprocess', result));
+
       return result;
     },
     () => {
@@ -513,6 +548,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
       nativeSessionHandle: admittedInput(f).nativeSessionHandle,
     }),
   );
+
   const inspectArgs = [
     '--continue-initial-source',
     'true',
@@ -523,9 +559,11 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
     '--request',
     requestPath,
   ];
+
   const inspected = await withExpiredOwnerAsync(f, async () =>
     parseInitialSourceInspection(await runAgent(inspectArgs), f),
   );
+
   expect(inspected.status).toBe('initial_source_continuation_ready');
   expect(inspected.next_operation).toBe('apply');
   expect(inspected.rights_granted).toBe(false);
@@ -546,8 +584,10 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   const retainedPaths = [f.scopePath, f.acceptancePath, f.sourceAuthorizationPath, f.intakePath, f.rawIntakePath];
   const retainedBytes = retainedPaths.map((relative) => readFileSync(path.join(f.root, relative)));
   const intakeBytes = retainedBytes[3];
+
   if (!intakeBytes) throw new Error('Initial Source fixture intake beforeimage is unavailable');
   const intakeBefore = canonicalJsonDigest(JSON.parse(intakeBytes.toString('utf8')));
+
   const applied = parseInitialSourceCommandResult(
     await withExpiredOwnerAsync(f, () =>
       runAgent([
@@ -563,11 +603,13 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
     ),
     'initial_source_continuation_applied',
   );
+
   expect(applied.status).toBe('initial_source_continuation_applied');
   expect(applied.rights_granted).toBe(false);
   expect(applied.accepted_result).toBe(false);
   expect(applied.runtime_acceptance).toBe(false);
   const storedReceipt = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
   if (!storedReceipt) throw new Error('Initial Source continuation receipt was not retained');
   const receipt = validateInitialSourceContinuationReceipt(storedReceipt);
   const priorRunId = workRunId(receipt.prior_work);
@@ -591,13 +633,17 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   expect(continuedItem.issue_id).toBeNull();
   expect(continuedItem.observation).toBeNull();
   const lastRebind = receipt.successor_ledger.rebinds.at(-1);
+
   if (!lastRebind) throw new Error('Initial Source continuation rebind record is missing');
   expect(lastRebind.resources).toEqual(['execution:' + request.identity.work_id]);
+
   for (const [index, relative] of retainedPaths.entries()) {
     const retained = retainedBytes[index];
+
     if (retained === undefined) throw new Error('Initial Source fixture beforeimage is missing');
     expect(readFileSync(path.join(f.root, relative))).toEqual(retained);
   }
+
   expect(canonicalJsonDigest(JSON.parse(readFileSync(path.join(f.root, f.intakePath), 'utf8')))).toBe(intakeBefore);
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toEqual(receipt);
 
@@ -609,6 +655,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   f.ledger = receiptLedger;
   f.store = receiptLedger.hostState;
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toEqual(receipt);
+
   if (checkInitialRetries) {
     const retry = parseInitialSourceCommandResult(
       await runAgent([
@@ -623,6 +670,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
       ]),
       'initial_source_continuation_already_ready',
     );
+
     expect(retry.status).toBe('initial_source_continuation_already_ready');
     expect(retry.continuation_id).toBe(receipt.continuation_id);
     expect(retry.request_digest).toBe(receipt.request_digest);
@@ -630,6 +678,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   }
 
   const reopenedContext = { ...admittedInput(f).context, scope_digest: currentSource.digest };
+
   const reopenedBridge = await MastraSessionBridge.open({
     repositoryRoot: f.root,
     config: f.config,
@@ -641,6 +690,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
     workspaceId: deriveWorkspaceId(f.config.repository.repository_id, f.root),
     initialSourceContinuation: { identity: f.identity, attempt: 1 },
   });
+
   f.bridge = reopenedBridge;
   const reopened = await hostBridge(f).snapshot();
   expect(reopened).toMatchObject({
@@ -666,16 +716,19 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   expect(requireString(prepared.mastra_step_id, 'prepared mastra_step_id')).toBe('wave-0');
   expect(requireString(prepared.source_snapshot_digest, 'prepared source_snapshot_digest')).toBe(currentSource.digest);
   const preparedStateVersion = requireStateVersion(prepared.state_version, 'prepared state_version');
+
   const preparedAction = firstValue(
     parsePendingRequests(prepared.next_actions, 'prepared next_actions'),
     'prepared next_actions',
   );
+
   expect(preparedAction).toEqual(request.currentInitialRequest);
 
   const issued = requireRecord(
     await runAgent([...args, ...expectedRunVersion(preparedStateVersion), '--issue-wave', 'true']),
     'initial Source first-wave issue',
   );
+
   expect(requireString(issued.status, 'issued status')).toBe('wave_issued');
   expect(requireString(issued.mastra_run_id, 'issued mastra_run_id')).toBe(priorRunId);
   const issuedStateVersion = requireStateVersion(issued.state_version, 'issued state_version');
@@ -684,6 +737,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   const issuedAction = firstValue(issuedActions, 'issued actions');
   expect(issuedAction.request).toEqual(request.currentInitialRequest);
   const firstIssueId = issuedAction.issue_id;
+
   if (checkInitialRetries) {
     await expectRejectedMessage(
       runAgent([...args, ...expectedRunVersion(issuedStateVersion), '--issue-wave', 'true']),
@@ -705,6 +759,7 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   f.store = null;
 
   const summary = 'Current accepted AC synthesized into a DevelopmentTaskPacket for the prewriter review.';
+
   const observation: SessionBridgeObservation = {
     schema: 'VidaSessionObservation/v1',
     action_id: issuedAction.request.action_id,
@@ -716,12 +771,15 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
     output_digest: canonicalJsonDigest(summary),
     evidence_refs: ['fixture://initial-source-task-synthesis'],
   };
+
   const reportPath = path.join(f.root, '.agent', 'work', f.identity.work_id, 'initial-source-synthesis-report.json');
   writeFileSync(reportPath, record(observation));
+
   const reported = requireRecord(
     await runAgent([...args, ...expectedRunVersion(issuedStateVersion), '--report', reportPath]),
     'reported initial synthesis',
   );
+
   expect(requireString(reported.status, 'reported status')).toBe('resumed');
   expect(requireString(reported.mastra_run_id, 'reported mastra_run_id')).toBe(priorRunId);
   expect(requireString(reported.mastra_step_id, 'reported mastra_step_id')).not.toBe('wave-0');
@@ -737,21 +795,27 @@ async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkInitialRe
   const frontier = firstValue(waveOne.state.items, 'Current unissued Initial Source wave-1 frontier');
   expect(frontier.request.wave_index).toBe(1);
   expect(waveOne.state.items.length).toBeGreaterThan(0);
+
   for (const item of waveOne.state.items) {
     expect(item.issue_id).toBeNull();
     expect(item.observation).toBeNull();
     expect(item.host_reservation).toBeUndefined();
+
     const stage = f.config.workflows[item.request.workflow_id]?.stages.find(
       (candidate) => candidate.id === item.request.stage_id,
     );
+
     if (!stage) throw new Error('Initial Source fixture stage is not configured');
+
     for (const assignment of stage.assignments) {
       const profile = f.config.agents.profiles[assignment.profile];
+
       if (!profile) throw new Error('Initial Source fixture profile is not configured');
       expect(profile.mutation_scope).toBe('none');
       expect(f.config.agents.tool_policies[profile.tools_policy]?.source_write).toBe(false);
     }
   }
+
   return {
     currentSource,
     requestPath,
@@ -788,10 +852,12 @@ registerFixtureTest(
       reportedLedger.close();
       f.ledger = null;
       f.store = null;
+
       const prewriter = requireRecord(
         await runAgent([...args, ...expectedRunVersion(reportedStateVersion), '--issue-wave', 'true']),
         'initial Source prewriter issue',
       );
+
       expect(requireString(prewriter.status, 'prewriter status')).toBe('wave_issued');
       expect(requireString(prewriter.mastra_run_id, 'prewriter mastra_run_id')).toBe(priorRunId);
       const prewriterActions = parseIssuedActions(prewriter.issued_actions, 'prewriter actions');
@@ -823,25 +889,31 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       holdExpiredOwnerClockForFixture(f);
       const { args } = await prepareInitialSourceWaveOne(f, false);
       let stateVersion = continuationState(f).journalVersion;
+
       const prewriterIssue = requireRecord(
         await runAgent([...args, ...expectedRunVersion(stateVersion), '--issue-wave', 'true']),
         'Initial Source prewriter issue',
       );
+
       const prewriterActions = parseIssuedActions(prewriterIssue.issued_actions, 'Initial Source prewriter actions');
       expect(prewriterActions.length).toBeGreaterThan(0);
       expect(prewriterActions.every((action) => action.request.stage_id === 'review_source_prewrite')).toBe(true);
       stateVersion = requireStateVersion(prewriterIssue.state_version, 'prewriter state_version');
+
       for (const [index, action] of prewriterActions.entries()) {
         const work = continuationState(f).work;
         const journal = currentJournal(f);
+
         const kind =
           action.request.role === 'source-planner'
             ? 'source_plan'
             : action.request.role === 'security-prewriter'
               ? 'implementation_policy'
               : null;
+
         if (!kind) throw new Error('Initial Source prewriter role has no typed preparation kind');
         const evidenceRef = 'local://initial-source-prewriter/' + action.issue_id;
+
         const preparationObservations =
           kind === 'source_plan'
             ? [
@@ -878,6 +950,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
                   evidence_ref: evidenceRef,
                 },
               ];
+
         const preparation = lifecyclePreparationObservationSchema.parse({
           schema: 'LifecyclePreparationObservation/v1',
           record_id: kind + '-' + action.request.action_id,
@@ -895,7 +968,9 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           observations: preparationObservations,
           gaps: [],
         });
+
         const summary = JSON.stringify(preparation);
+
         const observation = {
           schema: 'VidaSessionObservation/v1',
           action_id: action.request.action_id,
@@ -907,6 +982,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: preparation.evidence_refs,
         };
+
         const reportPath = path.join(
           f.root,
           '.agent',
@@ -914,11 +990,14 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           f.identity.work_id,
           'initial-source-prewriter-' + index + '.json',
         );
+
         writeFileSync(reportPath, record(observation));
+
         const reported = requireRecord(
           await runAgent([...args, ...expectedRunVersion(stateVersion), '--report', reportPath]),
           'Initial Source prewriter report',
         );
+
         stateVersion = requireStateVersion(reported.state_version, 'prewriter report state_version');
       }
 
@@ -927,8 +1006,10 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         const pendingWriters = currentJournal(f).state.items.filter(
           (item) => item.request.stage_id === 'develop_task' && item.issue_id === null,
         );
+
         if (pendingWriters.length !== 1) throw new Error('Initial Source phase capture requires one fresh writer');
         const pendingWriter = firstValue(pendingWriters, 'fresh Initial Source writer');
+
         if (
           !initialSourcePhases.arm({
             repositoryRoot: f.root,
@@ -939,7 +1020,9 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         )
           throw new Error('Initial Source phase capture is not installed or its sink is unavailable');
       }
+
       let writerIssue: Record<string, unknown>;
+
       try {
         writerIssue = requireRecord(
           await runAgent([...args, ...expectedRunVersion(stateVersion), '--issue-wave', 'true']),
@@ -948,34 +1031,43 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       } finally {
         initialSourcePhases.disarm();
       }
+
       const writerActions = parseIssuedActions(writerIssue.issued_actions, 'Initial Source writer actions');
       expect(writerActions).toHaveLength(1);
       const writer = firstValue(writerActions, 'Initial Source writer actions');
       expect(writer.request.stage_id).toBe('develop_task');
       const writerJournal = currentJournal(f);
+
       const pendingWriter = writerJournal.state.items.find(
         (item) => item.request.action_id === writer.request.action_id,
       );
+
       if (!pendingWriter?.host_reservation) throw new Error('Initial Source writer reservation is unavailable');
       expect(pendingWriter.issue_id).toBe(writer.issue_id);
       expect(pendingWriter.host_reservation.approvalAction).toBe('source.write');
+
       const writerAttemptId = requireString(
         pendingWriter.host_reservation.receipt.attempt.attempt_id,
         'Initial Source writer attempt id',
       );
+
       const writerStateVersion = requireStateVersion(writerIssue.state_version, 'writer issue state_version');
       const initialReceipt = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
       if (!initialReceipt) throw new Error('Initial Source writer receipt is unavailable');
       const beforeDrift = continuationState(f);
       // Keep the ordinary live-owner lease; this case does not use expired-owner recovery.
       const liveOwnerLease = workLease(beforeDrift.work);
+
       const startedAttempt = beforeDrift.work.execution.assignment_attempts.find(
         (attempt) => attempt.attempt_id === writerAttemptId,
       );
+
       expect(startedAttempt).toMatchObject({ status: 'started', result: null, result_digest: null });
       expect(pendingWriter.observation).toBeNull();
 
       const sourceBefore = writerJournal.state.source_scope;
+
       if (!sourceBefore) throw new Error('Initial Source writer Journal scope is unavailable');
       const changedPath = f.documents[0];
       writeFileSync(
@@ -983,9 +1075,11 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         readFileSync(path.join(f.root, changedPath), 'utf8') + 'authorized source-writer output\n',
       );
       const sourceAfter = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
+
       const changedPaths = compareScopedSourceSnapshots(sourceBefore, sourceAfter)
         .map((change) => change.path)
         .sort();
+
       expect(changedPaths).toEqual([changedPath]);
 
       await expectRejectedMessage(
@@ -995,6 +1089,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       expect(continuationState(f)).toEqual(beforeDrift);
 
       const writerSummary = 'The authorized source writer updated one implementation path.';
+
       const writerObservation: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: writer.request.action_id,
@@ -1008,6 +1103,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         output_digest: canonicalJsonDigest(writerSummary),
         evidence_refs: ['fixture://initial-source-writer'],
       };
+
       const writerReportPath = path.join(
         f.root,
         '.agent',
@@ -1015,8 +1111,10 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         f.identity.work_id,
         'initial-source-writer-report.json',
       );
+
       const scopeMismatch = /Initial Source continuation does not match the current scoped Source snapshot/;
       const issuanceMismatch = /task source writer report differs from the open authorized issuance/;
+
       const invalidReports = [
         [{ ...writerObservation, action_id: canonicalJsonDigest('foreign initial-source action') }, scopeMismatch],
         [{ ...writerObservation, issue_id: randomUUID() }, issuanceMismatch],
@@ -1026,6 +1124,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         ],
         [{ ...writerObservation, changed_paths: [...changedPaths, 'docs/outside-scope.md'].sort() }, scopeMismatch],
       ] as const;
+
       for (const [invalid, diagnostic] of invalidReports) {
         writeFileSync(writerReportPath, record(invalid));
         await expectRejectedMessage(
@@ -1036,6 +1135,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       }
 
       writeFileSync(writerReportPath, record(writerObservation));
+
       const recoveryFixture = createCompletedSourceReportRecoveryFixture(
           {
             root: f.root,
@@ -1057,11 +1157,13 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         request = recoveryFixture.request,
         commit = (candidate = request, verifyCurrent = recoveryFixture.verifyCurrent) =>
           hostStore(f).commitCompletedSourceReportRecovery(candidate, verifyCurrent);
+
       expect(() => commit()).toThrow(/completed Source report recovery original Source ticket or claim differs/);
       expect(continuationState(f)).toEqual(beforeRecovery);
       holdExpiredOwnerClockForFixture(f);
 
       const retainedReportBytes = readFileSync(writerReportPath);
+
       try {
         writeFileSync(writerReportPath, record({ ...writerObservation, summary: 'altered report body' }));
         expect(() => {
@@ -1070,10 +1172,12 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       } finally {
         writeFileSync(writerReportPath, retainedReportBytes);
       }
+
       expect(continuationState(f)).toEqual(beforeRecovery);
 
       const sourceFile = path.join(f.root, changedPath);
       const evolvedSourceBytes = readFileSync(sourceFile);
+
       try {
         writeFileSync(sourceFile, evolvedSourceBytes.toString('utf8') + 'tampered before report\n');
         expect(() => {
@@ -1082,12 +1186,14 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       } finally {
         writeFileSync(sourceFile, evolvedSourceBytes);
       }
+
       expect(continuationState(f)).toEqual(beforeRecovery);
 
       const alteredProof: CompletedSourceReportRecoveryVerifyCurrent = (candidate, state) => ({
         ...recoveryFixture.verifyCurrent(candidate, state),
         nativeSelfAttestationDigest: canonicalJsonDigest('altered fixture proof'),
       });
+
       expect(() => {
         commit(request, alteredProof);
       }).toThrow();
@@ -1103,8 +1209,10 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       expect(recovery.record.prior_journal_version).toEqual(beforeRecovery.journalVersion);
       expect(recovery.record.original_reservation).toEqual(pendingWriter.host_reservation);
       const originalTicketId = pendingWriter.host_reservation?.receipt.attempt.lease.ticket_id;
+
       if (!originalTicketId) throw new Error('Initial Source original reservation ticket is unavailable');
       const originalTicket = beforeRecovery.ledger.tickets.find((ticket) => ticket.ticket_id === originalTicketId);
+
       if (!originalTicket) throw new Error('Initial Source original reservation ticket is not retained');
       expect(recovery.record.original_source_ticket).toEqual(originalTicket);
       expect(recovery.record.completed_attempt).toMatchObject({
@@ -1119,14 +1227,17 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           ...afterRecovery.journal.completed.flatMap((wave) => wave.items),
           ...afterRecovery.journal.items,
         ].find((item) => item.request.action_id === writer.request.action_id);
+
       expect(afterRecovery.journal.source_scope?.digest).toBe(sourceAfter.digest);
       expect(completedReport?.observation).toEqual(writerObservation);
       expect(afterRecovery.work.binding.work_source_revision).toBe(sourceBefore.digest);
       expect(afterRecovery.work.binding.runtime_code_digest).toBe(request.currentRuntimeCodeDigest);
       expect(afterRecovery.work.lifecycle.scope).toEqual(beforeRecovery.work.lifecycle.scope);
+
       const completedAttempt = afterRecovery.work.execution.assignment_attempts.find(
         (attempt) => attempt.attempt_id === writerAttemptId,
       );
+
       expect(completedAttempt).toMatchObject({
         status: 'completed',
         result: writerObservation,
@@ -1135,9 +1246,11 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       const executionLease = workLease(afterRecovery.work);
       expect(executionLease.thread_id).toBe(liveOwnerLease.thread_id);
       expect(executionLease.ticket_id).not.toBe(liveOwnerLease.ticket_id);
+
       const executionClaim = afterRecovery.ledger.claims.find(
         (claim) => claim.ticket_id === executionLease.ticket_id && claim.status === 'active',
       );
+
       expect(executionClaim?.resources).toEqual(['execution:' + f.identity.work_id]);
       expect(recovery.record.execution_ticket.thread_id).toBe(liveOwnerLease.thread_id);
       expect(recovery.record.execution_ticket.exclusive_resources).toEqual(['execution:' + f.identity.work_id]);
@@ -1177,6 +1290,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       const codeFixtureRequest = (nextCode: string, label: string) => {
         const current = continuationState(f),
           previous = hostStore(f).readQualifiedRuntimeCodeContinuations(f.identity, 1).at(-1)?.request;
+
         return validateQualifiedRuntimeCodeContinuationRequest({
           schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
           identity: f.identity,
@@ -1214,16 +1328,21 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       };
 
       const codeFixtureProof = qualifiedRuntimeCodeEndpointFixture;
+
       const beforeCodeAdoption = continuationState(f),
         codeRequest = codeFixtureRequest(canonicalJsonDigest('fixture-next-code'), 'next-code');
+
       if (refreshOnly !== 'none') {
         holdExpiredOwnerClockForFixture(f);
+
         const expiredTicket = beforeCodeAdoption.ledger.tickets.find(
           (ticket) => ticket.ticket_id === executionLease.ticket_id,
         );
+
         expect(Date.parse(expiredTicket?.expires_at ?? '')).toBeLessThan(Date.now());
         // Exercise the production publication handler with real isolated Host state.
         // Fixture endpoint callbacks remain Static proof, never native qualification.
+
         const planAccess = requireSafeRepositoryAccess(f.root),
           planDirectory = '.agent/work/fixture-prepared-code',
           planPath = planDirectory + '/qualified-runtime-code-continuation-plan.v1.json',
@@ -1240,12 +1359,15 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             systemUpdateOperationId: 'fixture-refreshed-install',
             nativeSelfAttestationDigest: canonicalJsonDigest('fixture-refreshed-native'),
           });
+
         planAccess.ensureDirectory(planDirectory, 'fixture plan');
         planAccess.writeExclusive(planPath, oldPlanBytes.toString('utf8'), 'fixture original plan');
         const sourceBeforeRefresh = snapshotDeclaredSources(planAccess, f.documents);
+
         const verifyRefreshSource = () => {
           expect(snapshotDeclaredSources(planAccess, f.documents)).toEqual(sourceBeforeRefresh);
         };
+
         const refreshInput = {
           access: planAccess,
           store: hostStore(f),
@@ -1254,11 +1376,14 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           expectedRequestId: priorRequestId,
           verifyCurrent: verifyRefreshSource,
         };
+
         if (refreshOnly === 'crash-before' || refreshOnly === 'crash-after') {
           const childFile = path.join(f.root, '.tmp/refresh-publication-child.mjs');
           mkdirSync(path.dirname(childFile), { recursive: true });
+
           for (const phase of [refreshOnly === 'crash-before' ? 'before-replacement' : 'after-replacement']) {
             writeFileSync(path.join(f.root, planPath), oldPlanBytes);
+
             const childCode = `
             import { Database } from 'bun:sqlite';
             import {HostStateStore} from ${JSON.stringify(new URL('../src/host-state.ts', import.meta.url).href)};
@@ -1277,19 +1402,24 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
               request,expectedRequestId:${JSON.stringify(priorRequestId)},verifyCurrent:()=>{}});
             throw Error('Crash injection was not reached');
           `;
+
             writeFileSync(childFile, childCode);
+
             const child = await runBoundedSubprocess(process.execPath, [childFile], {
               cwd: f.root,
               env: pinnedEnvironment(process.execPath, process.env, bundle),
               timeoutMs: 10_000,
             });
+
             expect(child.timedOut).toBe(false);
             expect(child.signal).toBeNull();
             expect(child.exitCode, Buffer.from(child.stderr).toString()).toBe(phase === 'before-replacement' ? 31 : 32);
             expect(child.stderrTruncated || child.stdoutTruncated).toBe(false);
             expect(planAccess.readBytes(historyPath, 'terminated child history')).toEqual(oldPlanBytes);
+
             const expectedBytes =
               phase === 'before-replacement' ? oldPlanBytes : Buffer.from(JSON.stringify(newTarget, null, 2) + '\n');
+
             expect(planAccess.readBytes(planPath, 'terminated child plan')).toEqual(expectedBytes);
             expect(continuationState(f)).toEqual(beforeCodeAdoption);
             await refreshQualifiedRuntimeCodePreparedPlan(refreshInput);
@@ -1300,8 +1430,10 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             expect(continuationState(f)).toEqual(beforeCodeAdoption);
             expect(snapshotDeclaredSources(planAccess, f.documents)).toEqual(sourceBeforeRefresh);
           }
+
           return;
         }
+
         await expectRejection(
           refreshQualifiedRuntimeCodePreparedPlan({ ...refreshInput, expectedRequestId: 'invalid' }),
           /expected prior request ID/,
@@ -1327,19 +1459,23 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         // Both ordinary publication faults retain the exact prior history.
         for (const phase of ['before-replacement', 'after-replacement']) {
           let publicationEntered = false;
+
           const faultAccess = {
             ...planAccess,
             replaceAtomicAsync: async (target: string, expected: string, contents: string, label: string) => {
               if (label === 'prepared code plan target refresh') {
                 publicationEntered = true;
                 expect(planAccess.readBytes(historyPath, 'history before replace')).toEqual(oldPlanBytes);
+
                 if (phase === 'after-replacement')
                   await planAccess.replaceAtomicAsync(target, expected, contents, label);
                 throw new Error('fixture publication ' + phase);
               }
+
               return planAccess.replaceAtomicAsync(target, expected, contents, label);
             },
           };
+
           await expectRejection(
             refreshQualifiedRuntimeCodePreparedPlan({ ...refreshInput, access: faultAccess }),
             'fixture publication ' + phase,
@@ -1352,16 +1488,19 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
 
         // A drifted target belongs to the external writer; rollback must preserve it.
         const foreignPlanBytes = Buffer.from('foreign fixture writer\n');
+
         const driftAccess = {
           ...planAccess,
           replaceAtomicAsync: async (target: string, expected: string, contents: string, label: string) => {
             await planAccess.replaceAtomicAsync(target, expected, contents, label);
+
             if (label === 'prepared code plan target refresh') {
               writeFileSync(path.join(f.root, planPath), foreignPlanBytes);
               throw new Error('fixture external publication drift');
             }
           },
         };
+
         await expectRejection(
           refreshQualifiedRuntimeCodePreparedPlan({ ...refreshInput, access: driftAccess }),
           /rollback failed/,
@@ -1375,6 +1514,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         const sourcePath = path.join(f.root, firstValue(f.documents, 'fixture Source path')),
           retainedSourceBytes = readFileSync(sourcePath),
           foreignSourceBytes = Buffer.from('external fixture Source drift\n');
+
         const verificationFailure = new Error('fixture Source verification drift'),
           verifySourceDrift = () => {
             if (snapshotDeclaredSources(planAccess, f.documents).digest !== sourceBeforeRefresh.digest) {
@@ -1385,9 +1525,11 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             ...planAccess,
             replaceAtomicAsync: async (...replacement: Parameters<SafeRepositoryAccess['replaceAtomicAsync']>) => {
               await planAccess.replaceAtomicAsync(...replacement);
+
               if (replacement[3] === 'prepared code plan target refresh') writeFileSync(sourcePath, foreignSourceBytes);
             },
           };
+
         try {
           const reason = await rejectionReason(
             refreshQualifiedRuntimeCodePreparedPlan({
@@ -1396,6 +1538,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
               verifyCurrent: verifySourceDrift,
             }),
           );
+
           expect(reason).toBe(verificationFailure);
           expect(planAccess.readBytes(planPath, 'post-publication validation rollback')).toEqual(oldPlanBytes);
           expect(readFileSync(sourcePath)).toEqual(foreignSourceBytes);
@@ -1413,6 +1556,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         // The actual SQLite writer fence excludes another connection through awaits.
         const peerDatabase = new Database(path.join(f.root, f.config.control.work_root, 'session-handoff.v1.sqlite'));
         peerDatabase.exec('PRAGMA busy_timeout=0');
+
         try {
           const fencedAccess = {
             ...planAccess,
@@ -1430,15 +1574,18 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
               );
               await Promise.resolve();
               expect(() => peerDatabase.exec('BEGIN IMMEDIATE')).toThrow(/locked|busy/i);
+
               return planAccess.replaceAtomicAsync(...replacement);
             },
           };
+
           await refreshQualifiedRuntimeCodePreparedPlan({ ...refreshInput, access: fencedAccess });
           peerDatabase.exec('BEGIN IMMEDIATE');
           peerDatabase.exec('ROLLBACK');
         } finally {
           peerDatabase.close(true);
         }
+
         const newPlanBytes = Buffer.from(JSON.stringify(newTarget, null, 2) + '\n');
         expect(planAccess.readBytes(planPath, 'published refreshed plan')).toEqual(newPlanBytes);
         expect(planAccess.readBytes(historyPath, 'byte exact prepared history')).toEqual(oldPlanBytes);
@@ -1482,12 +1629,14 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         await expectRejection(refreshQualifiedRuntimeCodePreparedPlan(refreshInput), 'state compare-and-swap conflict');
         expect(continuationState(f)).toEqual(adoptedRefreshState);
         expect(planAccess.readBytes(planPath, 'adopted successor denial')).toEqual(newPlanBytes);
+
         return;
       }
 
       const adopt = (
         candidate: import('../src/orchestration/qualified-runtime-code-continuation.ts').QualifiedRuntimeCodeContinuationRequest,
       ) => hostStore(f).commitQualifiedRuntimeCodeContinuation(candidate, codeFixtureProof);
+
       for (const alteration of [
         {
           ...codeRequest,
@@ -1508,14 +1657,17 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         expect(() => adopt(alteration)).toThrow();
         expect(continuationState(f)).toEqual(beforeCodeAdoption);
       }
+
       expect(() =>
         hostStore(f).commitQualifiedRuntimeCodeContinuation(codeRequest, () => {
           throw new Error('fixture endpoint interruption');
         }),
       ).toThrow(/fixture endpoint interruption/);
       expect(continuationState(f)).toEqual(beforeCodeAdoption);
+
       const firstCodeReceipt = adopt(codeRequest),
         afterCodeAdoption = continuationState(f);
+
       expect(firstCodeReceipt.rights_granted).toBe(false);
       expect(firstCodeReceipt.runtime_acceptance).toBe(false);
       expect(afterCodeAdoption.journal).toEqual(beforeCodeAdoption.journal);
@@ -1527,6 +1679,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       expect(adopt(codeRequest)).toEqual(firstCodeReceipt);
       expect(continuationState(f)).toEqual(afterCodeAdoption);
       const historyDatabase = new Database(path.join(f.root, f.config.control.work_root, 'session-handoff.v1.sqlite'));
+
       try {
         historyDatabase
           .query(
@@ -1542,6 +1695,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           .run(firstCodeReceipt.work_version.revision, firstCodeReceipt.request_digest);
         historyDatabase.close(true);
       }
+
       const firstCodeHost = hostStore(f).readHostStateSnapshot(f.identity);
       expect(
         validateCompletedSourceReportRecoveryCurrentWorkJoin(
@@ -1585,6 +1739,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         projectQualifiedRuntimeCodeAncestor(adoptedState.work, codeHistory, adoptedState.workVersion.revision).binding
           .runtime_code_digest,
       ).toBe(retainedRuntime.currentRuntimeCodeDigest);
+
       for (const anchor of [0, -1, 1.5, adoptedState.workVersion.revision + 1])
         expect(() => projectQualifiedRuntimeCodeAncestor(adoptedState.work, codeHistory, anchor)).toThrow();
       expect(adoptedState.journal).toEqual(beforeCodeAdoption.journal);
@@ -1592,6 +1747,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       expect(hostStore(f).readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(recovery);
       const beforeExpiredRecovery = continuationState(f);
       holdExpiredOwnerClockForFixture(f);
+
       const expiredRecoveryArgs = [
         ...args,
         '--recover-expired-lease',
@@ -1604,36 +1760,46 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         String(executionLease.generation),
         ...expectedRunVersion(beforeExpiredRecovery.journalVersion),
       ];
+
       let expiredRecoveryValue: unknown;
+
       if (refreshOnly === 'none') {
         const nativeAccess = runtimePackageAccess();
         const originalReadBytes = nativeAccess.readBytes;
         const originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
+
         if (!originalVerifiedRead)
           throw new Error('Expired recovery caller requires the native verified package-byte reader');
         let rawSchemaReads = 0;
         const verifiedSchemaReads: Buffer[] = [];
+
         const accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
           ...nativeAccess,
           readBytes(target: string, label: string): Buffer {
             if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
               rawSchemaReads += 1;
+
             return originalReadBytes.call(nativeAccess, target, label);
           },
           readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
             const bytes = originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
+
             if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
               verifiedSchemaReads.push(Buffer.from(bytes));
+
             return bytes;
           },
         }));
+
         try {
           expiredRecoveryValue = await runAgent(expiredRecoveryArgs);
         } finally {
           accessSpy.mockRestore();
         }
+
         expect(verifiedSchemaReads).toHaveLength(1);
         const verifiedSchemaBytes = verifiedSchemaReads[0];
+
         if (!verifiedSchemaBytes) throw new Error('Expired recovery schema bytes were not observed');
         expect(sha256(verifiedSchemaBytes)).toBe(beforeExpiredRecovery.work.binding.schema_digest);
         expect(rawSchemaReads).toBe(0);
@@ -1641,13 +1807,16 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       } else {
         expiredRecoveryValue = await runAgent(expiredRecoveryArgs);
       }
+
       const expiredRecoveryResult = requireRecord(
         expiredRecoveryValue,
         'same-attempt expired execution-lease recovery',
       );
+
       expect(expiredRecoveryResult.status).toBe('inspected');
       expect(expiredRecoveryResult.attempt).toBe(1);
       const inspectedLease = requireRecord(expiredRecoveryResult.lease, 'recovered execution-only lease');
+
       let afterExpiredRecovery = continuationState(f),
         currentHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity)),
         currentRecovery = hostStore(f).readCompletedSourceReportRecoveryReceipt(f.identity, 1),
@@ -1663,6 +1832,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             entry.work_id === f.identity.work_id &&
             Number(entry.to_ledger_revision) > recovery.record.successor_ledger_version.revision,
         );
+
       if (!currentRecovery || !leaseRebind || !currentTicket || !currentClaim)
         throw new Error('Expired recovery receipt or current execution lease chain is unavailable');
       expect(currentRecovery).toEqual(recovery);
@@ -1717,16 +1887,20 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       expect(afterExpiredRecovery.journal.items.every((item) => item.issue_id === null && !item.host_reservation)).toBe(
         true,
       );
+
       for (const transition of [2, 3]) {
         const prior = continuationState(f);
         const priorLease = workLease(prior.work);
         holdExpiredOwnerClockForFixture(f);
+
         const approval = prior.work.lifecycle.references.find(
           (reference) => reference.kind === 'execution_approval' && reference.decision === 'approved',
         );
+
         if (!approval) throw new Error('Repeated recovery fixture approval is unavailable');
         // The first public recovery covers CLI ingress; these real Host transitions
         // exercise repeated persisted lineage without repeating subprocess setup.
+
         const recovered = hostStore(f).recoverExpiredLocalLease({
           identity: f.identity,
           attempt: 1,
@@ -1741,6 +1915,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             authorityPointer: approval.record_id,
           }),
         });
+
         expect(recovered.workVersion?.revision).toBe(prior.workVersion.revision + 1);
         expect(
           continuationState(f).ledger.rebinds.filter(
@@ -1759,14 +1934,17 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           ),
         ).toEqual(recovery);
       }
+
       afterExpiredRecovery = continuationState(f);
       currentHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
       currentLease = workLease(afterExpiredRecovery.work);
+
       const verifiers: readonly (() => unknown)[] = [
         () => Promise.resolve(),
         () => Promise.reject(new Error('fixture asynchronous verifier denial')),
         () => true,
       ];
+
       for (const verifier of verifiers) {
         const malformedInput = {
           identity: f.identity,
@@ -1779,10 +1957,12 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           expectedMaintenanceGeneration: afterExpiredRecovery.maintenanceGeneration,
           verifyCurrent: () => {},
         };
+
         Reflect.set(malformedInput, 'verifyCurrent', verifier);
         expect(() => hostStore(f).renewActiveLocalLease(malformedInput)).toThrow(/synchronously/);
         expect(continuationState(f)).toEqual(afterExpiredRecovery);
       }
+
       await Promise.resolve();
       expect(
         validateCompletedSourceReportRecoveryCurrentWorkJoin(
@@ -1808,6 +1988,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
             entry.rebind_id === leaseRebind.rebind_id ? { ...entry, ...changes } : entry,
           ),
         };
+
         expect(() =>
           validateCompletedSourceReportRecoveryCurrentWorkJoin(
             { ...currentHost, ledger: alteredLedger },
@@ -1823,6 +2004,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         await runAgent([...args, ...expectedRunVersion(afterExpiredRecovery.journalVersion), '--issue-wave', 'true']),
         'readonly Initial Source follow-up issue',
       );
+
       const followupActions = parseIssuedActions(readonlyFollowup.issued_actions, 'readonly follow-up actions');
       expect(followupActions).toHaveLength(2);
       expect(followupActions.every((action) => action.request.stage_id === 'validate_focused')).toBe(true);
@@ -1848,6 +2030,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       const referenceHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
       const retainedReferences = referenceHost.work.lifecycle.references;
       const reference = retainedReferences[0];
+
       if (!reference) throw Error('Recovery fixture retained reference is absent');
 
       const withReferences = (
@@ -1856,6 +2039,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         ...referenceHost,
         work: { ...referenceHost.work, lifecycle: { ...referenceHost.work.lifecycle, references } },
       });
+
       const appended: LifecycleArtifactReference = {
         ...reference,
         kind: 'platform_knowledge',
@@ -1864,6 +2048,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         path: '.agent/preparation.json',
         decision: 'pass',
       };
+
       expect(() =>
         validateCompletedSourceReportRecoveryCurrentWorkJoin(
           withReferences([...retainedReferences, appended]),
@@ -1873,6 +2058,7 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           recovery,
         ),
       ).not.toThrow();
+
       for (const references of [
         retainedReferences.slice(1),
         [{ ...reference, sha256: '0'.repeat(64) }, ...retainedReferences.slice(1)],
@@ -1895,14 +2081,17 @@ registerFixtureTest(
   'recovers the exact completed Initial Source writer report into a readonly follow-up under current code',
   completedSourceRecoveryCase('none'),
 );
+
 registerFixtureTest(
   'refreshes SAME prepared code plan with unchanged Host state and guarded crash concurrency',
   completedSourceRecoveryCase('guards'),
 );
+
 registerFixtureTest(
   'retries SAME prepared code plan after terminated publication before replacement',
   completedSourceRecoveryCase('crash-before'),
 );
+
 registerFixtureTest(
   'retries SAME prepared code plan after terminated publication after replacement',
   completedSourceRecoveryCase('crash-after'),
@@ -1917,9 +2106,11 @@ registerFixtureTest(
       const proof = fixtureFrontierProof(request);
       const before = continuationState(f);
       const initialReceiptBefore = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
       const sourceAuthorization = before.work.lifecycle.references.find(
         (entry) => entry.artifact_schema === 'LocalSourceWriteAuthorization/v1',
       );
+
       const retainedPaths = [
         f.scopePath,
         f.acceptancePath,
@@ -1928,9 +2119,12 @@ registerFixtureTest(
         f.rawIntakePath,
         ...f.documents,
       ];
+
       const retainedBytes = retainedPaths.map((relative) => readFileSync(path.join(f.root, relative)));
+
       const commit = () =>
         hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof));
+
       const storedValue = commit();
       const receipt = validateInitialSourceFrontierCodeRebindReceipt(storedValue);
       expect(receipt.status).toBe('rebound');
@@ -1953,18 +2147,23 @@ registerFixtureTest(
       expect(after.journal).toEqual(before.journal);
       expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toEqual(initialReceiptBefore);
       expect(sourceAuthorization).toBeDefined();
+
       for (const [index, relative] of retainedPaths.entries()) {
         const retained = retainedBytes[index];
+
         if (retained === undefined) throw new Error('Initial Source fixture beforeimage is missing');
         expect(readFileSync(path.join(f.root, relative))).toEqual(retained);
       }
+
       expect(
         hostStore(f).readInitialSourceFrontierCodeRebindReceipt(f.identity, 1, receipt.original_receipt_id),
       ).toEqual(receipt);
       expect(commit()).toEqual(receipt);
       expect(continuationState(f)).toEqual(after);
       const initialReceipt = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
       if (!initialReceipt) throw new Error('Initial Source lineage fixture receipt is unavailable');
+
       const binding = {
         repositoryRoot: f.root,
         config: f.config,
@@ -1973,6 +2172,7 @@ registerFixtureTest(
         workflowId: 'task_execution',
         runId: workRunId(after.work),
       };
+
       expect(after.journal.source_scope?.digest).toBe(initialReceipt.request.currentSourceScope.digest);
       const engineJournal = currentJournal(f);
       const engineHost = hostStore(f).readHostStateSnapshot(f.identity);
@@ -1998,11 +2198,13 @@ registerFixtureTest(
           current_runtime_code_digest: canonicalJsonDigest('changed-code'),
         }),
       ).toThrow();
+
       const producer = hostLedger(f).beginSessionProducer({
         ...binding,
         projectIds: f.identity.project_ids,
         phase: 'initialize',
       });
+
       hostStore(f).assertSessionProducerCurrent(producer);
       hostStore(f).settleSessionProducer(producer, after.journalVersion);
       expect(continuationState(f)).toEqual(after);
@@ -2034,6 +2236,7 @@ registerFixtureTest(
         nativeSelfAttestationDigest: canonicalJsonDigest('fixture-later-code-self'),
       });
       // Endpoint fixtures prove this reader join, not native qualification or rights.
+
       hostStore(f).commitQualifiedRuntimeCodeContinuation(codeRequest, qualifiedRuntimeCodeEndpointFixture);
       const later = continuationState(f);
       expect(later.journal).toEqual(after.journal);
@@ -2052,9 +2255,11 @@ registerFixtureTest('keeps an expired exact owner claim expired during code-only
     const request = frontierCodeRequest(f);
     const proof = fixtureFrontierProof(request);
     const before = continuationState(f);
+
     const receipt = withExpiredOwner(f, () =>
       hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof)),
     );
+
     const after = continuationState(f);
     expect(receipt.status).toBe('rebound');
     expect(after.work.lease).toEqual(before.work.lease);
@@ -2075,6 +2280,7 @@ registerFixtureTest('denies changed or stale frontier proof and an issued curren
       expect(() =>
         hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof)),
       ).toThrow();
+
     reject({ ...base, nativeSessionHandle: 'foreign-thread' });
     reject({ ...base, expectedWork: { ...base.expectedWork, digest: canonicalJsonDigest('stale') } });
     reject({ ...base, expectedJournal: { ...base.expectedJournal, digest: canonicalJsonDigest('stale-journal') } });
@@ -2087,6 +2293,7 @@ registerFixtureTest('denies changed or stale frontier proof and an issued curren
 
     const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
     const configBefore = readFileSync(configPath);
+
     try {
       writeFileSync(
         configPath,
@@ -2096,26 +2303,32 @@ registerFixtureTest('denies changed or stale frontier proof and an issued curren
     } finally {
       writeFileSync(configPath, configBefore);
     }
+
     const sourceDriftPath = path.join(f.root, f.documents[0]);
     const sourceBefore = readFileSync(sourceDriftPath);
+
     try {
       writeFileSync(sourceDriftPath, sourceBefore.toString('utf8') + 'out-of-band source change\n');
       reject(base);
     } finally {
       writeFileSync(sourceDriftPath, sourceBefore);
     }
+
     const permissionRef = before.work.lifecycle.references.find(
       (entry) => entry.artifact_schema === 'LocalSourceWriteAuthorization/v1',
     );
+
     if (!permissionRef) throw new Error('Initial Source permission fixture is unavailable');
     const permissionPath = path.join(f.root, permissionRef.path);
     const permissionBefore = readFileSync(permissionPath);
+
     try {
       writeFileSync(permissionPath, permissionBefore.toString('utf8') + '\n');
       reject(base);
     } finally {
       writeFileSync(permissionPath, permissionBefore);
     }
+
     expect(continuationState(f)).toEqual(before);
 
     const issued = hostLedger(f).issueWave(f.identity.work_id, 1, before.journalVersion);
@@ -2139,11 +2352,15 @@ registerFixtureTest(
       await withInitialWork(async (f) => {
         changeOneAcceptedDocument(f);
         let request = initialRequest(f);
+
         if (scenario === 'foreign') request = { ...request, nativeSessionHandle: 'foreign-thread' };
+
         if (scenario === 'queued') {
           const before = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
           const owner = before.ledger.tickets.find((ticket) => ticket.ticket_id === workLease(before.work).ticket_id);
+
           if (!owner) throw new Error('Initial Source fixture owner ticket is unavailable');
+
           const queuedTicket: CoordinationLedger['tickets'][number] = {
             ...owner,
             ticket_id: 'ticket-' + randomUUID(),
@@ -2156,6 +2373,7 @@ registerFixtureTest(
             blocked_resources: owner.exclusive_resources,
             created_at: new Date().toISOString(),
           };
+
           hostStore(f).compareAndSwapHostState({
             expectedWork: before.workVersion,
             expectedLedger: before.ledgerVersion,
@@ -2174,6 +2392,7 @@ registerFixtureTest(
           });
           request = initialRequest(f);
         }
+
         expectNoChange(f, request, scenario !== 'live');
       });
   },
@@ -2181,6 +2400,7 @@ registerFixtureTest(
 
 registerFixtureTest('denies preparation and possible exposure on an unissued initial wave', async () => {
   const markers: readonly ('preparing' | 'possible')[] = ['preparing', 'possible'];
+
   for (const marker of markers)
     await withInitialWork(async (f) => {
       changeOneAcceptedDocument(f);
@@ -2213,9 +2433,11 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
         expect(first.host_reservation).toBeUndefined();
         const ledger = hostLedger(f);
         const database = ledger.sessionProducerBinding().database;
+
         const row = database.query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         );
+
         const rawBefore = row.get(hostStore(f).workspaceId, f.identity.work_id, 1);
         expect(rawBefore).not.toBeNull();
         // A partial writer reservation is rejected during the producer's transactional reread.
@@ -2241,10 +2463,12 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
         expect(row.get(hostStore(f).workspaceId, f.identity.work_id, 1)).toEqual(rawBefore);
         expect(continuationState(f)).toEqual(baseline);
         // Readonly first waves never receive a real writer reservation. Test rejection of forged input.
+
         const malformedJournal = {
           ...baseline.journal,
           items: [{ ...first, host_reservation: { fixture: 'forged-readonly-reservation' } }],
         };
+
         const malformedVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(malformedJournal) };
         const malformedState = { ...baseline, journal: malformedJournal, journalVersion: malformedVersion };
         const malformedRequest = { ...request, expectedJournal: malformedVersion };
@@ -2260,14 +2484,17 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
         });
         expect(continuationState(f)).toEqual(baseline);
         expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
+
         return;
       } else {
         changeOneAcceptedDocument(f);
         let journal = currentJournal(f);
         journal = hostLedger(f).issueWave(f.identity.work_id, 1, journal.version);
+
         if (scenario === 'observed') {
           const item = firstValue(journal.state.items, 'issued Initial Source Journal item');
           const issueId = item.issue_id;
+
           if (!issueId) throw new Error('Issued Initial Source Journal item has no issue ID');
           const summary = 'Observed the initial readonly action.';
           journal = hostLedger(f).report(
@@ -2289,6 +2516,7 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
           );
         }
       }
+
       expectNoChange(f, initialRequest(f));
     });
 });
@@ -2300,6 +2528,7 @@ registerFixtureTest(
       await withInitialWork(async (f) => {
         changeOneAcceptedDocument(f);
         const request = initialRequest(f);
+
         if (scenario === 'workflow') {
           expectNoChange(f, {
             ...request,
@@ -2315,6 +2544,7 @@ registerFixtureTest(
         } else {
           const relative =
             scenario === 'intake' ? f.intakePath : scenario === 'approval' ? f.sourceAuthorizationPath : f.documents[1];
+
           writeFileSync(
             path.join(f.root, relative),
             readFileSync(path.join(f.root, relative), 'utf8') + 'post-request drift\n',
@@ -2334,6 +2564,7 @@ registerFixtureTest(
         const request = initialRequest(f);
         const beforeHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
         const beforeJournal = currentJournal(f);
+
         if (scenario === 'engine') {
           const enginePath = path.join(f.root, f.config.control.work_root, 'mastra-workflows.v1.sqlite');
           const engineDb = new Database(enginePath);
@@ -2344,28 +2575,35 @@ registerFixtureTest(
               const savedValue: unknown = engineDb
                 .query('SELECT snapshot,json(snapshot) AS parsed FROM mastra_workflow_snapshot WHERE run_id=?')
                 .get(workRunId(beforeHost.work));
+
               const saved = requireRecord(savedValue, 'Initial Source engine snapshot beforeimage');
+
               if (!(saved.snapshot instanceof Uint8Array))
                 throw new Error('Initial Source engine snapshot beforeimage is not bytes');
               snapshotBytes = Uint8Array.from(saved.snapshot);
+
               const parsedValue: unknown = JSON.parse(
                 requireString(saved.parsed, 'Initial Source parsed engine snapshot'),
               );
+
               const altered = requireRecord(parsedValue, 'Initial Source decoded engine snapshot');
               const context = requireRecord(altered.context, 'Initial Source engine snapshot context');
               const input = requireRecord(context.input, 'Initial Source engine snapshot input');
               input.config_digest = '0'.repeat(64);
               const alteredJson = JSON.stringify(altered);
+
               if (typeof alteredJson !== 'string')
                 throw new Error('Initial Source altered engine snapshot is not serializable');
               snapshotMayBeChanged = true;
               engineDb
                 .query('UPDATE mastra_workflow_snapshot SET snapshot=jsonb(?) WHERE run_id=?')
                 .run(alteredJson, workRunId(beforeHost.work));
+
               return expectNoChange(f, request);
             },
             async () => {
               const cleanupErrors: unknown[] = [];
+
               if (snapshotMayBeChanged && snapshotBytes) {
                 try {
                   engineDb
@@ -2375,12 +2613,15 @@ registerFixtureTest(
                   cleanupErrors.push(error);
                 }
               }
+
               try {
                 engineDb.close();
               } catch (error) {
                 cleanupErrors.push(error);
               }
+
               if (cleanupErrors.length === 1) throw cleanupErrors[0];
+
               if (cleanupErrors.length > 1) throw new AggregateError(cleanupErrors, 'Engine snapshot cleanup failed');
             },
             'Initial Source engine beforeimage assertion',
@@ -2420,6 +2661,7 @@ registerFixtureTest(
       await prepareInitialSourceWaveOne(f, false);
       const before = continuationState(f);
       const initialReceipt = hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1);
+
       if (!initialReceipt) throw new Error('Initial Source producer fixture receipt is missing');
       expect(initialReceipt.status).toBe('initial_request_ready');
       expect(initialReceipt.rights_granted).toBe(false);
@@ -2443,10 +2685,12 @@ registerFixtureTest(
         expectedJournal: before.journalVersion,
         maintenanceGeneration: before.maintenanceGeneration,
       };
+
       const binding = hostLedger(f).sessionProducerBinding();
       const database = binding.database;
       const actualQuery: typeof database.query = database.query.bind(database);
       let hostRowQueryCalls = 0;
+
       const observedQuery: typeof database.query = <Result, Bindings extends SQLQueryBindings | SQLQueryBindings[]>(
         sql: string,
       ): ReturnType<typeof actualQuery<Result, Bindings>> => {
@@ -2457,9 +2701,12 @@ registerFixtureTest(
         ) {
           hostRowQueryCalls += 1;
         }
+
         return actualQuery<Result, Bindings>(sql);
       };
+
       const querySpy = spyOn(database, 'query').mockImplementation(observedQuery);
+
       try {
         // Use the actual Host entry point. The ledger adapter's separate
         // readHostStateSnapshot preflight is intentionally outside this count.
@@ -2480,9 +2727,11 @@ registerFixtureTest(
       let changedConfig = false;
       const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
       const configBefore = readFileSync(configPath);
+
       const configDriftBytes = configBefore
         .toString('utf8')
         .replace(/(\n  repository_id: ')[^'\r\n]+(')/, '$1' + f.config.repository.repository_id + '-drift$2');
+
       const producerFenceState = () => ({
         reservations: database
           .query(
@@ -2494,11 +2743,13 @@ registerFixtureTest(
           .query('SELECT generation,digest FROM agent_host_governance_stores WHERE workspace_id=? AND store_id=?')
           .all(binding.workspaceId, 'vida-session-producers'),
       });
+
       if (Buffer.from(configDriftBytes).equals(configBefore))
         throw new Error('Initial Source config drift fixture did not change the repository identifier');
       const beforeProducerFence = producerFenceState();
       // oxlint-disable-next-line typescript/unbound-method -- Forward below with the actual receiver and restore the exact prototype method.
       const actualResume = MastraSessionLedger.prototype.resume;
+
       const driftResumeSpy = spyOn(MastraSessionLedger.prototype, 'resume').mockImplementation(function (
         this: MastraSessionLedgerType,
         ...args: Parameters<MastraSessionLedgerType['resume']>
@@ -2506,9 +2757,11 @@ registerFixtureTest(
         const result = actualResume.apply(this, args);
         // Journal resume has its own current-config guard. Change bytes after
         // that real read so this witness reaches the later project reload.
+
         if (!changedConfig && this === hostLedger(f) && database.inTransaction) {
           writeFileSync(configPath, configDriftBytes);
           const changed = loadRuntimeConfig(f.root);
+
           if (
             changed.repository.repository_id !== f.config.repository.repository_id + '-drift' ||
             runtimeConfigDigest(changed) === runtimeConfigDigest(f.config)
@@ -2516,8 +2769,10 @@ registerFixtureTest(
             throw new Error('Initial Source config drift fixture did not parse as a changed configuration');
           changedConfig = true;
         }
+
         return result;
       });
+
       let producer: ReturnType<HostStateStore['beginSessionProducer']> | null = null;
       await withCleanup(
         () => {
@@ -2533,17 +2788,21 @@ registerFixtureTest(
         },
         () => {
           const errors: unknown[] = [];
+
           try {
             driftResumeSpy.mockRestore();
           } catch (error) {
             errors.push(error);
           }
+
           try {
             writeFileSync(configPath, configBefore);
           } catch (error) {
             errors.push(error);
           }
+
           if (errors.length === 1) throw errors[0];
+
           if (errors.length > 1) throw new AggregateError(errors, 'Initial Source config drift cleanup failed');
         },
         'Initial Source config drift assertion',

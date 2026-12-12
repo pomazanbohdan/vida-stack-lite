@@ -15,6 +15,7 @@ import { createHistoricalCorrectiveSuccessorVerifier } from '../../src/orchestra
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 
 type MutableAdmissionInput = { -readonly [Key in keyof LocalWorkAdmissionInput]: LocalWorkAdmissionInput[Key] };
+
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 export function createAutomaticWorkAdmissionFixture(sourceWriter = false, publicStore = false) {
@@ -34,9 +35,11 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
   mkdirSync(path.join(root, 'docs', 'agent-instructions'), { recursive: true });
   writeFileSync(path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json'), '{}');
   const config = loadRuntimeConfig(root);
+
   if (publicStore) mkdirSync(path.join(root, config.control.work_root), { recursive: true });
   const workspaceId = publicStore ? deriveWorkspaceId(config.repository.repository_id, root) : 'a'.repeat(64);
   markInitialSourceTimingPhase('fixture.database.started');
+
   const database = openHostStateDatabase(
       root,
       publicStore ? config.control.work_root + '/session-handoff.v1.sqlite' : 'fixture.sqlite',
@@ -57,11 +60,13 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       createHistoricalCorrectiveSuccessorVerifier(root),
     ),
     source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md']);
+
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
 
   markInitialSourceTimingPhase('fixture.database.ready');
+
   const selection: LocalWorkAdmissionInput['selection'] = {
     team: 'default-development',
     kind: sourceWriter ? 'feature' : 'research',
@@ -70,6 +75,7 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
     risk_flags: [],
     labels: [],
   };
+
   function prepare(
     id: string,
     pointer: string,
@@ -81,7 +87,9 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       allowedPaths.length === 1 && allowedPaths[0] === 'AGENT.sidecar.md'
         ? source
         : snapshotDeclaredSources(requireSafeRepositoryAccess(root), allowedPaths);
+
     mkdirSync(path.join(root, '.agent', 'work', id), { recursive: true });
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + id,
@@ -101,6 +109,7 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       owner: 'fixture',
       created_at: new Date().toISOString(),
     };
+
     const acceptance = {
       schema: 'AcceptanceManifest/v1',
       id: 'acceptance-' + id,
@@ -111,10 +120,13 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       source_revision: declared.digest,
       contracts: [{ id: 'AC-SHARED', definition: 'Preserve unfinished scope', sr: 'SR-SHARED', evidence: ['fixture'] }],
     };
+
     const scopePath = `.agent/work/${id}/scope.json`,
       acceptancePath = `.agent/work/${id}/acceptance.json`;
+
     writeFileSync(path.join(root, scopePath), JSON.stringify(scope));
     writeFileSync(path.join(root, acceptancePath), JSON.stringify(acceptance));
+
     return {
       repositoryRoot: root,
       config,
@@ -143,8 +155,10 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       changeKind: 'feature',
     };
   }
+
   function admit(input: LocalWorkAdmissionInput) {
     const admitted = admitLocalSessionWork(input);
+
     if (
       admitted.host.work === null ||
       admitted.host.ledger === null ||
@@ -152,6 +166,7 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       admitted.host.ledgerVersion === null
     )
       throw new Error('Admitted fixture has no complete persisted Host snapshot');
+
     const journal = {
       schema: 'MastraSessionLedger/v1',
       workspace_id: store.workspaceId,
@@ -162,11 +177,14 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       items: [],
       completed: [],
     };
+
     database
       .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
       .run(store.workspaceId, input.context.work_id, 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
+
     return admitted;
   }
+
   return {
     root,
     config,
@@ -179,6 +197,7 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       try {
         closeWorkspaceDatabaseWithAdmission(database);
         const retained = typeof retainRoot === 'function' ? retainRoot() : retainRoot;
+
         if (!retained) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         else console.warn('Failed or uncertain absorption fixture retained: ' + root);
       } catch (error) {
@@ -194,6 +213,7 @@ let activeAdmissionCase: { roots: Set<string>; retained: boolean } | undefined;
 export function retainPendingAutomaticWorkAdmissionCase(): void {
   if (activeAdmissionCase === undefined) return;
   activeAdmissionCase.retained = true;
+
   for (const root of activeAdmissionCase.roots) console.warn('Pending admission fixture retained: ' + root);
 }
 
@@ -205,6 +225,7 @@ export async function withAutomaticWorkAdmissionCase<TResult>(
   timeoutMs = 5000,
 ): Promise<TResult> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw Error('Admission case timeout must be positive');
+
   if (activeAdmissionCase !== undefined) throw Error('Cannot overlap admission fixture cases');
   const custody = { roots: new Set<string>(), retained: false };
   activeAdmissionCase = custody;
@@ -212,6 +233,7 @@ export async function withAutomaticWorkAdmissionCase<TResult>(
   const cleanups: (() => undefined)[] = [];
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   const onCleanup = (cleanup: () => void): void => {
     cleanups.push(() => {
       try {
@@ -220,20 +242,25 @@ export async function withAutomaticWorkAdmissionCase<TResult>(
         completed = false;
         throw error;
       }
+
       return undefined;
     });
   };
+
   const createFixture: typeof createAutomaticWorkAdmissionFixture = (...args) => {
     const fixture = createAutomaticWorkAdmissionFixture(...args);
     custody.roots.add(fixture.root);
     onCleanup(() =>
       fixture.close({ retainRoot: () => !completed || custody.retained || performance.now() >= deadline }),
     );
+
     return fixture;
   };
+
   try {
     const result = await body({ createFixture, onCleanup });
     completed = true;
+
     return result;
   } catch (error) {
     primaryFailure = { error };

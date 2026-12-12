@@ -47,17 +47,24 @@ import {
 
 const { repositoryRoot: root, config } = configuredTestContext();
 const selectedProject = config.projects[0];
+
 if (!selectedProject) throw new Error('configured packet fixture requires a selected project');
+
 const projectId = selectedProject.project_id;
 const scratchRoot = path.join(root, '.planning', 'agent-flow');
+
 mkdirSync(scratchRoot, { recursive: true });
+
 const fixture = mkdtempSync(path.join(scratchRoot, 'packet-adapter-'));
 const ownedResearchPaths = new Set<string>();
+
 afterAll(() => {
   for (const file of ownedResearchPaths) rmSync(file, { force: true });
+
   if (!fixture.startsWith(scratchRoot + path.sep)) throw new Error('unsafe packet fixture cleanup');
   rmSync(fixture, { recursive: true, force: true });
 });
+
 const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 let fixtureNumber = 0;
 
@@ -70,6 +77,7 @@ function controlledPacketSnapshot(
   mkdirSync(directory);
   const relative = (name: string): string => path.relative(root, path.join(directory, name)).replaceAll('\\', '/');
   const selectedKind: WorkItemSelection['kind'] = intent === 'task_execution' ? 'task' : 'story';
+
   const workItem = {
     schema: 'WorkItem/v1',
     id: 'packet-test-work',
@@ -83,6 +91,7 @@ function controlledPacketSnapshot(
     risk_flags: [],
     labels: [],
   } satisfies LocalWorkAdmissionInput['workItem'];
+
   const selection = {
     team: 'default-development',
     kind: workItem.canonical_kind,
@@ -91,10 +100,12 @@ function controlledPacketSnapshot(
     risk_flags: [],
     labels: [],
   } satisfies WorkItemSelection;
+
   const target = relative('new-file.ts');
   const contextPath = 'packages/agent/TESTING.md';
   const allowedPaths = [target, contextPath].sort();
   const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), allowedPaths);
+
   const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: 'packet-test-scope',
@@ -114,6 +125,7 @@ function controlledPacketSnapshot(
     owner: 'packet-test-owner',
     created_at: '2026-09-25T00:00:00.000Z',
   };
+
   const acceptance = {
     schema: 'AcceptanceManifest/v1',
     id: 'packet-test-acceptance',
@@ -131,6 +143,7 @@ function controlledPacketSnapshot(
       },
     ],
   };
+
   const scopePath = relative('scope.json');
   const acceptancePath = relative('acceptance.json');
   writeFileSync(path.join(root, scopePath), JSON.stringify(scope));
@@ -139,6 +152,7 @@ function controlledPacketSnapshot(
   const acceptanceBytes = readFileSync(path.join(root, acceptancePath));
   const expiry = new Date(Date.now() + 60_000).toISOString();
   const workflowId = intent;
+
   const binding = {
     repository_id: config.repository.repository_id,
     project_ids: [projectId],
@@ -164,6 +178,7 @@ function controlledPacketSnapshot(
     schema_digest: 'd'.repeat(64),
     runtime_code_digest: 'f'.repeat(64),
   };
+
   const work = {
     schema: 'WorkState/v1',
     workspace_id: 'a'.repeat(64),
@@ -215,6 +230,7 @@ function controlledPacketSnapshot(
     },
     artifacts: [],
   } satisfies WorkState;
+
   const coordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: 'a'.repeat(64),
@@ -266,6 +282,7 @@ function controlledPacketSnapshot(
     operations: [],
     retirements: [],
   } satisfies CoordinationLedger;
+
   const host = {
     work,
     ledger: coordinationLedger,
@@ -273,13 +290,18 @@ function controlledPacketSnapshot(
     ledgerVersion: null,
     maintenanceGeneration: 0,
   } satisfies HostStateSnapshot;
+
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw new Error(`configured packet workflow ${workflowId} is missing`);
+
   const taskSynthesisStage = requiredValue(
     workflow.stages.find((stage) => stage.produces.includes('DevelopmentTaskPacket/v1')),
     `configured packet synthesis stage for ${workflowId}`,
   );
+
   const taskSummary = 'Baseline task synthesis summary for the admitted fixture.';
+
   const completed: MastraSessionLedgerState['completed'] =
     intent === 'task_execution'
       ? [
@@ -302,6 +324,7 @@ function controlledPacketSnapshot(
           },
         ]
       : [];
+
   const state: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: 'a'.repeat(64),
@@ -313,11 +336,13 @@ function controlledPacketSnapshot(
     items: [],
     completed,
   } satisfies MastraSessionLedgerState;
+
   const ledger = {
     version: { revision: 1, digest: canonicalJsonDigest(state) },
     state,
     resume_status: 'ready',
   } satisfies Parameters<typeof buildAdmittedDevelopmentPacket>[0]['ledger'];
+
   return {
     repositoryRoot: root,
     config,
@@ -339,22 +364,28 @@ function controlledPacketSnapshot(
 function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>, completeWave = false) {
   const recordPrefix = 'packet-fixture-' + randomUUID();
   const workflow = config.workflows[input.selection.intent];
+
   if (!workflow) throw new Error(`configured packet workflow ${input.selection.intent} is missing`);
+
   const researchStage = requiredValue(
     workflow.stages.find((stage) => stage.produces.includes('ResearchResult/v1')),
     'research stage',
   );
+
   const synthesisStage = requiredValue(
     workflow.stages.find((stage) => stage.produces.includes('ResearchSynthesis/v1')),
     'synthesis stage',
   );
+
   const issueIds = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] satisfies readonly [
     string,
     string,
   ];
+
   const actionIds = ['f'.repeat(64), 'e'.repeat(64)] satisfies readonly [string, string];
   const timestamp = new Date(Date.now() - 60_000).toISOString();
   const sourceRevision = input.host.work.binding.work_source_revision;
+
   const activation: RecordInstructionActivation = {
     use_id: 'use-packet-synthesis',
     risk: 'medium',
@@ -366,6 +397,7 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     registry_digest: 'a'.repeat(64),
     source_digests: [{ instruction_id: 'research-protocol', source_sha256: 'b'.repeat(64) }],
   };
+
   const source: ResearchSourceRef = {
     source_id: 'source-1',
     source_kind: 'internal',
@@ -377,6 +409,7 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     independence_group: null,
     digest: null,
   };
+
   const resultBody = {
     schema: 'ResearchResult/v1',
     result_id: recordPrefix + '-research',
@@ -438,14 +471,18 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     created_at: timestamp,
     updated_at: timestamp,
   } satisfies Omit<ResearchResult, 'digest'>;
+
   const result = { ...resultBody, digest: canonicalJsonDigest(resultBody) } satisfies ResearchResult;
+
   const plan = compileDevelopmentWorkflow(
     config,
     input.selection.team,
     input.selection.intent,
     input.selection.risk_flags,
   );
+
   const researchWave = plan.waves.findIndex((wave) => wave.some((stage) => stage.id === researchStage.id));
+
   const researchActions = sessionActionsForWave(
     config,
     input.selection,
@@ -454,15 +491,18 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     researchWave,
     [],
   );
+
   const results = completeWave
     ? researchActions.map((_, index) => {
         const body = {
           ...resultBody,
           result_id: index === 0 ? resultBody.result_id : `${resultBody.result_id}-${index}`,
         };
+
         return { ...body, digest: canonicalJsonDigest(body) };
       })
     : [result];
+
   const synthesisBody = {
     schema: 'ResearchSynthesis/v1',
     bundle_id: recordPrefix + '-synthesis',
@@ -520,9 +560,11 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     created_at: timestamp,
     updated_at: timestamp,
   } satisfies Omit<ResearchSynthesis, 'digest'>;
+
   const synthesis = { ...synthesisBody, digest: canonicalJsonDigest(synthesisBody) } satisfies ResearchSynthesis;
   const recordsRoot = path.join(root, config.research_decision.paths.research_records);
   mkdirSync(recordsRoot, { recursive: true });
+
   const artifacts = [
     ...results.map((record, index) => ({
       record,
@@ -546,8 +588,10 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
       assignment_index: 0,
     },
   ];
+
   const entries: WorkState['artifacts'][number][] = [];
   const completed: MastraSessionLedgerState['completed'][number][] = [];
+
   for (const fixtureArtifact of artifacts) {
     const bytes = Buffer.from(JSON.stringify(fixtureArtifact.record));
     const recordName = `${artifactRecordId(fixtureArtifact.record)}${fixtureArtifact.suffix}`;
@@ -558,6 +602,7 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
     const changelogPath = `${recordPath}.jsonl`;
     const recordSha = digest(bytes);
     const sourceScope = requiredValue(input.ledger.state.source_scope, 'current source scope');
+
     const binding = {
       work_id: input.workItem.id,
       attempt: input.ledger.state.attempt,
@@ -574,12 +619,14 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
       lease_thread_id: input.host.work.lease.thread_id,
       lease_generation: input.host.work.lease.generation,
     };
+
     const observation = packetObservation(
       fixtureArtifact.issue,
       fixtureArtifact.action,
       `Observed ${fixtureArtifact.schema}`,
       [recordPath],
     );
+
     const activationUseBody = {
       schema: 'InstructionActivationUse/v1',
       ...{
@@ -601,7 +648,9 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
         timestamp,
       },
     } satisfies Omit<ActivationUse, 'digest'>;
+
     const activationUse: ActivationUse = { ...activationUseBody, digest: canonicalJsonDigest(activationUseBody) };
+
     const activationPlanBody = {
       schema: 'ObservedActivationUseWritePlan/v1',
       binding,
@@ -610,10 +659,12 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
       history_pre_sha256: null,
       history_sha256: digest(Buffer.from('')),
     } satisfies Omit<ObservedActivationUseWritePlan, 'digest'>;
+
     const activationPlan: ObservedActivationUseWritePlan = {
       ...activationPlanBody,
       digest: canonicalJsonDigest(activationPlanBody),
     };
+
     const planBody = {
       schema:
         fixtureArtifact.schema === 'ResearchSynthesis/v1'
@@ -630,6 +681,7 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
       changelog_sha256: digest(Buffer.from('')),
       before_digest: null,
     } satisfies Omit<ObservedResearchRecordPlan, 'digest'>;
+
     const plan: ObservedResearchRecordPlan = { ...planBody, digest: canonicalJsonDigest(planBody) };
     entries.push({
       artifact_id: artifactRecordId(fixtureArtifact.record),
@@ -662,9 +714,11 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
       ],
     });
   }
+
   const work = { ...input.host.work, artifacts: entries };
   const host = { ...input.host, work };
   const state: MastraSessionLedgerState = { ...input.ledger.state, completed };
+
   return {
     ...input,
     host,
@@ -679,10 +733,12 @@ function addObservedSynthesis(input: ReturnType<typeof controlledPacketSnapshot>
 
 function packetWithDescription(input: ReturnType<typeof controlledPacketSnapshot>, description: string) {
   const workItem = { ...input.workItem, description };
+
   const hostWork = {
     ...input.host.work,
     binding: { ...input.host.work.binding, work_item_digest: canonicalJsonDigest(workItem) },
   };
+
   return { ...input, workItem, host: { ...input.host, work: hostWork } };
 }
 
@@ -708,6 +764,7 @@ function frontierRepairPacketSeed(
 
 function requiredValue<T>(value: T | null | undefined, label: string): T {
   if (value === undefined || value === null) throw new Error(`packet fixture is missing ${label}`);
+
   return value;
 }
 
@@ -730,6 +787,7 @@ function packetSessionRequest(
 ): SessionBridgeRequest {
   const plan = selection ? compileDevelopmentWorkflow(config, selection.team, workflowId, selection.risk_flags) : null;
   const waveIndex = plan?.waves.findIndex((wave) => wave.some((stage) => stage.id === stageId)) ?? 0;
+
   const action = selection
     ? requiredValue(
         sessionActionsForWave(
@@ -743,6 +801,7 @@ function packetSessionRequest(
         'configured packet session action',
       )
     : null;
+
   return {
     schema: 'VidaSessionRequest/v1',
     run_id: 'packet-test-run',
@@ -787,6 +846,7 @@ function packetLedgerSnapshot(
 
 function recordValue(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`packet fixture ${label} is not a record`);
+
   return value;
 }
 
@@ -808,10 +868,13 @@ function withObservationSummary(state: MastraSessionLedgerState, summary: string
 
 function expectPublicPacketDenial(value: unknown, denial: RegExp): void {
   const boundary: unknown = Reflect.get({ buildAdmittedDevelopmentPacket }, 'buildAdmittedDevelopmentPacket');
+
   if (typeof boundary !== 'function') throw new Error('packet public boundary is unavailable');
+
   const invoke = (): void => {
     Reflect.apply(boundary, undefined, [value]);
   };
+
   expect(invoke).toThrow(denial);
 }
 
@@ -826,6 +889,7 @@ describe('admitted development packet', () => {
     expect(captured.acceptanceBytes).toEqual(acceptanceBytes);
 
     const acceptanceFile = path.join(input.repositoryRoot, input.host.work.contracts.acceptance.path);
+
     try {
       writeFileSync(acceptanceFile, Buffer.concat([acceptanceBytes, Buffer.from('\n')]));
       expect(() => buildAdmittedDevelopmentPacket(admitted, 'capture')).toThrow(/scope or acceptance bytes differ/);
@@ -862,8 +926,10 @@ describe('admitted development packet', () => {
 
   test('keeps an absent new file truthful and derives stable task content', async () => {
     const input = controlledPacketSnapshot();
+
     const compilation = observeAjvCompiles((schema) => {
       if (typeof schema !== 'object' || schema === null || !('$id' in schema)) return false;
+
       return schema.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
     });
 
@@ -880,6 +946,7 @@ describe('admitted development packet', () => {
       const freshPacketModule = (await import(
         `../src/orchestration/admitted-development-packet.ts?acceptance-reuse=${randomUUID()}`
       )) as typeof import('../src/orchestration/admitted-development-packet.ts');
+
       const first = freshPacketModule.buildAdmittedDevelopmentPacket(input);
       const second = buildAdmittedDevelopmentPacket(input);
       expect(compilation.schemas).toHaveLength(compilesAfterPrime);
@@ -904,6 +971,7 @@ describe('admitted development packet', () => {
 
   test('rejects the capture when persisted journal authentication fails', () => {
     const input = controlledPacketSnapshot();
+
     const invalidLedger = {
       ...input.ledger,
       version: { ...input.ledger.version, digest: '0'.repeat(64) },
@@ -924,6 +992,7 @@ describe('admitted development packet', () => {
     const originalWork = structuredClone(originalInput.host.work);
     writeFileSync(path.join(root, originalInput.target), 'export const changed = true;');
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), originalInput.allowedPaths);
+
     const { receipt } = configuredFrontierRepairFixture(
       true,
       false,
@@ -932,17 +1001,21 @@ describe('admitted development packet', () => {
       frontierRepairPacketSeed(originalInput),
       source,
     );
+
     const work = receipt.successor_work,
       state = receipt.successor_journal;
+
     const current = {
       ...originalInput,
       host: { ...originalInput.host, work, ledger: receipt.successor_ledger },
       ledger: { ...originalInput.ledger, state, version: receipt.journal_version },
     };
+
     const sourceStore = {
       snapshotCurrentTaskSourceSources: () => source,
       readDeliveredWorkContinuationReceipt: () => receipt,
     };
+
     expect(() => buildAdmittedDevelopmentPacket(current)).toThrow(/scope, acceptance or thread/);
     const packet = buildAdmittedDevelopmentPacket({ ...current, sourceStore });
     const configuredStore = { ...sourceStore, readQualifiedRuntimeCodeContinuations: () => [] };
@@ -954,6 +1027,7 @@ describe('admitted development packet', () => {
       configuredFrontierRecoveryViewDigest(baseView),
     );
     const nextCode = canonicalJsonDigest('fixture-qualified-next-code');
+
     const codeRequest = validateQualifiedRuntimeCodeContinuationRequest({
       schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
       identity: receipt.request.identity,
@@ -980,6 +1054,7 @@ describe('admitted development packet', () => {
       systemUpdateOperationId: 'fixture-next-operation',
       nativeSelfAttestationDigest: canonicalJsonDigest('fixture-self'),
     });
+
     const nextWork = {
       ...work,
       revision: work.revision + 1,
@@ -990,6 +1065,7 @@ describe('admitted development packet', () => {
         config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: nextCode },
       },
     };
+
     const codeReceipt = validateQualifiedRuntimeCodeContinuationReceipt({
       schema: 'QualifiedRuntimeCodeContinuationReceipt/v1',
       request: codeRequest,
@@ -1019,6 +1095,7 @@ describe('admitted development packet', () => {
       accepted_result: false,
       runtime_acceptance: false,
     });
+
     const adoptedView = { ...baseView, runtimeCodeContinuations: [codeReceipt] };
     expect(configuredFrontierRecoveryViewDigest(adoptedView)).not.toBe(configuredFrontierRecoveryViewDigest(baseView));
     const adoptedStore = { ...sourceStore, readQualifiedRuntimeCodeContinuations: () => [codeReceipt] };
@@ -1057,10 +1134,12 @@ describe('admitted development packet', () => {
       controlledPacketSnapshot('implementation_change', 'medium', '5'.repeat(64)),
       true,
     );
+
     try {
       const priorWork = structuredClone(input.host.work);
       writeFileSync(path.join(root, input.target), 'export const continued = true;');
       const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), input.allowedPaths);
+
       const { receipt } = configuredFrontierRepairFixture(
         true,
         false,
@@ -1069,8 +1148,10 @@ describe('admitted development packet', () => {
         frontierRepairPacketSeed(input),
         source,
       );
+
       const work = receipt.successor_work,
         state = receipt.successor_journal;
+
       const current = {
         ...input,
         host: { ...input.host, work, ledger: receipt.successor_ledger },
@@ -1084,6 +1165,7 @@ describe('admitted development packet', () => {
           readDeliveredWorkContinuationReceipt: () => receipt,
         },
       };
+
       const packet = buildAdmittedDevelopmentPacket(current);
       expect(packet.source_revision).toBe(source.digest);
       expect(packet.research_artifact_refs.length).toBe(4);
@@ -1116,12 +1198,16 @@ describe('admitted development packet', () => {
   test('projects a digest-bound task synthesis observation into the next packet', () => {
     const input = controlledPacketSnapshot();
     const taskWorkflow = config.workflows.task_execution;
+
     if (!taskWorkflow) throw new Error('configured task workflow is missing');
+
     const stage = requiredValue(
       taskWorkflow.stages.find((entry) => entry.produces.includes('DevelopmentTaskPacket/v1')),
       'task synthesis stage',
     );
+
     const summary = 'Unique task synthesis requirement: preserve the current file format.';
+
     const item = {
       request: packetSessionRequest(
         stage.id,
@@ -1133,14 +1219,17 @@ describe('admitted development packet', () => {
       issue_id: '22222222-2222-4222-8222-222222222222',
       observation: packetObservation('22222222-2222-4222-8222-222222222222', 'b'.repeat(64), summary),
     };
+
     const state = {
       ...input.ledger.state,
       completed: [...input.ledger.state.completed, { step_id: stage.id, items: [item] }],
     };
+
     const withSynthesis = {
       ...input,
       ledger: packetLedgerSnapshot(input.ledger, state, 2),
     };
+
     const packet = buildAdmittedDevelopmentPacket(withSynthesis);
     expect(packet.implementation_constraints).toContain(
       `Observed task synthesis ${item.request.action_id}/${canonicalJsonDigest(summary)}: ${summary}`,
@@ -1156,6 +1245,7 @@ describe('admitted development packet', () => {
         },
       ],
     };
+
     expect(() =>
       buildAdmittedDevelopmentPacket({
         ...withSynthesis,
@@ -1172,10 +1262,12 @@ describe('admitted development packet', () => {
     const summary = 'alpha\rbravo\ncharlie\tdelta';
     const outputDigest = canonicalJsonDigest(summary);
     const observation = { ...priorObservation, summary, output_digest: outputDigest };
+
     const state = {
       ...input.ledger.state,
       completed: [{ ...wave, items: [{ ...item, observation }] }],
     };
+
     const withSynthesis = {
       ...input,
       ledger: packetLedgerSnapshot(input.ledger, state, 2),
@@ -1198,10 +1290,12 @@ describe('admitted development packet', () => {
       const item = requiredAt(wave.items, 0, 'task synthesis item');
       const priorObservation = requiredValue(item.observation, 'task synthesis observation');
       const observation = { ...priorObservation, summary, output_digest: canonicalJsonDigest(summary) };
+
       const state = {
         ...input.ledger.state,
         completed: [{ ...wave, items: [{ ...item, observation }] }],
       };
+
       return {
         input: { ...input, ledger: packetLedgerSnapshot(input.ledger, state, 2) },
         observation,
@@ -1218,10 +1312,12 @@ describe('admitted development packet', () => {
 
     const untampered = withSummary('a\nb');
     const tamperedState = withObservationSummary(untampered.input.ledger.state, 'a b');
+
     const tampered = {
       ...untampered.input,
       ledger: packetLedgerSnapshot(untampered.input.ledger, tamperedState, 3),
     };
+
     expect(untampered.observation.summary).toBe('a\nb');
     expect(() => buildAdmittedDevelopmentPacket(tampered)).toThrow(
       /task synthesis summary is missing, stale, mismatched or over budget/,
@@ -1230,12 +1326,15 @@ describe('admitted development packet', () => {
 
   test('consumes a current validated synthesis artifact and rejects changed artifact bytes', () => {
     const input = addObservedSynthesis(controlledPacketSnapshot('implementation_change'));
+
     try {
       const packet = buildAdmittedDevelopmentPacket(input);
+
       const synthesisRef = requiredValue(
         input.host.work.artifacts.find((entry) => entry.schema === 'ResearchSynthesis/v1'),
         'synthesis artifact reference',
       );
+
       expect(packet.research_artifact_refs).toContain(
         `artifact://research/${synthesisRef.artifact_id}/${synthesisRef.sha256}`,
       );
@@ -1257,31 +1356,39 @@ describe('admitted development packet', () => {
         input.artifactPaths.find((entry) => entry.endsWith('.synthesis.json')),
         'synthesis artifact path',
       );
+
       const originalSynthesisBytes = readFileSync(synthesisPath);
       const parsedForeignRecord: unknown = JSON.parse(originalSynthesisBytes.toString('utf8'));
+
       const { digest: _originalRecordDigest, ...unsignedForeignRecord } = recordValue(
         parsedForeignRecord,
         'synthesis artifact',
       );
+
       const foreignRecordBody = { ...unsignedForeignRecord, scope_id: 'foreign-scope' };
       const foreignRecord = { ...foreignRecordBody, digest: canonicalJsonDigest(foreignRecordBody) };
       const foreignBytes = Buffer.from(JSON.stringify(foreignRecord));
       writeFileSync(synthesisPath, foreignBytes);
       const foreignSha = digest(foreignBytes);
+
       const synthesisItem = requiredValue(
         input.ledger.state.completed
           .flatMap((wave) => wave.items)
           .find((item) => item.request.stage_id === 'synthesize_task'),
         'synthesis ledger item',
       );
+
       const normalization = requiredValue(synthesisItem.research_normalization, 'synthesis normalization plan');
+
       const foreignPlanBody = {
         ...normalization,
         record_sha256: foreignSha,
         result_digest: foreignRecord.digest,
       };
+
       const { digest: _priorPlanDigest, ...unsignedForeignPlan } = foreignPlanBody;
       const foreignPlan = { ...unsignedForeignPlan, digest: canonicalJsonDigest(unsignedForeignPlan) };
+
       const foreignState = {
         ...input.ledger.state,
         completed: input.ledger.state.completed.map((wave) => ({
@@ -1291,6 +1398,7 @@ describe('admitted development packet', () => {
           ),
         })),
       };
+
       const foreignInput = {
         ...input,
         host: {
@@ -1308,6 +1416,7 @@ describe('admitted development packet', () => {
           state: foreignState,
         },
       };
+
       expect(() => buildAdmittedDevelopmentPacket(foreignInput)).toThrow(/synthesis differs from admitted work/);
 
       writeFileSync(synthesisPath, originalSynthesisBytes);
@@ -1326,13 +1435,17 @@ describe('admitted development packet', () => {
     const research = controlledPacketSnapshot('implementation_change');
     expect(() => buildAdmittedDevelopmentPacket(research)).toThrow(/typed research artifact/);
     const implementationWorkflow = config.workflows.implementation_change;
+
     if (!implementationWorkflow) throw new Error('configured implementation workflow is missing');
+
     const researchStage = requiredValue(
       implementationWorkflow.stages.find((stage) => stage.produces.includes('ResearchResult/v1')),
       'implementation research stage',
     );
+
     const researchIssue = '33333333-3333-4333-8333-333333333333';
     const researchAction = 'a'.repeat(64);
+
     const researchState = {
       ...research.ledger.state,
       completed: [
@@ -1360,10 +1473,12 @@ describe('admitted development packet', () => {
         },
       ],
     };
+
     const foreign = {
       ...research,
       ledger: packetLedgerSnapshot(research.ledger, researchState, 2),
     };
+
     expect(() => buildAdmittedDevelopmentPacket(foreign)).toThrow(/canonical normalization reservation/);
   });
 
@@ -1372,13 +1487,16 @@ describe('admitted development packet', () => {
     writeFileSync(path.join(root, input.target), 'export const created = true;');
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), input.allowedPaths);
     const state = { ...input.ledger.state, source_scope: source };
+
     const afterWrite = {
       ...input,
       ledger: packetLedgerSnapshot(input.ledger, state, 2),
     };
+
     const packet = buildAdmittedDevelopmentPacket(afterWrite);
     expect(packet.source_revision).toBe(input.host.work.binding.work_source_revision);
     expect(packet.code_evidence_refs).toEqual([input.target]);
+
     const validatorState = {
       ...state,
       completed: [
@@ -1405,10 +1523,12 @@ describe('admitted development packet', () => {
         },
       ],
     };
+
     const later = {
       ...afterWrite,
       ledger: packetLedgerSnapshot(afterWrite.ledger, validatorState, 3),
     };
+
     const repeated = buildAdmittedDevelopmentPacket(later);
     expect(repeated.packet_id).toBe(packet.packet_id);
     expect(repeated.digest).toBe(packet.digest);

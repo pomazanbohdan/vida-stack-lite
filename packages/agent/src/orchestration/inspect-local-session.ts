@@ -14,11 +14,13 @@ import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { correctiveExecutionSchema, validateWorkSessionBinding } from './final-assurance.js';
 
 type Row = { revision: number; payload: string; digest: string; value: unknown };
+
 type InspectionEvidence = {
   readonly journal_version: StateVersion | null;
   readonly work_version: StateVersion | null;
   readonly ledger_version: StateVersion | null;
 };
+
 type LocalSessionDiagnosis = {
   readonly reason:
     | 'session_absent'
@@ -39,6 +41,7 @@ function localSessionDiagnosis(
   hasPending: boolean,
 ): LocalSessionDiagnosis {
   const incomplete = evidence.work_version !== null && evidence.journal_version === null && hasLease;
+
   const reason = incomplete
     ? 'preparation_incomplete'
     : hasPending
@@ -48,6 +51,7 @@ function localSessionDiagnosis(
         : evidence.work_version === null && evidence.journal_version === null
           ? 'session_absent'
           : 'persisted_snapshot';
+
   return {
     reason,
     evidence,
@@ -59,6 +63,7 @@ function localSessionDiagnosis(
 function journalItems(value: unknown) {
   if (!Array.isArray(value)) throw new Error('local session inspection: journal items are invalid');
   const items: readonly unknown[] = value;
+
   return items.map((item) => {
     if (
       !isPlainRecord(item) ||
@@ -69,6 +74,7 @@ function journalItems(value: unknown) {
       !Object.hasOwn(item, 'observation')
     )
       throw new Error('local session inspection: journal item is invalid');
+
     return {
       issue_id: item.issue_id,
       observation: item.observation,
@@ -87,14 +93,18 @@ function readRow(
     table === 'agent_host_mastra_session_ledger'
       ? 'workspace_id=? AND work_id=? AND attempt=?'
       : 'workspace_id=? AND kind=? AND id=?';
+
   const row = db.query(`SELECT revision,payload,digest FROM ${table} WHERE ${key}`).get(...args) as Omit<
     Row,
     'value'
   > | null;
+
   if (!row) return null;
   const value: unknown = JSON.parse(row.payload);
+
   if (!Number.isSafeInteger(row.revision) || row.revision < 1 || digest(value) !== row.digest)
     throw new Error('local session inspection: persisted row is invalid');
+
   return { ...row, value };
 }
 
@@ -111,12 +121,14 @@ export type LocalSessionInspectionInput = {
 export function inspectLocalSession(input: LocalSessionInspectionInput) {
   requireSafeRepositoryAccess(input.repositoryRoot);
   const workspaceId = deriveWorkspaceId(input.config.repository.repository_id, input.repositoryRoot);
+
   const db = openAdmittedWorkspaceDatabase(
     input.repositoryRoot,
     sessionHandoffDatabaseRelativePath(input.config),
     workspaceId,
     true,
   );
+
   try {
     return inspectLocalSessionSnapshot(input, workspaceId, db);
   } finally {
@@ -136,6 +148,7 @@ export function inspectLocalSessionSnapshot(
       input.integrationsDigest,
       input.workId,
     ]);
+
     const journal = db && readRow(db, 'agent_host_mastra_session_ledger', [workspaceId, input.workId, input.attempt]);
     const work = db && readRow(db, 'agent_host_state', [workspaceId, 'work', workKey]);
     const ledger = db && readRow(db, 'agent_host_state', [workspaceId, 'ledger', 'shared'], coordinationLedgerDigest);
@@ -143,6 +156,7 @@ export function inspectLocalSessionSnapshot(
     const workState = work ? work.value : null;
     // The selected digest codec validates the complete ledger before this projection.
     const ledgerState = ledger ? (ledger.value as CoordinationLedger) : null;
+
     if (
       journal &&
       (!isPlainRecord(journalState) ||
@@ -155,6 +169,7 @@ export function inspectLocalSessionSnapshot(
       throw new Error('local session inspection: journal identity is invalid');
     // The unchanged identity guard above admits only a plain record or an absent journal.
     const inspectedJournal = journalState as Record<string, unknown> | null;
+
     if (
       work &&
       (!validWork(workState) ||
@@ -166,9 +181,11 @@ export function inspectLocalSessionSnapshot(
         workState.binding.lifecycle_work_id !== input.workId)
     )
       throw new Error('local session inspection: work identity is invalid');
+
     if (ledgerState && (ledgerState.workspace_id !== workspaceId || ledgerState.revision !== ledger!.revision))
       throw new Error('local session inspection: coordination ledger is invalid');
     const inspectedWork = work ? (workState as WorkState) : null;
+
     if (inspectedWork && inspectedJournal) {
       if (inspectedJournal.corrective_execution != null) {
         if (typeof inspectedJournal.run_id !== 'string')
@@ -185,9 +202,11 @@ export function inspectLocalSessionSnapshot(
       } else if (inspectedJournal.run_id !== inspectedWork.execution.run_id)
         throw new Error('local session inspection: work and journal run differ');
     }
+
     const items = inspectedJournal ? journalItems(inspectedJournal.items) : [];
     const lease = inspectedWork?.lease ?? null;
     const ticket = ledgerState?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
     if (
       lease &&
       (!ticket ||
@@ -201,6 +220,7 @@ export function inspectLocalSessionSnapshot(
     )
       throw new Error('local session inspection: work lease ticket is stale or foreign');
     const expired = !ticket?.expires_at || Date.parse(ticket.expires_at) <= Date.now();
+
     const pending = items
       .filter((item) => item.issue_id !== null && item.observation === null)
       .map((item) => ({
@@ -208,11 +228,13 @@ export function inspectLocalSessionSnapshot(
         issue_id: item.issue_id,
         stage_id: item.request.stage_id,
       }));
+
     const evidence: InspectionEvidence = {
       journal_version: journal && { revision: journal.revision, digest: journal.digest },
       work_version: work && { revision: work.revision, digest: work.digest },
       ledger_version: ledger && { revision: ledger.revision, digest: ledger.digest },
     };
+
     return {
       schema: 'VidaLocalSessionInspection/v1',
       status: 'inspected',
@@ -233,5 +255,6 @@ export function inspectLocalSessionSnapshot(
       diagnosis: localSessionDiagnosis(evidence, lease !== null, expired, pending.length > 0),
     };
   };
+
   return db ? db.transaction(inspect).deferred() : inspect();
 }

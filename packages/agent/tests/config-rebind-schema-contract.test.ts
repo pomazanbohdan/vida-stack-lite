@@ -5,22 +5,29 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { expect, test } from 'bun:test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
 const parsedSchema: unknown = JSON.parse(
   readFileSync(path.resolve(here, '../schemas/config-rebind-operation.v1.schema.json'), 'utf8'),
 );
+
 if (parsedSchema === null || typeof parsedSchema !== 'object' || Array.isArray(parsedSchema))
   throw new Error('Configuration rebind schema must be a JSON object.');
+
 const validateOperation = new Ajv2020({ strict: true, allErrors: false }).compile(parsedSchema);
+
 const parsedSourceCorrectionSchema: unknown = JSON.parse(
   readFileSync(path.resolve(here, '../schemas/runtime-config-source-correction-repair.v1.schema.json'), 'utf8'),
 );
+
 if (
   parsedSourceCorrectionSchema === null ||
   typeof parsedSourceCorrectionSchema !== 'object' ||
   Array.isArray(parsedSourceCorrectionSchema)
 )
   throw new Error('Source correction schema must be a JSON object.');
+
 const validateSourceCorrection = new Ajv2020({ strict: true, allErrors: false }).compile(parsedSourceCorrectionSchema);
+
 if (
   !('$defs' in parsedSourceCorrectionSchema) ||
   parsedSourceCorrectionSchema.$defs === null ||
@@ -28,11 +35,13 @@ if (
   Array.isArray(parsedSourceCorrectionSchema.$defs)
 )
   throw new Error('Source correction definitions must be a JSON object.');
+
 const validateSourceCorrectionCiResult = new Ajv2020({ strict: true, allErrors: false }).compile({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $defs: parsedSourceCorrectionSchema.$defs,
   $ref: '#/$defs/ciResult',
 });
+
 const hash = 'a'.repeat(64);
 
 function inputSet() {
@@ -71,6 +80,7 @@ function operation(
     token: '123e4567-e89b-42d3-a456-426614174000',
     ...planOverrides,
   };
+
   return {
     schema: 'ConfigRebindOperation/v1',
     revision: 1,
@@ -209,6 +219,7 @@ test('source correction CI result keeps v1 cache-free and requires a valid cache
   ).toBe(true);
 
   expect(validateSourceCorrectionCiResult(ciResult('VidaCIDeliveryResult/v2'))).toBe(false);
+
   for (const version of ['latest', '1.4.3-beta.1', '01.4.3', '1.04.3']) {
     expect(
       validateSourceCorrectionCiResult({
@@ -217,6 +228,7 @@ test('source correction CI result keeps v1 cache-free and requires a valid cache
       }),
     ).toBe(false);
   }
+
   const cacheHit = dependencyCache('1.4.3');
   cacheHit.restore = 'hit';
   cacheHit.matched_key = `vida-bun-install-v1-linux-bun-1.4.2-${hash}`;

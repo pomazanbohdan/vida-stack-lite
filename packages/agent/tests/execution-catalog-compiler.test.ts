@@ -21,6 +21,7 @@ const binding: TestPlanBinding = {
     'catalog-t01-refuse-high-risk-security',
   ],
 };
+
 const validPlan = () => ({
   schema: 'TestPlan/v1',
   version: 1,
@@ -33,6 +34,7 @@ const validPlan = () => ({
 
 test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
   const plan = validateTestPlan(validPlan(), binding);
+
   const packet = {
     packet_id: binding.packet_id,
     test_plan_ref: {
@@ -42,6 +44,7 @@ test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
       task_contract_digest: plan.task_contract_digest,
     },
   };
+
   expect(packet.test_plan_ref).toEqual({
     work_id: plan.work_id,
     attempt: plan.attempt,
@@ -50,12 +53,15 @@ test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
   });
   expect(plan.task_contract_digest).toBe('a'.repeat(64));
   expect(Object.isFrozen(plan)).toBe(true);
+
   for (const field of ['work_id', 'attempt', 'packet_id', 'task_contract_digest'] as const) {
     const changed = validPlan();
+
     if (field === 'attempt') changed.attempt += 1;
     else changed[field] = field === 'task_contract_digest' ? 'b'.repeat(64) : 'other';
     expect(() => validateTestPlan(changed, binding)).toThrow(/binding/);
   }
+
   const unknown = validPlan();
   unknown.scenarios.push({ id: 'not-admitted', description: 'Not in the admitted set.' });
   expect(() => validateTestPlan(unknown, binding)).toThrow(/scenario/);
@@ -104,9 +110,13 @@ type Mutable<T> = T extends readonly (infer Item)[]
   : T extends object
     ? { -readonly [Key in keyof T]: Mutable<T[Key]> }
     : T;
+
 type ObligationActor = Mutable<WorkflowObligationActor>;
+
 type ObligationAssignment = Mutable<WorkflowObligationAssignment>;
+
 type ObligationStage = Mutable<WorkflowObligationStage>;
+
 type ObligationGraph = { obligations: ReturnType<typeof deriveWorkflowObligations>; stages: ObligationStage[] };
 
 const obligationActor = (
@@ -116,12 +126,14 @@ const obligationActor = (
   allowedEffects: ObligationActor['allowed_effects'],
   model = 'same-model',
 ): ObligationActor => ({ id, class: actorClass, model, capabilities, allowed_effects: allowedEffects });
+
 const plainAssignment = (actor: ObligationActor, suffix: string): ObligationAssignment => ({
   actor,
   task: `task/${suffix}`,
   role: `role/${suffix}`,
   profile: `profile/${suffix}`,
 });
+
 const gateAssignment = (
   contract: WorkflowObligationGate,
   actor: ObligationActor,
@@ -130,6 +142,7 @@ const gateAssignment = (
   ...plainAssignment(actor, suffix),
   contract,
 });
+
 const obligationStage = (
   id: string,
   kind: WorkflowStageKind,
@@ -146,7 +159,9 @@ function obligationGraph(risk: 'low' | 'high' = 'low'): ObligationGraph {
     effects: ['read', 'source_write', 'test_execute'],
     completion: 'artifact',
   });
+
   const high = risk === 'high';
+
   return {
     obligations,
     stages: [
@@ -274,20 +289,26 @@ function obligationGraph(risk: 'low' | 'high' = 'low'): ObligationGraph {
 
 function stageById(graph: ObligationGraph, id: string): ObligationStage {
   const stage = graph.stages.find((candidate) => candidate.id === id);
+
   if (!stage) throw new Error('missing fixture stage ' + id);
+
   return stage;
 }
+
 function assignmentByContract(graph: ObligationGraph, contract: string): ObligationAssignment {
   for (const stage of graph.stages)
     for (const assignment of stage.assignments) if (assignment.contract === contract) return assignment;
   throw new Error('missing fixture assignment ' + contract);
 }
+
 function renameObligationGraph(graph: ObligationGraph): ObligationGraph {
   const stageIds = new Map(graph.stages.map((stage, index) => [stage.id, `renamed-stage-${index}`]));
   const actorIds = new Map<string, string>();
+
   for (const stage of graph.stages)
     for (const assignment of stage.assignments)
       if (!actorIds.has(assignment.actor.id)) actorIds.set(assignment.actor.id, `renamed-actor-${actorIds.size}`);
+
   return {
     obligations: graph.obligations,
     stages: graph.stages.map((stage) => ({
@@ -317,6 +338,7 @@ test('catalog-t01-validate-structural-obligations-after-id-renaming', () => {
     expect(new Set(actors.map((actor) => actor.id)).size).toBe(actors.length);
     expect(() => validateObligations(graph)).not.toThrow();
   }
+
   expect(() => validateObligations(renameObligationGraph(obligationGraph('high')))).not.toThrow();
 });
 

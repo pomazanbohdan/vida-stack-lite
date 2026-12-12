@@ -16,6 +16,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const encoded = (bytes: Uint8Array) => ({
   base64: Buffer.from(bytes).toString('base64'),
   sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -32,6 +33,7 @@ async function withFixture(
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-effects-')));
   let succeeded = false;
+
   try {
     await mkdir(path.join(root, 'old/nested'), { recursive: true });
     await mkdir(path.join(root, 'old/empty'));
@@ -44,6 +46,7 @@ async function withFixture(
     const capture = captureConsumerConfiguration(request);
     const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
     const relocation = freezeConsumerRelocation(request, capture, identity);
+
     const record: ConsumerConfigurationOperation = {
       schema: 'ConsumerConfigurationOperation/v1',
       version: 1,
@@ -59,10 +62,12 @@ async function withFixture(
       progress: 'intent',
       relocation,
     };
+
     await body({ root, request, capture, record });
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (succeeded) expect(performance.now()).toBeLessThan(deadline);
   }
 }
@@ -70,12 +75,14 @@ async function withFixture(
 test('apply moves original file and ADS while retaining source and empty directories', async () => {
   await withFixture(async ({ root, request, capture }) => {
     const source = path.join(root, 'old/nested/a.txt');
+
     if (process.platform === 'win32') await writeFile(source + ':proof', 'stream');
     const plan = captureConsumerConfiguration(request).plan;
     expect(plan.binding).toBe(capture.plan.binding);
     const result = await applyConsumerConfiguration(request, plan.binding, plan.operation_id);
     expect(result.relocation).toEqual({ source_directories_retained: 3, source_empty_directories_retained: 2 });
     expect(await readFile(path.join(root, 'new/nested/a.txt'), 'utf8')).toBe('sentinel');
+
     if (process.platform === 'win32')
       expect(await readFile(path.join(root, 'new/nested/a.txt') + ':proof', 'utf8')).toBe('stream');
     expect(await Bun.file(source).exists()).toBe(false);
@@ -91,10 +98,12 @@ test('resume reconciles issued original at target', async () => {
     await mkdir(path.join(root, 'new/nested'));
     const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
     await rename(path.join(root, file.source), path.join(root, file.destination));
+
     const journal: ConsumerConfigurationOperation = {
       ...record,
       relocation: { ...relocation, inventory: [{ ...item, targetDirectories, files: [{ ...file, state: 'issued' }] }] },
     };
+
     await writeFile(path.join(root, '.agent/runtime-initialization.pending.v1.json'), JSON.stringify(journal) + '\n');
     const result = await resumeConsumerConfiguration(request, record.operation_id);
     expect(result.status).toBe('completed');
@@ -107,10 +116,12 @@ test('issued source remains unknown and unchanged', async () => {
     const relocation = record.relocation!;
     const item = relocation.inventory[0]!;
     const file = item.files[0]!;
+
     const journal: ConsumerConfigurationOperation = {
       ...record,
       relocation: { ...relocation, inventory: [{ ...item, files: [{ ...file, state: 'issued' }] }] },
     };
+
     const pending = Buffer.from(JSON.stringify(journal) + '\n');
     const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     await writeFile(slot, pending);
@@ -125,10 +136,12 @@ test('pending container requires a positive empty planned directory', async () =
   await withFixture(async ({ root, request, record }) => {
     const relocation = record.relocation!;
     const item = relocation.inventory[0]!;
+
     const journal: ConsumerConfigurationOperation = {
       ...record,
       relocation: { ...relocation, inventory: [{ ...item, pendingDirectory: 'new/empty' }] },
     };
+
     const pending = Buffer.from(JSON.stringify(journal) + '\n');
     const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     await writeFile(slot, pending);
@@ -151,10 +164,12 @@ test('same-byte foreign target and source-target collision are denied', async ()
     const access = requireSafeRepositoryAccess(root);
     await mkdir(path.join(root, 'new/nested'));
     const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
+
     const journal: ConsumerConfigurationOperation = {
       ...record,
       relocation: { ...relocation, inventory: [{ ...item, targetDirectories, files: [{ ...file, state: 'issued' }] }] },
     };
+
     const pending = Buffer.from(JSON.stringify(journal) + '\n');
     const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     await writeFile(slot, pending);

@@ -16,6 +16,7 @@ const outer: BaselineCoverageFunction = {
   bodyEndColumn: 29,
   complexity: 2,
 };
+
 const nested: BaselineCoverageFunction = {
   identity: 'src/nested.ts#inner',
   file: 'src/nested.ts',
@@ -27,6 +28,7 @@ const nested: BaselineCoverageFunction = {
   bodyEndColumn: 24,
   complexity: 3,
 };
+
 const unrelated: BaselineCoverageFunction = {
   identity: 'src/nested.ts#later',
   file: 'src/nested.ts',
@@ -46,6 +48,7 @@ test('actual Babel inventory and Istanbul instrumentation map named, arrow, and 
     'function host() { const inner = () => arrow(named() > 0); return inner(); }',
     '',
   ].join('\n');
+
   const inventory = functionInventory(source, 'src/fixture.ts');
   const instrumented = instrumentSource(path.resolve('/tmp/vida-agent-babel-mapping-fixture.ts'), source);
   const evidence = baselineFunctionEvidenceForSource('src/fixture.ts', inventory, instrumented.fileCoverage);
@@ -56,6 +59,7 @@ test('actual Babel inventory and Istanbul instrumentation map named, arrow, and 
     inventory.map((row) => row.identity),
   );
   assert.ok(evidence.every((row) => row.coverage === 0));
+
   for (const row of evidence) {
     assert.notEqual(row.istanbul_key, undefined);
     const mapped = instrumented.fileCoverage.fnMap[row.istanbul_key!];
@@ -85,6 +89,7 @@ test('one indexed pass maps nested same-line declarations and unrelated inventor
     },
     f: { 0: 0, 1: 4, 9: 1 },
   };
+
   assert.deepEqual(baselineFunctionEvidenceForSource('src/nested.ts', [nested, unrelated, outer], coverage), [
     {
       identity: nested.identity,
@@ -123,10 +128,12 @@ test('baseline mapping rejects body geometry mismatch and string-coordinate coll
     },
     f: { 0: 1 },
   };
+
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], coverage),
     /Published baseline function mapping is ambiguous: src\/nested\.ts#outer/u,
   );
+
   const stringCoordinate = {
     fnMap: {
       0: {
@@ -136,6 +143,7 @@ test('baseline mapping rejects body geometry mismatch and string-coordinate coll
     },
     f: { 0: 1 },
   };
+
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], stringCoordinate),
     /Published baseline function mapping is ambiguous: src\/nested\.ts#outer/u,
@@ -148,6 +156,7 @@ test('baseline source inventory must match the function map cardinality exactly'
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], missingFunction),
     /Published baseline function inventory is incomplete: src\/nested\.ts/u,
   );
+
   const unexpectedFunction = {
     fnMap: {
       0: {
@@ -161,6 +170,7 @@ test('baseline source inventory must match the function map cardinality exactly'
     },
     f: { 0: 1, 1: 1 },
   };
+
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], unexpectedFunction),
     /Published baseline function inventory is incomplete: src\/nested\.ts/u,
@@ -189,6 +199,7 @@ test('baseline mapping rejects missing files, maps, and ambiguous declarations',
       }),
     /Published baseline function mapping is ambiguous: src\/nested\.ts#outer/u,
   );
+
   const ambiguous = {
     fnMap: {
       0: {
@@ -202,6 +213,7 @@ test('baseline mapping rejects missing files, maps, and ambiguous declarations',
     },
     f: { 0: 1, 1: 1 },
   };
+
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer, nested], ambiguous),
     /Published baseline function mapping is ambiguous: src\/nested\.ts#outer/u,
@@ -224,6 +236,7 @@ test('baseline mapping rejects missing files, maps, and ambiguous declarations',
 
 test('baseline counters must exist as finite nonnegative safe integers', () => {
   const invalidCounters: unknown[] = ['1', 0.5, -1, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, undefined];
+
   for (const counter of invalidCounters) {
     assert.throws(
       () =>
@@ -239,6 +252,7 @@ test('baseline counters must exist as finite nonnegative safe integers', () => {
       /Published baseline function counter is invalid: src\/nested\.ts#outer/u,
     );
   }
+
   assert.throws(
     () =>
       baselineFunctionEvidenceForSource('src/nested.ts', [outer], {
@@ -279,6 +293,7 @@ test('statement entry coverage cannot replace a missing own-function counter', (
     statementMap: { 0: { start: { line: 1, column: 16 } } },
     s: { 0: 1 },
   };
+
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], coverage),
     /Published baseline function counter is invalid: src\/nested\.ts#outer/u,

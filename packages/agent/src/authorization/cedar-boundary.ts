@@ -21,43 +21,54 @@ import {
   type ProjectContext,
 } from '../config/project-context.js';
 import { assertLoadedRuntimeConfig, type AgentRuntimeConfig } from '../config/runtime-config.js';
+
 export interface ProjectAuthorizationResult {
   readonly decision: 'allow' | 'deny';
   readonly diagnostics: readonly string[];
   readonly receipt?: AuthorizationReceipt;
 }
+
 export type ProjectAuthorizer = (
   input: unknown,
   identity?: TrustedProjectIdentity,
   projectContext?: ProjectContext,
 ) => ProjectAuthorizationResult;
+
 function entity(type: string, id: string, attrs: Record<string, string>): EntityJson {
   return { uid: { type, id }, attrs, parents: [] };
 }
+
 function policySet(staticPolicies: string): PolicySet {
   return { staticPolicies };
 }
+
 function deny(diagnostics: readonly string[]): ProjectAuthorizationResult {
   return { decision: 'deny', diagnostics };
 }
+
 function reject(conditions: readonly boolean[], message: string): void {
   conditions.filter(Boolean).forEach(() => {
     throw new Error(message);
   });
 }
+
 export function validateCedarPolicySet(staticPolicies: string): {
   readonly valid: boolean;
   readonly diagnostics: readonly string[];
 } {
   const parsed = checkParsePolicySet({ staticPolicies });
   const failureResult = parsed as Extract<typeof parsed, { type: 'failure' }>;
+
   const failure = (): { valid: boolean; diagnostics: readonly string[] } => ({
     valid: false,
     diagnostics: failureResult.errors.map((error) => error.message),
   });
+
   const success = (): { valid: boolean; diagnostics: readonly string[] } => ({ valid: true, diagnostics: [] });
+
   return parsed.type === 'failure' ? failure() : success();
 }
+
 type AuthorizationParameters = readonly [
   unknown,
   TrustedProjectIdentity | undefined,
@@ -66,27 +77,34 @@ type AuthorizationParameters = readonly [
   string,
   string,
 ];
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
 function authorized(value: ProjectAuthorizationResult): ProjectAuthorizationResult {
   return value;
 }
+
 function deniedByError(message: string): ProjectAuthorizationResult {
   return deny([message]);
 }
+
 const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationParameters): ProjectAuthorizationResult => {
   const [input, identity, projectContext, trustedRepositoryRoot, staticPolicies, cedarSchema] = parameters;
   const request = validateAuthorizationRequest(input);
   const identityFields = identity ?? ({} as Partial<TrustedProjectIdentity>);
   const contextFields = projectContext ?? ({} as Partial<ProjectContext>);
+
   const identityValid = [
     identityFields.schema === 'TrustedProjectIdentity/v1',
     identityFields.source === 'authenticated-context',
   ].every(Boolean);
+
   const bindingValid =
     projectContext !== undefined &&
     (validateProjectContextBinding(projectContext!, requireAbsoluteRepositoryRoot(trustedRepositoryRoot)), true);
+
   const claimValid = [
     contextFields.repository_id === request.tenant,
     contextFields.repository_id === request.resourceTenant,
@@ -96,14 +114,18 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
     request.registryHash === contextFields.registry_hash,
     identityFields.registry_hash === contextFields.registry_hash,
   ].every(Boolean);
+
   const operationValid = [request.action === 'read', request.operationHash !== undefined].some(Boolean);
+
   const identityClaimsValid = [
     identityFields.principal === request.principal,
     identityFields.role === request.role,
     identityFields.tenant === request.tenant,
     identityFields.project === request.project,
   ].every(Boolean);
+
   const valid = [identityValid, bindingValid, claimValid, operationValid, identityClaimsValid].every(Boolean);
+
   const execute = (): ProjectAuthorizationResult => {
     const result: AuthorizationAnswer = isAuthorized({
       principal: { type: 'User', id: request.principal },
@@ -121,16 +143,19 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
         }),
       ],
     });
+
     const successful = result.type !== 'failure';
     const successResult = result as Extract<AuthorizationAnswer, { type: 'success' }>;
     const allowed = [successful, successResult.response?.decision === 'allow'].every(Boolean);
     const decisionId = 'cedar-' + canonicalJsonDigest(request).slice(0, 24);
     const receipt = toAuthorizationReceipt(request, decisionId, new Date().toISOString());
     const failureResult = result as Extract<AuthorizationAnswer, { type: 'failure' }>;
+
     const diagnostics = [
       () => failureResult.errors.map((error) => error.message),
       () => successResult.response.diagnostics.reason,
     ][Number(successful)]!();
+
     return allowed
       ? {
           decision: 'allow',
@@ -139,9 +164,12 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
         }
       : deny(diagnostics);
   };
+
   const factories = [() => deny(['authorization claims do not satisfy the configured project boundary']), execute];
+
   return factories[Number(valid)]!();
 }, errorMessage);
+
 export function authorizeProject(
   input: unknown,
   identity: TrustedProjectIdentity | undefined,
@@ -159,6 +187,7 @@ export function authorizeProject(
     cedarSchema,
   ]).match(authorized, deniedByError);
 }
+
 export function createConfiguredProjectAuthorizer(
   repositoryRoot: string,
   config: AgentRuntimeConfig,
@@ -168,9 +197,11 @@ export function createConfiguredProjectAuthorizer(
   const policy = config.authorization.cedar.policy;
   const cedarSchema = config.authorization.cedar.schema_text;
   assertConfiguredCedarPolicy(policy, cedarSchema);
+
   return (input, identity, projectContext) =>
     authorizeProject(input, identity, projectContext, root, policy, cedarSchema);
 }
+
 export function assertConfiguredCedarPolicy(policy: string, cedarSchema: string): void {
   const parsedPolicy = checkParsePolicySet({ staticPolicies: policy });
   reject([parsedPolicy.type === 'failure'], 'configured Cedar policy is invalid');

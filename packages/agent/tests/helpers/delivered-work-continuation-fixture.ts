@@ -33,6 +33,7 @@ type DigestOptions = {
   workspaceId?: string;
   integrationsDigest?: string;
 };
+
 type ContinuationFixtureOptions = {
   queued?: boolean;
   uncertain?: boolean;
@@ -62,6 +63,7 @@ type ContinuationFixtureOptions = {
   nativeSessionHandle?: string;
   runId?: string;
 };
+
 function journalVersion(value: unknown): { revision: number; digest: string } {
   if (
     !isPlainRecord(value) ||
@@ -71,10 +73,13 @@ function journalVersion(value: unknown): { revision: number; digest: string } {
     typeof value.digest !== 'string'
   )
     throw Error('Fixture journal version is missing or malformed');
+
   return { revision: value.revision, digest: value.digest };
 }
+
 export const sourceScope = (entries: ScopedSourceSnapshot['entries']): ScopedSourceSnapshot => {
   const body: Omit<ScopedSourceSnapshot, 'digest'> = { schema: 'ScopedSourceSnapshot/v1', entries };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 };
 
@@ -118,6 +123,7 @@ function closedTransition({
     native_self_attestation_digest: '0'.repeat(64),
     runtime_accepted: false,
   };
+
   return {
     status: 'closed_config_transition_proven',
     operation_id: 'config-delivery-1',
@@ -139,11 +145,14 @@ export function requestFixture({
 }: DigestOptions = {}): ContinuationRequest {
   const scope = sourceScope([{ path: 'packages/agent/src/work.ts', exists: true, bytes: 4, sha256: '1'.repeat(64) }]);
   const originalTransition = closedTransition({ priorConfigDigest, targetConfigDigest, projectIds, workspaceId });
+
   const body: ClosedTransition['transition'] = {
     ...originalTransition.transition,
     source_snapshot_digest: scope.digest,
   };
+
   const transition = { ...originalTransition, transition: body, transition_digest: canonicalJsonDigest(body) };
+
   const actionRequest: import('../../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest = {
     schema: 'VidaSessionRequest/v1',
     run_id: 'run-1',
@@ -157,6 +166,7 @@ export function requestFixture({
     scope_digest: scope.digest,
     bindings_manifest_ref: '3'.repeat(64),
   };
+
   const action: import('../../src/orchestration/delivered-work-continuation.ts').ConfiguredFrontierContinuationAction =
     {
       schema: 'DeliveredWorkContinuationAction/v1',
@@ -169,6 +179,7 @@ export function requestFixture({
       target_config_digest: transition.transition.target_config_digest,
       request: actionRequest,
     };
+
   return {
     schema: 'DeliveredWorkContinuationRequest/v1',
     identity: {
@@ -203,9 +214,11 @@ export function requestFixture({
 export const fixtureWorkspace = '9'.repeat(64);
 export const runtimeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 let fixtureRepositoryRoot: string | undefined;
+
 export function continuationFixtureRepositoryRoot(): string {
   if (fixtureRepositoryRoot) return fixtureRepositoryRoot;
   const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-config-'));
+
   for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
     copyFileSync(path.join(runtimeRoot, file), path.join(root, file));
   const policyRoot = path.join(root, 'docs', 'agent-instructions');
@@ -215,18 +228,23 @@ export function continuationFixtureRepositoryRoot(): string {
     path.join(policyRoot, 'documentation-policy.v1.json'),
   );
   fixtureRepositoryRoot = root;
+
   return root;
 }
+
 let fixtureSeedConfig: AgentRuntimeConfig | undefined;
+
 export function continuationFixtureConfig(): AgentRuntimeConfig {
   return (fixtureSeedConfig ??= loadRuntimeConfig(continuationFixtureRepositoryRoot()));
 }
+
 const fixtureIdentity: WorkIdentity = {
   repository_id: 'vida-agent',
   project_ids: ['agent'],
   integrations_digest: '6'.repeat(64),
   work_id: 'work-1',
 };
+
 const fixtureRoots: string[] = [];
 const fixtureDatabases: Database[] = [];
 const closedFixtureDatabases = new WeakSet<Database>();
@@ -283,6 +301,7 @@ function historicalJournalItem(
     scope_digest: sourceScope.digest,
     bindings_manifest_ref: '2'.repeat(64),
   };
+
   return { request, issue_id: '22222222-2222-4222-8222-222222222222', observation: null };
 }
 
@@ -302,24 +321,30 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
     priorConfigDigest = '5'.repeat(64),
     intakeArtifacts = [],
   } = options;
+
   const root = suppliedRoot ?? mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-')),
     config = suppliedConfig ?? continuationFixtureConfig(),
     identity = suppliedIdentity ?? fixtureIdentity,
     workspaceId = suppliedWorkspaceId ?? fixtureWorkspace;
+
   const threadId = options.nativeSessionHandle ?? 'fixture-thread',
     runId = options.runId ?? 'run-fixture';
+
   fixtureRoots.push(root);
   const db = new Database(databasePath ?? path.join(root, 'host.db'), { create: true, strict: true });
   fixtureDatabases.push(db);
   let databaseClosed = false;
+
   const closeDatabase = () => {
     if (databaseClosed || closedFixtureDatabases.has(db)) return;
     db.close();
     databaseClosed = true;
     closedFixtureDatabases.add(db);
     const index = fixtureDatabases.indexOf(db);
+
     if (index >= 0) fixtureDatabases.splice(index, 1);
   };
+
   const principal = 'fixture:delivered-work-continuation',
     maintenancePrincipal = 'fixture:maintenance',
     maintenanceVerifier: MaintenanceReleaseVerifier = {
@@ -356,6 +381,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       undefined,
       continuationVerifier,
     );
+
   const maintenanceBinding: MaintenanceFenceBinding = {
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: identity.project_ids,
@@ -366,11 +392,14 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
     closure_digest: 'd'.repeat(64),
     bundle_digest: 'e'.repeat(64),
   };
+
   const maintenance = store.acquireMaintenanceFence(maintenanceBinding);
   await store.releaseMaintenanceFence(maintenance);
+
   const originalSource =
     suppliedOriginalSource ?? sourceScope([{ path: 'src/task.ts', exists: true, bytes: 4, sha256: '1'.repeat(64) }]);
   // Admit real scope metadata, not an approval or a successful historical receipt.
+
   const scopeArtifact = options.lifecycleScopeReference
     ? {
         schema: 'ImplementationScope/v1',
@@ -392,12 +421,15 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         created_at: new Date().toISOString(),
       }
     : null;
+
   const scopeBytes = scopeArtifact === null ? null : canonicalJson(scopeArtifact);
+
   if (scopeArtifact !== null && scopeBytes !== null) {
     if (!validateImplementationScope(scopeArtifact)) throw new Error('Invalid fixture implementation scope');
     mkdirSync(path.join(root, '.agent'), { recursive: true });
     writeFileSync(path.join(root, '.agent/scope.json'), scopeBytes, { flag: 'wx' });
   }
+
   const binding: WorkState['binding'] = {
       repository_id: identity.repository_id,
       project_ids: [...identity.project_ids],
@@ -455,6 +487,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       blocked_resources: [],
       created_at: now,
     };
+
   const lifecycle: WorkState['lifecycle'] = {
     ...lifecycleFor(binding),
     references:
@@ -480,6 +513,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
             },
           ],
   };
+
   store.compareAndSwapHostState({
     expectedWork: null,
     expectedLedger: null,
@@ -526,10 +560,13 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       retirements: [],
     },
   });
+
   if (options.completedAttempt) {
     const active = store.readHostStateSnapshot(identity);
+
     if (!active.work?.lease || !active.workVersion || !active.ledgerVersion)
       throw Error('Active continuation attempt fixture state missing');
+
     const claimed = store.claimWorkflowAttempt({
       identity,
       expectedWork: active.workVersion,
@@ -540,8 +577,10 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       requestDigest: '4'.repeat(64),
       lease: active.work.lease,
     });
+
     store.completeWorkflowAttempt(claimed, { summary: 'Retained original implementation result.' });
   }
+
   let peer:
     | {
         identity: WorkIdentity;
@@ -550,9 +589,12 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         claim: CoordinationClaim;
       }
     | undefined;
+
   if (options.disjointPeer) {
     const before = store.readHostStateSnapshot(identity);
+
     if (!before.work || !before.ledger || !before.ledgerVersion) throw Error('Disjoint peer needs its original owner');
+
     const peerIdentity = { ...identity, work_id: identity.work_id + '-peer' },
       peerResource = 'execution:' + peerIdentity.work_id,
       peerTicket: CoordinationTicket = {
@@ -574,6 +616,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         thread_id: peerTicket.thread_id,
         resources: [peerResource],
       };
+
     const peerSnapshot = store.compareAndSwapHostState({
       expectedWork: null,
       expectedLedger: before.ledgerVersion,
@@ -602,9 +645,12 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         claims: [...before.ledger.claims, peerClaim],
       },
     });
+
     peer = { identity: peerIdentity, snapshot: peerSnapshot, ticket: peerTicket, claim: peerClaim };
   }
+
   let journalItem = historicalJournalItem(originalSource, runId, workflowId);
+
   if (options.capturedPending)
     journalItem = {
       ...journalItem,
@@ -628,6 +674,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         evidence_refs: [],
       },
     };
+
   const initialJournal = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspaceId,
@@ -639,6 +686,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
     items: options.journalItemsBeforeCapture?.([journalItem]) ?? [journalItem],
     completed: [],
   };
+
   db.exec(
     'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
@@ -650,9 +698,12 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
     canonicalJson(initialJournal),
     canonicalJsonDigest(initialJournal),
   );
+
   if (queued) {
     const before = store.readHostStateSnapshot(identity);
+
     if (!before.work || !before.ledger) throw Error('Seeded Host state missing');
+
     const nextWork: WorkState = {
         ...before.work,
         revision: before.work.revision + 1,
@@ -677,6 +728,7 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
           },
         ],
       };
+
     store.compareAndSwapHostState({
       expectedWork: before.workVersion,
       expectedLedger: before.ledgerVersion,
@@ -685,9 +737,12 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       nextLedger,
     });
   }
+
   const beforeRelease = store.readHostStateSnapshot(identity);
+
   if (!beforeRelease.work || !beforeRelease.ledger || !beforeRelease.workVersion || !beforeRelease.ledgerVersion)
     throw Error('Seeded release Host state missing');
+
   const row = journalVersion(
       db
         .query(
@@ -707,13 +762,18 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
           'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.',
       },
     };
+
   const currentTicket = beforeRelease.ledger.tickets.find((entry) => entry.status === 'active');
+
   if (!currentTicket) throw Error('Original ticket missing');
+
   const currentClaim = beforeRelease.ledger.claims.find(
     (entry) => entry.ticket_id === currentTicket.ticket_id && entry.status === 'active',
   );
+
   if (!currentClaim) throw Error('Original claim missing');
   const releaseTime = new Date().toISOString();
+
   const ledgerAfter: CoordinationLedger = {
     ...beforeRelease.ledger,
     revision: beforeRelease.ledger.revision + 1,
@@ -744,7 +804,9 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       },
     ],
   };
+
   const projectId = requireContinuationProjectId(identity);
+
   const bodyBytes = Buffer.from('{"schema":"VidaSessionObservation/v1","status":"reported_complete"}\n'),
     captureInput: Parameters<HostStateStore['captureHistoricalTerminalSynthesisAndRelease']>[0] = {
       schema: 'HistoricalTerminalSynthesisCapture/v1',
@@ -787,8 +849,10 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
         ],
       },
     };
+
   options.beforeCapture?.(captureInput, store, db);
   const capture = store.captureHistoricalTerminalSynthesisAndRelease(captureInput).receipt;
+
   return {
     root,
     db,
@@ -825,10 +889,13 @@ export function continuationRequestFor(
   options: ContinuationRequestOptions = {},
 ): ContinuationRequest {
   const state = f.store.readHostStateSnapshot(f.identity);
+
   if (!state.work || !state.workVersion || !state.ledgerVersion || !state.work.execution.run_id)
     throw Error('Current continuation Host state missing');
   const pointer = f.capture.request.user_request_pointer;
+
   if (typeof pointer !== 'string') throw Error('Original request pointer missing');
+
   const journalRow = journalVersion(
       f.db
         .query(
@@ -873,6 +940,7 @@ export function continuationRequestFor(
       request: actionRequest,
     },
     changes = compareScopedSourceSnapshots(f.originalSource, currentSourceScope);
+
   return {
     ...base,
     identity: f.identity,
@@ -892,27 +960,36 @@ export function continuationRequestFor(
 
 function requireContinuationProjectId(identity: WorkIdentity): string {
   const projectId = identity.project_ids[0];
+
   if (!projectId) throw new Error('Continuation fixture requires a project identity.');
+
   return projectId;
 }
 
 export function trackContinuationFixtureRoot(root: string) {
   fixtureRoots.push(root);
+
   return root;
 }
 
 // Exact absolute roots in this set have an explicit retained disposition, not a future deletion retry.
 const uncertainFixtureRoots = new Set<string>();
+
 process.once('exit', () => {
   const root = fixtureRepositoryRoot;
+
   if (!root || uncertainFixtureRoots.has(path.resolve(root))) return;
+
   try {
     const stat = lstatSync(root, { throwIfNoEntry: false });
+
     if (!stat) return;
+
     if (!stat.isDirectory() || stat.isSymbolicLink()) return;
     const resolved = realpathSync(root);
     const parent = realpathSync(tmpdir());
     const relative = path.relative(parent, resolved);
+
     if (relative === '' || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep))
       return;
     rmSync(resolved, { recursive: true, force: true });
@@ -924,32 +1001,41 @@ process.once('exit', () => {
     }
   }
 });
+
 export function retainContinuationFixtureRoot(root: string) {
   uncertainFixtureRoots.add(path.resolve(root));
 }
 
 export function cleanupContinuationFixtures() {
   const errors: unknown[] = [];
+
   const retainRootsForDatabase = (database: Database): void => {
     let filename: string;
+
     try {
       filename = path.resolve(database.filename);
     } catch (error) {
       for (const root of fixtureRoots) uncertainFixtureRoots.add(path.resolve(root));
       errors.push(error);
+
       return;
     }
+
     let matched = false;
+
     for (const root of fixtureRoots) {
       const resolvedRoot = path.resolve(root);
       const relative = path.relative(resolvedRoot, filename);
+
       if (relative !== '' && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) {
         uncertainFixtureRoots.add(resolvedRoot);
         matched = true;
       }
     }
+
     if (!matched) for (const root of fixtureRoots) uncertainFixtureRoots.add(path.resolve(root));
   };
+
   const removeTrackedRoot = (root: string): void => {
     for (let index = fixtureRoots.length - 1; index >= 0; index -= 1)
       if (path.resolve(fixtureRoots[index] ?? '') === root) fixtureRoots.splice(index, 1);
@@ -962,10 +1048,12 @@ export function cleanupContinuationFixtures() {
       retainRootsForDatabase(database);
       errors.push(error);
     }
+
     try {
       database.close();
       closedFixtureDatabases.add(database);
       const index = fixtureDatabases.indexOf(database);
+
       if (index >= 0) fixtureDatabases.splice(index, 1);
     } catch (error) {
       retainRootsForDatabase(database);
@@ -974,9 +1062,11 @@ export function cleanupContinuationFixtures() {
   }
 
   let parents: string[] | undefined;
+
   try {
     const scratchPath = path.join(runtimeRoot, '.tmp'),
       scratchStat = lstatSync(scratchPath, { throwIfNoEntry: false });
+
     parents = [
       realpathSync(tmpdir()),
       ...(scratchStat?.isDirectory() && !scratchStat.isSymbolicLink() ? [realpathSync(scratchPath)] : []),
@@ -985,6 +1075,7 @@ export function cleanupContinuationFixtures() {
     for (const root of fixtureRoots) uncertainFixtureRoots.add(path.resolve(root));
     errors.push(error);
   }
+
   for (const root of new Set(fixtureRoots.map((value) => path.resolve(value)))) {
     if (uncertainFixtureRoots.has(root)) {
       try {
@@ -992,27 +1083,35 @@ export function cleanupContinuationFixtures() {
       } catch (error) {
         errors.push(error);
       }
+
       removeTrackedRoot(root);
       continue;
     }
+
     try {
       if (!parents) {
         uncertainFixtureRoots.add(root);
         removeTrackedRoot(root);
         continue;
       }
+
       const stat = lstatSync(root, { throwIfNoEntry: false });
+
       if (!stat) {
         removeTrackedRoot(root);
         continue;
       }
+
       const resolved = realpathSync(root);
+
       const owned = parents.some((parent) => {
         const relative = path.relative(parent, resolved);
+
         return (
           relative !== '' && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)
         );
       });
+
       if (!stat.isDirectory() || stat.isSymbolicLink() || !owned)
         throw new Error('Continuation fixture cleanup target is outside the owned temporary roots');
       rmSync(resolved, { recursive: true, force: true });
@@ -1023,6 +1122,7 @@ export function cleanupContinuationFixtures() {
       errors.push(error);
     }
   }
+
   if (errors.length)
     throw new AggregateError(errors, 'Continuation fixture cleanup failed; uncertain roots were retained');
 }

@@ -10,11 +10,13 @@ const script = path.join(root, 'tooling/crap-gate.ts');
 
 function expectedSourceBinding(file: string): { path: string; byte_length: number; sha256: string } {
   const bytes = readFileSync(path.join(root, file));
+
   return { path: file, byte_length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 test('native CRAP inventory returns static function identities without numeric qualification', () => {
   const file = 'src/contracts/canonical-json-core.ts';
+
   const result = spawnSync(process.execPath, [script, '--inventory', file], {
     cwd: root,
     encoding: 'utf8',
@@ -22,6 +24,7 @@ test('native CRAP inventory returns static function identities without numeric q
     maxBuffer: 1024 * 1024,
     env: { ...process.env, BUN_OPTIONS: '' },
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(0);
@@ -54,6 +57,7 @@ test('native CRAP inventory returns static function identities without numeric q
 
 test('native CRAP inventory binds each selected source to its own bytes and function rows', () => {
   const files = ['src/contracts/canonical-json-core.ts', 'src/contracts/envelopes.ts'];
+
   const result = spawnSync(process.execPath, [script, '--inventory', ...files], {
     cwd: root,
     encoding: 'utf8',
@@ -61,12 +65,14 @@ test('native CRAP inventory binds each selected source to its own bytes and func
     maxBuffer: 1024 * 1024,
     env: { ...process.env, BUN_OPTIONS: '' },
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(0);
   const output: unknown = JSON.parse(result.stdout);
   expect(output).toHaveProperty('files', files.map(expectedSourceBinding));
   expect(output).toHaveProperty('sources', files);
+
   for (const file of files)
     expect(output).toHaveProperty('functions', expect.arrayContaining([expect.objectContaining({ file })]));
 });
@@ -81,7 +87,9 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
     'src/config/clean-initialization-admission.ts',
     'bin/init-core.ts',
   ];
+
   const command = process.platform === 'win32' ? process.execPath : '/bin/sh';
+
   const args =
     process.platform === 'win32'
       ? [script, '--inventory', ...files]
@@ -94,6 +102,7 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
           '--inventory',
           ...files,
         ];
+
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
@@ -101,6 +110,7 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
     maxBuffer: 1024 * 1024,
     env: { ...process.env, BUN_OPTIONS: '' },
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(0);
@@ -112,6 +122,7 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
     sources: files,
     files: files.map(expectedSourceBinding),
   });
+
   if (process.platform !== 'win32') {
     const closed = spawnSync(
       '/bin/sh',
@@ -126,6 +137,7 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
       ],
       { cwd: root, encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, env: { ...process.env, BUN_OPTIONS: '' } },
     );
+
     expect(closed.error).toBeUndefined();
     expect(closed.signal).toBeNull();
     expect(closed.stdout).toBe('{');
@@ -146,6 +158,7 @@ test('native CRAP inventory denies duplicate or foreign sources and unsupported 
       maxBuffer: 1024 * 1024,
       env: { ...process.env, BUN_OPTIONS: '' },
     });
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(1);
@@ -166,6 +179,7 @@ const lifecycleReview = 'e9629b3c45cde992ef688af33b2538c7e3a67391';
 const contractsReview = '386bf6c9b576e8e43c903155513358b403468179';
 const dispositionReview = '892523d2a83edc6e21d7a05d6e9cca902aab6f44';
 const cacheDispositionReview = '72c6dc3b29f9ad9f3960d82ab89bbb5d846ea2bd';
+
 test.each([
   ['main-cedar', '0'.repeat(40), 'pinned published reviewed budget commit'],
   ['main-config', reviewed, 'outside the pinned independent source-lineage review'],
@@ -190,6 +204,7 @@ test.each([
     maxBuffer: 1024 * 1024,
     env: { ...process.env, BUN_OPTIONS: '' },
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(1);
@@ -220,6 +235,7 @@ test.each([
       VIDA_BUN_COVERAGE_REPORT: path.join(root, 'coverage', 'missing-scoped-review-control.json'),
     },
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(1);

@@ -12,11 +12,13 @@ test('captured module union binds a shared Source/tool once and rejects conflict
   const shared = { path: 'bin/shared.ts', sha256: sha256('shared Source/tool bytes') };
   const selectedTest = { path: 'tests/fixture.test.ts', sha256: sha256('test bytes') };
   const tool = { path: 'tooling/fixture.ts', sha256: sha256('tool bytes') };
+
   const inputs = {
     sources: [shared],
     test_inputs: [selectedTest],
     tool_inputs: [tool, { ...shared }],
   };
+
   expect(capturedModuleInputs(inputs)).toEqual([shared, selectedTest, tool]);
   expect(() =>
     capturedModuleInputs({ ...inputs, tool_inputs: [tool, { ...shared, sha256: sha256('foreign bytes') }] }),
@@ -30,12 +32,14 @@ async function captureTest(
 ): Promise<void> {
   const root = mkdtempSync(path.join(tmpdir(), 'coverage-import-boundary-'));
   let passed = false;
+
   try {
     const write = (file: string, bytes: string | Buffer): void => {
       const target = path.join(root, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, bytes);
     };
+
     for (const file of coverageToolInputs) write(file, 'inert captured tool input\n');
     write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
     write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
@@ -44,12 +48,15 @@ async function captureTest(
     write('templates/fixture.yaml', 'fixture: true\n');
     write('instructions/fixture.md', 'fixture\n');
     const file = `tests/fixture.test.${extension}`;
+
     if (guide) {
       write('TESTING.md', guide.bytes);
       write(guide.reader, 'export const inertReader = true;\n');
       source = `import './${path.basename(guide.reader)}';\n` + source;
     }
+
     write(file, source);
+
     const inputs = await coverageInputs(
       root,
       guide
@@ -61,15 +68,18 @@ async function captureTest(
           }
         : 'current',
     );
+
     expect(inputs.tests).toEqual([file]);
     expect(inputs.input_bytes[file]).toEqual(Buffer.from(source));
     expect(inputs.test_inputs.find((input) => input.path === file)?.sha256).toBe(sha256(source));
+
     if (guide) {
       expect(inputs.tool_inputs.find((input) => input.path === 'TESTING.md')?.sha256).toBe(
         guide.captured ? sha256(guide.bytes) : undefined,
       );
       expect(inputs.input_bytes['TESTING.md']).toEqual(guide.captured ? Buffer.from(guide.bytes) : undefined);
     }
+
     passed = true;
   } catch (error) {
     // Capture denial is terminal and has no running test subject or Runtime state.

@@ -39,11 +39,13 @@ const repositoryIdsByConfiguration = new Map<string, string>();
 export function openCustodyFixture(prefix = 'service-capability-'): ServiceCustodyFixture {
   const { root, workspaceId } = openRepositoryFixture(prefix);
   const relative = '.vida/service-custody.sqlite';
+
   try {
     const admission = acquireStorageReadAdmission(root, workspaceId, relative);
     admission.close();
     const prepared = new Database(path.join(root, relative));
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       prepared.exec(serviceCustodyFixtureSql);
     } catch (error) {
@@ -54,6 +56,7 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
         [
           () => {
             prepared.close();
+
             return undefined;
           },
         ],
@@ -62,8 +65,10 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
     }
     // Assert only the Subject's open contract after independent preparation.
     // Filesystem, admission and raw SQLite setup failures remain runtime errors.
+
     const database = expectReturned(() => openServiceOperationDatabase(root, relative, workspaceId));
     expect(database).toBeInstanceOf(Database);
+
     try {
       // The Subject returns a writable custody connection. Check that capability
       // with a zero-row write before independent fixture controls use the handle.
@@ -73,6 +78,7 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
         [
           () => {
             closeServiceOperationDatabase(database);
+
             return undefined;
           },
         ],
@@ -80,6 +86,7 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
       );
       throw error;
     }
+
     return { root, workspaceId, relative, database };
   } catch (error) {
     console.error('Retained failed custody fixture preparation: ' + root);
@@ -89,17 +96,20 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
 
 function openRepositoryFixture(prefix: string): { readonly root: string; readonly workspaceId: string } {
   const root = mkdtempSync(path.join(tmpdir(), prefix));
+
   try {
     const configured = configuredTestContext();
     copyRepositoryConfiguration(root, configured.repositoryRoot);
     mkdirSync(path.join(root, '.vida'));
     const configuration = readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8');
     let repositoryId = repositoryIdsByConfiguration.get(configuration);
+
     if (repositoryId === undefined) {
       repositoryId = configured.config.repository.repository_id;
       repositoryIdsByConfiguration.clear();
       repositoryIdsByConfiguration.set(configuration, repositoryId);
     }
+
     return { root, workspaceId: deriveWorkspaceId(repositoryId, root) };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });

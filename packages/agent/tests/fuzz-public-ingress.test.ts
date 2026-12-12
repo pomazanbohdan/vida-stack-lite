@@ -25,6 +25,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
       registryHash: 'a'.repeat(64),
       operationHash: 'a'.repeat(64),
     };
+
     assert.deepEqual(structuredClone(expectReturned(() => validateAuthorizationRequest(request))), request);
     assertProperty(
       fc.property(
@@ -45,17 +46,21 @@ describe('deterministic public-ingress fuzz boundaries', () => {
       fc.string({ maxLength: 32 }),
       fc.constantFrom(0.5, -1.25),
     );
+
     const key = fc.string({ maxLength: 16 });
+
     const shallow = fc.oneof(
       scalar,
       fc.array(scalar, { maxLength: 8 }),
       fc.dictionary(key, scalar, { maxKeys: 8, noNullPrototype: true }),
     );
+
     const valid = fc.oneof(
       shallow,
       fc.array(shallow, { maxLength: 8 }),
       fc.dictionary(key, shallow, { maxKeys: 8, noNullPrototype: true }),
     );
+
     assertProperty(
       fc.property(valid, (value) => {
         expect(() => assertCanonicalJsonValue(value)).not.toThrow();
@@ -97,6 +102,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
     assertProperty(
       fc.property(unknownValue, fc.integer({ min: 0, max: validators.length - 1 }), (value, index) => {
         const result = outcome(() => validators[index]!(value));
+
         if (result.returned) {
           assert.ok(
             result.value !== null && typeof result.value === 'object',
@@ -104,6 +110,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
           );
           const wireValue: unknown = result.value;
           expect(wireValue).toEqual(value);
+
           if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
         }
       }),

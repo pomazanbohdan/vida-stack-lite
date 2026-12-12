@@ -38,6 +38,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function jsonPointer(path: readonly PropertyKey[]): string {
   if (path.length === 0) return '/model';
+
   return `/model/${path.map((part) => String(part).replaceAll('~', '~0').replaceAll('/', '~1')).join('/')}`;
 }
 
@@ -47,12 +48,15 @@ function isMissingModelIssue(issue: ZodIssue): boolean {
 
 function missingModelPointers(issue: ZodIssue): string[] {
   if (isMissingModelIssue(issue)) return [jsonPointer(issue.path)];
+
   if (issue.code !== 'invalid_union') return [];
 
   const possible = issue.errors
     .filter((branch) => branch.length > 0 && branch.every(isMissingModelIssue))
     .map((branch) => new Set(branch.map((detail) => jsonPointer([...issue.path, ...detail.path]))));
+
   const [first, ...alternatives] = possible;
+
   return first ? [...first].filter((pointer) => alternatives.every((branch) => branch.has(pointer))) : [];
 }
 
@@ -65,27 +69,34 @@ function validateLegacyProjectIdMap(
   const seenTargets = new Set<string>();
   const normalized: Record<string, string> = {};
   const issues: SetupInputIssue[] = [];
+
   for (const [legacyId, projectId] of entries) {
     const pointer = `/legacyProjectIdMap/${legacyId.replaceAll('~', '~0').replaceAll('/', '~1')}`;
+
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(legacyId)) {
       issues.push({ pointer, message: 'legacy project id must be a valid identifier' });
       continue;
     }
+
     if (typeof projectId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(projectId)) {
       issues.push({ pointer, message: 'mapped project id must be a valid identifier' });
       continue;
     }
+
     if (projectIds && !projectIds.has(projectId)) {
       issues.push({ pointer, message: 'mapped project id must exist in the product model' });
       continue;
     }
+
     if (seenTargets.has(projectId)) {
       issues.push({ pointer, message: 'mapped project ids must be unique' });
       continue;
     }
+
     seenTargets.add(projectId);
     normalized[legacyId] = projectId;
   }
+
   return issues.length > 0 ? { issues } : { value: normalized, issues };
 }
 
@@ -117,12 +128,15 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
     missing.add('/model');
   } else {
     const parsed = productModelSchema.safeParse(draft.model, { reportInput: true });
+
     if (parsed.success) {
       model = parsed.data;
     } else {
       let hasInvalidModelIssue = false;
+
       for (const issue of parsed.error.issues) {
         const pointers = missingModelPointers(issue);
+
         if (pointers.length > 0) {
           pointers.forEach((pointer) => missing.add(pointer));
         } else if (
@@ -139,6 +153,7 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
           issues.push({ pointer: jsonPointer(issue.path), message: issue.message });
         }
       }
+
       if (hasInvalidModelIssue) return { status: 'refused', reason: 'invalid_model', issues };
     }
   }
@@ -160,15 +175,18 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
       draft.legacyProjectIdMap,
       model ? new Set(model.projects.map((project) => project.project_id)) : undefined,
     );
+
     if (checkedMap.issues.length > 0) {
       return { status: 'refused', reason: 'invalid_legacy_project_id_map', issues: checkedMap.issues };
     }
+
     legacyProjectIdMap = checkedMap.value;
   }
 
   if (projectRoot === undefined || model === undefined || reconcile === undefined) {
     return { status: 'missing', pointers: [...missing] };
   }
+
   return {
     status: 'ready',
     input: {

@@ -20,6 +20,7 @@ export function environmentPath(
   const key = Object.keys(environment)
     .filter((candidate) => candidate.toUpperCase() === 'PATH')
     .sort()[0];
+
   return key === undefined ? '' : (environment[key] ?? '');
 }
 
@@ -31,19 +32,24 @@ export function prependEnvironmentPath(
 ): Record<string, string | undefined> {
   const next = { ...environment };
   const current = environmentPath(environment, platform);
+
   if (platform === 'win32') {
     for (const key of Object.keys(next)) {
       if (key.toUpperCase() === 'PATH') delete next[key];
     }
   }
+
   const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
   next.PATH = `${directory}${delimiter}${current}`;
+
   return next;
 }
 
 /** Copies the environment without Git checkout and index overrides. */
 export function isolatedToolEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const isolated = { ...env };
+
   for (const key of redirectedGitEnvironment) delete isolated[key];
+
   return isolated;
 }

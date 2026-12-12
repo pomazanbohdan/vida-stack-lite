@@ -29,8 +29,10 @@ export type QualityGitSnapshot = Readonly<{
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 const MAX_BLOBS = 100_000;
 const hash = (bytes: Uint8Array, algorithm = 'sha256') => createHash(algorithm).update(bytes).digest('hex');
+
 const isMode = (value: unknown): value is QualityGitBlob['mode'] =>
   value === '100644' || value === '100755' || value === '120000';
+
 const isSafePath = (value: string) =>
   Boolean(value) &&
   !value.startsWith('/') &&
@@ -46,8 +48,10 @@ function nativeGit(repositoryRoot: string, args: string[], input?: Buffer): Buff
     maxBuffer: MAX_SNAPSHOT_BYTES + 1024 * 1024,
     windowsHide: true,
   });
+
   if (result.error || result.signal || result.status !== 0)
     throw new Error(`Unable to capture immutable quality Git input: git ${args.join(' ')}`);
+
   return result.stdout;
 }
 
@@ -59,14 +63,18 @@ function commitFor(repositoryRoot: string, ref: string): string {
 
 function parseTreeRecord(record: string, commit: string, scope: string): QualityGitBlob {
   const tab = record.indexOf('\t');
+
   if (tab < 0) throw new Error('Malformed native Git tree response.');
   const [mode, type, oid] = record.slice(0, tab).split(' ');
   const fullPath = record.slice(tab + 1);
+
   if (type !== 'blob' || !isMode(mode) || !oid || !/^[0-9a-f]{40}$/u.test(oid))
     throw new Error('Quality Git snapshot encountered an unsupported tree entry.');
   const file = fullPath;
+
   if (!isSafePath(file) || (scope === 'packages/agent' ? !file.startsWith('packages/agent/') : file !== scope))
     throw new Error('Quality Git snapshot encountered an unsafe or foreign path.');
+
   return { commit, path: file, mode, oid, sha256: '', bytes: '' };
 }
 
@@ -76,16 +84,19 @@ function parseTree(bytes: Buffer, commit: string, scope: string): { blobs: Quali
     .split('\0')
     .filter(Boolean)
     .map((row) => parseTreeRecord(row, commit, scope));
+
   return { blobs, paths: blobs.map(({ path: file }) => file).sort() };
 }
 
 function parseBatchObject(raw: Buffer, cursor: number, oid: string): { bytes: Buffer; cursor: number } {
   const lineEnd = raw.indexOf(0x0a, cursor);
+
   if (lineEnd < 0) throw new Error('Truncated native Git batch header.');
   const [actualOid, type, sizeText] = raw.toString('ascii', cursor, lineEnd).split(' ');
   const size = Number(sizeText);
   const start = lineEnd + 1;
   const end = start + size;
+
   if (
     actualOid !== oid ||
     type !== 'blob' ||
@@ -96,66 +107,84 @@ function parseBatchObject(raw: Buffer, cursor: number, oid: string): { bytes: Bu
   )
     throw new Error('Native Git batch object is malformed or mismatched.');
   const bytes = raw.subarray(start, end);
+
   if (hash(Buffer.concat([Buffer.from(`blob ${size}\0`), bytes]), 'sha1') !== oid)
     throw new Error('Native Git blob object hash mismatch.');
+
   return { bytes: Buffer.from(bytes), cursor: end + 1 };
 }
 
 function parseBatch(raw: Buffer, objectIds: string[]): Map<string, Buffer> {
   const result = new Map<string, Buffer>();
   let cursor = 0;
+
   for (const oid of objectIds) {
     const object = parseBatchObject(raw, cursor, oid);
     result.set(oid, object.bytes);
     cursor = object.cursor;
   }
+
   if (cursor !== raw.length) throw new Error('Unexpected trailing native Git batch content.');
+
   return result;
 }
 
 function readBatch(repositoryRoot: string, blobs: QualityGitBlob[]): QualityGitBlob[] {
   if (blobs.length > MAX_BLOBS) throw new Error('Quality Git snapshot exceeds the bounded blob count.');
   const objectIds = [...new Set(blobs.map(({ oid }) => oid))];
+
   const raw = nativeGit(
     repositoryRoot,
     ['cat-file', '--batch'],
     Buffer.from(objectIds.map((oid) => `${oid}\n`).join('')),
   );
+
   if (raw.length > MAX_SNAPSHOT_BYTES) throw new Error('Quality Git snapshot exceeds the bounded byte size.');
   const contents = parseBatch(raw, objectIds);
+
   const captured = blobs.map((blob) => {
     const bytes = contents.get(blob.oid);
+
     if (!bytes) throw new Error('Native Git batch omitted a requested blob.');
+
     return Object.freeze({ ...blob, sha256: hash(bytes), bytes: bytes.toString('base64') });
   });
+
   if (captured.reduce((sum, blob) => sum + Buffer.byteLength(blob.bytes, 'base64'), 0) > MAX_SNAPSHOT_BYTES)
     throw new Error('Quality Git snapshot exceeds the bounded aggregate blob size.');
+
   return captured;
 }
 
 function assertPinnedRefs(repositoryRoot: string, budgetRef: string): string {
   if (!/^[0-9a-f]{40}$/u.test(budgetRef)) throw new Error('Quality budget reference must be a full immutable commit.');
   const baselineCommit = commitFor(repositoryRoot, QUALITY_BASELINE_REF);
+
   if (baselineCommit !== QUALITY_BASELINE_COMMIT || commitFor(repositoryRoot, budgetRef) !== budgetRef)
     throw new Error('Quality Git snapshot refs do not resolve to the pinned immutable commits.');
+
   return baselineCommit;
 }
 
 /** Capture the published baseline package and one pinned budget file with bounded native Git calls. */
 function captureQualityGitSnapshot(repositoryRoot: string, budgetRef: string): QualityGitSnapshot {
   const baselineCommit = assertPinnedRefs(repositoryRoot, budgetRef);
+
   const baseline = parseTree(
     nativeGit(repositoryRoot, ['ls-tree', '-r', '-z', baselineCommit, '--', 'packages/agent']),
     baselineCommit,
     'packages/agent',
   );
+
   const budget = parseTree(
     nativeGit(repositoryRoot, ['ls-tree', '-z', budgetRef, '--', QUALITY_BUDGET_FILE]),
     budgetRef,
     QUALITY_BUDGET_FILE,
   );
+
   if (budget.blobs.length !== 1) throw new Error('Pinned quality budget file is absent from its reviewed commit.');
   const blobs = readBatch(repositoryRoot, [...baseline.blobs, ...budget.blobs]);
+
   return Object.freeze({
     schema: 'VidaQualityGitSnapshot/v1',
     baselineRef: QUALITY_BASELINE_REF,
@@ -176,6 +205,7 @@ export function retainQualityGitSnapshot(
   const bytes = Buffer.from(JSON.stringify(captureQualityGitSnapshot(repository, budgetRef)) + '\n');
   const file = path.join(directory, 'quality-git-snapshot.json');
   writeFileSync(file, bytes, { flag: 'wx', mode: 0o444 });
+
   return { VIDA_QUALITY_GIT_SNAPSHOT: file, VIDA_QUALITY_GIT_SNAPSHOT_SHA256: hash(bytes) };
 }
 
@@ -186,6 +216,7 @@ export type QualityGitSnapshotReader = Readonly<{
 }>;
 
 type BlobIndex = Map<string, Map<string, Buffer>>;
+
 type SnapshotInput = {
   schema: 'VidaQualityGitSnapshot/v1';
   baselineRef: typeof QUALITY_BASELINE_REF;
@@ -195,6 +226,7 @@ type SnapshotInput = {
   budgetCommit: string;
   blobs: unknown[];
 };
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -244,6 +276,7 @@ function hasSnapshotArrays(value: Record<string, unknown>): boolean {
 
 function isSnapshotHeader(value: unknown, expectedBudgetRef?: string): value is SnapshotInput {
   if (!hasSnapshotKeys(value)) return false;
+
   return hasPinnedBaseline(value) && hasPinnedBudget(value, expectedBudgetRef) && hasSnapshotArrays(value);
 }
 
@@ -268,6 +301,7 @@ function hasBlobMetadata(value: Record<string, unknown>): boolean {
 function belongsToPinnedCommit(value: Record<string, unknown>, snapshot: SnapshotInput): boolean {
   if (value.commit === QUALITY_BASELINE_COMMIT)
     return typeof value.path === 'string' && value.path.startsWith('packages/agent/');
+
   return value.commit === snapshot.budgetCommit && value.path === QUALITY_BUDGET_FILE;
 }
 
@@ -277,12 +311,14 @@ function isValidBlob(value: unknown, snapshot: SnapshotInput): value is QualityG
 
 function checkedContent(blob: QualityGitBlob): Buffer {
   const bytes = Buffer.from(blob.bytes, 'base64');
+
   if (
     bytes.toString('base64') !== blob.bytes ||
     hash(bytes) !== blob.sha256 ||
     hash(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]), 'sha1') !== blob.oid
   )
     throw new Error('Quality Git snapshot blob content digest is invalid.');
+
   return bytes;
 }
 
@@ -291,44 +327,55 @@ function indexBlobs(snapshot: SnapshotInput): BlobIndex {
   const index: BlobIndex = new Map();
   const seen = new Set<string>();
   let total = 0;
+
   for (const item of snapshot.blobs) {
     if (!isValidBlob(item, snapshot)) throw new Error('Quality Git snapshot blob metadata is invalid or foreign.');
     const key = `${item.commit}\0${item.path}`;
+
     if (seen.has(key)) throw new Error('Quality Git snapshot contains duplicate paths.');
     seen.add(key);
     const bytes = checkedContent(item);
     total += bytes.length;
+
     if (total > MAX_SNAPSHOT_BYTES) throw new Error('Quality Git snapshot exceeds the bounded aggregate size.');
     let commitIndex = index.get(item.commit);
+
     if (!commitIndex) index.set(item.commit, (commitIndex = new Map<string, Buffer>()));
     commitIndex.set(item.path, bytes);
   }
+
   return index;
 }
 
 function hasExactBaselineInventory(snapshot: SnapshotInput, index: BlobIndex): boolean {
   const declared = snapshot.baselinePaths;
+
   if (
     !declared.every((path) => isSafePath(path) && path.startsWith('packages/agent/')) ||
     declared.some((path, position) => position > 0 && declared[position - 1]! >= path)
   )
     return false;
   const actual = [...(index.get(QUALITY_BASELINE_COMMIT)?.keys() ?? [])].sort();
+
   return actual.length === declared.length && actual.every((path, position) => path === declared[position]);
 }
 
 function createReader(snapshot: SnapshotInput, index: BlobIndex): QualityGitSnapshotReader {
   const paths = Object.freeze([...snapshot.baselinePaths]);
+
   return Object.freeze({
     resolveCommit(ref: string) {
       if (ref === QUALITY_BASELINE_REF || ref === `${QUALITY_BASELINE_REF}^{commit}`) return QUALITY_BASELINE_COMMIT;
+
       if (ref === snapshot.budgetRef || ref === `${snapshot.budgetRef}^{commit}`) return snapshot.budgetCommit;
       throw new Error(`Unsupported frozen quality Git ref: ${ref}`);
     },
     readBlob(commit: string, file: string) {
       const bytes = index.get(commit)?.get(file);
+
       if (commit !== QUALITY_BASELINE_COMMIT && !(commit === snapshot.budgetCommit && file === QUALITY_BUDGET_FILE))
         throw new Error('Unsupported frozen quality Git blob query.');
+
       return bytes ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : null;
     },
     listPaths(commit: string, prefix: string) {
@@ -337,6 +384,7 @@ function createReader(snapshot: SnapshotInput, index: BlobIndex): QualityGitSnap
         !['packages/agent', 'packages/agent/tests', 'packages/agent/src', 'packages/agent/bin'].includes(prefix)
       )
         throw new Error(`Unsupported frozen quality Git tree query: ${prefix}`);
+
       return paths.filter((file) =>
         prefix === 'packages/agent' ? file.startsWith('packages/agent/') : file.startsWith(`${prefix}/`),
       );
@@ -348,9 +396,12 @@ function createReader(snapshot: SnapshotInput, index: BlobIndex): QualityGitSnap
 export function readQualityGitSnapshot(value: unknown, expectedBudgetRef?: string): QualityGitSnapshotReader {
   if (!isSnapshotHeader(value, expectedBudgetRef)) throw new Error('Quality Git snapshot refs or schema are invalid.');
   const index = indexBlobs(value);
+
   if (!hasExactBaselineInventory(value, index) || !value.baselinePaths.includes('packages/agent/package.json'))
     throw new Error('Quality Git snapshot baseline path inventory is incomplete or inconsistent.');
+
   if (!index.get(value.budgetCommit)?.has(QUALITY_BUDGET_FILE))
     throw new Error('Quality Git snapshot is missing its pinned budget bytes.');
+
   return createReader(value, index);
 }

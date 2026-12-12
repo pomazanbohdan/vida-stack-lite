@@ -39,34 +39,58 @@ import { validateWorkSessionBinding } from '../src/orchestration/final-assurance
 import { parseSessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
 
 type HostStateStore = import('../src/host-state.ts').HostStateStore;
+
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
+
 type SafeRepositoryAccess = import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
+
 type ResearchResultRef = import('../src/research-source-catalog.ts').ResearchResultRef;
+
 type QualifiedResearchSource = import('../src/research-source-catalog.ts').QualifiedResearchSource;
+
 type ResearchResult = import('../src/research-decision.ts').ResearchResult;
+
 type ResearchSynthesis = import('../src/research-decision.ts').ResearchSynthesis;
+
 type ObservedResearchRecordPlan = import('../src/research-decision.ts').ObservedResearchRecordPlan;
+
 type MastraSessionLedgerState = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState;
+
 type MastraLedgerItem = import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem;
+
 type SessionBridgeObservation = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeObservation;
+
 type WorkArtifactReference = import('../src/host-state.ts').WorkArtifactReference;
+
 type WorkIdentity = import('../src/host-state.ts').WorkIdentity;
+
 type WorkState = import('../src/host-state.ts').WorkState;
+
 type StateVersion = import('../src/host-state.ts').StateVersion;
+
 type MaintenanceFenceReceipt = import('../src/host-state.ts').MaintenanceFenceReceipt;
+
 type MaintenanceFence = import('../src/host-state.ts').MaintenanceFence;
+
 type MaintenanceFenceBinding = import('../src/host-state.ts').MaintenanceFenceBinding;
+
 type MaintenanceReleaseAuthorization = import('../src/host-state.ts').MaintenanceReleaseAuthorization;
+
 type WorkspaceStateSqlRow = import('../src/config/host-persisted-row.ts').WorkspaceStateSqlRow;
+
 type WorkspaceMastraSqlRow = import('../src/config/host-persisted-row.ts').WorkspaceMastraSqlRow;
+
 type SqliteDatabase = import('bun:sqlite').Database;
+
 type RepairWorkRow = {
   readonly id: string;
   readonly revision: number;
   readonly digest: string;
   readonly payload: string;
 };
+
 type RepairJournalRow = { readonly revision: number; readonly digest: string; readonly payload: string };
+
 type SynthesisRepairTarget = {
   readonly path: string;
   readonly artifact_id: string;
@@ -87,6 +111,7 @@ type SynthesisRepairTarget = {
   readonly work_row: RepairWorkRow;
   readonly journal_row: RepairJournalRow;
 };
+
 type SynthesisRepairPlan = {
   readonly schema: 'VidaSynthesisQualificationRepairPlan/v1';
   readonly repair_id: string;
@@ -103,12 +128,14 @@ type SynthesisRepairPlan = {
   readonly targets: readonly SynthesisRepairTarget[];
   readonly digest: string;
 };
+
 type RepairWorkValue = {
   readonly prior: RepairWorkRow;
   readonly original: WorkState;
   readonly alreadyApplied: boolean;
   next: WorkState;
 };
+
 type RepairJournalValue = {
   readonly prior: RepairJournalRow;
   readonly workId: string;
@@ -116,18 +143,24 @@ type RepairJournalValue = {
   readonly original: MastraSessionLedgerState;
   next: MastraSessionLedgerState;
 };
+
 type PayloadDigestRow = { readonly payload: string; readonly digest: string };
+
 type StateRevisionRow = { readonly revision: number; readonly payload: string; readonly digest: string };
+
 type RepairPhase = 'changelog' | 'database' | 'complete' | `record_${number}`;
+
 type RepairEvent = {
   readonly schema: 'VidaSynthesisQualificationRepairEvent/v1';
   readonly repair_id: string;
   readonly phase: RepairPhase;
 };
+
 type SynthesisMaintenanceInput = {
   readonly binding: MaintenanceFenceBinding;
   readonly verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier;
 };
+
 type SynthesisRepairTargetInput = Record<string, unknown> & {
   path: string;
   artifact_id: string;
@@ -145,6 +178,7 @@ type SynthesisRepairTargetInput = Record<string, unknown> & {
   work_row: RepairWorkRow;
   journal_row: RepairJournalRow;
 };
+
 type SynthesisRepairPlanInput = Record<string, unknown> & {
   schema: 'VidaSynthesisQualificationRepairPlan/v1';
   repair_id: string;
@@ -177,13 +211,16 @@ function exactRecord(value: unknown, keys: readonly string[]): value is Record<s
 
 function decodePayloadDigestRow(value: unknown): PayloadDigestRow | null {
   if (value === null || value === undefined) return null;
+
   if (!exactRecord(value, ['payload', 'digest']) || typeof value.payload !== 'string' || !isDigest(value.digest))
     throw new Error('vida synthesis qualification repair: SQL payload row invalid');
+
   return { payload: value.payload, digest: value.digest };
 }
 
 function decodeStateRevisionRow(value: unknown): StateRevisionRow | null {
   if (value === null || value === undefined) return null;
+
   if (
     !exactRecord(value, ['revision', 'payload', 'digest']) ||
     typeof value.revision !== 'number' ||
@@ -193,14 +230,17 @@ function decodeStateRevisionRow(value: unknown): StateRevisionRow | null {
     !isDigest(value.digest)
   )
     throw new Error('vida synthesis qualification repair: SQL state row invalid');
+
   return { revision: value.revision, payload: value.payload, digest: value.digest };
 }
 
 function isSortedProjectIds(value: unknown): value is string[] {
   if (!Array.isArray(value) || value.length === 0) return false;
   const values: unknown[] = value;
+
   return values.every((projectId, index) => {
     const previous = index === 0 ? undefined : values[index - 1];
+
     return (
       typeof projectId === 'string' &&
       projectId.length > 0 &&
@@ -212,6 +252,7 @@ function isSortedProjectIds(value: unknown): value is string[] {
 function isWorkIdentityKeyTuple(value: unknown): value is [string, string[], string, string] {
   if (!Array.isArray(value)) return false;
   const tuple: unknown[] = value;
+
   return (
     tuple.length === 4 &&
     isNonemptyString(tuple[0]) &&
@@ -232,6 +273,7 @@ function parseJsonValue(text: string): unknown {
 function parseJsonUnknown(text: string, label: string): unknown {
   const value = parseJsonValue(text);
   assertCanonicalJsonValue(value, label);
+
   return value;
 }
 
@@ -243,6 +285,7 @@ function parseRepairEvent(value: unknown, repairId: string): RepairEvent {
     !isRepairPhase(value.phase)
   )
     throw new Error('vida synthesis qualification repair: repair journal event invalid');
+
   return { schema: 'VidaSynthesisQualificationRepairEvent/v1', repair_id: repairId, phase: value.phase };
 }
 
@@ -345,6 +388,7 @@ function parseSynthesisRepairTarget(value: unknown): SynthesisRepairTarget {
     throw new Error('vida synthesis qualification repair: target fields invalid');
   const workRow = value.work_row;
   const journalRow = value.journal_row;
+
   return {
     ...value,
     before_observation: parseSessionBridgeObservation(value.before_observation),
@@ -381,6 +425,7 @@ function isSynthesisRepairPlanFields(value: unknown): value is SynthesisRepairPl
     'targets',
     'digest',
   ];
+
   return (
     exactRecord(value, keys) &&
     value.schema === 'VidaSynthesisQualificationRepairPlan/v1' &&
@@ -437,11 +482,14 @@ function isSynthesisRepairPlanPostimages(value: Record<string, unknown>) {
 
 function parseSynthesisRepairPlan(value: unknown): SynthesisRepairPlan {
   assertCanonicalJsonValue(value, '$.synthesis_qualification_repair');
+
   if (!isSynthesisRepairPlanFields(value)) throw new Error('vida synthesis qualification repair: plan fields invalid');
   const targetValues: unknown[] = value.targets;
   const targets = targetValues.map(parseSynthesisRepairTarget);
   const { digest, ...body } = value;
+
   if (canonicalJsonDigest(body) !== digest) throw new Error('vida synthesis qualification repair: plan digest invalid');
+
   return {
     schema: synthesisRepairPlanSchema,
     repair_id: value.repair_id,
@@ -461,22 +509,28 @@ function parseSynthesisRepairPlan(value: unknown): SynthesisRepairPlan {
 }
 
 const sha: (bytes: string | Uint8Array) => string = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
 const required: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw new Error(`vida synthesis qualification repair: ${message}`);
 };
+
 const cmp: (a: string, b: string) => number = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 const recordBytes: (value: unknown) => string = (value) =>
   `${JSON.stringify(parseJsonValue(canonicalJson(value)), null, 2)}\n`;
 
 function workIdentityFromKey(value: unknown): WorkIdentity | null {
   if (typeof value !== 'string') return null;
   let decoded: unknown;
+
   try {
     decoded = parseJsonUnknown(value, '$.work_identity_key');
   } catch {
     return null;
   }
+
   if (!isWorkIdentityKeyTuple(decoded) || JSON.stringify(decoded) !== value) return null;
+
   return {
     repository_id: decoded[0],
     project_ids: decoded[1],
@@ -504,6 +558,7 @@ function currentWorkFromRow(
       canonicalJsonDigest(snapshot.work) === row.digest,
     'synthesis WorkState differs from its typed Host receipt',
   );
+
   return {
     work: snapshot.work,
     row: { id: row.id, revision: row.revision, digest: row.digest, payload: row.payload },
@@ -521,14 +576,18 @@ function observedSources(
   const access = requireSafeRepositoryAccess(root);
   const directory = config.research_decision.paths.research_records;
   const byId: Map<string, ResearchResult> = new Map();
+
   for (const name of readdirSync(path.join(root, directory))) {
     if (!name.endsWith('.research.json')) continue;
+
     const result = validateResearchResult(
       parseJsonValue(access.readText(`${directory}/${name}`, 'research predecessor')),
     );
+
     if (byId.has(result.result_id)) throw new Error('duplicate canonical research result ID');
     byId.set(result.result_id, result);
   }
+
   const results = references.map((reference) => {
     const result = byId.get(reference.result_id);
     required(
@@ -539,8 +598,10 @@ function observedSources(
         result.scope_id === scopeId,
       'research predecessor missing, stale or foreign',
     );
+
     return result;
   });
+
   return { results, catalog: qualifiedResearchSourceCatalog(references, results) };
 }
 
@@ -551,14 +612,17 @@ function normalizeObservation(observation: SessionBridgeObservation, catalog: re
   );
   const original: ResearchSynthesis = validateResearchSynthesis(parseJsonValue(observation.summary));
   const qualified = validateResearchSynthesis(qualifyLegacySynthesisRecord(original, catalog));
+
   const evidence = new Set([
     ...qualified.findings.flatMap((entry) => entry.source_refs),
     ...qualified.conflicts.flatMap((entry) => entry.source_refs),
     ...qualified.options.flatMap((entry) => entry.evidence_refs),
     ...(qualified.recommendation?.evidence_refs ?? []),
   ]);
+
   const summary = JSON.stringify(qualified);
   required(summary.length <= 4096, 'qualified observation exceeds report summary bound');
+
   return {
     ...observation,
     summary,
@@ -569,6 +633,7 @@ function normalizeObservation(observation: SessionBridgeObservation, catalog: re
 
 function itemForArtifact(state: MastraSessionLedgerState, artifact: WorkArtifactReference) {
   const waves = [...state.completed.map((wave) => wave.items), state.items];
+
   const matches = waves
     .flat()
     .filter(
@@ -577,18 +642,22 @@ function itemForArtifact(state: MastraSessionLedgerState, artifact: WorkArtifact
         item.request.stage_id === artifact.stage_id &&
         item.research_normalization.record_sha256 === artifact.sha256,
     );
+
   return exactSynthesisItem(matches);
 }
 
 function exactSynthesisItem(matches: MastraLedgerItem[]): MastraLedgerItem {
   const item = matches[0];
+
   if (matches.length !== 1 || !item)
     throw new Error('vida synthesis qualification repair: synthesis artifact has no exact journal normalization');
+
   return item;
 }
 
 function journalHasArtifact(state: MastraSessionLedgerState, artifact: WorkArtifactReference) {
   const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
+
   return items.some(
     (item) =>
       item.research_normalization?.record_path === artifact.path &&
@@ -608,7 +677,9 @@ function journalForArtifact(
     'SELECT workspace_id,work_id,attempt,revision,payload,digest,CAST(payload AS BLOB) AS raw_payload_bytes FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? ORDER BY attempt',
     [workspaceId, work.binding.lifecycle_work_id],
   ).map((row) => decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId));
+
   const matches: Array<{ readonly row: WorkspaceMastraSqlRow; readonly value: MastraSessionLedgerState }> = [];
+
   for (const row of rows) {
     const value = parseMastraSessionLedgerState(row.value);
     required(
@@ -619,11 +690,14 @@ function journalForArtifact(
       'Mastra journal identity differs',
     );
     validateWorkSessionBinding(work, value, root);
+
     if (journalHasArtifact(value, artifact)) matches.push({ row, value });
   }
+
   required(matches.length === 1, 'active synthesis has no exact Mastra journal');
   const match = matches[0];
   required(match, 'active synthesis journal match is missing');
+
   return match;
 }
 
@@ -682,6 +756,7 @@ function planSynthesisTarget({
       record.work_item_id === work.binding.lifecycle_work_id,
     'active synthesis identity differs',
   );
+
   const { results, catalog } = observedSources(
     root,
     config,
@@ -690,12 +765,14 @@ function planSynthesisTarget({
     record.source_revision,
     record.scope_id,
   );
+
   const qualified = validateResearchSynthesis(qualifyLegacySynthesisRecord(record, catalog));
   validateSynthesisReferencesForResults(qualified, results);
   validateSynthesisExternalValidationForResults(qualified, results);
   required(item.observation, 'synthesis journal observation is missing');
   const observation = normalizeObservation(item.observation, catalog);
   const newBytes = recordBytes(qualified);
+
   return {
     work_id: record.work_item_id,
     attempt: journal.attempt,
@@ -738,14 +815,17 @@ function planSynthesisTargets({
   readonly changelogBefore: string;
 }): SynthesisRepairTarget[] {
   const targets: SynthesisRepairTarget[] = [];
+
   for (const workRow of workRows) {
     const current = currentWorkFromRow(workRow, hostStore, workspaceId);
     const artifacts = current.work.artifacts.filter((entry) => entry.schema === 'ResearchSynthesis/v1');
+
     for (const artifact of artifacts)
       targets.push(
         planSynthesisTarget({ database, root, config, workspaceId, access, current, artifact, changelogBefore }),
       );
   }
+
   return targets;
 }
 
@@ -779,13 +859,16 @@ function planSynthesisQualificationRepair({
   const changelogBefore = access.readText(changelogPath, 'research changelog');
   const selectorSha256 = sha(access.readBytes('.agent/active-runtime-selector.v1.json', 'active runtime selector'));
   required(changelogBefore.endsWith('\n'), 'research changelog is incomplete');
+
   const hostStore =
     hostState ?? createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
+
   const workRows = queryWorkspaceRowsUnknown(
     database,
     "SELECT workspace_id,kind,id,revision,payload,digest,CAST(payload AS BLOB) AS raw_payload_bytes FROM agent_host_state WHERE workspace_id=? AND kind='work' ORDER BY id",
     [workspaceId],
   ).map((row) => decodeWorkspaceSqlRow('agent_host_state', row, workspaceId));
+
   const targets = planSynthesisTargets({
     database,
     root,
@@ -796,6 +879,7 @@ function planSynthesisQualificationRepair({
     workRows,
     changelogBefore,
   });
+
   required(
     targets.length > 0 && new Set(targets.map((target) => target.path)).size === targets.length,
     'active synthesis contour is empty or duplicated',
@@ -803,6 +887,7 @@ function planSynthesisQualificationRepair({
   targets.sort((left, right) => cmp(left.path, right.path));
   const events = synthesisQualificationChangeEvents({ targets, repairId, actor, timestamp });
   const changelogAfter = changelogBefore + events.map((event) => `${canonicalJson(event)}\n`).join('');
+
   const body: Omit<SynthesisRepairPlan, 'digest'> = {
     schema: synthesisRepairPlanSchema,
     repair_id: repairId,
@@ -818,6 +903,7 @@ function planSynthesisQualificationRepair({
     changelog_after_sha256: sha(Buffer.from(changelogAfter)),
     targets,
   };
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -860,8 +946,10 @@ function synthesisQualificationChangeEvents({
 
 function sourceRevisionForTarget(target: SynthesisRepairTarget): string {
   const after = parseJsonUnknown(target.after_record, '$.research_synthesis_record');
+
   if (!isPlainRecord(after) || typeof after.source_revision !== 'string')
     throw new Error('vida synthesis qualification repair: repaired record source revision invalid');
+
   return after.source_revision;
 }
 
@@ -873,6 +961,7 @@ function mappedJournal(
   changelogSha: string,
 ): MastraSessionLedgerState {
   let changed = 0;
+
   const mapItem = (item: MastraLedgerItem) => {
     if (item.request.action_id !== target.action_id) return item;
     required(
@@ -883,6 +972,7 @@ function mappedJournal(
     );
     changed++;
     const before = requiredResearchNormalization(item);
+
     const body = {
       ...before,
       observation_digest: canonicalJsonDigest(target.after_observation),
@@ -893,11 +983,14 @@ function mappedJournal(
       changelog_sha256: changelogSha,
       before_digest: target.before_digest,
     };
+
     const { digest: _oldDigest, ...withoutDigest } = body;
+
     const normalization = validateObservedResearchRecordPlan({
       ...withoutDigest,
       digest: canonicalJsonDigest(withoutDigest),
     });
+
     return {
       request: item.request,
       issue_id: item.issue_id,
@@ -907,18 +1000,23 @@ function mappedJournal(
       research_normalization: normalization,
     };
   };
+
   const next = {
     ...state,
     items: state.items.map(mapItem),
     completed: state.completed.map((wave) => ({ ...wave, items: wave.items.map(mapItem) })),
   };
+
   required(changed === 1, 'repair target action is missing or duplicated');
+
   return next;
 }
 
 function requiredResearchNormalization(item: MastraLedgerItem): ObservedResearchRecordPlan {
   const before = item.research_normalization;
+
   if (!before) throw new Error('vida synthesis qualification repair: journal normalization is missing');
+
   return before;
 }
 
@@ -939,6 +1037,7 @@ function repairRows(
   const work: Map<string, RepairWorkValue> = new Map();
 
   const journals: Map<string, RepairJournalValue> = new Map();
+
   for (const target of plan.targets) {
     const key = target.work_row.id;
     const priorWorkState = work.get(key) ?? createRepairWorkState(plan, hostState, target, key, allowApplied);
@@ -947,7 +1046,9 @@ function repairRows(
     const priorJournalState = journals.get(jkey) ?? createRepairJournalState(plan, priorWorkState, target, root);
     journals.set(jkey, mapRepairJournalTarget(priorJournalState, target, plan.changelog_after_sha256));
   }
+
   for (const value of work.values()) advanceRepairWorkState(value);
+
   return { work, journals };
 }
 
@@ -963,6 +1064,7 @@ function advanceRepairWorkState(value: RepairWorkValue) {
 
 function plannedWorkState(payload: string, target: SynthesisRepairTarget): WorkState {
   const value = parseJsonUnknown(payload, '$.work_row.payload');
+
   if (!validateWorkState(value))
     throw new Error('vida synthesis qualification repair: frozen repair WorkState preimage is invalid');
   const work = value;
@@ -972,6 +1074,7 @@ function plannedWorkState(payload: string, target: SynthesisRepairTarget): WorkS
       work.revision === target.work_row.revision,
     'frozen repair WorkState preimage is invalid',
   );
+
   return work;
 }
 
@@ -982,9 +1085,11 @@ function plannedWorkPostimage(
   key: string,
 ): WorkState {
   let value: RepairWorkValue = { prior: target.work_row, original: work, alreadyApplied: false, next: work };
+
   for (const entry of plan.targets.filter((candidate) => candidate.work_row.id === key))
     value = mapRepairWorkTarget(value, entry);
   advanceRepairWorkState(value);
+
   return value.next;
 }
 
@@ -1003,6 +1108,7 @@ function createRepairWorkState(
   const current = hostState.readHostStateSnapshot(identity);
   const currentWork = current.work;
   const version = current.workVersion;
+
   if (!currentWork || !version) throw new Error('vida synthesis qualification repair: typed Host work is missing');
   const isPreimage = workPreimageMatches(currentWork, version, target);
   const isPostimage = allowApplied && workPostimageMatches(expectedPostimage, currentWork, version, target);
@@ -1010,6 +1116,7 @@ function createRepairWorkState(
     currentWork.workspace_id === plan.workspace_id && (isPreimage || isPostimage),
     'repair WorkState preimage or postimage differs from its typed Host receipt',
   );
+
   return {
     prior: target.work_row,
     original: beforeimage,
@@ -1041,6 +1148,7 @@ function workPostimageMatches(
 
 function mapRepairWorkTarget(prior: RepairWorkValue, target: SynthesisRepairTarget): RepairWorkValue {
   if (prior.alreadyApplied) return prior;
+
   const artifacts = prior.next.artifacts.map((artifact) =>
     artifact.artifact_id === target.artifact_id &&
     artifact.path === target.path &&
@@ -1048,12 +1156,14 @@ function mapRepairWorkTarget(prior: RepairWorkValue, target: SynthesisRepairTarg
       ? { ...artifact, sha256: target.after_sha256 }
       : artifact,
   );
+
   required(
     artifacts.some(
       (artifact) => artifact.artifact_id === target.artifact_id && artifact.sha256 === target.after_sha256,
     ),
     'old artifact is not exact',
   );
+
   return { ...prior, next: { ...prior.next, artifacts } };
 }
 
@@ -1066,6 +1176,7 @@ function createRepairJournalState(
   const original = parseMastraSessionLedgerState(
     parseJsonUnknown(target.journal_row.payload, '$.mastra_session_ledger'),
   );
+
   required(
     canonicalJsonDigest(original) === target.journal_row.digest &&
       original.workspace_id === plan.workspace_id &&
@@ -1074,6 +1185,7 @@ function createRepairJournalState(
     'repair journal preimage is invalid',
   );
   validateWorkSessionBinding(work.original, original, root);
+
   return { prior: target.journal_row, workId: target.work_id, attempt: target.attempt, original, next: original };
 }
 
@@ -1110,9 +1222,11 @@ function commitSynthesisQualificationRepair({
     held.status === 'held' && held.workspace_id === plan.workspace_id,
     'repair maintenance fence is not held for workspace',
   );
+
   const { work, journals } = hostState.withMaintenanceInspection(maintenanceReceipt, () =>
     repairRows(plan, hostState, path.resolve(repositoryRoot)),
   );
+
   return database.transaction(() => runRepairSqlTransaction(database, plan, held, work, journals)).immediate();
 }
 
@@ -1124,6 +1238,7 @@ function runRepairSqlTransaction(
   journals: Map<string, RepairJournalValue>,
 ) {
   const preimages = validateRepairSqlPreimages(database, plan, held, work, journals);
+
   if (preimages.alreadyApplied) return { status: 'already_applied', repair_id: plan.repair_id, digest: plan.digest };
   updateRepairWorkRows(database, plan, work);
   updateRepairJournalRows(database, plan, journals);
@@ -1131,6 +1246,7 @@ function runRepairSqlTransaction(
   database
     .query('INSERT INTO agent_host_synthesis_qualification_repair VALUES(?,?,?,?)')
     .run(plan.workspace_id, plan.repair_id, canonicalJson(plan), plan.digest);
+
   return { status: 'applied', repair_id: plan.repair_id, digest: plan.digest };
 }
 
@@ -1146,6 +1262,7 @@ function validateRepairSqlPreimages(
       .query<unknown, [string]>('SELECT payload,digest FROM agent_host_maintenance WHERE workspace_id=?')
       .get(plan.workspace_id),
   );
+
   required(
     typedFence?.digest === canonicalJsonDigest(held) && typedFence.payload === canonicalJson(held),
     'repair maintenance fence changed',
@@ -1153,6 +1270,7 @@ function validateRepairSqlPreimages(
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_synthesis_qualification_repair (workspace_id TEXT NOT NULL, repair_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,repair_id))',
   );
+
   const existing = decodePayloadDigestRow(
     database
       .query<unknown, [string, string]>(
@@ -1160,13 +1278,16 @@ function validateRepairSqlPreimages(
       )
       .get(plan.workspace_id, plan.repair_id),
   );
+
   if (existing) {
     required(
       existing.digest === plan.digest && existing.payload === canonicalJson(plan),
       'repair receipt conflicts with current operation',
     );
+
     return { alreadyApplied: true };
   }
+
   const ledger = decodeStateRevisionRow(
     database
       .query<unknown, [string]>(
@@ -1174,12 +1295,14 @@ function validateRepairSqlPreimages(
       )
       .get(plan.workspace_id),
   );
+
   required(
     ledger && ledger.digest === coordinationLedgerDigest(parseJsonUnknown(ledger.payload, '$.coordination_ledger')),
     'shared coordination ledger changed',
   );
   assertRepairWorkPreimages(database, plan, work);
   assertRepairJournalPreimages(database, plan, journals);
+
   return { alreadyApplied: false, ledger };
 }
 
@@ -1196,6 +1319,7 @@ function assertRepairWorkPreimages(
         )
         .get(plan.workspace_id, id),
     );
+
     required(
       row?.revision === value.prior.revision &&
         row.digest === value.prior.digest &&
@@ -1218,6 +1342,7 @@ function assertRepairJournalPreimages(
         )
         .get(plan.workspace_id, value.workId, value.attempt),
     );
+
     required(
       row?.revision === value.prior.revision &&
         row.digest === value.prior.digest &&
@@ -1230,6 +1355,7 @@ function assertRepairJournalPreimages(
 function updateRepairWorkRows(database: SqliteDatabase, plan: SynthesisRepairPlan, work: Map<string, RepairWorkValue>) {
   for (const [id, value] of work) {
     const payload = canonicalJson(value.next);
+
     const changed = database
       .query(
         "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
@@ -1243,6 +1369,7 @@ function updateRepairWorkRows(database: SqliteDatabase, plan: SynthesisRepairPla
         value.prior.revision,
         value.prior.digest,
       );
+
     required(changed.changes === 1, 'repair WorkState CAS lost');
   }
 }
@@ -1254,6 +1381,7 @@ function updateRepairJournalRows(
 ) {
   for (const value of journals.values()) {
     const payload = canonicalJson(value.next);
+
     const changed = database
       .query(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
@@ -1268,6 +1396,7 @@ function updateRepairJournalRows(
         value.prior.revision,
         value.prior.digest,
       );
+
     required(changed.changes === 1, 'repair Mastra journal CAS lost');
   }
 }
@@ -1278,11 +1407,13 @@ function updateSharedCoordinationLedger(database: SqliteDatabase, plan: Synthesi
   required(validation.ok && validation.ledger, 'shared coordination ledger is invalid');
   const nextLedger = { ...validation.ledger, revision: validation.ledger.revision + 1 };
   const payload = coordinationLedgerJson(nextLedger);
+
   const changed = database
     .query(
       "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
     )
     .run(nextLedger.revision, payload, sha(payload), plan.workspace_id, prior.revision, prior.digest);
+
   required(changed.changes === 1, 'repair shared ledger CAS lost');
 }
 
@@ -1299,15 +1430,18 @@ async function replacePlanned(
   label: string,
 ): Promise<'already_written' | 'written'> {
   const observed = currentHash(access, relative, label);
+
   if (observed === after) return 'already_written';
   required(observed === before, `${label} has third-party bytes`);
   await access.replaceAtomicAsync(relative, before, contents, label);
   required(currentHash(access, relative, label) === after, `${label} publication changed`);
+
   return 'written';
 }
 
 async function appendPhase(access: SafeRepositoryAccess, repairId: string, phase: RepairPhase) {
   const relative = `.agent/work/${repairId}/repair-journal.v1.jsonl`;
+
   const prior = access.fileExists(relative, 'synthesis repair journal')
     ? access.readText(relative, 'synthesis repair journal')
     : null;
@@ -1319,18 +1453,24 @@ async function appendPhase(access: SafeRepositoryAccess, repairId: string, phase
           .trimEnd()
           .split('\n')
           .map((line) => parseRepairEvent(parseJsonValue(line), repairId));
+
   required(prior === null || prior.endsWith('\n'), 'synthesis repair journal framing invalid');
+
   if (
     lines.some((entry) => entry.schema !== 'VidaSynthesisQualificationRepairEvent/v1' || entry.repair_id !== repairId)
   )
     throw new Error('synthesis repair journal differs');
+
   if (lines.some((entry) => entry.phase === phase)) return;
+
   const event = {
     schema: synthesisRepairEventSchema,
     repair_id: repairId,
     phase,
   };
+
   const next = `${prior ?? ''}${canonicalJson(event)}\n`;
+
   if (prior === null) await access.writeExclusiveAsync(relative, next, 'synthesis repair journal');
   else await access.replaceAtomicAsync(relative, sha(Buffer.from(prior)), next, 'synthesis repair journal');
 }
@@ -1370,6 +1510,7 @@ async function applySynthesisQualificationRepair({
     'repair configuration or contour changed',
   );
   hostState.assertMaintenanceFence(maintenanceReceipt);
+
   return access.withExclusiveLockAsync(`${plan.changelog_path}.lock`, 'synthesis qualification changelog lock', () =>
     applyUnderExclusiveLock({ root, config, plan, database, hostState, maintenanceReceipt, access, onPhase }),
   );
@@ -1405,6 +1546,7 @@ async function applyUnderExclusiveLock({
     'synthesis qualification changelog',
   );
   await markRepairPhase(access, plan.repair_id, 'changelog', onPhase);
+
   const committed = commitSynthesisQualificationRepair({
     database,
     hostState,
@@ -1412,9 +1554,11 @@ async function applyUnderExclusiveLock({
     plan,
     repositoryRoot: root,
   });
+
   await markRepairPhase(access, plan.repair_id, 'database', onPhase);
   verifyAppliedSynthesisFiles(access, plan);
   await markRepairPhase(access, plan.repair_id, 'complete', onPhase);
+
   return {
     ...committed,
     changed_paths: plan.targets.map((target) => target.path),
@@ -1430,6 +1574,7 @@ function assertApplyPreimages(database: SqliteDatabase, plan: SynthesisRepairPla
       )
       .get(),
   );
+
   const priorReceipt = repairTable
     ? decodePayloadDigestRow(
         database
@@ -1439,13 +1584,16 @@ function assertApplyPreimages(database: SqliteDatabase, plan: SynthesisRepairPla
           .get(plan.workspace_id, plan.repair_id),
       )
     : null;
+
   if (priorReceipt) {
     required(
       priorReceipt.digest === plan.digest && priorReceipt.payload === canonicalJson(plan),
       'synthesis repair receipt conflicts',
     );
+
     return;
   }
+
   assertApplyTargetPreimages(database, plan);
 }
 
@@ -1458,12 +1606,14 @@ function assertApplyTargetPreimages(database: SqliteDatabase, plan: SynthesisRep
         )
         .get(plan.workspace_id, target.work_row.id),
     );
+
     required(
       work?.revision === target.work_row.revision &&
         work.digest === target.work_row.digest &&
         work.payload === target.work_row.payload,
       'repair WorkState preimage changed',
     );
+
     const journal = decodeStateRevisionRow(
       database
         .query<unknown, [string, string, number]>(
@@ -1471,6 +1621,7 @@ function assertApplyTargetPreimages(database: SqliteDatabase, plan: SynthesisRep
         )
         .get(plan.workspace_id, target.work_id, target.attempt),
     );
+
     required(
       journal?.revision === target.journal_row.revision &&
         journal.digest === target.journal_row.digest &&
@@ -1488,6 +1639,7 @@ async function writeSynthesisRecordTargets(
 ) {
   const archiveRoot = `.agent/work/${plan.repair_id}/archive`;
   await access.ensureDirectoryAsync(archiveRoot, 'synthesis repair archive');
+
   for (const [index, target] of plan.targets.entries()) {
     requireSynthesisTargetPath(config, target.path);
     const archive = `${archiveRoot}/record-${index}.json`;
@@ -1545,6 +1697,7 @@ function verifyAppliedSynthesisFiles(access: SafeRepositoryAccess, plan: Synthes
 
 const planRelative = (id: string) => `.agent/work/${id}/repair-plan.v1.json`;
 const tokenRelative = (id: string) => `.agent/work/${id}/fence-token.v1.json`;
+
 const regularDatabase = (root: string, config: AgentRuntimeConfig): string => {
   const access = requireSafeRepositoryAccess(root);
   access.assertDirectory(config.control.work_root, 'synthesis repair work root');
@@ -1556,6 +1709,7 @@ const regularDatabase = (root: string, config: AgentRuntimeConfig): string => {
     stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1,
     'session database is not a single-link regular file',
   );
+
   return absolute;
 };
 
@@ -1564,6 +1718,7 @@ function parseCliPairs(args: readonly string[]) {
   /** Exact-key validation below closes this dictionary before it is returned. */
 
   const values = Object.create(null) as Record<string, string>;
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
@@ -1577,6 +1732,7 @@ function parseCliPairs(args: readonly string[]) {
     );
     values[key] = value;
   }
+
   return values;
 }
 
@@ -1608,17 +1764,20 @@ function validateSynthesisCliValues(values: Record<string, string>) {
 function parsedArgs(args: readonly string[]) {
   const values = parseCliPairs(args);
   validateSynthesisCliValues(values);
+
   return values;
 }
 
 function requiredArgument(values: Record<string, string>, key: string): string {
   const value = values[key];
   required(typeof value === 'string' && value.length > 0, `required argument ${key} is missing`);
+
   return value;
 }
 
 function parseFenceToken(value: unknown, repairId: string): string {
   assertCanonicalJsonValue(value, '$.synthesis_repair_fence_token');
+
   if (
     !exactRecord(value, ['schema', 'repair_id', 'token']) ||
     value.schema !== 'VidaSynthesisRepairFenceToken/v1' ||
@@ -1627,6 +1786,7 @@ function parseFenceToken(value: unknown, repairId: string): string {
     value.token.length === 0
   )
     throw new Error('vida synthesis qualification repair: saved fence token differs');
+
   return value.token;
 }
 
@@ -1640,16 +1800,19 @@ function savedPlan(access: SafeRepositoryAccess, repairId: string): SynthesisRep
       canonicalJsonDigest((({ digest: _digest, ...body }) => body)(plan)) === plan.digest,
     'frozen synthesis qualification plan differs',
   );
+
   return plan;
 }
 
 function completedRepairReceipt(root: string, config: AgentRuntimeConfig, plan: SynthesisRepairPlan) {
   const access = requireSafeRepositoryAccess(root);
   const database = openCliWorkspaceDatabase(root, regularDatabase(root, config), plan.workspace_id, true);
+
   try {
     if (!completedReceiptReleased(database, plan)) return null;
     verifyCompletedDatabaseState(database, root, plan);
     verifyCompletedFiles(access, plan);
+
     return {
       status: 'already_applied',
       repair_id: plan.repair_id,
@@ -1668,7 +1831,9 @@ function completedReceiptReleased(database: SqliteDatabase, plan: SynthesisRepai
       "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_synthesis_qualification_repair'",
     )
     .get();
+
   if (!exists) return false;
+
   const receipt = decodePayloadDigestRow(
     database
       .query<unknown, [string, string]>(
@@ -1676,16 +1841,19 @@ function completedReceiptReleased(database: SqliteDatabase, plan: SynthesisRepai
       )
       .get(plan.workspace_id, plan.repair_id),
   );
+
   if (!receipt) return false;
   required(
     receipt.digest === plan.digest && receipt.payload === canonicalJson(plan),
     'completed synthesis receipt conflicts',
   );
+
   const maintenance = decodePayloadDigestRow(
     database
       .query<unknown, [string]>('SELECT payload,digest FROM agent_host_maintenance WHERE workspace_id=?')
       .get(plan.workspace_id),
   );
+
   required(maintenance, 'completed synthesis maintenance state is missing');
   const value = parseJsonUnknown(maintenance.payload, '$.maintenance_state');
   required(
@@ -1693,6 +1861,7 @@ function completedReceiptReleased(database: SqliteDatabase, plan: SynthesisRepai
     'completed synthesis maintenance state is invalid',
   );
   required(maintenance.digest === canonicalJsonDigest(value), 'completed synthesis repair maintenance state differs');
+
   return value.status !== 'held';
 }
 
@@ -1710,6 +1879,7 @@ function verifyCompletedDatabaseState(database: SqliteDatabase, root: string, pl
     undefined,
     true,
   );
+
   const { work, journals } = repairRows(plan, hostState, root, true);
   verifyCompletedWorkRows(database, plan, work);
   verifyCompletedJournalRows(database, plan, journals);
@@ -1728,6 +1898,7 @@ function verifyCompletedWorkRows(
         )
         .get(plan.workspace_id, id),
     );
+
     required(
       row?.revision === value.next.revision &&
         row.payload === canonicalJson(value.next) &&
@@ -1750,6 +1921,7 @@ function verifyCompletedJournalRows(
         )
         .get(plan.workspace_id, value.workId, value.attempt),
     );
+
     required(
       row?.revision === value.prior.revision + 1 &&
         row.payload === canonicalJson(value.next) &&
@@ -1771,15 +1943,18 @@ function verifyCompletedFiles(access: SafeRepositoryAccess, plan: SynthesisRepai
       'completed synthesis repair record or archive differs',
     );
   }
+
   required(
     currentHash(access, plan.changelog_path, 'synthesis qualification changelog') === plan.changelog_after_sha256,
     'completed synthesis repair changelog differs',
   );
+
   const events = access
     .readText(`.agent/work/${plan.repair_id}/repair-journal.v1.jsonl`, 'synthesis repair journal')
     .trimEnd()
     .split('\n')
     .map((line) => parseRepairEvent(parseJsonUnknown(line, '$.synthesis_repair_event'), plan.repair_id));
+
   required(
     events.at(-1)?.phase === 'complete' &&
       events.at(-1)?.repair_id === plan.repair_id &&
@@ -1796,6 +1971,7 @@ function maintenanceBinding(
   const access = requireSafeRepositoryAccess(root);
   const bundleDigest = activeSelectorDigest(access);
   const projectIds = config.projects.map((item) => item.project_id).sort();
+
   const binding: MaintenanceFenceBinding = {
     schema: maintenanceFenceBindingSchema,
     project_ids: projectIds,
@@ -1814,6 +1990,7 @@ function maintenanceBinding(
     }),
     bundle_digest: bundleDigest,
   };
+
   const verifier = {
     principal: 'vida-agent-local-synthesis-qualification-repair',
     projectIds,
@@ -1821,6 +1998,7 @@ function maintenanceBinding(
     verify: async (fence: MaintenanceFence): Promise<MaintenanceReleaseAuthorization | null> => {
       if (canonicalJsonDigest(fence.binding) !== canonicalJsonDigest(binding)) return null;
       const db = openCliWorkspaceDatabase(root, regularDatabase(root, config), plan.workspace_id, true);
+
       try {
         const row = decodePayloadDigestRow(
           db
@@ -1829,10 +2007,12 @@ function maintenanceBinding(
             )
             .get(plan.workspace_id, plan.repair_id),
         );
+
         required(row?.digest === plan.digest && row.payload === canonicalJson(plan), 'repair receipt is incomplete');
       } finally {
         closeWorkspaceDatabaseWithAdmission(db);
       }
+
       for (const target of plan.targets)
         required(
           currentHash(access, target.path, 'qualified synthesis record') === target.after_sha256,
@@ -1842,15 +2022,18 @@ function maintenanceBinding(
         currentHash(access, plan.changelog_path, 'synthesis qualification changelog') === plan.changelog_after_sha256,
         'qualified changelog changed',
       );
+
       const events = access
         .readText(`.agent/work/${plan.repair_id}/repair-journal.v1.jsonl`, 'synthesis repair journal')
         .trimEnd()
         .split('\n')
         .map((line) => parseRepairEvent(parseJsonValue(line), plan.repair_id));
+
       required(
         events.at(-1)?.phase === 'complete' && events.at(-1)?.repair_id === plan.repair_id,
         'repair journal is incomplete',
       );
+
       return {
         schema: maintenanceReleaseAuthorizationSchema,
         principal: verifier.principal,
@@ -1860,6 +2043,7 @@ function maintenanceBinding(
       };
     },
   };
+
   return { binding, verifier };
 }
 
@@ -1868,11 +2052,13 @@ function activeSelectorDigest(access: SafeRepositoryAccess): string {
     access.readText('.agent/active-runtime-selector.v1.json', 'active runtime selector'),
     '$.active_runtime_selector',
   );
+
   required(
     isPlainRecord(selector) && typeof selector.payload_manifest_sha256 === 'string',
     'active runtime selector invalid',
   );
   required(/^[a-f0-9]{64}$/.test(selector.payload_manifest_sha256), 'active bundle digest unavailable');
+
   return selector.payload_manifest_sha256;
 }
 
@@ -1882,6 +2068,7 @@ function canonicalRepairRoot(values: ReturnType<typeof parsedArgs>): string {
     typeof root === 'string' && path.isAbsolute(root) && path.resolve(root) === root,
     'project root must be canonical',
   );
+
   return root;
 }
 
@@ -1898,6 +2085,7 @@ export async function runSynthesisQualificationRepair(
   const mode = values['--mode'];
   const repairId = requiredArgument(values, '--repair-id');
   const file = regularDatabase(root, config);
+
   if (mode === 'inspect' || mode === 'plan') {
     const database = openCliWorkspaceDatabase(
       root,
@@ -1905,7 +2093,9 @@ export async function runSynthesisQualificationRepair(
       deriveWorkspaceId(config.repository.repository_id, root),
       true,
     );
+
     let plan: SynthesisRepairPlan;
+
     try {
       plan = planSynthesisQualificationRepair({
         repositoryRoot: root,
@@ -1917,6 +2107,7 @@ export async function runSynthesisQualificationRepair(
     } finally {
       closeWorkspaceDatabaseWithAdmission(database);
     }
+
     if (mode === 'plan') {
       access.ensureDirectory(`.agent/work/${repairId}`, 'synthesis qualification work root');
       access.writeExclusive(
@@ -1925,6 +2116,7 @@ export async function runSynthesisQualificationRepair(
         'synthesis qualification plan',
       );
     }
+
     return {
       status: mode === 'plan' ? 'planned' : 'repairable_current_v1',
       repair_id: repairId,
@@ -1937,12 +2129,15 @@ export async function runSynthesisQualificationRepair(
       })),
     };
   }
+
   const plan = savedPlan(access, repairId);
   const completed = completedRepairReceipt(root, config, plan);
+
   if (completed) return completed;
   const { binding, verifier } = maintenanceBinding(root, config, plan);
   const tokenPath = tokenRelative(repairId);
   let token: string;
+
   if (access.fileExists(tokenPath, 'synthesis repair fence token')) {
     token = parseFenceToken(parseJsonValue(access.readText(tokenPath, 'synthesis repair fence token')), repairId);
   } else {
@@ -1954,8 +2149,10 @@ export async function runSynthesisQualificationRepair(
       'synthesis repair fence token',
     );
   }
+
   required(typeof plan.workspace_id === 'string', 'repair workspace identity is missing');
   const database = openCliWorkspaceDatabase(root, file, plan.workspace_id, false);
+
   try {
     const hostState = createCliHostStateStore(
       database,
@@ -1966,7 +2163,9 @@ export async function runSynthesisQualificationRepair(
       verifier,
       root,
     );
+
     const maintenanceReceipt = hostState.acquireMaintenanceFenceWithRecordedToken(binding, token);
+
     if (mode === 'apply') {
       const fresh = hostState.withMaintenanceInspection(maintenanceReceipt, () =>
         planSynthesisQualificationRepair({
@@ -1978,8 +2177,10 @@ export async function runSynthesisQualificationRepair(
           hostState,
         }),
       );
+
       required(fresh.digest === plan.digest, 'saved repair plan differs from current preimages');
     }
+
     const result = await applySynthesisQualificationRepair({
       repositoryRoot: root,
       plan,
@@ -1988,7 +2189,9 @@ export async function runSynthesisQualificationRepair(
       maintenanceReceipt,
       ...(onPhase === undefined ? {} : { onPhase }),
     });
+
     await hostState.releaseMaintenanceFence(maintenanceReceipt);
+
     return { ...result, maintenance_generation: maintenanceReceipt.fence.generation };
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);

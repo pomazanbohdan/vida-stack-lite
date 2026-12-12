@@ -40,14 +40,18 @@ const packageRoot = path.resolve(import.meta.dirname, '..');
 
 async function initializeSourceTarget(scratch: string): Promise<string> {
   const configuredTarget = process.env.VIDA_CONTROLLER_TEST_TARGET;
+
   if (configuredTarget !== undefined) return configuredTarget;
   const target = path.join(scratch, 'source');
   const bundle = createInitializationBundle(packageRoot, target, undefined, 'packages/agent');
+
   const initialized = await initializeProjectFromBundle(
     { projectRoot: target, repository: 'controller-source-fixture', projectMappings: ['agent=packages/agent'] },
     bundle,
   );
+
   assert.equal(initialized.status, 'initialized');
+
   return target;
 }
 
@@ -55,15 +59,18 @@ function cleanupOwnedFixture(scratch: string): void {
   const tempRoot = realpathSync(tmpdir());
   const resolved = realpathSync(scratch);
   const relative = path.relative(tempRoot, resolved);
+
   if (resolved !== scratch || !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error('Fixture cleanup requires the exact physical owned temporary path');
   }
+
   rmSync(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
 async function withRestoredControllerMetadata(file: string, operation: () => Promise<void>): Promise<void> {
   const before = existsSync(file) ? readFileSync(file) : undefined;
   let failure: { readonly error: unknown } | undefined;
+
   try {
     await operation();
   } catch (error) {
@@ -97,14 +104,18 @@ test('controller checks the Bun pin against the manifest captured for package id
   mkdirSync(target);
   const originalRead = controllerFilesystem.readFileSync;
   let manifestReads = 0;
+
   const read = spyOn(controllerFilesystem, 'readFileSync').mockImplementation(((...args: unknown[]) => {
     if (args[0] === manifestPath && args[1] === 'utf8' && ++manifestReads === 1) return wrongPin;
     const captured: unknown = Reflect.apply(originalRead, undefined, args);
+
     return captured;
   }) as typeof readFileSync);
+
   const lock = spyOn(controllerInstall, 'readPortableLock').mockImplementation(() => {
     throw new Error(`Controller accepted a different manifest after ${manifestReads} reads.`);
   });
+
   try {
     await assert.rejects(
       () => prepareDevelopmentController({ target, controllerRoot: path.join(scratch, 'controller') }),
@@ -130,6 +141,7 @@ test('controller failure diagnostics preserve bounded sanitized terminal fields 
     },
     120001.4,
   );
+
   expect(diagnostic.signal).toBe('SIGTERM');
   expect(diagnostic.status).toBeNull();
   expect(diagnostic.elapsed_ms).toBe(120001);
@@ -148,6 +160,7 @@ test('controller failure diagnostics decode buffers and byte views before redact
   backing.set(prefix);
   backing.set(stderr, prefix.length);
   backing.set(suffix, prefix.length + stderr.length);
+
   for (const streams of [
     { stdout, stderr },
     { stdout: new Uint8Array(stdout), stderr: backing.subarray(prefix.length, prefix.length + stderr.length) },
@@ -163,10 +176,12 @@ test('controller failure diagnostics decode buffers and byte views before redact
     expect(JSON.stringify(diagnostic)).not.toContain('outside-view-');
     expect(diagnostic.outcome).toBe('child_failure_effects_unknown');
   }
+
   const empty = developmentControllerChildDiagnostic(
     { status: 1, signal: null, stdout: Buffer.alloc(0), stderr: new Uint8Array(0) },
     0,
   );
+
   expect(empty.stdout).toEqual({ text: '', truncated: false });
   expect(empty.stderr).toEqual({ text: '', truncated: false });
 });
@@ -182,18 +197,23 @@ test('controller diagnostics normalize absent and scalar failures without exposi
       { status: 1, signal: null, stdout: null, stderr: null, error: { message: value } },
       -1.4,
     );
+
     expect(diagnostic.elapsed_ms).toBe(0);
     expect(diagnostic.error).toEqual({ text: '', truncated: false });
+
     const scalar = developmentControllerChildDiagnostic(
       { status: 1, signal: null, stdout: null, stderr: null, error: value },
       0,
     );
+
     expect(scalar.error).toEqual(value ? { text: rendered, truncated: false } : null);
   }
+
   const credential = developmentControllerChildDiagnostic(
     { status: 1, signal: null, stdout: null, stderr: null, error: 'https://user:private-value@example.test/refused' },
     0,
   );
+
   expect(credential.error).toEqual({ text: 'https://[redacted]@example.test/refused', truncated: false });
 });
 
@@ -209,11 +229,15 @@ test('controller CLI rejects malformed options and absent commands before creati
     [['exec', '--controller-root', '/unused', '--'], /Controlled command is missing/],
     [['exec', '--controller-root', '/unused', '--', 'vida-agent'], /Controlled command is missing/],
   ];
+
   const output: string[] = [];
+
   const stdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
     output.push(String(chunk));
+
     return true;
   });
+
   try {
     for (const [args, error] of cases) await assert.rejects(main([...args]), error);
     expect(output).toEqual([]);
@@ -225,6 +249,7 @@ test('controller CLI rejects malformed options and absent commands before creati
 test('controller inspection preserves the missing-root cause without disclosing the path', async () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-missing-'));
   let completed = false;
+
   try {
     const missing = path.join(scratch, 'missing');
     await assert.rejects(inspectDevelopmentController({ controllerRoot: missing }), (error: unknown) => {
@@ -232,6 +257,7 @@ test('controller inspection preserves the missing-root cause without disclosing 
       assert.equal(error.message, 'Development controller root is unavailable.');
       assert.ok(error.cause instanceof Error);
       assert.equal(Reflect.get(error.cause, 'code'), 'ENOENT');
+
       return true;
     });
     const linked = path.join(scratch, 'dangling');
@@ -250,10 +276,13 @@ test('controller construction rejects real private copy corruption before instal
   const nativeCopy = controllerFilesystem.copyFileSync;
   const copiedInputs: { file: string; bytes: Buffer }[] = [];
   let completed = false;
+
   try {
     const sourceRoot = await initializeSourceTarget(scratch);
+
     const copy = spyOn(controllerFilesystem, 'copyFileSync').mockImplementation((source, destination, mode) => {
       nativeCopy(source, destination, mode);
+
       if (
         copiedInputs.length === 0 &&
         typeof source === 'string' &&
@@ -264,6 +293,7 @@ test('controller construction rejects real private copy corruption before instal
         writeFileSync(destination, Buffer.concat([readFileSync(destination), Buffer.from('\nprivate copy fault\n')]));
       }
     });
+
     try {
       await assert.rejects(
         prepareDevelopmentController({ target: sourceRoot, controllerRoot }),
@@ -272,6 +302,7 @@ test('controller construction rejects real private copy corruption before instal
     } finally {
       copy.mockRestore();
     }
+
     expect(copiedInputs).toHaveLength(1);
     const [copied] = copiedInputs;
     assert.ok(copied);
@@ -292,16 +323,22 @@ test('controller construction rejects inconsistent lock observations without wri
   const originalLock = nativeLock(packageRoot);
   const sourceReads: Buffer[] = [];
   let completed = false;
+
   try {
     const sourceRoot = await initializeSourceTarget(scratch);
+
     const lock = spyOn(controllerInstall, 'readPortableLock').mockImplementation((root) => {
       const bytes = nativeLock(root);
+
       if (root === packageRoot) {
         sourceReads.push(bytes);
+
         if (sourceReads.length === 2) return Buffer.concat([bytes, Buffer.from('\n')]);
       }
+
       return bytes;
     });
+
     try {
       await assert.rejects(
         prepareDevelopmentController({ target: sourceRoot, controllerRoot }),
@@ -310,7 +347,9 @@ test('controller construction rejects inconsistent lock observations without wri
     } finally {
       lock.mockRestore();
     }
+
     expect(sourceReads).toHaveLength(2);
+
     for (const bytes of sourceReads) expect(bytes).toEqual(originalLock);
     expect(readPortableLock(packageRoot)).toEqual(originalLock);
     expect(existsSync(path.join(controllerRoot, 'controller.json'))).toBe(false);
@@ -326,6 +365,7 @@ test('qualified development controller preserves Source identity and accepts a s
   await import('../src/config/runtime-config.ts');
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-'));
   let completed = false;
+
   try {
     const sourceRoot = await initializeSourceTarget(scratch);
     const installFaultRoot = path.join(scratch, 'install-lock-fault');
@@ -337,13 +377,16 @@ test('qualified development controller preserves Source identity and accepts a s
     const sourceLockObservations: boolean[] = [];
     const disabledDiagnostics: string[] = [];
     const originalDiagnostics = process.env.VIDA_CONTROLLER_DIAGNOSTICS;
+
     const restoreFault: Array<() => undefined> = [
       () => {
         if (originalDiagnostics === undefined) delete process.env.VIDA_CONTROLLER_DIAGNOSTICS;
         else process.env.VIDA_CONTROLLER_DIAGNOSTICS = originalDiagnostics;
       },
     ];
+
     let faultFailure: { readonly error: unknown } | undefined;
+
     try {
       process.env.VIDA_CONTROLLER_DIAGNOSTICS = 'false';
       const presence = spyOn(controllerFilesystem, 'existsSync');
@@ -352,10 +395,13 @@ test('qualified development controller preserves Source identity and accepts a s
       });
       presence.mockImplementation((file) => {
         const present = nativeExists(file);
+
         if (file === path.join(packageRoot, 'bun.lock')) {
           sourceLockObservations.push(present);
+
           return false;
         }
+
         return present;
       });
       const diagnosticOutput = spyOn(process.stderr, 'write');
@@ -364,6 +410,7 @@ test('qualified development controller preserves Source identity and accepts a s
       });
       diagnosticOutput.mockImplementation((chunk: unknown) => {
         disabledDiagnostics.push(String(chunk));
+
         return true;
       });
       const install = spyOn(controllerObservation, 'invokeObservedControllerChild');
@@ -374,6 +421,7 @@ test('qualified development controller preserves Source identity and accepts a s
         const result = nativeInstall(input);
         installs.push(result);
         installCommands.push([...input.args]);
+
         if (
           input.controllerRoot === installFaultRoot &&
           result.status === 0 &&
@@ -384,6 +432,7 @@ test('qualified development controller preserves Source identity and accepts a s
           const lock = path.join(installFaultRoot, 'package/bun.lock');
           writeFileSync(lock, Buffer.concat([readFileSync(lock), Buffer.from('\n')]));
         }
+
         return result;
       });
       await assert.rejects(
@@ -396,6 +445,7 @@ test('qualified development controller preserves Source identity and accepts a s
     } finally {
       completeOwnedCleanup(restoreFault, faultFailure);
     }
+
     expect(sourceLockObservations).toEqual([true]);
     expect(disabledDiagnostics.join('')).not.toContain('DevelopmentControllerStage/v1');
     expect(installs).toHaveLength(1);
@@ -403,6 +453,7 @@ test('qualified development controller preserves Source identity and accepts a s
     expect(installCommands).toHaveLength(1);
     const [installArguments] = installCommands;
     assert.ok(installArguments);
+
     for (const flag of ['install', '--frozen-lockfile', '--ignore-scripts', '--production'])
       expect(installArguments.includes(flag)).toBe(true);
     expect(readPortableLock(packageRoot)).toEqual(sourceLock);
@@ -420,19 +471,25 @@ test('qualified development controller preserves Source identity and accepts a s
     ).toMatchObject({ status: 'complete', controller_child: 'complete' });
     const controllerRoot = path.join(scratch, 'controller');
     const prepareOutput: string[] = [];
+
     const prepareStdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
       prepareOutput.push(String(chunk));
+
       return true;
     });
+
     const diagnostics = process.env.VIDA_CONTROLLER_DIAGNOSTICS;
     process.env.VIDA_CONTROLLER_DIAGNOSTICS = 'true';
+
     try {
       await main(['prepare', '--target', sourceRoot, '--controller-root', controllerRoot]);
     } finally {
       prepareStdout.mockRestore();
+
       if (diagnostics === undefined) delete process.env.VIDA_CONTROLLER_DIAGNOSTICS;
       else process.env.VIDA_CONTROLLER_DIAGNOSTICS = diagnostics;
     }
+
     const prepared = await inspectDevelopmentController({ controllerRoot });
     expect(JSON.parse(prepareOutput.join(''))).toMatchObject({
       schema: 'VidaDevelopmentController/v1',
@@ -446,6 +503,7 @@ test('qualified development controller preserves Source identity and accepts a s
     expect(prepared.identity.bundle).toBe('packages/agent');
     const original = prepared;
     const stateFile = path.join(controllerRoot, 'controller.json');
+
     const malformed: readonly unknown[] = [
       null,
       [],
@@ -496,11 +554,13 @@ test('qualified development controller preserves Source identity and accepts a s
         { ...original.package_binding, runtime_paths: [null] },
       ].map((package_binding) => ({ ...original, package_binding })),
     ];
+
     await withRestoredControllerMetadata(stateFile, async () => {
       for (const value of malformed) {
         writeFileSync(stateFile, JSON.stringify(value));
         await assert.rejects(inspectDevelopmentController({ controllerRoot }), /metadata is malformed/);
       }
+
       for (const value of [
         { ...original, unexpected: true },
         { ...original, controller_root: scratch },
@@ -523,18 +583,23 @@ test('qualified development controller preserves Source identity and accepts a s
     const preparedRuns = readdirSync(observationRoot).sort();
     const preparedObservationPaths = readdirSync(observationRoot, { recursive: true }).map(String).sort();
     assert.ok(preparedObservationPaths.length <= 64, 'bounded private observation fixture');
+
     const preparedObservationBytes = new Map(
       preparedObservationPaths.flatMap((relative) => {
         const file = path.join(observationRoot, relative);
+
         return lstatSync(file).isFile() ? [[relative, readFileSync(file)] as const] : [];
       }),
     );
+
     const foreignFixture = path.join(scratch, 'foreign-qualification');
     const wrongPrefix = path.join(controllerRoot, 'unqualified-fixture');
+
     for (const root of [foreignFixture, wrongPrefix]) {
       mkdirSync(root);
       writeFileSync(path.join(root, 'retained.txt'), 'qualification ownership sentinel\n');
     }
+
     const qualificationInput = {
       schema: 'DevelopmentControllerQualification/v1',
       status: 'pass',
@@ -542,6 +607,7 @@ test('qualified development controller preserves Source identity and accepts a s
       checks: [],
       fixture_root: foreignFixture,
     };
+
     const childCases: readonly {
       result: ReturnType<typeof controllerObservation.invokeObservedControllerChild>;
       error: RegExp | typeof SyntaxError;
@@ -594,20 +660,25 @@ test('qualified development controller preserves Source identity and accepts a s
         error: /fixture ownership differs/,
       })),
     ];
+
     const envKeys = ['NODE_OPTIONS', 'VIDA_CONTROLLER_OBSERVATION_FAULT_FIXTURE', 'VIDA_CONTROLLER_TEST_FORWARD'];
     const savedEnvironment = envKeys.map((key) => [key, process.env[key]] as const);
     process.env.NODE_OPTIONS = '--no-warnings';
     process.env.VIDA_CONTROLLER_OBSERVATION_FAULT_FIXTURE = 'must-be-stripped';
     process.env.VIDA_CONTROLLER_TEST_FORWARD = 'retained';
+
     try {
       for (const { result, error } of childCases) {
         let calls = 0;
         let observedEnvironment: NodeJS.ProcessEnv | undefined;
+
         const child = spyOn(controllerObservation, 'invokeObservedControllerChild').mockImplementation((input) => {
           calls += 1;
           observedEnvironment = input.env;
+
           return result;
         });
+
         try {
           await assert.rejects(verifyDevelopmentController({ controllerRoot }), error);
           expect(calls).toBe(1);
@@ -620,8 +691,10 @@ test('qualified development controller preserves Source identity and accepts a s
           expect(readdirSync(observationRoot, { recursive: true }).map(String).sort()).toEqual(
             preparedObservationPaths,
           );
+
           for (const [relative, bytes] of preparedObservationBytes)
             expect(readFileSync(path.join(observationRoot, relative))).toEqual(bytes);
+
           for (const root of [foreignFixture, wrongPrefix])
             expect(readFileSync(path.join(root, 'retained.txt'), 'utf8')).toBe('qualification ownership sentinel\n');
         } finally {
@@ -634,13 +707,17 @@ test('qualified development controller preserves Source identity and accepts a s
         else process.env[key] = value;
       }
     }
+
     const output: string[] = [];
     let verifyOutput = '';
     let inspectOutput = '';
+
     const stdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
       output.push(String(chunk));
+
       return true;
     });
+
     try {
       await assert.rejects(main(['unknown']), /development-controller prepare/);
       assert.equal(output.length, 0);
@@ -663,8 +740,10 @@ test('qualified development controller preserves Source identity and accepts a s
     } finally {
       stdout.mockRestore();
     }
+
     const verifyValue: unknown = JSON.parse(verifyOutput);
     const inspectValue: unknown = JSON.parse(inspectOutput);
+
     if (
       typeof verifyValue !== 'object' ||
       verifyValue === null ||
@@ -685,6 +764,7 @@ test('qualified development controller preserves Source identity and accepts a s
     const ready = await inspectDevelopmentController({ controllerRoot });
     assert.ok(ready, 'controller inspection returned a result');
     expect(ready.status).toBe('ready');
+
     if (ready.qualification === undefined) throw new Error('ready controller is missing its qualification');
     expect(ready.qualification.schema).toBe('DevelopmentControllerQualification/v1');
     expect(ready.qualification.checks).toContain('actual-source-report');
@@ -692,11 +772,13 @@ test('qualified development controller preserves Source identity and accepts a s
     const persisted: unknown = JSON.parse(readFileSync(stateFile, 'utf8'));
     assert.deepEqual(persisted, ready);
     const nodeSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
     for (const entry of ready.package_binding.files) {
       const bytes = readFileSync(path.join(ready.package_root, entry.path));
       assert.equal(bytes.length, entry.bytes);
       assert.equal(nodeSha256(bytes), entry.sha256);
     }
+
     const { files, links } = ready.package_binding;
     assert.equal(nodeSha256(Buffer.from(JSON.stringify({ files, links }) + '\n')), ready.package_binding.digest);
     assert.equal(nodeSha256(readFileSync(ready.engine)), ready.engine_sha256);
@@ -718,6 +800,7 @@ test('qualified development controller preserves Source identity and accepts a s
         );
         expect(readdirSync(observations).sort()).toEqual(observationRuns);
       }
+
       writeFileSync(
         stateFile,
         JSON.stringify({
@@ -732,6 +815,7 @@ test('qualified development controller preserves Source identity and accepts a s
       );
       expect(readdirSync(observations).sort()).toEqual(observationRuns);
     });
+
     for (const run of observationRuns) {
       const root = path.join(observations, run);
       expect(JSON.parse(readFileSync(path.join(root, 'controller-child.json'), 'utf8'))).toMatchObject({
@@ -745,15 +829,19 @@ test('qualified development controller preserves Source identity and accepts a s
         controller_child: 'complete',
       });
     }
+
     const qualificationRun = observationRuns.find((run) =>
       existsSync(path.join(observations, run, 'nested/qualifier-repair-inspect.json')),
     );
+
     assert.ok(qualificationRun, 'qualification retained its declared nested child observations');
+
     for (const role of ['qualifier-repair-inspect', 'qualifier-repair-plan', 'qualifier-repair-apply']) {
       expect(
         JSON.parse(readFileSync(path.join(observations, qualificationRun, 'nested', role + '.json'), 'utf8')),
       ).toMatchObject({ role, exit_code: 0, signal: null, timed_out: false, capture_status: 'complete' });
     }
+
     for (const input of [
       { command: 'unsupported', args: ['--project-root', sourceRoot] },
       { command: 'scope' },
@@ -766,10 +854,13 @@ test('qualified development controller preserves Source identity and accepts a s
       );
       expect(readdirSync(observations).sort()).toEqual(observationRuns);
     }
+
     const qualification: unknown = ready.qualification;
+
     if (typeof qualification !== 'object' || qualification === null || !('runtime_acceptance' in qualification)) {
       throw new TypeError('controller qualification is missing runtime acceptance status');
     }
+
     expect(qualification.runtime_acceptance).toBe(false);
     console.log(
       JSON.stringify({
@@ -780,10 +871,13 @@ test('qualified development controller preserves Source identity and accepts a s
     );
     const execStarted = performance.now();
     const execOutput: string[] = [];
+
     const execStdout = spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
       execOutput.push(String(chunk));
+
       return true;
     });
+
     try {
       await main([
         'exec',
@@ -803,6 +897,7 @@ test('qualified development controller preserves Source identity and accepts a s
     } finally {
       execStdout.mockRestore();
     }
+
     expect(JSON.parse(execOutput.join(''))).toMatchObject({
       schema: 'ScopedSourceSnapshot/v1',
       entries: [
@@ -812,6 +907,7 @@ test('qualified development controller preserves Source identity and accepts a s
         },
       ],
     });
+
     const invoked = spawnSync(
       ready.engine,
       [
@@ -833,8 +929,10 @@ test('qualified development controller preserves Source identity and accepts a s
       ],
       { encoding: 'utf8', windowsHide: true },
     );
+
     expect(invoked.status, invoked.stderr).toBe(0);
     const invokedOutput: unknown = JSON.parse(invoked.stdout);
+
     if (
       typeof invokedOutput !== 'object' ||
       invokedOutput === null ||
@@ -843,6 +941,7 @@ test('qualified development controller preserves Source identity and accepts a s
     ) {
       throw new TypeError('controller scope output must be a schema-bearing object');
     }
+
     expect(invokedOutput.schema).toBe('ScopedSourceSnapshot/v1');
     expect(invokedOutput).toMatchObject({
       entries: [
@@ -866,9 +965,11 @@ test('qualified development controller preserves Source identity and accepts a s
     const manifestFile = path.join(ready.package_root, 'package.json');
     const manifest = readFileSync(manifestFile);
     const manifestValue: unknown = JSON.parse(manifest.toString());
+
     if (typeof manifestValue !== 'object' || manifestValue === null || Array.isArray(manifestValue)) {
       throw new TypeError('controller manifest must be an object');
     }
+
     writeFileSync(manifestFile, JSON.stringify({ ...manifestValue, name: 'wrong-package' }));
     await Promise.resolve(
       expect(inspectDevelopmentController({ controllerRoot })).rejects.toThrow('current vida-agent candidate'),
@@ -878,10 +979,12 @@ test('qualified development controller preserves Source identity and accepts a s
     const portableLock = path.join(ready.package_root, 'dist/portable/bun.lock');
     await withRestoredControllerMetadata(portableLock, async () => {
       const lock = readFileSync(packageLock);
+
       if (!existsSync(portableLock)) {
         mkdirSync(path.dirname(portableLock), { recursive: true });
         writeFileSync(portableLock, lock, { flag: 'wx' });
       }
+
       assert.deepEqual(readFileSync(portableLock), lock);
       await withRestoredControllerMetadata(packageLock, async () => {
         unlinkSync(packageLock);
@@ -898,6 +1001,7 @@ test('qualified development controller preserves Source identity and accepts a s
     const outsideDependency = path.join(ready.package_root, 'node_modules/controller-outside-link');
     symlinkSync(foreignFixture, outsideDependency, process.platform === 'win32' ? 'junction' : 'dir');
     let linkFailure: { error: unknown } | undefined;
+
     try {
       await assert.rejects(inspectDevelopmentController({ controllerRoot }), /dependency link escapes/);
       expect(readFileSync(path.join(foreignFixture, 'retained.txt'), 'utf8')).toBe(
@@ -916,10 +1020,12 @@ test('qualified development controller preserves Source identity and accepts a s
         linkFailure,
       );
     }
+
     if (process.platform !== 'win32') {
       const socketFile = path.join(ready.package_root, 'bin/io.sock');
       const listener = Bun.listen({ unix: socketFile, socket: { data() {} } });
       let socketFailure: { error: unknown } | undefined;
+
       try {
         await assert.rejects(inspectDevelopmentController({ controllerRoot }), /unsupported filesystem entry/);
       } catch (error) {
@@ -939,15 +1045,19 @@ test('qualified development controller preserves Source identity and accepts a s
         );
       }
     }
+
     const pinFile = path.join(ready.package_root, '.bun-version');
     const pin = readFileSync(pinFile);
     writeFileSync(pinFile, '1.4.1\n');
     await Promise.resolve(expect(inspectDevelopmentController({ controllerRoot })).rejects.toThrow('Bun pin differs'));
     writeFileSync(pinFile, pin);
+
     const dependency = ready.package_binding.files.find(
       (file) => file.path.startsWith('node_modules/') && file.path.endsWith('package.json'),
     );
+
     expect(dependency).toBeDefined();
+
     if (dependency === undefined) throw new Error('qualified package is missing its dependency manifest');
     const depFile = path.join(ready.package_root, dependency.path);
     const dep = readFileSync(depFile);
@@ -968,6 +1078,7 @@ test('qualified development controller preserves Source identity and accepts a s
 test('development controller rejects an active selector and an overlapping or linked target before construction', async () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-deny-'));
   let completed = false;
+
   try {
     mkdirSync(path.join(scratch, '.agent'));
     writeFileSync(path.join(scratch, '.agent/active-runtime-selector.v1.json'), '{}');
@@ -1003,6 +1114,7 @@ test('development controller rejects an active selector and an overlapping or li
 test('controller inspection rejects a physical file and preserves nonmissing path errors', async () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-file-'));
   let completed = false;
+
   try {
     const file = path.join(scratch, 'file');
     writeFileSync(file, 'not a controller directory\n');
@@ -1022,14 +1134,17 @@ test('controller inspection rejects a physical file and preserves nonmissing pat
 test('controller rejects a native initialized portable bundle before construction', async () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-portable-'));
   let completed = false;
+
   try {
     const target = path.join(scratch, 'target');
     mkdirSync(target);
+
     const initialized = await initializeProject({
       projectRoot: target,
       repository: 'controller-portable-fixture',
       projectMappings: ['agent=.'],
     });
+
     expect(initialized.status).toBe('initialized');
     const controllerRoot = path.join(scratch, 'controller');
     await assert.rejects(
@@ -1047,6 +1162,7 @@ test('controller rejects a native initialized portable bundle before constructio
 test('controller CLI emits its blocked envelope before constructing a controller', () => {
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-cli-error-'));
   let completed = false;
+
   try {
     const child = spawnSync(
       process.execPath,
@@ -1059,6 +1175,7 @@ test('controller CLI emits its blocked envelope before constructing a controller
       ],
       { encoding: 'utf8', windowsHide: true, timeout: 4000 },
     );
+
     writeFileSync(path.join(scratch, 'stdout.log'), child.stdout ?? '');
     writeFileSync(path.join(scratch, 'stderr.log'), child.stderr ?? '');
     expect(child.error).toBeUndefined();
@@ -1079,6 +1196,7 @@ test('controller CLI emits its blocked envelope before constructing a controller
 
 test('controller portable lock reader binds only declared regular Source or SDK resources', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-controller-lock-'));
+
   try {
     mkdirSync(path.join(root, 'dist/portable'), { recursive: true });
     const source = path.join(root, 'bun.lock');

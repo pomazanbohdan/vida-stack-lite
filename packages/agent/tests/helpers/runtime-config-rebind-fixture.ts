@@ -97,6 +97,7 @@ export function registerRuntimeConfigFixtureCleanup(): void {
 export function cleanupRuntimeConfigFixtureRoots(removeRoot: typeof rmSync = rmSync): void {
   const hasPendingCalls = pendingFixtureCalls.size !== 0;
   const errors: unknown[] = [];
+
   const warnRetained = (message: string): void => {
     try {
       console.warn(message);
@@ -104,9 +105,11 @@ export function cleanupRuntimeConfigFixtureRoots(removeRoot: typeof rmSync = rmS
       errors.push(error);
     }
   };
+
   for (const root of [...fixtureRoots]) {
     const custody = fixtureCaseCustody.get(root);
     let terminalDisposition = false;
+
     try {
       if (pendingFixtureCalls.has(root) || custody?.completed === false) {
         failedFixtureRoots.add(root);
@@ -136,12 +139,15 @@ export function cleanupRuntimeConfigFixtureRoots(removeRoot: typeof rmSync = rmS
       warnRetained(`Retained fixture after failed cleanup: ${root}`);
       terminalDisposition = true;
     }
+
     if (terminalDisposition) {
       // Explicit retention is not permission for a later automatic deletion retry.
       const index = fixtureRoots.indexOf(root);
+
       if (index >= 0) fixtureRoots.splice(index, 1);
     }
   }
+
   if (!hasPendingCalls && activeFixtureCase === undefined) {
     try {
       resetSourceCorrectionNativeRuntime();
@@ -149,12 +155,14 @@ export function cleanupRuntimeConfigFixtureRoots(removeRoot: typeof rmSync = rmS
       errors.push(error);
     }
   }
+
   if (errors.length)
     throw new AggregateError(errors, 'Runtime config fixture cleanup failed; failed roots were retained');
 }
 
 function resetSourceCorrectionNativeRuntime(): void {
   sourceCorrectionNativeRuntime.value = null;
+
   if (sourceCorrectionNativeRuntime.previousPath !== undefined) {
     if (sourceCorrectionNativeRuntime.previousPath === null) delete process.env.PATH;
     else process.env.PATH = sourceCorrectionNativeRuntime.previousPath;
@@ -321,7 +329,9 @@ export type RuntimeWorkflowAssignments = NonNullable<RuntimeWorkflowStage['assig
 
 export function requiredRuntimeAgentProfile(config: AgentRuntimeConfig, profileId: string): RuntimeAgentProfile {
   const profile = config.agents.profiles[profileId];
+
   if (profile === undefined) throw Error(`Runtime fixture is missing agent profile ${profileId}`);
+
   return profile;
 }
 
@@ -330,7 +340,9 @@ export function requiredRuntimeWorkflow(
   workflowId: string,
 ): NonNullable<AgentRuntimeConfig['workflows'][string]> {
   const workflow = config.workflows[workflowId];
+
   if (workflow === undefined) throw Error(`Runtime fixture is missing workflow ${workflowId}`);
+
   return workflow;
 }
 
@@ -410,12 +422,15 @@ export const fixtureContextPath = 'docs/project-context.md';
 const fixtureRoots: string[] = [];
 const fixtureDatabasePaths = new Map<string, string>();
 // Retained roots leave the active queue only after this custody set updates; exact database paths stay mapped.
+
 const failedFixtureRoots = new Set<string>();
+
 type RuntimeFixtureCaseCustody = {
   readonly deadlineAt: number;
   readonly roots: Set<string>;
   completed: boolean;
 };
+
 const fixtureCaseCustody = new Map<string, RuntimeFixtureCaseCustody>();
 let activeFixtureCase: RuntimeFixtureCaseCustody | undefined;
 
@@ -423,15 +438,19 @@ const pendingFixtureCalls = new Map<string | undefined, number>();
 
 function fixtureHasUnresolvedOperations(root: string): boolean {
   const databasePath = fixtureDatabasePaths.get(root);
+
   if (databasePath === undefined || !existsSync(databasePath)) return true;
   let database: Database;
+
   try {
     database = new Database(databasePath, { readonly: true, strict: true });
   } catch {
     return true;
   }
+
   let inspectionFailed = false;
   let inspectionError: unknown;
+
   try {
     return withWorkspaceDatabaseClose(
       database,
@@ -459,6 +478,7 @@ function fixtureHasUnresolvedOperations(root: string): boolean {
 /** Retain only this case's newly-created fixture roots if setup or its body fails. */
 export function withHistoricalInspectionFixtureCustody<TResult>(body: () => TResult): TResult {
   const firstOwnedRoot = fixtureRoots.length;
+
   try {
     return body();
   } catch (error: unknown) {
@@ -472,16 +492,21 @@ export async function withRuntimeConfigFixtureCase<TResult>(
   timeoutMs = 5000,
 ): Promise<TResult> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw Error('Fixture case timeout must be positive');
+
   if (activeFixtureCase !== undefined) throw Error('Cannot overlap runtime config fixture cases');
+
   const custody: RuntimeFixtureCaseCustody = {
     deadlineAt: performance.now() + timeoutMs,
     roots: new Set(),
     completed: false,
   };
+
   activeFixtureCase = custody;
+
   try {
     const result = await body();
     custody.completed = true;
+
     return result;
   } finally {
     if (!custody.completed || !Number.isFinite(custody.deadlineAt) || performance.now() >= custody.deadlineAt)
@@ -509,7 +534,9 @@ export async function approveProfilePlan(root: string, operation = profileOperat
     await configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)),
     'profile plan',
   );
+
   expect(plan.status).toBe('planned');
+
   return requiredCliString(plan, 'plan_digest', 'approved profile plan');
 }
 
@@ -544,32 +571,41 @@ export async function fixtureCall<TResult>(
   options?: ReconcileOptions,
 ): Promise<Awaited<TResult>> {
   const rootFlagIndex = args.indexOf('--project-root');
+
   if (rootFlagIndex < 0) throw Error('Fixture invocation is missing its project root argument');
   const root = requiredElement(args, rootFlagIndex + 1, 'fixture project root');
   pendingFixtureCalls.set(root, (pendingFixtureCalls.get(root) ?? 0) + 1);
   let outcome: { ok: true; value: Awaited<TResult> } | { ok: false; error: unknown };
+
   try {
     outcome = { ok: true, value: await entrypoint(args, options) };
   } catch (error: unknown) {
     outcome = { ok: false, error };
   }
+
   const active = pendingFixtureCalls.get(root);
   let cleanupError: Error | undefined;
+
   if (active === undefined) cleanupError = Error('Fixture call tracking was lost; custody must be retained');
   else {
     const remaining = active - 1;
+
     if (remaining) pendingFixtureCalls.set(root, remaining);
     else pendingFixtureCalls.delete(root);
   }
+
   if (cleanupError !== undefined) {
     failedFixtureRoots.add(root);
+
     if (!outcome.ok)
       throw new AggregateError([outcome.error, cleanupError], 'Fixture call and custody cleanup both failed', {
         cause: outcome.error,
       });
     throw cleanupError;
   }
+
   if (!outcome.ok) throw outcome.error;
+
   return outcome.value;
 }
 
@@ -601,12 +637,17 @@ export type CliObject = Record<string, unknown> & {
 
 export function checkedCliObject(value: unknown, label: string): CliObject {
   if (!isPlainRecord(value)) throw Error(`${label} returned a non-object result`);
+
   const nested = (key: string): CliObject | null | undefined => {
     const candidate = value[key];
+
     if (candidate === undefined) return undefined;
+
     if (candidate === null) return null;
+
     return checkedCliObject(candidate, `${label}.${key}`);
   };
+
   return {
     ...value,
     ...(Object.hasOwn(value, 'request') ? { request: nested('request') } : {}),
@@ -662,11 +703,13 @@ export function checkedRecord(value: unknown, label: string): CliObject {
 
 function checkedSqliteRow(value: unknown, label: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw Error(`${label} returned no row`);
+
   return value;
 }
 
 export function requiredSqliteRow<TRow>(value: TRow | null | undefined, label: string): TRow {
   if (value === null || value === undefined) throw Error(`${label} returned no row`);
+
   return value;
 }
 
@@ -691,19 +734,25 @@ export function checkedFixtureWork(value: unknown, f: RuntimeFixture): WorkState
     parseFixtureJson(readFileSync(path.join(f.root, `${f.bundle}/schemas/work-state.v1.schema.json`), 'utf8')),
     'maintained WorkState schema',
   );
+
   const validate = new Ajv2020().compile<WorkState>(schema);
+
   if (!validate(value)) throw Error('Fixture WorkState does not match the maintained contract');
+
   return value;
 }
 
 export function checkedFixtureLedger(value: unknown): CoordinationLedger {
   const result = validateCoordinationLedgerV1(value);
+
   if (!result.ok) throw Error(result.issues[0]?.message ?? 'Fixture ledger does not match the maintained contract');
+
   return result.ledger;
 }
 
 export function checkedMutableFixtureLedger(value: unknown): MutableFixture<CoordinationLedger> {
   const ledger = checkedFixtureLedger(value);
+
   return {
     ...ledger,
     tickets: ledger.tickets.map((ticket) => ({
@@ -732,7 +781,9 @@ export function parseSessionJournalPayload(payload: string): MastraSessionLedger
 
 export function requiredHostStatePayload(state: FixtureDatabaseState, kind: 'work' | 'ledger'): string {
   const row = state.agent_host_state.find((entry) => entry.kind === kind);
+
   if (row === undefined) throw Error(`Fixture ${kind} row is missing`);
+
   return checkedString(row.payload, `${kind} payload`);
 }
 
@@ -748,14 +799,18 @@ export function requiredResearchNormalizationItem(items: readonly MastraLedgerIt
   plan: NonNullable<MastraLedgerItem['research_normalization']>;
 } {
   const item = [...items].reverse().find((entry) => entry.research_normalization);
+
   if (item === undefined || item.research_normalization === undefined)
     throw Error('Historical normalization fixture has no normalization item');
+
   return { item, plan: item.research_normalization };
 }
 
 export function checkedResearchChangelogEvent(text: string): Readonly<Record<string, unknown>> {
   const event = parseFixtureJson(text);
+
   if (!isPlainRecord(event)) throw Error('Historical normalization changelog event is not an object');
+
   return event;
 }
 
@@ -765,21 +820,25 @@ export function requiredResearchOperationReference(scopeBytes: Uint8Array): stri
       'historical research scope',
     ),
     attribution = checkedRecord(scope.attribution, 'historical research scope attribution');
+
   return checkedString(attribution.pointer, 'historical research operation pointer');
 }
 
 export function checkedSqliteInteger(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw Error(`${label} is not a safe integer`);
+
   return value;
 }
 
 export function requiredStateVersion(value: StateVersion | null, label: string): StateVersion {
   if (value === null) throw Error(`${label} is missing from the current fixture`);
+
   return value;
 }
 
 export function checkedString(value: unknown, label: string): string {
   if (typeof value !== 'string') throw Error(`${label} must be a string`);
+
   return value;
 }
 
@@ -793,6 +852,7 @@ export function cliChildDiagnostic(label: string, result: SpawnSyncReturns<strin
     : result.status === 0
       ? 'success'
       : 'terminal nonzero exit';
+
   return (
     `${label}: outcome=${outcome}; status=${result.status}; signal=${result.signal ?? 'none'}; ` +
     `error=${result.error?.message ?? 'none'}; stderr_tail=${JSON.stringify(result.stderr.slice(-4000))}; ` +
@@ -806,21 +866,25 @@ export function requiredCliObject(value: CliObject, key: string, label: string):
 
 export function checkedBoolean(value: unknown, label: string): boolean {
   if (typeof value !== 'boolean') throw Error(`${label} must be a boolean`);
+
   return value;
 }
 
 export function checkedStringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw Error(`${label} must be an array`);
+
   return value.map((entry: unknown, index: number) => checkedString(entry, `${label}[${index}]`));
 }
 
 export function parseFixtureJson(text: string): unknown {
   const value: unknown = JSON.parse(text);
+
   return value;
 }
 
 export function checkedFixtureInitializationReceipt(f: RuntimeFixture, text: string): RuntimeInitializationReceipt {
   const schema = readFileSync(path.join(f.root, `${f.bundle}/schemas/runtime-initialization.v1.schema.json`), 'utf8');
+
   return validateRuntimeInitializationReceipt(parseFixtureJson(text), schema);
 }
 
@@ -852,6 +916,7 @@ function checkedFlowIntent(value: unknown): WorkItemSelection['intent'] {
 
 function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
   const input = checkedRecord(value, 'workflow snapshot input');
+
   return {
     work_id: checkedString(input.work_id, 'workflow input work id'),
     attempt: checkedSqliteInteger(input.attempt, 'workflow input attempt'),
@@ -860,6 +925,7 @@ function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
     config_digest: checkedString(input.config_digest, 'workflow input config digest'),
     selection: (() => {
       const selection = checkedRecord(input.selection, 'workflow input selection');
+
       return {
         team: checkedString(selection.team, 'workflow selection team'),
         kind: checkedWorkItemKind(selection.kind),
@@ -871,6 +937,7 @@ function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
     })(),
     observations: (() => {
       if (!Array.isArray(input.observations)) throw Error('Workflow input observations are malformed');
+
       return input.observations.map(parseSessionBridgeObservation);
     })(),
   };
@@ -879,33 +946,46 @@ function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
 function checkedSyntheticWorkflowStep(value: unknown): SyntheticWorkflowStep {
   const step = checkedRecord(value, 'workflow snapshot step'),
     knownKeys = new Set(['status', 'payload', 'suspendPayload', 'resumePayload', 'output']);
+
   if (Object.keys(step).some((key) => !knownKeys.has(key))) throw Error('Workflow snapshot step has unknown fields');
   const result: SyntheticWorkflowStep = {};
+
   if (Object.hasOwn(step, 'status')) result.status = checkedString(step.status, 'workflow step status');
+
   if (Object.hasOwn(step, 'payload')) result.payload = checkedRecord(step.payload, 'workflow step payload');
+
   if (Object.hasOwn(step, 'output')) result.output = checkedRecord(step.output, 'workflow step output');
+
   if (Object.hasOwn(step, 'suspendPayload')) {
     const suspended = checkedRecord(step.suspendPayload, 'workflow suspend payload');
+
     if (!Array.isArray(suspended.requests)) throw Error('Workflow suspend requests are malformed');
     result.suspendPayload = { requests: suspended.requests.map(parseSessionBridgeRequest) };
   }
+
   if (Object.hasOwn(step, 'resumePayload')) {
     const resumed = checkedRecord(step.resumePayload, 'workflow resume payload');
+
     if (!Array.isArray(resumed.observations)) throw Error('Workflow resume observations are malformed');
     result.resumePayload = { observations: resumed.observations.map(parseSessionBridgeObservation) };
   }
+
   return result;
 }
 
 function checkedSyntheticWorkflowSnapshot(value: unknown): SyntheticWorkflowSnapshot {
   const snapshot = checkedRecord(value, 'workflow snapshot');
+
   if (snapshot.status !== 'suspended') throw Error('Fixture workflow snapshot is not suspended');
+
   const contextRecord = checkedRecord(snapshot.context, 'workflow snapshot context'),
     input = checkedSyntheticWorkflowInput(contextRecord.input),
     context: SyntheticWorkflowSnapshot['context'] = { input };
+
   for (const [key, entry] of Object.entries(contextRecord)) {
     if (key !== 'input') context[key] = checkedSyntheticWorkflowStep(entry);
   }
+
   return {
     runId: checkedString(snapshot.runId, 'workflow snapshot run id'),
     status: 'suspended',
@@ -923,10 +1003,13 @@ function checkedWorkIdentity(value: unknown): WorkIdentity {
     typeof value.work_id !== 'string'
   )
     throw Error('Recovery review returned an invalid work identity');
+
   const projectIds = value.project_ids.map((projectId: unknown) => {
     if (typeof projectId !== 'string') throw Error('Recovery review returned an invalid project identity');
+
     return projectId;
   });
+
   return {
     repository_id: value.repository_id,
     project_ids: projectIds,
@@ -944,6 +1027,7 @@ function checkedStateVersion(value: unknown): StateVersion {
     !/^[a-f0-9]{64}$/.test(value.digest)
   )
     throw Error('Recovery review returned an invalid state version');
+
   return { revision: value.revision, digest: value.digest };
 }
 
@@ -956,6 +1040,7 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
     !Array.isArray(value.entries)
   )
     throw Error('Recovery review returned an invalid source snapshot');
+
   const entries = value.entries.map((entry: unknown) => {
     if (
       !isPlainRecord(entry) ||
@@ -965,8 +1050,10 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
       (entry.sha256 !== null && (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256)))
     )
       throw Error('Recovery review returned an invalid source entry');
+
     return { path: entry.path, exists: entry.exists, bytes: entry.bytes, sha256: entry.sha256 };
   });
+
   return { schema: 'ScopedSourceSnapshot/v1', digest: value.digest, entries };
 }
 
@@ -978,6 +1065,7 @@ function checkedRecoveryBinding(value: unknown): RecoveryReviewBinding {
   const expectedLedger = checkedStateVersion(value.expectedLedger);
   const expectedJournal = checkedStateVersion(value.expectedJournal);
   const context = checkedRecord(value.context, 'recovery context');
+
   if (
     typeof value.attempt !== 'number' ||
     !Number.isSafeInteger(value.attempt) ||
@@ -989,6 +1077,7 @@ function checkedRecoveryBinding(value: unknown): RecoveryReviewBinding {
     !Number.isSafeInteger(value.maintenanceGeneration)
   )
     throw Error('Recovery review returned a malformed binding');
+
   return {
     identity,
     attempt: value.attempt,
@@ -1018,6 +1107,7 @@ function checkedRecoveryResult(value: unknown): RecoveryCliResult {
   const result = checkedRecord(value, 'recovery review entrypoint');
   const request = checkedRecoveryBinding(result.request);
   const operation = validateHostOperationReservation(result.operation);
+
   if (
     result.status !== operation.status ||
     result.native_dispatch_performed !== false ||
@@ -1025,6 +1115,7 @@ function checkedRecoveryResult(value: unknown): RecoveryCliResult {
     result.runtime_acceptance !== false
   )
     throw Error('Recovery review entrypoint returned inconsistent custody');
+
   return {
     status: operation.status,
     request,
@@ -1049,18 +1140,24 @@ export const json = (value: unknown): string => JSON.stringify(value, null, 2) +
 function jsonNodeCount(value: unknown): number {
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value;
+
     return 1 + items.reduce<number>((total, item) => total + jsonNodeCount(item), 0);
   }
+
   if (isPlainRecord(value)) {
     const values: readonly unknown[] = Object.values(value);
+
     return 1 + values.reduce<number>((total, item) => total + jsonNodeCount(item), 0);
   }
+
   return 1;
 }
 
 export function expectMissingFixtureContextRead(error: unknown, label: string): void {
   expect(error).toBeInstanceOf(Error);
+
   if (!(error instanceof Error)) throw Error('Expected a filesystem error');
+
   if (process.platform === 'win32') {
     expect(error.message).toBe(
       `safe repository access unavailable: ${label} fs-safe boundary rejected the target (path)`,
@@ -1068,6 +1165,7 @@ export function expectMissingFixtureContextRead(error: unknown, label: string): 
   } else {
     expect(Reflect.get(error, 'code')).toBe('ENOENT');
     const missingPath = String(Reflect.get(error, 'path') ?? '').replaceAll('\\', '/');
+
     if (process.platform === 'linux')
       expect(missingPath).toMatch(/^\/proc\/self\/fd\/[1-9][0-9]*\/project-context\.md$/);
     else expect(missingPath.endsWith('/docs/project-context.md')).toBe(true);
@@ -1088,6 +1186,7 @@ export function recoveryFixture({
     markerlessExcerpt,
     aggregateContext,
   });
+
   const input: RecoveryReviewInput = {
     identity: request.identity,
     attempt: 1,
@@ -1096,12 +1195,14 @@ export function recoveryFixture({
     controllerId: 'fixture-current-controller',
     userInstructionRef: 'fixture:attributable-human-recovery-review',
   };
+
   const call = (
     mode: 'prepare' | 'begin' | 'complete' | 'inspect',
     body: RecoveryReviewInput = input,
     extra: string[] = [],
   ): Promise<RecoveryCliResult> => {
     f.put('.tmp/recovery-input.json', json(body));
+
     return run([
       '--recovery-review',
       'true',
@@ -1114,6 +1215,7 @@ export function recoveryFixture({
       ...extra,
     ]).then(checkedRecoveryResult);
   };
+
   const observation = (operation: OperationReservation, status: 'PASS' | 'FAIL' = 'PASS'): RecoveryObservation => ({
     action_id: operation.operation_key,
     caller_session: input.callerSession,
@@ -1122,6 +1224,7 @@ export function recoveryFixture({
     // Injected fixture observation; no actual native execution or Runtime proof.
     observation: { agent_id: 'fixture:reviewer', tool_call_ref: 'fixture:native-call', result: { findings: [] } },
   });
+
   return { f, input, call, observation, state, configuredContexts };
 }
 
@@ -1133,8 +1236,11 @@ export function fixtureOriginalContexts(state: FixtureJournal, configuredContext
       const context = configuredContexts.find(
         (candidate) => candidate.digest === item.request.configured_context_digest,
       );
+
       expect(context).toBeDefined();
+
       if (context === undefined) throw Error('Historical request context fixture is missing');
+
       return {
         action_id: item.request.action_id,
         wave_index: item.request.wave_index,
@@ -1144,6 +1250,7 @@ export function fixtureOriginalContexts(state: FixtureJournal, configuredContext
         context,
       };
     });
+
   return entries;
 }
 
@@ -1151,24 +1258,31 @@ export type FixtureOriginalContext = ReturnType<typeof fixtureOriginalContexts>[
 
 export function firstOriginalContext(contexts: readonly FixtureOriginalContext[]): FixtureOriginalContext {
   const first = contexts[0];
+
   if (first === undefined) throw Error('Original context fixture is empty');
+
   return first;
 }
 
 export function firstJournalItem(state: FixtureJournal | MastraSessionLedgerState): MastraLedgerItem {
   const first = state.items[0];
+
   if (first === undefined) throw Error('Fixture journal has no pending item');
+
   return first;
 }
 
 export function requiredJournalObservation(item: MastraLedgerItem): NonNullable<MastraLedgerItem['observation']> {
   const observation = item.observation;
+
   if (!observation) throw Error(`Fixture journal item ${item.request.action_id} has no observation`);
+
   return observation;
 }
 
 function requiredIssuedIssueId(value: string | null, label: string): string {
   if (value === null) throw Error(`${label} has no issued action reference`);
+
   return value;
 }
 
@@ -1177,6 +1291,7 @@ function replaceFixtureJournalItem(state: FixtureJournal, actionId: string, repl
   state.items = state.items.map((item) => {
     if (item.request.action_id !== actionId) return item;
     replaced++;
+
     return replacement;
   });
   state.completed = state.completed.map((wave) => ({
@@ -1184,9 +1299,11 @@ function replaceFixtureJournalItem(state: FixtureJournal, actionId: string, repl
     items: wave.items.map((item) => {
       if (item.request.action_id !== actionId) return item;
       replaced++;
+
       return replacement;
     }),
   }));
+
   if (replaced !== 1) throw Error(`Fixture action ${actionId} was found ${replaced} times while updating lineage`);
 }
 
@@ -1197,15 +1314,20 @@ function fixtureJournalWithInvalidItemField(
 ): unknown {
   const value = checkedRecord(parseFixtureJson(json(state)), 'serialized synthetic journal'),
     items = value.items;
+
   if (!Array.isArray(items)) throw Error('Serialized synthetic journal items are malformed');
   const itemEntries = Array.from(items, (entry: unknown) => entry);
+
   const rawItem = itemEntries.find((entry: unknown) => {
     if (!isPlainRecord(entry)) return false;
     const request = entry.request;
+
     return isPlainRecord(request) && request.action_id === actionId;
   });
+
   if (!isPlainRecord(rawItem)) throw Error('Synthetic journal item is missing');
   rawItem[field] = {};
+
   return value;
 }
 
@@ -1214,13 +1336,17 @@ export function requiredWorkflow(
   workflowId: string,
 ): NonNullable<AgentRuntimeConfig['workflows'][string]> {
   const workflow = config.workflows[workflowId];
+
   if (!workflow) throw Error(`Fixture workflow ${workflowId} is missing`);
+
   return workflow;
 }
 
 export function requiredProfile(config: AgentRuntimeConfig, profileId: string): RuntimeAgentProfile {
   const profile = config.agents.profiles[profileId];
+
   if (!profile) throw Error(`Fixture profile ${profileId} is missing`);
+
   return profile;
 }
 
@@ -1232,7 +1358,9 @@ export function withoutProducedSchema(
 ): AgentRuntimeConfig {
   const workflow = requiredWorkflow(config, workflowId),
     stage = workflow.stages.find((entry) => entry.id === stageId);
+
   if (!stage) throw Error(`Fixture stage ${stageId} is missing`);
+
   return {
     ...config,
     workflows: {
@@ -1251,7 +1379,9 @@ export function withoutProducedSchema(
 
 function firstConfiguredEntry(context: MutableConfiguredContext): MutableConfiguredContext['entries'][number] {
   const first = context.entries[0];
+
   if (first === undefined) throw Error('Configured context fixture has no entries');
+
   return first;
 }
 
@@ -1280,43 +1410,56 @@ function requiredConfiguredEntry(
   entryId: string,
 ): MutableConfiguredContext['entries'][number] {
   const entry = context.entries.find((candidate) => candidate.id === entryId);
+
   if (!entry) throw Error(`Configured context fixture is missing entry ${entryId}`);
+
   return entry;
 }
 
 export function firstConfiguredContext(contexts: readonly MutableConfiguredContext[]): MutableConfiguredContext {
   const first = contexts[0];
+
   if (first === undefined) throw Error('Configured context fixture is empty');
+
   return first;
 }
 
 export function requiredElement<T>(values: readonly T[], index: number, label: string): T {
   const value = values[index];
+
   if (value === undefined) throw Error(`${label} is missing at index ${index}`);
+
   return value;
 }
 
 function withoutDigest<T extends { readonly digest: string }>(value: T): Omit<T, 'digest'> {
   const { digest: _digest, ...rest } = value;
+
   return rest;
 }
 
 export function requiredSourceScope(state: FixtureJournal): ScopedSourceSnapshot {
   const scope = state.source_scope;
+
   if (!scope) throw Error('Fixture journal has no source scope');
+
   return scope;
 }
 
 export function requiredWorkLease(work: WorkState): NonNullable<WorkState['lease']> {
   const lease = work.lease;
+
   if (!lease) throw Error('Fixture work state has no lease');
+
   return lease;
 }
 
 export function advanceFixtureHostSnapshot(snapshot: FixtureHostSnapshot) {
   const { work, ledger, workVersion, ledgerVersion } = snapshot;
+
   if (work === null || ledger === null || workVersion === null || ledgerVersion === null)
     throw Error('Fixture host state is incomplete for a CAS advance');
+
   return {
     expectedWork: workVersion,
     expectedLedger: ledgerVersion,
@@ -1332,6 +1475,7 @@ export function advanceFixtureHostSnapshot(snapshot: FixtureHostSnapshot) {
 
 export function resignFixtureContext(context: MutableConfiguredContext): MutableConfiguredContext {
   const { digest: _digest, ...body } = context;
+
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
@@ -1342,18 +1486,22 @@ export function fixture({
   const fixtureRoot = process.env.VIDA_CONFIG_REBIND_FIXTURE_ROOT ?? tmpdir();
   const root = mkdtempSync(path.join(fixtureRoot, 'fixture-'));
   fixtureRoots.push(root);
+
   if (activeFixtureCase) {
     activeFixtureCase.roots.add(root);
     fixtureCaseCustody.set(root, activeFixtureCase);
   }
+
   const put = (relative: string, bytes: string | Uint8Array): void => {
     const file = path.join(root, relative);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   };
+
   mkdirSync(path.join(root, '.git'));
   const bundle = sourceMode ? 'packages/agent' : 'vida-agent';
   const projectId = sourceMode ? 'agent' : 'fixture-project';
+
   const template = (name: string): string =>
     readFileSync(path.join(source, 'templates', name), 'utf8')
       .replaceAll('{{REPOSITORY}}', 'fixture-repository')
@@ -1363,29 +1511,39 @@ export function fixture({
       .replaceAll('{{PROJECT}}', projectId)
       .replaceAll('{{BUNDLE}}', bundle)
       .replaceAll('{{CREATED_AT}}', '2026-09-30T00:00:00.000Z');
+
   put('AGENTS.md', template('AGENTS.template.md'));
   put('AGENT.sidecar.md', template('AGENT.sidecar.template.md'));
   put('agent-runtime.config.v1.yaml', template('agent-runtime.config.template.v1.yaml'));
   put('docs/agent-instructions/documentation-policy.v1.json', template('documentation-policy.template.v1.json'));
+
   for (const file of ['package.json', 'TESTING.md']) put(bundle + '/' + file, readFileSync(path.join(source, file)));
+
   if (sourceMode) {
     put('package.json', json({ private: true, workspaces: [bundle] }));
+
     const values = parseRuntimeConfigYaml(
       readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8').replaceAll('src/**', 'packages/agent/**'),
     );
+
     if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
+
     if (!values.projects.some((project) => project.project_id === projectId))
       throw Error('Fixture Source project is missing');
+
     const sourceConfig: AgentRuntimeConfig = {
       ...values,
       projects: values.projects.map((project) =>
         project.project_id === projectId ? { ...project, project_root: bundle } : project,
       ),
     };
+
     put('agent-runtime.config.v1.yaml', stringifyYaml(sourceConfig));
+
     for (const file of runtimeExecutableInventory(source))
       put(bundle + '/' + file, readFileSync(path.join(source, file)));
   }
+
   put(
     'agent-runtime.config.v1.yaml',
     readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8').replace(
@@ -1393,14 +1551,21 @@ export function fixture({
       '$1gpt-6-sol$2high',
     ),
   );
+
   if (!sourceMode) cpSync(path.join(source, 'schemas'), path.join(root, bundle, 'schemas'), { recursive: true });
+
   if (extraProject) {
     const values = parseRuntimeConfigYaml(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
+
     if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
+
     const originalProject = values.projects[0],
       defaultTeam = values.teams['default-development'];
+
     if (originalProject === undefined) throw Error('Fixture config has no project to clone');
+
     if (defaultTeam === undefined) throw Error('Fixture default development team is missing');
+
     const expanded: AgentRuntimeConfig = {
       ...values,
       repository: {
@@ -1440,12 +1605,16 @@ export function fixture({
         },
       },
     };
+
     put('packages/plugin/.keep', 'fixture project');
     put('agent-runtime.config.v1.yaml', stringifyYaml(expanded, { aliasDuplicateObjects: false }));
   }
+
   const config = loadRuntimeConfig(root),
     workspace = deriveWorkspaceId(config.repository.repository_id, root);
+
   const schemaSha = sha(readFileSync(path.join(root, bundle, 'schemas/runtime-initialization.v1.schema.json')));
+
   const receipt: MutableFixture<RuntimeInitializationReceipt> = {
     schema: 'RuntimeInitialization/v1',
     version: 1,
@@ -1472,7 +1641,9 @@ export function fixture({
     })),
     created_at: '2026-09-30T00:00:00.000Z',
   };
+
   put('.agent/runtime-initialization.v1.json', json(receipt));
+
   if (!sourceMode)
     put(
       '.agent/active-runtime-selector.v1.json',
@@ -1486,10 +1657,12 @@ export function fixture({
       }),
     );
   const oldYaml = readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8');
+
   const target = oldYaml.replace(
     /(    executor:\r?\n      model: )gpt-6-sol(\r?\n      reasoning: )high/,
     sourceMode ? '$1gpt-6-luna$2max' : '$1gpt-6.1-sol$2medium',
   );
+
   expect(target).not.toBe(oldYaml);
   put('proposed.yaml', target);
   const databaseRelativePath = sessionHandoffDatabaseRelativePath(config);
@@ -1508,6 +1681,7 @@ export function fixture({
     closeWorkspaceDatabaseWithAdmission,
     'Runtime config fixture setup and cleanup failed',
   );
+
   return { root, put, target, oldYaml, receipt, workspace, bundle };
 }
 
@@ -1515,33 +1689,41 @@ export function deliveryFixture() {
   const f = fixture({ sourceMode: true });
   f.put('accepted-baseline.yaml', f.oldYaml);
   f.put('agent-runtime.config.v1.yaml', f.target);
+
   return f;
 }
 
 export function withoutPrewriterTemplateDelta(config: AgentRuntimeConfig): AgentRuntimeConfig {
   if (config.agents.role_instructions['security-prewriter'] === undefined) return config;
   const team = config.teams['default-development'];
+
   if (team === undefined) throw Error('Fixture default development team is missing');
+
   const {
     ['source-planner']: _sourcePlannerInstruction,
     ['security-prewriter']: _securityPrewriterInstruction,
     ...roleInstructions
   } = config.agents.role_instructions;
+
   const {
     ['source-planner']: _sourcePlannerRole,
     ['security-prewriter']: _securityPrewriterRole,
     ...teamRoles
   } = team.roles;
+
   const { ['LifecyclePreparationObservation/v1']: _preparationContract, ...artifactContracts } =
     config.artifact_contracts;
+
   const withoutPrewriteStage = (
     workflow: NonNullable<AgentRuntimeConfig['workflows'][string]>,
     developerId: string,
   ): NonNullable<AgentRuntimeConfig['workflows'][string]> => {
     const stages = workflow.stages.filter((stage) => stage.id !== 'review_source_prewrite'),
       developer = stages.find((stage) => stage.id === developerId);
+
     if (developer === undefined) throw Error(`Fixture stage ${developerId} is missing`);
     const edge: (typeof workflow.edges)[number] = ['synthesize_task', developerId];
+
     return {
       ...workflow,
       stages: stages.map((stage) =>
@@ -1550,10 +1732,12 @@ export function withoutPrewriterTemplateDelta(config: AgentRuntimeConfig): Agent
       edges: [...workflow.edges.filter((candidate) => !candidate.includes('review_source_prewrite')), edge],
     };
   };
+
   const implementationNew = config.workflows.implementation_new,
     implementationChange = config.workflows.implementation_change,
     bugFix = config.workflows.bug_fix,
     taskExecution = config.workflows.task_execution;
+
   if (
     implementationNew === undefined ||
     implementationChange === undefined ||
@@ -1561,6 +1745,7 @@ export function withoutPrewriterTemplateDelta(config: AgentRuntimeConfig): Agent
     taskExecution === undefined
   )
     throw Error('Fixture workflow set is incomplete');
+
   return {
     ...config,
     agents: { ...config.agents, role_instructions: roleInstructions },
@@ -1582,7 +1767,9 @@ export function withAgentProfileChange(
   change: Partial<RuntimeAgentProfileChange>,
 ): AgentRuntimeConfig {
   const profile = config.agents.profiles[profileId];
+
   if (profile === undefined) throw Error(`Fixture agent profile ${profileId} is missing`);
+
   return {
     ...config,
     agents: {
@@ -1597,12 +1784,14 @@ export function withAgentProfileChange(
 
 export function withProjectTitle(config: AgentRuntimeConfig, projectIndex: number, title: string): AgentRuntimeConfig {
   if (config.projects[projectIndex] === undefined) throw Error(`Fixture project ${projectIndex} is missing`);
+
   if (config.schema === 'AgentRuntimeConfig/v1') {
     return {
       ...config,
       projects: config.projects.map((project, index) => (index === projectIndex ? { ...project, title } : project)),
     };
   }
+
   return {
     ...config,
     projects: config.projects.map((project, index) => (index === projectIndex ? { ...project, title } : project)),
@@ -1611,6 +1800,7 @@ export function withProjectTitle(config: AgentRuntimeConfig, projectIndex: numbe
 
 export function withoutLastProject(config: AgentRuntimeConfig): AgentRuntimeConfig {
   if (config.projects.length === 0) throw Error('Fixture config has no project to remove');
+
   return { ...config, projects: config.projects.slice(0, -1) };
 }
 
@@ -1621,8 +1811,11 @@ export function withWorkflowStageAssignments(
   assignments: RuntimeWorkflowAssignments,
 ): AgentRuntimeConfig {
   const workflow = config.workflows[workflowId];
+
   if (workflow === undefined) throw Error(`Fixture workflow ${workflowId} is missing`);
+
   if (!workflow.stages.some((stage) => stage.id === stageId)) throw Error(`Fixture stage ${stageId} is missing`);
+
   return {
     ...config,
     workflows: {
@@ -1643,7 +1836,9 @@ export async function sourceCorrectionRebindWithNative(
     sourceCorrectionNativeRuntime.previousPath = originalPath === undefined ? null : originalPath;
     process.env.PATH = [path.dirname(runtime.executable), originalPath ?? ''].filter(Boolean).join(path.delimiter);
   }
+
   const bunPath = new URL('../../bin/bun.ts', import.meta.url).href;
+
   if (!sourceCorrectionNativeRuntime.mocked) {
     const original = await import('../../bin/bun.ts');
     const originalStandaloneRuntime = original.standaloneRuntime;
@@ -1652,9 +1847,12 @@ export async function sourceCorrectionRebindWithNative(
       ...original,
       standaloneRuntime: (env: Parameters<typeof original.standaloneRuntime>[0]) => {
         const runtime = sourceCorrectionNativeRuntime.value;
+
         if (runtime !== null) return runtime;
+
         if (resolvingOriginal) throw Error('Source correction native mock fallback is recursive');
         resolvingOriginal = true;
+
         try {
           return originalStandaloneRuntime(env);
         } finally {
@@ -1664,10 +1862,13 @@ export async function sourceCorrectionRebindWithNative(
     }));
     sourceCorrectionNativeRuntime.mocked = true;
   }
+
   sourceCorrectionNativeRuntime.value = runtime;
   const modulePath = new URL('../../bin/runtime-config-rebind.ts', import.meta.url).href;
   const loaded: unknown = await import(`${modulePath}?source-correction-test=${randomUUID()}`);
+
   if (!isSourceCorrectionRebindRunner(loaded)) throw Error('Source correction rebind entrypoint is unavailable');
+
   return loaded;
 }
 
@@ -1682,6 +1883,7 @@ export function sourceCorrectionNativeFixture(
     executableRelative = `${packageRelative}/vida-agent.exe`,
     executable = path.join(f.root, executableRelative),
     runtimeRoot = path.join(f.root, packageRelative);
+
   f.put(
     `${packageRelative}/package.json`,
     json({
@@ -1693,6 +1895,7 @@ export function sourceCorrectionNativeFixture(
   );
   f.put(`${packageRelative}/.bun-version`, `${pin}\n`);
   f.put(executableRelative, executableBytes);
+
   return {
     runtime: { root: runtimeRoot, executable },
     executableRelative,
@@ -1719,6 +1922,7 @@ function sourceCorrectionExternalReport(
       target,
       inputs: request.new_source.entries.map((entry) => {
         if (entry.bytes === null || entry.sha256 === null) throw Error('Fixture manifest input is absent');
+
         return {
           path: entry.path.slice('packages/agent/'.length),
           bytes: entry.bytes,
@@ -1750,6 +1954,7 @@ function sourceCorrectionExternalReport(
     checks = [{ id: 'native-build', status: 'passed' }],
     executablePath = native.runtime.executable,
     sourcePath = native.executableRelative;
+
   const report = {
     schema: 'RuntimeConfigSourceCorrectionReport/v1',
     request_id: request.request_id,
@@ -1798,6 +2003,7 @@ function sourceCorrectionExternalReport(
       target,
     },
   };
+
   return report;
 }
 
@@ -1817,13 +2023,16 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
   const version = checkedString(manifest.version, 'package version');
   const databasePath = sessionHandoffDatabaseRelativePath(loadRuntimeConfig(f.root));
   const access = requireSafeRepositoryAccess(f.root);
+
   const inventory = runtimeExecutableInventory(path.join(f.root, f.bundle), 'source').map(
     (file) => f.bundle + '/' + file,
   );
+
   const old = captureSourceBeforeimages(access, inventory);
   const selector = snapshotDeclaredSources(access, ['.agent/active-runtime-selector.v1.json', 'package.json']);
   f.put(rootConfig, f.target);
   const config = loadRuntimeConfig(f.root);
+
   const plan = {
     operation_id: operationId,
     actor: 'fixture operator',
@@ -1844,8 +2053,10 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
     state_digest: canonicalJsonDigest(databaseState(f)),
     token: randomUUID(),
   };
+
   const schema = 'SourceDeliveryConfigRebindOperation/v1';
   const planDigest = canonicalJsonDigest({ schema, plan });
+
   const original = Buffer.from(
     json({
       schema,
@@ -1856,6 +2067,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
       maintenance_released: false,
     }),
   );
+
   const completed = Buffer.from(
     json({
       schema,
@@ -1866,6 +2078,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
       maintenance_released: true,
     }),
   );
+
   const archived = {
     purpose: 'inactive custody only; not an active repair artifact or admission',
     operation_id: operationId,
@@ -1875,6 +2088,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
     recorded_at: plan.created_at,
     effects_issued: false,
   };
+
   const archivedBytes = Buffer.from(json(archived));
   const completedReceipt = Buffer.from(json({ ...f.receipt, config_digest: plan.target_config_digest }));
   f.put(custodyPath, archivedBytes);
@@ -1883,17 +2097,21 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
   f.put(changedPath, readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// retained Source correction\n');
   const after = snapshotDeclaredSources(access, inventory);
   const manifestEntry = after.entries.find((entry) => entry.path === manifestPath);
+
   if (!manifestEntry?.exists) throw Error('Retained Source fixture manifest is absent');
   const native = sourceCorrectionNativeFixture(f, version, assetBytes);
   f.put(assetPath, native.executableBytes);
   const runner = await sourceCorrectionRebindWithNative(native.runtime);
   const attestation = runner.currentNativeSelfAttestation();
+
   if (!attestation) throw Error('Retained Source fixture attestation is absent');
   const db = openHostStateDatabase(f.root, databasePath, f.workspace);
+
   const { held, released } = await withWorkspaceDatabaseCloseAsync(
     db,
     async () => {
       const principal = 'retained-source-fixture';
+
       const store = new HostStateStore(
         db,
         f.workspace,
@@ -1913,6 +2131,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
         },
         f.root,
       );
+
       const grant = store.acquireMaintenanceFenceWithRecordedToken(
         {
           schema: 'MaintenanceFenceBinding/v1',
@@ -1929,12 +2148,15 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
         },
         plan.token,
       );
+
       return { held: grant.fence, released: await store.releaseMaintenanceFence(grant) };
     },
     closeWorkspaceDatabaseWithAdmission,
     'Retained Source fixture fence and database close failed',
   );
+
   const priorReceipt = 'retained prior installation observation';
+
   const request = {
     schema: 'RuntimeConfigSourceCorrectionRequest/v1',
     request_id: randomUUID(),
@@ -2018,10 +2240,12 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
     source_changes: compareRuntimeEndpointSnapshots(old.source, after),
     authorized_changed_paths: [changedPath],
   };
+
   f.put(request.prior_system_update.path, priorReceipt);
   const external = sourceCorrectionExternalReport(request, native);
   external.installation_receipt.source_path = assetPath;
   const report = { ...external, native_self_attestation: attestation };
+
   const writeSidecar = () => {
     const completion = {
       schema: 'RuntimeConfigDeliveryTransition/v1',
@@ -2040,6 +2264,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
       native_self_attestation_digest: canonicalJsonDigest(attestation),
       runtime_accepted: false,
     };
+
     const sidecar = {
       schema: 'RuntimeConfigSourceCorrectionRepair/v1',
       status: 'applied',
@@ -2049,12 +2274,17 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
       report,
       completion,
     };
+
     f.put(sidecarPath, json({ ...sidecar, digest: canonicalJsonDigest(sidecar) }));
+
     return completion;
   };
+
   const completion = writeSidecar();
+
   async function read(reader = runner) {
     const db = new Database(path.join(f.root, databasePath), { readonly: true, strict: true });
+
     return await withWorkspaceDatabaseCloseAsync(
       db,
       () =>
@@ -2080,6 +2310,7 @@ export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
       'Retained Source fixture read and database close failed',
     );
   }
+
   return {
     f,
     native,
@@ -2109,6 +2340,7 @@ export function withDatabase<TResult>(
     path.join(f.root, '.agent/work/session-handoff.v1.sqlite'),
     readonly ? { readonly: true, strict: true } : { create: true, strict: true },
   );
+
   try {
     return withWorkspaceDatabaseClose(
       db,
@@ -2132,19 +2364,25 @@ export function databaseState(f: RuntimeFixture): FixtureDatabaseState {
           .all()
           .map((value) => {
             const { name } = checkedSqliteRow(value, 'sqlite_master table listing');
+
             if (typeof name !== 'string') throw Error('sqlite_master table name is malformed');
+
             const rows = db
               .query<Record<string, unknown>, []>(`SELECT * FROM ${name} ORDER BY rowid`)
               .all()
               .map((row) => checkedSqliteRow(row, `${name} row`));
+
             return [name, rows];
           }),
       );
+
       const hostState = state.agent_host_state;
       const sessionLedger = state.agent_host_mastra_session_ledger;
       const governance = state.agent_host_governance;
+
       if (!Array.isArray(hostState) || !Array.isArray(sessionLedger) || !Array.isArray(governance))
         throw Error('Fixture database is missing a required Host state table');
+
       return {
         ...state,
         agent_host_state: hostState,
@@ -2173,8 +2411,10 @@ export function seedState(
 ) {
   if (lease) ticketStatus = 'active';
   activeClaim ||= ticketStatus === 'active';
+
   const config = loadRuntimeConfig(f.root),
     digest = canonicalJsonDigest('fixture-binding');
+
   const identity = {
     repository_id: config.repository.repository_id,
     project_ids: f.receipt.project_ids,
@@ -2182,7 +2422,9 @@ export function seedState(
       .integrations_digest,
     work_id: 'old-suspended-work',
   };
+
   const { work_id: lifecycleWorkId, ...bindingIdentity } = identity;
+
   const binding = {
     ...bindingIdentity,
     team_id: 'default-development',
@@ -2202,7 +2444,9 @@ export function seedState(
     schema_digest: digest,
     runtime_code_digest: digest,
   };
+
   const workLease = { ticket_id: 'fixture-ticket', thread_id: 'fixture-thread', generation: 1 };
+
   const attempts: MutableFixture<WorkState['execution']['assignment_attempts']> = effect
     ? [
         {
@@ -2222,6 +2466,7 @@ export function seedState(
         },
       ]
     : [];
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: f.workspace,
@@ -2269,6 +2514,7 @@ export function seedState(
     },
     artifacts: [],
   };
+
   if (effect) {
     const attempt = requiredElement(attempts, 0, 'effect fixture assignment attempt');
     attempt.assignment_id = canonicalJsonDigest({
@@ -2285,9 +2531,12 @@ export function seedState(
       previous_attempt_id: null,
     });
   }
+
   const now = '2026-09-30T00:00:00.000Z',
     expires = '2099-09-30T00:00:00.000Z';
+
   const resources = binding.allowed_resources;
+
   const claim: CoordinationLedger['claims'][number] = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'fixture-claim',
@@ -2301,6 +2550,7 @@ export function seedState(
     created_at: now,
     renewed_at: now,
   };
+
   const ticket: CoordinationLedger['tickets'][number] = {
     schema: 'CoordinationTicket/v1',
     ...identity,
@@ -2322,6 +2572,7 @@ export function seedState(
     blocked_resources: ticketStatus === 'queued' && !activeClaim ? resources : [],
     created_at: now,
   };
+
   const ledger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: f.workspace,
@@ -2338,19 +2589,25 @@ export function seedState(
     operations: [],
     retirements: [],
   };
+
   const ajv = new Ajv2020({ allErrors: true });
+
   const schemaCases: readonly [string, unknown][] = [
     ['work-state', work],
     ['coordination-ledger', ledger],
   ];
+
   for (const [name, value] of schemaCases) {
     const schema = checkedRecord(
       parseFixtureJson(readFileSync(path.join(f.root, `${f.bundle}/schemas/${name}.v1.schema.json`), 'utf8')),
       `fixture ${name} schema`,
     );
+
     const validate = ajv.compile(schema);
+
     if (!validate(value)) throw Error(`fixture ${name} invalid: ${JSON.stringify(validate.errors)}`);
   }
+
   withDatabase(f, (db) => {
     const insert = db.query('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)');
     insert.run(
@@ -2362,6 +2619,7 @@ export function seedState(
       canonicalJsonDigest(work),
     );
     insert.run(f.workspace, 'ledger', 'shared', 1, json(ledger), canonicalJsonDigest(ledger));
+
     if (native) {
       const request = parseSessionBridgeRequest({
         schema: 'VidaSessionRequest/v1',
@@ -2376,6 +2634,7 @@ export function seedState(
         scope_digest: digest,
         bindings_manifest_ref: digest,
       });
+
       const state: FixtureJournal = {
         schema: 'MastraSessionLedger/v1',
         workspace_id: f.workspace,
@@ -2386,6 +2645,7 @@ export function seedState(
         items: [{ request, issue_id: issued ? randomUUID() : null, observation: null }],
         completed: [],
       };
+
       db.query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)').run(
         f.workspace,
         identity.work_id,
@@ -2394,6 +2654,7 @@ export function seedState(
         json(state),
         canonicalJsonDigest(state),
       );
+
       const resumed = new MastraSessionLedger(
         db,
         f.workspace,
@@ -2401,13 +2662,16 @@ export function seedState(
         f.root,
         new HostStateStore(db, f.workspace),
       ).resume(identity.work_id, 1);
+
       if (resumed === null) throw Error('Persisted fixture ledger could not be resumed');
       expect(resumed.state).toEqual(state);
     }
+
     const snapshot = new HostStateStore(db, f.workspace).readHostStateSnapshot(identity);
     expect(snapshot.work).toEqual(work);
     expect(snapshot.ledger).toEqual(ledger);
   });
+
   return { work, identity };
 }
 
@@ -2445,22 +2709,31 @@ function persistedFixtureReservationData(
 ): WorkflowSessionReservation {
   const store = new HostStateStore(db, f.workspace),
     initial = store.readHostStateSnapshot(identity);
+
   if (!initial.work || !initial.workVersion || !initial.ledger || !initial.ledgerVersion)
     throw Error('Reservation fixture requires a complete current Host snapshot');
+
   const initialWork = initial.work,
     lease = initialWork.lease;
+
   if (!lease) throw Error('Reservation fixture requires the active fixture lease');
+
   const workflow = requiredWorkflow(config, request.workflow_id),
     stage = workflow.stages.find((entry) => entry.id === request.stage_id);
+
   if (!stage) throw Error('Reservation fixture stage is absent from the current config');
   const assignment = requiredElement(stage.assignments, request.assignment_index, 'reservation fixture assignment');
+
   if (assignment.role !== request.role) throw Error('Reservation fixture request role differs from current config');
+
   const operation = config.operations.registry.find(
       (entry) => entry.profile === config.orchestration.mastra.default_profile && entry.tool === 'runtime.read',
     ),
     profile = operation && config.agents.profiles[operation.profile],
     roleInstruction = config.agents.role_instructions[request.role];
+
   if (!operation || !profile || !roleInstruction) throw Error('Reservation fixture invocation config is incomplete');
+
   const project = loadProjectSetContext(f.root, config, identity.repository_id, identity.project_ids),
     workItem = workflowWorkItemSchema.parse({
       schema: 'WorkItem/v1',
@@ -2489,13 +2762,18 @@ function persistedFixtureReservationData(
         lease,
       }),
     current = store.readHostStateSnapshot(identity);
+
   if (!current.work || !current.workVersion || !current.ledger || !current.ledgerVersion)
     throw Error('Reservation fixture claim did not retain a complete Host snapshot');
+
   const currentWork = current.work,
     currentLease = currentWork.lease;
+
   if (!currentLease) throw Error('Reservation fixture claim lost its Host lease');
   const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === currentLease.ticket_id);
+
   if (!ticket || ticket.expires_at === null) throw Error('Reservation fixture coordination ticket is incomplete');
+
   const workContext: WorkExecutionContext = {
     schema: 'WorkExecutionContext/v1',
     binding: { ...currentWork.binding, project_ids: [...currentWork.binding.project_ids] },
@@ -2518,6 +2796,7 @@ function persistedFixtureReservationData(
       },
     },
   };
+
   const invocation: TrustedWorkflowAssignment = {
     operation,
     authentication: {
@@ -2546,6 +2825,7 @@ function persistedFixtureReservationData(
     workContext,
     input: request,
   };
+
   return parseWorkflowSessionReservationData({
     schema: 'WorkflowSessionReservation/v1',
     request: assignmentRequest,
@@ -2559,6 +2839,7 @@ function persistedFixtureReservationData(
 
 export function seedManyReadonlyWorks(f: RuntimeFixture, count: number) {
   const { work: base } = seedState(f);
+
   return withDatabase(f, (db) => {
     const insert = db.query('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)');
     const identities: WorkIdentity[] = [];
@@ -2566,6 +2847,7 @@ export function seedManyReadonlyWorks(f: RuntimeFixture, count: number) {
       for (let index = 0; index < count; index++) {
         const workId = `readonly-work-${index}`;
         const scopeId = `readonly-scope-${index}`;
+
         const work: WorkState = {
           ...structuredClone(base),
           binding: {
@@ -2577,18 +2859,21 @@ export function seedManyReadonlyWorks(f: RuntimeFixture, count: number) {
           lifecycle: { ...base.lifecycle, scope: { ...base.lifecycle.scope, scope_id: scopeId } },
           execution: { ...base.execution, run_id: `readonly-run-${index}` },
         };
+
         const identity = {
           repository_id: work.binding.repository_id,
           project_ids: work.binding.project_ids,
           integrations_digest: work.binding.integrations_digest,
           work_id: workId,
         };
+
         const key = JSON.stringify([
           identity.repository_id,
           identity.project_ids,
           identity.integrations_digest,
           identity.work_id,
         ]);
+
         const payload = json(work);
         insert.run(f.workspace, 'work', key, work.revision, payload, canonicalJsonDigest(work));
         identities.push(identity);
@@ -2601,9 +2886,11 @@ export function seedManyReadonlyWorks(f: RuntimeFixture, count: number) {
         ({ work }) => work !== null && work.lease === null && work.execution.assignment_attempts.length === 0,
       ),
     ).toBe(true);
+
     const rows = db
       .query<HostStateSqlRow, [string]>('SELECT * FROM agent_host_state WHERE workspace_id=? ORDER BY payload')
       .all(f.workspace);
+
     const priorAggregate = {
       host: rows.map((row) => ({
         ...row,
@@ -2613,7 +2900,9 @@ export function seedManyReadonlyWorks(f: RuntimeFixture, count: number) {
       governance: [],
       frozen: [],
     };
+
     expect(jsonNodeCount(priorAggregate)).toBeGreaterThan(10_000);
+
     return identities;
   });
 }
@@ -2645,6 +2934,7 @@ export function seedReadonlyUnknown(
   const config = loadRuntimeConfig(f.root);
   const scope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), ['vida-agent/TESTING.md']);
   const context: SessionHandoffContext = { work_id: identity.work_id, attempt: 1, scope_digest: scope.digest };
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: 'task',
@@ -2653,9 +2943,12 @@ export function seedReadonlyUnknown(
     risk_flags: [],
     labels: [],
   };
+
   const workflow = 'implementation_change',
     run = sessionBridgeRunId(f.workspace, context, workflow);
+
   const waves = compileDevelopmentWorkflow(config, selection.team, workflow, selection.risk_flags).waves;
+
   const waveIndex = writer
     ? waves.findIndex((wave) =>
         wave.some((stage) =>
@@ -2665,8 +2958,10 @@ export function seedReadonlyUnknown(
         ),
       )
     : 0;
+
   if (waveIndex < 0) throw Error('Readonly fixture requires an actual writer wave');
   const actions = sessionActionsForWave(config, selection, context, workflow, waveIndex, []);
+
   const requests: SessionBridgeRequest[] = actions.map((action) =>
     buildSessionBridgeRequest({
       runId: run,
@@ -2679,13 +2974,17 @@ export function seedReadonlyUnknown(
       priorResults: [],
     }),
   );
+
   const selected = new Set(['documentation-researcher', 'code-researcher', 'platform-researcher']);
+
   const items: FixtureJournal['items'] = requests.map((request) => ({
     request,
     issue_id: writer || selected.has(request.role) ? randomUUID() : null,
     observation: null,
   }));
+
   if (!writer) expect(items.filter((item) => item.issue_id !== null)).toHaveLength(3);
+
   const state: FixtureJournal = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: f.workspace,
@@ -2697,6 +2996,7 @@ export function seedReadonlyUnknown(
     items,
     completed: [],
   };
+
   const input: SyntheticWorkflowInput = {
     ...context,
     workflow_id: workflow,
@@ -2704,6 +3004,7 @@ export function seedReadonlyUnknown(
     selection,
     observations: [],
   };
+
   const snapshot: SyntheticWorkflowSnapshot = {
     runId: run,
     status: 'suspended',
@@ -2715,9 +3016,12 @@ export function seedReadonlyUnknown(
       },
     },
   };
+
   withDatabase(f, (db) => {
     const reservationTarget = hostReservation ? state.items.find((item) => item.issue_id !== null) : undefined;
+
     if (hostReservation && !reservationTarget) throw Error('Reservation fixture has no issued action');
+
     if (hostReservation) {
       const storedWork = readHostStateSqlRow(db, "SELECT * FROM agent_host_state WHERE kind='work'"),
         currentWork = checkedFixtureWork(parseFixtureJson(storedWork.payload), f),
@@ -2733,6 +3037,7 @@ export function seedReadonlyUnknown(
           ...currentLedger,
           tickets: currentLedger.tickets.map((ticket) => ({ ...ticket, source_revision: scope.digest })),
         };
+
       db.query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'").run(
         json(activeWork),
         canonicalJsonDigest(activeWork),
@@ -2742,9 +3047,11 @@ export function seedReadonlyUnknown(
         canonicalJsonDigest(activeLedger),
       );
     }
+
     const reservation = reservationTarget
       ? persistedFixtureReservationData(f, db, identity, config, selection, reservationTarget.request)
       : undefined;
+
     if (hostReservation) {
       if (!reservation || !reservationTarget?.issue_id)
         throw Error('Reservation fixture did not retain its issued action');
@@ -2763,10 +3070,14 @@ export function seedReadonlyUnknown(
             output_digest: canonicalJsonDigest(summary),
             evidence_refs: [],
           });
+
           new HostStateStore(db, f.workspace).completeWorkflowAttempt(reservation.receipt, observation);
+
           return { ...item, host_reservation: reservation, observation };
         }
+
         if (item.issue_id === null) return item;
+
         const observation = parseSessionBridgeObservation({
           schema: 'VidaSessionObservation/v1',
           action_id: item.request.action_id,
@@ -2778,14 +3089,19 @@ export function seedReadonlyUnknown(
           output_digest: canonicalJsonDigest(summary),
           evidence_refs: [],
         });
+
         return { ...item, observation };
       });
     }
+
     let persistedState: unknown = state;
+
     if (mutate) {
       const replacement = mutate(state, snapshot, reservation);
+
       if (replacement !== undefined) persistedState = replacement;
     }
+
     db.query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)').run(
       f.workspace,
       identity.work_id,
@@ -2794,8 +3110,10 @@ export function seedReadonlyUnknown(
       json(persistedState),
       canonicalJsonDigest(persistedState),
     );
+
     if (validateFixture) {
       const expectedState = parseMastraSessionLedgerState(persistedState);
+
       const resumed = new MastraSessionLedger(
         db,
         f.workspace,
@@ -2803,13 +3121,16 @@ export function seedReadonlyUnknown(
         f.root,
         new HostStateStore(db, f.workspace),
       ).resume(identity.work_id, 1);
+
       if (resumed === null) throw Error('Validated fixture ledger could not be resumed');
       expect(resumed.state).toEqual(expectedState);
     }
+
     if (hostReservation) {
       const store = new HostStateStore(db, f.workspace),
         host = store.readHostStateSnapshot(identity),
         journal = new MastraSessionLedger(db, f.workspace, config, f.root, store).resume(identity.work_id, 1);
+
       if (!host.workVersion || !host.ledgerVersion || !journal)
         throw Error('Released reservation fixture requires current Host and Journal snapshots');
       suspendLocalWork({
@@ -2829,6 +3150,7 @@ export function seedReadonlyUnknown(
           work_id: identity.work_id,
         },
       });
+
       const row = readSessionLedgerSqlRow(
           db,
           'SELECT workspace_id,work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
@@ -2841,6 +3163,7 @@ export function seedReadonlyUnknown(
           item.request.action_id === reservationTarget!.request.action_id ? { ...item, observation: null } : item,
         ),
         pendingState = { ...releasedJournal, items: pendingItems };
+
       db.query(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
       ).run(
@@ -2861,10 +3184,12 @@ export function seedReadonlyUnknown(
       );
     }
   });
+
   const native = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), {
     create: true,
     strict: true,
   });
+
   try {
     native.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot BLOB)');
     native.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))').run(workflow, run, json(snapshot));
@@ -2878,6 +3203,7 @@ export function seedReadonlyUnknown(
   } finally {
     native.close();
   }
+
   return { state, snapshot };
 }
 
@@ -2893,6 +3219,7 @@ export function historicalFixture(
 ): HistoricalFixtureResult {
   const f = fixture({ sourceMode: true });
   const extraContextIds = aggregateContext ? ['aggregate-context-one', 'aggregate-context-two'] : [];
+
   if (predicate === 'unknown_readonly' && !officialDocs) {
     f.oldYaml = f.oldYaml.replace(/(    researcher:[\s\S]*?      egress_policy:) official_docs/, '$1 none');
     f.target = f.oldYaml.replace(
@@ -2903,20 +3230,24 @@ export function historicalFixture(
     f.receipt.config_digest = runtimeConfigDigest(loadRuntimeConfig(f.root));
     f.put('.agent/runtime-initialization.v1.json', json(f.receipt));
   }
+
   if (predicate === 'settled_writer_failed_validators') {
     const legacyConfig = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml)),
       legacyTarget = withAgentProfileChange(legacyConfig, 'executor', {
         model: 'gpt-6-luna',
         reasoning: 'max',
       });
+
     f.oldYaml = stringifyYaml(legacyConfig);
     f.target = stringifyYaml(legacyTarget);
     f.put('agent-runtime.config.v1.yaml', f.oldYaml);
     f.receipt.config_digest = runtimeConfigDigest(legacyConfig);
     f.put('.agent/runtime-initialization.v1.json', json(f.receipt));
   }
+
   if (configuredContext) {
     const newline = f.oldYaml.includes('\r\n') ? '\r\n' : '\n';
+
     const withOwnedSource = f.oldYaml.replace(
       /(    - id: project-context\r?\n      kind: local\r?\n      location: AGENT\.sidecar\.md\r?\n      title: Project-owned requirements and source map\r?\n)/,
       (_, source) =>
@@ -2929,10 +3260,13 @@ export function historicalFixture(
           )
           .join(''),
     );
+
     expect(withOwnedSource).not.toBe(f.oldYaml);
     f.oldYaml = withOwnedSource;
+
     const pattern =
       /(^  task_execution:\r?\n[\s\S]*?^      - id: synthesize_task\r?\n        kind: synthesize\r?\n        mode: single\r?\n)/m;
+
     const withContext = f.oldYaml.replace(
       pattern,
       (_, stage) =>
@@ -2941,6 +3275,7 @@ export function historicalFixture(
         extraContextIds.map((id) => `          - ${id}${newline}`).join('') +
         `        context_skill_refs:${newline}          - .codex/skills/historical-review/SKILL.md${newline}`,
     );
+
     expect(withContext).not.toBe(f.oldYaml);
     f.oldYaml = withContext;
     f.target = withContext.replace(
@@ -2955,6 +3290,7 @@ export function historicalFixture(
         ? 'Original project context retained before suspension.\n'.repeat(400)
         : '# Fixture project context\n\nThis repository-owned local source provides additional project behavior context for the original task.\n',
     );
+
     for (const id of extraContextIds) f.put(`docs/${id}.md`, `# ${id}\n\nAdditional declared context.\n`);
     f.receipt.config_digest = runtimeConfigDigest(loadRuntimeConfig(f.root));
     f.put('.agent/runtime-initialization.v1.json', json(f.receipt));
@@ -2963,12 +3299,14 @@ export function historicalFixture(
       '# Historical review skill\n\nUse the declared project context to verify the original task before making a recovery recommendation.\n',
     );
   }
+
   if (predicate === 'terminal_synthesis_unaccepted') {
     const twoResearchAssignments = `          - role: requirements-researcher\n            profile: researcher\n            contour: requirements\n          - role: documentation-researcher\n            profile: web-researcher\n            contour: documentation\n`,
       twoPredecessorWorkflow = f.oldYaml.replace(
         /(^  implementation_new:\r?\n[\s\S]*?^        assignments:\r?\n)[\s\S]*?(?=^        consumes:)/m,
         `$1${twoResearchAssignments}`,
       );
+
     expect(twoPredecessorWorkflow).not.toBe(f.oldYaml);
     f.oldYaml = twoPredecessorWorkflow;
     f.target = twoPredecessorWorkflow.replace(
@@ -2980,9 +3318,12 @@ export function historicalFixture(
     f.receipt.config_digest = runtimeConfigDigest(loadRuntimeConfig(f.root));
     f.put('.agent/runtime-initialization.v1.json', json(f.receipt));
   }
+
   f.put('baseline.yaml', f.oldYaml);
+
   const config = loadRuntimeConfig(f.root),
     { identity } = seedState(f, { lease: true });
+
   const paths = [
     '.githooks/pre-commit',
     '.githooks/pre-push',
@@ -2991,16 +3332,20 @@ export function historicalFixture(
     ...(configuredContext ? [fixtureContextPath, '.codex/skills/historical-review/SKILL.md'] : []),
     ...extraContextIds.map((id) => `docs/${id}.md`),
   ].sort();
+
   const fileResources = paths.map((file) => 'file:' + file);
   const preimage = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), paths);
   f.put('original-scope.json', json(preimage));
   const context: SessionHandoffContext = { work_id: identity.work_id, attempt: 1, scope_digest: preimage.digest };
+
   const workflow = ['settled_research', 'readonly_bookkeeping'].includes(predicate)
     ? 'information_research_light'
     : predicate === 'terminal_synthesis_unaccepted'
       ? 'implementation_new'
       : 'task_execution';
+
   const runId = sessionBridgeRunId(f.workspace, context, workflow);
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: ['settled_research', 'readonly_bookkeeping'].includes(predicate) ? 'research' : 'task',
@@ -3011,13 +3356,16 @@ export function historicalFixture(
     risk_flags: [],
     labels: [],
   };
+
   const workItem = { id: identity.work_id };
   const intakePath = '.agent/work/' + identity.work_id + '/intake.json';
+
   const intake = json({
     work_item: workItem,
     runtime_code_paths: ['packages/agent/bin/run.mjs'],
     native_session_handle: 'fixture-thread',
   });
+
   f.put(intakePath, intake);
   withDatabase(f, (db) => {
     const workRow = readHostStateSqlRow(db, "SELECT * FROM agent_host_state WHERE kind='work'"),
@@ -3058,14 +3406,18 @@ export function historicalFixture(
           },
         ],
       };
+
     db.query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'").run(
       json(work),
       canonicalJsonDigest(work),
     );
+
     const ledgerRow = readHostStateSqlRow(db, "SELECT * FROM agent_host_state WHERE kind='ledger'"),
       storedLedger = checkedFixtureLedger(parseFixtureJson(ledgerRow.payload)),
       firstClaim = storedLedger.claims[0];
+
     if (firstClaim === undefined) throw Error('Fixture ledger has no active claim');
+
     const ledger: CoordinationLedger = {
       ...storedLedger,
       tickets: storedLedger.tickets.map((ticket) => ({
@@ -3077,11 +3429,13 @@ export function historicalFixture(
       })),
       claims: storedLedger.claims.map((entry, index) => (index === 0 ? { ...entry, resources: fileResources } : entry)),
     };
+
     db.query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'").run(
       json(ledger),
       canonicalJsonDigest(ledger),
     );
   });
+
   let prior = parseSessionBridgeRunState({
     ...context,
     workflow_id: workflow,
@@ -3089,6 +3443,7 @@ export function historicalFixture(
     selection,
     observations: [],
   });
+
   const engineContext: SyntheticWorkflowSnapshot['context'] = {
       input: {
         ...context,
@@ -3100,8 +3455,10 @@ export function historicalFixture(
     },
     completed: FixtureJournal['completed'] = [],
     configuredContexts: MutableConfiguredContext[] = [];
+
   let frontierItems: FixtureJournal['items'] = [],
     postimage = preimage;
+
   for (
     let waveIndex = 0;
     waveIndex <
@@ -3111,18 +3468,24 @@ export function historicalFixture(
     const frontier =
       waveIndex ===
       (predicate === 'settled_writer_failed_validators' ? 2 : predicate === 'terminal_synthesis_unaccepted' ? 1 : 0);
+
     const actions = sessionActionsForWave(config, selection, context, workflow, waveIndex, []);
+
     const items: FixtureJournal['items'] = actions.map((action) => {
       const loadedContext = configuredContextForStage(f.root, config, workflow, action.stage_id, context);
+
       let configuredContext: MutableConfiguredContext | null =
         loadedContext === null ? null : mutableConfiguredContext(loadedContext);
+
       if (configuredContext && markerlessExcerpt) {
         const entry = requiredConfiguredEntry(configuredContext, 'fixture-context');
         expect(entry.truncated).toBe(true);
         entry.content = readFileSync(path.join(f.root, fixtureContextPath), 'utf8').slice(0, 8192);
         configuredContext = resignFixtureContext(configuredContext);
       }
+
       if (configuredContext) configuredContexts.push(configuredContext);
+
       const request = buildSessionBridgeRequest({
         runId,
         workflowId: workflow,
@@ -3133,6 +3496,7 @@ export function historicalFixture(
         configuredContext,
         priorResults: prior.observations,
       });
+
       const summary =
         waveIndex === 2
           ? JSON.stringify({
@@ -3142,14 +3506,17 @@ export function historicalFixture(
               evidence_refs: ['local://fixture/terminal'],
             })
           : 'Synthetic terminal fixture evidence';
+
       const issueId = predicate === 'unissued_prepared' ? null : randomUUID(),
         hasObservation = !(
           (['unknown_readonly', 'unissued_prepared'].includes(predicate) ||
             predicate === 'terminal_synthesis_unaccepted') &&
           frontier
         );
+
       if (hasObservation && issueId === null)
         throw Error('Observed fixture item must carry its real issued action reference');
+
       let item: FixtureJournal['items'][number] = {
         request,
         issue_id: issueId,
@@ -3167,14 +3534,18 @@ export function historicalFixture(
             }
           : null,
       };
+
       if (predicate === 'settled_writer_failed_validators' && waveIndex === 1)
         withDatabase(f, (db) => {
           const store = new HostStateStore(db, f.workspace),
             before = store.readHostStateSnapshot(identity);
+
           if (!before.work || !before.workVersion || !before.ledgerVersion)
             throw Error('Positive historical reservation requires a complete Host state snapshot');
           const lease = before.work.lease;
+
           if (!lease) throw Error('Positive historical reservation requires its active Host lease');
+
           const assignmentRequest = fixtureAssignmentRequest(
             f,
             identity,
@@ -3184,6 +3555,7 @@ export function historicalFixture(
             before.work,
             lease,
           );
+
           const receipt = store.claimWorkflowAttempt({
             identity,
             expectedWork: before.workVersion,
@@ -3193,15 +3565,19 @@ export function historicalFixture(
             requestDigest: canonicalJsonDigest(assignmentRequest),
             lease,
           });
+
           for (const relative of paths) f.put(relative, 'Synthetic authored ' + relative);
           postimage = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), paths);
           const observation = item.observation;
+
           if (!observation) throw Error('Positive historical reservation requires its completed observation');
+
           const completedObservation = {
             ...observation,
             host_attempt_id: receipt.attempt.attempt_id,
             changed_paths: paths,
           };
+
           const completedReceipt = store.completeWorkflowAttempt(receipt, completedObservation);
           item = {
             ...item,
@@ -3217,8 +3593,10 @@ export function historicalFixture(
             ),
           };
         });
+
       return item;
     });
+
     if (frontier) {
       frontierItems = items;
       engineContext['wave-' + waveIndex] = {
@@ -3231,6 +3609,7 @@ export function historicalFixture(
         ...prior,
         observations: [...prior.observations, ...items.map(requiredJournalObservation)],
       };
+
       engineContext['wave-' + waveIndex] = {
         status: 'success',
         payload: structuredClone(prior),
@@ -3241,6 +3620,7 @@ export function historicalFixture(
       completed.push({ step_id: 'wave-' + waveIndex, items });
     }
   }
+
   const state: FixtureJournal = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: f.workspace,
@@ -3252,15 +3632,18 @@ export function historicalFixture(
     items: frontierItems,
     completed,
   };
+
   withDatabase(f, (db) =>
     db
       .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
       .run(f.workspace, identity.work_id, 1, 1, json(state), canonicalJsonDigest(state)),
   );
+
   const native = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), {
     create: true,
     strict: true,
   });
+
   try {
     native.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot BLOB)');
     native
@@ -3269,7 +3652,9 @@ export function historicalFixture(
   } finally {
     native.close();
   }
+
   f.put('agent-runtime.config.v1.yaml', f.target);
+
   const request: HistoricalReleaseRequest = {
     schema:
       predicate === 'readonly_bookkeeping'
@@ -3286,7 +3671,9 @@ export function historicalFixture(
     predicate,
     ...(predicate === 'settled_writer_failed_validators' ? { preimage_ref: 'original-scope.json' } : {}),
   };
+
   f.put('release.json', json(request));
+
   const args = (mode: string): string[] => [
     predicate === 'readonly_bookkeeping'
       ? '--release-readonly-bookkeeping-owner'
@@ -3307,6 +3694,7 @@ export function historicalFixture(
     '--request',
     'release.json',
   ];
+
   return { f, args, request, state, configuredContexts };
 }
 
@@ -3335,6 +3723,7 @@ export function seedKnownTerminalSynthesisCustody(
         'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
       .get(f.workspace, request.identity.work_id, request.attempt);
+
     if (
       !isPlainRecord(selected) ||
       typeof selected.payload !== 'string' ||
@@ -3346,6 +3735,7 @@ export function seedKnownTerminalSynthesisCustody(
       throw Error('Seeded terminal journal row missing or malformed');
     const journalRow = { revision: selected.revision, digest: selected.digest };
     const recorded: unknown = JSON.parse(selected.payload);
+
     if (
       canonicalJsonDigest(recorded) !== canonicalJsonDigest(state) ||
       canonicalJsonDigest(recorded) !== selected.digest
@@ -3353,10 +3743,13 @@ export function seedKnownTerminalSynthesisCustody(
       throw Error('Seeded terminal journal differs from its current fixture state');
     const journal = structuredClone(state);
     const firstItem = journal.items[0];
+
     if (firstItem === undefined) throw Error('Seeded terminal journal has no pending action');
+
     const candidate = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].find(
       (item) => item.request.action_id === firstItem.request.action_id,
     );
+
     if (!candidate) throw Error('Seeded terminal synthesis target missing');
     expect(candidate.request.stage_id).toBe('synthesize_task');
     expect(candidate.research_activation).toBeTruthy();
@@ -3365,18 +3758,25 @@ export function seedKnownTerminalSynthesisCustody(
     ).run(json(journal), canonicalJsonDigest(journal), f.workspace, request.identity.work_id, request.attempt);
     const store = new HostStateStore(db, f.workspace);
     const before = store.readHostStateSnapshot(request.identity);
+
     if (!before.work || !before.ledger || !before.workVersion || !before.ledgerVersion)
       throw Error('Seeded terminal Host state missing');
+
     const work = before.work,
       ledger = before.ledger,
       ticket = ledger.tickets.find((entry) => entry.work_id === request.identity.work_id && entry.status === 'active'),
       now = '2026-10-07T00:00:00.000Z';
+
     if (ticket === undefined) throw Error('Seeded terminal work has no active coordination ticket');
     const claim = ledger.claims.find((entry) => entry.ticket_id === ticket.ticket_id && entry.status === 'active');
+
     if (claim === undefined) throw Error('Seeded terminal work has no active coordination claim');
+
     if (candidate.issue_id === null) throw Error('Seeded terminal synthesis action was not issued');
     const projectId = request.identity.project_ids[0];
+
     if (projectId === undefined) throw Error('Seeded terminal identity has no project');
+
     const summary = JSON.stringify({
         schema: 'VidaSynthesisObservationOutput/v1',
         readiness: 'blocked',
@@ -3436,7 +3836,9 @@ export function seedKnownTerminalSynthesisCustody(
           digest: result.digest,
         })),
       } satisfies HistoricalTerminalSynthesisProvenance;
+
     expect(admittedPredecessors).toHaveLength(2);
+
     const nextRevision = work.revision + 1,
       nextWork: WorkState = {
         ...work,
@@ -3481,6 +3883,7 @@ export function seedKnownTerminalSynthesisCustody(
           },
         ],
       };
+
     const capture: Parameters<HostStateStore['captureHistoricalTerminalSynthesisAndRelease']>[0] = {
       schema: 'HistoricalTerminalSynthesisCapture/v1',
       identity: request.identity,
@@ -3505,8 +3908,11 @@ export function seedKnownTerminalSynthesisCustody(
       bodyBytes,
       provenance,
     };
+
     const result = store.captureHistoricalTerminalSynthesisAndRelease(capture);
+
     if (receiptMutation) return receiptMutation({ db, store, capture, before, journal, candidate, result });
+
     return result;
   });
 }
@@ -3530,22 +3936,31 @@ export function seedHistoricalResearchLineage(
   const original = inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, 1);
   const artifacts = [...original.owner.state.artifacts];
   let work: WorkState = { ...original.owner.state, artifacts };
+
   const lineageItems = includeCompleted
     ? [...state.completed.flatMap((wave) => wave.items), ...state.items]
     : state.items;
+
   type ResearchFixture = ReturnType<typeof createHistoricalResearchFixture>;
+
   const materials: { scopeBytes: Uint8Array; acceptanceBytes: Uint8Array; workItem: ResearchFixture['workItem'] }[] =
     [];
+
   let history = '',
     changelog = '';
+
   for (const [index, item] of lineageItems.entries()) {
     if (item.issue_id === null) throw Error('Research lineage fixture action was not issued');
+
     const pending = index === pendingIndex,
       normalized = index !== unnormalizedIndex && !pending;
+
     let updatedItem: MastraLedgerItem = item;
+
     if (index === activationOnlyIndex) {
       if (!pending || item.request.stage_id !== 'synthesize_task')
         throw Error('Activation-only lineage fixture requires the pending synthesis action');
+
       const activation = createHistoricalResearchActivationFixture({
         config: original.config,
         feature: original.config.research_decision,
@@ -3567,6 +3982,7 @@ export function seedHistoricalResearchLineage(
           lease_generation: requiredWorkLease(work).generation,
         },
       });
+
       try {
         materials.push({
           scopeBytes: activation.scopeBytes,
@@ -3574,11 +3990,13 @@ export function seedHistoricalResearchLineage(
           workItem: activation.workItem,
         });
         const activationPayload = withoutDigest(activation.activationPlan);
+
         const activationBody = {
           ...activationPayload,
           history_pre_sha256: history === '' ? null : sha(history),
           history_sha256: sha(history + activation.historyBytes),
         };
+
         const activationPlan = { ...activationBody, digest: canonicalJsonDigest(activationBody) };
         history += activation.historyBytes;
         f.put(activation.historyPath, history);
@@ -3590,8 +4008,10 @@ export function seedHistoricalResearchLineage(
       } finally {
         activation.dispose();
       }
+
       continue;
     }
+
     const record = createHistoricalResearchFixture({
       config: original.config,
       feature: original.config.research_decision,
@@ -3614,6 +4034,7 @@ export function seedHistoricalResearchLineage(
         lease_generation: requiredWorkLease(work).generation,
       },
     });
+
     try {
       materials.push({
         scopeBytes: record.scopeBytes,
@@ -3621,23 +4042,29 @@ export function seedHistoricalResearchLineage(
         workItem: record.workItem,
       });
       const activationPayload = withoutDigest(record.activationPlan);
+
       const activationBody = {
         ...activationPayload,
         history_pre_sha256: history === '' ? null : sha(history),
         history_sha256: sha(history + record.historyBytes),
       };
+
       const activation = { ...activationBody, digest: canonicalJsonDigest(activationBody) };
       history += record.historyBytes;
       f.put(record.historyPath, history);
       updatedItem = { ...updatedItem, research_activation: { plan: activation, use: record.activationUse } };
+
       if (pending) updatedItem = { ...updatedItem, observation: null };
+
       if (normalized) {
         const planPayload = withoutDigest(record.plan);
+
         const planBody = {
           ...planPayload,
           changelog_pre_sha256: changelog === '' ? null : sha(changelog),
           changelog_sha256: sha(changelog + record.changelogBytes),
         };
+
         const plan = { ...planBody, digest: canonicalJsonDigest(planBody) };
         changelog += record.changelogBytes;
         f.put(record.recordPath, record.recordBytes);
@@ -3661,17 +4088,21 @@ export function seedHistoricalResearchLineage(
         const { research_normalization: _normalization, ...withoutNormalization } = updatedItem;
         updatedItem = withoutNormalization;
       }
+
       replaceFixtureJournalItem(state, item.request.action_id, updatedItem);
     } finally {
       record.dispose();
     }
   }
+
   if (materials.length) {
     const material = requiredElement(materials, 0, 'research material');
     f.put(work.contracts.scope.path, material.scopeBytes);
     f.put(work.contracts.acceptance.path, material.acceptanceBytes);
+
     const scopeDigest = sha(material.scopeBytes),
       acceptanceDigest = sha(material.acceptanceBytes);
+
     work = {
       ...work,
       contracts: {
@@ -3688,10 +4119,12 @@ export function seedHistoricalResearchLineage(
       },
     };
     const intakePath = '.agent/work/' + request.identity.work_id + '/intake.json';
+
     const intake = checkedRecord(
       parseFixtureJson(readFileSync(path.join(f.root, intakePath), 'utf8')),
       'fixture intake',
     );
+
     intake.work_item = material.workItem;
     const intakeBytes = json(intake);
     f.put(intakePath, intakeBytes);
@@ -3703,6 +4136,7 @@ export function seedHistoricalResearchLineage(
       ),
     };
   }
+
   withDatabase(f, (db) => {
     db.query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'").run(
       json(work),
@@ -3713,8 +4147,10 @@ export function seedHistoricalResearchLineage(
       canonicalJsonDigest(state),
     );
   });
+
   if (includeCompleted) {
     const engine = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), { strict: true });
+
     try {
       const row = querySqliteRow<{ snapshot: string }>(
           engine,
@@ -3729,9 +4165,12 @@ export function seedHistoricalResearchLineage(
           attempt: state.attempt,
           scope_digest: requiredSourceScope(state).digest,
         };
+
       let prior = structuredClone(snapshot.context.input);
+
       for (const wave of state.completed) {
         const retained = snapshot.context[wave.step_id];
+
         if (!retained || 'work_id' in retained)
           throw Error(`Fixture completed workflow step ${wave.step_id} is missing`);
         const observations = wave.items.map(requiredJournalObservation);
@@ -3740,6 +4179,7 @@ export function seedHistoricalResearchLineage(
         retained.output = { ...prior, observations: [...prior.observations, ...observations] };
         prior = checkedSyntheticWorkflowInput(retained.output);
       }
+
       const currentItem = firstJournalItem(state),
         pendingWaveIndex = currentItem.request.wave_index,
         actions = sessionActionsForWave(
@@ -3768,12 +4208,14 @@ export function seedHistoricalResearchLineage(
             priorResults: prior.observations,
           }),
         );
+
       expect(requests).toHaveLength(state.items.length);
       state.items = state.items.map((item, index) => ({
         ...item,
         request: requiredElement(requests, index, 'rebuilt fixture request'),
       }));
       const pendingWave = snapshot.context['wave-' + pendingWaveIndex];
+
       if (!pendingWave || 'work_id' in pendingWave) throw Error('Fixture pending workflow step is missing');
       pendingWave.payload = structuredClone(prior);
       pendingWave.suspendPayload = { requests };
@@ -3783,12 +4225,14 @@ export function seedHistoricalResearchLineage(
     } finally {
       engine.close();
     }
+
     withDatabase(f, (db) =>
       db
         .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=?')
         .run(json(state), canonicalJsonDigest(state)),
     );
   }
+
   return { work, materials };
 }
 
@@ -3802,6 +4246,7 @@ export const originalContextTamperCases: readonly [
     (contexts) => {
       const first = firstOriginalContext(contexts),
         entry = firstConfiguredEntry(first.context);
+
       entry.content = `${entry.content ?? ''}\nForged body.\n`;
     },
     null,
@@ -3811,6 +4256,7 @@ export const originalContextTamperCases: readonly [
     (contexts) => {
       const context = firstOriginalContext(contexts).context,
         before = structuredClone(context);
+
       context.digest = canonicalJsonDigest({ fixture: 'different original-context self binding' });
       expect(context.digest).not.toBe(before.digest);
       expect({ ...context, digest: before.digest }).toEqual(before);
@@ -3822,6 +4268,7 @@ export const originalContextTamperCases: readonly [
     (contexts) => {
       const context = firstOriginalContext(contexts).context,
         entry = firstConfiguredEntry(context);
+
       entry.content = '\uD800';
       entry.truncated = true;
     },
@@ -3838,6 +4285,7 @@ export const originalContextTamperCases: readonly [
     (contexts) => {
       const first = firstOriginalContext(contexts),
         context = first.context;
+
       context.entries.push(structuredClone(firstConfiguredEntry(context)));
       first.context = resignFixtureContext(context);
     },
@@ -3849,6 +4297,7 @@ export const originalContextTamperCases: readonly [
       const first = firstOriginalContext(contexts),
         context = first.context,
         entry = firstConfiguredEntry(context);
+
       entry.bytes = 65537;
       entry.truncated = true;
       first.context = resignFixtureContext(context);
@@ -3860,6 +4309,7 @@ export const originalContextTamperCases: readonly [
     (contexts) => {
       const first = firstOriginalContext(contexts),
         context = first.context;
+
       firstConfiguredEntry(context).content = 'x'.repeat(8193);
       first.context = resignFixtureContext(context);
     },
@@ -3871,6 +4321,7 @@ export const originalContextTamperCases: readonly [
       const first = firstOriginalContext(contexts),
         context = first.context,
         entry = firstConfiguredEntry(context);
+
       context.entries = Array.from({ length: 17 }, () => structuredClone(entry));
       first.context = resignFixtureContext(context);
     },
@@ -3889,7 +4340,9 @@ export const readonlySnapshotMutations: readonly [string, SyntheticStateMutation
     'suspended request mismatch',
     (_state, snapshot) => {
       const wave = snapshot.context['wave-0'];
+
       if (!wave) throw Error('Synthetic fixture has no first wave');
+
       if (!('suspendPayload' in wave) || wave.suspendPayload === undefined)
         throw Error('Synthetic fixture wave is missing its suspend request');
       requiredElement(wave.suspendPayload.requests, 1, 'Synthetic fixture request').role = 'executor';
@@ -3909,6 +4362,7 @@ export const readonlyJournalMutations: readonly [string, SyntheticStateMutation,
     (state, _snapshot, reservation) => {
       if (!reservation) throw Error('Synthetic fixture reservation is missing');
       const index = state.items.findIndex((entry) => entry.issue_id !== null);
+
       if (index < 0) throw Error('Synthetic fixture requires an issued item');
       const item = requiredElement(state.items, index, 'issued synthetic item');
       state.items[index] = { ...item, host_reservation: reservation };
@@ -3921,7 +4375,9 @@ export const readonlyJournalMutations: readonly [string, SyntheticStateMutation,
     'activation without complete authority',
     (state) => {
       const item = state.items.find((entry) => entry.issue_id !== null);
+
       if (!item) throw Error('Synthetic fixture requires an issued item');
+
       return fixtureJournalWithInvalidItemField(state, item.request.action_id, 'research_activation');
     },
     false,
@@ -3932,7 +4388,9 @@ export const readonlyJournalMutations: readonly [string, SyntheticStateMutation,
     'normalization without complete authority',
     (state) => {
       const item = state.items.find((entry) => entry.issue_id !== null);
+
       if (!item) throw Error('Synthetic fixture requires an issued item');
+
       return fixtureJournalWithInvalidItemField(state, item.request.action_id, 'research_normalization');
     },
     false,

@@ -16,20 +16,23 @@ async function withMemoryClient<T>(
 ): Promise<T> {
   const database = new Database(':memory:', { strict: true, safeIntegers });
   let client: MemoryClient;
+
   try {
     client = createInMemoryBunSqliteClient(database);
   } catch (error) {
     try {
       database.close(true);
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'SQLite client setup and database close failed');
+      throw new AggregateError([error, cleanup], 'SQLite client setup and database close failed', { cause: cleanup });
     }
+
     throw error;
   }
 
   let result!: T;
   let failed = false;
   let failure: unknown;
+
   try {
     result = await body(database, client);
   } catch (error) {
@@ -40,10 +43,12 @@ async function withMemoryClient<T>(
   try {
     await client.close();
   } catch (cleanup) {
-    if (failed) throw new AggregateError([failure, cleanup], 'SQLite client test and close failed');
+    if (failed) throw new AggregateError([failure, cleanup], 'SQLite client test and close failed', { cause: cleanup });
     throw cleanup;
   }
+
   if (failed) throw failure;
+
   return result;
 }
 
@@ -54,14 +59,17 @@ interface SyntheticFileIdentity {
 
 function syntheticFileStats(file: string, identity: () => SyntheticFileIdentity) {
   const originalLstat = fs.lstatSync;
+
   return spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
     const observed = originalLstat(...args);
+
     if (observed === undefined || args[0] !== file) return observed;
     const exact = Object.create(observed) as typeof observed;
     const current = identity();
     const usesBigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
     Reflect.set(exact, 'dev', usesBigint ? current.dev : Number(current.dev));
     Reflect.set(exact, 'ino', usesBigint ? current.ino : Number(current.ino));
+
     return exact;
   }) as typeof fs.lstatSync);
 }
@@ -70,6 +78,7 @@ const largeFileIdentityA: SyntheticFileIdentity = {
   dev: 9_007_199_254_740_993n,
   ino: 9_007_199_254_740_992n,
 };
+
 const largeFileIdentityB: SyntheticFileIdentity = {
   dev: 9_007_199_254_740_993n,
   ino: 9_007_199_254_740_993n,
@@ -80,6 +89,7 @@ test('file-backed SQLite client keeps its actual database identity through clien
   closeWorkspaceDatabaseWithAdmission(fixture.database);
   let client: SqliteClient | undefined;
   let passed = false;
+
   try {
     client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
     await client.execute('CREATE TABLE file_identity_guard (id INTEGER PRIMARY KEY)');
@@ -91,6 +101,7 @@ test('file-backed SQLite client keeps its actual database identity through clien
     passed = true;
   } finally {
     await client?.close();
+
     if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
     else console.error(`Retained failed SQLite client identity fixture: ${fixture.root}`);
   }
@@ -104,6 +115,7 @@ test('client identity rejects an adjacent synthetic large inode before an operat
   const stats = syntheticFileStats(databasePath, () => currentIdentity);
   let client: SqliteClient | undefined;
   let passed = false;
+
   try {
     client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
     currentIdentity = largeFileIdentityB;
@@ -112,6 +124,7 @@ test('client identity rejects an adjacent synthetic large inode before an operat
   } finally {
     stats.mockRestore();
     await client?.close();
+
     if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
     else console.error(`Retained failed SQLite client large-inode fixture: ${fixture.root}`);
   }
@@ -126,6 +139,7 @@ test('client identity rechecks an adjacent synthetic large inode after an operat
   const stats = syntheticFileStats(databasePath, () => operationIdentities.shift() ?? currentIdentity);
   let client: SqliteClient | undefined;
   let passed = false;
+
   try {
     client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
     await client.execute('CREATE TABLE large_inode_post_guard (id INTEGER PRIMARY KEY)');
@@ -140,6 +154,7 @@ test('client identity rechecks an adjacent synthetic large inode after an operat
   } finally {
     stats.mockRestore();
     await client?.close();
+
     if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
     else console.error(`Retained failed SQLite client post-operation identity fixture: ${fixture.root}`);
   }
@@ -154,6 +169,7 @@ test('transaction identity guards detect adjacent synthetic large inodes before 
   const stats = syntheticFileStats(databasePath, () => operationIdentities.shift() ?? currentIdentity);
   let client: SqliteClient | undefined;
   let passed = false;
+
   try {
     client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
     await client.execute('CREATE TABLE large_inode_transaction_guard (id INTEGER PRIMARY KEY)');
@@ -173,6 +189,7 @@ test('transaction identity guards detect adjacent synthetic large inodes before 
   } finally {
     stats.mockRestore();
     await client?.close();
+
     if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
     else console.error(`Retained failed SQLite transaction identity fixture: ${fixture.root}`);
   }
@@ -181,6 +198,7 @@ test('transaction identity guards detect adjacent synthetic large inodes before 
 test('SQLite batch rolls back all earlier statements when a later statement fails', async () => {
   await withMemoryClient(async (_database, client) => {
     let failure: unknown;
+
     try {
       await client.batch(
         [
@@ -193,7 +211,9 @@ test('SQLite batch rolls back all earlier statements when a later statement fail
     } catch (error) {
       failure = error;
     }
+
     expect(failure).toBeInstanceOf(Error);
+
     if (!(failure instanceof Error)) throw new Error('Batch did not return a SQLite constraint error');
     expect(failure.message).toContain('UNIQUE constraint failed: batch_atomic.id');
     const table = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='batch_atomic'");
@@ -212,13 +232,16 @@ test('ordinary calls wait for an async transaction to settle before using its co
     await transaction.execute('INSERT INTO queued_call (id) VALUES (1)');
 
     let ordinaryCallFinished = false;
+
     const ordinaryCall = client.execute('SELECT id FROM queued_call').then(
       (result) => {
         ordinaryCallFinished = true;
+
         return { result, error: null };
       },
       (error: unknown) => ({ result: null, error }),
     );
+
     expect(ordinaryCallFinished).toBe(false);
     await Promise.resolve();
     expect(ordinaryCallFinished).toBe(false);
@@ -278,6 +301,7 @@ test('supported named bindings preserve blobs and integers outside the safe numb
   await withMemoryClient(async (_database, client) => {
     const blob = Uint8Array.from([0, 127, 128, 255]);
     const large = 9_007_199_254_740_993n;
+
     const result = await client.execute({
       sql: 'SELECT $payload AS payload, $large AS large, $enabled AS enabled, $when AS when_ms',
       args: { $payload: blob, $large: large, $enabled: true, $when: new Date('2026-01-02T03:04:05.000Z') },
@@ -289,6 +313,7 @@ test('supported named bindings preserve blobs and integers outside the safe numb
     expect(row?.when_ms).toBe(Date.parse('2026-01-02T03:04:05.000Z'));
     const returnedBlob = row?.payload;
     expect(returnedBlob).toBeInstanceOf(ArrayBuffer);
+
     if (!(returnedBlob instanceof ArrayBuffer)) throw new Error('SQLite blob result is not an ArrayBuffer');
     expect([...new Uint8Array(returnedBlob)]).toEqual([...blob]);
   });
@@ -301,6 +326,7 @@ test('DML RETURNING preserves rows and metadata from one execution', async () =>
     const inserted = await client.execute(
       "INSERT INTO returning_metadata (value) VALUES ('first') RETURNING id, value",
     );
+
     expect(inserted.rows.map((row) => row.value)).toEqual(['first']);
     expect(inserted.rowsAffected).toBe(1);
     expect(inserted.lastInsertRowid).toBe(1n);
@@ -309,6 +335,7 @@ test('DML RETURNING preserves rows and metadata from one execution', async () =>
     const updated = await client.execute(
       "UPDATE returning_metadata SET value='updated' WHERE id=1 RETURNING id, value",
     );
+
     expect(updated.rows.map((row) => row.value)).toEqual(['updated']);
     expect(updated.rowsAffected).toBe(1);
     expect(updated.lastInsertRowid).toBeUndefined();
@@ -329,6 +356,7 @@ test('INSERT RETURNING preserves an exact large rowid when database safeIntegers
       sql: 'INSERT INTO returning_large_rowid (id, value) VALUES (?, ?) RETURNING value',
       args: [rowid, 'exact'],
     });
+
     expect(inserted.rows[0]?.value).toBe('exact');
     expect(inserted.rowsAffected).toBe(1);
     expect(inserted.lastInsertRowid).toBe(rowid);
@@ -372,6 +400,7 @@ test('RETURNING statement classification recognizes semicolon and single-quoted 
     const singleQuotedCte = await client.execute(
       `WITH 'seed' AS (SELECT 'x' AS v) INSERT INTO returning_prefix_controls(v) SELECT v FROM 'seed' RETURNING id`,
     );
+
     expect(singleQuotedCte.rows).toHaveLength(1);
     expect(singleQuotedCte.rows[0]?.id).toBe(2);
     expect(singleQuotedCte.rowsAffected).toBe(1);
@@ -397,6 +426,7 @@ test('RETURNING metadata handles zero-row DML, triggers, and later SELECTs', asy
     const noMatch = await client.execute(
       "INSERT INTO returning_effects (id, value) SELECT 2, 'missing' WHERE 0 RETURNING id",
     );
+
     expect(noMatch.rows).toEqual([]);
     expect(noMatch.rowsAffected).toBe(0);
     expect(noMatch.lastInsertRowid).toBeUndefined();
@@ -417,6 +447,7 @@ test('INSERT RETURNING metadata recognizes leading comments and a WITH clause', 
       `/* leading comment */ WITH seed(value) AS (VALUES ('from cte'))
        INSERT INTO returning_cte (value) SELECT value FROM seed RETURNING id, value`,
     );
+
     expect(inserted.rows.map((row) => row.value)).toEqual(['from cte']);
     expect(inserted.rowsAffected).toBe(1);
     expect(inserted.lastInsertRowid).toBe(1n);

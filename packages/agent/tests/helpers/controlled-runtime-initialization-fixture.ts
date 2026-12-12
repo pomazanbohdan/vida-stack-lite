@@ -27,8 +27,10 @@ function sha256(bytes: Uint8Array): string {
 /** Controlled Source fixture binding; no installer, native formation or Runtime acceptance proof. */
 export function writeControlledRuntimeInitializationReceipt(root: string, config: AgentRuntimeConfig): void {
   const receiptPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
+
   if (existsSync(receiptPath)) return;
   const packageAccess = runtimePackageAccess();
+
   const receipt: RuntimeInitializationReceipt = {
     schema: 'RuntimeInitialization/v1',
     version: 1,
@@ -53,6 +55,7 @@ export function writeControlledRuntimeInitializationReceipt(root: string, config
     })),
     created_at: new Date().toISOString(),
   };
+
   mkdirSync(path.dirname(receiptPath), { recursive: true });
   writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' });
 }

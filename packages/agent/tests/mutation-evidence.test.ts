@@ -25,11 +25,13 @@ import {
 test('passively observes owned group closure before signaling', async () => {
   const waits: number[] = [];
   let signals = 0;
+
   const result = await observeCompletedOwnedGroup({
     graceMs: 1000,
     now: () => 0,
     waitForGroup: async (ms) => {
       waits.push(ms);
+
       return waits.length === 2;
     },
     waitForOutput: async () => {},
@@ -38,6 +40,7 @@ test('passively observes owned group closure before signaling', async () => {
       throw new Error('unexpected cleanup');
     },
   });
+
   expect(waits).toEqual([0, 1000]);
   expect(signals).toBe(0);
   expect(result).toEqual({ closedBeforeSignal: true, spawnError: null });
@@ -49,6 +52,7 @@ test.each(['unresolved', 'rejected'] as const)(
     let now = 100;
     const waits: number[] = [];
     let cleanupGrace = -1;
+
     const cleanupResult = {
       exitCode: 0,
       signal: null,
@@ -63,14 +67,18 @@ test.each(['unresolved', 'rejected'] as const)(
         attempts: [],
       },
     };
+
     const result = await observeCompletedOwnedGroup({
       graceMs: 1000,
       now: () => now,
       waitForGroup: async (ms) => {
         waits.push(ms);
+
         if (waits.length === 1) return false;
         now += 300;
+
         if (outcome === 'rejected') throw new Error('observation failed');
+
         return false;
       },
       waitForOutput: async (ms) => {
@@ -79,9 +87,11 @@ test.each(['unresolved', 'rejected'] as const)(
       },
       cleanup: async (ms) => {
         cleanupGrace = ms;
+
         return cleanupResult;
       },
     });
+
     expect(waits).toEqual([0, 600]);
     expect(cleanupGrace).toBe(300);
     expect(result).toEqual({
@@ -95,11 +105,13 @@ test.each(['unresolved', 'rejected'] as const)(
 test('parent invocation projection matches a fresh identity and isolates command/test/file metadata aliases', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'mutation-parent-identity-'));
   let passed = false;
+
   try {
     const executable = path.join(root, 'fixture-executable');
     const bytes = Buffer.alloc(4 * 1024 * 1024 + 97, 0x61);
     bytes.fill(0x62, 4 * 1024 * 1024);
     await writeFile(executable, bytes);
+
     const input = {
       executable,
       cwd: root,
@@ -114,6 +126,7 @@ test('parent invocation projection matches a fresh identity and isolates command
       platform: process.platform,
       arch: process.arch,
     };
+
     const observation = await collectExecutionIdentity(input);
     expect(observation.bun_executable_sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
     expect(observation.bun_executable_file.size).toBe(String(bytes.byteLength));
@@ -140,9 +153,11 @@ test('parent invocation projection matches a fresh identity and isolates command
 test('fresh validation boundary detects both byte drift and same-byte inode replacement', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'mutation-parent-identity-drift-'));
   let passed = false;
+
   try {
     const executable = path.join(root, 'fixture-executable');
     await writeFile(executable, 'original controlled image');
+
     const input = {
       executable,
       cwd: root,
@@ -157,6 +172,7 @@ test('fresh validation boundary detects both byte drift and same-byte inode repl
       platform: process.platform,
       arch: process.arch,
     };
+
     const original = await collectExecutionIdentity(input);
     await writeFile(executable, 'modified controlled image');
     const modified = await collectExecutionIdentity(input);
@@ -184,6 +200,7 @@ const report = ({
   testcase = '<testcase name="ok" classname="" file="tests/one.test.mjs" assertions="1" />',
 } = {}) => {
   const errorCounter = errors ? ` errors="${errors}"` : '';
+
   return `<testsuites name="bun test" tests="${tests}" assertions="${assertions}" failures="${failures}" skipped="${skipped}"${errorCounter}><testsuite name="tests/one.test.mjs" file="tests/one.test.mjs" tests="${tests}" assertions="${assertions}" failures="${failures}" skipped="${skipped}"${errorCounter}>${testcase}</testsuite></testsuites>`;
 };
 
@@ -216,9 +233,12 @@ describe('mutation JUnit attribution', () => {
 
   test('binds Windows JUnit separators while rejecting different nested and testcase paths', () => {
     const file = process.platform === 'win32' ? 'tests\\one.test.ts' : 'tests/one.test.ts';
+
     const xml = (nested = file, testcase = file) =>
       `<testsuites tests="1" assertions="1" failures="0" errors="0" skipped="0"><testsuite file="${file}" tests="1" assertions="1" failures="0" errors="0" skipped="0"><testsuite file="${nested}" tests="1" assertions="1" failures="0" errors="0" skipped="0"><testcase name="ok" file="${testcase}" assertions="1"/></testsuite></testsuite></testsuites>`;
+
     expect(junitOutcome(xml(), ['tests/one.test.ts']).outcome).toBe('passed');
+
     for (const foreign of ['tests\\two.test.ts', 'tests\\One.test.ts', 'tests\\..\\one.test.ts']) {
       expect(() => junitOutcome(xml(foreign), ['tests/one.test.ts'])).toThrow(/nested suite/);
       expect(() => junitOutcome(xml(file, foreign), ['tests/one.test.ts'])).toThrow(/source binding/);
@@ -227,10 +247,13 @@ describe('mutation JUnit attribution', () => {
 
   test('permits selected-suite subsets only for causally confirmed assertion kills', () => {
     const selected = ['tests/a.test.ts', 'tests/b.test.ts'];
+
     const failing = (file: string, id: number) =>
       `<testsuites name="bun test" tests="1" assertions="1" failures="1" skipped="0"><testsuite file="${file}" tests="1" assertions="1" failures="1" skipped="0"><testcase name="[mutation-body:${id}] assert" file="${file}" assertions="1"><failure type="AssertionError">expected value</failure></testcase></testsuite></testsuites>`;
+
     const passing = (file: string) =>
       `<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0"><testsuite file="${file}" tests="1" assertions="1" failures="0" skipped="0"><testcase name="ok" file="${file}" assertions="1"/></testsuite></testsuites>`;
+
     const matchingBody = [
       {
         schema: 'MutationBodyEvent/v1' as const,
@@ -256,6 +279,7 @@ describe('mutation JUnit attribution', () => {
 
   test('subset mode retains foreign, duplicate, counter, body, hook, runtime and XML denials', () => {
     const selected = ['tests/a.test.ts', 'tests/b.test.ts'];
+
     const body = {
       schema: 'MutationBodyEvent/v1' as const,
       test_file: 'tests/a.test.ts',
@@ -264,6 +288,7 @@ describe('mutation JUnit attribution', () => {
       assertion_cause: true,
       assertion_source: 'bun-expect' as const,
     };
+
     const singleFailure = (file: string, id: number, rootTests = 1, suiteTests = 1) =>
       `<testsuites name="bun test" tests="${rootTests}" assertions="1" failures="1" skipped="0"><testsuite file="${file}" tests="${suiteTests}" assertions="1" failures="1" skipped="0"><testcase name="[mutation-body:${id}] assert" file="${file}" assertions="1"><failure type="AssertionError">expected value</failure></testcase></testsuite></testsuites>`;
 
@@ -277,6 +302,7 @@ describe('mutation JUnit attribution', () => {
     );
 
     const unmatched = { ...body, body_id: 8 };
+
     const unmatchedResult = junitOutcome(
       singleFailure('tests/a.test.ts', 7),
       selected,
@@ -285,6 +311,7 @@ describe('mutation JUnit attribution', () => {
       undefined,
       true,
     );
+
     expect(unmatchedResult.outcome).toBe('unproven');
     expect(confirmedRunnerOutcome(1, unmatchedResult.outcome)).toBe('unknown');
 
@@ -305,6 +332,7 @@ describe('mutation JUnit attribution', () => {
       undefined,
       true,
     );
+
     expect(hookResult.outcome).toBe('unproven');
     const runtimeError = `<testsuites name="bun test" tests="1" assertions="0" failures="0" errors="1" skipped="0"><testsuite file="tests/a.test.ts" tests="1" assertions="0" failures="0" errors="1" skipped="0"><testcase name="runtime error" file="tests/a.test.ts" assertions="0"><error type="Error">runtime failed</error></testcase></testsuite></testsuites>`;
     const errorResult = junitOutcome(runtimeError, selected, [], [], undefined, true);
@@ -325,6 +353,7 @@ describe('mutation JUnit attribution', () => {
       testcase:
         '<testcase name="[mutation-body:1] assert" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>',
     });
+
     const outcome = junitOutcome(
       xml,
       ['tests/one.test.mjs'],
@@ -340,6 +369,7 @@ describe('mutation JUnit attribution', () => {
         },
       ],
     );
+
     expect(outcome.outcome).toBe('unproven');
     expect(confirmedRunnerOutcome(1, outcome.outcome)).toBe('unknown');
   });
@@ -359,6 +389,7 @@ describe('mutation JUnit attribution', () => {
         },
       ],
     );
+
     expect(outcome.outcome).toBe('unproven');
     expect(confirmedRunnerOutcome(0, outcome.outcome)).toBe('unknown');
   });
@@ -369,6 +400,7 @@ describe('mutation JUnit attribution', () => {
       testcase:
         '<testcase name="[mutation-body:1] assert" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>',
     });
+
     expect(junitOutcome(xml, ['tests/one.test.mjs']).outcome).toBe('unproven');
     expect(
       junitOutcome(
@@ -387,12 +419,14 @@ describe('mutation JUnit attribution', () => {
         ],
       ).outcome,
     ).toBe('killed');
+
     const nodeAssertionXml = report({
       assertions: 0,
       failures: 1,
       testcase:
         '<testcase name="[mutation-body:1] node assertion" classname="" file="tests/one.test.mjs" assertions="0"><failure type="AssertionError">node assertion failed</failure></testcase>',
     });
+
     expect(
       junitOutcome(
         nodeAssertionXml,
@@ -418,6 +452,7 @@ describe('mutation JUnit attribution', () => {
       testcase:
         '<testcase name="[mutation-body:1] body passes" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">hook expect failed</failure></testcase>',
     });
+
     expect(
       junitOutcome(
         xml,
@@ -448,6 +483,7 @@ describe('mutation JUnit attribution', () => {
     const bytes = Buffer.from(
       '{"schema":"MutationBodyEvent/v1","test_file":"tests/one.test.mjs","kind":"body","body_id":1,"assertion_cause":true,"assertion_source":"bun-expect"}\n',
     );
+
     expect(parseMutationBodyEvents(bytes, ['tests/one.test.mjs'])).toHaveLength(1);
     expect(() => parseMutationBodyEvents(Buffer.from('{"kind":"body"}\n'), ['tests/one.test.mjs'])).toThrow(/invalid/u);
     expect(() => parseMutationBodyEvents(bytes, ['tests/other.test.mjs'])).toThrow(/binding/u);
@@ -463,26 +499,32 @@ describe('mutation JUnit attribution', () => {
       assertion_source: 'bun-expect',
       activation: { mutant_id: 'mutant-7', hit_count: 2 },
     } satisfies MutationBodyEvent;
+
     const parsed = parseMutationBodyEvents(Buffer.from(`${JSON.stringify(event)}\n`), ['tests/one.test.mjs']);
     expect(parsed).toEqual([event]);
     expect(nativeMutationActivationHitCount(parsed, 'mutant-7')).toBe(2);
     expect(nativeMutationActivationHitCount([], 'mutant-7')).toBeUndefined();
     expect(nativeMutationActivationHitCount([], null)).toBeUndefined();
+
     const inactive = parseMutationBodyEvents(
       Buffer.from(`${JSON.stringify({ ...event, activation: { mutant_id: 'mutant-7', hit_count: 0 } })}\n`),
       ['tests/one.test.mjs'],
     );
+
     expect(nativeMutationActivationHitCount(inactive, 'mutant-7')).toBe(0);
+
     const foreign = parseMutationBodyEvents(
       Buffer.from(`${JSON.stringify({ ...event, activation: { mutant_id: 'mutant-8', hit_count: 2 } })}\n`),
       ['tests/one.test.mjs'],
     );
+
     expect(nativeMutationActivationHitCount(foreign, 'mutant-7', false)).toBeUndefined();
     expect(() => nativeMutationActivationHitCount(foreign, 'mutant-7')).toThrow(/foreign mutant activation/u);
     expect(() => nativeMutationActivationHitCount(foreign, null)).toThrow(/Baseline receipt/u);
     expect(() => nativeMutationActivationHitCount([...parsed, ...foreign], 'mutant-7')).toThrow(
       /foreign mutant activation/u,
     );
+
     for (const invalid of [
       { ...event, activation: { mutant_id: 'mutant-7', hit_count: -1 } },
       { ...event, activation: { mutant_id: 'mutant-7', hit_count: 1.5 } },
@@ -502,11 +544,14 @@ describe('mutation JUnit attribution', () => {
       'tests/helpers/hooks.mjs': Buffer.from("import { beforeEach } from 'bun:test'; beforeEach(() => {});"),
       'tests/helpers/plain.mjs': Buffer.from('export const value = 1;'),
     };
+
     expect(testFilesWithLifecycleHooks(['tests/one.test.mjs'], testInputs)).toEqual([]);
+
     const uninstrumentedInputs = {
       'tests/one.test.mjs': Buffer.from("import '../src/hooks.mjs'; test('body', () => {});"),
       'src/hooks.mjs': Buffer.from("import { beforeEach } from 'bun:test'; beforeEach(() => {});"),
     };
+
     expect(testFilesWithLifecycleHooks(['tests/one.test.mjs'], uninstrumentedInputs)).toEqual(['tests/one.test.mjs']);
     expect(testFilesWithLifecycleHooks(['tests/helpers/plain.mjs'], testInputs)).toEqual([]);
   });
@@ -515,6 +560,7 @@ describe('mutation JUnit attribution', () => {
     const entry = 'tests/cedar.test.ts';
     const runtimeConfig = 'src/config/runtime-config.ts';
     const schema = 'schemas/runtime-config.schema.json';
+
     const testInputs = {
       [entry]: Buffer.from("import '../src/config/runtime-config.ts';"),
       [runtimeConfig]: Buffer.from("import schema from '../../schemas/runtime-config.schema.json'; export { schema };"),
@@ -534,10 +580,12 @@ describe('mutation JUnit attribution', () => {
     const entry = 'tests/typescript-owner.test.ts';
     const dependency = 'src/generic-owner.ts';
     const generic = 'export const choose = <T>(value: T): T => value;';
+
     const inputs = {
       [entry]: Buffer.from(`import '../${dependency}';`),
       [dependency]: Buffer.from(generic),
     };
+
     expect(testFilesWithLifecycleHooks([entry], inputs)).toEqual([]);
     expect(
       testFilesWithLifecycleHooks([entry], {
@@ -562,17 +610,20 @@ describe('mutation JUnit attribution', () => {
       testcase:
         '<testcase name="(worker crashed)" classname="" file="tests/one.test.mjs" assertions="0"><failure type="Error">worker process crashed before reporting results</failure></testcase>',
     });
+
     expect(() => junitOutcome(xml, ['tests/one.test.mjs'])).toThrow(/not proven/u);
   });
 
   test('rejects duplicate selected suites that conceal a missing file', () => {
     const expected = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/d.test.ts'];
+
     const suites = [expected[0], expected[0], expected[1], expected[2]]
       .map(
         (file) =>
           `<testsuite file="${file}" tests="1" assertions="1" failures="0" skipped="0"><testcase file="${file}" name="ok" assertions="1" /></testsuite>`,
       )
       .join('');
+
     const xml = `<testsuites name="bun test" tests="4" assertions="4" failures="0" skipped="0">${suites}</testsuites>`;
     expect(() => junitOutcome(xml, expected)).toThrow(/selected test files/u);
   });
@@ -622,6 +673,7 @@ describe('mutation execution receipts', () => {
   const sandboxRoot = '/tmp/mutation-evidence/stryker-tmp';
   const cwd = `${sandboxRoot}/sandbox-123abc`;
   const command = buildMutationTestCommand('/opt/bun', ['tests/one.test.mjs'], '/tmp/mutation-evidence/one.xml');
+
   const identity = {
     schema: 'MutationExecutionIdentity/v2',
     bun_executable: '/opt/bun',
@@ -638,11 +690,13 @@ describe('mutation execution receipts', () => {
     test_fingerprint: 'b'.repeat(64),
     tool_fingerprint: 'c'.repeat(64),
   };
+
   const inputs = {
     source_fingerprint: identity.source_fingerprint,
     test_fingerprint: identity.test_fingerprint,
     tool_fingerprint: identity.tool_fingerprint,
   };
+
   const receipt = () => ({
     schema: 'MutationRunnerReceipt/v3',
     run_id: '123e4567-e89b-12d3-a456-426614174000',
@@ -676,6 +730,7 @@ describe('mutation execution receipts', () => {
     stdout_capture: { bytes: 0, sha256: 'f'.repeat(64), retained_bytes: 0, truncated: false },
     stderr_capture: { bytes: 0, sha256: 'f'.repeat(64), retained_bytes: 0, truncated: false },
   });
+
   const expected = {
     runId: '123e4567-e89b-12d3-a456-426614174000',
     partition: 'sample',
@@ -703,6 +758,7 @@ describe('mutation execution receipts', () => {
       bytes: 123,
       sha256: '9'.repeat(64),
     };
+
     const captureReceipt = { ...receipt(), per_test_capture: capture };
     expect(mutationReceiptMatches(captureReceipt, expected)).toBe(false);
     expect(mutationReceiptMatches(receipt(), { ...expected, perTestCapture: capture })).toBe(false);
@@ -743,8 +799,10 @@ describe('mutation execution receipts', () => {
       root: '/tmp/mutation-evidence/sample-dry-run.adapters/configured-test-context',
       inputs: [{ path: '_repository/test-context/AGENTS.md', sha256: '1'.repeat(64) }],
     };
+
     const bound = { ...expected, testContext };
     expect(mutationReceiptMatches({ ...receipt(), test_context: testContext }, bound)).toBe(true);
+
     for (const changed of [
       undefined,
       null,
@@ -794,11 +852,13 @@ describe('mutation execution receipts', () => {
     const passed = await executeMutationCommand([process.execPath, '-e', 'process.exit(0)'], process.cwd(), 1000);
     const failed = await executeMutationCommand([process.execPath, '-e', 'process.exit(7)'], process.cwd(), 1000);
     const missing = await executeMutationCommand(['/missing-mutation-child'], process.cwd(), 1000);
+
     const timeout = await executeMutationCommand(
       [process.execPath, '-e', 'setTimeout(() => {}, 5000)'],
       process.cwd(),
       30,
     );
+
     expect(passed).toMatchObject({ exitCode: 0, signal: null, spawnError: null, timedOut: false });
     expect(failed).toMatchObject({ exitCode: 7, signal: null, spawnError: null, timedOut: false });
     expect(missing).toMatchObject({ exitCode: null, spawnError: 'ENOENT', timedOut: false });
@@ -808,6 +868,7 @@ describe('mutation execution receipts', () => {
   test('cancels a failed log stream before a writing child blocks on its unread pipe', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'mutation-output-open-failure-'));
     let completed = false;
+
     try {
       const result = await executeMutationCommand(
         [
@@ -824,6 +885,7 @@ describe('mutation execution receipts', () => {
         1000,
         { stdoutFile: path.join(root, 'missing-parent', 'stdout.log'), stderrFile: path.join(root, 'stderr.log') },
       );
+
       expect(result).toMatchObject({
         exitCode: 23,
         signal: null,
@@ -849,6 +911,7 @@ describe('mutation execution receipts', () => {
       let writeSpy: { mockRestore: () => void } | undefined;
       let syncSpy: { mockRestore: () => void } | undefined;
       let closeSpy: { mockRestore: () => void } | undefined;
+
       try {
         const stdoutFile = path.join(root, 'stdout.log');
         const stderrFile = path.join(root, 'stderr.log');
@@ -870,6 +933,7 @@ describe('mutation execution receipts', () => {
             writeAttempts++;
             throw writeFailure;
           }
+
           return Reflect.apply(originalWriteFile, this, args) as ReturnType<typeof originalWriteFile>;
         });
         syncSpy = spyOn(handlePrototype, 'sync').mockImplementation(async function (this: typeof probe) {
@@ -877,6 +941,7 @@ describe('mutation execution receipts', () => {
             syncAttempts++;
             throw syncFailure;
           }
+
           return originalSync.call(this);
         });
         closeSpy = spyOn(handlePrototype, 'close').mockImplementation(async function (this: typeof probe) {
@@ -885,6 +950,7 @@ describe('mutation execution receipts', () => {
             await originalClose.call(this);
             throw closeFailure;
           }
+
           return originalClose.call(this);
         });
 
@@ -897,7 +963,9 @@ describe('mutation execution receipts', () => {
           (value) => ({ value }),
           (reason: unknown) => ({ reason }),
         );
+
         expect('value' in observed).toBe(true);
+
         if (!('value' in observed))
           throw new Error('Capture failure rejected instead of returning bounded evidence.', {
             cause: observed.reason,
@@ -921,6 +989,7 @@ describe('mutation execution receipts', () => {
         writeSpy?.mockRestore();
         syncSpy?.mockRestore();
         closeSpy?.mockRestore();
+
         if (completed) await rm(root, { recursive: true, force: true });
       }
     },
@@ -936,17 +1005,22 @@ describe('mutation execution receipts', () => {
       let signalSyncStarted!: () => void;
       let signalCleanupFinished!: () => void;
       let releaseSync!: () => void;
+
       const bothSyncsStarted = new Promise<void>((resolve) => {
         signalSyncStarted = resolve;
       });
+
       const cleanupFinished = new Promise<void>((resolve) => {
         signalCleanupFinished = resolve;
       });
+
       const syncGate = new Promise<void>((resolve) => {
         releaseSync = resolve;
       });
+
       let syncSpy: { mockRestore: () => void } | undefined;
       let closeSpy: { mockRestore: () => void } | undefined;
+
       try {
         const stdoutFile = path.join(root, 'stdout.log');
         const stderrFile = path.join(root, 'stderr.log');
@@ -958,18 +1032,23 @@ describe('mutation execution receipts', () => {
         const originalClose = handlePrototype.close;
         syncSpy = spyOn(handlePrototype, 'sync').mockImplementation(async function (this: typeof probe) {
           const target = handlePath(this);
+
           if (target === stdoutFile || target === stderrFile) {
             syncStarted++;
+
             if (syncStarted === 2) signalSyncStarted();
             await syncGate;
           }
+
           return originalSync.call(this);
         });
         closeSpy = spyOn(handlePrototype, 'close').mockImplementation(async function (this: typeof probe) {
           const target = handlePath(this);
           await originalClose.call(this);
+
           if (target === stdoutFile || target === stderrFile) {
             closeAttempts++;
+
             if (closeAttempts === 2) signalCleanupFinished();
           }
         });
@@ -978,6 +1057,7 @@ describe('mutation execution receipts', () => {
           stdoutFile,
           stderrFile,
         });
+
         await bothSyncsStarted;
         const result = await resultPromise;
         expect(result).toMatchObject({
@@ -995,9 +1075,11 @@ describe('mutation execution receipts', () => {
         completed = true;
       } finally {
         releaseSync?.();
+
         if (syncStarted === 2) await cleanupFinished;
         syncSpy?.mockRestore();
         closeSpy?.mockRestore();
+
         if (completed) await rm(root, { recursive: true, force: true });
       }
     },
@@ -1008,6 +1090,7 @@ describe('mutation execution receipts', () => {
     const prior = process.env[name];
     process.env[name] = 'parent-only';
     const command = [process.execPath, '--no-env-file', '-e', `process.exit(process.env.${name} ? 12 : 0)`];
+
     try {
       expect((await executeMutationCommand(command, process.cwd(), 1000, { env: {} })).exitCode).toBe(0);
       expect((await executeMutationCommand(command, process.cwd(), 1000)).exitCode).toBe(12);
@@ -1021,20 +1104,24 @@ describe('mutation execution receipts', () => {
     const timers = new Set<unknown>();
     const originalSet = globalThis.setTimeout;
     const originalClear = globalThis.clearTimeout;
+
     const set = spyOn(globalThis, 'setTimeout').mockImplementation(
       Object.assign(
         (...args: Parameters<typeof setTimeout>) => {
           const timer = originalSet(...args);
           timers.add(timer);
+
           return timer;
         },
         { __promisify__: originalSet.__promisify__ },
       ),
     );
+
     const clear = spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
       timers.delete(timer);
       Reflect.apply(originalClear, globalThis, [timer]);
     });
+
     try {
       const result = await executeMutationCommand([process.execPath, '-e', 'process.exit(0)'], process.cwd(), 1000);
       expect(result).toMatchObject({ exitCode: 0, output_capture: { complete: true } });
@@ -1042,6 +1129,7 @@ describe('mutation execution receipts', () => {
     } finally {
       set.mockRestore();
       clear.mockRestore();
+
       for (const timer of timers) Reflect.apply(originalClear, globalThis, [timer]);
     }
   });
@@ -1051,13 +1139,16 @@ describe('mutation execution receipts', () => {
     async () => {
       const originalKill = process.kill.bind(process);
       let groupProbeObserved = false;
+
       const kill = spyOn(process, 'kill').mockImplementation((...args: Parameters<typeof process.kill>) => {
         if (args[0] < 0 && args[1] === 0) {
           groupProbeObserved = true;
           throw Object.assign(new Error('owned process-group probe denied'), { code: 'EPERM' });
         }
+
         return originalKill(...args);
       });
+
       try {
         const result = await executeMutationCommand(
           [process.execPath, '-e', "process.stdout.write('parent-ready\\n'); process.exit(0)"],
@@ -1090,21 +1181,27 @@ describe('mutation execution receipts', () => {
       const originalKill = process.kill.bind(process);
       let simulatedSurvivor = true;
       const attempts: NodeJS.Signals[] = [];
+
       const kill = spyOn(process, 'kill').mockImplementation((...args: Parameters<typeof process.kill>) => {
         const [pid, signal] = args;
+
         if (typeof pid === 'number' && pid < 0) {
           if (signal === 0) {
             if (simulatedSurvivor) return true;
             throw Object.assign(new Error('simulated group is gone'), { code: 'ESRCH' });
           }
+
           if (signal === 'SIGTERM' || signal === 'SIGKILL') {
             attempts.push(signal);
             simulatedSurvivor = false;
+
             return true;
           }
         }
+
         return originalKill(...args);
       });
+
       try {
         const result = await executeMutationCommand([process.execPath, '-e', 'process.exit(0)'], process.cwd(), 1000, {
           ownedProcessGroup: true,
@@ -1149,10 +1246,12 @@ describe('mutation execution receipts', () => {
 
   test('escalates a timed-out inert child and records observed termination', async () => {
     const command = [process.execPath, '-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'];
+
     const result = await executeMutationCommand(command, process.cwd(), 20, {
       terminationGraceMs: 20,
       forceWaitMs: 500,
     });
+
     expect(result.timedOut).toBe(true);
     expect(result.processCustody).toMatchObject({
       terminationObserved: true,
@@ -1165,6 +1264,7 @@ describe('mutation execution receipts', () => {
 
   test('retains an observed numeric Bun signal without claiming a clean completion', async () => {
     const attempts: string[] = [];
+
     const result = await settleTimedOutChild(
       {
         pid: 32123,
@@ -1172,6 +1272,7 @@ describe('mutation execution receipts', () => {
         signalCode: 9,
         kill() {
           attempts.push('kill');
+
           return true;
         },
         unref() {
@@ -1181,6 +1282,7 @@ describe('mutation execution receipts', () => {
       5,
       5,
     );
+
     expect(result).toMatchObject({ exitCode: 137, signal: 9, timedOut: true, spawnError: null });
     expect(result.processCustody?.terminationObserved).toBe(true);
     expect(attempts).toEqual([]);
@@ -1188,6 +1290,7 @@ describe('mutation execution receipts', () => {
 
   test('returns bounded unknown custody and unreferences an unobserved child', async () => {
     const attempts: (NodeJS.Signals | 'unref')[] = [];
+
     const child = {
       pid: 32123,
       exited: new Promise<number>(() => {}),
@@ -1200,6 +1303,7 @@ describe('mutation execution receipts', () => {
         attempts.push('unref');
       },
     };
+
     const result = await settleTimedOutChild(child, 5, 5);
     expect(attempts).toEqual(['SIGTERM', 'SIGKILL', 'unref']);
     expect(result).toMatchObject({

@@ -8,6 +8,7 @@ const historicalTests = [
   'tests/bun/persistent-session-handoff.test.mjs',
   'tests/bun-coverage.test.mjs',
 ];
+
 const inventoryFile = 'tooling/mutation-gate.mjs';
 const failedFile = 'tests/bun-coverage.test.mjs';
 const failureName = 'mutation inventory assigns every maintained source, including production CLIs, to a partition';
@@ -15,8 +16,10 @@ const skipName = 'Bun native coverage finalizes a durable report after the exact
 const failureMessage = 'Expected values to be strictly equal:&#10;&#10;1 !== 0&#10;';
 // Exact UTF8 stdout independently observed from the immutable published subject.
 // This is a historical predicate, never a current mutation result.
+
 const inventoryOutputSha256 = '96eb4bf4b21263b198d39225d59d46e6ce1b750dfdb797f73b50ac6d1c92b476';
 const emptySha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
 const parser = new XMLParser({
   ignoreAttributes: false,
   parseAttributeValue: false,
@@ -41,6 +44,7 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
   const reference = record(value, 'metadata');
   const junit = record(reference.junit, 'JUnit binding');
   const inventory = record(reference.inventory, 'inventory binding');
+
   if (
     Object.keys(reference).sort().join(',') !== 'failure_id,inventory,junit,kind,quality_passed,schema,suite_passed' ||
     reference.schema !== 'PublishedBaselineReference/v1' ||
@@ -64,17 +68,20 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
     Number(inventory.child_id) < 1
   )
     throw new Error('Historical reference metadata is invalid.');
+
   return reference as PublishedBaselineReference;
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`Historical reference ${label} is not a record.`);
+
   return value as Record<string, unknown>;
 }
 
 function rows(value: unknown, label: string): unknown[] {
   if (!Array.isArray(value) || !value.length) throw new Error(`Historical reference ${label} are missing.`);
+
   return value;
 }
 
@@ -85,23 +92,30 @@ function children(value: Record<string, unknown>, allowed: readonly string[]): v
 
 function counter(value: Record<string, unknown>, key: string): number {
   const raw = value[`@_${key}`];
+
   if (key === 'errors' && raw === undefined) return 0; // Pinned Bun omits a zero errors attribute.
+
   if (typeof raw !== 'string' || !/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
     throw new Error(`Historical JUnit ${key} counter is missing or invalid.`);
+
   return Number(raw);
 }
 
 type Totals = { tests: number; assertions: number; failures: number; skipped: number };
+
 function reconcile(value: Record<string, unknown>, totals: Totals): void {
   for (const key of ['tests', 'assertions', 'failures', 'skipped'] as const)
     if (counter(value, key) !== totals[key]) throw new Error(`Historical JUnit ${key} counter differs.`);
+
   if (counter(value, 'errors') !== 0) throw new Error('Historical JUnit reports an error.');
 }
 
 function selectedFile(raw: unknown, fixtureRoot: string, selected: readonly string[]): string {
   if (typeof raw !== 'string') throw new Error('Historical JUnit file binding is missing.');
   const file = selected.find((file) => raw === file || raw === path.join(fixtureRoot, file));
+
   if (!file) throw new Error('Historical JUnit file is outside the exact selection.');
+
   return file;
 }
 
@@ -111,14 +125,18 @@ function caseOutcome(
   topLevel: boolean,
 ): { failures: number; skipped: number } {
   children(testcase, ['failure', 'skipped']);
+
   if (typeof testcase['@_name'] !== 'string' || !testcase['@_name'])
     throw new Error('Historical JUnit testcase identity is missing.');
   const failureRows = testcase.failure === undefined ? [] : rows(testcase.failure, 'failures');
   const skipRows = testcase.skipped === undefined ? [] : rows(testcase.skipped, 'skips');
+
   if (failureRows.length + skipRows.length > 1) throw new Error('Historical JUnit testcase has conflicting outcomes.');
+
   if (failureRows.length) {
     const failure = record(failureRows[0], 'failure');
     children(failure, ['#text']);
+
     if (
       !topLevel ||
       file !== failedFile ||
@@ -128,8 +146,10 @@ function caseOutcome(
     )
       throw new Error('Historical JUnit failure is not the exact checkpoint inventory assertion.');
   }
+
   if (skipRows.length && (!topLevel || file !== failedFile || testcase['@_name'] !== skipName || skipRows[0] !== ''))
     throw new Error('Historical JUnit skip is not the fixed published probe.');
+
   return { failures: failureRows.length, skipped: skipRows.length };
 }
 
@@ -142,16 +162,20 @@ function suiteTotals(
   identities: Set<string>,
 ): Totals {
   children(suite, ['testcase', 'testsuite']);
+
   if (selectedFile(suite['@_file'], fixtureRoot, selected) !== file)
     throw new Error('Historical JUnit nested suite belongs to another file.');
   const totals: Totals = { tests: 0, assertions: 0, failures: 0, skipped: 0 };
   const cases = suite.testcase === undefined ? [] : rows(suite.testcase, 'testcases');
+
   for (const rawCase of cases) {
     const testcase = record(rawCase, 'testcase');
+
     if (selectedFile(testcase['@_file'], fixtureRoot, selected) !== file)
       throw new Error('Historical JUnit testcase belongs to another suite.');
     const outcome = caseOutcome(testcase, file, ancestry.length === 0);
     const identity = JSON.stringify([...ancestry, testcase['@_name']]);
+
     if (identities.has(identity)) throw new Error('Historical JUnit duplicates a named testcase.');
     identities.add(identity);
     totals.tests += 1;
@@ -159,18 +183,24 @@ function suiteTotals(
     totals.failures += outcome.failures;
     totals.skipped += outcome.skipped;
   }
+
   const nested = suite.testsuite === undefined ? [] : rows(suite.testsuite, 'nested suites');
   const names = new Set<string>();
+
   for (const raw of nested) {
     const child = record(raw, 'nested suite');
     const name = child['@_name'];
+
     if (typeof name !== 'string' || !name || names.has(name))
       throw new Error('Historical JUnit nested suite identity is missing or duplicated.');
     names.add(name);
     const childTotals = suiteTotals(child, file, fixtureRoot, selected, [...ancestry, name], identities);
+
     for (const key of ['tests', 'assertions', 'failures', 'skipped'] as const) totals[key] += childTotals[key];
   }
+
   reconcile(suite, totals);
+
   return totals;
 }
 
@@ -185,6 +215,7 @@ export function historicalReferenceJUnit(bytes: Uint8Array, fixtureRoot: string,
   )
     throw new Error('Historical JUnit size or selection is invalid.');
   const xml = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+
   if (/<!\s*(?:DOCTYPE|ENTITY)\b/iu.test(xml) || XMLValidator.validate(xml) !== true)
     throw new Error('Historical JUnit XML is malformed or declares entities.');
   const decoded: unknown = parser.parse(xml);
@@ -192,21 +223,28 @@ export function historicalReferenceJUnit(bytes: Uint8Array, fixtureRoot: string,
   children(document, ['?xml', 'testsuites']);
   const root = record(document.testsuites, 'JUnit root');
   children(root, ['testsuite']);
+
   if (root['@_name'] !== 'bun test') throw new Error('Historical JUnit root is not pinned Bun output.');
   const suites = rows(root.testsuite, 'test suites');
   const seenFiles = new Set<string>();
   const all: Totals = { tests: 0, assertions: 0, failures: 0, skipped: 0 };
+
   for (const rawSuite of suites) {
     const suite = record(rawSuite, 'suite');
     const file = selectedFile(suite['@_file'], fixtureRoot, selected);
+
     if (seenFiles.has(file)) throw new Error('Historical JUnit duplicates a selected suite.');
     seenFiles.add(file);
     const totals = suiteTotals(suite, file, fixtureRoot, selected, [], new Set());
+
     for (const key of ['tests', 'assertions', 'failures', 'skipped'] as const) all[key] += totals[key];
   }
+
   reconcile(root, all);
+
   if (seenFiles.size !== selected.length || all.tests !== 288 || all.failures !== 1 || all.skipped !== 1)
     throw new Error('Historical JUnit does not contain the full fixed checkpoint outcome.');
+
   return {
     tests: all.tests,
     passed: all.tests - all.failures - all.skipped,
@@ -217,6 +255,7 @@ export function historicalReferenceJUnit(bytes: Uint8Array, fixtureRoot: string,
 
 function exactOutput(value: unknown, bytes: number, sha256: string): boolean {
   const output = record(value, 'child output');
+
   return (
     output.available === true &&
     output.truncated === false &&
@@ -236,13 +275,17 @@ export function historicalInventoryChildId(
   const proof = record(parent.fixture_children, 'child proof');
   const observed = rows(proof.children, 'observed children');
   const subject = fixture.inputs.find((input) => input.path === inventoryFile);
+
   if (!subject) throw new Error('Historical inventory subject is absent from fixture custody.');
+
   const matching = observed
     .map((value) => record(value, 'child'))
     .filter((child) => JSON.stringify(child.argv) === JSON.stringify([inventoryFile, '--inventory']));
+
   if (matching.length !== 1) throw new Error('Historical inventory invocation is missing or duplicated.');
   const child = matching[0]!;
   const entry = record(child.entrypoint, 'entrypoint');
+
   if (
     fixture.commit !== 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6' ||
     child.cwd !== fixtureRoot ||
@@ -260,5 +303,6 @@ export function historicalInventoryChildId(
     !exactOutput(child.stderr, 0, emptySha256)
   )
     throw new Error('Historical inventory denial does not match the exact known checkpoint evidence.');
+
   return Number(child.id);
 }

@@ -9,6 +9,7 @@ import { main as publicCliMain } from '../bin/vida-agent.ts';
 test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
   let complete = false;
+
   try {
     const base = {
       schema: 'IssuedSourceReportRecoveryRequest/v1',
@@ -22,7 +23,9 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       reportPath: 'report.json',
       decisionPointer: 'decision',
     };
+
     const version = { revision: 1, digest: 'b'.repeat(64) };
+
     const apply = {
       ...base,
       expectedWork: version,
@@ -30,12 +33,14 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       expectedJournal: version,
       expectedMaintenanceGeneration: 1,
     };
+
     const cases = [
       { mode: 'inspect', request: apply },
       { mode: 'apply', request: base },
       { mode: 'inspect', request: { ...base, reportPath: '../outside' } },
       { mode: 'apply', request: { ...apply, expectedJournal: { revision: 1, digest: 'bad' } } },
     ];
+
     for (const { mode, request } of cases) {
       const bytes = JSON.stringify(request);
       writeFileSync(path.join(root, 'request.json'), bytes);
@@ -43,14 +48,19 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
       const stdout: string[] = [];
       const stderr: string[] = [];
+
       const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
         stdout.push(String(chunk));
+
         return true;
       });
+
       const stderrSpy = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
         stderr.push(String(chunk));
+
         return true;
       });
+
       try {
         await publicCliMain({
           args: [
@@ -70,6 +80,7 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
         stderrSpy.mockRestore();
         stdoutSpy.mockRestore();
       }
+
       expect(exit.exitCode).toBe(1);
       expect(stdout).toEqual([]);
       const diagnostic: unknown = JSON.parse(stderr.join(''));
@@ -85,6 +96,7 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       expect(readdirSync(root).sort()).toEqual(before);
       expect(readFileSync(path.join(root, 'request.json'), 'utf8')).toBe(bytes);
     }
+
     complete = true;
   } finally {
     if (complete) rmSync(root, { recursive: true, force: true });

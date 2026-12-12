@@ -26,7 +26,9 @@ import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type InitMainOptions = NonNullable<Parameters<typeof main>[0]>;
+
 type InitializationRequest = Parameters<typeof initializeProject>[0];
+
 type InitMessages = { out: string[]; err: string[] };
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +37,7 @@ const integrationNames = ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config
 function cliHarness(options: Omit<InitMainOptions, 'args' | 'io' | 'exit'> = {}) {
   const messages: InitMessages = { out: [], err: [] };
   const exit: { exitCode: number | undefined } = { exitCode: undefined };
+
   return {
     messages,
     exit,
@@ -73,10 +76,12 @@ const initFiles = [
   '.agent/runtime-initialization.pending.v1.json',
   '.agent/runtime-initialization.v1.json',
 ] as const;
+
 type InitGapFixture = { projectRoot: string; bundle: string; request: InitializationRequest };
 
 function initState(projectRoot: string) {
   const archive = path.join(projectRoot, '.agent/initialization-provenance');
+
   return {
     root_entries: readdirSync(projectRoot).sort(),
     directories: ['docs', 'docs/agent-instructions', '.agent', '.agent/initialization-provenance'].map((directory) => ({
@@ -99,12 +104,14 @@ function initState(projectRoot: string) {
 
 function fixtureRecord(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('Expected fixture object');
+
   return value;
 }
 
 async function initGapFixture(run: (fixture: InitGapFixture) => Promise<void>): Promise<void> {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-gap-'));
   let completed = false;
+
   try {
     const bundle = createInitializationBundle(packageRoot, projectRoot);
     await run({ projectRoot, bundle, request: validRequest(projectRoot) });
@@ -123,6 +130,7 @@ function restoreNativePending(projectRoot: string, keepReceipt = false): void {
   writeFileSync(path.join(projectRoot, 'captured-pending.original.json'), bytes, { flag: 'wx' });
   writeFileSync(path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json'), bytes, { flag: 'wx' });
   rmSync(archived);
+
   if (!keepReceipt) rmSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'));
 }
 
@@ -130,6 +138,7 @@ function changeProjectTitle(projectRoot: string): void {
   const file = path.join(projectRoot, 'agent-runtime.config.v1.yaml');
   const config = fixtureRecord(parseYaml(readFileSync(file, 'utf8')));
   const projects = config.projects;
+
   if (!Array.isArray(projects)) throw new Error('Fixture projects are absent');
   fixtureRecord(projects[0]).title = 'changed-after-preflight';
   writeFileSync(file, stringifyYaml(config));
@@ -207,6 +216,7 @@ test('direct init gap: dot template paths rebase to the explicit nested project'
     const target = path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml');
     const before = readFileSync(target, 'utf8');
     const template = fixtureRecord(parseYaml(before));
+
     if (!Array.isArray(template.projects)) throw new Error('Fixture project template missing');
     fixtureRecord(fixtureRecord(template.projects[0]).documents).root = '.';
     writeFileSync(target, stringifyYaml(template));
@@ -214,6 +224,7 @@ test('direct init gap: dot template paths rebase to the explicit nested project'
     const result = await initializeProjectFromBundle({ ...request, projectMappings: ['alpha=nested'] }, bundle);
     expect(result.status).toBe('initialized');
     const config = loadRuntimeConfig(projectRoot);
+
     if (config.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
     expect(config.projects[0]?.documents.root).toBe('nested');
   });
@@ -250,11 +261,13 @@ test.each([
     const pending = path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json');
     writeFileSync(path.join(projectRoot, 'captured-receipt.original.json'), readFileSync(receipt), { flag: 'wx' });
     let message: string;
+
     if (variant === 'empty-output') {
       writeFileSync(path.join(projectRoot, 'AGENT.sidecar.md'), '');
       message = 'Existing project integration file is empty';
     } else if (variant === 'receipt-evidence') {
       const value = fixtureRecord(JSON.parse(readFileSync(receipt, 'utf8')));
+
       if (!Array.isArray(value.templates)) throw new Error('Fixture template evidence missing');
       fixtureRecord(value.templates[0]).output_sha256 = '0'.repeat(64);
       writeFileSync(receipt, JSON.stringify(value));
@@ -265,6 +278,7 @@ test.each([
       message = 'Reconciliation requires all existing project integration files';
     } else {
       restoreNativePending(projectRoot, variant === 'receipt-time');
+
       if (variant === 'intent-provenance') {
         const value = fixtureRecord(JSON.parse(readFileSync(pending, 'utf8')));
         value.provenance = 'adopted_existing';
@@ -276,6 +290,7 @@ test.each([
         message = 'Pending initialization intent differs from the requested identity or current templates';
       } else if (variant === 'receipt-time') {
         const value = fixtureRecord(JSON.parse(readFileSync(receipt, 'utf8')));
+
         if (typeof value.created_at !== 'string') throw new Error('Fixture creation time absent');
         value.created_at = new Date(Date.parse(value.created_at) + 1).toISOString();
         writeFileSync(receipt, JSON.stringify(value));
@@ -288,6 +303,7 @@ test.each([
         message = 'Managed AGENTS or empty owner output requires explicit diff resolution';
       }
     }
+
     const baseline = initState(projectRoot);
     await expectRejection(initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle), message);
     expect(initState(projectRoot)).toEqual(baseline);
@@ -301,6 +317,7 @@ test('direct init gap: native pending intent selects recovery guidance and adopt
     const baseline = initState(projectRoot);
     const failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
     expect(failure).toBeInstanceOf(Error);
+
     if (!(failure instanceof Error)) throw new Error('Expected pending initialization refusal');
     const blocked: unknown = JSON.parse(failure.message);
     expect(blocked).toMatchObject({
@@ -315,9 +332,11 @@ test('direct init gap: native pending intent selects recovery guidance and adopt
       'resumed_initialization',
     );
     expect(readFileSync(sidecar, 'utf8')).toBe(owner);
+
     const receipt: unknown = JSON.parse(
       readFileSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'), 'utf8'),
     );
+
     expect(receipt).toMatchObject({ provenance: 'adopted_existing' });
   });
 });
@@ -329,24 +348,31 @@ test('direct init keeps recovery guidance when the pending intent and every outp
     const before = initState(projectRoot);
     const realAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
     let pendingProbes = 0;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const access = realAccess(root);
       const observeFileExists = access.observeFileExists;
+
       if (path.resolve(root) !== projectRoot || observeFileExists === undefined) return access;
+
       return {
         ...access,
         observeFileExists: (relative, label) => {
           if (relative === '.agent/runtime-initialization.pending.v1.json') pendingProbes++;
+
           return observeFileExists(relative, label);
         },
       };
     });
+
     let failure: unknown;
+
     try {
       failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
     } finally {
       accessSpy.mockRestore();
     }
+
     if (!(failure instanceof Error)) throw new Error('Expected pending initialization refusal');
     const blocked: unknown = JSON.parse(failure.message);
     expect(blocked).toEqual({
@@ -371,13 +397,17 @@ test('direct init gap: first-output interruption resumes from a real pending int
   await initGapFixture(async ({ projectRoot, bundle, request }) => {
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
     let intercepted = false;
+
     const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const access = original(root);
+
       if (path.resolve(root) !== projectRoot) return access;
+
       return {
         ...access,
         prepareExclusiveCreation: async () => {
           const creator = await access.prepareExclusiveCreation();
+
           return {
             ...creator,
             writeExclusive: async (...args: Parameters<typeof creator.writeExclusive>) => {
@@ -385,19 +415,23 @@ test('direct init gap: first-output interruption resumes from a real pending int
                 intercepted = true;
                 throw new Error('fixture first-output interruption');
               }
+
               return creator.writeExclusive(...args);
             },
           };
         },
       };
     });
+
     try {
       await expectRejection(initializeProjectFromBundle(request, bundle), 'fixture first-output interruption');
     } finally {
       accessSpy.mockRestore();
     }
+
     expect(intercepted).toBe(true);
     expect(existsSync(path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json'))).toBe(true);
+
     for (const file of initFiles.slice(0, 4)) expect(existsSync(path.join(projectRoot, file))).toBe(false);
     const result = await initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle);
     expect(result.status).toBe('resumed_initialization');
@@ -412,34 +446,44 @@ test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-con
     await initGapFixture(async ({ projectRoot, bundle, request }) => {
       const initial = variant === 'initial-config';
       const resume = variant === 'resume-output';
+
       if (!initial) {
         await initializeProjectFromBundle(request, bundle);
+
         if (resume) {
           restoreNativePending(projectRoot);
           rmSync(path.join(projectRoot, 'AGENTS.md'));
         } else rmSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'));
       }
+
       const original = safeRepositoryAccess.requireSafeRepositoryAccess;
       let armed = false;
       let raced = false;
       let afterRace: ReturnType<typeof initState> | undefined;
+
       const mutate = () => {
         if (raced) return;
         raced = true;
+
         if (variant === 'reconcile-config' || initial) changeProjectTitle(projectRoot);
         else {
           const file = path.join(projectRoot, 'AGENT.sidecar.md');
           writeFileSync(file, readFileSync(file, 'utf8') + '\nConcurrent owner note.\n');
         }
+
         afterRace = initState(projectRoot);
       };
+
       const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
         const access = original(root);
+
         if (path.resolve(root) !== projectRoot) return access;
+
         return {
           ...access,
           readBytes(target: string, label: string): Buffer {
             const bytes = access.readBytes(target, label);
+
             if (
               armed &&
               variant === 'reconcile-config' &&
@@ -447,24 +491,31 @@ test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-con
               label === 'existing project integration file'
             )
               mutate();
+
             return bytes;
           },
           prepareExclusiveCreation: async () => {
             const creator = await access.prepareExclusiveCreation();
             armed = true;
+
             if (variant === 'reconcile-output' || resume) mutate();
+
             if (!initial) return creator;
+
             return {
               ...creator,
               writeExclusive: async (...args: Parameters<typeof creator.writeExclusive>) => {
                 const result = await creator.writeExclusive(...args);
+
                 if (args[0] === 'docs/agent-instructions/documentation-policy.v1.json') mutate();
+
                 return result;
               },
             };
           },
         };
       });
+
       const expected = initial
         ? 'Project configuration changed during initialization'
         : resume
@@ -472,6 +523,7 @@ test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-con
           : variant === 'reconcile-config'
             ? 'Project configuration changed during reconciliation'
             : 'Project integration file changed during reconciliation';
+
       try {
         await expectRejection(
           initializeProjectFromBundle({ ...request, reconcileExisting: !initial }, bundle),
@@ -480,8 +532,10 @@ test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-con
       } finally {
         accessSpy.mockRestore();
       }
+
       expect(raced).toBe(true);
       expect(afterRace).toBeDefined();
+
       if (afterRace === undefined) throw new Error('Expected native race checkpoint was not observed');
       expect(initState(projectRoot)).toEqual(afterRace);
       expect(existsSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'))).toBe(false);
@@ -491,12 +545,15 @@ test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-con
 
 test('init CLI passes parsed values to the fixed-root initializer and prints its receipt', async () => {
   const calls: InitializationRequest[] = [];
+
   const cli = cliHarness({
     initialize: async (values) => {
       calls.push(values);
+
       return { status: 'initialized' };
     },
   });
+
   await cli.run([
     '--project-root',
     'C:/workspace',
@@ -530,11 +587,13 @@ test.each([
   ],
 ] as const)('init CLI rejects %s before invoking the initializer', async (_name, args) => {
   let invoked = false;
+
   const cli = cliHarness({
     initialize: async () => {
       invoked = true;
     },
   });
+
   await cli.run([...args]);
   expect(invoked).toBe(false);
   expect(cli.messages.out).toEqual([]);
@@ -545,12 +604,15 @@ test.each([
 
 test('init CLI forwards the explicit reconcile flag with repeated project mappings', async () => {
   const calls: InitializationRequest[] = [];
+
   const cli = cliHarness({
     initialize: (request) => {
       calls.push(request);
+
       return { status: 'initialized' };
     },
   });
+
   await cli.run([
     '--reconcile-existing',
     '--project-root',
@@ -577,6 +639,7 @@ test('init CLI forwards the explicit reconcile flag with repeated project mappin
 test('init CLI rejects an omitted project mapping before creating integration state', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-missing-project-'));
   let completed = false;
+
   try {
     const cli = cliHarness();
     await cli.run(['--project-root', projectRoot, '--repository', 'safe-repository']);
@@ -593,6 +656,7 @@ test.each([true, false])(
   'callable initializer help bypasses parsing and initialization with Bun runtime %j',
   async (bunRuntime) => {
     let initialized = false;
+
     const cli = cliHarness({
       bunRuntime,
       delegate: () => {
@@ -603,6 +667,7 @@ test.each([true, false])(
         throw new Error('Help must not initialize a project.');
       },
     });
+
     await cli.run(['--help']);
     expect(initialized).toBe(false);
     expect(cli.exit.exitCode).toBeUndefined();
@@ -626,6 +691,7 @@ test('public init help works without project configuration', () => {
     timeout: 5_000,
     maxBuffer: 128 * 1024,
   });
+
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(result.status).toBe(0);
@@ -637,6 +703,7 @@ test('public init help works without project configuration', () => {
 test('initializer entrypoint help works without project configuration or file mutation', () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-entrypoint-help-'));
   let completed = false;
+
   try {
     const result = expectReturned(() =>
       spawnSync(process.execPath, [path.join(packageRoot, 'bin/init.ts'), '--help'], {
@@ -647,6 +714,7 @@ test('initializer entrypoint help works without project configuration or file mu
         maxBuffer: 128 * 1024,
       }),
     );
+
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status).toBe(0);
@@ -672,6 +740,7 @@ test('init CLI reports initializer failure without printing a success receipt', 
       throw new Error('initialization failed');
     },
   });
+
   await cli.run(['--project-root', 'C:/workspace', '--repository', 'sample', '--project', 'alpha=.']);
   expect(cli.messages).toEqual({ out: [], err: ['initialization failed'] });
   expect(cli.exit.exitCode).toBe(1);
@@ -680,6 +749,7 @@ test('init CLI reports initializer failure without printing a success receipt', 
 test('native init CLI initializes an isolated project and preserves terminal evidence before assertions', () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-native-cli-'));
   let completed = false;
+
   try {
     const args = [
       path.join(packageRoot, 'bin/init.ts'),
@@ -690,17 +760,20 @@ test('native init CLI initializes an isolated project and preserves terminal evi
       '--project',
       'alpha=.',
     ];
+
     writeFileSync(
       path.join(projectRoot, 'cli-launch.json'),
       JSON.stringify({ executable: process.execPath, args, cwd: projectRoot, timeout_ms: 5000 }),
       { flag: 'wx' },
     );
+
     const result = spawnSync(process.execPath, args, {
       cwd: projectRoot,
       windowsHide: true,
       timeout: 5000,
       maxBuffer: 128 * 1024,
     });
+
     writeFileSync(path.join(projectRoot, 'cli.stdout.log'), result.stdout ?? Buffer.alloc(0), { flag: 'wx' });
     writeFileSync(path.join(projectRoot, 'cli.stderr.log'), result.stderr ?? Buffer.alloc(0), { flag: 'wx' });
     writeFileSync(
@@ -720,9 +793,11 @@ test('native init CLI initializes an isolated project and preserves terminal evi
     expect(result.stderr.length).toBe(0);
     const output: unknown = JSON.parse(result.stdout.toString('utf8'));
     expect(output).toMatchObject({ status: 'initialized' });
+
     const receipt: unknown = JSON.parse(
       readFileSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'), 'utf8'),
     );
+
     expect(receipt).toMatchObject({ repository_id: 'safe-repository', project_ids: ['alpha'] });
     expect(readFileSync(path.join(projectRoot, 'AGENT.sidecar.md'), 'utf8')).toContain('Selected projects: alpha');
     completed = true;
@@ -739,6 +814,7 @@ test('Node CLI delegates the same arguments to pinned Bun and preserves its exit
     bunRuntime: false,
     delegate: (forwarded) => {
       calls.push(forwarded);
+
       return 7;
     },
   });
@@ -751,10 +827,13 @@ test('default init delegation selects the maintained pinned Bun owner', async ()
   const cli = cliHarness();
   const args = ['--invalid-init-option'];
   const calls: (readonly string[])[] = [];
+
   const delegateSpy = spyOn(pinnedBun, 'runPinnedBun').mockImplementation((forwarded) => {
     calls.push([...forwarded]);
+
     return 1;
   });
+
   try {
     await cli.run(args, { bunRuntime: false });
     expect(calls).toEqual([[fileURLToPath(new URL('../bin/init.ts', import.meta.url)), ...args]]);
@@ -774,9 +853,11 @@ test('public initializer rejects relative and linked project roots before initia
     () => undefined,
     (reason: unknown) => reason,
   );
+
   expect(failure).toBeInstanceOf(Error);
   expect(failure).toHaveProperty('message', 'Initialization requires an explicit canonical absolute project root');
   const parent = mkdtempSync(path.join(tmpdir(), 'vida-init-linked-root-'));
+
   try {
     const target = path.join(parent, 'target');
     const alias = path.join(parent, 'alias');
@@ -801,21 +882,26 @@ test('public initializer reads executing-package resources through the maintaine
   let hasVerifiedReader = false;
   let hasStableReader = false;
   const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
   const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
     const nativeAccess = originalRequire(root);
+
     if (path.resolve(root) !== packageRoot) return nativeAccess;
     const nativeVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
     const nativeStableRead = nativeAccess.readStableBytes;
     hasVerifiedReader = typeof nativeVerifiedRead === 'function';
     hasStableReader = typeof nativeStableRead === 'function';
+
     const wrapped = {
       ...nativeAccess,
       readBytes(target: string, label: string): Buffer {
         rawTargets.push(target);
+
         return nativeAccess.readBytes.call(nativeAccess, target, label);
       },
       readText(target: string, label: string): string {
         rawTargets.push(target);
+
         return nativeAccess.readText.call(nativeAccess, target, label);
       },
       ...(nativeStableRead
@@ -823,6 +909,7 @@ test('public initializer reads executing-package resources through the maintaine
             readStableBytes(target: string, label: string): Buffer | null {
               expect(this === wrapped).toBe(true);
               stableTargets.push(target);
+
               return nativeStableRead.call(nativeAccess, target, label);
             },
           }
@@ -832,13 +919,16 @@ test('public initializer reads executing-package resources through the maintaine
             readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
               expect(this === wrapped).toBe(true);
               verifiedTargets.push(target);
+
               return nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
             },
           }
         : {}),
     };
+
     return wrapped;
   });
+
   try {
     const receipt = await initializeProject(validRequest(projectRoot));
     expect(receipt.status).toBe('initialized');
@@ -846,6 +936,7 @@ test('public initializer reads executing-package resources through the maintaine
     expect(existsSync(path.join(projectRoot, '.agent', 'runtime-initialization.v1.json'))).toBe(true);
     const resourceTargets = new Set([...verifiedTargets, ...stableTargets, ...rawTargets]);
     const preferredTargets = hasVerifiedReader ? verifiedTargets : hasStableReader ? stableTargets : rawTargets;
+
     for (const target of [
       'package.json',
       'templates/AGENTS.template.md',
@@ -859,6 +950,7 @@ test('public initializer reads executing-package resources through the maintaine
       expect(resourceTargets.has(target), `missing package resource read: ${target}`).toBe(true);
       expect(preferredTargets.includes(target), `resource bypassed the preferred package reader: ${target}`).toBe(true);
     }
+
     if (hasVerifiedReader || hasStableReader) expect(rawTargets).toEqual([]);
     completed = true;
   } finally {
@@ -875,25 +967,31 @@ test('public initializer does not fall back or publish when a verified package r
   const stableTargets: string[] = [];
   const rawTargets: string[] = [];
   const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
   const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
     const nativeAccess = originalRequire(root);
+
     if (path.resolve(root) !== packageRoot) return nativeAccess;
     const nativeVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
     const nativeStableRead = nativeAccess.readStableBytes;
+
     const wrapped = {
       ...nativeAccess,
       readBytes(target: string, label: string): Buffer {
         rawTargets.push(target);
+
         return nativeAccess.readBytes.call(nativeAccess, target, label);
       },
       readText(target: string, label: string): string {
         rawTargets.push(target);
+
         return nativeAccess.readText.call(nativeAccess, target, label);
       },
       ...(nativeStableRead
         ? {
             readStableBytes(target: string, label: string): Buffer | null {
               stableTargets.push(target);
+
               return nativeStableRead.call(nativeAccess, target, label);
             },
           }
@@ -901,18 +999,26 @@ test('public initializer does not fall back or publish when a verified package r
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         expect(this === wrapped).toBe(true);
         verifiedTargets.push(target);
+
         if (target === 'templates/AGENTS.template.md') throw failure;
+
         if (nativeVerifiedRead) return nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
+
         if (nativeStableRead) {
           const stable = nativeStableRead.call(nativeAccess, target, label);
+
           if (stable === null) throw new Error('required runtime package resource is absent');
+
           return stable;
         }
+
         return wrapped.readBytes(target, label);
       },
     };
+
     return wrapped;
   });
+
   try {
     await Promise.resolve(expect(initializeProject(validRequest(projectRoot))).rejects.toBe(failure));
     expect(verifiedTargets).toContain('templates/AGENTS.template.md');
@@ -959,6 +1065,7 @@ test('a non-main initializer import performs no work', async () => {
       throw new Error('should not run');
     },
   });
+
   await idle.run([]);
   expect(idle.messages).toEqual({ out: [], err: [] });
   expect(idle.exit.exitCode).toBeUndefined();
@@ -967,6 +1074,7 @@ test('a non-main initializer import performs no work', async () => {
 test('initializer rejects a missing configured marker before publishing integration state', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-missing-marker-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     const templateFile = path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml');
@@ -990,6 +1098,7 @@ test('initializer rejects a missing configured marker before publishing integrat
 test('initializer resolves project-local and bundled local knowledge sources before publishing outputs', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-knowledge-sources-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     const projectSource = path.join(projectRoot, 'docs', 'project-knowledge.md');
@@ -1039,6 +1148,7 @@ test('initializer resolves project-local and bundled local knowledge sources bef
 test('initializer rejects missing configured local knowledge before publishing and retains project documents', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-missing-knowledge-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     const existingSource = path.join(projectRoot, 'docs', 'project-owned.md');
@@ -1081,13 +1191,16 @@ test('initializer rejects missing configured local knowledge before publishing a
 test('init preserves explicit nested project roots and their distinct identities', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-v8-'));
   let completed = false;
+
   try {
     mkdirSync(path.join(projectRoot, 'child'));
     expect(readdirSync(projectRoot)).toEqual(['child']);
+
     const receipt = await initializeProjectFromBundle(
       validRequest(projectRoot, ['alpha=.', 'beta=child']),
       createInitializationBundle(packageRoot, projectRoot),
     );
+
     expect(receipt.status).toBe('initialized');
     expect(
       loadRuntimeConfig(projectRoot).projects.map(({ project_id, project_root }) => ({ project_id, project_root })),
@@ -1115,6 +1228,7 @@ test.each([
 ] as const)('original initializer rejects %s without creating state', async (_label, override, message) => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-boundary-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     const request = { ...validRequest(projectRoot), ...override };
@@ -1129,6 +1243,7 @@ test.each([
 test('original initializer rejects an untrusted template before publishing integration files', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-template-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     writeFileSync(path.join(bundleRoot, 'templates', 'AGENTS.template.md'), '{{UNTRUSTED}}');
@@ -1150,6 +1265,7 @@ test.each([{ name: 'foreign-bundle' }, { name: 1 }, {}, null])(
   async (manifest) => {
     const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-package-identity-'));
     let completed = false;
+
     try {
       const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
       writeFileSync(path.join(bundleRoot, 'package.json'), JSON.stringify(manifest));
@@ -1169,6 +1285,7 @@ test.each([{ name: 'foreign-bundle' }, { name: 1 }, {}, null])(
 test('bundle initializer writes a receipt and preserves project-owned files on repeat', async () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-original-'));
   let completed = false;
+
   try {
     const bundleRoot = createInitializationBundle(packageRoot, projectRoot);
     const options = validRequest(projectRoot, ['original-project=.']);
@@ -1185,10 +1302,12 @@ test('bundle initializer writes a receipt and preserves project-owned files on r
       project_ids: ['original-project'],
       bundle: 'vida-agent',
     });
+
     const ownedSidecar = readFileSync(sidecar, 'utf8').replace(
       'Business requirements: not yet supplied by the project owner.',
       'Business requirements: docs/requirements.md.',
     );
+
     expect(ownedSidecar).toContain('Business requirements: docs/requirements.md.');
     writeFileSync(sidecar, ownedSidecar);
     const yamlBytes = readFileSync(yaml);
@@ -1220,6 +1339,7 @@ test('copied public initializer preserves project-owned integration values on a 
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'vida-init-existing-'));
   let dependencies: string | undefined;
   let completed = false;
+
   try {
     const bundle = createInitializationBundle(packageRoot, projectRoot, [
       'src',
@@ -1233,6 +1353,7 @@ test('copied public initializer preserves project-owned integration values on a 
       'bun.lock',
       '.bun-version',
     ]);
+
     dependencies = path.join(bundle, 'node_modules');
     const template = path.join(bundle, 'templates/AGENT.sidecar.template.md');
     const marker = '<!-- copied-init-resource-origin -->';
@@ -1245,6 +1366,7 @@ test('copied public initializer preserves project-owned integration values on a 
       process.platform === 'win32' ? 'junction' : 'dir',
     );
     const copiedModule: unknown = await import(pathToFileURL(path.join(bundle, 'bin', 'init.ts')).href);
+
     if (
       copiedModule === null ||
       typeof copiedModule !== 'object' ||
@@ -1265,14 +1387,17 @@ test('copied public initializer preserves project-owned integration values on a 
     expect(readFileSync(yaml, 'utf8')).toContain('repository_id: safe-repository');
     expect(readFileSync(yaml, 'utf8')).toContain('project_id: outside-project');
     expect(JSON.parse(readFileSync(receipt, 'utf8'))).toMatchObject({ repository_id: 'safe-repository' });
+
     const ownedSidecar = readFileSync(sidecar, 'utf8').replace(
       'Business requirements: not yet supplied by the project owner.',
       'Business requirements: docs/requirements.md.',
     );
+
     const ownedYaml = readFileSync(yaml, 'utf8').replace(
       'namespace: outside-project',
       'namespace: project-owned-namespace',
     );
+
     writeFileSync(sidecar, ownedSidecar);
     writeFileSync(yaml, ownedYaml);
     const policyBytes = readFileSync(policy);

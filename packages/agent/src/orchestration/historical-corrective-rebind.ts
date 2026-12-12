@@ -134,10 +134,12 @@ export function validateHistoricalCorrectiveSuccessorRequest(value: unknown): Hi
     'request fields are invalid',
   );
   const request = value as unknown as HistoricalCorrectiveSuccessorRequest;
+
   const proof =
     isPlainRecord(request.sourceTransition) && request.sourceTransition.status === 'closed_config_rebind_proven'
       ? validateClosedConfigRebindProof(request.sourceTransition)
       : validateClosedConfigTransitionProof(request.sourceTransition);
+
   requireSuccessor(
     isPlainRecord(request.identity) &&
       exactKeys(request.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
@@ -177,6 +179,7 @@ export function validateHistoricalCorrectiveSuccessorRequest(value: unknown): Hi
       digestPattern.test(request.targetSchemaDigest),
     'request identity, CAS versions, configuration B or target planes are invalid',
   );
+
   return { ...request, sourceTransition: proof };
 }
 
@@ -207,12 +210,15 @@ function readRetainedJson(input: {
   const bytes = readRetainedBytes(input.root, input.path, input.hashCause);
   requireTransition(createHash('sha256').update(bytes).digest('hex') === input.expectedSha256, input.hashCause);
   let value: unknown;
+
   try {
     value = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   } catch {
     return failTransition(input.contentCause);
   }
+
   requireTransition(isPlainRecord(value), input.contentCause);
+
   return value;
 }
 
@@ -229,6 +235,7 @@ function parseOperationPlan(
     record.schema === 'SourceDeliveryConfigRebindOperation/v1'
       ? canonicalJsonDigest({ schema: record.schema, plan: record.plan })
       : canonicalJsonDigest(record.plan);
+
   requireTransition(
     typeof record.schema === 'string' &&
       schemas.includes(record.schema) &&
@@ -242,6 +249,7 @@ function parseOperationPlan(
       record.plan_digest === expectedPlanDigest,
     contentCause,
   );
+
   return record.plan;
 }
 
@@ -334,10 +342,12 @@ function liveBundlePlanes(bundle: string): LiveBundlePlanes {
     schemaEntry = snapshot.entries.find(
       (entry) => entry.path === bundle + '/schemas/agent-runtime-config.v1.schema.json',
     );
+
   requireTransition(
     schemaEntry?.exists === true,
     'transition runtime-code or schema plane differs from the accepted current bundle',
   );
+
   return { codeDigest: snapshot.digest, schemaDigest: schemaEntry!.sha256, codePaths };
 }
 
@@ -373,12 +383,15 @@ function rebuildHistoricalTransitionProof(input: {
 }): HistoricalCorrectiveSuccessorAuthorization {
   const { request, snapshot } = input,
     work = snapshot.work;
+
   requireTransition(work !== null, 'transition work is unavailable in the Host snapshot');
+
   const priorBinding = work!.binding,
     sourceTransition = request.sourceTransition,
     binding = deliveredContinuationProofBinding(sourceTransition),
     workspaceId = work!.workspace_id,
     targetConfigDigest = runtimeConfigDigest(request.config);
+
   requireTransition(binding.workspace_id === workspaceId, 'transition workspace differs from the Host workspace');
   requireTransition(
     // A1 subset semantics: identity projects must be covered by the proof's
@@ -402,11 +415,13 @@ function rebuildHistoricalTransitionProof(input: {
     'work is already bound to the transition target configuration and runtime planes',
   );
   let deliveredConfigDigest: string;
+
   try {
     deliveredConfigDigest = runtimeConfigDigest(loadRuntimeConfig(input.root));
   } catch {
     return failTransition('transition target differs from the delivered configuration on disk');
   }
+
   requireTransition(
     deliveredConfigDigest === targetConfigDigest,
     'transition target differs from the delivered configuration on disk',
@@ -416,6 +431,7 @@ function rebuildHistoricalTransitionProof(input: {
     request.targetRuntimeCodeDigest === live.codeDigest && request.targetSchemaDigest === live.schemaDigest,
     'transition runtime-code or schema plane differs from the accepted current bundle',
   );
+
   if (sourceTransition.status === 'closed_config_rebind_proven') {
     const transition = sourceTransition.transition;
     requireTransition(
@@ -425,6 +441,7 @@ function rebuildHistoricalTransitionProof(input: {
         transition.target_schema_digest === request.targetSchemaDigest,
       'transition runtime-code or schema plane differs from the accepted current bundle',
     );
+
     const operation = readRetainedJson({
         root: input.root,
         path: transition.operation_path,
@@ -437,6 +454,7 @@ function rebuildHistoricalTransitionProof(input: {
         ['ConfigRebindOperation/v1'],
         'transition operation record content differs from its retained plan',
       );
+
     requireTransition(
       transition.operation_plan_digest === operation.plan_digest,
       'transition operation record content differs from its retained plan',
@@ -461,6 +479,7 @@ function rebuildHistoricalTransitionProof(input: {
       identity: request.identity,
       bundleDigest: undefined,
     });
+
     const receipt = readRetainedJson({
       root: input.root,
       path: transition.receipt_path,
@@ -468,6 +487,7 @@ function rebuildHistoricalTransitionProof(input: {
       hashCause: 'transition receipt record differs from its retained bytes',
       contentCause: 'transition receipt record content differs from the transition target',
     });
+
     checkInitializationReceipt({
       receipt,
       targetConfigDigest: transition.target_config_digest,
@@ -483,16 +503,19 @@ function rebuildHistoricalTransitionProof(input: {
         transition.original_intake_sha256 === intakeRef.sha256,
       'transition intake record differs from the admitted work intake',
     );
+
     const intakeBytes = readRetainedBytes(
       input.root,
       intakeRef!.path,
       'transition intake record differs from the admitted work intake',
     );
+
     requireTransition(
       createHash('sha256').update(intakeBytes).digest('hex') === intakeRef!.sha256,
       'transition intake record differs from the admitted work intake',
     );
     let intakePaths: readonly string[];
+
     try {
       const intake: unknown = JSON.parse(intakeBytes.toString('utf8'));
       requireTransition(
@@ -506,6 +529,7 @@ function rebuildHistoricalTransitionProof(input: {
     } catch {
       return failTransition('transition intake record content differs from the admitted work intake');
     }
+
     const readManifestSnapshot = (
       path: string,
       sha256: string,
@@ -514,12 +538,14 @@ function rebuildHistoricalTransitionProof(input: {
       contentCause: string,
     ) => {
       const value = readRetainedJson({ root: input.root, path, expectedSha256: sha256, hashCause, contentCause });
+
       try {
         return snapshotRuntimeManifestSources(value, request.config.runtime.bundle, [...paths]);
       } catch {
         return failTransition(contentCause);
       }
     };
+
     const parentSnapshot = readManifestSnapshot(
       transition.parent_manifest_ref,
       transition.parent_manifest_digest,
@@ -527,10 +553,12 @@ function rebuildHistoricalTransitionProof(input: {
       'transition parent manifest record differs from its retained bytes',
       'transition parent manifest record content differs from the retained manifest',
     );
+
     requireTransition(
       parentSnapshot.digest === transition.prior_runtime_code_digest,
       'transition parent runtime-code plane differs from the retained manifest',
     );
+
     const successorSnapshot = readManifestSnapshot(
       transition.successor_manifest_ref,
       transition.successor_manifest_digest,
@@ -538,10 +566,12 @@ function rebuildHistoricalTransitionProof(input: {
       'transition successor manifest record differs from its retained bytes',
       'transition successor manifest record content differs from the retained manifest',
     );
+
     requireTransition(
       successorSnapshot.digest === transition.target_runtime_code_digest,
       'transition successor runtime-code plane differs from the retained manifest',
     );
+
     const systemUpdate = readRetainedJson({
       root: input.root,
       path: transition.system_update_ref,
@@ -549,12 +579,14 @@ function rebuildHistoricalTransitionProof(input: {
       hashCause: 'transition system update record differs from its retained bytes',
       contentCause: 'transition system update record content differs from its retained bytes',
     });
+
     requireTransition(
       systemUpdate.operation_id === transition.system_update_operation_id &&
         systemUpdate.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
         systemUpdate.runtime_accepted === false,
       'transition system update record content differs from its retained bytes',
     );
+
     const sourceCorrection = readRetainedJson({
       root: input.root,
       path: transition.source_correction_ref,
@@ -562,6 +594,7 @@ function rebuildHistoricalTransitionProof(input: {
       hashCause: 'transition source correction record differs from its retained bytes',
       contentCause: 'transition source correction record content differs from its retained bytes',
     });
+
     requireTransition(
       isPlainRecord(sourceCorrection.project) &&
         sourceCorrection.project.repository_id === request.identity.repository_id &&
@@ -580,6 +613,7 @@ function rebuildHistoricalTransitionProof(input: {
         transition.operation_path.endsWith(`/${sourceTransition.operation_id}/runtime-config-rebind-operation.v1.json`),
       'transition operation path differs from its retained operation identity',
     );
+
     const operation = readRetainedJson({
         root: input.root,
         path: transition.operation_path,
@@ -592,6 +626,7 @@ function rebuildHistoricalTransitionProof(input: {
         ['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1'],
         'transition operation record content differs from its retained plan',
       );
+
     requireTransition(
       transition.operation_plan_digest === operation.plan_digest,
       'transition operation record content differs from its retained plan',
@@ -605,6 +640,7 @@ function rebuildHistoricalTransitionProof(input: {
       identity: request.identity,
       bundleDigest: transition.fence.binding.bundle_digest,
     });
+
     const receipt = readRetainedJson({
       root: input.root,
       path: transition.receipt_path,
@@ -612,6 +648,7 @@ function rebuildHistoricalTransitionProof(input: {
       hashCause: 'transition receipt record differs from its retained bytes',
       contentCause: 'transition receipt record content differs from the transition target',
     });
+
     checkInitializationReceipt({
       receipt,
       targetConfigDigest: transition.target_config_digest,
@@ -633,6 +670,7 @@ function rebuildHistoricalTransitionProof(input: {
       'transition released fence differs from the retained operation plan',
     );
   }
+
   return Object.freeze({
     schema: 'HistoricalCorrectiveSuccessorAuthorization/v1' as const,
     request_digest: canonicalJsonDigest(request),
@@ -665,7 +703,9 @@ export function historicalBaselineAssignments(
         'historical corrective transition record',
       ),
       record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+
     if (!isPlainRecord(record) || !isPlainRecord(record.plan)) return undefined;
+
     const plan = record.plan,
       inputs = isPlainRecord(plan.baseline_inputs) ? plan.baseline_inputs : null,
       texts = [
@@ -673,16 +713,21 @@ export function historicalBaselineAssignments(
         inputs && isPlainRecord(inputs.flows) && typeof inputs.flows.text === 'string' ? inputs.flows.text : '',
         inputs && isPlainRecord(inputs.agents) && typeof inputs.agents.text === 'string' ? inputs.agents.text : '',
       ].filter((text) => text.length > 0);
+
     for (const text of texts) {
       const doc: unknown = parseYaml(text);
+
       if (!isPlainRecord(doc) || !isPlainRecord(doc.workflows)) continue;
       const workflow: unknown = doc.workflows[workflowId];
+
       if (!isPlainRecord(workflow) || !Array.isArray(workflow.stages)) continue;
       const assignments = new Map<string, { role: string; profile: string }[]>();
+
       for (const stage of workflow.stages) {
         if (!isPlainRecord(stage) || typeof stage.id !== 'string' || !Array.isArray(stage.assignments))
           return undefined;
         const entries: { role: string; profile: string }[] = [];
+
         for (const assignment of stage.assignments) {
           if (
             !isPlainRecord(assignment) ||
@@ -692,10 +737,13 @@ export function historicalBaselineAssignments(
             return undefined;
           entries.push({ role: assignment.role, profile: assignment.profile });
         }
+
         assignments.set(stage.id, entries);
       }
+
       return assignments;
     }
+
     return undefined;
   } catch {
     return undefined;
@@ -765,6 +813,7 @@ export function validateHistoricalCorrectiveSuccessorReceipt(value: unknown): Hi
       receipt.runtime_acceptance === false,
     'successor receipt binding history is not continuous',
   );
+
   return receipt;
 }
 
@@ -783,8 +832,10 @@ function historicalCorrectiveSuccessorJoin(input: {
   readonly work: WorkState;
 }): HistoricalCorrectiveSuccessorReceipt | null {
   const receipt = input.receipt ?? null;
+
   if (!receipt) return null;
   const { identity, attempt, work } = input;
+
   const joined =
     canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
     receipt.attempt === attempt &&
@@ -803,6 +854,7 @@ function historicalCorrectiveSuccessorJoin(input: {
           targetSchemaDigest: receipt.target_schema_digest,
         }),
       );
+
   return joined ? receipt : null;
 }
 
@@ -843,8 +895,10 @@ export function historicalCorrectiveFreshSuccessorJoin(input: {
   readonly work: WorkState;
 }): HistoricalCorrectiveSuccessorReceipt | null {
   const join = historicalCorrectiveSuccessorJoin(input);
+
   if (!join) return null;
   const generation = input.work.lifecycle.assurance.correction_count;
+
   return generation > join.prior_work.lifecycle.assurance.correction_count &&
     currentCorrectiveAuthorityReference(input.work, generation)
     ? join
@@ -876,13 +930,18 @@ export function hasFreshCorrectiveGeneration(
   receipt?: HistoricalCorrectiveSuccessorReceipt | null,
 ): boolean {
   const generation = work.lifecycle.assurance.correction_count;
+
   if (generation < 1) return false;
   const execution = journalState.corrective_execution;
+
   if (execution?.correction_generation !== generation) return false;
+
   if (receipt && generation <= receipt.prior_work.lifecycle.assurance.correction_count) return false;
   const reference = currentCorrectiveAuthorityReference(work, generation);
+
   if (!reference) return false;
   const authorization = execution.authorization;
+
   return (
     !authorization ||
     (reference.artifact_schema === authorization.schema &&
@@ -922,10 +981,13 @@ export function historicalCorrectiveAuthorizationConfigMatches(input: {
   readonly correctionAuthorized: boolean;
 }): boolean {
   if (input.authorization.config_digest === input.currentConfigDigest) return true;
+
   if (!input.correctionAuthorized) return false;
   const join = historicalCorrectiveFreshSuccessorJoin(input);
+
   if (!join) return false;
   const prior = join.prior_work.binding;
+
   return (
     input.authorization.config_digest === join.prior_config_digest &&
     input.authorization.config_digest === prior.config_digest &&
@@ -952,8 +1014,10 @@ export function historicalCorrectivePreparationConfigMatches(input: {
   readonly correctionAuthorized: boolean;
 }): boolean {
   if (input.configDigest === input.work.binding.config_digest) return true;
+
   if (!input.correctionAuthorized) return false;
   const join = historicalCorrectiveFreshSuccessorJoin(input);
+
   return (
     join !== null &&
     input.configDigest === join.prior_config_digest &&

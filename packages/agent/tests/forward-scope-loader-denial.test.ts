@@ -10,6 +10,7 @@ const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).diges
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const helperPath = 'vida-agent/src/contracts/implementation-scope.ts';
 const schemaPath = 'vida-agent/schemas/implementation-scope.v1.schema.json';
+
 const files: Readonly<Record<string, string>> = {
   'vida-agent/src/contracts/public-ingress.ts':
     "throw new Error('PUBLIC_INGRESS_IMPORT_SENTINEL');\nexport const canonicalJsonDigest = (_value: unknown): string => '';\n",
@@ -23,6 +24,7 @@ const files: Readonly<Record<string, string>> = {
 };
 
 const fixtures: string[] = [];
+
 afterEach(() => {
   for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
 });
@@ -39,6 +41,7 @@ function createFixture(): { root: string; payload: string; manifestSha: string }
   // it must never import the synthetic staged Source modules in these cases.
   symlinkSync(path.join(packageRoot, 'node_modules'), path.join(installed, 'node_modules'), 'dir');
   const manifestFiles = [];
+
   for (const [relative, source] of Object.entries(files)) {
     const bytes = Buffer.from(source, 'utf8');
     const stagedFile = path.join(payload, relative);
@@ -49,6 +52,7 @@ function createFixture(): { root: string; payload: string; manifestSha: string }
     writeFileSync(installedFile, bytes);
     manifestFiles.push({ path: relative, sha256: hash(bytes), size: bytes.length });
   }
+
   const manifestBytes = Buffer.from(
     JSON.stringify(
       { schema: 'VidaAgentPreparedPayload/v1', files: manifestFiles, unresolved_integration_paths: [] },
@@ -56,8 +60,10 @@ function createFixture(): { root: string; payload: string; manifestSha: string }
       2,
     ) + '\n',
   );
+
   writeFileSync(path.join(payload, 'vida-agent-payload.manifest.v1.json'), manifestBytes);
   const manifestSha = hash(manifestBytes);
+
   return { root: path.join(root, 'repository'), payload, manifestSha };
 }
 
@@ -67,6 +73,7 @@ function alterInstalled(
   alteration: 'missing' | 'modified',
 ) {
   const file = path.join(fixture.root, relative);
+
   if (alteration === 'missing') unlinkSync(file);
   else writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from('// installed tree drift\n')]));
 }
@@ -78,12 +85,14 @@ async function expectDependencyDenial(
 ) {
   alterInstalled(fixture, relative, alteration);
   // The real loader verifies the unchanged selected stage before inspecting installed bytes.
+
   try {
     await loadForwardPayloadRuntime(fixture.root, fixture.payload, fixture.manifestSha);
     throw new Error('loader unexpectedly accepted installed dependency drift');
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
     expect(failure.message).not.toContain('PUBLIC_INGRESS_IMPORT_SENTINEL');
+
     if (alteration === 'missing') {
       expect(failure.code).toBe('ENOENT');
       expect(failure.path).toBe(path.join(fixture.root, relative));

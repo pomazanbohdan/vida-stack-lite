@@ -6,13 +6,16 @@ import type { HostStateSnapshot, HostStateStore, WorkIdentity } from '../host-st
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
+
 type RuntimeSourceReader = SourceReader & Pick<SafeRepositoryAccess, 'readVerifiedCaptureBytes'>;
+
 export const MAX_RUNTIME_PACKAGE_RESOURCE_BYTES = 8 * 1024 * 1024;
 
 function runtimePackageStableRead(
   reader: RuntimeSourceReader,
 ): ((target: string, label: string, maxBytes?: number) => Buffer | null) | undefined {
   const read = reader.readVerifiedCaptureBytes ?? reader.readStableBytes;
+
   return read?.bind(reader);
 }
 
@@ -29,13 +32,16 @@ export function readRuntimePackageSourceResourceBytes(
     'runtime package resource byte limit is invalid',
   );
   const stableRead = runtimePackageStableRead(reader);
+
   const bytes =
     stableRead === undefined ? reader.readBytes(target, label) : stableRead.call(reader, target, label, maxBytes);
+
   requireSnapshot(bytes !== null, 'required runtime package resource is absent');
   requireSnapshot(
     Buffer.isBuffer(bytes) && bytes.length <= maxBytes,
     'per-file byte limit exceeded for runtime package resource',
   );
+
   return bytes;
 }
 
@@ -46,10 +52,13 @@ export function snapshotRuntimePackageSources(
   paths: readonly string[],
 ): IssuedScopedSourceSnapshot {
   const prefix = `${bundlePath}/`;
+
   const packagePath = (relative: string): string => {
     requireSnapshot(relative.startsWith(prefix), 'runtime source is outside the configured package identity');
+
     return relative.slice(prefix.length);
   };
+
   const snapshot = (stableRead: ReturnType<typeof runtimePackageStableRead>) =>
     snapshotDeclaredSources(
       {
@@ -64,7 +73,9 @@ export function snapshotRuntimePackageSources(
       },
       paths,
     );
+
   const withRoot = reader.readVerifiedCaptureBytes?.withRoot;
+
   return paths.length > 0 && withRoot ? withRoot(snapshot) : snapshot(runtimePackageStableRead(reader));
 }
 
@@ -104,6 +115,7 @@ function validPersistedScopeText(value: string): boolean {
     !persistedScopePathPattern.test(value) &&
     !Array.from(value).some((character) => {
       const code = character.charCodeAt(0);
+
       return code < 32 || code === 127;
     })
   );
@@ -129,7 +141,9 @@ function isAbsentPersistedScopeEntry(value: Record<string, unknown>): boolean {
 function parsePersistedScopeEntry(value: unknown, prior: string | undefined): ScopedSourceEntry | null {
   if (!isPlainRecord(value) || !hasExactKeys(value, ['bytes', 'exists', 'path', 'sha256'])) return null;
   const path = value.path;
+
   if (!validPersistedScopePath(path, prior)) return null;
+
   if (value.exists === true) {
     if (
       !validPersistedScopeBytes(value.bytes) ||
@@ -137,20 +151,26 @@ function parsePersistedScopeEntry(value: unknown, prior: string | undefined): Sc
       !persistedScopeDigestPattern.test(value.sha256)
     )
       return null;
+
     return { path, exists: true, bytes: value.bytes, sha256: value.sha256 };
   }
+
   if (isAbsentPersistedScopeEntry(value)) return { path, exists: false, bytes: null, sha256: null };
+
   return null;
 }
 
 function parsePersistedScopeEntries(value: unknown): readonly ScopedSourceEntry[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 512) return null;
   const entries: ScopedSourceEntry[] = [];
+
   for (const raw of value) {
     const parsed = parsePersistedScopeEntry(raw, entries.at(-1)?.path);
+
     if (parsed === null) return null;
     entries.push(parsed);
   }
+
   return entries;
 }
 
@@ -170,12 +190,15 @@ export function parseScopedSourceSnapshot(candidate: unknown): ScopedSourceSnaps
       candidate.digest === canonicalJsonDigest({ schema: candidate.schema, entries }),
     'task source journal scope entries are invalid',
   );
+
   const scope: ScopedSourceSnapshot = {
     schema: 'ScopedSourceSnapshot/v1',
     entries,
     digest: candidate.digest,
   };
+
   compareScopedSourceSnapshots(scope, scope);
+
   return scope;
 }
 
@@ -217,6 +240,7 @@ export function snapshotRuntimeManifestSources(
   );
   canonicalPaths([bundlePath]);
   const inputs = new Map<string, { bytes: number; sha256: string }>();
+
   for (const input of value.inputs) {
     requireSnapshot(
       hasExactKeys(input, ['path', 'bytes', 'sha256']) &&
@@ -232,16 +256,21 @@ export function snapshotRuntimeManifestSources(
     requireSnapshot(!inputs.has(input.path), 'runtime manifest input paths contain duplicates');
     inputs.set(input.path, { bytes: input.bytes as number, sha256: input.sha256 });
   }
+
   let totalBytes = 0;
+
   const entries = canonicalPaths(paths).map((relative) => {
     requireSnapshot(relative.startsWith(`${bundlePath}/`), 'runtime source is outside the configured package identity');
     const input = inputs.get(relative.slice(bundlePath.length + 1));
     requireSnapshot(input, 'runtime path is missing from the exact manifest');
     totalBytes += input.bytes;
     requireSnapshot(totalBytes <= 64 * 1024 * 1024, 'runtime manifest scope exceeds total byte limit');
+
     return Object.freeze({ path: relative, exists: true, bytes: input.bytes, sha256: input.sha256 });
   });
+
   const body = { schema: 'ScopedSourceSnapshot/v1' as const, entries: Object.freeze(entries) };
+
   return Object.freeze({ ...body, digest: canonicalJsonDigest(body) });
 }
 
@@ -269,7 +298,9 @@ export function compareRuntimeEndpointSnapshots(
           typeof entry.exists !== 'boolean'
         )
           return false;
+
         if (!entry.exists) return entry.bytes === null && entry.sha256 === null;
+
         if (
           !Number.isSafeInteger(entry.bytes) ||
           (entry.bytes as number) < 0 ||
@@ -279,21 +310,28 @@ export function compareRuntimeEndpointSnapshots(
         )
           return false;
         totalBytes += entry.bytes as number;
+
         return totalBytes <= 64 * 1024 * 1024;
       }) && snapshot.digest === canonicalJsonDigest({ schema: snapshot.schema, entries: snapshot.entries }),
       'runtime endpoint entries or digest are invalid',
     );
   }
+
   const paths = canonicalPaths([...new Set([...before.entries, ...after.entries].map((entry) => entry.path))]);
+
   const expand = (snapshot: ScopedSourceSnapshot): ScopedSourceSnapshot => {
     const entriesByPath = new Map(snapshot.entries.map((entry) => [entry.path, entry]));
+
     const entries = paths.map(
       (relative) =>
         entriesByPath.get(relative) ?? Object.freeze({ path: relative, exists: false, bytes: null, sha256: null }),
     );
+
     const body = { schema: snapshot.schema, entries };
+
     return { ...body, digest: canonicalJsonDigest(body) };
   };
+
   return compareScopedSourceSnapshots(expand(before), expand(after));
 }
 
@@ -309,18 +347,23 @@ export function runtimeEndpointSourceTargets(
     target.digest === installed.digest && compareRuntimeEndpointSnapshots(target, installed).length === 0,
     'runtime target differs from the installed package',
   );
+
   const changes = compareRuntimeEndpointSnapshots(before, target),
     generated = new Set(expectedJavascriptFiles.map((relative: string) => `${bundlePath}/dist/src/${relative}`)),
     entries = new Map(target.entries.map((entry) => [entry.path, entry])),
     targets = new Map<string, ScopedSourceEntry>();
+
   const sourceSchemaPrefix = `${bundlePath}/schemas/`,
     copiedSchemaPrefix = `${bundlePath}/dist/schemas/`;
+
   for (const entry of target.entries) {
     if (!entry.exists || (!entry.path.startsWith(sourceSchemaPrefix) && !entry.path.startsWith(copiedSchemaPrefix)))
       continue;
+
     const copied = entry.path.startsWith(copiedSchemaPrefix),
       name = entry.path.slice(copied ? copiedSchemaPrefix.length : sourceSchemaPrefix.length),
       counterpart = entries.get(`${copied ? sourceSchemaPrefix : copiedSchemaPrefix}${name}`);
+
     requireSnapshot(
       !name.includes('/') &&
         name.endsWith('.schema.json') &&
@@ -330,18 +373,24 @@ export function runtimeEndpointSourceTargets(
       'copied schema target does not match its maintained Source pair',
     );
   }
+
   for (const change of changes) {
     requireSnapshot(change.path.startsWith(`${bundlePath}/`), 'runtime path differs from the package identity');
+
     if (generated.has(change.path)) {
       requireSnapshot(change.after.exists, 'required generated runtime export is absent');
       continue;
     }
+
     const copiedPrefix = `${bundlePath}/dist/schemas/`;
+
     if (change.path.startsWith(copiedPrefix)) {
       const name = change.path.slice(copiedPrefix.length),
         sourcePath = `${bundlePath}/schemas/${name}`;
+
       requireSnapshot(!name.includes('/') && name.endsWith('.schema.json'), 'copied schema path is not maintained');
       const source = entries.get(sourcePath);
+
       if (!change.after.exists) {
         requireSnapshot(!source || !source.exists, 'copied schema removal differs from its maintained Source');
         targets.set(sourcePath, Object.freeze({ path: sourcePath, exists: false, bytes: null, sha256: null }));
@@ -352,14 +401,17 @@ export function runtimeEndpointSourceTargets(
         );
         targets.set(sourcePath, source);
       }
+
       continue;
     }
+
     requireSnapshot(
       !change.path.startsWith(`${bundlePath}/dist/`),
       'runtime output is outside the maintained generated inventory',
     );
     targets.set(change.path, change.after);
   }
+
   return Object.freeze(
     [...targets.values()].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)),
   );
@@ -378,12 +430,14 @@ export function snapshotAdmittedTaskSources(input: {
     work !== null && work !== undefined && work.lease !== null,
     'current Host lease is required for task source files',
   );
+
   const identity: WorkIdentity = {
     repository_id: work.binding.repository_id,
     project_ids: work.binding.project_ids,
     integrations_digest: work.binding.integrations_digest,
     work_id: work.binding.lifecycle_work_id,
   };
+
   try {
     return input.store.snapshotCurrentTaskSourceSources(identity, work.lease.thread_id, input.paths, input.attempt);
   } catch (error) {
@@ -419,12 +473,14 @@ function canonicalPaths(paths: readonly string[]): readonly string[] {
     'scoped source path is not canonical repository-relative',
   );
   requireSnapshot(new Set(result).size === result.length, 'scoped source paths contain duplicates');
+
   return result;
 }
 
 function readScopedSourceBytes(reader: SourceReader, relativePath: string, remainingBytes: number): Buffer | null {
   const stableRead = reader.readStableBytes;
   let first: Buffer | null;
+
   if (stableRead !== undefined) first = stableRead.call(reader, relativePath, 'scoped source stable read');
   else if (reader.fileExists(relativePath, 'scoped source existence'))
     first = reader.readBytes(relativePath, 'scoped source first read');
@@ -433,14 +489,17 @@ function readScopedSourceBytes(reader: SourceReader, relativePath: string, remai
       !reader.fileExists(relativePath, 'scoped source stable absence'),
       'scoped source appeared during snapshot',
     );
+
     return null;
   }
+
   if (first === null) return null;
   requireSnapshot(
     Buffer.isBuffer(first) && first.length <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
     'scoped source exceeds per-file byte limit',
   );
   requireSnapshot(first.length <= remainingBytes, 'scoped source exceeds total byte limit');
+
   if (stableRead === undefined) {
     const captured = Buffer.from(first);
     requireSnapshot(
@@ -449,8 +508,10 @@ function readScopedSourceBytes(reader: SourceReader, relativePath: string, remai
     );
     const second = reader.readBytes(relativePath, 'scoped source second read');
     requireSnapshot(captured.equals(second), 'scoped source changed during snapshot');
+
     return captured;
   }
+
   return first;
 }
 
@@ -458,12 +519,15 @@ function readScopedSourceBytes(reader: SourceReader, relativePath: string, remai
 export function snapshotDeclaredSources(reader: SourceReader, paths: readonly string[]): IssuedScopedSourceSnapshot {
   const entries: IssuedScopedSourceEntry[] = [];
   let totalBytes = 0;
+
   for (const relativePath of canonicalPaths(paths)) {
     const bytes = readScopedSourceBytes(reader, relativePath, 64 * 1024 * 1024 - totalBytes);
+
     if (bytes === null) {
       entries.push(Object.freeze({ path: relativePath, exists: false, bytes: null, sha256: null }));
       continue;
     }
+
     totalBytes += bytes.length;
     entries.push(
       Object.freeze({
@@ -474,7 +538,9 @@ export function snapshotDeclaredSources(reader: SourceReader, paths: readonly st
       }),
     );
   }
+
   const body = { schema: 'ScopedSourceSnapshot/v1' as const, entries: Object.freeze(entries) };
+
   return Object.freeze({ ...body, digest: canonicalJsonDigest(body) });
 }
 
@@ -491,10 +557,13 @@ export function compareScopedSourceSnapshots(
       before.entries.every((entry, index) => entry.path === after.entries[index]?.path),
     'scoped source snapshots have different scope or invalid digest',
   );
+
   return Object.freeze(
     before.entries.flatMap((entry, index) => {
       const next = after.entries[index]!;
+
       if (entry.exists === next.exists && entry.sha256 === next.sha256 && entry.bytes === next.bytes) return [];
+
       return [
         Object.freeze({
           path: entry.path,

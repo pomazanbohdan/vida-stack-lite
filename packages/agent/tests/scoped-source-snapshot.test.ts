@@ -4,7 +4,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 import { initializeProject } from '../bin/init.ts';
 import { inspectScope, main as scopeMain } from '../bin/scope.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -19,13 +21,17 @@ import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 
 type SnapshotReader = Parameters<typeof snapshotDeclaredSources>[0];
+
 type SnapshotEntry = ReturnType<typeof snapshotDeclaredSources>['entries'][number];
+
 type FixtureManifestInput = { path: string; bytes: number; sha256: string };
+
 type FixtureManifest = { schema: 'VidaStandaloneBuild/v1'; inputs: FixtureManifestInput[] };
 
 function manifestInput(entry: SnapshotEntry): FixtureManifestInput {
   if (!entry.exists || typeof entry.bytes !== 'number' || typeof entry.sha256 !== 'string')
     throw new Error(`Manifest fixture source is absent or malformed: ${entry.path}`);
+
   return { path: entry.path, bytes: entry.bytes, sha256: entry.sha256 };
 }
 
@@ -34,7 +40,9 @@ function reader(files: Map<string, string>): SnapshotReader {
     fileExists: (name) => files.has(name),
     readBytes: (name) => {
       const contents = files.get(name);
+
       if (contents === undefined) throw new Error(`Missing fixture bytes for ${name}`);
+
       return Buffer.from(contents);
     },
   };
@@ -47,14 +55,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function stringField(value: unknown, key: string): string {
   if (!isRecord(value)) throw new Error(`Expected string field ${key}`);
   const field = value[key];
+
   if (typeof field !== 'string') throw new Error(`Expected string field ${key}`);
+
   return field;
 }
 
 function recordArray(value: unknown, key: string): Record<string, unknown>[] {
   if (!isRecord(value)) throw new Error(`Expected record array ${key}`);
   const candidate = value[key];
+
   if (!Array.isArray(candidate) || !candidate.every(isRecord)) throw new Error(`Expected record array ${key}`);
+
   return candidate;
 }
 
@@ -63,6 +75,7 @@ test.skipIf(process.platform !== 'win32')(
   () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-runtime-capture-')));
     let passed = false;
+
     try {
       mkdirSync(path.join(root, 'code'));
       const first = path.join(root, 'code', 'first');
@@ -70,18 +83,22 @@ test.skipIf(process.platform !== 'win32')(
       writeFileSync(path.join(root, 'code', 'second'), 'second');
       const access = requireSafeRepositoryAccess(root);
       const verified = access.readVerifiedCaptureBytes;
+
       if (!verified?.withRoot) throw new Error('Windows verified capture does not expose scoped root custody');
       const paths = ['packages/agent/code/first', 'packages/agent/code/second'] as const;
       const capture = () => snapshotRuntimePackageSources(access, 'packages/agent', paths);
       const before = capture();
       const individualReads: string[] = [];
+
       const singleReader = {
         ...access,
         readVerifiedCaptureBytes: (target: string, purpose: string, maxBytes?: number) => {
           individualReads.push(target);
+
           return verified(target, purpose, maxBytes);
         },
       };
+
       expect(snapshotRuntimePackageSources(singleReader, 'packages/agent', paths)).toEqual(before);
       expect(individualReads).toEqual(['code/first', 'code/second']);
       writeFileSync(first, 'replaced');
@@ -89,14 +106,17 @@ test.skipIf(process.platform !== 'win32')(
       expect(() => snapshotRuntimePackageSources(access, 'packages/agent', ['foreign/code/first'])).toThrow(
         'outside the configured package identity',
       );
+
       const expired = verified.withRoot((read) => {
         expect(read('code/second', 'scoped capture').toString()).toBe('second');
         symlinkSync(path.join(root, 'code'), path.join(root, 'redirect'), 'junction');
         expect(() => read('redirect/second', 'scoped capture')).toThrow();
         linkSync(first, path.join(root, 'code', 'alias'));
         expect(() => read('code/first', 'scoped capture')).toThrow('file is unsafe');
+
         return read;
       });
+
       expect(() => expired('code/second', 'expired capture')).toThrow('verified capture is unavailable');
       passed = true;
     } finally {
@@ -109,12 +129,14 @@ test.skipIf(process.platform !== 'win32')(
 describe('cooperative scoped source evidence', () => {
   test('runtime endpoint evidence keeps generated exports and copied schemas separate from maintained Source targets', () => {
     const bundle = 'packages/agent';
+
     const files = new Map([
       [`${bundle}/src/index.ts`, 'maintained source'],
       [`${bundle}/dist/src/runtime.js`, 'old generated export'],
       [`${bundle}/schemas/probe.schema.json`, '{}'],
       [`${bundle}/dist/schemas/probe.schema.json`, '{}'],
     ]);
+
     const capture = () => snapshotDeclaredSources(reader(files), [...files.keys()]);
     const before = capture();
     files.set(`${bundle}/dist/src/runtime.js`, 'current generated export');
@@ -155,23 +177,28 @@ describe('cooperative scoped source evidence', () => {
   });
   test('retains distinct runtime endpoint inventories and derives appeared and disappeared bytes', () => {
     const prefix = 'packages/agent';
+
     const files = new Map([
       ['src/old.ts', 'old'],
       ['src/shared.ts', 'before'],
     ]);
+
     const manifest = (values: Map<string, string>): FixtureManifest => ({
       schema: 'VidaStandaloneBuild/v1',
       inputs: snapshotDeclaredSources(reader(values), [...values.keys()]).entries.map(manifestInput),
     });
+
     const paths = (values: Map<string, string>): string[] => [...values.keys()].map((name) => `${prefix}/${name}`);
     const beforeManifest = manifest(files);
     const extraInput = manifest(new Map([['docs/unrelated.md', 'valid extra input']])).inputs[0];
+
     if (extraInput === undefined) throw new Error('Extra manifest fixture input is missing');
     beforeManifest.inputs.push(extraInput);
     const before = snapshots.snapshotRuntimeManifestSources(beforeManifest, prefix, paths(files));
     expect(before).toEqual(snapshotRuntimePackageSources(reader(files), prefix, paths(files)));
     const firstEntry = before.entries[0];
     const firstManifestInput = beforeManifest.inputs[0];
+
     if (firstEntry === undefined || firstManifestInput === undefined)
       throw new Error('Runtime manifest fixture entry is missing');
     files.delete('src/old.ts');
@@ -188,11 +215,13 @@ describe('cooperative scoped source evidence', () => {
       [`${prefix}/src/shared.ts`, 'changed'],
     ]);
     const firstChange = changes[0];
+
     if (firstChange === undefined) throw new Error('Runtime endpoint fixture change is missing');
     expect(firstChange.before).toEqual({ path: `${prefix}/src/new.ts`, exists: false, bytes: null, sha256: null });
     expect(before.entries).toHaveLength(2);
     expect(after.entries).toHaveLength(2);
     expect(() => snapshots.compareRuntimeEndpointSnapshots({ ...before, digest: '0'.repeat(64) }, after)).toThrow();
+
     for (const entries of [
       [firstEntry, firstEntry],
       [{ ...firstEntry, path: '../outside.ts' }],
@@ -205,6 +234,7 @@ describe('cooperative scoped source evidence', () => {
         snapshots.compareRuntimeEndpointSnapshots({ ...body, digest: canonicalJsonDigest(body) }, after),
       ).toThrow();
     }
+
     for (const invalid of [
       { ...beforeManifest, schema: 'other' },
       { ...beforeManifest, inputs: [...beforeManifest.inputs, firstManifestInput] },
@@ -236,8 +266,10 @@ describe('cooperative scoped source evidence', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'scope-shared-fixture-'));
     const deadline = performance.now() + 60_000;
     let completed = false;
+
     try {
       mkdirSync(path.join(root, '.git'), { recursive: true });
+
       for (const project of ['selected', 'foreign'])
         mkdirSync(path.join(root, 'products', project, 'src'), { recursive: true });
       mkdirSync(path.join(root, 'products/src'), { recursive: true });
@@ -260,6 +292,7 @@ describe('cooperative scoped source evidence', () => {
       });
       const config = loadRuntimeConfig(root);
       const selectedProject = config.projects.find((project) => project.project_id === 'selected');
+
       if (selectedProject === undefined) throw new Error('Selected fixture project is missing');
       expect(selectedProject.code_selectors).toEqual(['products/selected/src/**']);
       writeFileSync(path.join(root, 'shared.txt'), 'shared');
@@ -267,15 +300,20 @@ describe('cooperative scoped source evidence', () => {
       const evidence = path.join(root, '.scope-cli-evidence');
       mkdirSync(evidence);
       let sequence = 0;
+
       const argumentsFor = (args: string[], projects: string[]) => [
         ...base,
         ...projects.flatMap((project) => ['--project', project]),
         ...args,
       ];
+
       const inspect = (args: string[], projects: string[] = ['selected']) => inspectScope(argumentsFor(args, projects));
+
       const invoke = (args: string[], projects: string[] = ['selected']) => {
         const remaining = Math.floor(deadline - performance.now());
+
         if (remaining <= 0) throw new Error('Public scope fixture deadline expired before native launch.');
+
         const child = spawnSync(
           process.execPath,
           [path.join(packageRoot, 'bin/scope.ts'), ...argumentsFor(args, projects)],
@@ -285,14 +323,17 @@ describe('cooperative scoped source evidence', () => {
             timeout: Math.min(4000, remaining),
           },
         );
+
         const prefix = path.join(evidence, String(sequence++));
         writeFileSync(prefix + '.stdout.log', child.stdout ?? '');
         writeFileSync(prefix + '.stderr.log', child.stderr ?? '');
         expect(child.error).toBeUndefined();
         expect(child.signal).toBeNull();
         expect(child.status === 0 || child.status === 1).toBe(true);
+
         return child;
       };
+
       const shared = invoke(['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt']);
       expect(shared.status).toBe(0);
       const sharedOutput: unknown = JSON.parse(shared.stdout);
@@ -304,10 +345,12 @@ describe('cooperative scoped source evidence', () => {
         await inspect(['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt']),
       );
       const stdout = spyOn(process.stdout, 'write');
+
       try {
         const written: string[] = [];
         stdout.mockImplementation((chunk) => {
           written.push(String(chunk));
+
           return true;
         });
         const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
@@ -323,6 +366,7 @@ describe('cooperative scoped source evidence', () => {
       } finally {
         stdout.mockRestore();
       }
+
       for (const paths of [
         ['--repository-path', 'products/selected/src/probe.txt'],
         ['--repository-path', 'products/foreign/src/probe.txt'],
@@ -338,6 +382,7 @@ describe('cooperative scoped source evidence', () => {
       expect(invoke(['--path', 'products/selected/src/probe.txt'], ['peer']).status).toBe(0);
       expect(invoke(['--path', 'wiki/skills/guide.md', '--path', 'docs/internal/reference.md']).status).toBe(0);
       expect(invoke(['--path', 'products/src/shared-probe.txt'], ['broad']).status).toBe(0);
+
       for (const args of [
         ['--path', 'wiki/skills/guide.md', '--repository-path', 'products/selected/src/probe.txt'],
         ['--path', 'wiki/skills/guide.md', '--repository-path', 'products/foreign/src/probe.txt'],
@@ -351,6 +396,7 @@ describe('cooperative scoped source evidence', () => {
       writeFileSync(path.join(root, 'shared-dir/probe.txt'), 'shared');
       symlinkSync(path.join(root, 'shared-dir'), path.join(root, 'linked-dir'), 'junction');
       expect(invoke(['--repository-path', 'linked-dir/probe.txt']).status).not.toBe(0);
+
       if (performance.now() >= deadline) throw new Error('Public scope fixture deadline expired before cleanup.');
       completed = true;
     } finally {
@@ -364,6 +410,7 @@ describe('cooperative scoped source evidence', () => {
     mkdirSync(scratch, { recursive: true });
     const root = mkdtempSync(path.join(scratch, 'consumer-'));
     const alias = root + '-alias';
+
     try {
       mkdirSync(path.join(root, 'products/plugin'), { recursive: true });
       await initializeProject({
@@ -371,6 +418,7 @@ describe('cooperative scoped source evidence', () => {
         repository: 'scope-input-fixture',
         projectMappings: ['plugin=products/plugin'],
       });
+
       const options = [
         '--repository',
         'scope-input-fixture',
@@ -379,6 +427,7 @@ describe('cooperative scoped source evidence', () => {
         '--path',
         'products/plugin/docs/spec.md',
       ];
+
       const expected = await expectAsyncReturned(() => inspectScope(['--project-root', root, ...options]));
       expect(
         await expectAsyncReturned(() => inspectScope(['--project-root', root.split(path.sep).join('/'), ...options])),
@@ -386,6 +435,7 @@ describe('cooperative scoped source evidence', () => {
       await Promise.resolve(expect(inspectScope(['--project-root', '.', ...options])).rejects.toThrow('absolute'));
       symlinkSync(root, alias, 'junction');
       await Promise.resolve(expect(inspectScope(['--project-root', alias, ...options])).rejects.toThrow());
+
       const args = [
         '--project-root',
         root.split(path.sep).join('/'),
@@ -410,10 +460,12 @@ describe('cooperative scoped source evidence', () => {
         '--scope-path',
         'products/plugin/docs/spec.md',
       ];
+
       const workDirectory = path.join(root, '.agent/work/fixture-auto-scope');
       mkdirSync(workDirectory, { recursive: true });
       const intakePath = path.join(workDirectory, 'intake.json');
       const relative = (name: string) => `.agent/work/fixture-auto-scope/${name}`;
+
       const workItem = {
         schema: 'WorkItem/v1',
         id: 'fixture-auto-scope',
@@ -427,6 +479,7 @@ describe('cooperative scoped source evidence', () => {
         labels: [],
         risk_flags: [],
       };
+
       const scope = {
         schema: 'ImplementationScope/v1',
         scope_id: 'scope-fixture-auto-scope',
@@ -446,6 +499,7 @@ describe('cooperative scoped source evidence', () => {
         owner: 'fixture',
         created_at: new Date().toISOString(),
       };
+
       const acceptance = {
         schema: 'AcceptanceManifest/v1',
         id: 'acceptance-fixture-auto-scope',
@@ -463,6 +517,7 @@ describe('cooperative scoped source evidence', () => {
           },
         ],
       };
+
       const intake = {
         schema: 'VidaLocalSessionIntake/v1',
         native_session_handle: 'fixture-native-session',
@@ -474,19 +529,23 @@ describe('cooperative scoped source evidence', () => {
         risk: 'low',
         change_kind: 'documentation',
       };
+
       writeFileSync(path.join(workDirectory, 'scope.json'), JSON.stringify(scope));
       writeFileSync(path.join(workDirectory, 'acceptance.json'), JSON.stringify(acceptance));
       writeFileSync(intakePath, JSON.stringify(intake));
+
       const invoke = (values: string[]) =>
         spawnSync(process.execPath, [path.join(packageRoot, 'bin/run.ts'), ...values], {
           encoding: 'utf8',
           windowsHide: true,
         });
+
       const preparedResult = invoke([...args, '--intake', intakePath]);
       expect(preparedResult.status, preparedResult.stderr).toBe(0);
       const prepared: unknown = JSON.parse(preparedResult.stdout);
       expect(stringField(prepared, 'status')).toBe('prepared');
       expect(recordArray(prepared, 'action_statuses').every((action) => action.status === 'unissued')).toBe(true);
+
       const denied = invoke([
         ...args,
         '--intake',
@@ -498,6 +557,7 @@ describe('cooperative scoped source evidence', () => {
         '--expected-digest',
         expected.digest,
       ]);
+
       expect(denied.status).not.toBe(0);
       const deniedOutput: unknown = JSON.parse(denied.stderr);
       expect(deniedOutput).toMatchObject({ code: 'GAP-VIDA-RUN-CLI-001' });
@@ -511,12 +571,15 @@ describe('cooperative scoped source evidence', () => {
     const declared = ['vida-agent/bin/run.mjs'];
     const snapshot = snapshotRuntimePackageSources(reader(files), 'vida-agent', declared);
     const snapshotEntry = snapshot.entries[0];
+
     if (snapshotEntry === undefined) throw new Error('Installed package snapshot entry is missing');
     const declaredPath = declared[0];
+
     if (declaredPath === undefined) throw new Error('Declared runtime fixture path is missing');
     expect(snapshotEntry.path).toBe(declaredPath);
     expect(snapshotEntry.exists).toBe(true);
     const installedBytes = files.get('bin/run.mjs');
+
     if (installedBytes === undefined) throw new Error('Installed package fixture bytes are missing');
     const logicalFiles = new Map<string, string>([[declaredPath, installedBytes]]);
     expect(snapshot.digest).toBe(snapshotDeclaredSources(reader(logicalFiles), declared).digest);
@@ -530,6 +593,7 @@ describe('cooperative scoped source evidence', () => {
       ['src/b.ts', 'b0'],
       ['src/a.ts', 'a0'],
     ]);
+
     const before = snapshotDeclaredSources(reader(files), ['src/b.ts', 'src/a.ts', 'src/c.ts']);
     expect(before.entries.map((entry) => entry.path)).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
     files.set('src/a.ts', 'a1');
@@ -547,16 +611,19 @@ describe('cooperative scoped source evidence', () => {
 
   test('rejects traversal, duplicate paths, changed scope and unstable reads', () => {
     const files = new Map([['src/a.ts', 'a0']]);
+
     for (const paths of [['../a'], ['/absolute'], ['src\\a.ts'], ['src/a.ts', 'src/a.ts']])
       expect(() => snapshotDeclaredSources(reader(files), paths)).toThrow();
     const before = snapshotDeclaredSources(reader(files), ['src/a.ts']);
     const otherScope = snapshotDeclaredSources(reader(files), ['src/a.ts', 'src/b.ts']);
     expect(() => compareScopedSourceSnapshots(before, otherScope)).toThrow(/different scope/);
     let reads = 0;
+
     const unstable: SnapshotReader = {
       fileExists: () => true,
       readBytes: () => Buffer.from(reads++ === 0 ? 'first' : 'second'),
     };
+
     expect(() => snapshotDeclaredSources(unstable, ['src/a.ts'])).toThrow(/changed during snapshot/);
   });
 });

@@ -8,6 +8,7 @@ import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 import { runWindowsPushProfile, validateWindowsPushProfileJUnit } from '../tooling/windows-push-profile.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 const selectedFiles = [
   'tests/windows-owned-process.test.ts',
   'tests/version-policy.test.ts',
@@ -15,18 +16,21 @@ const selectedFiles = [
   'tests/release-github-publication.test.ts',
   'tests/measured-quality-maxima.test.ts',
 ];
+
 const windowsOnly = process.platform === 'win32' && process.arch === 'x64';
 
 function suite(file: string, testcase: string): string {
   const failed = testcase === 'failure' ? '<failure type="AssertionError">failure</failure>' : '';
   const skipped = testcase === 'skipped' ? '<skipped/>' : '';
   const tests = testcase === 'empty' ? 0 : 1;
+
   return `<testsuite name="${file}" file="${file}" tests="${tests}" assertions="${tests}" failures="${testcase === 'failure' ? 1 : 0}" errors="0" skipped="${testcase === 'skipped' ? 1 : 0}">${testcase === 'empty' ? '' : `<testcase name="selected" file="${file}" assertions="1">${failed}${skipped}</testcase>`}</testsuite>`;
 }
 
 function junit(files: string[], testcase = 'passed'): string {
   const suites = files.map((file) => suite(file, testcase)).join('');
   const tests = testcase === 'empty' ? 0 : files.length;
+
   return `<testsuites name="bun test" tests="${tests}" assertions="${tests}" failures="${testcase === 'failure' ? tests : 0}" errors="0" skipped="${testcase === 'skipped' ? tests : 0}">${suites}</testsuites>`;
 }
 
@@ -67,6 +71,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
     await mkdir(scratchRoot, { recursive: true });
     const fixture = await mkdtemp(path.join(scratchRoot, 'windows-push-inputs-'));
     const tracked = path.join(fixture, 'tracked.txt');
+
     const environment = {
       ...process.env,
       GIT_DIR: path.join(fixture, 'foreign.git'),
@@ -74,6 +79,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
       GIT_INDEX_FILE: path.join(fixture, 'foreign-index'),
       VIDA_TEST_PROFILE_ENV: 'retained',
     };
+
     const childAssertions = [
       "import assert from 'node:assert/strict';",
       'assert.equal(process.env.GIT_DIR, undefined);',
@@ -81,6 +87,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
       'assert.equal(process.env.GIT_INDEX_FILE, undefined);',
       "assert.equal(process.env.VIDA_TEST_PROFILE_ENV, 'retained');",
     ];
+
     await Promise.all(['bin', 'tests', 'tooling'].map((folder) => mkdir(path.join(fixture, folder))));
     await Promise.all([
       writeFile(tracked, 'before'),
@@ -161,6 +168,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
     );
     const stdoutFile = path.join(fixtureRoot, 'stdout.bin');
     const stderrFile = path.join(fixtureRoot, 'stderr.bin');
+
     const result = await executeMutationCommand(
       [
         process.execPath,
@@ -184,6 +192,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
         forceWaitMs: 1_000,
       },
     );
+
     await writeFile(path.join(fixtureRoot, 'result.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
     expect(result.exitCode).toBe(0);
     expect(result.signal).toBeNull();

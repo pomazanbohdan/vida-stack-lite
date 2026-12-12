@@ -20,26 +20,34 @@ import { functionInventory } from '../tooling/function-inventory.js';
 import type { FileCoverageData } from 'istanbul-lib-instrument';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
+
 const tools = new Map(
   coverageToolInputs
     .filter((file) => file.startsWith('tooling/'))
     .map((file) => [file, readFileSync(path.join(packageRoot, file))]),
 );
+
 await captureRuntimeInputClosure(packageRoot, [...tools.keys()], [], [], tools);
 
 function unitCounters(file: string, source: string): FileCoverageData {
   const data = instrumentSource(file, source).fileCoverage;
+
   for (const id of Object.keys(data.s)) data.s[id] = 1;
+
   for (const id of Object.keys(data.f)) data.f[id] = 1;
+
   for (const id of Object.keys(data.b)) data.b[id] = data.b[id]!.map(() => 1);
+
   return data;
 }
 
 const v2Original = [{ identity: 'src/a.ts#old', file: 'src/a.ts', complexity: 2 }];
+
 const v2Current = [
   { identity: 'src/a.ts#kept', file: 'src/a.ts', complexity: 2, coverage: 1, crap: 2 },
   { identity: 'src/b.ts#added', file: 'src/b.ts', complexity: 1, coverage: 1, crap: 1 },
 ];
+
 const v2Rows = [
   {
     kind: 'retained',
@@ -57,6 +65,7 @@ const v2Rows = [
     rationale: 'Separately reviewed new responsibility.',
   },
 ] satisfies ScopedFunctionDisposition[];
+
 const v2Caps = new Map([['src/a.ts#old', { max_complexity: 2, max_crap: 3 }]]);
 
 test('main-envelopes selects its latest registered reviewed CRAP budget', () => {
@@ -69,17 +78,21 @@ test('scoped CRAP current Source bindings match the exact validated selection an
   const digestA = 'a'.repeat(64);
   const digestB = 'b'.repeat(64);
   const selected = ['src/a.ts', 'src/b.ts'];
+
   const current = [
     { path: 'src/a.ts', sha256: digestA },
     { path: 'src/b.ts', sha256: digestB },
   ] as const;
+
   const review = {
     current_source_bindings: [
       { file: 'src/b.ts', sha256: digestB },
       { file: 'src/a.ts', sha256: digestA },
     ],
   };
+
   expect(() => assertReviewedCurrentSourceBindings(review, selected, current)).not.toThrow();
+
   for (const [candidate, sources] of [
     [{}, current],
     [{ current_source_bindings: [{ file: 'src/a.ts', sha256: digestA }] }, current],
@@ -157,9 +170,11 @@ function splitProofInputs(): Parameters<typeof scopedCrapDispositionProof> {
 
 function crossRoleProofInputs(): Parameters<typeof scopedCrapDispositionProof> {
   const file = 'src/workflow.ts';
+
   const removed = `${file}#predicate2`,
     previous3 = `${file}#predicate3`,
     previous4 = `${file}#predicate4`;
+
   return [
     [
       { identity: removed, file, complexity: 1 },
@@ -259,32 +274,45 @@ test.each([
 ] as const)('scoped CRAP v4 rejects %s cross-role claims without waiving ordinary proof', (kind) => {
   const input = crossRoleProofInputs();
   const policy = input[9];
+
   if (policy?.source_mapping_kind !== 'reviewed-pairs' || !policy.cross_role_identity_reuses)
     throw new Error('Missing cross-role fixture policy');
   const edges = [...policy.cross_role_identity_reuses];
   const first = edges[0]!;
+
   if (kind === 'missing') edges.pop();
+
   if (kind === 'duplicate') edges.push(first);
+
   if (kind === 'foreign') edges[0] = { ...first, identity: 'src/foreign.ts#unknown' };
+
   if (kind === 'removed-owner') edges[0] = { ...first, current_owner_original_identity: first.identity };
+
   if (kind === 'wrong-owner') edges[0] = { ...first, current_owner_original_identity: 'src/workflow.ts#predicate4' };
+
   if (kind === 'surplus') edges.push({ ...first, identity: 'src/workflow.ts#predicate4' });
+
   if (kind === 'extra-field') Object.assign(first, { unreviewed_claim: true });
+
   if (kind === 'inherited-field') {
     Object.setPrototypeOf(first, { rationale: first.rationale });
     Reflect.deleteProperty(first, 'rationale');
     Object.assign(first, { unreviewed_claim: true });
   }
+
   if (kind === 'empty-rationale') edges[0] = { ...first, rationale: ' ' };
   input[9] =
     kind === 'legacy-policy'
       ? { source_mapping_kind: 'reviewed-pairs', identity_reuses: [] }
       : { ...policy, cross_role_identity_reuses: edges };
+
   if (kind === 'cap-transfer') {
     const retained = input[2][1];
+
     if (retained?.kind !== 'retained') throw new Error('Missing retained fixture role');
     input[2] = [input[2][0]!, { ...retained, max_complexity: 5, max_crap: 5 }, input[2][2]!];
   }
+
   if (kind === 'uncovered') input[1] = [{ ...input[1][0]!, coverage: 0 }, input[1][1]!];
   expect(() => scopedCrapDispositionProof(...input)).toThrow();
 });
@@ -360,23 +388,31 @@ test.each([
   'duplicate-original',
 ] as const)('scoped CRAP v3 rejects %s with complete function budgets', (kind) => {
   const input = splitProofInputs();
+
   if (kind === 'duplicate-edge') input[3] = [...input[3], input[3][0]!];
+
   if (kind === 'foreign-edge')
     input[3] = [
       ...input[3],
       { original_path: 'src/foreign.ts', current_path: 'src/alpha.ts', rationale: 'Foreign source must fail.' },
     ];
+
   if (kind === 'missing-edge') {
     input[3] = [input[3][1]!];
     input[7] = ['src/alpha.ts'];
   }
+
   if (kind === 'removed-edge') input[6] = ['src/original.ts'];
+
   if (kind === 'new-edge') input[7] = ['src/alpha.ts'];
+
   if (kind === 'cap-transfer') {
     const row = input[2][0];
+
     if (row?.kind !== 'retained') throw new Error('Expected retained fixture role');
     input[2] = [{ ...row, max_complexity: 4, max_crap: 5 }, input[2][1]!];
   }
+
   if (kind === 'duplicate-original') input[2] = [...input[2], input[2][0]!];
   expect(() => scopedCrapDispositionProof(...input)).toThrow();
 });
@@ -416,6 +452,7 @@ function reuseProofInputs(): Parameters<typeof scopedCrapDispositionProof> {
       },
     ],
   };
+
   return input;
 }
 
@@ -491,32 +528,40 @@ test.each([
   'uncapped-adapter',
 ] as const)('scoped CRAP v3 rejects %s identity reuse', (kind) => {
   const input = reuseProofInputs();
+
   const reuse = {
     original_identity: 'src/original.ts#alpha',
     successor_identity: 'src/alpha.ts#alpha',
     rationale: 'Explicit reviewed implementation and new adapter roles.',
   };
+
   if (kind === 'missing') input[9] = { source_mapping_kind: 'reviewed-pairs', identity_reuses: [] };
+
   if (kind === 'duplicate') input[9] = { source_mapping_kind: 'reviewed-pairs', identity_reuses: [reuse, reuse] };
+
   if (kind === 'foreign')
     input[9] = {
       source_mapping_kind: 'reviewed-pairs',
       identity_reuses: [{ ...reuse, original_identity: 'src/foreign.ts#alpha' }],
     };
+
   if (kind === 'same-identity')
     input[9] = {
       source_mapping_kind: 'reviewed-pairs',
       identity_reuses: [{ ...reuse, successor_identity: reuse.original_identity }],
     };
+
   if (kind === 'wrong-successor')
     input[9] = {
       source_mapping_kind: 'reviewed-pairs',
       identity_reuses: [{ ...reuse, successor_identity: 'src/beta.ts#beta' }],
     };
+
   if (kind === 'no-adapter') {
     input[1] = input[1].slice(0, 2);
     input[2] = input[2].slice(0, 2);
   }
+
   if (kind === 'uncapped-adapter')
     input[2] = [
       ...input[2].slice(0, 2),
@@ -543,6 +588,7 @@ test('scoped CRAP v2 admits disjoint retained and new roles with explicit source
     ['src/b.ts'],
     v2Caps,
   );
+
   expect(rows.map((row) => row.kind)).toEqual(['retained', 'new']);
   expect(rows[1]).not.toHaveProperty('original_source_complexity');
 });
@@ -580,6 +626,7 @@ test('scoped CRAP v2 rejects missing dispositions, overlaps, and implicit source
   const mapping = [
     { original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' },
   ];
+
   expect(() =>
     scopedCrapDispositionProof(
       v2Original,
@@ -659,6 +706,7 @@ test('scoped CRAP v2 preserves reviewed removal disposition without transferring
     ['src/b.ts'],
     new Map(),
   );
+
   expect(rows.map((row) => row.kind)).toEqual(['removed', 'new']);
   expect(rows[0]).not.toHaveProperty('maximum_crap');
 });
@@ -686,6 +734,7 @@ test('scoped CRAP v2 rejects resetting a shared identity through removed plus ne
 test('scoped CRAP v2 accepts only the exact reviewed legacy .mjs to current .ts path mapping', () => {
   const old = [{ identity: 'bin/entry.mjs#entry', file: 'bin/entry.mjs', complexity: 3 }];
   const now = [{ identity: 'bin/entry.ts#entry', file: 'bin/entry.ts', complexity: 2, coverage: 1, crap: 2 }];
+
   const row: ScopedFunctionDisposition[] = [
     {
       kind: 'retained',
@@ -696,7 +745,9 @@ test('scoped CRAP v2 accepts only the exact reviewed legacy .mjs to current .ts 
       rationale: 'Reviewed exact entrypoint responsibility mapping.',
     },
   ];
+
   const caps = new Map([['bin/entry.mjs#entry', { max_complexity: 3, max_crap: 4 }]]);
+
   const exact = [
     {
       original_path: 'bin/entry.mjs',
@@ -704,6 +755,7 @@ test('scoped CRAP v2 accepts only the exact reviewed legacy .mjs to current .ts 
       rationale: 'Reviewed legacy entrypoint replacement.',
     },
   ];
+
   expect(
     scopedCrapDispositionProof(old, now, row, exact, ['bin/entry.mjs'], ['bin/entry.ts'], [], [], caps)[0],
   ).toMatchObject({ kind: 'retained', identity: 'bin/entry.mjs#entry', current_identity: 'bin/entry.ts#entry' });
@@ -746,29 +798,37 @@ for (const scenario of [
   test(`CRAP correspondence and byte custody after validated-input boundary: ${scenario}`, () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'crap-correspondence-unit-'));
     let passed = false;
+
     try {
       const candidate = path.join(root, 'packages/agent');
       const baseline = path.join(root, 'baseline/packages/agent');
       const oldFile = 'src/old.ts';
+
       const file = ['plan-byte-swap', 'uncovered', 'frozen-ceiling', 'missing-map', 'baseline-cc-drift'].includes(
         scenario,
       )
         ? oldFile
         : 'src/new.ts';
+
       const source = 'export function compute(): number { return 1; }\n';
+
       const newSource =
         scenario === 'removal'
           ? 'export function added(): number { return 1; }\n'
           : scenario === 'frozen-ceiling'
             ? 'export function compute(flag: boolean): number { if (flag) return 1; else return 2; }\n'
             : source;
+
       const oldRow = functionInventory(source, oldFile)[0];
       const newRow = functionInventory(newSource, file)[0];
+
       if (!oldRow || !newRow) throw new Error('Missing owned unit function.');
+
       const write = (target: string, value: string | Uint8Array) => {
         mkdirSync(path.dirname(target), { recursive: true });
         writeFileSync(target, value);
       };
+
       for (const [relative, bytes] of tools) write(path.join(candidate, relative), bytes);
       write(path.join(candidate, 'package.json'), JSON.stringify({ type: 'module', files: ['src/**'] }));
       write(path.join(candidate, 'bunfig.toml'), '[test]\n');
@@ -776,6 +836,7 @@ for (const scenario of [
       symlinkSync(path.join(packageRoot, 'node_modules'), path.join(candidate, 'node_modules'), 'dir');
       const testFile = 'tests/unit.test.ts';
       const testSource = '// controlled selected input, not a real executed baseline\n';
+
       const oldInputs = {
         sources: [{ path: oldFile, sha256: sha256(source) }],
         tests: [testFile],
@@ -787,26 +848,32 @@ for (const scenario of [
         test_selection: { mode: 'published-baseline-bun-native', tests: [testFile] },
         input_bytes: {},
       };
+
       const baselineReport = {
         ...oldInputs,
         coverage: { [path.join(baseline, oldFile)]: unitCounters(path.join(baseline, oldFile), source) },
       };
+
       const baselinePath = path.join(baseline, 'coverage/bun-unified/coverage-final.json');
       const baselineBytes = JSON.stringify(baselineReport);
       write(baselinePath, baselineBytes);
       const currentData = unitCounters(path.join(candidate, file), newSource);
+
       if (scenario === 'uncovered') currentData.f['0'] = 0;
+
       const currentReport = {
         ...oldInputs,
         schema: 'unit-only',
         run_id: 'unit-only',
         coverage: { [path.join(candidate, file)]: currentData },
       };
+
       const currentInputs = { ...oldInputs, input_bytes: { [file]: newSource } };
       const runtimeScenario = scenario.startsWith('runtime-');
       const retainedRuntimePath = path.join(root, 'retained-runtime', 'bun');
       const outsideRuntimePath = path.join(root, 'outside-runtime', 'bun');
       let runtimeReference: unknown;
+
       if (scenario === 'runtime-valid') {
         write(retainedRuntimePath, 'synthetic retained runtime');
         runtimeReference = path.relative(root, retainedRuntimePath);
@@ -830,6 +897,7 @@ for (const scenario of [
         mkdirSync(path.dirname(retainedRuntimePath), { recursive: true });
         runtimeReference = path.relative(root, path.dirname(retainedRuntimePath));
       }
+
       const plan = {
         schema: 'VidaCrapBudgetPlan/v1',
         baseline_ref: 'b549951',
@@ -860,9 +928,11 @@ for (const scenario of [
         new_sources: file === oldFile ? [] : [{ path: file, rationale: 'reviewed unit source addition' }],
         removed_sources: file === oldFile ? [] : [{ path: oldFile, rationale: 'reviewed unit source removal' }],
       };
+
       const planPath = path.join(root, 'unit-plan.json');
       const planBytes = JSON.stringify(plan);
       write(planPath, planBytes);
+
       const payload = {
         root,
         currentFile: file,
@@ -882,6 +952,7 @@ for (const scenario of [
         swap: scenario === 'plan-byte-swap',
         gitFiles: { 'package.json': JSON.stringify({ files: ['src/**'] }), [oldFile]: source, [testFile]: testSource },
       };
+
       write(path.join(candidate, 'unit-payload.json'), JSON.stringify(payload));
       const preload = path.join(candidate, 'unit-preload.ts');
       write(
@@ -928,6 +999,7 @@ process.on('exit', () => {
 });
 `,
       );
+
       const result = spawnSync(process.execPath, ['--preload', preload, path.join(candidate, 'tooling/crap-gate.ts')], {
         cwd: candidate,
         encoding: 'utf8',
@@ -935,10 +1007,12 @@ process.on('exit', () => {
         maxBuffer: 1024 * 1024,
         env: { ...process.env, BUN_OPTIONS: '', VIDA_BUN_COVERAGE_ROOT: candidate, VIDA_CRAP_BUDGET_PLAN: planPath },
       });
+
       write(path.join(root, 'child.stdout'), result.stdout);
       write(path.join(root, 'child.stderr'), result.stderr);
       expect(result.error).toBeUndefined();
       expect(result.signal).toBeNull();
+
       if (
         scenario === 'uncovered' ||
         scenario === 'frozen-ceiling' ||
@@ -947,6 +1021,7 @@ process.on('exit', () => {
         (scenario.startsWith('runtime-') && scenario !== 'runtime-valid')
       ) {
         expect(result.status).toBe(1);
+
         const denial =
           scenario === 'uncovered'
             ? 'Coverage is not exact 100%'
@@ -965,11 +1040,14 @@ process.on('exit', () => {
                         : scenario.startsWith('runtime-')
                           ? 'Historical baseline runtime must be an in-repository regular file, not a symlink.'
                           : 'Existing function exceeds its frozen complexity/CRAP budget';
+
         expect(result.stderr).toContain(denial);
+
         if (scenario.startsWith('runtime-')) {
           const calls: unknown = JSON.parse(
             readFileSync(path.join(candidate, 'unit-historical-runtime-calls.json'), 'utf8'),
           );
+
           expect(calls).toEqual([]);
           const errorLines = result.stderr.split('\n').filter((line) => /^(?:error: |ENOENT: )/u.test(line));
           expect(errorLines).toHaveLength(1);
@@ -979,6 +1057,7 @@ process.on('exit', () => {
         expect(result.status).toBe(0);
         const report: unknown = JSON.parse(result.stdout);
         expect(report).toHaveProperty('budget_plan_sha256', sha256(planBytes));
+
         if (scenario === 'removal')
           expect(report).toHaveProperty(
             'functions',
@@ -995,19 +1074,24 @@ process.on('exit', () => {
         expect(calls).toEqual(
           expect.arrayContaining([[JSON.stringify(['show', 'b549951:packages/agent/' + oldFile]), 1]]),
         );
+
         if (scenario === 'plan-byte-swap') expect(readFileSync(planPath, 'utf8')).toBe(payload.replacement);
+
         if (scenario === 'runtime-valid') {
           const calls: unknown = JSON.parse(
             readFileSync(path.join(candidate, 'unit-historical-runtime-calls.json'), 'utf8'),
           );
+
           expect(calls).toEqual([payload.expectedHistoricalRuntimePath]);
         }
       }
+
       if (scenario === 'baseline-cc-drift') {
         expect(readFileSync(baselinePath)).toEqual(Buffer.from(baselineBytes));
         expect(plan.baseline_functions[0]?.baseline_complexity).toBe(2);
         expect(sha256(readFileSync(baselinePath))).toBe(plan.baseline_coverage_report_sha256);
       }
+
       passed = true;
     } finally {
       if (passed) rmSync(root, { recursive: true, force: true });

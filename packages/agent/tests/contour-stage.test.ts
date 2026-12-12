@@ -39,6 +39,7 @@ test('contour output awaits its writer and rejects short or failed writes', asyn
   await writeContourOutput('stdout', 'é', async (_stream, text) => {
     await Promise.resolve();
     finished = true;
+
     return Buffer.byteLength(text);
   });
   expect(finished).toBe(true);
@@ -60,6 +61,7 @@ test('published snapshot remains marked published when its diagnostic output fai
   mkdirSync(output);
   let published = false;
   let completed = false;
+
   try {
     await expectRejection(
       runContourProgressWithNative(['--output', output], root, {
@@ -93,6 +95,7 @@ test('cache routing receipt binds the native refusal to the selected Source', ()
   const source = Buffer.from('export const fixture = true;\n');
   writeFileSync(entry, source);
   const sha = new Bun.CryptoHasher('sha256').update(source).digest('hex');
+
   const launch = {
     schema: 'PrivateBunCacheFixtureLaunch/v1',
     executable: process.execPath,
@@ -101,6 +104,7 @@ test('cache routing receipt binds the native refusal to the selected Source', ()
     timeout_ms: 30000,
     cache_unset: true,
   };
+
   const terminal = {
     schema: 'PrivateBunCacheFixtureTerminal/v1',
     pid: 42,
@@ -110,6 +114,7 @@ test('cache routing receipt binds the native refusal to the selected Source', ()
     capture_complete: true,
     unknown: false,
   };
+
   writeFileSync(path.join(directory, 'launch.json'), JSON.stringify(launch));
   writeFileSync(path.join(directory, 'terminal.json'), JSON.stringify(terminal));
   writeFileSync(path.join(directory, 'stdout.log'), '');
@@ -123,12 +128,14 @@ test('cache routing receipt binds the native refusal to the selected Source', ()
     }) + '\n',
   );
   let completed = false;
+
   try {
     expect(() => validate(fixture, sha, process.execPath)).not.toThrow();
     expect(() => validate(fixture, 'a'.repeat(64), process.execPath)).toThrow();
     writeFileSync(path.join(directory, 'launch.json'), JSON.stringify({ ...launch, cache_unset: false }));
     expect(() => validate(fixture, sha, process.execPath)).toThrow();
     writeFileSync(path.join(directory, 'launch.json'), JSON.stringify(launch));
+
     for (const changed of [
       { ...terminal, unknown: true },
       { ...terminal, signal: 'SIGKILL' },
@@ -138,6 +145,7 @@ test('cache routing receipt binds the native refusal to the selected Source', ()
       writeFileSync(path.join(directory, 'terminal.json'), JSON.stringify(changed));
       expect(() => validate(fixture, sha, process.execPath)).toThrow();
     }
+
     writeFileSync(path.join(directory, 'terminal.json'), JSON.stringify(terminal));
     const alias = path.join(fixture, 'source-alias');
     linkSync(entry, alias);
@@ -171,12 +179,14 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
   unlinkSync(outcomes);
   renameSync(movedOutcomes, outcomes);
   mkdirSync(runDirectory, { recursive: true });
+
   const selection: Parameters<typeof assertStageCoverageReport>[2]['test_selection'] = {
     mode: 'focused-diagnostic',
     contour: 'bun-cli-run',
     sources: ['bin/run.ts'],
     tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
   };
+
   const capture = {
     test_selection: selection,
     source_fingerprint: 'a'.repeat(64),
@@ -184,9 +194,11 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
     tool_fingerprint: 'c'.repeat(64),
     sources: [{ path: 'bin/run.ts', sha256: 'd'.repeat(64) }],
   };
+
   const manifest = { schema: 'VidaBunCoverageRun/v2', run_id: runId, ...capture };
   const manifestBytes = Buffer.from(JSON.stringify(manifest));
   writeFileSync(path.join(runDirectory, 'manifest.json'), manifestBytes);
+
   const report = {
     schema: 'VidaBunFocusedCoverageDiagnostic/v1',
     run_id: runId,
@@ -194,9 +206,11 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
     manifest_sha256: new Bun.CryptoHasher('sha256').update(manifestBytes).digest('hex'),
     ...capture,
   };
+
   const file = path.join(directory, `${runId}.focused-coverage.json`);
   writeFileSync(file, JSON.stringify(report));
   let completed = false;
+
   try {
     expect(() => validate(file, root, capture, prior)).not.toThrow();
     const oldFile = path.join(directory, `${oldRunId}.focused-coverage.json`);
@@ -209,6 +223,7 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
     expect(() => validate(file, root, { ...capture, source_fingerprint: 'd'.repeat(64) }, new Set<string>())).toThrow(
       /differs from the captured selection/u,
     );
+
     for (const field of ['test_fingerprint', 'tool_fingerprint'] as const)
       expect(() => validate(file, root, { ...capture, [field]: 'd'.repeat(64) }, new Set<string>())).toThrow(
         /differs from the captured selection/u,
@@ -247,8 +262,10 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
 test('trusted stage requires fresh owned output and writable image directories', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'trusted-fresh-'));
   const directories = ['output', 'coverage', 'temporary'].map((name) => path.join(root, name));
+
   for (const directory of directories) mkdirSync(directory);
   let completed = false;
+
   try {
     assertTrustedFreshDirectories(directories);
     writeFileSync(path.join(directories[1]!, 'old-run'), 'retained');
@@ -262,12 +279,14 @@ test('trusted stage requires fresh owned output and writable image directories',
 test('trusted coverage candidate binds the declared contour and refuses altered inputs', () => {
   const classify = classifyTrustedCoverageSelectionCandidate;
   const partition = mutationPartitions().find(({ name }) => name === 'bun-cli-run')!;
+
   const selection = {
     mode: 'focused-diagnostic',
     contour: partition.name,
     sources: mutationPartitionSources(partition),
     tests: partition.tests!,
   };
+
   const request = {
     lane: 'coverage',
     selection,
@@ -277,6 +296,7 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
     test_fingerprint: 'c'.repeat(64),
     tool_fingerprint: 'd'.repeat(64),
   };
+
   expect(classify(request)).toEqual({
     kind: 'candidate',
     qualified: false,
@@ -290,6 +310,7 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
   expect(trustedCoverageCommandMode(classify(request), false)).toBe('trusted-coverage');
   expect(trustedCoverageCommandMode(classify(request), true)).toBe('isolated');
   expect(trustedCoverageCommandMode(classify({ ...request, lane: 'mutation' }), false)).toBe('isolated');
+
   for (const invalid of [
     { ...request, lane: 'mutation' },
     { ...request, override: '--unreviewed' },
@@ -333,9 +354,11 @@ test.each([
   mkdirSync(output);
   writeFileSync(snapshot, bytes);
   let completed = false;
+
   try {
     const stderr = path.join(root, 'stderr.log');
     const stdout = path.join(root, 'stdout.log');
+
     const result = await executeMutationCommand(
       [
         process.execPath,
@@ -356,11 +379,13 @@ test.each([
       5_000,
       { ownedProcessGroup: true, stdoutFile: stdout, stderrFile: stderr },
     );
+
     expect(result).toMatchObject({ exitCode: 1, timedOut: false, signal: null, spawnError: null });
     expect(result.output_capture?.complete).toBe(true);
     expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
     const message = readFileSync(stderr, 'utf8');
     expect(message).toContain(diagnostic);
+
     if (diagnostic !== 'missing-image.json') expect(message).not.toContain(manifest);
     expect(readFileSync(stdout, 'utf8')).toBe('');
     expect(readFileSync(snapshot, 'utf8')).toBe(bytes);
@@ -376,6 +401,7 @@ test('trusted stage rejects an explicit image manifest before reading or launchi
   const output = path.join(root, 'output');
   mkdirSync(output);
   let completed = false;
+
   try {
     const result = await executeMutationCommand(
       [
@@ -396,6 +422,7 @@ test('trusted stage rejects an explicit image manifest before reading or launchi
       5_000,
       { ownedProcessGroup: true, stdoutFile: path.join(root, 'stdout.log'), stderrFile: path.join(root, 'stderr.log') },
     );
+
     expect(result.exitCode).toBe(1);
     expect(result.timedOut).toBe(false);
     expect(result.signal).toBeNull();
@@ -420,6 +447,7 @@ test.each(['canonical', 'explicit'])(
     const snapshot = mode === 'canonical' ? path.join(output, 'CONTOUR-STATUS.json') : path.join(root, 'prior.json');
     writeFileSync(snapshot, bytes);
     let passed = false;
+
     try {
       const result = await executeMutationCommand(
         [
@@ -445,6 +473,7 @@ test.each(['canonical', 'explicit'])(
           stderrFile: path.join(root, 'stderr.log'),
         },
       );
+
       expect(result.exitCode).toBe(1);
       expect(result.timedOut).toBe(false);
       expect(result.signal).toBeNull();
@@ -470,12 +499,14 @@ test('image outcomes separate captured inputs from legacy live Git claims', () =
     source_commit: 'a'.repeat(40),
     manifest_sha256: 'b'.repeat(64),
   };
+
   const value = {
     schema: 'VidaContourStageOutcome/v2',
     source_commit: image.source_commit,
     execution_image: image,
     image_inputs_unchanged: true,
   };
+
   expect(contourStageInputOutcome(value)).toBe(true);
   expect(contourStageInputOutcome({ ...value, image_inputs_unchanged: false })).toBe(true);
   expect(contourStageInputOutcome({ ...value, commit_unchanged: true })).toBe(false);
@@ -490,6 +521,7 @@ function prelaunchFixture() {
   const stage = path.join(root, 'contour-stage-refusal_1');
   const output = path.join(root, 'published');
   mkdirSync(stage);
+
   const request = {
     commit: 'a'.repeat(40),
     boot: 'observed-boot',
@@ -499,6 +531,7 @@ function prelaunchFixture() {
     timeout_ms: 930000,
     args: ['tooling/mutation-batch-pilot.ts', '--contour', 'main-host'],
   };
+
   const refusal = {
     schema: 'VidaContourStagePrelaunchResourceRefusal/v1',
     run_id: path.basename(stage),
@@ -515,8 +548,10 @@ function prelaunchFixture() {
     available_bytes: '2104078336',
     minimum_free_bytes: '2147483648',
   };
+
   const file = path.join(stage, 'prelaunch-resource-refusal.json');
   writeFileSync(path.join(stage, 'request.json'), JSON.stringify(request));
+
   return { root, stage, output, request, refusal, file };
 }
 
@@ -524,12 +559,15 @@ test('prelaunch resource refusal projects without fabricated terminal custody', 
   const { root, stage, output, request, refusal, file } = prelaunchFixture();
   writeFileSync(file, JSON.stringify(refusal));
   let passed = false;
+
   try {
     await runContourProgressWithNative(['--output', output, '--commit', request.commit, '--stage-outcome', file], root);
+
     const snapshot = mergeContourProgress(
       JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')),
       [],
     );
+
     expect(snapshot.attempts).toHaveLength(1);
     expect(snapshot.attempts[0]).toMatchObject({
       lane: 'stage-outcome',
@@ -551,6 +589,7 @@ test('prelaunch resource refusal projects without fabricated terminal custody', 
     expect(readFileSync(path.join(output, 'CONTOUR-STATUS.md'), 'utf8')).toContain(
       'mutation/prelaunch-resource-refused',
     );
+
     for (const promotion of [
       { accepted: true },
       { confirmed_killed: 1 },
@@ -563,6 +602,7 @@ test('prelaunch resource refusal projects without fabricated terminal custody', 
       expect(() =>
         mergeContourProgress({ schema: snapshot.schema, attempts: [{ ...snapshot.attempts[0], ...promotion }] }, []),
       ).toThrow();
+
     for (const patch of [
       { source_commit: 'b'.repeat(40) },
       { run_id: 'contour-stage-foreign' },
@@ -578,7 +618,9 @@ test('prelaunch resource refusal projects without fabricated terminal custody', 
         /retained request/u,
       );
     }
+
     writeFileSync(file, JSON.stringify(refusal));
+
     for (const terminalFile of ['launch.json', 'execution.json']) {
       writeFileSync(path.join(stage, terminalFile), '{}');
       await expectRejection(
@@ -587,6 +629,7 @@ test('prelaunch resource refusal projects without fabricated terminal custody', 
       );
       rmSync(path.join(stage, terminalFile));
     }
+
     passed = true;
   } finally {
     if (passed) rmSync(root, { recursive: true });
@@ -598,9 +641,11 @@ test('prelaunch resource schema rejects successful capacity, process claims and 
   const { root, request, refusal, file } = prelaunchFixture();
   const receipt = { artifact: file, commit: request.commit, recorded_at: new Date().toISOString() };
   let passed = false;
+
   try {
     for (const available_bytes of [null, '0', '2147483647'])
       expect(contourAttempts({ ...refusal, available_bytes }, receipt)[0]?.accepted).toBe(false);
+
     for (const patch of [
       { launched: true },
       { phase: 'execution' },
@@ -632,6 +677,7 @@ test('resource refusal owner retains and projects the original error before reje
   const { root, stage, output, request, file } = prelaunchFixture();
   const error = new CampaignResourceError(stage, null);
   let passed = false;
+
   try {
     expect(await rejectionReason(retainContourStageResourceRefusal(error, stage, request, root))).toBe(error);
     const retained: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -643,10 +689,12 @@ test('resource refusal owner retains and projects the original error before reje
     });
     expect(existsSync(path.join(stage, 'launch.json'))).toBe(false);
     expect(existsSync(path.join(stage, 'execution.json'))).toBe(false);
+
     const snapshot = mergeContourProgress(
       JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')),
       [],
     );
+
     expect(snapshot.attempts[0]).toMatchObject({ status: 'mutation/prelaunch-resource-refused', accepted: false });
     passed = true;
   } finally {
@@ -659,35 +707,42 @@ test('resource refusal keeps primary errors when receipt or projection fails', a
   const { root, stage, output, request, file } = prelaunchFixture();
   const error = new CampaignResourceError(path.join(stage, 'scratch-observation'), '0');
   let passed = false;
+
   try {
     const unrelated = new Error('Unrelated configuration failure');
     expect(await rejectionReason(retainContourStageResourceRefusal(unrelated, stage, request, root))).toBe(unrelated);
     expect(existsSync(file)).toBe(false);
     writeFileSync(output, 'blocked projection');
+
     try {
       await retainContourStageResourceRefusal(error, stage, request, root);
       expect.unreachable('Projection must fail');
     } catch (failure) {
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw failure;
       expect(failure.cause).toBe(error);
       expect(failure.errors[0]).toBe(error);
       expect(failure.errors).toHaveLength(2);
     }
+
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
       resource_path: error.observedPath,
       available_bytes: '0',
     });
     const original = readFileSync(file, 'utf8');
+
     try {
       await retainContourStageResourceRefusal(error, stage, request, root);
       expect.unreachable('Exclusive receipt creation must fail');
     } catch (failure) {
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw failure;
       expect(failure.errors[0]).toBe(error);
       expect(failure.errors[1]).toHaveProperty('code', 'EEXIST');
     }
+
     expect(readFileSync(file, 'utf8')).toBe(original);
     passed = true;
   } finally {
@@ -724,6 +779,7 @@ test('failed process attribution retains publication errors and native observati
   const failed = { ...terminal(), exitCode: 1 };
   const attributed = contourStagePublicationFailure(failed, stderrFile, publicationError);
   expect(attributed).toBeInstanceOf(Error);
+
   if (!(attributed instanceof Error)) throw new Error('Expected an attributed Error.');
   expect(attributed.message).toContain('Campaign process failed');
   expect(attributed.message).toContain('exit_code=1');
@@ -743,6 +799,7 @@ test('failed process attribution retains publication errors and native observati
   const unknown = { ...failed, processCustody: null, timedOut: true, signal: 'SIGKILL' as const };
   const unknownAttributed = contourStagePublicationFailure(unknown, stderrFile, publicationError);
   expect(unknownAttributed).toBeInstanceOf(Error);
+
   if (!(unknownAttributed instanceof Error)) throw new Error('Expected an attributed Error.');
   expect(unknownAttributed.message).toContain('Campaign process unknown');
   expect(unknownAttributed.message).toContain('exit_code=1');
@@ -755,6 +812,7 @@ test('failed process attribution retains publication errors and native observati
       throw new Error('Publication error formatting failed.');
     },
   };
+
   expect(() => contourStagePublicationFailure(failed, stderrFile, hostileError)).toThrow(
     'Publication error formatting failed.',
   );
@@ -800,6 +858,7 @@ test('data-only applicability has a distinct paired stage and cannot route as nu
     status: 'reviewed-not-applicable',
     report: '/synthetic-unit/applicability.json',
   });
+
   expect(contourStageReportArguments('crap-applicability', line, '/synthetic-unit/coverage.json')).toEqual([
     '--coverage-run',
     '/synthetic-unit/coverage.json',
@@ -830,8 +889,10 @@ test('canonical output cannot write through direct or nested symlinks into the m
   const alias = path.join(root, 'alias');
   symlinkSync(repository, alias, 'dir');
   let passed = false;
+
   try {
     expect(contourStageOutput(repository, output)).toBe(output);
+
     for (const denied of [repository, path.join(repository, 'nested'), alias, path.join(alias, 'nested'), 'relative'])
       expect(() => contourStageOutput(repository, denied)).toThrow();
     passed = true;
@@ -849,8 +910,10 @@ test.each([
   const root = mkdtempSync(path.join(tmpdir(), 'contour-output-preflight-'));
   const output = path.join(root, 'invalid-output');
   const manifest = path.join(root, 'must-not-read-image.json');
+
   if (fileOutput) writeFileSync(output, 'not a directory\n');
   let passed = false;
+
   try {
     const result = await executeMutationCommand(
       [
@@ -873,6 +936,7 @@ test.each([
         outputByteLimit: 64 * 1024,
       },
     );
+
     expect(result).toMatchObject({ exitCode: 1, signal: null, spawnError: null, timedOut: false });
     expect(result.output_capture?.complete).toBe(true);
     expect(result.processCustody?.terminationObserved).toBe(true);
@@ -880,6 +944,7 @@ test.each([
     expect(stderr).toContain(fileOutput ? 'Canonical output must be an existing directory.' : output);
     expect(stderr).not.toContain(manifest);
     expect(readFileSync(path.join(root, 'stdout.log'), 'utf8')).toBe('');
+
     if (fileOutput) expect(readFileSync(output, 'utf8')).toBe('not a directory\n');
     else expect(existsSync(output)).toBe(false);
     passed = true;
@@ -894,6 +959,7 @@ test('frozen publication cannot omit the paired coverage input or accept a forei
     status: 'scoped-proof-pass',
     report: '/retained/frozen.json',
   });
+
   expect(() => contourStageReportArguments('frozen-crap', stdout)).toThrow('input coverage');
   expect(() => contourStageReportArguments('frozen-crap', stdout, 'relative')).toThrow('input coverage');
   expect(() =>
@@ -916,10 +982,12 @@ test('partial mutation counters and foreign or ambiguous locations never become 
     { schema: 'CandidateNativeMutationReportLocation/v1', directory: '/retained', report: '../foreign.json' },
   ])
     expect(() => contourStageReportArguments('mutation', JSON.stringify(value))).toThrow();
+
   const location = JSON.stringify({
     schema: 'VidaBunFocusedCoverageDiagnosticLocation/v1',
     report: '/retained/coverage.json',
   });
+
   expect(() => contourStageReportArguments('coverage', location + '\n' + location)).toThrow('exactly one');
   expect(() =>
     contourStageReportArguments(
@@ -943,6 +1011,7 @@ test('terminal mutation diagnostics expose incomplete counters without granting 
   expect(() => contourStageReportArguments('mutation', stdout)).toThrow('exactly one');
   expect(contourStageDiagnostic(JSON.stringify({ schema: 'MutationBatchPilotProgress/v1', totals }))).toEqual({});
   expect(() => contourStageDiagnostic(stdout + '\n' + JSON.stringify(summary))).toThrow('Ambiguous');
+
   for (const replacement of [
     undefined,
     { ...totals, killed: -1 },
@@ -953,10 +1022,12 @@ test('terminal mutation diagnostics expose incomplete counters without granting 
     expect(() => contourStageDiagnostic(JSON.stringify({ ...summary, totals: replacement }))).toThrow();
   expect(() => contourStageDiagnostic(JSON.stringify({ ...summary, binding: {} }))).toThrow();
   expect(() => contourStageDiagnostic('{broken')).toThrow();
+
   const allKilled = JSON.stringify({
     ...summary,
     totals: { generated: 7, attempted: 7, killed: 7, survived: 0, unknown: 0, unattempted: 0 },
   });
+
   expect(contourStageDiagnostic(allKilled)).toHaveProperty('mutation.qualification', 'diagnostic-only');
   expect(() => contourStageReportArguments('mutation', allKilled)).toThrow('exactly one');
 });
@@ -965,6 +1036,7 @@ test('observed failed or timed-out coverage may preserve its paired outcome with
   expect(contourStagePublicationAdmitted(terminal(), 'frozen-crap')).toBe(true);
   expect(contourStagePublicationAdmitted(terminal(), 'mutation')).toBe(true);
   expect(contourStagePublicationAdmitted(terminal(), 'crap-applicability')).toBe(true);
+
   for (const patch of [{ exitCode: 1 }, { timedOut: true }, { signal: 'SIGKILL' as const }, { spawnError: 'failed' }]) {
     const result = { ...terminal(), ...patch };
     expect(contourStagePublicationAdmitted(result, 'coverage')).toBe(true);
@@ -980,9 +1052,11 @@ test('missing descendant closure or incomplete capture fences every publication 
   const missingChild = terminal();
   missingChild.processCustody!.terminationObserved = false;
   const truncated = terminal();
+
   if (truncated.output_capture?.complete) truncated.output_capture.stderr.truncated = true;
   const missingCapture = terminal();
   delete missingCapture.output_capture;
+
   for (const result of [
     missingGroup,
     missingChild,
@@ -1009,7 +1083,9 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
   const publicationCause = new Error('report publication failed');
   const attributedError = contourStagePublicationFailure(result, stderrFile, publicationCause);
   expect(attributedError).toBeInstanceOf(Error);
+
   if (!(attributedError instanceof Error)) throw new Error('Expected an attributed Error.');
+
   const launch = {
     commit: 'fixture-commit',
     boot: 'boot-id',
@@ -1018,6 +1094,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
     output,
     timeout_ms: 10,
   };
+
   const execution = {
     ...launch,
     result,
@@ -1026,6 +1103,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
     commit_after: 'fixture-commit',
     tracked_status_after: '',
   };
+
   const diagnostic = {
     schema: 'VidaContourStageOutcome/v1',
     directory: stage,
@@ -1050,6 +1128,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
     publication: 'unknown-or-partial',
     error: attributedError.message,
   };
+
   const failure = {
     schema: 'VidaContourStagePublicationError/v1',
     run_id: path.basename(stage),
@@ -1058,10 +1137,12 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
     source_commit: 'fixture-commit',
     diagnostic,
   };
+
   writeFileSync(path.join(stage, 'launch.json'), JSON.stringify(launch));
   writeFileSync(path.join(stage, 'execution.json'), JSON.stringify(execution));
   writeFileSync(path.join(stage, 'publication-error.json'), JSON.stringify(failure));
   let passed = false;
+
   try {
     const retainedFailure: unknown = JSON.parse(readFileSync(path.join(stage, 'publication-error.json'), 'utf8'));
     expect(retainedFailure).toEqual(failure);
@@ -1095,6 +1176,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
     expect(readFileSync(path.join(output, 'CONTOUR-STATUS.md'), 'utf8')).toContain(
       'mutation/failed/unknown-or-partial',
     );
+
     for (const promotion of [
       { accepted: true },
       { confirmed_killed: 2 },
@@ -1155,6 +1237,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
       ),
       /scope or terminal custody/u,
     );
+
     const variants: { name: string; result: MutationProcessResult; process: string }[] = [
       {
         name: 'spawn-without-capture',
@@ -1165,6 +1248,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
       { name: 'sigkill', result: { ...result, exitCode: null, signal: 'SIGKILL' }, process: 'failed' },
       { name: 'partial-capture', result: { ...result, output_capture: { complete: false } }, process: 'failed' },
     ];
+
     for (const variant of variants) {
       const partial = {
         ...diagnostic,
@@ -1176,6 +1260,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
         capture_complete: variant.result.output_capture?.complete === true,
         group_closed: variant.result.processCustody?.processGroupTerminationObserved === true,
       };
+
       writeFileSync(path.join(stage, 'execution.json'), JSON.stringify({ ...execution, result: variant.result }));
       writeFileSync(path.join(stage, 'publication-error.json'), JSON.stringify({ ...failure, diagnostic: partial }));
       const variantOutput = path.join(root, variant.name);
@@ -1200,6 +1285,7 @@ test('failed-stage outcome import binds retained custody and cannot promote diag
         mutants: null,
       });
     }
+
     passed = true;
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });

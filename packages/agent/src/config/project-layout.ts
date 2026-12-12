@@ -24,13 +24,16 @@ const managedRoots = [
   ['.planning/agent-flow', INITIALIZED_PROJECT_PATHS.planning],
   ['docs/agent-instructions', INITIALIZED_PROJECT_PATHS.instructions],
 ] as const;
+
 const managedFiles = new Map<string, string>([
   ['AGENTS.md', INITIALIZED_PROJECT_PATHS.projectPolicy],
   ['AGENT.sidecar.md', INITIALIZED_PROJECT_PATHS.sidecar],
   [LEGACY_RUNTIME_CONFIGURATION_PATH, PROJECT_CONFIGURATION_PATHS.project],
   ['docs/agent-instructions/documentation-policy.v1.json', INITIALIZED_PROJECT_PATHS.documentationPolicy],
 ]);
+
 export { migratedPath as migratedProjectLayoutPath };
+
 const managedProfileKeys = new Set<PathProfileKey>([
   'wiki_path',
   'wiki_output_root',
@@ -49,17 +52,22 @@ const managedProfileKeys = new Set<PathProfileKey>([
 /** Exact managed roots only. A similarly named product path is never rewritten. */
 function migratedPath(value: string): string {
   const file = managedFiles.get(value);
+
   if (file !== undefined) return file;
+
   for (const [before, after] of managedRoots) {
     if (value === before || value.startsWith(before + '/')) return after + value.slice(before.length);
   }
+
   return value;
 }
 
 function migratedProfile<T extends PathProfileOverride>(profile: T): T {
   const result = { ...profile };
+
   for (const key of Object.keys(profile) as (keyof T & PathProfileKey)[]) {
     const value = profile[key];
+
     if (managedProfileKeys.has(key) && typeof value === 'string')
       Object.defineProperty(result, key, {
         value: migratedPath(value),
@@ -68,13 +76,16 @@ function migratedProfile<T extends PathProfileOverride>(profile: T): T {
         writable: true,
       });
   }
+
   return result;
 }
 
 function nextRevision(value: number): number {
   const next = value + 1;
+
   if (!Number.isSafeInteger(next) || next <= value)
     throw new RuntimeConfigError('Project layout upgrade cannot advance the content revision safely.');
+
   return next;
 }
 
@@ -92,11 +103,14 @@ function requireProjectLayout(config: AgentRuntimeConfig): void {
   )
     throw new RuntimeConfigError('Project layout upgrade requires the managed sidecar and root discovery mapping.');
   const paths = config.paths.defaults;
+
   for (const key of ['work_root', 'delivery_root', 'import_root', 'documentation_evidence_root'] as const)
     requireManagedDestination(paths[key], INITIALIZED_PROJECT_PATHS.work);
+
   for (const key of ['derived_output_root', 'wiki_output_root'] as const)
     requireManagedDestination(paths[key], INITIALIZED_PROJECT_PATHS.planning);
   requireManagedDestination(paths.coordination_root, INITIALIZED_PROJECT_PATHS.coordination);
+
   if (paths.documentation_policy_path !== INITIALIZED_PROJECT_PATHS.documentationPolicy)
     throw new RuntimeConfigError('Project layout upgrade requires an explicit documentation policy mapping.');
 }
@@ -113,14 +127,17 @@ export function prepareVidaProjectConfiguration(value: unknown): ParsedProjectCo
   readonly inputs: Readonly<Record<keyof typeof PROJECT_CONFIGURATION_PATHS, string>>;
 } {
   const original = validateRuntimeConfig(value);
+
   const control = {
     ...original.control,
     work_root: migratedPath(original.control.work_root),
     coordination_ledger: migratedPath(original.control.coordination_ledger),
   };
+
   requireManagedDestination(control.work_root, INITIALIZED_PROJECT_PATHS.work);
   requireManagedDestination(control.coordination_ledger, INITIALIZED_PROJECT_PATHS.coordination);
   const research = original.research_decision;
+
   const registry = {
     ...research.registry,
     revision: nextRevision(research.registry.revision),
@@ -129,8 +146,10 @@ export function prepareVidaProjectConfiguration(value: unknown): ParsedProjectCo
       source_path: PROJECT_CONFIGURATION_PATHS.project + '#research_decision.registry.instructions.' + index,
     })),
   };
+
   const registryWithoutDigest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== 'digest'));
   const projectRegistry = { ...registry, digest: canonicalJsonDigest(registryWithoutDigest) };
+
   const config = {
     ...original,
     config_revision: nextRevision(original.config_revision),
@@ -161,13 +180,17 @@ export function prepareVidaProjectConfiguration(value: unknown): ParsedProjectCo
       })),
     },
   };
+
   const documents = splitRuntimeConfig(config, PROJECT_CONFIGURATION_PATHS.project);
+
   const inputs = {
     project: stringify(documents.project),
     agents: stringify(documents.agents),
     flows: stringify(documents.flows),
   };
+
   const prepared = parseProjectConfiguration(inputs, undefined, PROJECT_CONFIGURATION_PATHS.project);
   requireProjectLayout(prepared.config);
+
   return freezeJsonValue({ ...prepared, inputs });
 }

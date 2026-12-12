@@ -9,7 +9,9 @@ export const WORK_ITEM_TYPES = Object.freeze([
 ] as const);
 
 export type WorkItemKind = (typeof WORK_ITEM_TYPES)[number]['kind'];
+
 export type WorkItemCode = (typeof WORK_ITEM_TYPES)[number]['code'];
+
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];
 
 const workItemTypeByIdentifier: ReadonlyMap<string, WorkItemType> = new Map(

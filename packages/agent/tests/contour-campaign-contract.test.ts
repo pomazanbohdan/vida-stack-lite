@@ -41,10 +41,12 @@ test('campaign classifies published snapshot with failed diagnostic separately f
   const output = path.join(root, 'output');
   mkdirSync(output);
   let completed = false;
+
   try {
     const outcome = await publishCampaignProgress(['--output', output], root, root, 'report.json', async () => {
       throw new Error('diagnostic output failed');
     });
+
     expect(outcome).toMatchObject({ state: 'gap', report: 'report.json' });
     expect(outcome?.detail).toContain('Published report diagnostic output failed');
     expect(outcome?.detail).toContain('diagnostic output failed');
@@ -66,6 +68,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
   const packageRoot = path.join(repository, 'packages', 'agent');
   const sourceRepository = path.join(root, 'source');
   const dependencyRoot = path.join(root, 'dependencies');
+
   for (const directory of [
     stage,
     sourceRepository,
@@ -75,6 +78,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
     path.join(packageRoot, 'node_modules'),
   ])
     mkdirSync(directory, { recursive: true });
+
   const image = {
     schema: 'VidaQualityExecutionImage/v1',
     repository,
@@ -87,8 +91,10 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
     manifest_file: path.join(repository, 'image.json'),
     manifest_sha256: 'd'.repeat(64),
   } satisfies QualityExecutionImage;
+
   const args = ['tooling/contour-campaign.ts', '--coverage-child', 'bun-cli-run'];
   let completed = false;
+
   try {
     const trusted = trustedQualityRoots(image, stage);
     expect(trusted.stage).toBe(stage);
@@ -96,6 +102,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
     symlinkSync(stage, stageAlias);
     expect(() => trustedQualityRoots(image, stageAlias)).toThrow(/real directory/u);
     expect(() => trustedQualityRoots(image, sourceRepository)).toThrow(/overlap/u);
+
     const invocation = isolatedCommand(
       stage,
       args,
@@ -105,6 +112,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
       undefined,
       'trusted-coverage',
     );
+
     const scratch = path.join(invocation.temporary, 'scratch');
     expect(invocation.command).toEqual([process.execPath, '--no-env-file', '--no-install', ...args]);
     expect(invocation.environment).toMatchObject({
@@ -118,11 +126,13 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
       VIDA_QUALITY_IMAGE_MANIFEST: image.manifest_file,
       VIDA_QUALITY_IMAGE_SHA256: image.manifest_sha256,
     });
+
     for (const directory of ['home', 'cache', 'config', 'bun-install-cache']) {
       const marker = path.join(scratch, directory, 'marker');
       writeFileSync(marker, directory, { flag: 'wx' });
       expect(readFileSync(marker, 'utf8')).toBe(directory);
     }
+
     expect(() =>
       isolatedCommand(
         stage,
@@ -141,12 +151,14 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
       isolatedCommand(stage, args, { tini: '', bwrap: '' }, stage, image, undefined, 'trusted-coverage'),
     ).toThrow();
     const existingScratch = readdirSync(stage).sort();
+
     for (const name of [
       'VIDA_CACHE_ROUTING_SOURCE_ROOT',
       'VIDA_CACHE_ROUTING_BASELINE_ROOT',
       'VIDA_CACHE_ROUTING_DEPENDENCY_ROOT',
     ]) {
       const prior = process.env[name];
+
       try {
         for (const value of ['/foreign/root', '']) {
           process.env[name] = value;
@@ -160,6 +172,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
         else process.env[name] = prior;
       }
     }
+
     completed = true;
   } finally {
     if (completed) rmSync(root, { recursive: true });
@@ -170,11 +183,13 @@ test('campaign retains private scratch with its stage instead of accumulating ho
   const parent = tmpdir();
   const stage = mkdtempSync(path.join(parent, 'contour-scratch-control-'));
   let completed = false;
+
   try {
     const isolated = isolatedCommand(stage, ['tooling/contour-campaign.ts', '--coverage-child', 'main-config'], {
       tini: '/control/tini',
       bwrap: '/control/bwrap',
     });
+
     expect(path.dirname(isolated.temporary)).toBe(stage);
     const scratch = path.join(isolated.temporary, 'scratch');
     const installCache = path.join(scratch, 'bun-install-cache');
@@ -207,6 +222,7 @@ test('campaign retains private scratch with its stage instead of accumulating ho
 });
 
 const nativeTini = process.env.VIDA_QUALITY_TINI ?? Bun.which('tini');
+
 test
   .skipIf(process.platform !== 'linux' || !Bun.which('bwrap') || !nativeTini)
   .each([0, 23, 'signal', 'timeout'] as const)(
@@ -214,8 +230,10 @@ test
   async (outcome) => {
     const stage = mkdtempSync(path.join(tmpdir(), 'contour-reaper-control-'));
     let completed = false;
+
     try {
       const childName = 'vr-' + randomUUID().slice(0, 10);
+
       const source = `
         const { readFileSync } = await import('node:fs');
         const child = Bun.spawn([process.execPath, '-e',
@@ -227,10 +245,12 @@ test
         console.log(JSON.stringify({ init: readFileSync('/proc/1/comm', 'utf8').trim(), detached_ready: true, child_name: childName }));
         ${outcome === 'timeout' ? 'setInterval(() => {}, 1000);' : outcome === 'signal' ? "process.kill(process.pid, 'SIGTERM');" : `process.exit(${outcome});`}
       `;
+
       const isolated = isolatedCommand(stage, ['-e', source], {
         tini: nativeTini!,
         bwrap: Bun.which('bwrap')!,
       });
+
       const result = await executeMutationCommand(isolated.command, stage, outcome === 'timeout' ? 500 : 2000, {
         ownedProcessGroup: true,
         env: { ...process.env, ...isolated.environment },
@@ -238,8 +258,10 @@ test
         stderrFile: path.join(stage, 'stderr.log'),
         outputByteLimit: 16 * 1024,
       });
+
       writeFileSync(path.join(stage, 'execution.json'), JSON.stringify(result), { flag: 'wx' });
       expect(result.timedOut).toBe(outcome === 'timeout');
+
       if (outcome !== 'timeout') expect(result.exitCode).toBe(outcome === 'signal' ? 143 : outcome);
       expect(result.spawnError).toBeNull();
       expect(result.output_capture?.complete).toBe(true);
@@ -251,15 +273,19 @@ test
         child_name: childName,
       });
       const survivors: string[] = [];
+
       for (const pid of readdirSync('/proc')) {
         if (!/^\d+$/u.test(pid)) continue;
+
         try {
           const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+
           if (stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')) === childName) survivors.push(stat);
         } catch (error) {
           if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
         }
       }
+
       writeFileSync(path.join(stage, 'descendant-observation.json'), JSON.stringify({ childName, survivors }), {
         flag: 'wx',
       });
@@ -277,20 +303,24 @@ test('campaign can retain isolated scratch under an explicit external existing r
   const stage = mkdtempSync(path.join(operationParent, 'contour-scratch-stage-'));
   const retainedRoot = mkdtempSync(path.join(operationParent, 'contour-retained-scratch-'));
   let completed = false;
+
   try {
     const tools = { tini: '/control/tini', bwrap: '/control/bwrap' };
+
     const first = isolatedCommand(
       stage,
       ['tooling/contour-campaign.ts', '--coverage-child', 'main-config'],
       tools,
       retainedRoot,
     );
+
     const second = isolatedCommand(
       stage,
       ['tooling/contour-campaign.ts', '--coverage-child', 'main-config'],
       tools,
       retainedRoot,
     );
+
     expect(path.dirname(first.temporary)).toBe(retainedRoot);
     expect(path.dirname(second.temporary)).toBe(retainedRoot);
     expect(first.temporary).not.toBe(second.temporary);
@@ -323,6 +353,7 @@ test('campaign rejects invalid or package-contained retained scratch roots befor
   const args = ['tooling/contour-campaign.ts', '--coverage-child', 'main-config'];
   const tools = { tini: '/control/tini', bwrap: '/control/bwrap' };
   let completed = false;
+
   try {
     for (const [root, reason] of [
       ['relative-scratch-root', /absolute directory/u],
@@ -334,6 +365,7 @@ test('campaign rejects invalid or package-contained retained scratch roots befor
       expect(() => isolatedCommand(stage, args, tools, root)).toThrow(reason);
       expect(readdirSync(stage)).toEqual([]);
     }
+
     completed = true;
   } finally {
     if (completed) {
@@ -351,6 +383,7 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
   const dependency = path.join(base, 'dependencies');
   const runtime = path.join(base, 'runtime');
   const stage = path.join(base, 'stage');
+
   for (const directory of [
     path.join(source, 'nested'),
     dependency,
@@ -361,6 +394,7 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
     path.join(imagePackage, 'node_modules'),
   ])
     mkdirSync(directory, { recursive: true });
+
   const image: QualityExecutionImage = {
     schema: 'VidaQualityExecutionImage/v1',
     repository,
@@ -373,8 +407,10 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
     manifest_sha256: 'd'.repeat(64),
     dependency_root: dependency,
   };
+
   const sourceAlias = path.join(base, 'source-alias');
   symlinkSync(source, sourceAlias, 'dir');
+
   const runtimeRoot: QualityRuntimeRoot = {
     root: runtime,
     manifest_file: path.join(runtime, 'manifest.json'),
@@ -382,7 +418,9 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
     files: [],
     dependency_root: dependency,
   };
+
   let completed = false;
+
   try {
     for (const root of [
       source,
@@ -407,7 +445,9 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
       ).toThrow(/retained scratch.*input|input.*retained scratch/iu);
       expect(readdirSync(root).sort()).toEqual(before);
     }
+
     const sourceBefore = readdirSync(source).sort();
+
     const separate = isolatedCommand(
       stage,
       ['--help'],
@@ -416,6 +456,7 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
       image,
       runtimeRoot,
     );
+
     expect(path.dirname(separate.temporary)).toBe(base);
     expect(readdirSync(source).sort()).toEqual(sourceBefore);
     completed = true;
@@ -437,6 +478,7 @@ test('campaign reports resource receipt failures and preserves both causes', () 
   const receipt = Object.assign(new Error('disk full writing interruption receipt'), { code: 'ENOSPC' });
   const diagnostics: string[] = [];
   let observed: unknown;
+
   try {
     throwAfterCampaignReceiptFailure(primary, receipt, { source_commit: 'fixture-commit' }, (line) => {
       diagnostics.push(line);
@@ -444,7 +486,9 @@ test('campaign reports resource receipt failures and preserves both causes', () 
   } catch (error) {
     observed = error;
   }
+
   expect(observed).toBeInstanceOf(AggregateError);
+
   if (!(observed instanceof AggregateError)) throw new Error('Expected retained campaign and receipt failures');
   expect(observed.errors).toEqual([primary, receipt]);
   expect(JSON.parse(diagnostics[0]!)).toEqual({
@@ -460,6 +504,7 @@ test('campaign awaits diagnostic output and preserves all failures', async () =>
   const receipt = new Error('receipt unavailable');
   const diagnostic = new Error('output unavailable');
   let observed: unknown;
+
   try {
     await reportCampaignReceiptFailure(undefined, receipt, { source_commit: 'fixture-commit' }, async () => {
       throw diagnostic;
@@ -467,7 +512,9 @@ test('campaign awaits diagnostic output and preserves all failures', async () =>
   } catch (error) {
     observed = error;
   }
+
   expect(observed).toBeInstanceOf(AggregateError);
+
   if (!(observed instanceof AggregateError)) throw new Error('Expected all failures');
   expect(observed.errors).toEqual([undefined, receipt, diagnostic]);
 });
@@ -476,6 +523,7 @@ test('campaign preserves thrown undefined when receipt and diagnostic reporting 
   const receipt = new Error('receipt unavailable');
   const diagnostic = new Error('inherited stderr unavailable');
   let observed: unknown;
+
   try {
     throwAfterCampaignReceiptFailure(undefined, receipt, { source_commit: 'fixture-commit' }, () => {
       throw diagnostic;
@@ -483,7 +531,9 @@ test('campaign preserves thrown undefined when receipt and diagnostic reporting 
   } catch (error) {
     observed = error;
   }
+
   expect(observed).toBeInstanceOf(AggregateError);
+
   if (!(observed instanceof AggregateError)) throw new Error('Expected all three retained failures');
   expect(observed.errors).toEqual([undefined, receipt, diagnostic]);
 });
@@ -499,6 +549,7 @@ const contours: MutationPartition[] = [
   { name: 'lane-a', sources: ['src/a.ts'], tests: ['tests/a.test.ts'] },
   { name: 'lane-b', sources: ['src/b.ts'], tests: ['tests/b.test.ts'] },
 ];
+
 const completed: CampaignOutcome = { state: 'completed', detail: 'fixture completed' };
 const fail = (state: CampaignOutcome['state']): CampaignOutcome => ({ state, detail: `fixture ${state}` });
 
@@ -514,6 +565,7 @@ test('campaign options require exactly one strict selection and reject malformed
     plan: false,
     coverageOnly: true,
   });
+
   for (const args of [
     [],
     ['--all', '--unclosed'],
@@ -533,6 +585,7 @@ test('campaign selection normalizes every active executable registry Source and 
   expect(selected.map((partition) => partition.name)).toEqual(
     registry.filter((partition) => partition.environment !== 'static').map((partition) => partition.name),
   );
+
   for (const partition of selected) {
     const normalized = campaignPartition(partition);
     expect(normalized.sources).toEqual(
@@ -542,6 +595,7 @@ test('campaign selection normalizes every active executable registry Source and 
     expect(normalized.sources?.length).toBeGreaterThan(0);
     expect(normalized.tests?.length).toBeGreaterThan(0);
   }
+
   const linux = campaignPartition(selected.find((partition) => partition.name === 'linux')!);
   expect(linux.sources).toEqual(['src/config/safe-repository-access.ts']);
   expect(linux.tests).toEqual(registry.find((partition) => partition.name === 'linux')?.tests);
@@ -549,6 +603,7 @@ test('campaign selection normalizes every active executable registry Source and 
 
 test('coverage-only selection accepts only current accepted bound exact coverage', () => {
   const target = mutationPartitions().find((partition) => partition.environment !== 'static')!;
+
   const proof: Parameters<typeof selectContourCampaign>[0]['attempts'][number] = {
     contour: target.name,
     lane: 'coverage',
@@ -579,6 +634,7 @@ test('coverage-only selection accepts only current accepted bound exact coverage
     mutants: null,
     coverage_binding: { report_sha256: 'b'.repeat(64), manifest_sha256: 'c'.repeat(64) },
   };
+
   const included = (attempts: Parameters<typeof selectContourCampaign>[0]['attempts']) =>
     selectContourCampaign(
       { schema: 'VidaContourProgress/v1', attempts },
@@ -586,6 +642,7 @@ test('coverage-only selection accepts only current accepted bound exact coverage
       'fixture-commit',
       'coverage-only',
     ).some((partition) => partition.name === target.name);
+
   expect(included([proof])).toBe(false);
   expect(included([{ ...proof, commit: 'historical-commit' }])).toBe(true);
   expect(included([{ ...proof, accepted: false }])).toBe(true);
@@ -604,14 +661,17 @@ test('coverage-only selection accepts only current accepted bound exact coverage
 
 test('every contour completes coverage and frozen CRAP before any mutation begins', async () => {
   const events: string[] = [];
+
   const result = await executeContourCampaign(
     contours,
     async (partition, lane) => {
       events.push(`${partition.name}:${lane}`);
+
       return completed;
     },
     ({ contour, lane }) => events.push(`record:${contour}:${lane}`),
   );
+
   expect(result.complete).toBe(true);
   expect(events.filter((entry) => !entry.startsWith('record:'))).toEqual([
     'lane-a:coverage',
@@ -626,15 +686,18 @@ test('every contour completes coverage and frozen CRAP before any mutation begin
 
 test.each(['failed', 'gap', 'timeout'] as const)('coverage-only continues after settled %s', async (state) => {
   const calls: string[] = [];
+
   const result = await executeContourCampaign(
     contours,
     async (partition, lane) => {
       calls.push(`${partition.name}:${lane}`);
+
       return partition.name === 'lane-a' ? fail(state) : completed;
     },
     () => {},
     true,
   );
+
   expect(result.complete).toBe(true);
   expect(calls).toEqual(['lane-a:coverage', 'lane-b:coverage']);
   expect(result.steps.map((step) => step.outcome.state)).toEqual([state, 'completed']);
@@ -642,15 +705,18 @@ test.each(['failed', 'gap', 'timeout'] as const)('coverage-only continues after 
 
 test.each(['unknown', 'resource'] as const)('coverage-only %s fences the next contour', async (state) => {
   const calls: string[] = [];
+
   const result = await executeContourCampaign(
     contours,
     async (partition, lane) => {
       calls.push(`${partition.name}:${lane}`);
+
       return fail(state);
     },
     () => {},
     true,
   );
+
   expect(result.complete).toBe(false);
   expect(calls).toEqual(['lane-a:coverage']);
   expect(result.steps).toHaveLength(1);
@@ -660,14 +726,17 @@ test('settled known failures, gaps and timeouts preserve remaining independent l
   for (const state of ['failed', 'gap', 'timeout'] as const) {
     const calls: string[] = [];
     const recorded: string[] = [];
+
     const result = await executeContourCampaign(
       contours,
       async (partition, lane) => {
         calls.push(`${partition.name}:${lane}`);
+
         return partition.name === 'lane-a' && lane === 'coverage' ? fail(state) : completed;
       },
       ({ contour, lane }) => recorded.push(`${contour}:${lane}`),
     );
+
     expect(result.complete).toBe(true);
     expect(calls).toEqual([
       'lane-a:coverage',
@@ -688,14 +757,17 @@ test('settled known failures, gaps and timeouts preserve remaining independent l
 test.each(['unknown', 'resource'] as const)('%s records the outcome and fences every successor', async (state) => {
   const calls: string[] = [];
   const recorded: string[] = [];
+
   const result = await executeContourCampaign(
     contours,
     async (partition, lane) => {
       calls.push(`${partition.name}:${lane}`);
+
       return fail(state);
     },
     ({ contour, lane, outcome }) => recorded.push(`${contour}:${lane}:${outcome.state}`),
   );
+
   expect(result.complete).toBe(false);
   expect(calls).toEqual(['lane-a:coverage']);
   expect(recorded).toEqual([`lane-a:coverage:${state}`]);
@@ -729,13 +801,16 @@ test('process timeout, output gap and raw mutation evidence stay distinct from c
   expect(campaignProcessState(processResult())).toBe('completed');
   expect(campaignProcessState(processResult({ timedOut: true }))).toBe('timeout');
   expect(campaignProcessState(processResult({ output_capture: { complete: false } }))).toBe('failed');
+
   for (const stream of ['stdout', 'stderr'] as const) {
     const result = processResult();
     const capture = result.output_capture;
+
     if (!capture?.complete) throw new Error('Fixture requires complete capture.');
     capture[stream].truncated = true;
     expect(campaignProcessState(result)).toBe('failed');
   }
+
   expect(campaignProcessState(processResult({ exitCode: 1 }))).toBe('failed');
   expect(campaignProcessState(processResult({ processCustody: null }))).toBe('unknown');
   expect(

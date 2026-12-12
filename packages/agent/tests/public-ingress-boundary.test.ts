@@ -25,21 +25,27 @@ import { createGovernedEvidenceFixture } from './helpers/governed-evidence-fixtu
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 // Synthetic ingress identity fields only: this fixture makes no configured
 // project issuance or Cedar authorization capability claim.
+
 const project = {
   repository_id: 'fixture-repository',
   registry_hash: 'a'.repeat(64),
   project_bindings: [{ project_id: 'fixture-project' }],
 };
+
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`Expected ${label}.`);
+
   return value;
 }
+
 const projectBinding = required(project.project_bindings[0], 'a configured project binding');
+
 describe('direct maintained-source completeness', () => {
   test('timestamp grammar rejects embedded matches before native parsing', () => {
     const timestamp = '2026-10-15T00:00:00Z';
     const parserResult = Date.UTC(2098, 0, 1);
     const parse = spyOn(Date, 'parse').mockReturnValue(parserResult);
+
     try {
       assert.deepEqual(
         [
@@ -57,6 +63,7 @@ describe('direct maintained-source completeness', () => {
     } finally {
       parse.mockRestore();
     }
+
     assert.equal(
       expectReturned(() => rfc3339TimestampMilliseconds(timestamp)),
       Date.UTC(2026, 9, 15),
@@ -79,9 +86,11 @@ describe('direct maintained-source completeness', () => {
     );
     const failedTimestamp = fixture.intent.approval.approved_at;
     const builtinParse = Date.parse;
+
     const parse = spyOn(Date, 'parse').mockImplementation((text) =>
       text === failedTimestamp ? Number.NaN : builtinParse(text),
     );
+
     try {
       assert.throws(() => validateGovernedWriteIntent(fixture.intent), {
         message: 'governed write intent timestamps invalid',
@@ -90,6 +99,7 @@ describe('direct maintained-source completeness', () => {
     } finally {
       parse.mockRestore();
     }
+
     assert.deepEqual(
       structuredClone(expectReturned(() => validateGovernedWriteIntent(fixture.intent))),
       structuredClone(fixture.intent),
@@ -100,23 +110,29 @@ describe('direct maintained-source completeness', () => {
     const now = Date.now();
     const fixture = createGovernedEvidenceFixture(project, now, expectReturned);
     assert.ok(fixture.receipt);
+
     const validRequest = expectReturned(() =>
       buildGovernedWriteRequest(fixture.intent, fixture.receipt!, fixture.approval),
     );
+
     assert.ok(validRequest !== null && typeof validRequest === 'object');
     const failedTimestamp = new Date(now - 2_000).toISOString();
+
     const request = {
       ...validRequest,
       authorization: { ...validRequest.authorization, issued_at: failedTimestamp },
     };
+
     assert.deepEqual(
       structuredClone(expectReturned(() => validateGovernedWriteRequest(request))),
       structuredClone(request),
     );
     const builtinParse = Date.parse;
+
     const parse = spyOn(Date, 'parse').mockImplementation((text) =>
       text === failedTimestamp ? Number.NaN : builtinParse(text),
     );
+
     try {
       assert.throws(() => validateGovernedWriteRequest(request), {
         message: 'governed write evidence timestamps invalid',
@@ -130,6 +146,7 @@ describe('direct maintained-source completeness', () => {
     } finally {
       parse.mockRestore();
     }
+
     assert.deepEqual(
       structuredClone(expectReturned(() => validateGovernedWriteRequest(request))),
       structuredClone(request),
@@ -142,6 +159,7 @@ describe('direct maintained-source completeness', () => {
     expect(expectReturned(() => isPlainRecord([]))).toBe(false);
     expect(expectReturned(() => isPlainRecord(new Date()))).toBe(false);
     expect(expectReturned(() => isPlainRecord('record'))).toBe(false);
+
     for (const value of [null, true, 1, 'text', { nested: [false] }])
       expectReturned(() => assertCanonicalJsonValue(value));
     expect(() => assertCanonicalJsonValue(new Date(0))).toThrow(/non-canonical JSON object/);
@@ -151,10 +169,12 @@ describe('direct maintained-source completeness', () => {
     expect(expectReturned(() => canonicalJson({ nested: { b: 2, a: 1 }, items: [3, 2, 1] }))).toBe(
       '{"items":[3,2,1],"nested":{"a":1,"b":2}}',
     );
+
     for (const value of [undefined, 1n, Symbol('x'), () => true, Number.NaN, Infinity, -0]) {
       expect(() => assertCanonicalJsonValue(value)).toThrow();
       expect(() => canonicalJson(value)).toThrow();
     }
+
     expect(() => canonicalJson('\ud800')).toThrow();
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
@@ -172,6 +192,7 @@ describe('direct maintained-source completeness', () => {
     Object.defineProperty(accessor, 'x', { enumerable: true, get: () => 1 });
     expect(() => assertCanonicalJsonValue(accessor)).toThrow(/descriptor/);
     const inheritedHook = Object.getOwnPropertyDescriptor(Object.prototype, 'toJSON');
+
     try {
       Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, value: () => ({ a: 2 }) });
       expect(() => canonicalJson({ a: 1 })).toThrow(/serialization hook/);
@@ -179,6 +200,7 @@ describe('direct maintained-source completeness', () => {
       if (inheritedHook) Object.defineProperty(Object.prototype, 'toJSON', inheritedHook);
       else Reflect.deleteProperty(Object.prototype, 'toJSON');
     }
+
     const arrayWithInheritedHook = [1];
     const arrayPrototype: object = {};
     Object.setPrototypeOf(arrayPrototype, Array.prototype);
@@ -209,13 +231,16 @@ describe('direct maintained-source completeness', () => {
     expect(expectReturned(() => freezeJsonValue(1))).toBe(1);
     expect(expectReturned(() => freezeJsonValue(null))).toBeNull();
     let getterCalls = 0;
+
     const frozenAccessor = Object.defineProperty({}, 'value', {
       enumerable: true,
       get() {
         getterCalls++;
+
         return { value: 1 };
       },
     });
+
     expect(expectReturned(() => freezeJsonValue(frozenAccessor))).toBe(frozenAccessor);
     expect(Object.isFrozen(frozenAccessor)).toBe(true);
     expect(getterCalls).toBe(0);
@@ -243,6 +268,7 @@ describe('direct maintained-source completeness', () => {
   test('timestamp parsing rejects trailing line terminators', () => {
     const timestamp = '2026-10-15T00:00:00Z';
     expect(expectReturned(() => rfc3339TimestampMilliseconds(timestamp))).toBe(Date.UTC(2026, 9, 15));
+
     for (const suffix of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
       const input = timestamp + suffix;
       expect(expectReturned(() => rfc3339TimestampMilliseconds(input))).toBeNull();
@@ -253,12 +279,15 @@ describe('direct maintained-source completeness', () => {
   test('freezer skips a transient own key with no descriptor', () => {
     const target = {};
     let keyReads = 0;
+
     const proxy = new Proxy(target, {
       ownKeys(object) {
         keyReads++;
+
         return Object.isExtensible(object) ? ['phantom'] : Reflect.ownKeys(object);
       },
     });
+
     expect(expectReturned(() => freezeJsonValue(proxy))).toBe(proxy);
     expect(Object.isFrozen(proxy)).toBe(true);
     expect(keyReads).toBeGreaterThanOrEqual(2);
@@ -266,12 +295,15 @@ describe('direct maintained-source completeness', () => {
 
   test('timestamp parsing requires strings without invoking coercion', () => {
     let coercions = 0;
+
     const coercible = {
       toString() {
         coercions++;
+
         return '2026-10-15T00:00:00Z';
       },
     };
+
     expect(expectReturned(() => rfc3339TimestampMilliseconds(coercible))).toBeNull();
     expect(expectReturned(() => isStrictRfc3339Timestamp(coercible))).toBe(false);
     expect(coercions).toBe(0);
@@ -282,6 +314,7 @@ describe('direct maintained-source completeness', () => {
     const expected = Date.UTC(2026, 9, 15);
     expect(expectReturned(() => rfc3339TimestampMilliseconds(timestamp))).toBe(expected);
     const parse = spyOn(Date, 'parse').mockReturnValue(NaN);
+
     try {
       expect(expectReturned(() => rfc3339TimestampMilliseconds(timestamp))).toBeNull();
       expect(expectReturned(() => isStrictRfc3339Timestamp(timestamp))).toBe(false);
@@ -289,6 +322,7 @@ describe('direct maintained-source completeness', () => {
     } finally {
       parse.mockRestore();
     }
+
     expect(expectReturned(() => rfc3339TimestampMilliseconds(timestamp))).toBe(expected);
   });
 
@@ -348,6 +382,7 @@ describe('direct maintained-source completeness', () => {
       ['1990-12-31T15:59:60.123456789-08:00', '1990-12-31T23:59:60.123456789Z'],
       ['2017-01-01T00:59:60.5+01:00', '2016-12-31T23:59:60.5Z'],
     ] as const;
+
     for (const [local, utc] of equivalentInstants) {
       assert.equal(
         expectReturned(() => isStrictRfc3339Timestamp(local)),
@@ -385,6 +420,7 @@ describe('direct maintained-source completeness', () => {
       '2016-12-31T23:59:60Z\u2028',
       '2016-12-31T23:59:60Z\u2029',
     ];
+
     for (const value of rejected) {
       assert.equal(
         expectReturned(() => rfc3339TimestampMilliseconds(value)),
@@ -410,18 +446,25 @@ describe('direct maintained-source completeness', () => {
       ['decision-record.v1.schema.json', ['created_at', 'updated_at']],
       ['agent-runtime-config.v1.schema.json', ['updated_at']],
     ] as const;
+
     const leaves: Array<{ readonly file: string; readonly key: string; readonly pattern: string }> = [];
+
     const collect = (value: unknown, file: string, path: readonly string[]): void => {
       if (Array.isArray(value)) {
         value.forEach((entry, index) => collect(entry, file, [...path, String(index)]));
+
         return;
       }
+
       if (!isPlainRecord(value)) return;
+
       if (typeof value.pattern === 'string' && value.pattern.includes('T') && value.pattern.includes(':60')) {
         leaves.push({ file, key: path.at(-1) ?? '', pattern: value.pattern });
       }
+
       for (const [key, child] of Object.entries(value)) collect(child, file, [...path, key]);
     };
+
     for (const [file, expectedKeys] of schemaSpecs) {
       collect(JSON.parse(readFileSync(path.join(packageRoot, 'schemas', file), 'utf8')), file, []);
       expect(
@@ -431,30 +474,39 @@ describe('direct maintained-source completeness', () => {
           .sort(),
       ).toEqual([...expectedKeys].sort());
     }
+
     expect(leaves).toHaveLength(16);
     const generated = expectReturned(() => rfc3339LeapSecondAlternation(RFC3339_KNOWN_LEAP_DATES_FOR_TEST));
+
     for (const leaf of leaves) assert.equal(leaf.pattern.includes(generated), true, `${leaf.file}:${leaf.key}`);
     const patterns = [...new Set(leaves.map((leaf) => leaf.pattern))].map((pattern) => new RegExp(pattern));
+
     const check = (value: string, expected: number | null): void => {
       assert.equal(
         expectReturned(() => rfc3339TimestampMilliseconds(value)),
         expected,
         value,
       );
+
       for (const pattern of patterns) assert.equal(pattern.test(value), expected !== null, value);
     };
+
     for (const date of RFC3339_KNOWN_LEAP_DATES_FOR_TEST) {
       const [year, month, day] = date.split('-').map(Number);
       const expected = Date.UTC(year!, month! - 1, day!, 23, 59, 59) + 1_123;
+
       for (const zone of ['Z', '+00:00', '-00:00']) check(`${date}T23:59:60.123456789${zone}`, expected);
     }
+
     const utcMinute = Date.UTC(2016, 11, 31, 23, 59);
+
     for (let offset = -1439; offset <= 1439; offset++) {
       const absolute = Math.abs(offset);
       const zone = `${offset < 0 ? '-' : '+'}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
       // Independent instant arithmetic produces local wall time without Date.parse.
       const localMinute = new Date(utcMinute + offset * 60_000).toISOString().slice(0, 16);
       check(`${localMinute}:60.123456789${zone}`, Date.UTC(2017, 0, 1) + 123);
+
       if ([-1439, -330, -1, 1, 90, 1439].includes(offset)) {
         for (const drift of [60_000, 3_600_000, 86_400_000]) {
           const wrongMinute = new Date(utcMinute + offset * 60_000 + drift).toISOString().slice(0, 16);
@@ -462,6 +514,7 @@ describe('direct maintained-source completeness', () => {
         }
       }
     }
+
     for (const value of [
       '2016-12-31T23:59:60+24:00',
       '2016-12-31T23:59:60.1234567890Z',
@@ -476,11 +529,13 @@ describe('direct maintained-source completeness', () => {
   test('timestamp pattern regeneration preserves ordinary branches and is idempotent', () => {
     const dates = `(?:${RFC3339_KNOWN_LEAP_DATES_FOR_TEST.join('|')})`;
     const time = String.raw`T23:59:60(?:\.\d{1,9})?(?:Z|\+00:00)`;
+
     const fixture = {
       plain: { pattern: `^(?:ordinary|${dates}${time})$` },
       nested: [{ pattern: `^(?:ordinary|(?:${dates})${time})$` }, null, 'text'],
       untouched: { pattern: '^[a-z]+$', maximum: 10 },
     };
+
     const replacements = expectReturned(() => updateLeapSecondSchemaPatterns(fixture));
     expect(replacements).toHaveLength(2);
     const expected = `^(?:ordinary|${rfc3339LeapSecondAlternation(RFC3339_KNOWN_LEAP_DATES_FOR_TEST)})$`;
@@ -494,11 +549,13 @@ describe('direct maintained-source completeness', () => {
   test('canonical JSON rejects inherited serialization hooks without invoking accessors', () => {
     const original = Object.getOwnPropertyDescriptor(Object.prototype, 'toJSON');
     let invoked = false;
+
     try {
       Object.defineProperty(Object.prototype, 'toJSON', {
         configurable: true,
         get() {
           invoked = true;
+
           return () => 'attacker-controlled';
         },
       });
@@ -547,9 +604,11 @@ describe('direct maintained-source completeness', () => {
       "authorization request rejected:  must have required property 'principal';  must have required property 'role';  must have required property 'action';  must have required property 'tenant';  must have required property 'project';  must have required property 'resourceTenant';  must have required property 'resourceProject';  must have required property 'registryHash'",
     );
     expect(() => validateGovernedWriteRequest({ ...request, payload: 1n })).toThrow(/non-canonical/);
+
     const directReceipt = expectReturned(() =>
       toAuthorizationReceipt(fixture.authorizationRequest(operationHash), 'decision-1', approval.approved_at),
     );
+
     expect(directReceipt).toMatchObject({
       schema: 'AuthorizationReceipt/v1',
       source: 'cedar',
@@ -571,6 +630,7 @@ describe('direct maintained-source completeness', () => {
         toAuthorizationReceipt(fixture.authorizationRequest(), 'read-decision', new Date().toISOString()),
       ),
     ).toBeUndefined();
+
     for (const field of [
       'principal',
       'role',
@@ -589,6 +649,7 @@ describe('direct maintained-source completeness', () => {
         ),
       ).toThrow(/authorization receipt/);
     }
+
     for (const field of [
       'decision',
       'decision_id',
@@ -606,11 +667,13 @@ describe('direct maintained-source completeness', () => {
         }),
       ).toThrow(/approval evidence/);
     }
+
     const rebased = (
       authorizationChanges: Partial<typeof request.authorization>,
       approvalChanges: Partial<typeof request.approval>,
     ) => {
       const authorization = { ...request.authorization, ...authorizationChanges };
+
       const nextHash = expectReturned(() =>
         computeWriteOperationHash({
           operation: request.operation,
@@ -624,14 +687,17 @@ describe('direct maintained-source completeness', () => {
           registryHash: authorization.registry_hash,
         }),
       );
+
       assert.equal(typeof nextHash, 'string', 'operation hash must be a string');
       assert.match(nextHash, /^[a-f0-9]{64}$/);
+
       return {
         ...request,
         authorization: { ...authorization, operation_hash: nextHash },
         approval: { ...request.approval, ...approvalChanges, operation_hash: nextHash },
       };
     };
+
     expect(() =>
       validateGovernedWriteRequest({
         ...request,
@@ -641,6 +707,7 @@ describe('direct maintained-source completeness', () => {
     expect(() =>
       validateGovernedWriteRequest({ ...request, approval: { ...request.approval, operation_hash: 'b'.repeat(64) } }),
     ).toThrow('authorization and approval are not bound to this operation');
+
     for (const changes of [{ resourceTenant: 'other-tenant' }, { resourceProject: 'other-project' }])
       expect(() => validateGovernedWriteRequest(rebased(changes, unchangedApproval))).toThrow(
         'authorization resource is outside the principal tenant/project scope',
@@ -648,11 +715,13 @@ describe('direct maintained-source completeness', () => {
     expect(() => validateGovernedWriteRequest(rebased({ registry_hash: 'B'.repeat(64) }, unchangedApproval))).toThrow(
       /registry_hash/,
     );
+
     for (const changes of [{ tenant: 'other-tenant' }, { project: 'other-project' }])
       expect(() => validateGovernedWriteRequest(rebased({}, changes))).toThrow(
         'approval scope does not match authorization scope',
       );
     const now = Date.now();
+
     const timeRequest = (
       authorizationChanges: Partial<typeof request.authorization>,
       approvalChanges: Partial<typeof request.approval>,
@@ -661,8 +730,10 @@ describe('direct maintained-source completeness', () => {
       authorization: { ...request.authorization, ...authorizationChanges },
       approval: { ...request.approval, ...approvalChanges },
     });
+
     const timestamp = (milliseconds: number): string => new Date(milliseconds).toISOString();
     const clock = spyOn(Date, 'now').mockReturnValue(now);
+
     try {
       const exactFutureBoundary = timeRequest(
         { issued_at: timestamp(now + 60_000) },
@@ -672,6 +743,7 @@ describe('direct maintained-source completeness', () => {
           expires_at: timestamp(now + 120_000),
         },
       );
+
       assert.deepEqual(
         structuredClone(expectReturned(() => validateGovernedWriteRequest(exactFutureBoundary))),
         structuredClone(exactFutureBoundary),
@@ -685,6 +757,7 @@ describe('direct maintained-source completeness', () => {
           expires_at: timestamp(now + 60_000),
         },
       );
+
       assert.deepEqual(
         structuredClone(expectReturned(() => validateGovernedWriteRequest(exactStaleBoundary))),
         structuredClone(exactStaleBoundary),
@@ -741,6 +814,7 @@ describe('direct maintained-source completeness', () => {
           expires_at: timestamp(now + 1_000),
         },
       );
+
       assert.deepEqual(
         structuredClone(expectReturned(() => validateGovernedWriteRequest(expirationAtEvidenceTimes))),
         structuredClone(expirationAtEvidenceTimes),
@@ -763,6 +837,7 @@ describe('direct maintained-source completeness', () => {
       // Valid schema input reaches assertFresh's parsed-null guard when the
       // native parser is fault-injected; restore the builtin even on failure.
       const parse = spyOn(Date, 'parse').mockReturnValue(Number.NaN);
+
       try {
         assert.throws(() => validateGovernedWriteRequest(exactFutureBoundary), {
           message: 'governed write evidence timestamps invalid',
@@ -779,6 +854,7 @@ describe('direct maintained-source completeness', () => {
     } finally {
       clock.mockRestore();
     }
+
     expect(() =>
       validateGovernedWriteRequest(
         timeRequest({ issued_at: new Date(now + 120_000).toISOString() }, unchangedApproval),
@@ -851,6 +927,7 @@ describe('direct maintained-source completeness', () => {
       resourceProject: projectBinding.project_id,
       registryHash: project.registry_hash,
     };
+
     const actualHash = expectReturned(() => computeWriteOperationHash(input));
     const expectedHash = expectReturned(() => canonicalJsonDigest({ ...input, action: 'write' }));
     assert.equal(typeof actualHash, 'string', 'operation hash must be a string');
@@ -867,6 +944,7 @@ describe('direct maintained-source completeness', () => {
     const request = expectReturned(() => buildGovernedWriteRequest(fixture.intent, fixture.receipt!, fixture.approval));
     assert.ok(request !== null && typeof request === 'object', 'governed write builder must return an object');
     const authorization = { ...request.authorization, tenant: 'foreign-tenant', resourceTenant: 'another-tenant' };
+
     const operationHash = expectReturned(() =>
       computeWriteOperationHash({
         operation: request.operation,
@@ -880,25 +958,33 @@ describe('direct maintained-source completeness', () => {
         registryHash: authorization.registry_hash,
       }),
     );
+
     const captured = {
       ...request,
       authorization: { ...authorization, operation_hash: operationHash },
       approval: { ...request.approval, operation_hash: operationHash },
     };
+
     let reads = 0;
+
     const changing = new Proxy(captured, {
       get(target, key, receiver) {
         reads++;
+
         if (key === 'authorization') return request.authorization;
+
         if (key === 'approval') return request.approval;
         const result: unknown = Reflect.get(target, key, receiver);
+
         return result;
       },
     });
+
     expect(() => validateGovernedWriteRequest(changing)).toThrow(
       'authorization resource is outside the principal tenant/project scope',
     );
     expect(reads).toBe(0);
+
     const invalidIntent = new Proxy(
       {
         ...fixture.intent,
@@ -907,12 +993,15 @@ describe('direct maintained-source completeness', () => {
       {
         get(target, key, receiver) {
           reads++;
+
           if (key === 'authorization') return fixture.intent.authorization;
           const result: unknown = Reflect.get(target, key, receiver);
+
           return result;
         },
       },
     );
+
     expect(() => validateGovernedWriteIntent(invalidIntent)).toThrow(/governed write intent rejected/);
     expect(reads).toBe(0);
   });
@@ -922,14 +1011,18 @@ describe('direct maintained-source completeness', () => {
     const payload = { ...fixture.intent.payload };
     const target = { ...fixture.intent, payload };
     let reads = 0;
+
     const changing = new Proxy(target, {
       get(object, key, receiver) {
         reads++;
+
         if (key === 'payload') return { live: 'different' };
         const result: unknown = Reflect.get(object, key, receiver);
+
         return result;
       },
     });
+
     const validated = expectReturned(() => validateGovernedWriteIntent(changing));
     expect(reads).toBe(0);
     expect(validated).not.toBe(changing);
@@ -945,17 +1038,21 @@ describe('direct maintained-source completeness', () => {
     const fixture = createGovernedEvidenceFixture(project, Date.now(), expectReturned);
     const valid = fixture.authorizationRequest(fixture.operationHash);
     let reads = 0;
+
     const changing = new Proxy(
       { ...valid, principal: '' },
       {
         get(target, key, receiver) {
           reads++;
+
           if (key === 'principal') return valid.principal;
           const result: unknown = Reflect.get(target, key, receiver);
+
           return result;
         },
       },
     );
+
     expect(() => validateAuthorizationRequest(changing)).toThrow(/authorization request rejected/);
     expect(reads).toBe(0);
   });
@@ -964,23 +1061,29 @@ describe('direct maintained-source completeness', () => {
     const fixture = createGovernedEvidenceFixture(project, Date.now(), expectReturned);
     assert.ok(fixture.receipt);
     let changed = false;
+
     const approval = new Proxy(fixture.intent.approval, {
       getOwnPropertyDescriptor(target, key) {
         const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+
         if (key === 'expires_at') changed = true;
+
         return descriptor;
       },
     });
+
     const changing = new Proxy(
       { ...fixture.intent, approval },
       {
         get(target, key, receiver) {
           if (key === 'authorization' && changed) return { ...fixture.intent.authorization, action: 'approve' };
           const result: unknown = Reflect.get(target, key, receiver);
+
           return result;
         },
       },
     );
+
     const request = expectReturned(() => buildGovernedWriteRequest(changing, fixture.receipt!, fixture.approval));
     expect(request.authorization.action).toBe('write');
     expect(changed).toBe(true);

@@ -10,5 +10,7 @@ function denySymlink(): never {
 
 const guardedPromises = { ...promises, symlink: denySymlink };
 const guardedFs = { ...fs, symlinkSync: denySymlink, symlink: denySymlink, promises: guardedPromises };
+
 await mock.module('node:fs', () => ({ ...guardedFs, default: guardedFs }));
+
 await mock.module('node:fs/promises', () => ({ ...guardedPromises, default: guardedPromises }));

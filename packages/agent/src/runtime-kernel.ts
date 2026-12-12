@@ -6,7 +6,9 @@ import {
   workflowAttemptReceiptSchema,
   type WorkExecutionContext,
 } from './orchestration/workflow-session-reservation-contract.js';
+
 export type { WorkExecutionContext } from './orchestration/workflow-session-reservation-contract.js';
+
 import z from 'zod';
 import { workflowApprovalConsumptionRecordSchema } from './governance/workflow-approval-consumption-contract.js';
 import type {
@@ -62,7 +64,9 @@ import {
   type VerifiedApprovalEvidence,
 } from './contracts/public-ingress.js';
 import { safeWorkflowOwnedPath, type RuntimeEnvelopeRevisionBinding } from './contracts/envelopes.js';
+
 export { safeWorkflowOwnedPath } from './contracts/envelopes.js';
+
 import type { EvaluationResult } from './governance/operation-policy.js';
 import {
   defaultRuntimeClock,
@@ -73,6 +77,7 @@ import {
   type RuntimeTimingOptions,
   type RuntimeTimingSink,
 } from './runtime-timing.js';
+
 const hostBrand: unique symbol = Symbol('candidate-runtime-kernel-host');
 const trustedHosts = new WeakSet<object>();
 const hostBindings = new WeakMap<object, RuntimeKernelHostBindings>();
@@ -85,10 +90,12 @@ const trustedHostLauncherBindings = new WeakMap<object, TrustedHostCompositionIn
 const composingTrustedHostLauncherCapabilities = new WeakSet<object>();
 const workflowExecutionBrand: unique symbol = Symbol('host-workflow-execution');
 const workflowExecutors = new WeakMap<object, (request: WorkflowAssignmentRequest) => Promise<unknown>>();
+
 const workflowSessionRetirers = new WeakMap<
   object,
   (request: InterruptedSourceRetirementRequest) => Promise<InterruptedSourceRetirementResult>
 >();
+
 export interface WorkflowSessionReservation {
   readonly schema: 'WorkflowSessionReservation/v1';
   readonly request: WorkflowAssignmentRequest;
@@ -98,18 +105,22 @@ export interface WorkflowSessionReservation {
   readonly approvalAction: WorkflowApprovalAction | null;
   readonly authorization: WorkflowAttemptApprovalAuthorization | null;
 }
+
 const workflowSessionReservers = new WeakMap<
   object,
   (request: WorkflowAssignmentRequest) => Promise<WorkflowSessionReservation>
 >();
+
 const workflowSessionCompleters = new WeakMap<
   object,
   (reservation: WorkflowSessionReservation, observed: unknown) => Promise<void>
 >();
+
 const workflowPreparers = new WeakMap<
   object,
   (request: WorkflowPreparationRequest) => Promise<PreparedWorkflowExecution>
 >();
+
 export interface WorkExecutionContextRequest {
   readonly authentication: Readonly<TrustedHostAuthentication>;
   readonly project: ProjectContext;
@@ -122,6 +133,7 @@ export interface WorkExecutionContextRequest {
 
 function workContextAuthorityDigest(context: WorkExecutionContext): string {
   const lease = context.permit.lease;
+
   return canonicalJsonDigest({
     binding: context.binding,
     lease: {
@@ -184,7 +196,9 @@ export async function prepareWorkflowExecution(
     Object.keys(request).length === keys.length && keys.every((key) => Object.hasOwn(request, key)),
     'workflow preparation request fields are invalid',
   );
+
   for (const key of keys) requireTrustedHostText(request[key as keyof WorkflowPreparationRequest], 'workflow ' + key);
+
   return prepare!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowPreparationRequest);
 }
 
@@ -216,9 +230,11 @@ export async function dispatchWorkflowAssignment(
 ): Promise<unknown> {
   const executor =
     capability !== null && typeof capability === 'object' ? workflowExecutors.get(capability) : undefined;
+
   requireCondition(executor !== undefined, 'workflow execution requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
   const snapshot = freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowAssignmentRequest;
+
   return executor!(snapshot);
 }
 
@@ -229,8 +245,10 @@ export async function reserveWorkflowAssignmentForSession(
 ): Promise<WorkflowSessionReservation> {
   const reserve =
     capability !== null && typeof capability === 'object' ? workflowSessionReservers.get(capability) : undefined;
+
   requireCondition(reserve !== undefined, 'workflow session reservation requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
+
   return reserve!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowAssignmentRequest);
 }
 
@@ -242,6 +260,7 @@ export async function completeWorkflowAssignmentForSession(
 ): Promise<void> {
   const complete =
     capability !== null && typeof capability === 'object' ? workflowSessionCompleters.get(capability) : undefined;
+
   requireCondition(complete !== undefined, 'workflow session completion requires an opaque host capability');
   assertCanonicalJsonValue(reservation, '$');
   assertCanonicalJsonValue(observed, '$');
@@ -255,17 +274,21 @@ export async function retireInterruptedSourceOwnerForSession(
 ): Promise<InterruptedSourceRetirementResult> {
   const retire =
     capability !== null && typeof capability === 'object' ? workflowSessionRetirers.get(capability) : undefined;
+
   requireCondition(retire !== undefined, 'interrupted Source retirement requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
+
   return retire!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as InterruptedSourceRetirementRequest);
 }
 
 export interface RuntimeKernelHost {
   readonly [hostBrand]: true;
 }
+
 export interface RuntimeKernelHostAuthenticationProof {
   readonly [hostAuthenticationProofBrand]: true;
 }
+
 export interface RuntimeKernelHostBindings {
   readonly governanceCapability?: HostGovernanceCapability;
   readonly repositoryRoot: string;
@@ -288,6 +311,7 @@ export interface RuntimeKernelHostBindings {
   readonly clock?: RuntimeClock;
   readonly timingSink?: RuntimeTimingSink;
 }
+
 export interface RuntimeKernel {
   readonly schema: 'RuntimeKernel/v1';
   readonly repositoryRoot: string;
@@ -301,6 +325,7 @@ function requireCondition(condition: boolean, message: string): asserts conditio
   if (!condition) throw new Error(message);
 }
 /** Preserve the failed operation and its owned recovery transition. */
+
 async function withWorkflowFailureCleanup<T>(
   validate: () => Promise<T>,
   cleanup: () => Promise<unknown>,
@@ -312,30 +337,38 @@ async function withWorkflowFailureCleanup<T>(
     try {
       await cleanup();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], message);
+      throw new AggregateError([error, cleanupError], message, { cause: cleanupError });
     }
+
     throw error;
   }
 }
+
 function text(value: unknown, label: string): asserts value is string {
   requireCondition(typeof value === 'string' && value.trim().length > 0, label + ' is required');
 }
+
 export function assertRuntimeConfigUnchanged(config: AgentRuntimeConfig, initialDigest: string): void {
   requireCondition(runtimeConfigDigest(config) === initialDigest, 'runtime configuration changed after composition');
 }
+
 export function readStableRuntimeConfig(repositoryRoot: string, initialDigest: string): AgentRuntimeConfig {
   const config = loadRuntimeConfig(repositoryRoot);
   assertRuntimeConfigUnchanged(config, initialDigest);
+
   return config;
 }
 /** @internal Test-only adapter; deliberately not re-exported by src/index.ts. */
+
 export function compareRuntimeKernelRepositoryRoots(left: string, right: string): boolean {
   const normalizedLeft = requireAbsoluteRepositoryRoot(left);
   const normalizedRight = requireAbsoluteRepositoryRoot(right);
+
   return process.platform === 'win32'
     ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
     : normalizedLeft === normalizedRight;
 }
+
 function timedFacadeCall<T>(
   operation: RuntimeTimingOperation,
   action: () => T | Promise<T>,
@@ -343,6 +376,7 @@ function timedFacadeCall<T>(
 ): Promise<T> {
   return invokeTimed(operation, action, timing);
 }
+
 function requireConfiguredKernelOperation(
   config: AgentRuntimeConfig,
   id: RuntimeTimingOperation | 'selectWorkflow',
@@ -361,6 +395,7 @@ function requireConfiguredKernelOperation(
     'configured kernel operation is unavailable: ' + id,
   );
 }
+
 function validateHostBindings(bindings: RuntimeKernelHostBindings): string {
   requireCondition(bindings !== null && typeof bindings === 'object', 'runtime kernel host bindings are required');
   text(bindings.repositoryRoot, 'runtime kernel host repository root');
@@ -381,6 +416,7 @@ function validateHostBindings(bindings: RuntimeKernelHostBindings): string {
   requireCondition(typeof bindings.verifyApproval === 'function', 'runtime kernel host approval verifier is required');
   requireCondition(typeof bindings.runtimeRevision === 'function', 'runtime kernel host revision provider is required');
   requireCondition(typeof bindings.casWriter === 'function', 'runtime kernel host CAS writer is required');
+
   return repositoryRoot;
 }
 
@@ -391,28 +427,35 @@ function requireTestOnlyIssuer(): void {
     'test-only trusted host issuer is unavailable outside a test process',
   );
 }
+
 function issueHost(bindings: RuntimeKernelHostBindings): RuntimeKernelHost {
   const repositoryRoot = validateHostBindings(bindings);
   const host = Object.freeze({ [hostBrand]: true }) as RuntimeKernelHost;
   trustedHosts.add(host);
   hostBindings.set(host, Object.freeze({ ...bindings, repositoryRoot }));
+
   return host;
 }
 
 /** Internal composition-root proof issuer; deliberately not re-exported by src/index.ts. */
 function issueRuntimeKernelHostProof(bindings: RuntimeKernelHostBindings): RuntimeKernelHostAuthenticationProof {
   const repositoryRoot = validateHostBindings(bindings);
+
   const proof = Object.freeze({
     [hostAuthenticationProofBrand]: true,
   }) as RuntimeKernelHostAuthenticationProof;
+
   trustedHostAuthenticationProofs.add(proof);
   hostAuthenticationProofBindings.set(proof, Object.freeze({ ...bindings, repositoryRoot }));
+
   return proof;
 }
+
 export function createRuntimeKernelHostProofForCompositionRoot(
   bindings: RuntimeKernelHostBindings,
 ): RuntimeKernelHostAuthenticationProof {
   requireTestOnlyIssuer();
+
   return issueRuntimeKernelHostProof(bindings);
 }
 
@@ -423,6 +466,7 @@ function hostBindingsFromAuthenticationProof(proof: unknown): RuntimeKernelHostB
   );
   const bindings = hostAuthenticationProofBindings.get(proof as object);
   requireCondition(bindings !== undefined, 'runtime kernel host authentication proof is invalid');
+
   return bindings as RuntimeKernelHostBindings;
 }
 
@@ -432,6 +476,7 @@ function stageRuntimeKernelHostFromProof(proof: RuntimeKernelHostAuthenticationP
 } {
   const proofObject = proof as object;
   const bindings = hostBindingsFromAuthenticationProof(proof);
+
   return Object.freeze({ proofObject, host: issueHost(bindings) });
 }
 
@@ -450,17 +495,21 @@ function discardStagedRuntimeKernelHost(proofObject: object, host: RuntimeKernel
 export function createRuntimeKernelHostWithProof(proof: RuntimeKernelHostAuthenticationProof): RuntimeKernelHost {
   const staged = stageRuntimeKernelHostFromProof(proof);
   consumeStagedRuntimeKernelHostProof(staged.proofObject);
+
   return staged.host;
 }
 
 /** Internal raw issuer for source-level composition and boundary tests; not a package-root export. */
 export function createRuntimeKernelHost(bindings: RuntimeKernelHostBindings): RuntimeKernelHost {
   requireTestOnlyIssuer();
+
   return issueHost(bindings);
 }
+
 export function isRuntimeKernelHost(value: unknown): value is RuntimeKernelHost {
   return typeof value === 'object' && value !== null && trustedHosts.has(value);
 }
+
 function governanceProjectContext(
   current: () => Promise<AgentRuntimeConfig>,
   root: string,
@@ -468,20 +517,24 @@ function governanceProjectContext(
 ): () => Promise<ProjectContext> {
   return async () => loadProjectSetContext(root, await current(), bindings.repositoryId, bindings.projectIds);
 }
+
 function identityResolver(
   bindings: RuntimeKernelHostBindings,
   project: () => Promise<ProjectContext>,
 ): GovernanceBindings['resolveIdentity'] {
   return async (intent) => {
     const context = await project();
+
     if (
       context.repository_id !== intent.authorization.tenant ||
       !context.project_ids.includes(intent.authorization.project)
     )
       return null;
+
     return bindings.resolveIdentity(intent, context);
   };
 }
+
 async function createGovernanceBindings(
   root: string,
   initial: AgentRuntimeConfig,
@@ -491,6 +544,7 @@ async function createGovernanceBindings(
 ): Promise<GovernanceBindings> {
   if (bindings.governanceCapability === undefined) requireTestOnlyIssuer();
   const reservationRoot = path.join(root, initial.control.work_root, 'runtime-reservations');
+
   return {
     repositoryRoot: root,
     resolveProjectContext: project,
@@ -503,6 +557,7 @@ async function createGovernanceBindings(
         : createHostOperationReservationStore(bindings.governanceCapability),
     casWriter: (request, context) => {
       assertRuntimeConfigUnchanged(loadRuntimeConfig(root), initialDigest);
+
       return bindings.casWriter(request, context);
     },
     assertRuntimeConfigCurrent: () => assertRuntimeConfigUnchanged(loadRuntimeConfig(root), initialDigest),
@@ -548,13 +603,16 @@ export function createRuntimeKernelSourcePreflightPolicySession(
     'configured Edictum workflow differs from the current Host request',
   );
   const assertCurrent = (): void => assertRuntimeConfigUnchanged(loadRuntimeConfig(root), expectedConfigDigest);
+
   return Object.freeze({ config, authorizeProject, workflow, assertCurrent });
 }
 
 function hostTimingFor(host: RuntimeKernelHost): RuntimeTimingOptions {
   const bindings = hostBindings.get(host as object)!;
+
   return { clock: bindings.clock ?? defaultRuntimeClock(), sink: bindings.timingSink ?? defaultRuntimeTimingSink() };
 }
+
 export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeKernelHost): Promise<RuntimeKernel> {
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
   requireCondition(trustedHosts.has(host as object), 'runtime kernel requires an opaque host capability');
@@ -564,22 +622,28 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
     'runtime kernel host is bound to a different repository root',
   );
   const hostTiming = hostTimingFor(host);
+
   return timedFacadeCall(
     'createRuntimeKernel',
     async () => {
       const initial = loadRuntimeConfig(root);
       const initialDigest = runtimeConfigDigest(initial);
+
       const timing: RuntimeTimingOptions = Object.freeze({
         ...hostTiming,
         thresholdMs: initial.timing.threshold_ms,
         optimizationReason: initial.timing.optimization_reason,
       });
+
       const current = async (): Promise<AgentRuntimeConfig> => readStableRuntimeConfig(root, initialDigest);
       const project = governanceProjectContext(current, root, bindings);
+
       const controlKernel = createCompositionRootControlKernel(
         await createGovernanceBindings(root, initial, initialDigest, bindings, project),
       );
+
       const guard = createGovernanceGuard(controlKernel);
+
       return Object.freeze({
         schema: 'RuntimeKernel/v1' as const,
         repositoryRoot: root,
@@ -589,6 +653,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
             async () => {
               const config = await current();
               requireConfiguredKernelOperation(config, 'readConfig', 'runtime.read', 'read-evidence', 'Code');
+
               return config;
             },
             timing,
@@ -604,6 +669,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
                 'read-evidence',
                 'Code',
               );
+
               return project();
             },
             timing,
@@ -621,6 +687,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
               );
               const result = await evaluateGovernance(guard, tool, args);
               await current();
+
               return result;
             },
             timing,
@@ -636,6 +703,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
                 'source-write',
                 'Runtime',
               );
+
               return runGovernedWrite(guard, input);
             },
             timing,
@@ -645,6 +713,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
     hostTiming,
   );
 }
+
 export type TrustedHostOperation = 'runtime.read' | 'runtime.write' | 'workflow';
 
 export interface TrustedHostLauncherCapability {
@@ -758,6 +827,7 @@ const trustedHostOperations = new Set<TrustedHostOperation>(['runtime.read', 'ru
 
 function requireTrustedHostText(value: unknown, label: string): string {
   requireCondition(typeof value === 'string' && value.trim().length > 0, label + ' is required');
+
   return value as string;
 }
 
@@ -787,6 +857,7 @@ function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Rea
       value.permittedOperations.every((operation) => trustedHostOperations.has(operation)),
     'trusted host permitted operations are invalid',
   );
+
   return Object.freeze({
     schema: 'TrustedHostAuthentication/v1' as const,
     repositoryRoot,
@@ -802,6 +873,7 @@ function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Rea
 function requireWorkflowAttemptShape(attempts: TrustedHostServices['workflowAttempts']): void {
   if (attempts === undefined) return;
   requireCondition(attempts !== null && typeof attempts === 'object', 'trusted attempt persistence service is invalid');
+
   for (const method of [
     'claimWorkflowAssignment',
     'completeWorkflowAttempt',
@@ -809,6 +881,7 @@ function requireWorkflowAttemptShape(attempts: TrustedHostServices['workflowAtte
     'abortUnstartedWorkflowAttempt',
   ] as const)
     requireCondition(typeof attempts[method] === 'function', 'trusted attempt persistence service is invalid');
+
   for (const method of [
     'claimWorkflowAssignmentWithApproval',
     'beginWorkflowAttemptEffect',
@@ -841,6 +914,7 @@ function snapshotWorkflowAttempts(
   attempts: TrustedHostServices['workflowAttempts'],
 ): TrustedHostServices['workflowAttempts'] {
   if (attempts === undefined) return undefined;
+
   return Object.freeze({
     ...definedTrustedHostProperties([['governanceCapability', attempts.governanceCapability]]),
     reconciliationPrincipal: attempts.reconciliationPrincipal,
@@ -909,10 +983,12 @@ function requireTrustedHostServices(value: TrustedHostServices): Readonly<Truste
   requireCondition(typeof value.runtimeRevision === 'function', 'trusted host revision service is required');
   requireCondition(typeof value.casWriter === 'function', 'trusted host CAS service is required');
   const attempts = value.workflowAttempts;
+
   if (value.governanceCapability !== undefined) requireHostGovernanceCapability(value.governanceCapability);
   requireWorkflowAttemptShape(attempts);
   requireWorkflowAttemptOwner(attempts, value.governanceCapability);
   requireMigrationRebindVerifierShape(value.migrationRebindVerifier);
+
   if (attempts?.reconciliationPrincipal !== undefined)
     requireTrustedHostText(attempts.reconciliationPrincipal, 'trusted reconciliation principal');
   requireOptionalTrustedHostFunction(
@@ -925,11 +1001,13 @@ function requireTrustedHostServices(value: TrustedHostServices): Readonly<Truste
     'trusted workflow result validator is invalid',
   );
   requireOptionalTrustedHostFunction(value.resolveWorkflowWorkItem, 'trusted host work item resolver is invalid');
+
   return snapshotTrustedHostServices(value);
 }
 
 function snapshotTrustedHostCompositionInput(input: TrustedHostCompositionInput): TrustedHostCompositionInput {
   requireCondition(input !== null && typeof input === 'object', 'trusted host launcher input is required');
+
   return Object.freeze({
     authentication: requireTrustedHostAuthentication(input.authentication),
     services: requireTrustedHostServices(input.services),
@@ -941,6 +1019,7 @@ function issueTrustedHostLauncherCapability(input: TrustedHostCompositionInput):
   const capability = Object.freeze({ [trustedHostLauncherBrand]: true }) as TrustedHostLauncherCapability;
   trustedHostLauncherCapabilities.add(capability);
   trustedHostLauncherBindings.set(capability, bindings);
+
   return capability;
 }
 
@@ -949,6 +1028,7 @@ export function createTestTrustedHostLauncherCapability(
   input: TrustedHostCompositionInput,
 ): TrustedHostLauncherCapability {
   requireTestOnlyIssuer();
+
   return issueTrustedHostLauncherCapability(input);
 }
 
@@ -965,10 +1045,12 @@ export function requireLiveLocalSessionAdmission(input: {
   const work = state.work;
   const lease = work?.lease;
   const ticket = state.ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
   const claim = state.ledger?.claims.find(
     (entry) =>
       entry.ticket_id === lease?.ticket_id && entry.thread_id === nativeSessionHandle && entry.status === 'active',
   );
+
   const resources = ticket?.exclusive_resources.filter((resource) => resource.startsWith('file:')) ?? [];
   requireCondition(
     Boolean(
@@ -1000,12 +1082,14 @@ export function requireLiveLocalSessionAdmission(input: {
     ),
     'local workflow admission or exact-path lease is stale',
   );
+
   return state;
 }
 
 function requireLocalSessionHandle(value: unknown): string {
   const handle = requireTrustedHostText(value, 'native session handle');
   requireCondition(handle.length <= 256 && !/\p{Cc}/u.test(handle), 'native session handle is invalid');
+
   return handle;
 }
 
@@ -1032,6 +1116,7 @@ export async function createTrustedLocalSessionComposition(input: {
   );
   const project = loadProjectSetContext(root, config, input.repositoryId, input.projectIds);
   const admitted = input.admittedWork;
+
   const identity: WorkIdentity | null =
     admitted === undefined
       ? null
@@ -1041,9 +1126,11 @@ export async function createTrustedLocalSessionComposition(input: {
           integrations_digest: project.integrations_digest,
           work_id: admitted.workId,
         };
+
   const requireLiveAdmission = (workId: string): HostStateSnapshot => {
     if (identity === null || admitted === undefined || workId !== identity.work_id)
       throw new Error('local workflow work item is not the admitted work');
+
     return requireLiveLocalSessionAdmission({
       repositoryRoot: root,
       identity,
@@ -1051,6 +1138,7 @@ export async function createTrustedLocalSessionComposition(input: {
       nativeSessionHandle: handle,
     });
   };
+
   if (admitted !== undefined) {
     requireCondition(
       input.services.governanceCapability === admitted.store.governanceCapability &&
@@ -1059,6 +1147,7 @@ export async function createTrustedLocalSessionComposition(input: {
     );
     requireLiveAdmission(admitted.workId);
   }
+
   const authentication: TrustedHostAuthentication = {
     schema: 'TrustedHostAuthentication/v1',
     repositoryRoot: root,
@@ -1070,7 +1159,9 @@ export async function createTrustedLocalSessionComposition(input: {
     permittedOperations:
       admitted === undefined ? ['runtime.read', 'workflow'] : ['runtime.read', 'runtime.write', 'workflow'],
   };
+
   const approvalStoreId = deriveTrustedWorkflowStoreId(authentication, project, config);
+
   const services: TrustedHostServices =
     admitted === undefined
       ? input.services
@@ -1081,10 +1172,12 @@ export async function createTrustedLocalSessionComposition(input: {
             reconciliationPrincipal: admitted.store.reconciliationPrincipal,
             claimWorkflowAssignment: (invocation, requestDigest) => {
               requireLiveAdmission(invocation.workItem.id);
+
               return admitted.store.claimWorkflowAssignment(invocation, requestDigest);
             },
             claimWorkflowAssignmentWithApproval: (invocation, requestDigest, action) => {
               requireLiveAdmission(invocation.workItem.id);
+
               return admitted.store.claimWorkflowAssignmentWithApproval(
                 invocation,
                 requestDigest,
@@ -1094,50 +1187,62 @@ export async function createTrustedLocalSessionComposition(input: {
             },
             beginWorkflowAttemptEffect: (authorization) => {
               requireLiveAdmission(authorization.receipt.identity.work_id);
+
               return admitted.store.beginWorkflowAttemptEffect(authorization);
             },
             completeWorkflowAttemptWithApproval: (authorization, result) => {
               requireLiveAdmission(authorization.receipt.identity.work_id);
+
               return admitted.store.completeWorkflowAttemptWithApproval(authorization, result);
             },
             completeWorkflowAttempt: (receipt, result) => {
               requireLiveAdmission(receipt.identity.work_id);
+
               return admitted.store.completeWorkflowAttempt(receipt, result);
             },
             markWorkflowAttemptUncertain: (receipt) => {
               requireLiveAdmission(receipt.identity.work_id);
+
               return admitted.store.markWorkflowAttemptUncertain(receipt);
             },
             abortUnstartedWorkflowAttempt: (receipt) => {
               requireLiveAdmission('receipt' in receipt ? receipt.receipt.identity.work_id : receipt.identity.work_id);
+
               return admitted.store.abortUnstartedWorkflowAttempt(receipt);
             },
             retireInterruptedSourceOwner: (request) => admitted.store.retireInterruptedSourceOwner(request),
           },
           resolveWorkflowWorkItem: (workId, context) => {
             requireLiveAdmission(workId);
+
             return input.services.resolveWorkflowWorkItem?.(workId, context);
           },
           resolveWorkExecutionContext: async (request) => {
             const live = requireLiveAdmission(request.workItem.id);
             const context = await input.services.resolveWorkExecutionContext?.(request, live);
+
             if (live.work!.lifecycle.assurance.correction_count > 0 && typeof context === 'object' && context !== null)
               localCorrectiveWorkContexts.set(context, live);
+
             return context;
           },
           dispatchWorkflowAssignment: (invocation) => {
             requireLiveAdmission(invocation.workItem.id);
+
             return input.services.dispatchWorkflowAssignment?.(invocation);
           },
           validateWorkflowAssignmentResult: (invocation, result) => {
             requireLiveAdmission(invocation.workItem.id);
+
             return input.services.validateWorkflowAssignmentResult?.(invocation, result);
           },
         };
+
   const capability = issueTrustedHostLauncherCapability({
     authentication,
     services,
   });
+
   return createTrustedHostComposition(capability);
 }
 
@@ -1148,6 +1253,7 @@ function launcherBindingsFromCapability(value: unknown): TrustedHostCompositionI
   );
   const bindings = trustedHostLauncherBindings.get(value as object);
   requireCondition(bindings !== undefined, 'trusted host launcher capability is invalid');
+
   return bindings as TrustedHostCompositionInput;
 }
 
@@ -1179,6 +1285,7 @@ function wrapTrustedHostServices(
         'trusted host service context is not bound to authenticated context',
       );
       const resolved = await services.resolveIdentity(intent, context);
+
       if (resolved === null) return null;
       requireCondition(
         typeof resolved === 'object' &&
@@ -1188,6 +1295,7 @@ function wrapTrustedHostServices(
           resolved.registry_hash === project.registry_hash,
         'trusted host identity is not bound to authenticated context',
       );
+
       return resolved;
     },
     verifyApproval: (approval: ApprovalEvidence, operationHash: string, authorization: AuthorizationReceipt) => {
@@ -1197,14 +1305,17 @@ function wrapTrustedHostServices(
           authentication.projectIds.includes(authorization.project),
         'trusted host authorization is not bound to authenticated context',
       );
+
       return services.verifyApproval(approval, operationHash, authorization);
     },
     runtimeRevision: () => {
       requireTrustedHostOperation(authentication, 'runtime.write');
+
       return services.runtimeRevision();
     },
     casWriter: (request: GovernedWriteRequest, context: GovernedWriteCommitContext) => {
       requireTrustedHostOperation(authentication, 'runtime.write');
+
       return services.casWriter(request, context);
     },
     ...(services.clock === undefined ? {} : { clock: services.clock }),
@@ -1220,6 +1331,7 @@ function checkedMigrationRebindIdentity(request: MigrationRebindRequest): WorkId
       typeof request.identity === 'object',
     'migration rebind identity is invalid',
   );
+
   return request.identity;
 }
 
@@ -1248,15 +1360,18 @@ function bindMigrationRebindVerifier(
   services: TrustedHostServices,
 ): MigrationRebindVerifier | null {
   const verifier = services.migrationRebindVerifier;
+
   if (verifier === undefined) return null;
   requireTrustedHostOperation(authentication, 'runtime.write');
   requireCondition(verifier.principal === authentication.principal, 'migration rebind principal is not authenticated');
+
   return Object.freeze({
     principal: authentication.principal,
     verify: (request: MigrationRebindRequest, state: HostStateSnapshot) => {
       const identity = checkedMigrationRebindIdentity(request);
       requireAuthenticatedMigrationIdentity(identity, authentication);
       requirePersistedMigrationIdentity(identity, state);
+
       return verifier.verify(request, state);
     },
   });
@@ -1268,18 +1383,22 @@ function restrictTrustedRuntimeKernel(kernel: RuntimeKernel, authentication: Tru
     repositoryRoot: kernel.repositoryRoot,
     readConfig: () => {
       requireTrustedHostOperation(authentication, 'runtime.read');
+
       return kernel.readConfig();
     },
     readProjectContext: () => {
       requireTrustedHostOperation(authentication, 'runtime.read');
+
       return kernel.readProjectContext();
     },
     evaluateGovernance: (tool: 'runtime.read' | 'runtime.write', args: unknown) => {
       requireTrustedHostOperation(authentication, tool);
+
       return kernel.evaluateGovernance(tool, args);
     },
     runGovernedWrite: (input: unknown) => {
       requireTrustedHostOperation(authentication, 'runtime.write');
+
       return kernel.runGovernedWrite(input);
     },
   });
@@ -1301,6 +1420,7 @@ function deriveTrustedWorkflowStoreId(
     configDigest: runtimeConfigDigest(config),
     registryHash: project.registry_hash,
   });
+
   return 'trusted-' + bindingDigest.slice(0, 32);
 }
 
@@ -1317,10 +1437,12 @@ function requireWorkflowAssignmentRequest(request: WorkflowAssignmentRequest): v
     'workContextDigest',
     'input',
   ];
+
   requireCondition(
     Object.keys(request).length === keys.length && Object.keys(request).every((key) => keys.includes(key)),
     'workflow assignment request fields are invalid',
   );
+
   for (const key of ['repositoryRoot', 'configDigest', 'teamId', 'workflowId', 'stageId', 'workItemId'] as const)
     requireTrustedHostText(request[key], 'workflow ' + key);
   requireCondition(
@@ -1397,6 +1519,7 @@ function validateWorkExecutionContext(
       lease.active_resources.every((resource) => binding.allowed_resources.includes(resource)),
     'workflow live ownership lease is blocked, expired or incomplete',
   );
+
   if (sourceWriter)
     requireCondition(
       localCorrectiveHost
@@ -1422,8 +1545,10 @@ function assertWorkContextProgress(previous: WorkExecutionContext, current: Work
     workContextAuthorityDigest(previous) === workContextAuthorityDigest(current),
     'workflow work authority changed; explicit rebind required',
   );
+
   const before = previous.permit,
     after = current.permit;
+
   requireCondition(
     after.checkpoint_revision >= before.checkpoint_revision &&
       after.runtime_current_revision >= before.runtime_current_revision &&
@@ -1452,9 +1577,11 @@ function validateAttemptReceipt(
   const receipt = workflowAttemptReceiptSchema.parse(value);
   const { binding, permit } = invocation.workContext;
   const attempt = receipt.attempt;
+
   const permitVersionMatches =
     receipt.workVersion.revision === permit.checkpoint_revision &&
     receipt.workVersion.digest === permit.checkpoint_digest;
+
   requireCondition(
     receipt.identity.repository_id === binding.repository_id &&
       canonicalJsonDigest(receipt.identity.project_ids) === canonicalJsonDigest(binding.project_ids) &&
@@ -1479,6 +1606,7 @@ function validateAttemptReceipt(
       }),
     'workflow attempt identity invalid',
   );
+
   if (attempt.status !== 'completed')
     requireCondition(
       attempt.lease.ticket_id === permit.lease.ticket_id &&
@@ -1492,6 +1620,7 @@ function validateAttemptReceipt(
       : attempt.result === null && attempt.result_digest === null,
     'workflow attempt result binding invalid',
   );
+
   if (attempt.reconciliation) {
     const authorization = attempt.reconciliation;
     requireCondition(
@@ -1514,6 +1643,7 @@ function validateAttemptReceipt(
       'workflow reconciliation binding invalid',
     );
   } else requireCondition(attempt.status !== 'no_effect', 'workflow no-effect proof required');
+
   return freezeJsonValue(receipt) as WorkflowAttemptReceipt;
 }
 
@@ -1526,6 +1656,7 @@ function validateWorkflowApprovalTransition(
   const approval = workflowApprovalConsumptionRecordSchema.safeParse(value?.approval);
   const expectedStatus = phase === 'entry' ? 'commit_unknown' : 'applied';
   const message = `workflow approval ${phase} receipt invalid`;
+
   if (!approval.success || original.approval === null) throw new Error(message);
   const current: WorkflowApprovalConsumptionRecord = approval.data;
   const { status: _currentStatus, terminal_at: _currentTerminal, ...currentIdentity } = current;
@@ -1538,6 +1669,7 @@ function validateWorkflowApprovalTransition(
       (phase !== 'entry' || canonicalJsonDigest(value.receipt) === canonicalJsonDigest(original.receipt)),
     message,
   );
+
   return freezeJsonValue(value);
 }
 
@@ -1564,6 +1696,7 @@ function issueWorkflowExecutionCapability(
   const validateResult = services.validateWorkflowAssignmentResult;
   const resolveContext = services.resolveWorkExecutionContext;
   const attempts = services.workflowAttempts;
+
   if (
     !trustedHostPermitted(authentication, 'workflow') ||
     !dispatch ||
@@ -1585,14 +1718,19 @@ function issueWorkflowExecutionCapability(
   const capability = Object.freeze({ [workflowExecutionBrand]: true }) as WorkflowExecutionCapability;
   const contexts = new Map<string, WorkExecutionContext>();
   let stateTail: Promise<unknown> = Promise.resolve();
+
   const serializeState = <T>(operation: () => Promise<T>): Promise<T> => {
     const pending = stateTail.then(operation);
     stateTail = pending.then(
       () => undefined,
-      () => undefined,
+      () => {
+        /* state tail never rejects so serialized operations continue after a failed one; callers receive the failure via the returned promise */ return undefined;
+      },
     );
+
     return pending;
   };
+
   const markUncertain = async (
     receipt: WorkflowAttemptReceipt,
     invocation: TrustedWorkflowAssignment,
@@ -1604,17 +1742,22 @@ function issueWorkflowExecutionCapability(
       requestDigest,
       attempts.reconciliationPrincipal,
     );
+
     requireMatchingTerminalAttempt(uncertain, receipt, 'uncertain', 'workflow uncertainty receipt invalid');
   };
+
   if (attempts?.retireInterruptedSourceOwner)
     workflowSessionRetirers.set(capability, (request) =>
       serializeState(async () => attempts.retireInterruptedSourceOwner!(request)),
     );
+
   const pinContext = (context: WorkExecutionContext) => {
     const previous = contexts.get(context.binding.lifecycle_work_id);
+
     if (previous) assertWorkContextProgress(previous, context);
     contexts.set(context.binding.lifecycle_work_id, context);
   };
+
   const resolve = async (
     request: WorkflowPreparationRequest,
     stageId: string | null = null,
@@ -1655,6 +1798,7 @@ function issueWorkflowExecutionCapability(
       resolveProviderWorkItemKind(current, workItem.provider, workItem.provider_type) === workItem.canonical_kind,
       'workflow work item kind binding is invalid',
     );
+
     const selected = selectWorkflow(current, {
       team: request.teamId,
       kind: workItem.canonical_kind,
@@ -1663,6 +1807,7 @@ function issueWorkflowExecutionCapability(
       risk_flags: workItem.risk_flags,
       labels: workItem.labels,
     });
+
     const rawContext = await resolveContext(
       freezeJsonValue({
         authentication,
@@ -1674,8 +1819,10 @@ function issueWorkflowExecutionCapability(
         assignmentIndex,
       }),
     );
+
     assertCanonicalJsonValue(rawContext, '$');
     const parsedWorkContext = workExecutionContextSchema.parse(rawContext);
+
     const workContext = freezeJsonValue({
       ...parsedWorkContext,
       binding: {
@@ -1685,10 +1832,12 @@ function issueWorkflowExecutionCapability(
         integrations_digest: currentProject.integrations_digest,
       },
     });
+
     const reboundWorkContext = freezeJsonValue({
       ...workContext,
       permit: { ...workContext.permit, context_digest: canonicalJsonDigest(workContext.binding) },
     });
+
     validateWorkExecutionContext(
       reboundWorkContext,
       authentication,
@@ -1703,7 +1852,9 @@ function issueWorkflowExecutionCapability(
         (() => {
           const assignment = current.workflows[selected.workflow_id]?.stages.find((stage) => stage.id === stageId)
             ?.assignments[assignmentIndex];
+
           const profile = assignment && current.agents.profiles[assignment.profile];
+
           return Boolean(
             profile?.mutation_scope === 'repository_source' &&
             current.agents.tool_policies[profile.tools_policy]?.source_write,
@@ -1712,6 +1863,7 @@ function issueWorkflowExecutionCapability(
       typeof rawContext === 'object' && rawContext !== null ? localCorrectiveWorkContexts.get(rawContext) : undefined,
     );
     readStableRuntimeConfig(root, configDigest);
+
     return {
       current,
       currentProject,
@@ -1721,10 +1873,12 @@ function issueWorkflowExecutionCapability(
       workContext: reboundWorkContext,
     };
   };
+
   workflowPreparers.set(capability, async (request) => {
     return serializeState(async () => {
       const resolved = await resolve(request);
       pinContext(resolved.workContext);
+
       return freezeJsonValue({
         workItem: resolved.workItem,
         workItemDigest: canonicalJsonDigest(resolved.workItem),
@@ -1733,14 +1887,17 @@ function issueWorkflowExecutionCapability(
       });
     });
   });
+
   const reserveAssignment = async (request: WorkflowAssignmentRequest): Promise<WorkflowSessionReservation> =>
     serializeState(async () => {
       requireWorkflowAssignmentRequest(request);
+
       const { current, currentProject, operation, workItem, workflowId, workContext } = await resolve(
         request,
         request.stageId,
         request.assignmentIndex,
       );
+
       requireCondition(workflowId === request.workflowId, 'workflow work item route binding is invalid');
       requireCondition(
         canonicalJsonDigest(workItem) === request.workItemDigest,
@@ -1764,6 +1921,7 @@ function issueWorkflowExecutionCapability(
         (team!.stage_overrides[stage!.id] ?? team!.roles[assignment!.role]) === assignment!.profile,
         'workflow assignment profile binding is invalid',
       );
+
       for (const risks of [stage!.risk_flags, assignment!.risk_flags])
         requireCondition(
           !risks || risks.some((risk) => workItem.risk_flags.includes(risk)),
@@ -1771,18 +1929,21 @@ function issueWorkflowExecutionCapability(
         );
       const profile = current.agents.profiles[assignment!.profile]!;
       const toolPolicy = current.agents.tool_policies[profile.tools_policy]!;
+
       const protectedAction: WorkflowApprovalAction | null =
         profile.mutation_scope === 'repository_source'
           ? 'source.write'
           : stage!.kind === 'deliver' && toolPolicy.allowed_tools.includes('delivery.execute')
             ? 'delivery.execute'
             : null;
+
       const approvalAction =
         protectedAction !== null &&
         current.orchestration.mastra.hitl.enabled &&
         current.orchestration.mastra.hitl.approval_required_for.includes(protectedAction)
           ? protectedAction
           : null;
+
       if (approvalAction !== null)
         for (const method of [
           'claimWorkflowAssignmentWithApproval',
@@ -1797,13 +1958,16 @@ function issueWorkflowExecutionCapability(
       const roleInstruction = current.agents.role_instructions[assignment!.role];
       requireCondition(roleInstruction !== undefined, 'workflow role instruction is not configured');
       const roleInstructionDigest = canonicalJsonDigest(roleInstruction);
+
       if (profile.mutation_scope === 'repository_source') requireTrustedHostOperation(authentication, 'runtime.write');
+
       if (profile.mutation_scope === 'repository_source')
         requireCondition(
           workContext.binding.implementation_paths.length > 0,
           'source-writing assignment requires owned implementation paths',
         );
       pinContext(workContext);
+
       const invocation = freezeJsonValue({
         operation: operation!,
         authentication,
@@ -1822,7 +1986,9 @@ function issueWorkflowExecutionCapability(
         workContext,
         input: request.input,
       });
+
       readStableRuntimeConfig(root, configDigest);
+
       const requestDigest = canonicalJsonDigest({
         binding: workContext.binding,
         operation_digest: canonicalJsonDigest(operation!),
@@ -1831,14 +1997,18 @@ function issueWorkflowExecutionCapability(
         role_instruction_digest: roleInstructionDigest,
         input: request.input,
       });
+
       const authorization =
         approvalAction === null
           ? null
           : await attempts.claimWorkflowAssignmentWithApproval!(invocation, requestDigest, approvalAction);
+
       const claimed = authorization?.receipt ?? (await attempts.claimWorkflowAssignment(invocation, requestDigest));
+
       return withWorkflowFailureCleanup(
         async () => {
           const receipt = validateAttemptReceipt(claimed, invocation, requestDigest, attempts.reconciliationPrincipal);
+
           if (authorization !== null)
             requireCondition(
               receipt.attempt.status === 'completed'
@@ -1854,6 +2024,7 @@ function issueWorkflowExecutionCapability(
                 currentContext.workContext.permit.checkpoint_digest === receipt.workVersion.digest),
             'workflow attempt work version is not current',
           );
+
           const reservation: WorkflowSessionReservation = {
             schema: 'WorkflowSessionReservation/v1',
             request,
@@ -1863,7 +2034,9 @@ function issueWorkflowExecutionCapability(
             approvalAction,
             authorization,
           };
+
           parseWorkflowSessionReservationData(reservation);
+
           return freezeJsonValue(reservation);
         },
         async () => {
@@ -1875,13 +2048,16 @@ function issueWorkflowExecutionCapability(
         'Workflow reservation validation and abort failed',
       );
     });
+
   workflowSessionReservers.set(capability, async (request) => {
     const reserved = await reserveAssignment(request);
     requireCondition(
       reserved.receipt.attempt.status === 'started',
       'workflow session action was already completed or requires reconciliation',
     );
+
     if (reserved.approvalAction === null) return reserved;
+
     const entryAcknowledgement = await withWorkflowFailureCleanup(
       () =>
         serializeState(async () => {
@@ -1892,11 +2068,13 @@ function issueWorkflowExecutionCapability(
             'workflow approval context changed before native session issue',
           );
           pinContext(fresh.workContext);
+
           return attempts.beginWorkflowAttemptEffect!(reserved.authorization!);
         }),
       () => serializeState(async () => attempts.abortUnstartedWorkflowAttempt!(reserved.authorization!)),
       'Workflow effect entry and unstarted abort failed',
     );
+
     return withWorkflowFailureCleanup(
       async () =>
         freezeJsonValue({
@@ -1923,9 +2101,11 @@ function issueWorkflowExecutionCapability(
       reservation.requestDigest,
       attempts.reconciliationPrincipal,
     );
+
     const fresh = await serializeState(async () =>
       resolve(reservation.request, reservation.request.stageId, reservation.request.assignmentIndex),
     );
+
     requireCondition(
       canonicalJsonDigest(fresh.workItem) === reservation.request.workItemDigest &&
         workContextAuthorityDigest(fresh.workContext) === reservation.request.workContextDigest,
@@ -1938,12 +2118,16 @@ function issueWorkflowExecutionCapability(
         (result.status === 'reported_complete' || result.status === 'reported_failed'),
       'workflow native observation status is invalid',
     );
+
     if (result.status === 'reported_failed') {
       await markUncertain(reservation.receipt, reservation.invocation, reservation.requestDigest);
+
       return;
     }
+
     const invocation = freezeJsonValue({ ...reservation.invocation, attempt: reservation.receipt.attempt });
     await validateResult(invocation, observed);
+
     const completed =
       reservation.approvalAction === null
         ? await serializeState(async () => attempts.completeWorkflowAttempt(reservation.receipt, observed))
@@ -1954,12 +2138,14 @@ function issueWorkflowExecutionCapability(
             reservation.authorization!,
             'completion',
           ).receipt;
+
     const checked = validateAttemptReceipt(
       completed,
       reservation.invocation,
       reservation.requestDigest,
       attempts.reconciliationPrincipal,
     );
+
     requireMatchingTerminalAttempt(
       checked,
       reservation.receipt,
@@ -1975,6 +2161,7 @@ function issueWorkflowExecutionCapability(
     const { invocation, receipt, requestDigest, approvalAction, authorization } = await reserveAssignment(request);
     let snapshot: unknown;
     const dispatchedInvocation = freezeJsonValue({ ...invocation, attempt: receipt.attempt });
+
     if (receipt.attempt.status === 'completed') {
       snapshot = receipt.attempt.result;
     } else {
@@ -1982,6 +2169,7 @@ function issueWorkflowExecutionCapability(
       let entered = false;
       let activeAuthorization = authorization;
       let completed: WorkflowAttemptReceipt;
+
       try {
         if (approvalAction !== null) {
           await serializeState(async () => {
@@ -1997,6 +2185,7 @@ function issueWorkflowExecutionCapability(
           entered = true;
           activeAuthorization = validateWorkflowApprovalTransition(activeAuthorization, authorization!, 'entry');
         }
+
         const output = await dispatch(dispatchedInvocation);
         assertCanonicalJsonValue(output, '$');
         snapshot = freezeJsonValue(JSON.parse(JSON.stringify(output)));
@@ -2017,6 +2206,7 @@ function issueWorkflowExecutionCapability(
         );
       } catch (error) {
         let aborted = false;
+
         if (approvalAction !== null && !entered)
           try {
             await serializeState(async () => attempts.abortUnstartedWorkflowAttempt!(authorization!));
@@ -2024,6 +2214,7 @@ function issueWorkflowExecutionCapability(
           } catch {
             // The entry marker may have committed before acknowledgement; retain uncertainty.
           }
+
         if (!aborted)
           await withWorkflowFailureCleanup(
             async () => {
@@ -2034,6 +2225,7 @@ function issueWorkflowExecutionCapability(
           );
         throw error;
       }
+
       const current = await serializeState(async () => resolve(request, request.stageId, request.assignmentIndex));
       requireCondition(
         completed.attempt.reconciliation !== null ||
@@ -2048,6 +2240,7 @@ function issueWorkflowExecutionCapability(
         'workflow completion receipt invalid',
       );
     }
+
     if (receipt.attempt.status === 'completed') await validateResult(dispatchedInvocation, snapshot);
     await serializeState(async () => {
       const after = await resolve(request, request.stageId, request.assignmentIndex);
@@ -2057,8 +2250,10 @@ function issueWorkflowExecutionCapability(
       );
       pinContext(after.workContext);
     });
+
     return snapshot;
   });
+
   return capability;
 }
 
@@ -2077,6 +2272,7 @@ export async function createTrustedHostComposition(
     'trusted host launcher capability composition is already in progress',
   );
   composingTrustedHostLauncherCapabilities.add(capabilityObject);
+
   try {
     const authentication = input.authentication;
     const services = input.services;
@@ -2098,6 +2294,7 @@ export async function createTrustedHostComposition(
     );
     const migrationRebindVerifier = bindMigrationRebindVerifier(authentication, services);
     const bindings = wrapTrustedHostServices(authentication, services, project, governanceCapability);
+
     const runtimeProof = issueRuntimeKernelHostProof({
       repositoryRoot: root,
       repositoryId: authentication.repositoryId,
@@ -2105,9 +2302,11 @@ export async function createTrustedHostComposition(
       integrationsDigest: authentication.integrationsDigest,
       ...bindings,
     });
+
     const stagedRuntime = stageRuntimeKernelHostFromProof(runtimeProof);
     let runtimeKernel: RuntimeKernel;
     let deliveryEvidenceAuthority: import('./orchestration/mastra-boundary.js').DeliveryEvidenceAuthority;
+
     try {
       runtimeKernel = await createRuntimeKernel(root, stagedRuntime.host);
       const { createDeliveryEvidenceAuthority } = await import('./orchestration/mastra-boundary.js');
@@ -2116,9 +2315,11 @@ export async function createTrustedHostComposition(
       discardStagedRuntimeKernelHost(stagedRuntime.proofObject, stagedRuntime.host);
       throw error;
     }
+
     discardStagedRuntimeKernelHost(stagedRuntime.proofObject, stagedRuntime.host);
     const restrictedRuntimeKernel = restrictTrustedRuntimeKernel(runtimeKernel, authentication);
     let workflowHostCapability: WorkflowHostCapability | null = null;
+
     if (trustedHostPermitted(authentication, 'workflow')) {
       const workflowStoreId = deriveTrustedWorkflowStoreId(authentication, project, config);
       const workflowProof = issueWorkflowHostProof(root, authentication.principal, workflowStoreId);
@@ -2127,8 +2328,10 @@ export async function createTrustedHostComposition(
         services.governanceCapability,
       );
     }
+
     trustedHostLauncherCapabilities.delete(capabilityObject);
     trustedHostLauncherBindings.delete(capabilityObject);
+
     return Object.freeze({
       schema: 'TrustedHostComposition/v1' as const,
       authentication: Object.freeze({

@@ -13,9 +13,11 @@ const budgetCommit = '1234567890123456789012345678901234567890';
 
 function blob(commit: string, path: string, text: string): QualityGitBlob {
   const bytes = Buffer.from(text);
+
   const oid = createHash('sha1')
     .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
     .digest('hex');
+
   return {
     commit,
     path,
@@ -93,6 +95,7 @@ test('snapshot reader rejects malformed, extra, missing, or foreign refs and con
   expect(() => readQualityGitSnapshot({ ...foreign, blobs: [...foreign.blobs, foreignBlob] })).toThrow(
     'blob metadata is invalid or foreign',
   );
+
   for (const unsafePath of ['packages/agent\\src\\core.ts', 'packages/agent/src/\0core.ts', 'elsewhere/core.ts']) {
     const unsafe = fixture();
     const first = unsafe.blobs[0]!;
@@ -103,6 +106,7 @@ test('snapshot reader rejects malformed, extra, missing, or foreign refs and con
       }),
     ).toThrow('blob metadata is invalid or foreign');
   }
+
   const corrupt = fixture();
   const first = corrupt.blobs[0]!;
   expect(() =>

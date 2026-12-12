@@ -83,6 +83,7 @@ function snapshotBinding(binding: MaintenanceFenceBinding): MaintenanceFenceBind
 
 function observeHostPathIdentity(access: ReturnType<typeof requireSafeRepositoryAccess>, relative: string): string {
   requireAdmission(typeof access.observeFileIdentity === 'function', 'native Host identity observation is unavailable');
+
   return access.observeFileIdentity(relative, label);
 }
 
@@ -101,6 +102,7 @@ function validateRequest<T>(request: HostAdmissionRequest<T>) {
   requireAdmission(input.hostRelative !== input.workflowRelative, 'Host and workflow paths collide');
   requireAdmission(typeof input.closeHostOwner === 'function', 'exact Host owner close callback is required');
   requireAdmission(typeof input.operation === 'function', 'admitted operation callback is required');
+
   if (input.expectedPendingBytes !== undefined) {
     requireAdmission(
       input.expectedPendingBytes instanceof Uint8Array && input.expectedPendingBytes.byteLength > 0,
@@ -108,6 +110,7 @@ function validateRequest<T>(request: HostAdmissionRequest<T>) {
     );
     input = Object.freeze({ ...input, expectedPendingBytes: Buffer.from(input.expectedPendingBytes) });
   }
+
   requireAdmission(
     input.expectedFenceBinding.operation_id === input.operationId,
     'expected fence binding operation differs',
@@ -116,6 +119,7 @@ function validateRequest<T>(request: HostAdmissionRequest<T>) {
   const expectedFenceBindingDigest = canonicalJsonDigest(expectedFenceBinding);
   // Keep the opaque receipt reference intact for HostStateStore's native token verification.
   input = Object.freeze({ ...input, expectedFenceBinding });
+
   return { input, expectedFenceBindingDigest };
 }
 
@@ -137,6 +141,7 @@ function verifyCurrentFence(
     },
     input.repositoryRoot,
   );
+
   const fence = store.assertMaintenanceFence(input.receipt);
   requireAdmission(fence.status === 'held', 'Host maintenance fence is not held');
   requireAdmission(fence.workspace_id === input.workspaceId, 'held Host fence workspace differs');
@@ -148,6 +153,7 @@ function verifyCurrentFence(
   requireAdmission(fence.generation === input.receipt.fence.generation, 'held Host fence generation differs');
   requireAdmission(fence.revision === input.receipt.fence.revision, 'held Host fence revision differs');
   requireAdmission(fence.token_digest === input.receipt.fence.token_digest, 'held Host token identity differs');
+
   return fence;
 }
 
@@ -197,6 +203,7 @@ export async function withCleanInitializationHostAdmission<T>(
         capability.schema === 'VidaCleanInitializationHostAdmission/v1',
         'clean initialization capability kind differs',
       );
+
       return request.operation(capability, proof);
     },
   });
@@ -208,6 +215,7 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
   const repositoryIdentity = rootAccess.directoryIdentity('.', label);
 
   const admission = acquireStorageReadAdmission(input.repositoryRoot, input.workspaceId, input.hostRelative);
+
   const initialHost =
     input.expectedPendingBytes === undefined
       ? openExistingWorkspaceDatabaseWithAdmission(input.repositoryRoot, input.hostRelative, admission, false, false)
@@ -218,6 +226,7 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
           input.operationId,
           input.expectedPendingBytes,
         );
+
   const callerHostProof = withWorkspaceDatabaseClose(
     initialHost,
     () => ({
@@ -247,6 +256,7 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
         false,
         sourceOwner.captureSource,
       );
+
       return withWorkspaceDatabaseClose(
         host,
         () => {
@@ -265,6 +275,7 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
             rootAccess.directoryIdentity('.', label) === repositoryIdentity,
             'repository root changed during exclusive Host verification',
           );
+
           return fence;
         },
         sourceOwner.closeSource,
@@ -280,9 +291,11 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
         canonicalJsonDigest(proof.fence.binding) === expectedFenceBindingDigest,
         'exclusive Host fence binding differs',
       );
+
       const capability: CleanInitializationHostAdmissionCapability = Object.freeze({
         schema: 'VidaCleanInitializationHostAdmission/v1',
       });
+
       const state: CapabilityState = {
         repositoryRoot: input.repositoryRoot,
         repositoryIdentity,
@@ -295,9 +308,12 @@ async function withHostAdmission<T>(request: HostAdmissionRequest<T>): Promise<T
         assertGateActive: () => assertInitConfigAdmission(proof, input.repositoryRoot, input.workspaceId),
         active: true,
       };
+
       capabilities.set(capability, state);
+
       try {
         assertHostAdmission(capability, input.repositoryRoot, input.workspaceId, input.operationId);
+
         return await input.operation(capability, proof);
       } finally {
         state.active = false;

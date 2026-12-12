@@ -29,17 +29,20 @@ import type { ApprovalConsumer, AttemptFixture } from './helpers/configured-work
 import type { z } from 'zod';
 
 type WorkflowWorkItem = z.infer<typeof workflowWorkItemSchema>;
+
 type MutableTree<Value> = Value extends readonly (infer Item)[]
   ? MutableTree<Item>[]
   : Value extends object
     ? { -readonly [Key in keyof Value]: MutableTree<Value[Key]> }
     : Value;
+
 type FixtureRequest = Omit<WorkflowAssignmentRequest, 'input' | 'workContextDigest'> & {
   input: { work_item_id: string };
   workContextDigest?: string;
   riskFlags?: readonly string[];
   profile?: string;
 };
+
 type PacketTextField =
   | 'objective'
   | 'source_revision'
@@ -62,6 +65,7 @@ type PacketTextField =
   | 'prohibited_patterns'
   | 'expected_tests'
   | 'delivery_conditions';
+
 type ApprovalAdmissionCase = readonly [string, ApprovalConsumer, RegExp];
 
 const correctiveEvidenceWorkflow: AgentRuntimeConfig['workflows'][string] = {
@@ -91,10 +95,13 @@ const correctiveEvidenceWorkflow: AgentRuntimeConfig['workflows'][string] = {
   ],
   edges: [['validator', 'tester']],
 };
+
 function correctiveFailure(stage: 'validator' | 'tester' = 'validator') {
   const action = stage === 'validator' ? 'a'.repeat(64) : 'b'.repeat(64);
+
   const issue = randomUUID(),
     evidence = ['local://fixture/negative'];
+
   return {
     request: { action_id: action, stage_id: stage },
     issue_id: issue,
@@ -119,6 +126,7 @@ function selectCorrectiveEvidenceFixture(journal: unknown, workflow: unknown): u
 function failedEvidenceItems(value: unknown): readonly unknown[] {
   if (typeof value !== 'object' || value === null || !('failed' in value) || !Array.isArray(value.failed))
     throw new Error('corrective evidence result has no failed items');
+
   return value.failed;
 }
 
@@ -134,6 +142,7 @@ async function keepOneResearchAssignment(workflowId: string): Promise<void> {
   const fixture = mutableFixtureConfig();
   const workflow = requireFixtureValue(fixture.workflows[workflowId]);
   const research = workflow.stages.find((stage) => stage.kind === 'research');
+
   if (!research) return;
   const assignment = requireFixtureValue(research.assignments.find(({ risk_flags }) => !risk_flags?.length));
   setFixtureField(research, 'assignments', [assignment]);
@@ -143,36 +152,45 @@ async function keepOneResearchAssignment(workflowId: string): Promise<void> {
 
 function requireFixtureValue<Value>(value: Value | undefined): Value {
   if (value === undefined) throw new Error('configured fixture is missing a required element');
+
   return value;
 }
 
 async function dispatchFixture(capability: unknown, requestValue: unknown): Promise<unknown> {
   const result: unknown = await Reflect.apply(dispatchWorkflowAssignment, undefined, [capability, requestValue]);
+
   return result;
 }
 
 function requireWorkflowCapability(host: TrustedHostComposition): WorkflowExecutionCapability {
   const capability = host.workflowExecutionCapability;
+
   if (capability === null) throw new Error('configured workflow fixture requires its issued execution capability');
+
   return capability;
 }
 
 async function dispatchMastraWithUnknownExecution(execution: unknown): Promise<unknown> {
   const graph: unknown = Reflect.apply(createConfiguredMastra, undefined, [root, {}, execution]);
+
   if (typeof graph !== 'object' || graph === null) throw new Error('configured graph did not return an object');
   const dispatch: unknown = Reflect.get(graph, 'dispatch');
+
   if (typeof dispatch !== 'function') throw new Error('configured graph has no dispatch function');
   const result: unknown = await Reflect.apply(dispatch, graph, [workItem.id]);
+
   return result;
 }
 
 function readRecordField(value: unknown, field: string): unknown {
   if (typeof value !== 'object' || value === null) throw new Error('expected an object field');
+
   return Reflect.get(value, field);
 }
 
 function arrayValues(value: unknown): readonly unknown[] {
   if (!Array.isArray(value)) throw new Error('expected an array of object records');
+
   return value;
 }
 
@@ -188,21 +206,26 @@ function requireMigrationRebindVerifier(
   host: TrustedHostComposition,
 ): NonNullable<TrustedHostComposition['migrationRebindVerifier']> {
   const verifier = host.migrationRebindVerifier;
+
   if (verifier === null) throw new Error('migration rebind fixture did not produce its verifier');
+
   return verifier;
 }
 
 function callNegativeSourceBoundary(source: unknown): unknown {
   if (typeof source !== 'function') throw new Error('negative Source boundary must be callable');
   const result: unknown = Reflect.apply(source, undefined, [{}]);
+
   return result;
 }
 
 test('corrective evidence accepts archived negative verdict and preserves wholly unissued downstream wave', () => {
   const failed = correctiveFailure(),
     unissued = { request: { stage_id: 'tester', action_id: 'c'.repeat(64) }, issue_id: null, observation: null };
+
   const journal = { completed: [{ step_id: 'validator-wave', items: [failed] }], items: [unissued] },
     before = JSON.stringify(journal);
+
   expect(selectCorrectiveEvidenceFixture(journal, correctiveEvidenceWorkflow)).toEqual({
     observed: [failed],
     failed: [failed],
@@ -221,6 +244,7 @@ test('corrective evidence accepts archived negative verdict and preserves wholly
 test('corrective evidence rejects unknown mixed waves, reservations, malformed and foreign negative reports', () => {
   const failed = correctiveFailure(),
     ready = { request: { stage_id: 'tester', action_id: 'c'.repeat(64) }, issue_id: null, observation: null };
+
   for (const unsafe of [
     { ...ready, issue_id: randomUUID() },
     { ...ready, host_reservation: {} },
@@ -233,6 +257,7 @@ test('corrective evidence rejects unknown mixed waves, reservations, malformed a
         correctiveEvidenceWorkflow,
       ),
     ).toThrow('unfinished issued effects');
+
   for (const observation of [
     { ...failed.observation, action_id: 'd'.repeat(64) },
     { ...failed.observation, issue_id: randomUUID() },
@@ -264,8 +289,11 @@ const engineFault: { rejection: Promise<never> | null; pending: Promise<unknown>
   rejection: null,
   pending: [],
 };
+
 type GovernanceEvaluation = (tool: string, args: Record<string, unknown>) => Promise<EvaluationResult>;
+
 const governanceFault: { evaluate: GovernanceEvaluation | null } = { evaluate: null };
+
 const defaultEvaluation: EvaluationResult = {
   decision: 'allow',
   toolName: 'runtime.read',
@@ -282,17 +310,20 @@ const actualMastraWorkflows = await import('@mastra/core/workflows');
 const originalMastraWorkflowExports = { ...actualMastraWorkflows };
 const realCreateWorkflow = originalMastraWorkflowExports.createWorkflow;
 let configuredWorkflowTestDoublesActive = false;
+
 await mock.module('@mastra/core/workflows', () => ({
   ...originalMastraWorkflowExports,
   createWorkflow: (...args: Parameters<typeof realCreateWorkflow>) => {
     if (!configuredWorkflowTestDoublesActive) {
       return realCreateWorkflow(...args);
     }
+
     const workflow = realCreateWorkflow(...args);
     const createRun = workflow.createRun.bind(workflow);
     Object.defineProperty(workflow, 'createRun', {
       value: async (...runArgs: Parameters<typeof workflow.createRun>) => {
         const run = await createRun(...runArgs);
+
         if (workflow.id === 'information_research_light') {
           const start = run.start.bind(run);
           Object.defineProperty(run, 'start', {
@@ -300,19 +331,23 @@ await mock.module('@mastra/core/workflows', () => ({
               const pending = start(...startArgs);
               engineFault.pending.push(pending);
               const rejection = engineFault.rejection;
+
               return rejection === null ? pending : Promise.race([pending, rejection]);
             },
           });
         }
+
         return run;
       },
     });
+
     return workflow;
   },
 }));
 
 const actualGovernanceBoundary = await import('../src/governance/edictum-boundary.ts');
 const originalGovernanceBoundaryExports = { ...actualGovernanceBoundary };
+
 await mock.module('../src/governance/edictum-boundary.ts', () => ({
   ...originalGovernanceBoundaryExports,
   createFileOperationReservationStore: (
@@ -348,17 +383,22 @@ await mock.module('../src/governance/edictum-boundary.ts', () => ({
 }));
 
 const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
+
 const { buildDevelopmentTaskPacket: buildPublicDevelopmentTaskPacket, loadRuntimeConfig: loadPublicRuntimeConfig } =
   await import('../src/index.ts');
+
 const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+
 const {
   controlledWorkContextDigest,
   createControlledWorkExecutionContext,
   createControlledWorkflowAttemptFixture,
   createWorkflowUnitComposition,
 } = await import('./helpers/configured-workflow-unit-host.ts');
+
 const { loadProjectSetContext } = await import('../src/config/project-context.ts');
 const { createConfiguredMastra } = await import('../src/orchestration/mastra-boundary.ts');
+
 const {
   createRuntimeKernel,
   createRuntimeKernelHost,
@@ -378,6 +418,7 @@ let yaml: string;
 let config: AgentRuntimeConfig;
 let calls: TrustedWorkflowAssignment[];
 let workItem: WorkflowWorkItem;
+
 let contextState: {
   checkpointRevision: number;
   checkpointDigest: string;
@@ -385,6 +426,7 @@ let contextState: {
   ledgerRevision: number;
   expiresAt: string;
 };
+
 let resolverCalls: number;
 let fixtureProjectIntegrationsDigest: string;
 
@@ -394,6 +436,7 @@ function fixtureIntegrationsDigest() {
 
 beforeEach(async () => {
   configuredWorkflowTestDoublesActive = true;
+
   try {
     engineFault.rejection = null;
     engineFault.pending = [];
@@ -470,6 +513,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   configuredWorkflowTestDoublesActive = false;
+
   if (root) await rm(root, { recursive: true, force: true });
 });
 
@@ -477,6 +521,7 @@ function publicPacketInput(
   overrides: Partial<MutableTree<DevelopmentTaskPacketInput>> = {},
 ): MutableTree<DevelopmentTaskPacketInput> {
   const riskFlags: string[] = [];
+
   return {
     packet_id: 'packet-public-screening',
     work_item_id: 'work-public-screening',
@@ -516,6 +561,7 @@ function publicPacketInput(
 
 function packetInputWithText(field: PacketTextField, text: string): MutableTree<DevelopmentTaskPacketInput> {
   const input = publicPacketInput();
+
   if (field === 'objective' || field === 'source_revision') {
     input[field] = text;
   } else if (field === 'risk_flags' || field === 'work_item.risk_flags') {
@@ -541,8 +587,10 @@ function packetInputWithText(field: PacketTextField, text: string): MutableTree<
   else if (field === 'delivery_conditions') input.delivery_conditions = [text];
   else {
     const exhaustive: never = field;
+
     return exhaustive;
   }
+
   return input;
 }
 
@@ -558,29 +606,49 @@ function packetFieldValue(
   field: PacketTextField,
 ): unknown {
   if (field === 'objective') return packet.objective;
+
   if (field === 'source_revision') return packet.source_revision;
+
   if (field === 'risk_flags' || field === 'work_item.risk_flags') return packet.risk_flags;
+
   if (field === 'work_item.labels') return packet.work_item.labels;
+
   if (field === 'work_item.kind') return packet.work_item.kind;
+
   if (field === 'work_item.intent') return packet.work_item.intent;
+
   if (field === 'acceptance') return packet.acceptance;
+
   if (field === 'out_of_scope') return packet.out_of_scope;
+
   if (field === 'implementation_constraints') return packet.implementation_constraints;
+
   if (field === 'security_constraints') return packet.security_constraints;
+
   if (field === 'research_artifact_refs') return packet.research_artifact_refs;
+
   if (field === 'skill_refs') return packet.skill_refs;
+
   if (field === 'documentation_refs') return packet.documentation_refs;
+
   if (field === 'code_evidence_refs') return packet.code_evidence_refs;
+
   if (field === 'in_scope') return packet.in_scope;
+
   if (field === 'affected_symbols') return packet.affected_symbols;
+
   if (field === 'failed_approaches') return packet.failed_approaches;
+
   if (field === 'prohibited_patterns') return packet.prohibited_patterns;
+
   if (field === 'expected_tests') return packet.expected_tests;
+
   return packet.delivery_conditions;
 }
 
 test('public DevelopmentTaskPacket screening accepts ordinary prose and short protocol labels', () => {
   const publicConfig = loadPublicRuntimeConfig(root);
+
   const ordinary: readonly (readonly [PacketTextField, string])[] = [
     ['objective', 'Both Source documents explicitly state: packet prose remains valid.'],
     ['source_revision', 'state: pending'],
@@ -598,6 +666,7 @@ test('public DevelopmentTaskPacket screening accepts ordinary prose and short pr
     ['work_item.labels', 'signature: required'],
     ['research_artifact_refs', 'artifact://research/reference-1/' + 'a'.repeat(64)],
   ];
+
   for (const [field, text] of ordinary) {
     const packet = buildPublicPacketFromInput(publicConfig, packetInputWithText(field, text));
     const result = packetFieldValue(packet, field);
@@ -607,6 +676,7 @@ test('public DevelopmentTaskPacket screening accepts ordinary prose and short pr
 
 test('public DevelopmentTaskPacket screening rejects credentials across descriptive fields', () => {
   const publicConfig = loadPublicRuntimeConfig(root);
+
   const fields: readonly PacketTextField[] = [
     'objective',
     'source_revision',
@@ -628,6 +698,7 @@ test('public DevelopmentTaskPacket screening rejects credentials across descript
     'work_item.kind',
     'work_item.intent',
   ];
+
   for (const field of fields) {
     expect(() => buildPublicPacketFromInput(publicConfig, packetInputWithText(field, 'api_key=opaque'))).toThrow(
       /sensitive material/,
@@ -659,6 +730,7 @@ test('public DevelopmentTaskPacket screening rejects credentials across descript
     ['out_of_scope', 'https://example.test/callback?sessionId=opaque'],
     ['research_artifact_refs', 'artifact://research/reference-1/' + 'a'.repeat(64) + '?state=opaque'],
   ];
+
   for (const [field, text] of sensitive) {
     expect(() => buildPublicPacketFromInput(publicConfig, packetInputWithText(field, text))).toThrow(
       /sensitive material/,
@@ -670,6 +742,7 @@ const fixtureAttempts = createControlledWorkflowAttemptFixture;
 
 function foreignAttemptReceipt(receipt: WorkflowAttemptReceipt): WorkflowAttemptReceipt {
   const attempt = { ...receipt.attempt, assignment_id: 'a'.repeat(64) };
+
   return {
     ...receipt,
     attempt: {
@@ -691,6 +764,7 @@ function withoutWorkflowApproval(attempts: AttemptFixture): NonNullable<TrustedH
     completeWorkflowAttemptWithApproval: _completeWithApproval,
     ...workflowAttempts
   } = attempts;
+
   return workflowAttempts;
 }
 
@@ -700,6 +774,7 @@ async function compose(
   >[0]['authentication']['permittedOperations'] = ['workflow', 'runtime.write'],
   service: NonNullable<TrustedHostServices['dispatchWorkflowAssignment']> | null = async (value) => {
     calls.push(value);
+
     return { observed: value.assignment.role };
   },
   validateResult: TrustedHostServices['validateWorkflowAssignmentResult'] | null = () => {},
@@ -722,6 +797,7 @@ async function compose(
     ...(migrationRebindVerifier ? { migrationRebindVerifier } : {}),
     resolveWorkflowWorkItem: () => {
       resolverCalls += 1;
+
       return workItem;
     },
     ...(validateResult ? { validateWorkflowAssignmentResult: validateResult } : {}),
@@ -735,6 +811,7 @@ async function compose(
     },
     ...(service ? { dispatchWorkflowAssignment: service } : {}),
   };
+
   return createWorkflowUnitComposition({
     authentication: {
       schema: 'TrustedHostAuthentication/v1',
@@ -765,6 +842,7 @@ function request(
     input: { work_item_id: 'fixture-work' },
     ...overrides,
   };
+
   const context = fixtureWorkContext({
     workItem,
     teamId: value.teamId,
@@ -772,6 +850,7 @@ function request(
     stageId: value.stageId,
     assignmentIndex: value.assignmentIndex,
   });
+
   return { ...value, workContextDigest: contextAuthorityDigest(context), ...overrides };
 }
 
@@ -808,6 +887,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       setFixtureField(context.permit.lease, 'active_resources', ['file:' + unsafePath]);
     },
   ]);
+
   test.each([
     'valid',
     'decision',
@@ -826,6 +906,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     attempts.claimWorkflowAssignment = async (invocation, digest) => {
       const started = await claim(invocation, digest);
       const completed = await attempts.completeWorkflowAttempt(started, { recovered: true });
+
       return {
         ...completed,
         workVersion: { revision: started.workVersion.revision + 1, digest: 'd'.repeat(64) },
@@ -865,12 +946,15 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         },
       };
     };
+
     let dispatched = 0,
       validated = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
         dispatched++;
+
         return {};
       },
       (_invocation, result) => {
@@ -880,6 +964,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       fixtureWorkContext,
       attempts,
     );
+
     if (foreign)
       await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), /reconciliation binding/);
     else {
@@ -889,6 +974,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       });
       expect(recovered).toEqual({ recovered: true });
     }
+
     expect(dispatched).toBe(0);
     expect(validated).toBe(foreign ? 0 : 1);
   });
@@ -896,6 +982,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
   test('rejects a schema-valid configuration without the executable WorkItem contract before workflow effects', async () => {
     const modified = mutableFixtureConfig();
     expect(Reflect.deleteProperty(modified.artifact_contracts, 'WorkItem/v1')).toBe(true);
+
     for (const workflow of Object.values(modified.workflows))
       for (const stage of workflow.stages) {
         setFixtureField(
@@ -909,6 +996,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
           stage.produces.filter((schema) => schema !== 'WorkItem/v1'),
         );
       }
+
     const changed = stringify(modified);
     expect(changed).not.toBe(yaml);
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), changed);
@@ -925,10 +1013,12 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       const modified = mutableFixtureConfig();
       const contract = requireFixtureValue(modified.artifact_contracts['WorkItem/v1']);
       expect(contract.required_fields).toContain('id');
+
       const expected =
         mode === 'missing'
           ? contract.required_fields.filter((field) => field !== 'id')
           : [...contract.required_fields, 'unexpected_field'];
+
       setFixtureField(contract, 'required_fields', expected);
       const changed = stringify(modified);
       expect(changed).not.toBe(yaml);
@@ -947,11 +1037,13 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     attempts.claimWorkflowAssignment = async (invocation, digest) => {
       const started = await claim(invocation, digest);
       const completed = await attempts.completeWorkflowAttempt(started, { recovered: true });
+
       return {
         ...completed,
         workVersion: { revision: started.workVersion.revision + 2, digest: 'f'.repeat(64) },
       };
     };
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
@@ -963,6 +1055,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       fixtureWorkContext,
       attempts,
     );
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), /work (binding|version)/);
   });
 
@@ -986,6 +1079,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         ['workflow', 'runtime.write'],
         async () => {
           dispatched++;
+
           return {};
         },
         () => {},
@@ -1012,6 +1106,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       runtimeRevision: () => ({ sourceRevision: 'fixture-source', currentRevision: 1 }),
       casWriter: () => undefined,
     });
+
     const host = createRuntimeKernelHostWithProof(proof);
     expect(isRuntimeKernelHost(host)).toBe(true);
     expect(isRuntimeKernelHost({})).toBe(false);
@@ -1029,8 +1124,10 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       runtimeRevision: () => ({ sourceRevision: 'fixture', currentRevision: 1 }),
       casWriter: () => undefined,
     });
+
     const previous = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
+
     try {
       await expectRejection(createRuntimeKernel(root, host), /test-only trusted host issuer/);
     } finally {
@@ -1042,18 +1139,22 @@ describe('semantic current-v1 work context and live permits (unit authority adap
   test('a rejected provider result leaves the effect uncertain and blocks replay', async () => {
     let dispatched = 0,
       validated = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       async (invocation) => {
         dispatched++;
         expect(requireFixtureValue(invocation.attempt).status).toBe('started');
+
         return { result: 'observed' };
       },
       () => {
         validated++;
+
         if (validated === 1) throw new Error('validator unavailable');
       },
     );
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), 'validator unavailable');
     await expectRejection(
       dispatchFixture(host.workflowExecutionCapability, request()),
@@ -1066,6 +1167,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
   test('pre-provider context failure removes an unprotected attempt for retry', async () => {
     const attempts = fixtureAttempts();
     let reads = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
@@ -1074,11 +1176,14 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       () => {},
       (value) => {
         const context = fixtureWorkContext(value);
+
         if (++reads === 2) context.permit.checkpoint_revision = 1;
+
         return context;
       },
       attempts,
     );
+
     contextState.checkpointRevision = 2;
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), /work version is not current/);
     expect(attempts.attemptCount()).toBe(0);
@@ -1093,7 +1198,9 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       attempts.markWorkflowAttemptUncertain = async (receipt) => {
         marks++;
         const uncertain = await markUncertain(receipt);
+
         if (mode === 'started') return receipt;
+
         if (mode === 'completed')
           return {
             ...uncertain,
@@ -1104,12 +1211,16 @@ describe('semantic current-v1 work context and live permits (unit authority adap
               result_digest: canonicalJsonDigest(null),
             },
           };
+
         if (mode === 'foreign-attempt') return foreignAttemptReceipt(uncertain);
+
         if (mode === 'foreign-work')
           return { ...uncertain, identity: { ...uncertain.identity, work_id: 'foreign-work' } };
         setFixtureField(uncertain, 'identity', null);
+
         return uncertain;
       };
+
       const host = await compose(['workflow', 'runtime.write'], undefined, undefined, undefined, attempts);
       const capability = requireWorkflowCapability(host);
       const reservation = await reserveWorkflowAssignmentForSession(capability, request());
@@ -1135,8 +1246,10 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     attempts.markWorkflowAttemptUncertain = async (receipt) => {
       const uncertain = await markUncertain(receipt);
       recorded.push(uncertain);
+
       return uncertain;
     };
+
     const host = await compose(['workflow', 'runtime.write'], undefined, undefined, undefined, attempts);
     const capability = requireWorkflowCapability(host);
     const reservation = await reserveWorkflowAssignmentForSession(capability, request());
@@ -1167,13 +1280,17 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       attempts.completeWorkflowAttempt = async (receipt, result) => {
         completions++;
         const completed = await complete(receipt, result);
+
         if (mode === 'valid') return completed;
+
         return foreignAttemptReceipt(completed);
       };
+
       const host = await compose(['workflow', 'runtime.write'], undefined, undefined, undefined, attempts);
       const capability = requireWorkflowCapability(host);
       const reservation = await reserveWorkflowAssignmentForSession(capability, request());
       const observed = { status: 'reported_complete', native_result: 'finished' };
+
       if (mode === 'foreign-attempt')
         await expectRejection(
           completeWorkflowAssignmentForSession(capability, reservation, observed),
@@ -1187,6 +1304,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         });
         expect(replayed).toEqual(observed);
       }
+
       expect(completions).toBe(1);
       expect(calls).toEqual([]);
       expect(attempts.attemptCount()).toBe(1);
@@ -1200,8 +1318,10 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     const abort = attempts.abortUnstartedWorkflowAttempt;
     attempts.abortUnstartedWorkflowAttempt = async function (authorization) {
       aborted++;
+
       return await abort.call(this, authorization);
     };
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       async () => {
@@ -1212,6 +1332,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       fixtureWorkContext,
       attempts,
     );
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), 'provider outcome unknown');
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), 'reconciliation');
     expect(dispatched).toBe(1);
@@ -1224,6 +1345,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       () => {},
       null,
     );
+
     expect(host.workflowExecutionCapability).toBeNull();
   });
 
@@ -1251,6 +1373,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       'a-project',
       'example-project',
     ]).integrations_digest;
+
     const host = await compose(undefined, undefined, undefined, (invocation) => {
       const context = fixtureWorkContext(invocation);
       setFixtureField(
@@ -1258,8 +1381,10 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         'project_ids',
         config.projects.map((entry) => entry.project_id),
       );
+
       return context;
     });
+
     await assert.doesNotReject(() => dispatchFixture(host.workflowExecutionCapability, request()));
     const context = requireFixtureValue(calls[0]).workContext;
     expect(context.schema).toBe('WorkExecutionContext/v1');
@@ -1388,6 +1513,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
       ['workflow', 'runtime.write'],
       async (call) => {
         calls.push(call);
+
         return {};
       },
       () => {},
@@ -1395,18 +1521,22 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         const value = fixtureWorkContext(invocation);
         modify(value);
         setFixtureField(value.permit, 'context_digest', canonicalJsonDigest(value.binding));
+
         return value;
       },
     );
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()));
     expect(calls).toHaveLength(0);
   });
 
   test('permits monotonic checkpoint progress and lease renewal without changing authority', async () => {
     const validated: WorkExecutionContext[] = [];
+
     const host = await compose(undefined, undefined, (invocation) => {
       validated.push(invocation.workContext);
     });
+
     const input = request();
     await assert.doesNotReject(() => dispatchFixture(host.workflowExecutionCapability, input));
     contextState.checkpointRevision++;
@@ -1444,23 +1574,30 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     'requires explicit rebind after %s changes, even with a caller-recomputed digest',
     async (field) => {
       let changed = false;
+
       const resolve = (invocation: Parameters<typeof fixtureWorkContext>[0]) => {
         const value = fixtureWorkContext(invocation);
+
         if (changed) setFixtureField(value.binding, field, 'f'.repeat(64));
         value.permit.context_digest = canonicalJsonDigest(value.binding);
+
         return value;
       };
+
       const host = await compose(
         ['workflow', 'runtime.write'],
         async (call) => {
           calls.push(call);
+
           return {};
         },
         () => {},
         resolve,
       );
+
       await assert.doesNotReject(() => dispatchFixture(host.workflowExecutionCapability, request()));
       changed = true;
+
       const changedContext = resolve({
         workItem,
         teamId: 'default-development',
@@ -1468,6 +1605,7 @@ describe('semantic current-v1 work context and live permits (unit authority adap
         stageId: 'research_parallel',
         assignmentIndex: 0,
       });
+
       await expectRejection(
         dispatchFixture(
           host.workflowExecutionCapability,
@@ -1481,20 +1619,24 @@ describe('semantic current-v1 work context and live permits (unit authority adap
 
   test('does not release a result after its permit was revoked during execution', async () => {
     let revoked = false;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       async (call) => {
         calls.push(call);
         revoked = true;
+
         return {};
       },
       () => {},
       (invocation) => {
         const value = fixtureWorkContext(invocation);
         value.permit.dispatch_authorized = !revoked;
+
         return value;
       },
     );
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), /not authorized/);
     expect(calls).toHaveLength(1);
   });
@@ -1512,22 +1654,30 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
   test('rejects an Edictum result when configuration changes during governance evaluation', async () => {
     let markStarted: () => void = () => {};
     let releaseEvaluation: (result: EvaluationResult) => void = () => {};
+
     const started = new Promise<void>((resolve) => {
       markStarted = resolve;
     });
+
     const evaluation = new Promise<EvaluationResult>((resolve) => {
       releaseEvaluation = resolve;
     });
+
     governanceFault.evaluate = async () => {
       markStarted();
+
       return evaluation;
     };
+
     const host = await compose(['workflow', 'runtime.read', 'runtime.write']);
     let returned = false;
+
     const pending = host.runtimeKernel.evaluateGovernance('runtime.read', {}).then((result) => {
       returned = true;
+
       return result;
     });
+
     await started;
     await writeFile(
       path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -1555,12 +1705,14 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), stringify(document));
       config = loadRuntimeConfig(root);
       const host = await compose(['workflow', 'runtime.read', 'runtime.write']);
+
       const invoke = {
         readConfig: () => host.runtimeKernel.readConfig(),
         readProjectContext: () => host.runtimeKernel.readProjectContext(),
         evaluateGovernance: () => host.runtimeKernel.evaluateGovernance('runtime.read', {}),
         runGovernedWrite: () => host.runtimeKernel.runGovernedWrite({}),
       }[id];
+
       await expectRejection(invoke(), 'configured kernel operation is unavailable: ' + id);
       expect(calls).toHaveLength(0);
     },
@@ -1625,9 +1777,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
 
   test('blocks a bound host when project role instructions change', async () => {
     const host = await compose();
+
     const original = requireFixtureValue(
       requireFixtureValue(config.agents.role_instructions['documentation-researcher']).rules[0],
     );
+
     await writeFile(
       path.join(root, 'agent-runtime.config.v1.yaml'),
       yaml.replace(original, original + ' Changed after host binding.'),
@@ -1666,6 +1820,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     ['profile', 'researcher'],
   ])('blocks workflow selection when registry declaration %s is incompatible', async (field, value) => {
     const document = mutableFixtureConfig();
+
     if (field === 'missing')
       setFixtureField(
         document.operations,
@@ -1744,9 +1899,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     };
     const host = await compose();
     const workflow = requireFixtureValue(config.workflows.implementation_new);
+
     const stage = requireFixtureValue(
       workflow.stages.find((value) => value.assignments.some((assignment) => assignment.risk_flags)),
     );
+
     const assignmentIndex = stage.assignments.findIndex((assignment) => assignment.risk_flags);
     const input = request({ workflowId: 'implementation_new', stageId: stage.id, assignmentIndex });
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), /risk binding/);
@@ -1761,9 +1918,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
 
   test('does not grant source-write permission through workflow permission', async () => {
     const host = await compose(['workflow']);
+
     const stage = requireFixtureValue(
       requireFixtureValue(config.workflows.implementation_new).stages.find((value) => value.kind === 'develop'),
     );
+
     await expectRejection(
       dispatchFixture(
         host.workflowExecutionCapability,
@@ -1782,6 +1941,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       canonical_kind: 'feature',
       intent: 'implementation_new',
     };
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       async () => {
@@ -1793,6 +1953,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       undefined,
       null,
     );
+
     await expectRejection(
       dispatchFixture(
         host.workflowExecutionCapability,
@@ -1807,6 +1968,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     ['develop_change', 'source.write'],
     ['prepare_delivery', 'delivery.execute'],
   ];
+
   function protectedSourceRequest(): ReturnType<typeof request> {
     workItem = {
       ...workItem,
@@ -1815,6 +1977,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       canonical_kind: 'feature',
       intent: 'implementation_new',
     };
+
     return request({ workflowId: 'implementation_new', stageId: 'develop_change' });
   }
 
@@ -1833,8 +1996,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       const begin = attempts.beginWorkflowAttemptEffect.bind(attempts);
       attempts.beginWorkflowAttemptEffect = async (authorization) => {
         const entered = await begin(authorization);
+
         if (malformed === 'reserved') return authorization;
+
         if (malformed === 'missing-approval') return { ...entered, approval: null };
+
         return {
           ...entered,
           approval: {
@@ -1843,23 +2009,30 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
           },
         };
       };
+
       const mark = attempts.markWorkflowAttemptUncertain.bind(attempts);
       let uncertain: WorkflowAttemptReceipt | undefined;
       attempts.markWorkflowAttemptUncertain = async (receipt) => {
         uncertain = await mark(receipt);
+
         return uncertain;
       };
+
       const abort = attempts.abortUnstartedWorkflowAttempt.bind(attempts);
       let aborts = 0;
       attempts.abortUnstartedWorkflowAttempt = async (authorization) => {
         aborts++;
+
         return abort(authorization);
       };
+
       let dispatched = 0;
+
       const host = await compose(
         ['workflow', 'runtime.write'],
         () => {
           dispatched++;
+
           return { accepted: true };
         },
         () => {},
@@ -1868,7 +2041,9 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
         undefined,
         async (_invocation, _action, _digest, apply) => apply(),
       );
+
       const capability = requireWorkflowCapability(host);
+
       if (surface === 'provider')
         await expectRejection(dispatchFixture(capability, input), /workflow approval entry receipt invalid/);
       else
@@ -1897,6 +2072,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       attempts.completeWorkflowAttemptWithApproval = async (authorization, result) => {
         const completed = await complete(authorization, result);
         const approval = requireFixtureValue(completed.approval ?? undefined);
+
         return {
           ...completed,
           approval:
@@ -1905,11 +2081,14 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
               : { ...approval, fencing_token: '00000000-0000-0000-0000-000000000000' },
         };
       };
+
       let dispatched = 0;
+
       const host = await compose(
         ['workflow', 'runtime.write'],
         () => {
           dispatched++;
+
           return { accepted: true };
         },
         () => {},
@@ -1918,7 +2097,9 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
         undefined,
         async (_invocation, _action, _digest, apply) => apply(),
       );
+
       const capability = requireWorkflowCapability(host);
+
       if (surface === 'provider')
         await expectRejection(dispatchFixture(capability, input), /workflow approval completion receipt invalid/);
       else {
@@ -1931,6 +2112,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
           /workflow approval completion receipt invalid/,
         );
       }
+
       expect(dispatched).toBe(surface === 'provider' ? 1 : 0);
     },
   );
@@ -1944,6 +2126,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     attempts.markWorkflowAttemptUncertain = async () => {
       throw transitionFailure;
     };
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
@@ -1953,13 +2136,17 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       fixtureWorkContext,
       attempts,
     );
+
     let failure: unknown;
+
     try {
       await dispatchFixture(host.workflowExecutionCapability, request());
     } catch (error) {
       failure = error;
     }
+
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('both workflow failures must be retained');
     expect(failure.errors).toHaveLength(2);
     expect(failure.errors[0]).toBe(providerFailure);
@@ -1979,10 +2166,12 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
         intent: 'implementation_new',
       };
       const order: string[] = [];
+
       const host = await compose(
         ['workflow', 'runtime.write'],
         () => {
           order.push('provider');
+
           return { accepted: true };
         },
         () => {},
@@ -1995,9 +2184,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
           expect(invocation.workContext.binding.project_ids).toEqual(['example-project']);
           expect(requireFixtureValue(invocation.attempt).status).toBe('started');
           order.push('approval');
+
           return apply();
         },
       );
+
       const input = request({ workflowId: 'implementation_new', stageId });
       expect(await dispatchFixture(host.workflowExecutionCapability, input)).toEqual({ accepted: true });
       expect(order).toEqual(['approval', 'provider']);
@@ -2017,6 +2208,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       undefined,
       null,
     );
+
     expect(await dispatchFixture(host.workflowExecutionCapability, request())).toEqual({
       observed: true,
     });
@@ -2035,6 +2227,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       'callback replay',
       async (_invocation, _action, _digest, apply) => {
         await apply();
+
         return apply();
       },
       /callback replay/,
@@ -2059,10 +2252,12 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       };
       let dispatched = 0;
       const attempts = fixtureAttempts();
+
       const host = await compose(
         ['workflow', 'runtime.write'],
         () => {
           dispatched++;
+
           return { accepted: true };
         },
         () => {},
@@ -2071,6 +2266,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
         undefined,
         consume,
       );
+
       const input = request({ workflowId: 'implementation_new', stageId: 'develop_change' });
       await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), error);
       expect(dispatched).toBe(0);
@@ -2090,6 +2286,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       intent: 'implementation_new',
     };
     let dispatched = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
@@ -2102,6 +2299,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       undefined,
       async (_invocation, _action, _digest, apply) => apply(),
     );
+
     const input = request({ workflowId: 'implementation_new', stageId: 'develop_change' });
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), 'provider failed');
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), /reconciliation/);
@@ -2118,10 +2316,12 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     };
     const attempts = fixtureAttempts();
     let dispatched = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
         dispatched++;
+
         return { invalid: true };
       },
       () => {
@@ -2130,6 +2330,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       fixtureWorkContext,
       attempts,
     );
+
     const input = request({ workflowId: 'implementation_new', stageId: 'develop_change' });
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), /artifact validation failed/);
     expect(dispatched).toBe(1);
@@ -2150,6 +2351,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     const claim = attempts.claimWorkflowAssignmentWithApproval.bind(attempts);
     attempts.claimWorkflowAssignmentWithApproval = async function (invocation, requestDigest, action) {
       const authorization = await claim(invocation, requestDigest, action);
+
       return {
         ...authorization,
         receipt: {
@@ -2158,6 +2360,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
         },
       };
     };
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
@@ -2167,6 +2370,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       fixtureWorkContext,
       attempts,
     );
+
     await expectRejection(
       dispatchFixture(
         host.workflowExecutionCapability,
@@ -2188,15 +2392,18 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     const attempts = fixtureAttempts();
     let contextReads = 0;
     let dispatched = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
         dispatched++;
+
         return { accepted: true };
       },
       () => {},
       (invocation) => {
         if (++contextReads === 3) throw new Error('pre-effect context unavailable');
+
         return fixtureWorkContext(invocation);
       },
       attempts,
@@ -2222,10 +2429,12 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       intent: 'implementation_new',
     };
     let dispatched = 0;
+
     const host = await compose(
       ['workflow', 'runtime.write'],
       () => {
         dispatched++;
+
         return { accepted: true };
       },
       () => {},
@@ -2234,9 +2443,11 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
       undefined,
       async (_invocation, _action, _digest, apply) => {
         contextState.expiresAt = new Date(Date.now() - 1000).toISOString();
+
         return apply();
       },
     );
+
     const input = request({ workflowId: 'implementation_new', stageId: 'develop_change' });
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, input), /lease/);
     expect(dispatched).toBe(0);
@@ -2296,6 +2507,7 @@ describe('configured workflow host dispatch (isolated persistence adapters)', ()
     const host = await compose(['workflow', 'runtime.write'], async () => {
       throw new Error('assignment failed');
     });
+
     await expectRejection(dispatchFixture(host.workflowExecutionCapability, request()), 'assignment failed');
   });
 });
@@ -2331,6 +2543,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     ['bug_fix', 'bug_fix', 'bug', 'azure', 'Bug'],
     ['task_execution', 'task_execution', 'task', 'azure', 'Task'],
   ];
+
   test.each(configuredWorkflows)(
     'executes every configured stage for %s through the host',
     async (workflowId, intent, kind, provider, providerType) => {
@@ -2341,10 +2554,13 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       const result = await graph.dispatch(workItem.id);
       expect(result.workflowId).toBe(workflowId);
       expect(result.failedAssignments).toEqual([]);
+
       for (const stage of requireFixtureValue(config.workflows[workflowId]).stages) {
         const outputs = requireFixtureValue(result.stageOutputs[stage.id]);
+
         const stageMatchesRisk =
           !stage.risk_flags?.length || stage.risk_flags.some((risk) => workItem.risk_flags.includes(risk));
+
         const expected = stageMatchesRisk
           ? stage.assignments.filter(
               (assignment) =>
@@ -2352,15 +2568,19 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
                 assignment.risk_flags.some((risk) => workItem.risk_flags.includes(risk)),
             )
           : [];
+
         expect(outputs.map((value) => value.role)).toEqual(expected.map((a) => a.role));
+
         for (const call of calls.filter((value) => value.stage.id === stage.id)) {
           for (const prior of stage.required_after)
             expect(readRecordField(readRecordField(call.input, 'stage_outputs'), prior)).toEqual(
               requireFixtureValue(result.stageOutputs[prior]),
             );
         }
+
         for (const output of outputs) expect(output.outputDigest).toBe(canonicalJsonDigest(output.output));
       }
+
       expect(calls.length).toBe(Object.values(result.stageOutputs).flat().length);
     },
   );
@@ -2380,7 +2600,9 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         compileDevelopmentWorkflow(config, 'default-development', workflowId, riskFlags)
           .waves.flat()
           .find((stage) => stage.id === 'review_source_prewrite');
+
       expect(stageFor([])?.assignments.map((assignment) => assignment.role)).toEqual(['source-planner']);
+
       for (const risk of ['security', 'data_loss', 'migration', 'high']) {
         expect(stageFor([risk])?.assignments.map((assignment) => assignment.role)).toEqual([
           'source-planner',
@@ -2392,6 +2614,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
 
   test('high lifecycle risk enables the source prewriter with empty packet flags and keeps canonical action ids', () => {
     const riskFlags: string[] = [];
+
     const selection: WorkItemSelection = {
       team: 'default-development',
       kind: 'feature',
@@ -2400,12 +2623,14 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       risk_flags: riskFlags,
       labels: [],
     };
+
     const context = { work_id: 'fixture-work', attempt: 1, scope_digest: 'a'.repeat(64) };
     const low = compileDevelopmentWorkflow(config, selection.team, selection.intent, riskFlags, 'low');
     const high = compileDevelopmentWorkflow(config, selection.team, selection.intent, riskFlags, 'high');
     const lowPrewriter = low.waves.flat().find((stage) => stage.id === 'review_source_prewrite');
     const highWaveIndex = high.waves.findIndex((wave) => wave.some((stage) => stage.id === 'review_source_prewrite'));
     const highPrewriter = high.waves[highWaveIndex]?.find((stage) => stage.id === 'review_source_prewrite');
+
     const actions = sessionActionsForWave(
       config,
       selection,
@@ -2475,6 +2700,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         const planner = requireFixtureValue(
           stage.assignments.find((assignment) => assignment.role === 'source-planner'),
         );
+
         setFixtureField(planner, 'role', 'correctness-validator');
         setFixtureField(planner, 'profile', 'reviewer-correctness');
       },
@@ -2497,11 +2723,13 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     ],
   ])('rejects a read-only bypass shape when %s', async (_name, changeStage: (stage: WorkflowStage) => void) => {
     const fixture = mutableFixtureConfig();
+
     const stage = requireFixtureValue(
       requireFixtureValue(fixture.workflows.implementation_new).stages.find(
         (value) => value.id === 'review_source_prewrite',
       ),
     );
+
     changeStage(stage);
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), stringify(fixture));
     expect(() => loadRuntimeConfig(root)).toThrow(
@@ -2512,11 +2740,13 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
 
   test('rejects a pre-development validator that produces ValidationReceipt/v1', async () => {
     const fixture = mutableFixtureConfig();
+
     const stage = requireFixtureValue(
       requireFixtureValue(fixture.workflows.implementation_new).stages.find(
         (value) => value.id === 'review_source_prewrite',
       ),
     );
+
     setFixtureField(requireFixtureValue(stage.assignments[0]), 'role', 'security-data-validator');
     setFixtureField(stage, 'produces', ['ValidationReceipt/v1']);
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), stringify(fixture));
@@ -2593,6 +2823,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     const fixture = mutableFixtureConfig();
     const workflow = requireFixtureValue(fixture.workflows[workflowId]);
     const stage = requireFixtureValue(workflow.stages.find((value) => value.id === stageId));
+
     if (stage.kind === 'research') {
       setFixtureField(
         stage,
@@ -2602,6 +2833,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     } else {
       setFixtureField(stage, 'risk_flags', ['high']);
     }
+
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), stringify(fixture));
     config = loadRuntimeConfig(root);
     expect(() => compileDevelopmentWorkflow(config, 'default-development', workflowId, [])).toThrow(
@@ -2637,6 +2869,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
   test('test-only trusted host issuers reject a production process', async () => {
     const previous = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
+
     try {
       expect(() => callNegativeSourceBoundary(createTestTrustedHostLauncherCapability)).toThrow(
         /outside a test process/,
@@ -2657,8 +2890,10 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         _state: Parameters<MigrationRebindVerifier['verify']>[1],
       ) => null,
     );
+
     const verifier = { principal: 'fixture:executor', verify };
     const host = await compose(undefined, undefined, undefined, undefined, undefined, verifier);
+
     const request = {
       identity: {
         repository_id: config.repository.repository_id,
@@ -2667,6 +2902,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         work_id: 'work-1',
       },
     };
+
     const state = {
       work: {
         binding: {
@@ -2677,10 +2913,12 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         },
       },
     };
+
     const rebindVerifier = requireMigrationRebindVerifier(host);
     expect(rebindVerifier.principal).toBe('fixture:executor');
     expect(verifyMigrationRebindFixture(rebindVerifier, request, state)).toBeNull();
     expect(verify).toHaveBeenCalledTimes(1);
+
     const foreignRequests = [
       {
         identity: { ...request.identity, repository_id: 'foreign-repository' },
@@ -2691,10 +2929,12 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         work: { binding: { ...state.work.binding, project_ids: ['foreign-project'] } },
       },
     ];
+
     for (const foreign of foreignRequests)
       expect(() =>
         verifyMigrationRebindFixture(rebindVerifier, { identity: foreign.identity }, { work: foreign.work }),
       ).toThrow(/not bound to authenticated work/);
+
     const malformedBindingFields: readonly (readonly [
       'repository_id' | 'project_ids' | 'lifecycle_work_id',
       string | readonly string[],
@@ -2703,6 +2943,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       ['project_ids', ['foreign-project']],
       ['lifecycle_work_id', 'foreign-work'],
     ];
+
     for (const [field, value] of malformedBindingFields)
       expect(() =>
         verifyMigrationRebindFixture(rebindVerifier, request, {
@@ -2712,11 +2953,13 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     expect(() => verifyMigrationRebindFixture(rebindVerifier, request, { work: null })).toThrow(
       /not bound to authenticated work/,
     );
+
     for (const malformed of [null, 'invalid', { identity: null }, { identity: 'invalid' }])
       expect(() => verifyMigrationRebindFixture(rebindVerifier, malformed, state)).toThrow(
         /migration rebind identity is invalid/,
       );
     const callableRequest = () => {};
+
     Reflect.set(callableRequest, 'identity', request.identity);
     expect(() => verifyMigrationRebindFixture(rebindVerifier, callableRequest, state)).toThrow(
       /migration rebind identity is invalid/,
@@ -2772,11 +3015,15 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         .find((stage) => stage.id === 'review_source_prewrite')
         ?.assignments.map(({ role }) => role),
     ).toEqual(['source-planner', 'security-prewriter']);
+
     const host = await compose(['workflow', 'runtime.write'], async (call) => {
       calls.push(call);
+
       if (call.stage.kind === 'develop') throw new Error('fixture stopped after developer input inspection');
+
       return { observed: call.assignment.role };
     });
+
     const graph = configuredGraph(host, {
       kind: 'feature',
       intent: 'implementation_new',
@@ -2785,6 +3032,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       risk_flags: [],
       labels: [],
     });
+
     await expectRejection(graph.dispatch(workItem.id), /fixture stopped after developer input inspection/);
     const expectedRoles = ['security-prewriter', 'source-planner'];
     const prewriterCalls = calls.filter((call) => call.stage.id === 'review_source_prewrite');
@@ -2815,12 +3063,14 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
 
   test('pins the authoritative work item and rejects drift before assignment', async () => {
     const host = await compose();
+
     const prepared = await prepareWorkflowExecution(requireWorkflowCapability(host), {
       repositoryRoot: root,
       configDigest: runtimeConfigDigest(config),
       teamId: 'default-development',
       workItemId: workItem.id,
     });
+
     workItem.title = 'Changed after preparation';
     await expectRejection(
       dispatchFixture(host.workflowExecutionCapability, request({ workItemDigest: prepared.workItemDigest })),
@@ -2834,12 +3084,14 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       ['workflow', 'runtime.write'],
       async (call) => {
         calls.push(call);
+
         return { invalid: true };
       },
       () => {
         throw new Error('artifact validation failed');
       },
     );
+
     await expectRejection(configuredGraph(host).dispatch(workItem.id), /execution failed/);
     expect(calls.every((call) => call.stage.kind === 'research')).toBe(true);
   });
@@ -2847,21 +3099,28 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
   test('waits for parallel peers after failure and never starts the dependent stage', async () => {
     let unblock: () => void = () => {};
     let markStarted: () => void = () => {};
+
     const blocked = new Promise<void>((resolve) => {
       unblock = resolve;
     });
+
     const started = new Promise<void>((resolve) => {
       markStarted = resolve;
     });
+
     let peerFinished = false;
+
     const host = await compose(['workflow', 'runtime.write'], async (call) => {
       calls.push(call);
+
       if (calls.length === 1) throw new Error('first branch failure');
       markStarted();
       await blocked;
       peerFinished = true;
+
       return { observed: call.assignment.role };
     });
+
     let settled = false;
     const run = configuredGraph(host).dispatch(workItem.id);
     void run.then(
@@ -2872,6 +3131,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         settled = true;
       },
     );
+
     try {
       const startObserved = await Promise.race([
         started.then(() => true),
@@ -2880,6 +3140,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
           () => false,
         ),
       ]);
+
       expect(startObserved).toBe(true);
       expect(settled).toBe(false);
       expect(peerFinished).toBe(false);
@@ -2887,6 +3148,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       unblock();
       await Promise.allSettled([run]);
     }
+
     await expectRejection(run, /execution failed/);
     expect(peerFinished).toBe(true);
     expect(calls.every((call) => call.stage.kind === 'research')).toBe(true);
@@ -2896,18 +3158,24 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     let rejectEngine: (error: unknown) => void = () => {};
     let unblock: () => void = () => {};
     let markStarted: () => void = () => {};
+
     engineFault.rejection = new Promise((_resolve, reject) => {
       rejectEngine = reject;
     });
+
     const started = new Promise<void>((resolve) => {
       markStarted = resolve;
     });
+
     const blocked = new Promise<void>((resolve) => {
       unblock = resolve;
     });
+
     let finished = 0;
+
     const host = await compose(['workflow', 'runtime.write'], async (call) => {
       calls.push(call);
+
       if (
         calls.length ===
         requireFixtureValue(requireFixtureValue(config.workflows.information_research_light).stages[0]).assignments
@@ -2916,8 +3184,10 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         markStarted();
       await blocked;
       finished++;
+
       return { observed: call.assignment.role };
     });
+
     let settled = false;
     const run = configuredGraph(host).dispatch(workItem.id);
     void run.then(
@@ -2928,6 +3198,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
         settled = true;
       },
     );
+
     try {
       const startObserved = await Promise.race([
         started.then(() => true),
@@ -2936,6 +3207,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
           () => false,
         ),
       ]);
+
       expect(startObserved).toBe(true);
       rejectEngine(new Error('injected engine rejection'));
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -2945,6 +3217,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       unblock();
       await Promise.allSettled([run, ...engineFault.pending]);
     }
+
     await expectRejection(run, 'injected engine rejection');
     await Promise.allSettled(engineFault.pending);
     expect(finished).toBe(calls.length);
@@ -2955,6 +3228,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     const fixture = mutableFixtureConfig();
     const workflow = requireFixtureValue(fixture.workflows.information_research_light);
     const entry = requireFixtureValue(workflow.stages[0]);
+
     const branches = ['branch-a', 'branch-b'].map((id) => ({
       ...structuredClone(entry),
       id,
@@ -2962,6 +3236,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
       assignments: [structuredClone(entry.assignments[0])],
       required_after: [entry.id],
     }));
+
     setFixtureField(
       requireFixtureValue(workflow.stages[1]),
       'required_after',
@@ -2980,19 +3255,25 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     config = loadRuntimeConfig(root);
     const pending = new Map<string, () => void>();
     let bothStarted: () => void = () => {};
+
     const joined = new Promise<void>((resolve) => {
       bothStarted = resolve;
     });
+
     const host = await compose(['workflow', 'runtime.write'], async (call) => {
       calls.push(call);
+
       if (call.stage.id.startsWith('branch-')) {
         await new Promise<void>((resolve) => {
           pending.set(call.stage.id, resolve);
+
           if (pending.size === 2) bothStarted();
         });
       }
+
       return { stage: call.stage.id };
     });
+
     const run = configuredGraph(host).dispatch(workItem.id);
     await joined;
     expect(calls.some((call) => call.stage.kind === 'synthesize')).toBe(false);
@@ -3000,6 +3281,7 @@ describe('real configured Mastra graph (unit host adapters, not artifact or pers
     requireFixtureValue(pending.get('branch-a'))();
     const result = await run;
     const synthesis = requireFixtureValue(calls.find((call) => call.stage.kind === 'synthesize'));
+
     for (const branch of branches) {
       expect(requireFixtureValue(requireFixtureValue(result.stageOutputs[branch.id])[0]).output).toEqual({
         stage: branch.id,

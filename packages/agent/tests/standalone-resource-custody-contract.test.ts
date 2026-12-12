@@ -23,9 +23,11 @@ const originalFsExports = Object.freeze({ ...fs });
 function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-custody-'));
   const bytes = Buffer.from('captured resource bytes');
+
   const index: [ResourceIndexEntry] = [
     { path: 'instructions/owned.md', bytes: bytes.length, sha256: resourceDigest(bytes) },
   ];
+
   return {
     cache,
     version: '0.1.2',
@@ -38,25 +40,31 @@ function fixture() {
 async function rejectedValue(promise: Promise<unknown>): Promise<unknown> {
   let rejected = false;
   let value: unknown;
+
   try {
     await promise;
   } catch (error) {
     rejected = true;
     value = error;
   }
+
   assert.equal(rejected, true, 'expected operation to reject');
+
   return value;
 }
 
 test('failed prepublication materialization drains writes and removes only its original stage', async () => {
   const value = fixture();
   const bytes = Buffer.from('captured resource bytes');
+
   const entries = Array.from({ length: 2 }, (_, index) => ({
     path: `instructions/${index}.md`,
     bytes: bytes.length,
     sha256: resourceDigest(bytes),
   }));
+
   let slowWriteSettled = false;
+
   try {
     await assert.rejects(
       materializeResources({
@@ -78,9 +86,11 @@ test('failed prepublication materialization drains writes and removes only its o
             value: async () => {
               await Bun.sleep(30);
               slowWriteSettled = true;
+
               return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
             },
           });
+
           return files;
         },
       }),
@@ -104,6 +114,7 @@ test('prepublication cleanup retains a replaced stage and its foreign contents',
   const value = fixture();
   let stagePath: string | undefined;
   let replacement: string | undefined;
+
   try {
     await assert.rejects(
       materializeResources({
@@ -134,6 +145,7 @@ test('prepublication cleanup retains a replaced stage and its foreign contents',
 
 test('prepublication failures preserve falsy rejection values', async () => {
   const value = fixture();
+
   try {
     for (const reason of [undefined, null, 0, false, '']) {
       const actual = await rejectedValue(
@@ -144,15 +156,18 @@ test('prepublication failures preserve falsy rejection values', async () => {
           },
         }),
       );
+
       assert.strictEqual(actual, reason);
       assert.equal(readdirSync(value.cache).filter((name) => name.startsWith('.pending-')).length, 0);
       assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
 
       const blob = new Blob();
       Object.defineProperty(blob, 'arrayBuffer', { value: async () => Promise.reject(reason) });
+
       const writeFailure = await rejectedValue(
         materializeResources({ ...value, loadFiles: async () => new Map([[value.index[0].path, blob]]) }),
       );
+
       assert.strictEqual(writeFailure, reason);
       assert.equal(readdirSync(value.cache).filter((name) => name.startsWith('.pending-')).length, 0);
       assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
@@ -175,6 +190,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
         path.basename(String(file)).startsWith('.pending-')
       )
         throw undefined;
+
       return originalFsExports.lstatSync(file, options);
     },
     rmSync(file: Parameters<typeof fs.rmSync>[0], options: Parameters<typeof fs.rmSync>[1]) {
@@ -184,14 +200,17 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
         path.basename(String(file)).startsWith('.pending-')
       )
         throw null;
+
       return originalFsExports.rmSync(file, options);
     },
   }));
+
   try {
     try {
       const isolated = (await import(
         '../bin/standalone-resources.ts?identity-inspection-' + randomUUID()
       )) as typeof import('../bin/standalone-resources.ts');
+
       assert.strictEqual(await rejectedValue(isolated.materializeResources(identityFailure)), undefined);
       const stageName = readdirSync(identityFailure.cache).find((name) => name.startsWith('.pending-'));
       assert.ok(stageName);
@@ -202,6 +221,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
       const cleanupFailure = fixture();
       cleanupFailureRoot = cleanupFailure.cache;
       let materializationError: unknown;
+
       try {
         await isolated.materializeResources({
           ...cleanupFailure,
@@ -212,6 +232,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
       } catch (error) {
         materializationError = error;
       }
+
       assert.ok(materializationError instanceof AggregateError);
       assert.deepEqual(materializationError.errors, [undefined, null]);
       assert.equal(readdirSync(cleanupFailure.cache).filter((name) => name.startsWith('.pending-')).length, 1);
@@ -253,34 +274,42 @@ test('readResource preserves primary and close failures after the native descrip
       openSync(...args: Parameters<typeof fs.openSync>) {
         const opened = originalFsExports.openSync(...args);
         descriptor = opened;
+
         return opened;
       },
       readFileSync(...args: Parameters<typeof fs.readFileSync>) {
         if (typeof args[0] === 'number' && primaryFailure !== undefined) throw primaryFailure.error;
+
         return originalFsExports.readFileSync(...args);
       },
       closeSync(fd: number) {
         closeAttempts += 1;
         originalFsExports.closeSync(fd);
+
         if (injectCloseFailure) throw closeError;
       },
     }));
+
     try {
       const isolated = (await import(
         '../bin/standalone-resources.ts?read-close-' + randomUUID()
       )) as typeof import('../bin/standalone-resources.ts');
+
       let outcome: unknown;
       let rejected = false;
+
       try {
         outcome = isolated.readResource(value.cache, 'instructions/owned.md');
       } catch (error) {
         rejected = true;
         outcome = error;
       }
+
       assert.equal(rejected, primaryFailure !== undefined || injectCloseFailure);
       assert.equal(closeAttempts, 1);
       assert.notEqual(descriptor, undefined);
       assert.throws(() => originalFsExports.fstatSync(descriptor as number));
+
       return outcome;
     } finally {
       await mock.module('node:fs', () => originalFsExports);
@@ -323,24 +352,30 @@ test('indexed reads handle partial reads and refuse the wrong size before openin
   let reads = 0;
   let bytesRead = 0;
   let returnEof = false;
+
   try {
     await mock.module('node:fs', () => ({
       ...originalFsExports,
       openSync(...args: Parameters<typeof fs.openSync>) {
         if (args[0] === file) opens++;
+
         return originalFsExports.openSync(...args);
       },
       readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null) {
         reads++;
+
         if (returnEof) return 0;
         const count = originalFsExports.readSync(fd, buffer, offset, Math.min(length, 4), position);
         bytesRead += count;
+
         return count;
       },
     }));
+
     const isolated = (await import(
       '../bin/standalone-resources.ts?indexed-reads-' + randomUUID()
     )) as typeof import('../bin/standalone-resources.ts');
+
     assert.equal(isolated.verifyResourceTree(value.cache, value.index), value.cache);
     assert.equal(opens, 1);
     assert.ok(reads > 1);
@@ -371,21 +406,26 @@ test('embedded inventory is prepared once per cold or warm materialization', asy
   const entries = [value.index[0], { ...value.index[0], path: 'instructions/second.md' }];
   let traversals = 0;
   let loads = 0;
+
   const index = new Proxy(entries, {
     get(target, key, receiver): unknown {
       if (key === Symbol.iterator) traversals++;
+
       return Reflect.get(target, key, receiver);
     },
   });
+
   const options = {
     ...value,
     index,
     payloadId: resourceDigest(JSON.stringify(entries)),
     loadFiles: async () => {
       loads++;
+
       return new Map(entries.map((entry) => [entry.path, new Blob([body])]));
     },
   };
+
   try {
     const root = await materializeResources(options);
     assert.equal(traversals, 1, 'cold inventory traversals');
@@ -404,6 +444,7 @@ test('nested cache revalidates warm resources and rejects altered inventories', 
   const value = fixture();
   const cache = path.join(value.cache, 'nested', 'cache');
   const options = { ...value, cache, privateRoot: value.cache };
+
   try {
     const destination = await materializeResources(options);
     assert.equal(
@@ -438,11 +479,14 @@ test('nested cache rejects substituted cache and ancestor at admission', async (
   const ancestor = path.join(value.cache, 'nested');
   const cache = path.join(ancestor, 'cache');
   const options = { ...value, cache, privateRoot: value.cache };
+
   try {
     const destination = await materializeResources(options);
+
     for (const component of [cache, ancestor]) {
       const retained = component + '-retained';
       renameSync(component, retained);
+
       try {
         writeFileSync(component, 'foreign replacement');
         await assert.rejects(materializeResources(options), /Resource directory is linked or missing/);
@@ -451,6 +495,7 @@ test('nested cache rejects substituted cache and ancestor at admission', async (
         rmSync(component, { force: true });
         renameSync(retained, component);
       }
+
       assert.equal(await materializeResources(options), destination);
     }
   } finally {

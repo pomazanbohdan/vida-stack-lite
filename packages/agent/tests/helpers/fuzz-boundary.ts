@@ -7,6 +7,7 @@ export const parameters = Object.freeze({
   endOnFailure: true,
   ...(process.env.FAST_CHECK_PATH ? { path: process.env.FAST_CHECK_PATH } : {}),
 });
+
 if (!Number.isSafeInteger(parameters.seed) || !Number.isSafeInteger(parameters.numRuns) || parameters.numRuns < 1)
   throw new Error('Property seed and positive run count must be safe integers.');
 
@@ -28,6 +29,7 @@ export function outcome<T>(action: () => T): Outcome<T> {
     return { returned: true, value: action() };
   } catch (error) {
     expect(error).toBeInstanceOf(Error);
+
     return { returned: false, value: error };
   }
 }

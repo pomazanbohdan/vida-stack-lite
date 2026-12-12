@@ -7,6 +7,7 @@
 export function capturedJsonModule(bytes: Uint8Array): Bun.OnLoadResultObject {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const value: unknown = JSON.parse(text);
+
   const exports: Record<string, unknown> =
     typeof value === 'object' && value !== null && !Array.isArray(value)
       ? Object.fromEntries([...Object.entries(value).filter(([key]) => key !== 'default'), ['default', value]])

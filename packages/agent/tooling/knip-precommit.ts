@@ -26,6 +26,7 @@ interface PackageManifest {
 
 function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): NodeJS.ProcessEnv {
   const env = { ...source };
+
   for (const key of Object.keys(env))
     if (
       /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BUN_INSTALL|VIDA_STANDALONE_.*|BUN_BE_BUN|COVERAGE_GATE_ROOT|CRAP_GATE_ROOT|BUN_NATIVE_COVERAGE_.*)$/iu.test(
@@ -38,20 +39,24 @@ function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): No
   env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
   env.JITI_FS_CACHE = 'false';
   env.npm_config_offline = 'true';
+
   return env;
 }
 
 function output(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): string {
   const result = spawnSync(executable, [...args], { cwd, env, encoding: 'utf8', windowsHide: true });
+
   if (result.error || result.signal || !Number.isInteger(result.status) || result.status !== 0)
     throw new Error(
       `${path.basename(executable)} ${args[0] ?? ''} failed: ${result.stderr || result.error?.message || result.signal || result.status}`,
     );
+
   return result.stdout.trim();
 }
 
 function execute(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): void {
   const result = spawnSync(executable, [...args], { cwd, env, stdio: 'inherit', windowsHide: true });
+
   if (result.error || result.signal || !Number.isInteger(result.status) || result.status !== 0)
     throw new Error(
       `${path.basename(args[0] ?? executable)} failed: ${result.error?.message ?? result.signal ?? result.status}`,
@@ -64,8 +69,10 @@ function packageManifest(root: string): PackageManifest {
 
 function verifyHost(bunExecutable: string, root: string, env: NodeJS.ProcessEnv, manifest: PackageManifest): void {
   const bunPin = readFileSync(path.join(root, 'packages/agent/.bun-version'), 'utf8').trim();
+
   if (bunPin.length === 0 || manifest.engines?.bun !== bunPin || manifest.packageManager !== `bun@${bunPin}`)
     throw new Error('Staged Bun pin and package manifest do not agree.');
+
   if (process.versions.bun !== bunPin || output(bunExecutable, ['--version'], root, env) !== bunPin)
     throw new Error(`Pre-commit must run under Bun ${bunPin}.`);
 }
@@ -90,12 +97,15 @@ type InstalledToolMetadata = Partial<Pick<typeof import('oxlint/package.json'), 
 
 function lockedToolVersion(name: string, manifest: PackageManifest, lock: Lockfile): string {
   const expected = manifest.devDependencies?.[name] ?? manifest.dependencies?.[name];
+
   if (expected === undefined) throw new Error(`Staged package manifest does not pin ${name}.`);
+
   if (
     (lock.workspaces?.['']?.devDependencies?.[name] ?? lock.workspaces?.['']?.dependencies?.[name]) !== expected ||
     lock.packages?.[name]?.[0] !== `${name}@${expected}`
   )
     throw new Error(`Staged Bun lock does not agree with the ${name} manifest pin.`);
+
   return expected;
 }
 
@@ -103,7 +113,9 @@ function installedPackage(root: string, name: string, manifest: PackageManifest,
   const expected = lockedToolVersion(name, manifest, lock);
   const packageRoot = path.join(root, 'packages/agent/node_modules', name);
   const installed = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as InstalledToolMetadata;
+
   if (installed.version !== expected) throw new Error(`Installed ${name} does not match staged version ${expected}.`);
+
   return { packageRoot, installed };
 }
 
@@ -117,10 +129,13 @@ function installedTool(
   const { packageRoot, installed } = installedPackage(root, name, manifest, lock);
   const binName = selectedBin ?? (name === 'typescript' ? 'tsc' : name === 'oxlint-tsgolint' ? 'tsgolint' : name);
   const bin = typeof installed.bin === 'string' ? installed.bin : installed.bin?.[binName];
+
   if (bin === undefined || path.isAbsolute(bin)) throw new Error(`Installed ${name} has no safe ${binName} CLI entry.`);
   const cli = path.resolve(packageRoot, bin);
+
   if (!cli.startsWith(path.resolve(packageRoot) + path.sep) || !existsSync(cli))
     throw new Error(`Installed ${name} CLI path is missing or escapes its package.`);
+
   return cli;
 }
 
@@ -128,14 +143,17 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
   const expected = lockedToolVersion('oxlint-tsgolint', manifest, lock);
   const requireFromPackage = createRequire(path.join(root, 'packages/agent/package.json'));
   const wrapperPackageJson = requireFromPackage.resolve('oxlint-tsgolint/package.json');
+
   const wrapper = JSON.parse(readFileSync(wrapperPackageJson, 'utf8')) as Partial<
     Pick<typeof import('oxlint-tsgolint/package.json'), 'name' | 'version'>
   >;
+
   if (wrapper.name !== 'oxlint-tsgolint' || wrapper.version !== expected)
     throw new Error('Installed oxlint-tsgolint wrapper differs from its locked owner.');
   const target = `${process.platform}-${process.arch}`;
   const name = `@oxlint-tsgolint/${target}`;
   const wrapperMetadata = lock.packages?.['oxlint-tsgolint']?.[2];
+
   if (
     typeof wrapperMetadata !== 'object' ||
     wrapperMetadata === null ||
@@ -146,14 +164,17 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
     Reflect.get(wrapperMetadata.optionalDependencies, name) !== expected
   )
     throw new Error(`Staged Bun lock does not bind oxlint-tsgolint to ${name}@${expected}.`);
+
   if (lock.packages?.[name]?.[0] !== `${name}@${expected}`)
     throw new Error(`Staged Bun lock does not pin the ${name} native helper to ${expected}.`);
   const packageRoot = path.dirname(createRequire(wrapperPackageJson).resolve(`${name}/package.json`));
+
   const installed = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
     readonly version?: string;
     readonly os?: readonly string[];
     readonly cpu?: readonly string[];
   };
+
   if (
     installed.version !== expected ||
     (installed.os !== undefined && !installed.os.includes(process.platform)) ||
@@ -161,8 +182,10 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
   )
     throw new Error(`Installed ${name} does not match the locked platform helper ${expected}.`);
   const executable = path.join(packageRoot, `tsgolint${process.platform === 'win32' ? '.exe' : ''}`);
+
   if (!existsSync(executable) || !lstatSync(executable).isFile())
     throw new Error(`Installed ${name} native executable is missing or not a regular file.`);
+
   return executable;
 }
 
@@ -170,6 +193,7 @@ function toolchain(root: string, manifest: PackageManifest): Toolchain {
   const lock = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/bun.lock'), 'utf8')) as Lockfile;
   installedPackage(root, '@babel/parser', manifest, lock);
   installedTool(root, 'typescript', manifest, lock);
+
   return {
     knip: installedTool(root, 'knip', manifest, lock, 'knip-bun'),
     ...oxlintToolchain(root, manifest, lock),
@@ -193,8 +217,10 @@ function oxlintToolchain(
   const expectedCli = installedTool(root, 'oxlint', manifest, lock);
   const owner = createRequire(path.join(root, 'packages/agent/package.json')).resolve('oxlint/package.json');
   const cli = path.join(path.dirname(owner), 'bin/oxlint');
+
   if (realpathSync(cli) !== realpathSync(expectedCli))
     throw new Error('Resolved Oxlint CLI differs from its installed owner.');
+
   return {
     oxlint: cli,
     tsgolintNative: installedTsgolintNative(root, manifest, lock),
@@ -227,9 +253,11 @@ function runStaticGates(
   trackedFiles: readonly string[],
 ): void {
   const astGrep = Bun.which('ast-grep', { PATH: env.PATH ?? '' });
+
   const pin = parseCloudToolLock(readFileSync(path.join(root, '.codex/cloud-tooling.lock.json'), 'utf8')).tools.find(
     (tool) => tool.name === 'ast-grep',
   );
+
   if (!astGrep || !pin || output(astGrep, ['--version'], root, env) !== `ast-grep ${pin.version}`)
     throw new Error(`Pre-commit requires ast-grep ${pin?.version ?? 'from the cloud tooling lock'} on PATH.`);
   execute(astGrep, ['scan', '--config', 'sgconfig.yml', '.'], root, env);
@@ -248,10 +276,12 @@ function runStaticGates(
     root,
     env,
   );
+
   const files = trackedFiles
     .filter((file) => classifyMaintainedSourcePath(file) === 'typescript')
     .map((file) => path.resolve(root, file));
   // The snapshot owner checks and cleans this parent; keep generated config outside its raw tree.
+
   const configPath = path.join(path.dirname(root), 'tsconfig.staged.json');
   writeFileSync(configPath, `${JSON.stringify(createCompilerProject(pkg, root, files), null, 2)}\n`, {
     flag: 'wx',
@@ -274,6 +304,7 @@ function runOxlintLeaf(config: OxlintConfigFile): void {
 
 export function rejectStagedJavaScriptSources(files: readonly string[]): void {
   const violations = findMaintainedJavaScriptViolations(files);
+
   if (violations.length === 0) return;
   const details = violations.map(({ path: file, extension }) => `${file}\t${extension}`).join('\n');
   throw new Error(`Staged TS-only source gate failed:\n${details}`);
@@ -320,6 +351,7 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
 
 if (import.meta.main) {
   const mode = process.argv[2];
+
   if (process.argv.length !== 3 || (mode !== '--lint-oxlint' && mode !== '--lint-anti-slop'))
     throw new Error('Usage: bun tooling/knip-precommit.ts --lint-oxlint|--lint-anti-slop');
   runOxlintLeaf(mode === '--lint-anti-slop' ? 'oxlint.anti-slop.config.json' : 'oxlint.config.json');

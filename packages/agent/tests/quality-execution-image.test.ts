@@ -22,6 +22,7 @@ const fixtureRoots: string[] = [];
 
 function nativeGit(root: string, args: string[]): void {
   const child = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+
   if (child.error || child.status !== 0)
     throw new Error(`Git fixture command failed: ${child.stderr || child.error?.message}`);
 }
@@ -37,16 +38,19 @@ async function fixture(): Promise<{ root: string; packageRoot: string; sourcePac
   const root = path.join(base, 'source');
   const packageRoot = path.join(root, 'packages', 'agent');
   const storeRoot = path.join(base, 'images');
+
   const write = async (relative: string, contents = 'fixture\n'): Promise<void> => {
     const file = path.join(packageRoot, relative);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, contents);
   };
+
   await mkdir(packageRoot, { recursive: true });
   await mkdir(path.join(packageRoot, 'node_modules'), { recursive: true });
   await write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
   await write('.bun-version', `${Bun.version}\n`);
   await write('bun.lock', '{}\n');
+
   for (const source of [
     'src/host-state.ts',
     'src/lifecycle/lifecycle-state.ts',
@@ -57,7 +61,9 @@ async function fixture(): Promise<{ root: string; packageRoot: string; sourcePac
     await write(source, 'export const fixture = true;\n');
   await write('bin/cli-metadata.ts', 'export const fixture = true;\n');
   await write('tests/fixture.test.mjs', "test('fixture input', () => {});\n");
+
   for (const file of coverageToolInputs) if (file !== 'package.json' && file !== '.bun-version') await write(file);
+
   for (const file of [
     'tsconfig.json',
     'tsconfig.checked-js.json',
@@ -70,6 +76,7 @@ async function fixture(): Promise<{ root: string; packageRoot: string; sourcePac
   await write('schemas/fixture.schema.json', '{}\n');
   await write('templates/fixture.template.yaml', 'fixture: true\n');
   await write('instructions/fixture.md');
+
   for (const file of [
     'agent-runtime.config.v1.yaml',
     'AGENTS.md',
@@ -80,6 +87,7 @@ async function fixture(): Promise<{ root: string; packageRoot: string; sourcePac
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, `captured ${file}\n`);
   }
+
   await mkdir(path.join(root, 'tests/agent'), { recursive: true });
   await writeFile(path.join(root, 'package.json'), '{"type":"module"}\n');
   await mkdir(path.join(root, '.agent/work/core-runtime-reactivation'), { recursive: true });
@@ -89,6 +97,7 @@ async function fixture(): Promise<{ root: string; packageRoot: string; sourcePac
   nativeGit(root, ['config', 'user.name', 'Quality image test']);
   nativeGit(root, ['config', 'user.email', 'quality-image@example.invalid']);
   await commitAll(root, 'fixture base');
+
   return { root, packageRoot, sourcePackageRoot: packageRoot, storeRoot };
 }
 
@@ -102,8 +111,10 @@ const selection = {
 afterEach(async () => {
   if (originalManifest === undefined) delete process.env.VIDA_QUALITY_IMAGE_MANIFEST;
   else process.env.VIDA_QUALITY_IMAGE_MANIFEST = originalManifest;
+
   if (originalDigest === undefined) delete process.env.VIDA_QUALITY_IMAGE_SHA256;
   else process.env.VIDA_QUALITY_IMAGE_SHA256 = originalDigest;
+
   for (const root of fixtureRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
@@ -113,6 +124,7 @@ describe('quality execution images', () => {
     const output = '.agent/work/core-runtime-reactivation/CONTOUR-STATUS.json';
     expect(qualitySourceStatusAdmitted(` M ${output}\n`)).toBe(true);
     expect(qualitySourceStatusAdmitted(`M ${output}`)).toBe(true);
+
     for (const status of [
       `M  ${output}\n`,
       `?? ${output}\n`,
@@ -198,6 +210,7 @@ describe('quality execution images', () => {
     ).toThrow(/fresh image/u);
     const firstStore = trustedStageImageStore({ 'image-store': source.storeRoot }, source.root);
     const secondStore = trustedStageImageStore({ 'image-store': source.storeRoot }, source.root);
+
     const first = await prepareQualityExecutionImage({
       ...source,
       storeRoot: firstStore,
@@ -205,6 +218,7 @@ describe('quality execution images', () => {
       additionalToolInputs: [],
       dependencyMode: 'linked',
     });
+
     const second = await prepareQualityExecutionImage({
       ...source,
       storeRoot: secondStore,
@@ -212,6 +226,7 @@ describe('quality execution images', () => {
       additionalToolInputs: [],
       dependencyMode: 'linked',
     });
+
     expect(first.repository).not.toBe(second.repository);
     expect(path.dirname(path.dirname(first.repository))).toBe(firstStore);
     expect(path.dirname(path.dirname(second.repository))).toBe(secondStore);

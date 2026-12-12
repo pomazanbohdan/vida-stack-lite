@@ -17,6 +17,7 @@ function fixture() {
   const packageRoot = path.join(repository, 'packages', 'agent');
   const dependency = path.join(source, 'packages', 'agent', 'node_modules');
   const stage = path.join(base, 'stage');
+
   for (const directory of [
     source,
     path.join(packageRoot, 'coverage'),
@@ -26,6 +27,7 @@ function fixture() {
     stage,
   ])
     mkdirSync(directory, { recursive: true });
+
   const image: QualityExecutionImage = {
     schema: 'VidaQualityExecutionImage/v1',
     repository,
@@ -38,6 +40,7 @@ function fixture() {
     manifest_sha256: 'd'.repeat(64),
     dependency_root: dependency,
   };
+
   return {
     base,
     source,
@@ -90,9 +93,11 @@ test('mounts immutable image and dependencies before hiding Source, with only bo
     stage,
   ]);
   const writableSources: string[] = [];
+
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--bind') writableSources.push(args[index + 1]!);
   }
+
   expect(writableSources).toEqual([coverage, temporary, stage]);
   expect(writableSources).not.toContain(repository);
   expect(writableSources).not.toContain(source);
@@ -105,6 +110,7 @@ test('native mount hides live Source, denies input writes and retains output wri
   writeFileSync(path.join(source, 'live-secret'), 'live Source');
   writeFileSync(path.join(repository, 'input'), 'sealed');
   writeFileSync(path.join(dependency, 'qualified'), 'dependency');
+
   const probe = `
     const fs = require('node:fs');
     const [source, repository, packageRoot] = process.argv.slice(1);
@@ -118,6 +124,7 @@ test('native mount hides live Source, denies input writes and retains output wri
     fs.writeFileSync(packageRoot + '/coverage/result', 'coverage');
     fs.writeFileSync(packageRoot + '/.tmp/result', 'temporary');
   `;
+
   const command = [
     'bwrap',
     '--die-with-parent',
@@ -136,6 +143,7 @@ test('native mount hides live Source, denies input writes and retains output wri
     repository,
     packageRoot,
   ];
+
   const timeoutMs = 3000;
   writeFileSync(
     path.join(base, 'launch.json'),
@@ -144,12 +152,14 @@ test('native mount hides live Source, denies input writes and retains output wri
       flag: 'wx',
     },
   );
+
   const result = await executeMutationCommand(command, packageRoot, timeoutMs, {
     ownedProcessGroup: true,
     outputByteLimit: 1024 * 1024,
     stdoutFile: path.join(base, 'stdout.log'),
     stderrFile: path.join(base, 'stderr.log'),
   });
+
   writeFileSync(path.join(base, 'execution.json'), JSON.stringify(result) + '\n', { flag: 'wx' });
   expect(result.spawnError).toBeNull();
   expect(result.exitCode).toBe(0);

@@ -5,8 +5,11 @@ import { WORK_ITEM_TYPES } from '../src/work-items/catalog.ts';
 import type { SetupPromptPort, SetupPromptRequest, SetupPromptResponse } from './init-prompt.ts';
 
 type Question = (label: string) => Promise<string | undefined>;
+
 type TerminalStreams = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream };
+
 type Field = readonly [path: string, label: string, json?: boolean];
+
 class Cancelled extends Error {}
 
 const productFields: readonly Field[] = [
@@ -36,16 +39,20 @@ const productFields: readonly Field[] = [
 
 function valueAt(record: Record<string, unknown>, parts: readonly string[]): unknown {
   let value: unknown = record;
+
   for (const part of parts) {
     if (!isPlainRecord(value)) return undefined;
     value = value[part];
   }
+
   return value;
 }
 
 async function answer(question: Question, label: string, json = false): Promise<unknown> {
   const text = await question(`${label}: `);
+
   if (text === undefined) throw new Cancelled();
+
   return json ? (JSON.parse(text) as unknown) : text;
 }
 
@@ -58,8 +65,10 @@ async function fillFields(
     const parts = field.split('.');
     const key = parts.pop()!;
     let parent = record;
+
     for (const part of parts) {
       const existing = parent[part];
+
       if (isPlainRecord(existing)) {
         parent = existing;
       } else {
@@ -68,6 +77,7 @@ async function fillFields(
         parent = child;
       }
     }
+
     if (parent[key] === undefined) parent[key] = await answer(question, label, json);
   }
 }
@@ -84,17 +94,22 @@ async function completeModel(current: unknown, question: Question): Promise<unkn
     ],
     question,
   );
+
   if (!Array.isArray(model.projects) || model.projects.length === 0) {
     const ids = z
       .array(z.string())
       .min(1)
       .parse(await answer(question, 'Selected product IDs (JSON array)', true));
+
     model.projects = ids.map((project_id) => ({ project_id }));
   }
+
   const projects = z.array(z.record(z.string(), z.unknown())).parse(model.projects);
+
   for (const project of projects) {
     await fillFields(project, productFields, question);
     await completeRequirementAreas(project, question);
+
     if (valueAt(project, ['work_items', 'hierarchy', 'mode']) === 'custom') {
       await fillFields(
         project,
@@ -103,13 +118,17 @@ async function completeModel(current: unknown, question: Question): Promise<unkn
       );
     }
   }
+
   model.projects = projects;
+
   return model;
 }
 
 async function completeRequirementAreas(project: Record<string, unknown>, question: Question): Promise<void> {
   const areas = valueAt(project, ['documents', 'requirements', 'areas']);
+
   if (!isPlainRecord(areas)) return;
+
   for (const [id, area] of Object.entries(areas)) {
     if (!isPlainRecord(area)) continue;
     await fillFields(
@@ -124,8 +143,10 @@ async function completeRequirementAreas(project: Record<string, unknown>, questi
 
 function terminalQuestion(streams?: TerminalStreams) {
   let terminal: ReturnType<typeof createInterface> | null | undefined;
+
   const question: Question = (label) => {
     if (terminal === null) return Promise.resolve(undefined);
+
     if (terminal === undefined) {
       terminal = createInterface({ ...(streams ?? { input: process.stdin, output: process.stderr }), terminal: true });
       terminal.once('close', () => {
@@ -133,7 +154,9 @@ function terminalQuestion(streams?: TerminalStreams) {
       });
       terminal.once('SIGINT', terminal.close.bind(terminal));
     }
+
     const current = terminal;
+
     return new Promise((resolve) => {
       const cancel = () => resolve(undefined);
       current.once('close', cancel);
@@ -143,11 +166,13 @@ function terminalQuestion(streams?: TerminalStreams) {
       });
     });
   };
+
   return { question, close: () => terminal?.close() };
 }
 
 export function createTerminalSetupPort(source?: Question | TerminalStreams): SetupPromptPort & { close(): void } {
   const owned = typeof source === 'function' ? { question: source, close: () => {} } : terminalQuestion(source);
+
   return {
     interactive: true,
     close: owned.close,
@@ -163,6 +188,7 @@ export function createTerminalSetupPort(source?: Question | TerminalStreams): Se
                   : 'Reconcile existing integration (true or false)',
                 request.field === 'reconcile',
               );
+
         return { kind: 'value', value };
       } catch (error) {
         if (error instanceof Cancelled) return { kind: 'cancelled' };

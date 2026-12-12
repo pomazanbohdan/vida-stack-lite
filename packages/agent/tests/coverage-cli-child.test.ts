@@ -56,6 +56,7 @@ const testFile = 'tests/development-controller.test.ts';
 
 function record(value: unknown): Record<string, unknown> {
   assert.ok(typeof value === 'object' && value !== null && !Array.isArray(value));
+
   return value as Record<string, unknown>;
 }
 
@@ -98,11 +99,13 @@ function seedPreparedFixture(
   workId: string,
 ): { admittedIntakePath: string; admittedIntakeBytes: string } {
   const admittedIntakeRelative = '.agent/work/' + workId + '/local-session-intake.v1.json';
+
   const admittedIntakeBytes = JSON.stringify({
     scope_path: 'scope.json',
     acceptance_path: 'acceptance.json',
     runtime_code_paths: ['src/host-state.ts'],
   });
+
   const fixtureInputs = new Map([
     ['agent-runtime.config.v1.yaml', 'inert protocol config'],
     ['.agent/runtime-initialization.v1.json', '{}'],
@@ -114,17 +117,20 @@ function seedPreparedFixture(
     ['acceptance.json', '{}'],
     ['selected.txt', 'inert selected bytes'],
   ]);
+
   for (const [relative, bytes] of fixtureInputs) {
     const file = path.join(fixtureRoot, relative);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   }
+
   return { admittedIntakePath: admittedIntakeRelative, admittedIntakeBytes };
 }
 
 test('prepared input capture binds complete readFileSync bytes and rejects unsupported encodings', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-prepared-read-capture-'));
   const intake = path.join(root, '.agent/work/prepared/intake.json');
+
   const inputFiles = new Map([
     [path.join(root, 'agent-runtime.config.v1.yaml'), 'inert protocol config'],
     [path.join(root, '.agent/runtime-initialization.v1.json'), '{}'],
@@ -133,15 +139,19 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
     [path.join(root, 'acceptance.json'), '{}'],
     [path.join(root, 'selected.txt'), 'inert selected bytes'],
   ]);
+
   try {
     for (const [file, bytes] of inputFiles) {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, bytes);
     }
+
     const expected = inputFiles.get(intake)!;
+
     for (const method of ['path', 'descriptor'] as const) {
       const capture = createPreparedReadCapture(root, intake, [], undefined, ['intake'], preparedCliInputRoles);
       let actual: unknown;
+
       if (method === 'path') {
         actual = capture.apis.readFileSync(intake, 'utf8');
       } else {
@@ -149,6 +159,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
         actual = capture.apis.readFileSync(fd);
         capture.apis.closeSync(fd);
       }
+
       const bytes = method === 'path' ? Buffer.from(String(actual), 'utf8') : (actual as Buffer);
       assert.deepEqual(bytes, Buffer.from(expected));
       const evidence = capture.finish();
@@ -169,14 +180,18 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
       ['runtime-config'],
       preparedCliInputRoles,
     );
+
     const runtimeConfig = path.join(root, 'agent-runtime.config.v1.yaml');
+
     const opened = openRootFileSync({
       absolutePath: runtimeConfig,
       rootPath: root,
       boundaryLabel: 'prepared input test',
       maxBytes: 1024,
     });
+
     assert.equal(opened.ok, true);
+
     if (!opened.ok) throw new Error('Root-bounded prepared input open failed.');
     rootFileCapture.observeRootFileOpen(opened.path, opened.fd);
     const rootFileBytes = rootFileCapture.wrapBoundedDescriptorRead(readFileDescriptorBoundedSync)(opened.fd, 1024);
@@ -191,6 +206,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
 
     if (process.platform === 'linux') {
       const parentFd = openSync(root, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY);
+
       const descriptorCapture = createPreparedReadCapture(
         root,
         intake,
@@ -199,12 +215,16 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
         ['runtime-config'],
         preparedCliInputRoles,
       );
+
       const descriptorPath = `/proc/self/fd/${parentFd}/agent-runtime.config.v1.yaml`;
+
       const descriptorFd = descriptorCapture.apis.openSync(
         descriptorPath,
         fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
       );
+
       const descriptorBuffer = Buffer.alloc(Buffer.byteLength(inputFiles.get(runtimeConfig)!));
+
       const descriptorBytes = descriptorCapture.apis.readSync(
         descriptorFd,
         descriptorBuffer,
@@ -212,6 +232,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
         descriptorBuffer.length,
         null,
       );
+
       assert.equal(descriptorCapture.apis.readSync(descriptorFd, Buffer.alloc(1), 0, 1, null), 0);
       descriptorCapture.apis.closeSync(descriptorFd);
       closeSync(parentFd);
@@ -241,6 +262,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
       ['intake'],
       preparedCliInputRoles,
     );
+
     assert.throws(() => missingUnrelatedCapture.apis.readFileSync(transient, 'utf8'), { code: 'ENOENT' });
     assert.equal(missingUnrelatedCapture.apis.readFileSync(intake, 'utf8'), expected);
     const missingUnrelatedEvidence = missingUnrelatedCapture.finish();
@@ -250,6 +272,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
 
     const acceptance = path.join(root, 'acceptance.json');
     writeFileSync(acceptance, Buffer.from([0xff]));
+
     const byteCapture = createPreparedReadCapture(
       root,
       intake,
@@ -258,6 +281,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
       ['acceptance'],
       preparedCliInputRoles,
     );
+
     assert.equal(byteCapture.apis.readFileSync(acceptance, 'utf8'), '\ufffd');
     const byteEvidence = byteCapture.finish();
     assert.equal(byteEvidence.complete, true, JSON.stringify(byteEvidence.issues));
@@ -271,6 +295,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
       ['intake'],
       preparedCliInputRoles,
     );
+
     unsupportedCapture.apis.readFileSync(intake, 'latin1');
     const unsupportedEvidence = unsupportedCapture.finish();
     assert.equal(unsupportedEvidence.complete, false);
@@ -283,6 +308,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
     assert.equal(failedCapture.finish().complete, false);
 
     let alias = path.join(root, 'intake-alias.json');
+
     if (process.platform === 'win32') {
       const linkedParent = path.join(root, 'intake-alias');
       symlinkSync(path.dirname(intake), linkedParent, 'junction');
@@ -290,6 +316,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
     } else {
       symlinkSync(intake, alias, 'file');
     }
+
     const aliasCapture = createPreparedReadCapture(root, intake, [], undefined, ['intake'], preparedCliInputRoles);
     assert.deepEqual(aliasCapture.apis.readFileSync(alias), Buffer.from(expected));
     const aliasEvidence = aliasCapture.finish();
@@ -312,6 +339,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
       ['intake'],
       preparedCliInputRoles,
     );
+
     unlinkSync(intake);
     assert.throws(() => missingRequiredCapture.apis.readFileSync(intake, 'utf8'), { code: 'ENOENT' });
     const missingRequiredEvidence = missingRequiredCapture.finish();
@@ -379,6 +407,7 @@ function preparedCliOptions(timeout: number): {
 
 function preparedObserverContext(directory: string): CliCoverageContext {
   const source = { path: 'bin/run.ts', sha256: '0'.repeat(64) };
+
   const manifest = {
     schema: 'VidaBunCoverageRun/v2',
     run_id: randomUUID(),
@@ -400,6 +429,7 @@ function preparedObserverContext(directory: string): CliCoverageContext {
       sha256: sha256(capturedTools.get(file)!),
     })),
   };
+
   return {
     root: path.resolve(packageRoot),
     snapshot: directory,
@@ -411,24 +441,29 @@ function preparedObserverContext(directory: string): CliCoverageContext {
 
 test('documentation CLEAR CLI custody requires its complete focused selection', () => {
   const context = preparedObserverContext('/tmp');
+
   const sources = [
     'src/documentation/clear.ts',
     'src/documentation/policy.ts',
     'src/documentation/clear-checkpoint-validator.ts',
     'bin/documentation-clear.ts',
   ];
+
   const tests = [
     'tests/documentation-clear.test.ts',
     'tests/documentation-transition-proof.test.ts',
     'tests/documentation-clear-boundary.test.ts',
   ];
+
   const manifest = {
     ...context.manifest,
     sources: sources.map((source) => ({ path: source, sha256: '0'.repeat(64) })),
     tests,
     test_selection: { mode: 'focused-diagnostic', contour: 'bun-doc-clear', sources, tests },
   };
+
   expect(focusedCliCoverage(manifest)).toBe(true);
+
   for (const changed of [
     { ...manifest, test_selection: { ...manifest.test_selection, contour: 'foreign' } },
     { ...manifest, test_selection: { ...manifest.test_selection, mode: 'full-current-test-set' } },
@@ -446,13 +481,16 @@ test('clean-init CLI counters require the exact registered focused contour', () 
   assert.ok(partition?.sources && partition.tests);
   const sources = partition.sources;
   const tests = partition.tests;
+
   const manifest = {
     ...base.manifest,
     sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
     tests,
     test_selection: { mode: 'focused-diagnostic', contour: partition.name, sources, tests },
   };
+
   expect(focusedCliCoverage(manifest)).toBe(true);
+
   for (const changed of [
     { ...manifest, test_selection: { ...manifest.test_selection, contour: 'foreign' } },
     { ...manifest, test_selection: { ...manifest.test_selection, mode: 'full-current-test-set' } },
@@ -467,35 +505,44 @@ test('clean-init CLI counters require the exact registered focused contour', () 
 test('clean-init CLI collector fences foreign, duplicate and incomplete launches', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'clean-cli-observer-'));
   let passed = false;
+
   try {
     const base = preparedObserverContext(directory);
     const partition = mutationPartitions().find((entry) => entry.name === 'bun-clean-initialization');
     assert.ok(partition?.sources && partition.tests);
     const sources = partition.sources;
     const tests = partition.tests;
+
     const manifest = {
       ...base.manifest,
       sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
       tests,
       test_selection: { mode: 'focused-diagnostic', contour: partition.name, sources, tests },
     };
+
     const context = { ...base, manifest };
     let launched = 0;
     let helpLaunch = '';
+
     const native = ((...call: unknown[]) => {
       const settings = call[2] as { env?: NodeJS.ProcessEnv };
       const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+
       if (!launch) throw new Error('ordinary unobserved child');
       launched++;
+
       const childLaunch = JSON.parse(
         readFileSync(launch, 'utf8'),
       ) as import('../tooling/coverage-cli-child.ts').CliChildLaunch;
+
       const role = childLaunch.subject_role;
       const isHelp = role === 'clean-init-help';
+
       if (isHelp) helpLaunch = launch;
       const entryIndex = childLaunch.original_argv.indexOf(path.join(base.root, 'bin/clean-init.ts'));
       assert.ok(entryIndex >= 0);
       const stdout = Buffer.from(isHelp ? JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n' : '');
+
       const stderr = Buffer.from(
         isHelp
           ? ''
@@ -505,7 +552,9 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
               message: 'Invalid clean-init mode',
             }) + '\n',
       );
+
       const status = isHelp ? 0 : 1;
+
       const receipt = {
         schema: 'VidaBunCoverageCliChild/v1',
         subject_role: role,
@@ -527,7 +576,9 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
         external_module_inputs: [],
         coverage: { [path.join(base.root, 'bin/clean-init.ts')]: {} },
       };
+
       writeFileSync(path.join(path.dirname(launch), 'receipt.json'), JSON.stringify(receipt));
+
       return {
         pid: 42,
         status,
@@ -537,12 +588,14 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
         output: [null, stdout, stderr],
       };
     }) as typeof spawnSync;
+
     const args = [
       '--no-env-file',
       '--no-install',
       '--config=' + path.join(base.root, 'bunfig.toml'),
       path.join(base.root, 'bin/clean-init.ts'),
     ];
+
     const options = { encoding: 'utf8', windowsHide: true, timeout: 4000 };
     const observer = createCliCoverageObserver(context, { spawnSync: native });
     expect(() => observer.spawnSync(process.execPath, [...args, '--unexpected'], options)).toThrow(
@@ -558,9 +611,11 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     expect(launched).toBe(1);
     const original = readFileSync(helpLaunch, 'utf8');
     const oldEnvironment = process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+
     try {
       process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = helpLaunch;
       const launch = JSON.parse(original) as Record<string, unknown>;
+
       for (const changed of [
         { ...launch, subject_role: 'foreign' },
         { ...launch, original_argv: [...args, '--extra'] },
@@ -569,13 +624,16 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
         writeFileSync(helpLaunch, JSON.stringify(changed));
         expect(() => readCliCoverageLaunch(context)).toThrow('Foreign focused CLI subject.');
       }
+
       writeFileSync(helpLaunch, JSON.stringify({ ...launch, native_options: { ...options, timeout: 1 } }));
       expect(() => readCliCoverageLaunch(context)).toThrow('Clean-init CLI native options differ.');
     } finally {
       writeFileSync(helpLaunch, original);
+
       if (oldEnvironment === undefined) delete process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
       else process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = oldEnvironment;
     }
+
     expect(() => observer.spawnSync(process.execPath, [...args, '--help'], options)).toThrow(
       'Duplicate focused CLI launch.',
     );
@@ -583,8 +641,10 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     observer.spawnSync(process.execPath, args, options);
     const children = observer.finish();
     expect(children.map((row) => row.subject_role)).toEqual(['clean-init-help', 'clean-init-no-mode']);
+
     const loaded = () =>
       new Set(['tooling/bun-coverage-preload.ts', 'tooling/coverage-cli-child.ts', 'bin/clean-init.ts']);
+
     const admit = (rows: unknown) => cliCoverageChildMaps(context, rows, process.pid, 0, loaded);
     expect(admit(children)).toHaveLength(2);
     expect(() => admit([children[0]])).toThrow();
@@ -606,10 +666,12 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     const terminalPath = path.join(directory, missing.terminal.path);
     const oldStderr = readFileSync(stderrPath);
     const oldTerminal = readFileSync(terminalPath);
+
     try {
       const bytes = Buffer.from(
         JSON.stringify({ schema: 'VidaAgentCommandResult/v1', status: 'blocked', message: 'Invalid clean-init mode' }),
       );
+
       writeFileSync(stderrPath, bytes);
       missing.stderr = { path: missing.stderr.path, bytes: bytes.length, sha256: sha256(bytes) };
       const terminal = JSON.parse(oldTerminal.toString('utf8')) as Record<string, unknown>;
@@ -627,6 +689,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     const help = changedCounter[0]!;
     const receiptPath = path.join(directory, help.receipt.path);
     const oldReceipt = readFileSync(receiptPath);
+
     try {
       const receipt = JSON.parse(oldReceipt.toString('utf8')) as Record<string, unknown>;
       receipt.coverage = { [path.join(base.root, 'bin/run.ts')]: {} };
@@ -637,6 +700,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     } finally {
       writeFileSync(receiptPath, oldReceipt);
     }
+
     passed = true;
   } finally {
     if (passed) rmSync(directory, { recursive: true, force: true });
@@ -647,16 +711,19 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
 test('WorkItem CLI custody rejects a partial selection and unexpected operation before launching', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'work-item-cli-observer-'));
   let passed = false;
+
   try {
     const base = preparedObserverContext(directory);
     const sources = ['bin/vida-agent.ts', 'bin/work-item.ts'];
     const tests = ['tests/work-item-cli.test.ts'];
+
     const manifest = {
       ...base.manifest,
       sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
       tests,
       test_selection: { mode: 'focused-diagnostic', contour: 'work-item-cli', sources, tests },
     };
+
     expect(focusedCliCoverage(manifest)).toBe(true);
     expect(focusedCliCoverage({ ...manifest, sources: manifest.sources.slice(1) })).toBe(false);
     expect(focusedCliCoverage({ ...manifest, tests: [...tests, 'tests/unrelated.test.ts'] })).toBe(false);
@@ -667,6 +734,7 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
       'src/work-items/key.ts',
       'src/work-items/store.ts',
     ];
+
     const combinedTests = [
       ...tests,
       'tests/local-work-item-fixture-custody.test.ts',
@@ -675,6 +743,7 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
       'tests/local-work-item-store.test.ts',
       'tests/work-item-catalog.test.ts',
     ];
+
     const combined = {
       ...manifest,
       sources: combinedSources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
@@ -686,10 +755,13 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
         tests: combinedTests,
       },
     };
+
     expect(focusedCliCoverage(combined)).toBe(true);
     expect(focusedCliCoverage({ ...combined, tests: combinedTests.slice(1) })).toBe(false);
     const [launcher, ...declaredSources] = combined.sources;
+
     if (!launcher) throw new Error('Missing WorkItem launcher test input');
+
     const declared = {
       ...combined,
       sources: declaredSources,
@@ -701,6 +773,7 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
         sources: declaredSources.map((entry) => entry.path),
       },
     };
+
     expect(focusedCliCoverage(declared)).toBe(true);
     expect(focusedCliCoverage({ ...declared, sources: combined.sources })).toBe(false);
     expect(() => focusedCliCoverage({ ...declared, module_inputs: combined.module_inputs })).toThrow(
@@ -718,6 +791,7 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
         test_selection: { ...combined.test_selection, sources: [...combinedSources, 'src/foreign.ts'] },
       }),
     ).toBe(false);
+
     const observer = createCliCoverageObserver(
       { ...base, manifest: combined },
       {
@@ -726,7 +800,9 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
         },
       },
     );
+
     const root = path.join(os.tmpdir(), 'vida-work-item-cli-' + manifest.run_id);
+
     const prefix = [
       '--no-env-file',
       '--no-install',
@@ -734,7 +810,9 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
       path.join(base.root, 'bin', 'vida-agent.ts'),
       'work-item',
     ];
+
     const args = [...prefix, 'inspect', '--project-root', root, '--repository', 'vida-agent', '--project', 'agent'];
+
     const options = {
       cwd: directory,
       encoding: 'utf8',
@@ -742,6 +820,7 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
       windowsHide: true,
       timeout: 25000,
     };
+
     expect(() => observer.spawnSync(process.execPath, [...args, '--unexpected'], options)).toThrow(
       'Unexpected WorkItem CLI scenario.',
     );
@@ -763,42 +842,54 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
 test('documentation CLEAR observer collects only its three exact native roles', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'clear-observer-'));
   let passed = false;
+
   try {
     const base = preparedObserverContext(directory);
+
     const sources = [
       'src/documentation/clear.ts',
       'src/documentation/policy.ts',
       'src/documentation/clear-checkpoint-validator.ts',
       'bin/documentation-clear.ts',
     ];
+
     const tests = [
       'tests/documentation-clear.test.ts',
       'tests/documentation-transition-proof.test.ts',
       'tests/documentation-clear-boundary.test.ts',
     ];
+
     const manifest = {
       ...base.manifest,
       sources: sources.map((source) => ({ path: source, sha256: '0'.repeat(64) })),
       tests,
       test_selection: { mode: 'focused-diagnostic', contour: 'bun-doc-clear', sources, tests },
     };
+
     const context = { ...base, manifest };
     let matched = 0;
     let baselineLaunch = '';
+
     const native = ((...call: unknown[]) => {
       const settings = call[2] as { env?: NodeJS.ProcessEnv };
       const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+
       if (launch) {
         matched++;
+
         if (matched === 1) baselineLaunch = launch;
         writeFileSync(path.join(path.dirname(launch), 'receipt.json'), '{}');
       }
+
       const stdout = Buffer.from('');
       const stderr = Buffer.from('');
+
       return { pid: 42, status: 0, signal: null, stdout, stderr, output: [null, stdout, stderr] };
     }) as typeof spawnSync;
+
     const observer = createCliCoverageObserver(context, { spawnSync: native });
     const root = path.join(os.tmpdir(), 'vida-clear-coverage-' + manifest.run_id);
+
     const args = (mode: string) => [
       path.join(context.root, 'bin/documentation-clear.ts'),
       '--mode',
@@ -814,6 +905,7 @@ test('documentation CLEAR observer collects only its three exact native roles', 
       '--source-revision',
       'revision-one',
     ];
+
     const options = { cwd: context.root, encoding: 'utf8', timeout: 30_000 };
     observer.spawnSync(process.execPath, [...args('baseline'), '--extra'], options);
     observer.spawnSync(process.execPath, args('verify'), options);
@@ -823,9 +915,11 @@ test('documentation CLEAR observer collects only its three exact native roles', 
     expect(matched).toBe(1);
     const originalLaunch = readFileSync(baselineLaunch, 'utf8');
     const oldLaunchEnvironment = process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+
     try {
       process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = baselineLaunch;
       const original = JSON.parse(originalLaunch) as Record<string, unknown>;
+
       for (const changed of [
         { ...original, subject_role: 'documentation-invalid-mode' },
         { ...original, subject_role: 'foreign' },
@@ -836,13 +930,16 @@ test('documentation CLEAR observer collects only its three exact native roles', 
         writeFileSync(baselineLaunch, JSON.stringify(changed));
         expect(() => readCliCoverageLaunch(context)).toThrow('Foreign focused CLI subject.');
       }
+
       writeFileSync(baselineLaunch, JSON.stringify({ ...original, native_options: { ...options, timeout: 1 } }));
       expect(() => readCliCoverageLaunch(context)).toThrow('CLEAR CLI native options differ.');
     } finally {
       writeFileSync(baselineLaunch, originalLaunch);
+
       if (oldLaunchEnvironment === undefined) delete process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
       else process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = oldLaunchEnvironment;
     }
+
     expect(() => observer.spawnSync(process.execPath, args('baseline'), options)).toThrow(
       'Duplicate focused CLI launch.',
     );
@@ -877,8 +974,10 @@ test('CLI environment binding preserves absent variables and ignores only non-st
 test('prepared run CLI arming is collector-owned, one-shot and required at finish', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'coverage-cli-prepared-arm-'));
   let passed = false;
+
   try {
     const runSource = { path: 'bin/run.ts', sha256: '0'.repeat(64) };
+
     const manifest = {
       schema: 'VidaBunCoverageRun/v2',
       run_id: randomUUID(),
@@ -900,6 +999,7 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
         sha256: sha256(capturedTools.get(file)!),
       })),
     };
+
     const context: CliCoverageContext = {
       root: path.resolve(packageRoot),
       snapshot: directory,
@@ -907,16 +1007,20 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
       manifest,
       manifest_sha256: sha256(JSON.stringify(manifest)),
     };
+
     const fixtureObserver = createFixtureChildObserver(await import('node:child_process'), {
       runId: manifest.run_id,
       parentPid: process.pid,
       fixtureFingerprint: 'a'.repeat(64),
       maxOutputBytes: 1024,
     });
+
     const composed = createCliCoverageObserver(context, { spawnSync }, fixtureObserver);
+
     const unrelated = composed.spawnSync(process.execPath, ['-e', 'process.exitCode=0'], {
       encoding: 'utf8',
     });
+
     expect({ status: unrelated.status, stderr: unrelated.stderr, error: unrelated.error?.message }).toEqual({
       status: 0,
       stderr: '',
@@ -927,16 +1031,19 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
     expect(fixtureObserver.finish().complete).toBe(true);
     expect(() => composed.finish()).toThrow('not all observed');
     let selectedLaunches = 0;
+
     const selectedObserver = createCliCoverageObserver(
       context,
       {
         spawnSync: ((): SpawnSyncReturns<string | Buffer> => {
           selectedLaunches++;
+
           return { pid: 123, status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), output: [] };
         }) as typeof spawnSync,
       },
       fixtureObserver,
     );
+
     expect(() =>
       selectedObserver.spawnSync(
         process.execPath,
@@ -953,9 +1060,11 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
     expect(selectedLaunches).toBe(1);
     expect(fixtureObserver.finish().launch_count).toBe(1);
     let forwarded = 0;
+
     const observer = createCliCoverageObserver(context, {
       spawnSync: ((): SpawnSyncReturns<string | Buffer> => {
         forwarded++;
+
         return {
           pid: 123,
           status: 0,
@@ -966,7 +1075,9 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
         };
       }) as typeof spawnSync,
     });
+
     const workId = 'mutation-run-' + randomUUID();
+
     const preparedArgs = [
       path.join(packageRoot, 'bin/run.ts'),
       '--project-root',
@@ -994,6 +1105,7 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
       '--intake',
       path.join(directory, 'fixture', '.agent', 'work', workId, 'intake.json'),
     ];
+
     expect(
       observer.spawnSync(process.execPath, preparedArgs, { encoding: 'utf8', windowsHide: true, timeout: 4000 }).status,
     ).toBe(0);
@@ -1016,8 +1128,10 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
 test('CLI observer preserves terminal and capture failures before refusing absent receipts', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'coverage-cli-failures-'));
   let passed = false;
+
   try {
     const sourceDigest = { path: sourceFile, sha256: '0'.repeat(64) };
+
     const manifest = {
       schema: 'VidaBunCoverageRun/v2',
       run_id: randomUUID(),
@@ -1036,6 +1150,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
       module_inputs: [sourceDigest],
       tool_inputs: [{ path: 'tooling/bun-coverage-preload.ts', sha256: '4'.repeat(64) }],
     };
+
     const context: CliCoverageContext = {
       root: path.resolve(packageRoot),
       snapshot: path.join(directory, 'snapshot'),
@@ -1043,6 +1158,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
       manifest,
       manifest_sha256: sha256(JSON.stringify(manifest)),
     };
+
     const args = [
       '--no-env-file',
       '--no-install',
@@ -1050,10 +1166,13 @@ test('CLI observer preserves terminal and capture failures before refusing absen
       path.join(packageRoot, sourceFile),
       'inspect',
     ];
+
     const options = { encoding: 'utf8', windowsHide: true, timeout: 4000 };
+
     for (const mode of ['timeout', 'signal', 'null-capture', 'throw', 'missing-receipt', 'native-invalid-utf8']) {
       const evidence = path.join(directory, mode);
       mkdirSync(evidence);
+
       const child: SpawnSyncReturns<Buffer> = {
         pid: 123,
         status: mode === 'timeout' || mode === 'signal' ? null : 1,
@@ -1063,7 +1182,9 @@ test('CLI observer preserves terminal and capture failures before refusing absen
         stderr: Buffer.alloc(0),
         ...(mode === 'timeout' ? { error: new Error('synthetic timeout') } : {}),
       };
+
       if (mode === 'null-capture') Reflect.set(child, 'stdout', null);
+
       const actual = {
         spawnSync: ((...call: unknown[]) => {
           expect(call[1]).toEqual([
@@ -1075,7 +1196,9 @@ test('CLI observer preserves terminal and capture failures before refusing absen
           expect(launchOptions.timeout).toBe(options.timeout);
           expect(launchOptions.encoding).toBe('buffer');
           expect(launchOptions).not.toHaveProperty('shell');
+
           if (mode === 'throw') throw new Error('synthetic launch failure');
+
           if (mode === 'native-invalid-utf8')
             return spawnSync(
               process.execPath,
@@ -1087,9 +1210,11 @@ test('CLI observer preserves terminal and capture failures before refusing absen
               ],
               { encoding: 'buffer', timeout: 1000, maxBuffer: 1024 * 1024 },
             );
+
           return child;
         }) as typeof spawnSync,
       };
+
       const observer = createCliCoverageObserver({ ...context, directory: evidence }, actual);
       expect(() => observer.spawnSync(process.execPath, args, options)).toThrow();
       expect(() => observer.finish()).toThrow();
@@ -1103,6 +1228,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
         complete: mode === 'missing-receipt' || mode === 'native-invalid-utf8',
         capture_available: mode !== 'throw' && mode !== 'null-capture',
       });
+
       if (mode !== 'throw') {
         expect(readFileSync(path.join(proofDirectory, 'stdout.log'))).toEqual(
           mode === 'native-invalid-utf8' ? Buffer.from([255]) : Buffer.alloc(0),
@@ -1113,7 +1239,9 @@ test('CLI observer preserves terminal and capture failures before refusing absen
         expect(terminal.error_observed).toBe(mode === 'timeout');
       }
     }
+
     let delegated = 0;
+
     const unchanged: SpawnSyncReturns<string> = {
       pid: 123,
       status: 0,
@@ -1122,15 +1250,19 @@ test('CLI observer preserves terminal and capture failures before refusing absen
       stdout: 'unchanged',
       stderr: '',
     };
+
     const observer = createCliCoverageObserver(context, {
       spawnSync: ((...call: unknown[]) => {
         expect(call).toEqual([process.execPath, ['--version'], options]);
         delegated++;
+
         return unchanged;
       }) as typeof spawnSync,
     });
+
     expect(observer.spawnSync(process.execPath, ['--version'], options)).toBe(unchanged);
     expect(delegated).toBe(1);
+
     for (const extra of [{ env: {} }, { cwd: '/' }, { timeout: 5000 }, { shell: true }, { stdio: 'inherit' }])
       expect(() =>
         createCliCoverageObserver(context, { spawnSync }).spawnSync(process.execPath, args, { ...options, ...extra }),
@@ -1149,6 +1281,7 @@ test.skipIf(process.platform === 'win32')(
     let passed = false;
     const nativeKill = Object.getOwnPropertyDescriptor(process, 'kill');
     assert.ok(nativeKill);
+
     try {
       const beforeDirectory = path.join(directory, 'before');
       mkdirSync(beforeDirectory);
@@ -1156,12 +1289,15 @@ test.skipIf(process.platform === 'win32')(
       const missingRoot = path.join(directory, 'missing-root');
       const missingArgs = preparedCliArguments(missingRoot, 'mutation-run-' + randomUUID());
       let beforeDelegated = 0;
+
       const beforeObserver = createCliCoverageObserver(beforeContext, {
         spawnSync: (() => {
           beforeDelegated++;
+
           return assert.fail('Missing prepared inputs must fail before native dispatch.');
         }) as typeof spawnSync,
       });
+
       beforeObserver.armPrepared();
       expect(() => beforeObserver.spawnSync(process.execPath, missingArgs, preparedCliOptions(4000))).toThrow(
         'Prepared CLI input snapshot failed before dispatch.',
@@ -1176,6 +1312,7 @@ test.skipIf(process.platform === 'win32')(
       const fixtureRoot = path.join(directory, 'fixture');
       const workId = 'mutation-run-' + randomUUID();
       seedPreparedFixture(fixtureRoot, workId);
+
       const nativeResult: SpawnSyncReturns<Buffer<ArrayBuffer>> = {
         pid: 123,
         status: 0,
@@ -1184,12 +1321,15 @@ test.skipIf(process.platform === 'win32')(
         stdout: Buffer.from('prepared stdout'),
         stderr: Buffer.from('prepared stderr'),
       };
+
       const afterObserver = createCliCoverageObserver(afterContext, {
         spawnSync: ((): SpawnSyncReturns<string | Buffer> => {
           rmSync(path.join(fixtureRoot, 'selected.txt'));
+
           return nativeResult;
         }) as typeof spawnSync,
       });
+
       afterObserver.armPrepared();
       Reflect.set(process, 'kill', (pid: number, signal?: number | NodeJS.Signals) => {
         expect(pid).toBe(-nativeResult.pid);
@@ -1214,6 +1354,7 @@ test.skipIf(process.platform === 'win32')(
       passed = true;
     } finally {
       Object.defineProperty(process, 'kill', nativeKill);
+
       if (passed) rmSync(directory, { recursive: true, force: true });
       else console.error('Preserved failed prepared CLI snapshot controls at ' + directory);
     }
@@ -1222,6 +1363,7 @@ test.skipIf(process.platform === 'win32')(
 
 // The documentation fixture allows 30 seconds for each of three sequential CLI probes.
 const documentationFixtureTimeout = 100_000;
+
 for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as const) {
   test.skipIf(variant === 'run' && process.platform === 'win32')(
     `focused ${variant} CLI counters require native custody and canonical counter validation`,
@@ -1236,6 +1378,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               : variant === 'run'
                 ? 'bin/run.ts'
                 : 'bin/vida-agent.ts';
+
       const selectedSources =
         variant === 'doc'
           ? [
@@ -1247,6 +1390,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           : variant === 'public'
             ? ['bin/repair-work-state.ts', 'bin/scope.ts', entry]
             : [entry];
+
       const selectedTests =
         variant === 'controller'
           ? [testFile]
@@ -1267,8 +1411,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                     'tests/automatic-work-absorption.test.ts',
                     'tests/admitted-runtime-canonical-intake.test.ts',
                   ];
+
       const expectedExit = variant === 'controller' ? 1 : 0;
       const argument = variant === 'controller' ? 'inspect' : variant === 'toolchain' ? '--version' : '--help';
+
       const expectedOutput =
         variant === 'controller'
           ? {
@@ -1287,6 +1433,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                   options: runOptionDetails(),
                 }
               : { schema: 'VidaAgentCommandResult/v1', status: 'help', commands: ['help'] };
+
       const subjects: { entry: string; args: string[]; exit: number; output: unknown }[] = [
         { entry, args: [argument], exit: expectedExit, output: expectedOutput },
         ...(variant === 'doc'
@@ -1336,13 +1483,17 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               },
             ]),
       ];
+
       const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-cli-child-'));
       let passed = false;
       let runFixtureRoot: string | undefined;
+
       try {
         const runId = randomUUID();
+
         if (variant === 'doc') {
           const fixture = path.join(os.tmpdir(), 'vida-clear-coverage-' + runId);
+
           const args = (mode: string) => [
             '--mode',
             mode,
@@ -1357,6 +1508,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             '--source-revision',
             'revision-one',
           ];
+
           subjects[0]!.args = args('baseline');
           subjects[0]!.output = {
             status: 'pass',
@@ -1366,9 +1518,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           };
           subjects[1]!.args = args('invalid');
         }
+
         const fixtureRoot = path.resolve(root, '..', path.basename(root) + '-prepared-fixture');
         const workId = 'mutation-run-' + runId;
         let runFixture: Record<string, unknown> | undefined;
+
         if (variant === 'run') {
           runFixtureRoot = fixtureRoot;
           const fixtureRelativeToEvidence = path.relative(root, fixtureRoot);
@@ -1392,6 +1546,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           const acceptancePath = path.join(fixtureRoot, 'acceptance.json');
           const request = { action_id: actionId, stage_id: 'research', assignment_index: 0 };
           const priorRequest = { action_id: priorActionId, stage_id: 'research', assignment_index: 1 };
+
           const initialJournal = {
             schema: 'MastraSessionLedger/v1',
             workspace_id: workspaceId,
@@ -1404,14 +1559,18 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               { request, issue_id: null, observation: null },
             ],
           };
+
           const initialJournalPayload = JSON.stringify(initialJournal);
           const initialJournalDigest = sha256(Buffer.from(initialJournalPayload));
+
           const finalJournal = {
             ...initialJournal,
             items: initialJournal.items.map((item) => ({ ...item, issue_id: item.issue_id ?? issueId })),
           };
+
           const finalJournalDigest = sha256(Buffer.from(JSON.stringify(finalJournal)));
           // A lease renewal advances the Journal CAS without changing the prepared payload digest.
+
           const preparedOutput = {
             schema: 'VidaAgentRunResult/v1',
             status: 'prepared',
@@ -1419,6 +1578,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             next_actions: [{ request, action: { mutation_scope: 'none' } }],
             issued_actions: [],
           };
+
           const admittedIntake = seedPreparedFixture(fixtureRoot, workId);
           prepared.output = preparedOutput;
           issue.output = {
@@ -1489,9 +1649,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'true',
           ];
         }
+
         const snapshotRelative = `coverage/bun-unified/runs/${runId}/snapshot`;
         const snapshot = path.join(root, snapshotRelative);
         const directory = path.join(root, 'processes');
+
         const hostModuleSource = [
           'import { Database } from "bun:sqlite";',
           'import { lstatSync } from "node:fs";',
@@ -1503,6 +1665,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           '  return db;',
           '}',
         ].join('\n');
+
         const rawModuleSource = [
           'import { lstatSync } from "node:fs";',
           'export function workspaceDatabaseFileIdentity(database) {',
@@ -1511,6 +1674,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           '  const stat=lstatSync(main.file,{bigint:true}); return {dev:String(stat.dev),ino:String(stat.ino)};',
           '}',
         ].join('\n');
+
         const sourceText =
           variant === 'controller'
             ? [
@@ -1608,14 +1772,18 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                   : 'export function hit() { return 7; }\nif (import.meta.main) console.log(' +
                     JSON.stringify(JSON.stringify(expectedOutput)) +
                     ');\n';
+
         const inputs = new Map(capturedTools);
+
         for (const file of ['bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'])
           inputs.set(file, readFileSync(path.join(packageRoot, file)));
+
         if (variant === 'run') {
           assert.ok(runFixture);
           inputs.set('src/host-state.ts', Buffer.from(hostModuleSource));
           inputs.set('src/config/workspace-database-raw.ts', Buffer.from(rawModuleSource));
         }
+
         if (variant === 'run')
           inputs.set(
             'bin/cli-metadata.ts',
@@ -1628,10 +1796,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               ].join('\n'),
             ),
           );
+
         if (variant === 'run') {
           inputs.set('bin/workspace-database-cli.ts', Buffer.from('export const inert = true;\n'));
           inputs.set('src/orchestration/local-work-admission.ts', Buffer.from('export const inert = true;\n'));
         }
+
         for (const selected of selectedSources) {
           const subject = subjects.find((row) => row.entry === selected);
           assert.ok(subject || variant === 'doc');
@@ -1646,6 +1816,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             ),
           );
         }
+
         for (const selected of selectedTests.slice(1))
           inputs.set(
             selected,
@@ -1706,6 +1877,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             ].join('\n'),
           ),
         );
+
         for (const [file, bytes] of inputs) {
           for (const base of [root, snapshot]) {
             const target = path.join(base, file);
@@ -1713,21 +1885,26 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             writeFileSync(target, bytes);
           }
         }
+
         writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
         symlinkSync(
           path.join(packageRoot, 'node_modules'),
           path.join(root, 'node_modules'),
           process.platform === 'win32' ? 'junction' : 'dir',
         );
+
         const digests = (files: readonly string[]) =>
           files.map((file) => {
             const bytes = inputs.get(file);
             assert.ok(bytes);
+
             return { path: file, sha256: sha256(bytes) };
           });
+
         const sources = digests(selectedSources);
         const tests = selectedTests;
         const testInputs = digests(tests);
+
         const toolInputs = digests([
           ...coverageToolInputs,
           'bin/cli-metadata.ts',
@@ -1741,17 +1918,21 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               ]
             : []),
         ]);
+
         const moduleInputs = capturedModuleInputs({ sources, test_inputs: testInputs, tool_inputs: toolInputs });
+
         if (variant === 'run') {
           assert.ok(moduleInputs.some((input) => input.path === 'src/host-state.ts'));
           assert.ok(moduleInputs.some((input) => input.path === 'src/config/workspace-database-raw.ts'));
         }
+
         const instrumentedSources = sources.map((source) => {
           const bytes = inputs.get(source.path)!;
           const instrumented = instrumentSource(path.join(root, source.path), bytes.toString('utf8'));
           const artifactPath = '__coverage_instrumented__/' + source.path;
           mkdirSync(path.dirname(path.join(snapshot, artifactPath)), { recursive: true });
           writeFileSync(path.join(snapshot, artifactPath), instrumented.code);
+
           return {
             row: {
               path: source.path,
@@ -1762,9 +1943,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             fileCoverage: instrumented.fileCoverage,
           };
         });
+
         const sourceMaps = Object.fromEntries(
           instrumentedSources.map(({ row, fileCoverage }) => [path.join(root, row.path), fileCoverage]),
         );
+
         const argv = [
           'test',
           '--parallel=1',
@@ -1773,6 +1956,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           path.join(snapshot, 'tooling/bun-coverage-preload.ts'),
           ...tests.map((file) => './' + file),
         ];
+
         const manifest = {
           schema: 'VidaBunCoverageRun/v2',
           run_id: runId,
@@ -1806,7 +1990,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           instrumented_sources: instrumentedSources.map(({ row }) => row),
           source_maps: sourceMaps,
         };
+
         const manifestPath = path.join(root, 'manifest.json');
+
         const childEnvironment = {
           ...process.env,
           BUN_OPTIONS: '',
@@ -1823,6 +2009,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           VIDA_BUN_COVERAGE_SHARD_ID: 'bun-test',
           ...(variant === 'run' ? { BUN_TEST_WORKER_ID: '1', JEST_WORKER_ID: '1' } : {}),
         };
+
         if (variant === 'run')
           Object.assign(manifest.execution_scope, {
             serial_environment_sha256: coverageEnvironmentSha256(childEnvironment),
@@ -1831,6 +2018,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         expect(focusedCliCoverage(manifest)).toBe(true);
         expect(focusedControllerCliCoverage(manifest)).toBe(variant === 'controller');
         writeFileSync(manifestPath, manifestBytes);
+
         const result = spawnSync(process.execPath, argv, {
           cwd: root,
           encoding: 'utf8',
@@ -1838,6 +2026,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           maxBuffer: 1024 * 1024,
           env: childEnvironment,
         });
+
         writeFileSync(path.join(root, 'child.stdout.log'), result.stdout ?? '');
         writeFileSync(path.join(root, 'child.stderr.log'), result.stderr ?? '');
         expect(result.error).toBeUndefined();
@@ -1855,9 +2044,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         const reportFiles = readdirSync(directory).filter((file) => file.endsWith('.json'));
         expect(reportFiles).toHaveLength(1);
         const report = record(JSON.parse(readFileSync(path.join(directory, reportFiles[0]!), 'utf8')));
+
         if (variant === 'run') expect(report.environment_sha256).toBe(coverageEnvironmentSha256(childEnvironment));
         expect(report.pid).toBe(result.pid);
+
         for (const testInput of testInputs) expect(report.loaded_inputs).toContainEqual(testInput);
+
         const context: CliCoverageContext = {
           root,
           snapshot,
@@ -1865,9 +2057,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           manifest,
           manifest_sha256: sha256(manifestBytes),
         };
+
         const expectedInputs = new Map(manifest.module_inputs.map((row) => [row.path, row.sha256]));
+
         const validateLoaded = (rows: unknown[]) => {
           const loaded = new Set<string>();
+
           for (const value of rows) {
             const row = record(value);
             assert.equal(typeof row.path, 'string');
@@ -1875,10 +2070,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             assert.ok(!loaded.has(String(row.path)));
             loaded.add(String(row.path));
           }
+
           return loaded;
         };
+
         const admit = (ctx: CliCoverageContext, raw: unknown, exitCode = 0) =>
           cliCoverageChildMaps(ctx, raw, result.pid, exitCode, validateLoaded);
+
         const maps = admit(context, report.cli_children);
         expect(maps).toHaveLength(subjects.length);
         const merged = mergeCoverageShardCounters(sourceMaps, [record(report.coverage), ...maps]);
@@ -1891,35 +2089,44 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         assert.ok(Array.isArray(report.cli_children));
         const children = report.cli_children.map(record);
         const child = children[0]!;
+
         if (variant === 'run')
           for (const row of children) {
             const launch = record(
               JSON.parse(readFileSync(path.join(directory, String(record(row.launch).path)), 'utf8')),
             );
+
             const receipt = record(
               JSON.parse(readFileSync(path.join(directory, String(record(row.receipt).path)), 'utf8')),
             );
+
             expect(receipt.environment_sha256).toBe(launch.environment_sha256);
             expect(receipt.manifest_sha256).toBe(context.manifest_sha256);
           }
+
         if (variant === 'doc')
           for (const row of children) {
             const receipt = record(
               JSON.parse(readFileSync(path.join(directory, String(record(row.receipt).path)), 'utf8')),
             );
+
             for (const source of sources) expect(receipt.loaded_inputs).toContainEqual(source);
             expect(Object.keys(record(receipt.coverage))).toEqual([path.join(root, entry)]);
           }
+
         const siblings = children.slice(1);
+
         const childReceipt = record(
           JSON.parse(readFileSync(path.join(directory, String(record(child.receipt).path)), 'utf8')),
         );
+
         expect(childReceipt.loaded_inputs).not.toContainEqual(testInputs[0]);
         expect(childReceipt).not.toHaveProperty('assigned_tests');
         expect(() => admit(context, report.cli_children, 1)).toThrow();
         expect(() => admit(context, undefined)).toThrow();
         expect(() => admit(context, [])).toThrow();
         expect(() => admit(context, [child, child])).toThrow();
+
         if (subjects.length > 1) {
           for (const length of variant === 'public' || variant === 'run' || variant === 'doc' ? [1, 2, 4] : [1, 3])
             expect(() =>
@@ -1928,9 +2135,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 Array.from({ length }, (_, index) => children[index % children.length]),
               ),
             ).toThrow();
+
           if (variant === 'public')
             expect(() => admit(context, [child, child, children[2]])).toThrow('Duplicate focused CLI');
         }
+
         for (const [key, value] of Object.entries({
           parent_pid: result.pid + 1,
           pid: result.pid,
@@ -1942,6 +2151,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         })) {
           expect(() => admit(context, [{ ...child, [key]: value }, ...siblings]), key).toThrow();
         }
+
         for (const selection of [
           { ...manifest, schema: 'VidaBunCoverageRun/v3' },
           { ...manifest, test_selection: { ...manifest.test_selection, mode: 'full-current-test-set' } },
@@ -1955,7 +2165,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           expect(admit(unselected, undefined)).toEqual([]);
           expect(() => admit(unselected, report.cli_children)).toThrow();
         }
+
         const proofFiles = ['launch.json', 'receipt.json', 'terminal.json', 'stdout.log', 'stderr.log'];
+
         const negative = (
           label: string,
           mutate: (ctx: CliCoverageContext, row: Record<string, unknown>) => void,
@@ -1966,21 +2178,26 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           const negativeDirectory = path.join(root, 'negative', label);
           const copyContext = { ...context, directory: negativeDirectory };
           const row = structuredClone(children[subjectIndex]!);
+
           for (const original of children) {
             const targetDirectory = path.join(negativeDirectory, 'cli', String(original.id));
             mkdirSync(targetDirectory, { recursive: true });
+
             for (const file of proofFiles)
               copyFileSync(path.join(directory, 'cli', String(original.id), file), path.join(targetDirectory, file));
           }
+
           mutate(copyContext, row);
           expect(() => {
             const maps = admit(
               copyContext,
               children.map((original, index) => (index === subjectIndex ? row : original)),
             );
+
             if (checkCounters) mergeCoverageShardCounters(sourceMaps, maps);
           }, label).toThrow(expectedError);
         };
+
         const rewrite = (
           ctx: CliCoverageContext,
           row: Record<string, unknown>,
@@ -1995,6 +2212,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           writeFileSync(file, bytes);
           ref.sha256 = sha256(bytes);
         };
+
         const rewriteWorkState = (
           ctx: CliCoverageContext,
           row: Record<string, unknown>,
@@ -2003,8 +2221,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           rewrite(ctx, row, 'receipt', (proof) => {
             const sql = record(proof.consumed_sql);
             const operations = sql.operations as Record<string, unknown>[];
+
             const workRead = operations.find((operation) => {
               const bindings = operation.arguments;
+
               return (
                 operation.method === 'Statement.get' &&
                 Array.isArray(bindings) &&
@@ -2013,6 +2233,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 /\bfrom agent_host_state\b/iu.test(String(operation.sql))
               );
             });
+
             assert.ok(workRead);
             const workRow = record(workRead.result);
             const rawBytes = record(workRow.raw_payload_bytes);
@@ -2021,23 +2242,29 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             const decoded = record(JSON.parse(oldPayload));
             change(decoded);
             const bytes = Buffer.from(JSON.stringify(decoded));
+
             const payload = (sql.payloads as Record<string, unknown>[]).find(
               (candidate) => candidate.payload_id === payloadId,
             );
+
             assert.ok(payload);
             payload.byte_length = bytes.length;
             payload.base64 = bytes.toString('base64');
+
             for (const operation of operations) {
               const results = Array.isArray(operation.result)
                 ? operation.result
                 : operation.result === null || operation.result === undefined
                   ? []
                   : [operation.result];
+
               for (const value of results) {
                 if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
                 const resultRow = record(value);
+
                 if (!Object.hasOwn(resultRow, 'raw_payload_bytes')) continue;
                 const resultBytes = record(resultRow.raw_payload_bytes);
+
                 if (resultBytes.ref !== payloadId || resultRow.payload !== oldPayload) continue;
                 resultRow.payload = bytes.toString('utf8');
                 resultRow.digest = sha256(bytes);
@@ -2045,6 +2272,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               }
             }
           });
+
         const rewriteWorkArtifact = (
           ctx: CliCoverageContext,
           row: Record<string, unknown>,
@@ -2056,37 +2284,48 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             assert.ok(intakeArtifact);
             change(intakeArtifact);
           });
+
         if (variant === 'run') {
           const preparedChild = children.find((row) => row.subject_role === 'run-admission-prepared');
           const issueChildIndex = children.findIndex((row) => row.subject_role === 'run-issue-wave');
           assert.ok(preparedChild);
           assert.ok(issueChildIndex >= 0);
+
           const preparedReceipt = record(
             JSON.parse(readFileSync(path.join(directory, String(record(preparedChild.receipt).path)), 'utf8')),
           );
+
           const issueChild = children[issueChildIndex]!;
+
           const issueReceipt = record(
             JSON.parse(readFileSync(path.join(directory, String(record(issueChild.receipt).path)), 'utf8')),
           );
+
           const issueInputs = record(issueReceipt.consumed_inputs);
+
           const issueIntakeStream = (issueInputs.streams as Record<string, unknown>[]).find(
             (stream) => stream.role === 'intake',
           );
+
           assert.ok(issueIntakeStream);
           expect(issueIntakeStream.path).toBe(path.join(fixtureRoot, String(runFixture!.admittedIntakePath)));
           expect(issueIntakeStream.sha256).toBe(runFixture!.admittedIntakeSha256);
+
           const issueLaunch = record(
             JSON.parse(readFileSync(path.join(directory, String(record(issueChild.launch).path)), 'utf8')),
           );
+
           const preparedBinding = record(issueLaunch.prepared);
           const issueTargets = preparedBinding.issue_targets as Record<string, unknown>[];
           const issueIntakeTarget = issueTargets.find((target) => target.role === 'intake');
           assert.ok(issueIntakeTarget);
           expect(issueIntakeTarget.path).toBe(issueIntakeStream.path);
           const origin = record(issueIntakeTarget.origin);
+
           const preparedIntakeStream = (
             record(preparedReceipt.consumed_inputs).streams as Record<string, unknown>[]
           ).find((stream) => stream.role === 'intake');
+
           assert.ok(preparedIntakeStream);
           expect(origin.path).toBe(preparedIntakeStream.path);
           expect(origin.sha256).toBe(preparedIntakeStream.sha256);
@@ -2101,12 +2340,15 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             record(JSON.parse(readFileSync(path.join(directory, String(record(preparedChild.launch).path)), 'utf8')))
               .deadline_ms,
           );
+
           for (const stream of streams) {
             const streamOperations = operations.filter((operation) => operation.stream_id === stream.id);
+
             if (stream.read_method === 'readFileSync' || stream.read_method === 'readFileDescriptorBoundedSync') {
               expect(streamOperations).toHaveLength(1);
               expect(streamOperations[0]!.read_method).toBe(stream.read_method);
               expect(streamOperations[0]!.bytes_read).toBe(stream.bytes);
+
               if (stream.read_method === 'readFileSync') expect(streamOperations[0]!.eof).toBe(true);
               else {
                 expect(streamOperations[0]!.eof).toBe(false);
@@ -2120,6 +2362,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               ).toHaveLength(1);
             }
           }
+
           const runtimeConfigStream = streams.find((stream) => stream.role === 'runtime-config');
           assert.ok(runtimeConfigStream);
           expect(operations.filter((operation) => operation.stream_id === runtimeConfigStream.id)).toHaveLength(1);
@@ -2271,8 +2514,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const operations = record(proof.consumed_sql).operations as Record<string, unknown>[];
+
                 const workRead = operations.find((operation) => {
                   const bindings = operation.arguments;
+
                   return (
                     operation.method === 'Statement.get' &&
                     Array.isArray(bindings) &&
@@ -2280,6 +2525,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                     /\bfrom agent_host_state\b/iu.test(String(operation.sql))
                   );
                 });
+
                 assert.ok(workRead);
                 workRead.sql =
                   'DELETE FROM agent_host_state WHERE workspace_id = ? AND kind = ? AND id = ? RETURNING workspace_id,kind,id,revision,payload,digest,raw_payload_bytes';
@@ -2294,8 +2540,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               rewrite(ctx, row, 'receipt', (proof) => {
                 const sql = record(proof.consumed_sql);
                 const operations = sql.operations as Record<string, unknown>[];
+
                 const ledgerRead = operations.find((operation) => {
                   const bindings = operation.arguments;
+
                   return (
                     operation.method === 'Statement.get' &&
                     Array.isArray(bindings) &&
@@ -2303,6 +2551,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                     /\bfrom agent_host_state\b/iu.test(String(operation.sql))
                   );
                 });
+
                 assert.ok(ledgerRead);
                 const ledgerRow = record(ledgerRead.result);
                 const ledgerPayload = record(JSON.parse(String(ledgerRow.payload)));
@@ -2335,6 +2584,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const witnessed = record(connections[0]);
                 const foreignId = 'unwitnessed-same-file-connection';
                 connections.push({ connection_id: foreignId, file_identity: witnessed.file_identity });
+
                 for (const operation of operations)
                   if (operation.method === 'Statement.get' && /\bfrom agent_host_state\b/iu.test(String(operation.sql)))
                     operation.connection_id = foreignId;
@@ -2350,11 +2600,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const sql = record(proof.consumed_sql);
                 const host = sql.host_opens as Record<string, unknown>[];
                 const operations = sql.operations as Record<string, unknown>[];
+
                 const cas = operations.find(
                   (operation) =>
                     operation.method === 'Statement.run' &&
                     String(operation.sql).startsWith('UPDATE agent_host_mastra_session_ledger'),
                 );
+
                 assert.ok(cas);
                 cas.connection_id = host[1]!.connection_id;
               }),
@@ -2450,10 +2702,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               });
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
+
                 for (const stream of receiptEvidence.streams as Record<string, unknown>[])
                   if (stream.role === 'runtime-config') stream.path = wrongPath;
+
                 for (const payload of receiptEvidence.payloads as Record<string, unknown>[])
                   if (payload.path === path.join(fixtureRoot, 'agent-runtime.config.v1.yaml')) payload.path = wrongPath;
+
                 for (const operation of receiptEvidence.operations as Record<string, unknown>[])
                   if (operation.role === 'runtime-config') operation.path = wrongPath;
               });
@@ -2468,11 +2723,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
                 const allStreams = receiptEvidence.streams as Record<string, unknown>[];
+
                 const removedPayloadIds = new Set(
                   allStreams
                     .filter((stream) => stream.role === 'scope')
                     .flatMap((stream) => stream.payload_ids as string[]),
                 );
+
                 receiptEvidence.streams = allStreams.filter((stream) => stream.role !== 'scope');
                 const allOperations = receiptEvidence.operations as Record<string, unknown>[];
                 const operations = allOperations.filter((operation) => operation.role !== 'scope');
@@ -2494,6 +2751,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             1,
             'Prepared CLI consumed input role is missing.',
           );
+
           for (const state of ['present', 'unknown', 'missing'] as const)
             negative(
               'run-prepared-group-' + state,
@@ -2567,6 +2825,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'Duplicate focused CLI subject.',
           );
         }
+
         for (const [key, value] of Object.entries({
           run_id: randomUUID(),
           parent_pid: result.pid + 1,
@@ -2590,6 +2849,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               proof[key] = value;
             }),
           );
+
         for (const [key, value] of Object.entries({
           original_argv: [],
           effective_argv: [],
@@ -2609,6 +2869,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             proof.capture_available = false;
           }),
         );
+
         for (const counter of ['missing', 'negative', 'unsafe'])
           negative(
             'counter-' + counter,
@@ -2617,6 +2878,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const file = record(record(proof.coverage)[path.join(root, entry)]);
                 const statements = record(file.s);
                 const key = Object.keys(statements)[0]!;
+
                 if (counter === 'missing') delete statements[key];
                 else statements[key] = counter === 'negative' ? -1 : Number.MAX_SAFE_INTEGER + 1;
               }),
@@ -2626,6 +2888,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         negative('changed-output', (ctx, row) =>
           writeFileSync(path.join(ctx.directory, String(record(row.stderr).path)), '{}'),
         );
+
         if (variant === 'doc') {
           negative(
             'documentation-missing-entry-counter',
@@ -2648,6 +2911,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             0,
             'Foreign or unloaded CLI Source counter.',
           );
+
           const replaceOutput = (
             ctx: CliCoverageContext,
             row: Record<string, unknown>,
@@ -2661,6 +2925,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               proof[stream] = row[stream];
             });
           };
+
           for (const [key, value] of Object.entries({
             status: 'blocked',
             path: 'foreign',
@@ -2673,6 +2938,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const output = record(
                   JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
                 );
+
                 output[key] = value;
                 replaceOutput(ctx, row, 'stdout', Buffer.from(JSON.stringify(output) + '\n'));
               },
@@ -2686,6 +2952,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               const output = record(
                 JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
               );
+
               output.foreign = true;
               replaceOutput(ctx, row, 'stdout', Buffer.from(JSON.stringify(output) + '\n'));
             },
@@ -2699,6 +2966,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             false,
             0,
           );
+
           for (const [key, value] of Object.entries({
             command: 'foreign',
             syntax: 'foreign',
@@ -2712,6 +2980,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const output = record(
                   JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
                 );
+
                 output[key] = value;
                 replaceOutput(ctx, row, 'stdout', Buffer.from(JSON.stringify(output) + '\n'));
               },
@@ -2780,6 +3049,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'Foreign focused CLI subject.',
           );
         }
+
         if (variant === 'run') {
           for (const [key, value] of Object.entries({
             command: 'scope',
@@ -2837,9 +3107,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 assert.ok(Array.isArray(proof.loaded_inputs));
+
                 const operation = manifest.module_inputs.find(
                   (input) => input.path === 'bin/workspace-database-cli.ts',
                 );
+
                 assert.ok(operation);
                 const loadedInputs: unknown[] = proof.loaded_inputs;
                 proof.loaded_inputs = [...loadedInputs, operation];
@@ -2849,17 +3121,21 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'Run help loaded operation-only runtime modules.',
           );
         }
+
         if (variant === 'toolchain') {
           negative(
             'duplicate-clock-profile',
             (ctx, row) => {
               const clock = children[1]!;
+
               const clockLaunch = record(
                 JSON.parse(readFileSync(path.join(ctx.directory, String(record(clock.launch).path)), 'utf8')),
               );
+
               const clockReceipt = record(
                 JSON.parse(readFileSync(path.join(ctx.directory, String(record(clock.receipt).path)), 'utf8')),
               );
+
               row.exit_code = 1;
               row.subject_role = clock.subject_role;
               rewrite(ctx, row, 'launch', (proof) => {
@@ -2869,8 +3145,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               rewrite(ctx, row, 'receipt', (proof) => {
                 proof.exit_code = 1;
                 proof.subject_role = clock.subject_role;
+
                 for (const key of ['argv', 'exec_argv', 'environment_sha256']) proof[key] = clockReceipt[key];
               });
+
               for (const [key, bytes] of [
                 ['stdout', Buffer.alloc(0)],
                 ['stderr', Buffer.from('Execution budget exhausted before child launch.\n')],
@@ -2880,6 +3158,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 ref.sha256 = sha256(bytes);
                 ref.bytes = bytes.length;
               }
+
               rewrite(ctx, row, 'terminal', (proof) => {
                 proof.exit_code = 1;
                 proof.subject_role = clock.subject_role;
@@ -2916,6 +3195,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             false,
             1,
           );
+
           const clockArguments = [
             '--no-env-file',
             '--no-install',
@@ -2923,10 +3203,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             path.join(root, entry),
             'tooling/run-bun-coverage.ts',
           ];
+
           for (const deadline of [undefined, '2']) {
             const observer = createCliCoverageObserver(context, {
               spawnSync: () => assert.fail('Wrong environment launched'),
             });
+
             expect(() =>
               observer.spawnSync(process.execPath, clockArguments, {
                 encoding: 'utf8',
@@ -2940,13 +3222,17 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               }),
             ).toThrow('exact scenario environment');
           }
+
           const withoutPin = {
             ...context,
             manifest: { ...manifest, tool_inputs: manifest.tool_inputs.filter((item) => item.path !== '.bun-version') },
           };
+
           expect(() => admit(withoutPin, report.cli_children)).toThrow('Captured Bun pin is missing.');
         }
+
         const originalReceipt = path.join(directory, String(record(child.receipt).path));
+
         if (process.platform === 'win32') {
           const linkedProofRoot = path.join(root, 'negative', 'junction');
           mkdirSync(linkedProofRoot, { recursive: true });
@@ -2959,6 +3245,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             symlinkSync(originalReceipt, target, 'file');
           });
         }
+
         negative('hardlink', (ctx, row) => {
           const target = path.join(ctx.directory, String(record(row.receipt).path));
           rmSync(target);
@@ -2971,6 +3258,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
       } finally {
         if (passed) {
           rmSync(root, { recursive: true, force: true });
+
           if (runFixtureRoot) rmSync(runFixtureRoot, { recursive: true, force: true });
         } else {
           console.error(

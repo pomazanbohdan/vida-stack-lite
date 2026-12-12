@@ -4,6 +4,7 @@ import schema from '../../schemas/acceptance-manifest.v1.schema.json' with { typ
 const Constructor = Ajv2020 as unknown as new (options: object) => {
   compile(schema: object): (value: unknown) => boolean;
 };
+
 const capturedSchema = structuredClone(schema);
 let compiled: ((value: unknown) => boolean) | undefined;
 

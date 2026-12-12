@@ -13,6 +13,7 @@ async function withArtifactFixture(run: (root: string) => Promise<void>): Promis
   const deadline = performance.now() + 5_000;
   const root = await fs.mkdtemp(path.join(tmpdir(), 'mutation-artifact-reader-'));
   let complete = false;
+
   try {
     await run(root);
     complete = true;
@@ -99,13 +100,18 @@ test.each([
     const readSpy = primary ? spyOn(handle, 'read').mockRejectedValue(primary.error) : undefined;
     const closeSpy = cleanup ? spyOn(handle, 'close').mockRejectedValue(cleanup) : undefined;
     const failures: unknown[] = [];
+
     try {
       const failure = await rejectionReason(readBoundedMutationArtifact(root, 'artifact.bin'));
       expect(openSpy).toHaveBeenCalledTimes(1);
+
       if (readSpy) expect(readSpy).toHaveBeenCalledTimes(1);
+
       if (closeSpy) expect(closeSpy).toHaveBeenCalledTimes(1);
+
       if (primary && cleanup) {
         expect(failure).toBeInstanceOf(AggregateError);
+
         if (!(failure instanceof AggregateError)) throw new Error('Expected both controlled failures.');
         expect(failure.errors).toEqual([primary.error, cleanup]);
       } else expect(failure).toBe(primary ? primary.error : cleanup);
@@ -116,12 +122,15 @@ test.each([
       readSpy?.mockRestore();
       closeSpy?.mockRestore();
     }
+
     try {
       if (closeSpy) await handle.close();
     } catch (error) {
       failures.push(error);
     }
+
     if (failures.length === 1) throw failures[0];
+
     if (failures.length > 1) throw new AggregateError(failures, 'Artifact fixture body and close failed');
     expect((await readBoundedMutationArtifact(root, 'artifact.bin')).toString()).toBe('observed real artifact');
   }),
@@ -132,11 +141,13 @@ test('preserves an open rejection and restores ordinary artifact reading', async
     await fs.writeFile(path.join(root, 'artifact.bin'), 'open failure control');
     const failure = new Error('controlled artifact open failure');
     const openSpy = spyOn(fs, 'open').mockRejectedValue(failure);
+
     try {
       expect(await rejectionReason(readBoundedMutationArtifact(root, 'artifact.bin'))).toBe(failure);
       expect(openSpy).toHaveBeenCalledTimes(1);
     } finally {
       openSpy.mockRestore();
     }
+
     expect((await readBoundedMutationArtifact(root, 'artifact.bin')).toString()).toBe('open failure control');
   }));

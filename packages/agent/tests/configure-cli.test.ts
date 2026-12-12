@@ -7,6 +7,7 @@ import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { z, ZodError } from 'zod';
 
 const binding = 'a'.repeat(64);
+
 const plan = {
   schema: 'ConsumerConfigurationPlan/v1',
   request: { repository: 'repo', projects: [{ id: 'app', root: '.' }], team_project_grants: ['team=app'] },
@@ -20,15 +21,18 @@ test('configure bounds captured plans before decoding and requires a supported s
   const root = await realpath(await mkdtemp(path.join(parent, 'vida-config-plan-envelope-')));
   const target = path.join(root, 'target-must-stay-absent');
   let completed = false;
+
   try {
     const limit = 32 * 1024;
     const apply = (file: string) => configure(['apply', '--project-root', target, '--plan', file]);
+
     for (const schema of ['ConsumerConfigurationPlan/v1', 'ConsumerConfigurationPlan/v2']) {
       const body = JSON.stringify({ schema });
       const file = path.join(root, schema.replace('/', '-') + '.json');
       await writeFile(file, body + ' '.repeat(limit - Buffer.byteLength(body)));
       await Promise.resolve(expect(apply(file)).rejects.toBeInstanceOf(ZodError));
     }
+
     const retired = path.join(root, 'retired.json');
     await writeFile(retired, JSON.stringify({ ...plan, schema: 'ConsumerConfigurationPlan/v3' }));
     await Promise.resolve(expect(apply(retired)).rejects.toBeInstanceOf(ZodError));
@@ -82,6 +86,7 @@ test('configure enforces mode options and adapts a closed public plan', () => {
       `config-${binding}`,
     ]).mode,
   ).toBe('resume');
+
   for (const args of [
     ['inspect', '--project-root', path.resolve('.'), '--project-root', path.resolve('.')],
     ['apply', '--project-root', path.resolve('.')],
@@ -90,12 +95,14 @@ test('configure enforces mode options and adapts a closed public plan', () => {
   ])
     expect(() => configureArguments(args)).toThrow();
   const help = JSON.stringify(cliMetadataResult(['configure', '--help'], {}));
+
   for (const option of ['--plan', '--operation', '--allow-project', '--move-project']) expect(help).toContain(option);
 });
 
 test('configure help selects the arguments for the requested mode', () => {
   const selection = ['--project-root', '--repository', '--project', '--allow-project', '--move-project'];
   const model = ['--product-model', '--input', '--executor-model'];
+
   const options = {
     plan: [
       ...selection,
@@ -110,7 +117,9 @@ test('configure help selects the arguments for the requested mode', () => {
     apply: ['--project-root', '--plan', '--executor-model', '--profile-operation', '--approve-plan'],
     resume: [...selection, '--operation', ...model, '--profile-operation', '--approve-plan'],
   };
+
   const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
+
   for (const [mode, names] of Object.entries(options)) {
     const help = cliMetadataResult(['configure', '--help', mode], {});
     expect(help).toMatchObject({ status: 'help', command: 'configure', mode });
@@ -118,6 +127,7 @@ test('configure help selects the arguments for the requested mode', () => {
     expect(details.options.map(({ name }) => name)).toEqual(names);
     expect(details.example).toStartWith(`vida-agent configure ${mode} `);
   }
+
   expect(() => cliMetadataResult(['configure', '--help', 'foreign'], {})).toThrow('unsupported configure help mode');
   expect(() => cliMetadataResult(['configure', '--help', 'plan', 'extra'], {})).toThrow('no surplus selectors');
 });
@@ -141,6 +151,7 @@ test('relocation plan has a closed bounded projection and adapts moves', () => {
       },
     },
   };
+
   expect(requestFromPlan(moving, '/root').request.projectMoves).toEqual(['app=old/app:new/app']);
   expect(
     configureArguments([
@@ -171,6 +182,7 @@ test('relocation plan has a closed bounded projection and adapts moves', () => {
     ]),
   ).toMatchObject({ projectMoves: ['app=old/app:new/app'] });
   const relocation = moving.changes.relocation;
+
   for (const bad of [
     { ...moving, request: { ...moving.request, project_moves: [] } },
     { ...moving, request: { ...moving.request, project_moves: [{ ...moving.request.project_moves[0], extra: true }] } },
@@ -208,6 +220,7 @@ test('relocation plan has a closed bounded projection and adapts moves', () => {
 test('parse errors have no effects and inspect is read-only', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-cli-')));
   let completed = false;
+
   try {
     await Promise.resolve(
       expect(configure(['apply', '--project-root', root, '--plan', 'ignored', '--bundle', 'x'])).rejects.toThrow(),
@@ -228,10 +241,13 @@ test('parse errors have no effects and inspect is read-only', async () => {
 
 test('CLI awaits asynchronous operation before writing output', async () => {
   let resolve!: (value: unknown) => void;
+
   const pending = new Promise<unknown>((done) => {
     resolve = done;
   });
+
   const output: string[] = [];
+
   const completion = main(
     ['inspect'],
     { log: (value: unknown) => output.push(String(value)), error: (value: unknown) => output.push(String(value)) },
@@ -239,6 +255,7 @@ test('CLI awaits asynchronous operation before writing output', async () => {
     true,
     () => pending,
   );
+
   expect(output).toEqual([]);
   resolve({ status: 'completed' });
   await completion;
@@ -266,6 +283,7 @@ test('configure executor-model option is scoped to plan/apply/resume and exclusi
   expect(configureArguments(['apply', '--project-root', root, '--plan', 'plan.json', '--executor-model', 'm'])).toEqual(
     { mode: 'apply', projectRoot: root, plan: 'plan.json', executorModel: 'm' },
   );
+
   for (const args of [
     ['inspect', '--project-root', root, '--executor-model', 'm'],
     ['plan', '--executor-model', 'm'],
@@ -306,6 +324,7 @@ test('configure model arguments preserve mode, grants and moves while refusing m
     teamProjectGrants: [],
     operation: `config-${binding}`,
   });
+
   for (const args of [
     ['plan', '--product-model', 'one', '--input', 'two'],
     ['plan', '--input', 'one', '--repository', 'repo', '--project', 'app=.'],

@@ -28,6 +28,7 @@ function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-test-'));
   const bytes = Buffer.from('owned physical instruction');
   const index = [{ path: 'instructions/owned.md', bytes: bytes.length, sha256: resourceDigest(bytes) }];
+
   return {
     cache,
     version: '0.1.2',
@@ -39,6 +40,7 @@ function fixture() {
 
 test('resources preserve dangling foreign directory links', async () => {
   const value = fixture();
+
   try {
     const missing = path.join(value.cache, 'foreign-missing-target');
     const destination = path.join(value.cache, value.version + '-' + value.payloadId);
@@ -54,6 +56,7 @@ test('resources preserve dangling foreign directory links', async () => {
   'resources reject permissive existing POSIX cache parents without changing their permissions',
   async () => {
     const value = fixture();
+
     try {
       const parent = value.cache;
       const cache = path.join(parent, 'runtime');
@@ -89,9 +92,11 @@ test('resources reject unsafe paths and partial or foreign publication without r
     'a/b ',
   ])
     assert.throws(() => resourcePath(name));
+
   for (let code = 0; code < 32; code++) assert.throws(() => resourcePath(`a${String.fromCharCode(code)}b`));
   assert.equal(resourcePath('instructions/é漢字.md'), 'instructions/é漢字.md');
   const value = fixture();
+
   try {
     const destination = path.join(value.cache, value.version + '-' + value.payloadId);
     mkdirSync(destination);
@@ -110,8 +115,10 @@ test('resources publish once under concurrency and reuse only exact regular byte
   value.loadFiles = async () => {
     loads++;
     await Bun.sleep(30);
+
     return loadFiles();
   };
+
   try {
     const [first, second] = await Promise.all([materializeResources(value), materializeResources(value)]);
     assert.equal(first, second);
@@ -119,6 +126,7 @@ test('resources publish once under concurrency and reuse only exact regular byte
     value.loadFiles = async () => {
       throw Error('warm archive must not be decoded');
     };
+
     assert.equal(await materializeResources(value), first);
     writeFileSync(path.join(first, 'instructions/owned.md'), 'tampered');
     await Promise.resolve(assert.rejects(materializeResources(value), /payload differs/));
@@ -130,6 +138,7 @@ test('resources publish once under concurrency and reuse only exact regular byte
 
 test('resources reject a linked resource directory and preserve its external owner', async () => {
   const value = fixture();
+
   try {
     const root = await materializeResources(value);
     const directory = path.join(root, 'instructions');
@@ -145,6 +154,7 @@ test('resources reject a linked resource directory and preserve its external own
 
 test('resources clean failed owned staging and refuse uncertain locks or linked payloads', async () => {
   const value = fixture();
+
   try {
     await Promise.resolve(
       assert.rejects(
@@ -179,19 +189,26 @@ test('native metadata commands reuse the public CLI contract without touching re
   let output = '';
   let primaryFailure: { error: unknown } | undefined;
   let cleanupFailure: { error: unknown } | undefined;
+
   try {
     stdout.write = (chunk: string | Uint8Array) => {
       output += String(chunk);
+
       return true;
     };
+
     const manifest = { name: agentPackage.name, version: '0.1.2', bin: agentPackage.bin };
+
     const aliasHelp = Object.keys(manifest.bin)
       .filter((name) => name !== manifest.name)
       .map((name) => [name, '--help']);
+
     const commands = [['version'], ['help'], ['--help'], ...aliasHelp];
+
     for (const args of commands) {
       process.argv = [argv[0]!, 'TEST SETUP compiled entry', ...args];
       output = '';
+
       const mismatched = {
         payload: 'must not read this missing payload',
         index: [],
@@ -201,11 +218,13 @@ test('native metadata commands reuse the public CLI contract without touching re
         bin: manifest.bin,
         pin: '9.8.7',
       };
+
       await assert.rejects(runStandalone(mismatched), /Standalone runtime pin differs/);
       assert.equal(output, '', 'pin mismatch must fail before metadata or resource access');
       await runStandalone({ ...mismatched, pin: Bun.version });
       assert.deepEqual(JSON.parse(output), cliMetadataResult(args, manifest));
     }
+
     assert.throws(
       () => cliMetadataResult(['version', 'extra'], { name: 'vida-agent', version: '0.1.2' }),
       /no arguments/,
@@ -214,31 +233,39 @@ test('native metadata commands reuse the public CLI contract without touching re
   } catch (error) {
     primaryFailure = { error };
   }
+
   process.argv = argv;
+
   try {
     const restored = originalWriteDescriptor
       ? Reflect.defineProperty(stdout, 'write', originalWriteDescriptor)
       : Reflect.deleteProperty(stdout, 'write');
+
     if (!restored) cleanupFailure = { error: Error('Could not restore stdout.write after metadata test') };
   } catch (error) {
     cleanupFailure = { error };
   }
+
   if (primaryFailure && cleanupFailure)
     throw new AggregateError([primaryFailure.error, cleanupFailure.error], 'Metadata test and stdout cleanup failed', {
       cause: primaryFailure.error,
     });
+
   if (primaryFailure) throw primaryFailure.error;
+
   if (cleanupFailure) throw cleanupFailure.error;
 });
 
 test('resources drain disjoint writes before releasing the owned lock on a failed batch', async () => {
   const value = fixture();
   const bytes = Buffer.from('owned physical instruction');
+
   const entries = Array.from({ length: 12 }, (_, index) => ({
     path: 'instructions/' + index + '.md',
     bytes: bytes.length,
     sha256: resourceDigest(bytes),
   }));
+
   try {
     const files = new Map(entries.map((entry) => [entry.path, new Blob([bytes])]));
     const fault = new Blob();
@@ -246,17 +273,22 @@ test('resources drain disjoint writes before releasing the owned lock on a faile
       await Bun.sleep(10);
       throw Error('owned batch fault');
     };
+
     files.set(entries[3]!.path, fault);
     let completed = 0;
     let nextBatchStarted = false;
+
     for (const entry of entries.slice(8)) {
       const later = new Blob();
       later.arrayBuffer = async () => {
         nextBatchStarted = true;
+
         return new Blob([bytes]).arrayBuffer();
       };
+
       files.set(entry.path, later);
     }
+
     for (const [index, entry] of entries.slice(0, 8).entries()) {
       if (index === 3) continue;
       const pending = new Blob();
@@ -264,10 +296,13 @@ test('resources drain disjoint writes before releasing the owned lock on a faile
         await Bun.sleep(20);
         assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 1);
         completed++;
+
         return new Blob([bytes]).arrayBuffer();
       };
+
       files.set(entry.path, pending);
     }
+
     await Promise.resolve(
       assert.rejects(
         materializeResources({
@@ -301,20 +336,25 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
   const value = fixture();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   let terminal = true;
+
   try {
     const payload = path.join(value.cache, 'payload.tar.gz');
     const stdout = '{"status":"fixture ready"}\n';
+
     const owned = {
       'bin/vida-agent.ts': `process.stdout.write(${JSON.stringify(stdout)});`,
       'node_modules/owned-runtime.txt': 'TEST SETUP production closure retained',
     };
+
     const index = Object.entries(owned).map(([name, content]) => ({
       path: name,
       bytes: Buffer.byteLength(content),
       sha256: resourceDigest(content),
     }));
+
     const payloadId = resourceDigest(JSON.stringify(index));
     await Bun.write(payload, await new Bun.Archive(owned).blob());
+
     const input = {
       index,
       payloadId,
@@ -323,12 +363,15 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
       pin: Bun.version,
       bin: agentPackage.bin,
     };
+
     const entry = path.join(value.cache, 'entry.mjs');
     writeFileSync(entry, standaloneEntrySource({ root, ...input }));
+
     for (const args of [['run'], ['init'], ['vida-agent-install', '--check']] as const) {
       const home = path.join(value.cache, 'consumer-' + args.join('-').replaceAll('--', ''));
       mkdirSync(home);
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+
       for (const name of Object.keys(env))
         if (
           [
@@ -341,6 +384,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           ].includes(name.toUpperCase())
         )
           delete env[name];
+
       const invoke = (archive: string, childEnv = env, childArgs: readonly string[] = args) => {
         const entryArgs =
           archive === payload
@@ -355,16 +399,20 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
                   JSON.stringify({ payload: archive, ...input }) +
                   ');',
               ];
+
         const child = spawnSync(
           process.execPath,
           ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), ...entryArgs],
           { env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 5_000 },
         );
+
         if (child.error || child.signal || child.status === null) terminal = false;
         assert.equal(child.error, undefined);
         assert.equal(child.signal, null);
+
         return child;
       };
+
       if (args[0] === 'run') {
         for (const first of [undefined, '--version', 'unknown-command']) {
           const refused = invoke(payload, env, first === undefined ? [] : [first]);
@@ -379,7 +427,9 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
         }
       }
+
       const initUsage = `Usage: ${cliCommandContracts.init.syntax}`;
+
       if (args[0] === 'init') {
         for (const malformed of [
           ['init', '--repository', 'sample', '--repository', 'foreign'],
@@ -394,6 +444,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
         }
       }
+
       const cold = invoke(payload);
       assert.equal(cold.status, 0, cold.stderr);
       assert.equal(cold.stdout, stdout);
@@ -408,10 +459,12 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
       const published = readdirSync(cache);
       assert.equal(published.length, 1);
       const installedResource = path.join(cache, published[0]!, 'node_modules/owned-runtime.txt');
+
       if (args[0] === 'vida-agent-install') {
         assert.equal(lstatSync(installedResource, { throwIfNoEntry: false }), undefined);
         continue;
       }
+
       assert.equal(readFileSync(installedResource, 'utf8'), owned['node_modules/owned-runtime.txt']);
 
       const missing = path.join(value.cache, 'private-fixture-archive-name.tar.gz');
@@ -430,6 +483,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
       );
 
       writeFileSync(installedResource, owned['node_modules/owned-runtime.txt'].replace('production', 'substitute'));
+
       if (args[0] === 'init') {
         const refused = invoke(missing, debugEnv, [
           'vida-agent-init',
@@ -438,10 +492,12 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           '--repository',
           'other',
         ]);
+
         assert.equal(refused.status, 1);
         assert.equal(refused.stdout, '');
         assert.equal(refused.stderr.trimEnd(), initUsage);
       }
+
       const corrupt = invoke(missing);
       assert.equal(corrupt.status, 1);
       assert.equal(corrupt.stdout, '');
@@ -449,6 +505,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
         corrupt.stderr.trim(),
         'vida-agent: startup verify-cache failed: cached resources failed verification',
       );
+
       if (args[0] !== 'run') continue;
 
       const failureHome = path.join(value.cache, 'consumer-failed-unpack');

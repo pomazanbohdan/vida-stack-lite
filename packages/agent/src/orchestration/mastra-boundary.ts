@@ -1,6 +1,8 @@
 import { Mastra } from '@mastra/core';
 import { compileDevelopmentWorkflow, type CompiledDevelopmentWorkflow } from './workflow-plan.js';
+
 export { compileDevelopmentWorkflow, type CompiledDevelopmentWorkflow } from './workflow-plan.js';
+
 import { Agent } from '@mastra/core/agent';
 import { createStep, createWorkflow } from '@mastra/core/workflows';
 import type { ToolHookContext, ToolHooks } from '@mastra/core/tools';
@@ -59,10 +61,13 @@ const workflowStateSchema = z
     failedAssignments: z.array(z.string()),
   })
   .strict();
+
 type ConfiguredWorkflowResult = z.infer<typeof workflowStateSchema>;
+
 export interface ConfiguredMastraExecution {
   readonly workflowExecutionCapability: WorkflowExecutionCapability;
 }
+
 export interface MastraSmokeResult {
   readonly agentId: string;
   readonly workflowId: string;
@@ -138,6 +143,7 @@ export interface DevelopmentTaskPacket {
 export interface DevelopmentTaskPacketInput extends Omit<DevelopmentTaskPacket, 'schema' | 'digest' | 'diagnostics'> {
   readonly diagnostics: readonly { readonly error_class: string; readonly log_ref: string; readonly message: string }[];
 }
+
 const DEVELOPMENT_TASK_PACKET_KEYS = [
   'schema',
   'packet_id',
@@ -226,6 +232,7 @@ export interface TestReceipt {
 }
 
 export type ValidationReceiptInput = Omit<ValidationReceipt, 'schema'>;
+
 export type TestReceiptInput = Omit<TestReceipt, 'schema'>;
 
 export interface DeliveryEvidenceAuthority {
@@ -236,6 +243,7 @@ export interface DeliveryEvidenceAuthority {
 const trustedDeliveryEvidenceAuthorities = new WeakSet<object>();
 const validationReceiptAuthorities = new WeakMap<object, DeliveryEvidenceAuthority>();
 const testReceiptAuthorities = new WeakMap<object, DeliveryEvidenceAuthority>();
+
 const VALIDATION_RECEIPT_INPUT_KEYS = [
   'receipt_id',
   'packet_id',
@@ -246,6 +254,7 @@ const VALIDATION_RECEIPT_INPUT_KEYS = [
   'findings',
   'evidence_refs',
 ] as const;
+
 const TEST_RECEIPT_INPUT_KEYS = [
   'receipt_id',
   'instruction_id',
@@ -282,6 +291,7 @@ export function createDeliveryEvidenceAuthority(host: RuntimeKernelHost): Delive
       packetTextList(input.evidence_refs, 'validation receipt evidence', false, 512);
       const receipt = freezeJsonValue({ schema: 'ValidationReceipt/v1' as const, ...input });
       validationReceiptAuthorities.set(receipt, authority);
+
       return receipt;
     },
     issueTestReceipt: (input: TestReceiptInput): TestReceipt => {
@@ -305,16 +315,19 @@ export function createDeliveryEvidenceAuthority(host: RuntimeKernelHost): Delive
       packetTextList(input.evidence_refs, 'test receipt evidence', false, 512);
       const receipt = freezeJsonValue({ schema: 'TestReceipt/v1' as const, ...input });
       testReceiptAuthorities.set(receipt, authority);
+
       return receipt;
     },
   });
   trustedDeliveryEvidenceAuthorities.add(authority);
+
   return authority;
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
   const keys = [...expected].sort();
+
   return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
 }
 
@@ -376,6 +389,7 @@ function assert(condition: unknown, message: string): void {
       throw new Error(message);
     },
   ];
+
   actions[Number(!condition)]!();
 }
 
@@ -385,11 +399,13 @@ function allChecksPass(checks: readonly (() => boolean)[]): boolean {
 
 function definedValue<T>(defaultValue: T, candidate: T | null | undefined): T {
   const hasValue = [candidate !== undefined, candidate !== null].every(Boolean);
+
   return [defaultValue, candidate][Number(hasValue)] as T;
 }
 
 function nonEmptyStringValue(value: unknown): boolean {
   const actions: readonly (() => boolean)[] = [() => false, () => Boolean((value as string).trim())];
+
   return actions[Number(typeof value === 'string')]!();
 }
 
@@ -399,11 +415,13 @@ function listLengthIsValid(values: readonly unknown[], allowEmpty: boolean): boo
 
 function artifactId(value: unknown, label: string): string {
   assert(typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(value), label + ' is invalid');
+
   return value as string;
 }
 
 function nonEmpty(value: unknown, label: string): string {
   assert(nonEmptyStringValue(value), label + ' is required');
+
   return value as string;
 }
 
@@ -412,12 +430,14 @@ function nonEmptyList(values: readonly string[], label: string, allowEmpty: bool
   assert(listLengthIsValid(values, allowEmpty), label + ' must contain non-empty values');
   assert(values.every(nonEmptyStringValue), label + ' must contain non-empty values');
   assert(new Set(values).size === values.length, label + ' contains duplicates');
+
   return values;
 }
 
 function safeOwnedPaths(values: readonly string[], allowEmpty = false): readonly string[] {
   nonEmptyList(values, 'owned paths', allowEmpty);
   assert(values.every(safeOwnedPath), 'owned path must be repository-relative');
+
   return values;
 }
 
@@ -430,6 +450,7 @@ function packetText(value: unknown, label: string, maximum = 4096): string {
     label + ' is invalid',
   );
   assert(!packetSensitivePattern.test(value as string), label + ' contains sensitive material');
+
   return value as string;
 }
 
@@ -443,6 +464,7 @@ function packetTextList(values: unknown, label: string, allowEmpty = true, maxim
   );
   const result = list.map((value, index) => packetText(value, label + '[' + index + ']', maximum));
   assert(new Set(result).size === result.length, label + ' contains duplicates');
+
   return result;
 }
 
@@ -452,14 +474,17 @@ function researchArtifactReference(value: unknown, label: string): string {
     /^artifact:\/\/research\/[a-z0-9][a-z0-9._-]{0,127}\/[a-f0-9]{64}$/.test(reference),
     label + ' must be a digest-bound research artifact reference',
   );
+
   return reference;
 }
 
 const diagnosticAssignmentPattern = /(["']?)([A-Za-z][A-Za-z0-9_-]*)\1(\s*[:=]\s*)(?:(['"])([^'"']*)\4|([^\s,;]+))/gi;
 const diagnosticRedactionFieldCache = new WeakMap<AgentRuntimeConfig, readonly string[]>();
 const MAX_DIAGNOSTIC_INPUT_BYTES = 4 * 1024 * 1024;
+
 function diagnosticRedactionFields(config: AgentRuntimeConfig): readonly string[] {
   const cached = diagnosticRedactionFieldCache.get(config);
+
   const actions: readonly (() => readonly string[])[] = [
     () => {
       const fields = Object.freeze(
@@ -495,16 +520,20 @@ function diagnosticRedactionFields(config: AgentRuntimeConfig): readonly string[
           .map((field) => field.replace(/[^A-Za-z0-9]/g, '').toLowerCase())
           .filter(Boolean),
       );
+
       diagnosticRedactionFieldCache.set(config, fields);
+
       return fields;
     },
     () => cached as readonly string[],
   ];
+
   return actions[Number(cached !== undefined)]!();
 }
 
 function optionalText(value: string | undefined): string {
   const hasValue = [value !== undefined, value !== null].every(Boolean);
+
   return ['', value][Number(hasValue)] as string;
 }
 
@@ -517,6 +546,7 @@ function redactDiagnosticAssignment(
   valueQuote: string | undefined,
 ): string {
   const redact = diagnosticKeyIsSensitive(fields, key);
+
   return [
     match,
     keyQuote + key + keyQuote + separator + optionalText(valueQuote) + '[REDACTED]' + optionalText(valueQuote),
@@ -525,13 +555,17 @@ function redactDiagnosticAssignment(
 
 function diagnosticKeyIsSensitive(fields: readonly string[], key: string): boolean {
   const normalizedKey = key.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+
   return fields.some((field) => normalizedKey.includes(field));
 }
 
 function redactStructuredDiagnosticValue(fields: readonly string[], value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => redactStructuredDiagnosticValue(fields, item));
+
   if (typeof value === 'string') return redactStructuredDiagnostic(fields, value) ?? value;
+
   if (!isPlainRecord(value)) return value;
+
   return Object.fromEntries(
     Object.entries(value).map(([key, nestedValue]) => [
       key,
@@ -543,7 +577,9 @@ function redactStructuredDiagnosticValue(fields: readonly string[], value: unkno
 function redactStructuredDiagnostic(fields: readonly string[], value: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(value);
+
     if (!Array.isArray(parsed) && !isPlainRecord(parsed)) return undefined;
+
     return JSON.stringify(redactStructuredDiagnosticValue(fields, parsed));
   } catch {
     return undefined;
@@ -555,6 +591,7 @@ function truncateDiagnostic(output: string, limit: number): string {
     () => Buffer.from(output, 'utf8').subarray(0, limit).toString('utf8'),
     () => output,
   ];
+
   return actions[Number(Buffer.byteLength(output, 'utf8') <= limit)]!();
 }
 
@@ -578,6 +615,7 @@ export function sanitizeDiagnostic(config: AgentRuntimeConfig, value: string): s
         redactDiagnosticAssignment(fields, match, keyQuote, key, separator, valueQuote),
     )
     .replace(/secret:\/\/[^\s,;]+/gi, 'secret://[REDACTED]');
+
   return truncateDiagnostic(output, config.observability.max_error_log_bytes);
 }
 
@@ -592,6 +630,7 @@ function logReference(config: AgentRuntimeConfig, value: unknown, label: string)
     label + ' contains an unsafe path',
   );
   assert(sanitizeDiagnostic(config, reference) === reference, label + ' must not contain credentials');
+
   return reference;
 }
 
@@ -642,15 +681,18 @@ function validatePacketLists(
   packetTextList(input.skill_refs, 'packet skill references');
   packetTextList(input.documentation_refs, 'packet documentation references');
   packetTextList(input.code_evidence_refs, 'packet code evidence references');
+
   const requiresResearch = workflow.stages.some((stage) =>
     stage.produces.some((artifact) => researchArtifacts.has(artifact)),
   );
+
   const researchRefs = packetTextList(
     input.research_artifact_refs,
     'packet research artifact references',
     !requiresResearch,
     512,
   );
+
   researchRefs.forEach((reference, index) =>
     researchArtifactReference(reference, 'packet research artifact reference ' + index),
   );
@@ -665,6 +707,7 @@ function validatePacketLists(
 
 function leaseIsValid(value: string): boolean {
   const expiresAt = rfc3339TimestampMilliseconds(value);
+
   return expiresAt !== null && expiresAt > Date.now();
 }
 
@@ -707,6 +750,7 @@ function packetWorkItem(
     ),
     'packet work item intent is invalid',
   );
+
   const selection = {
     team: input.team_id,
     kind: kind as WorkItemSelection['kind'],
@@ -715,11 +759,13 @@ function packetWorkItem(
     risk_flags: riskFlags,
     labels,
   };
+
   assert(
     selectWorkflow(config, selection).workflow_id === input.workflow_id,
     'packet workflow is not bound to the selected work item',
   );
   assert(sameStringList(input.risk_flags, riskFlags), 'packet risk flags are not bound to the selected work item');
+
   return { kind: selection.kind, intent: selection.intent, project, risk_flags: [...riskFlags], labels: [...labels] };
 }
 
@@ -756,6 +802,7 @@ export function buildDevelopmentTaskPacket(
     'read-evidence',
     'Decision',
   );
+
   const operationProfile = config.agents.profiles[operation.profile];
   assert(
     [operationProfile?.mutation_scope === 'none', operationProfile?.tools_policy === 'read_only'].every(Boolean),
@@ -773,6 +820,7 @@ export function buildDevelopmentTaskPacket(
   packetText(input.source_revision, 'packet source revision');
   assert(leaseIsValid(input.lease_expires_at), 'packet ownership lease is expired');
   validatePacketLists(input, workflow!, config);
+
   const diagnostics = input.diagnostics.map((diagnostic) =>
     freezeJsonValue({
       error_class: artifactId(diagnostic.error_class, 'diagnostic error class'),
@@ -780,6 +828,7 @@ export function buildDevelopmentTaskPacket(
       message: sanitizeDiagnostic(config, diagnostic.message),
     }),
   );
+
   const unsigned = {
     schema: 'DevelopmentTaskPacket/v1' as const,
     packet_id: input.packet_id,
@@ -809,6 +858,7 @@ export function buildDevelopmentTaskPacket(
     source_revision: input.source_revision,
     lease_expires_at: input.lease_expires_at,
   };
+
   return freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
 }
 
@@ -828,6 +878,7 @@ function validateFailureArtifact(config: AgentRuntimeConfig, failure: FailureArt
     'next_route',
     'sanitized_message',
   ];
+
   assert(
     isPlainRecord(failure) &&
       Object.keys(failure).length === fields.length &&
@@ -876,6 +927,7 @@ export function buildFailureArtifact(config: AgentRuntimeConfig, input: FailureA
     'failure fingerprint is invalid',
   );
   assert(typeof input.retryable === 'boolean', 'failure retryable flag is invalid');
+
   const artifact = freezeJsonValue({
     schema: 'FailureArtifact/v1' as const,
     failure_id: input.failure_id,
@@ -891,9 +943,12 @@ export function buildFailureArtifact(config: AgentRuntimeConfig, input: FailureA
     next_route: packetText(input.next_route, 'failure next route', 256),
     sanitized_message: sanitizeDiagnostic(config, input.message),
   });
+
   validateFailureArtifact(config, artifact);
+
   return artifact;
 }
+
 export function retryDevelopmentTaskPacket(
   config: AgentRuntimeConfig,
   previous: DevelopmentTaskPacket,
@@ -922,6 +977,7 @@ export function retryDevelopmentTaskPacket(
   const incoming = new Map<string, string[]>();
   workflow!.stages.forEach((stage) => incoming.set(stage.id, []));
   workflow!.edges.forEach(([from, to]) => incoming.get(to)!.push(from));
+
   const collectRecoveryRoute = (stageId: string): void => {
     incoming.get(stageId)!.forEach((predecessor) => {
       if (!recoveryRoutes.has(predecessor)) {
@@ -930,6 +986,7 @@ export function retryDevelopmentTaskPacket(
       }
     });
   };
+
   collectRecoveryRoute(failedStage!.id);
   assert(
     recoveryRoutes.has(failure.next_route),
@@ -939,6 +996,7 @@ export function retryDevelopmentTaskPacket(
     !previous.failed_approaches.includes(failure.failed_approach_fingerprint),
     'failed approach fingerprint was already attempted',
   );
+
   return buildDevelopmentTaskPacket(config, {
     ...previous,
     packet_id: nextPacketId,
@@ -971,6 +1029,7 @@ function sourceWriterIsConfigured(config: AgentRuntimeConfig, stage: WorkflowSta
     () => stage.assignments[0]?.role === 'developer-orchestrator',
     () => config.agents.profiles[stage.assignments[0]!.profile]?.mutation_scope === 'repository_source',
   ];
+
   return allChecksPass(checks);
 }
 
@@ -996,6 +1055,7 @@ export function validateDevelopmentStagePacket(
     sourceWriterIsConfigured(config, validStage),
     'development stage packet target is not the configured source writer',
   );
+
   return packet;
 }
 
@@ -1010,6 +1070,7 @@ export function validateImplementationResult(packet: DevelopmentTaskPacket, resu
     'test_refs',
     'digest',
   ];
+
   assert(
     isPlainRecord(result) &&
       Object.keys(result).length === fields.length &&
@@ -1052,6 +1113,7 @@ export function buildImplementationResult(
     assert(ownedPaths.has(target), 'implementation result path is outside packet ownership'),
   );
   const testRefs = packetTextList(input.test_refs, 'implementation result test references');
+
   const unsigned = {
     schema: 'ImplementationResult/v1' as const,
     result_id: input.result_id,
@@ -1061,8 +1123,10 @@ export function buildImplementationResult(
     changed_paths: [...changedPaths],
     test_refs: [...testRefs],
   };
+
   const result = freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
   validateImplementationResult(packet, result);
+
   return result;
 }
 
@@ -1077,6 +1141,7 @@ export function buildTesterInstruction(
     typeof implementationFingerprint === 'string' && /^[a-f0-9]{64}$/.test(implementationFingerprint),
     'tester instruction implementation fingerprint is invalid',
   );
+
   const unsigned = {
     schema: 'TesterInstruction/v1' as const,
     instruction_id: instructionId,
@@ -1085,11 +1150,14 @@ export function buildTesterInstruction(
     implementation_fingerprint: implementationFingerprint,
     expected_tests: [...packet.expected_tests],
   };
+
   return freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
 }
+
 function validateReceiptReferences(config: AgentRuntimeConfig, references: unknown, label: string): readonly string[] {
   const values = packetTextList(references, label, false, 512);
   values.forEach((reference) => logReference(config, reference, label + ' reference'));
+
   return values;
 }
 
@@ -1106,6 +1174,7 @@ function validateValidationReceipt(
       validationReceiptAuthorities.get(receipt) === authority,
     'validation receipt issuer is not authenticated',
   );
+
   const fields = [
     'schema',
     'receipt_id',
@@ -1117,6 +1186,7 @@ function validateValidationReceipt(
     'findings',
     'evidence_refs',
   ];
+
   assert(
     isPlainRecord(receipt) &&
       Object.keys(receipt).length === fields.length &&
@@ -1135,6 +1205,7 @@ function validateValidationReceipt(
   packetTextList(receipt.findings, 'validation receipt findings');
   validateReceiptReferences(config, receipt.evidence_refs, 'validation receipt evidence');
 }
+
 function validateTesterInstruction(packet: DevelopmentTaskPacket, testerInstruction: TesterInstruction): void {
   const fields = [
     'schema',
@@ -1145,6 +1216,7 @@ function validateTesterInstruction(packet: DevelopmentTaskPacket, testerInstruct
     'expected_tests',
     'digest',
   ];
+
   assert(
     isPlainRecord(testerInstruction) &&
       Object.keys(testerInstruction).length === fields.length &&
@@ -1193,6 +1265,7 @@ function validateTestReceipt(
       testReceiptAuthorities.get(receipt) === authority,
     'test receipt issuer is not authenticated',
   );
+
   const fields = [
     'schema',
     'receipt_id',
@@ -1203,6 +1276,7 @@ function validateTestReceipt(
     'status',
     'evidence_refs',
   ];
+
   assert(
     isPlainRecord(receipt) &&
       Object.keys(receipt).length === fields.length &&
@@ -1324,12 +1398,14 @@ export function prepareDeliveryInstruction(
     'delivery order must contain exactly the deploy list',
   );
   const compiled = compileDevelopmentWorkflow(config, packet.team_id, packet.workflow_id, packet.risk_flags);
+
   const requiredValidators = new Set(
     compiled.waves
       .flat()
       .filter((stage) => stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'))
       .flatMap((stage) => stage.assignments.map((assignment) => assignment.role)),
   );
+
   assert(Array.isArray(validationReceipts), 'delivery validation receipts are invalid');
   const seenValidatorRoles = new Set<string>();
   validationReceipts.forEach((receipt) => {
@@ -1360,6 +1436,7 @@ export function prepareDeliveryInstruction(
     evidenceAuthority,
   );
   assert(testReceiptIsComplete(testReceipt, testerInstruction, input), 'delivery test gate is incomplete');
+
   const unsigned = {
     schema: 'DeliveryInstruction/v1' as const,
     instruction_id: input.instruction_id,
@@ -1374,6 +1451,7 @@ export function prepareDeliveryInstruction(
     order: [...order],
     post_deployment_checks: [...postDeploymentChecks],
   };
+
   return freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
 }
 
@@ -1393,6 +1471,7 @@ function validateDeliveryInstructionArtifact(instruction: DeliveryInstruction): 
     'post_deployment_checks',
     'digest',
   ];
+
   assert(
     isPlainRecord(instruction) &&
       Object.keys(instruction).length === fields.length &&
@@ -1443,6 +1522,7 @@ export function validateDeliveryReceipt(
 ): void {
   assertLoadedRuntimeConfig(config);
   validateDeliveryInstructionArtifact(instruction);
+
   const fields = [
     'schema',
     'receipt_id',
@@ -1453,6 +1533,7 @@ export function validateDeliveryReceipt(
     'evidence_refs',
     'digest',
   ];
+
   assert(
     isPlainRecord(receipt) &&
       Object.keys(receipt).length === fields.length &&
@@ -1485,6 +1566,7 @@ export function buildDeliveryReceipt(
   artifactId(input.receipt_id, 'delivery receipt id');
   assert(['approved', 'feedback', 'rejected'].includes(input.status), 'delivery receipt status is invalid');
   const evidenceRefs = validateReceiptReferences(config, input.evidence_refs, 'delivery receipt evidence');
+
   const unsigned = {
     schema: 'DeliveryReceipt/v1' as const,
     receipt_id: input.receipt_id,
@@ -1494,8 +1576,10 @@ export function buildDeliveryReceipt(
     status: input.status,
     evidence_refs: [...evidenceRefs],
   };
+
   const receipt = freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
   validateDeliveryReceipt(config, receipt, instruction);
+
   return receipt;
 }
 
@@ -1518,27 +1602,33 @@ function collectWorkflowBranches(id: string, branchIds: readonly string[], stage
     execute: async ({ inputData }) => {
       const first = inputData[branchIds[0]!];
       assert(Boolean(first), 'configured workflow branch result is missing');
+
       const state: ConfiguredWorkflowResult = {
         ...first!,
         stageOutputs: { ...first!.stageOutputs },
         failedAssignments: [],
       };
+
       if (stageId) state.stageOutputs[stageId] = [];
+
       for (const branchId of branchIds) {
         const branch = inputData[branchId];
         assert(
           Boolean(branch) && branch!.workItemId === state.workItemId && branch!.workflowId === state.workflowId,
           'configured workflow branch identity mismatch',
         );
+
         if (stageId) state.stageOutputs[stageId]!.push(...(branch!.stageOutputs[stageId] ?? []));
         else Object.assign(state.stageOutputs, branch!.stageOutputs);
         state.failedAssignments.push(...branch!.failedAssignments);
       }
+
       if (!stageId)
         assert(
           state.failedAssignments.length === 0,
           'configured workflow assignment failed: ' + state.failedAssignments.join('; '),
         );
+
       return state;
     },
   });
@@ -1560,10 +1650,13 @@ function createExecutableStage(
     inputSchema: workflowStateSchema,
     outputSchema: workflowStateSchema,
   });
+
   const originals = config.workflows[workflowId]!.stages.find((entry) => entry.id === stage.id)!.assignments;
+
   const steps = stage.assignments.map((assignment) => {
     const assignmentIndex = originals.indexOf(assignment);
     assert(assignmentIndex >= 0, 'configured workflow assignment identity is invalid');
+
     return createStep({
       id: stage.id + '-assignment-' + assignmentIndex,
       inputSchema: workflowStateSchema,
@@ -1571,6 +1664,7 @@ function createExecutableStage(
       execute: async ({ inputData }) => {
         if (inputData.failedAssignments.length) return inputData;
         let pending: Promise<unknown> | undefined;
+
         try {
           assert(execution.active, 'configured workflow execution has stopped');
           pending = dispatchWorkflowAssignment(capability, {
@@ -1590,6 +1684,7 @@ function createExecutableStage(
           assertCanonicalJsonValue(output, '$');
           const decoded: unknown = JSON.parse(JSON.stringify(output));
           const snapshot = freezeJsonValue(decoded);
+
           return {
             ...inputData,
             stageOutputs: {
@@ -1608,6 +1703,7 @@ function createExecutableStage(
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
+
           return {
             ...inputData,
             failedAssignments: [
@@ -1620,6 +1716,7 @@ function createExecutableStage(
       },
     });
   });
+
   if (steps.length === 0) {
     flow.then(
       createStep({
@@ -1643,6 +1740,7 @@ function createExecutableStage(
   } else {
     for (const step of steps) flow.then(step);
   }
+
   return Object.assign(flow.commit(), { description: 'Configured stage ' + stage.id, metadata: {} });
 }
 
@@ -1662,25 +1760,31 @@ function createMastraForValidatedProfile(
     model: mastraModel(profile),
     hooks,
   });
+
   const capability = execution?.workflowExecutionCapability;
+
   const dispatch = async (workItemId: string): Promise<ConfiguredWorkflowResult> => {
     nonEmpty(workItemId, 'Mastra work item id');
     assert(Boolean(capability), 'configured workflow execution requires an opaque host capability');
+
     const prepared = await prepareWorkflowExecution(capability!, {
       repositoryRoot,
       configDigest: runtimeConfigDigest(config),
       teamId,
       workItemId,
     });
+
     assert(prepared.workflowId === workflowId, 'configured workflow does not match the authoritative work item');
     const compiled = compileDevelopmentWorkflow(config, teamId, workflowId, prepared.workItem.risk_flags);
     const executionState = { active: true, pending: new Set<Promise<unknown>>() };
+
     const workflow = createWorkflow({
       id: workflowId,
       description: 'Host-authorized configured development workflow.',
       inputSchema: workflowStateSchema,
       outputSchema: workflowStateSchema,
     });
+
     for (const [index, wave] of compiled.waves.entries()) {
       const stages = wave.map((stage) =>
         createExecutableStage(
@@ -1695,6 +1799,7 @@ function createMastraForValidatedProfile(
           executionState,
         ),
       );
+
       workflow.parallel(stages).then(
         collectWorkflowBranches(
           'wave-' + index + '-join',
@@ -1702,17 +1807,22 @@ function createMastraForValidatedProfile(
         ),
       );
     }
+
     workflow.commit();
+
     const mastra = new Mastra({
       agents: { developmentOrchestrator: agent },
       workflows: { configuredWorkflow: workflow },
       logger: false,
     });
+
     assert(mastraRegistrationIsValid(mastra, agent, workflow), 'Mastra registration readback mismatch');
+
     try {
       const result = await (
         await workflow.createRun()
       ).start({ inputData: { workItemId, workflowId, stageOutputs: {}, failedAssignments: [] } });
+
       if (result.status !== 'success') {
         const failures =
           result.status === 'failed'
@@ -1720,14 +1830,17 @@ function createMastraForValidatedProfile(
             : result.status === 'tripwire'
               ? `workflow tripwire: ${sanitizeDiagnostic(config, result.tripwire.reason).slice(0, 240)}`
               : `workflow stopped with status ${result.status}`;
+
         throw new Error('Mastra configured workflow execution failed: ' + failures, { cause: result });
       }
+
       return freezeJsonValue(result.result);
     } finally {
       executionState.active = false;
       await Promise.allSettled([...executionState.pending]);
     }
   };
+
   return { agentId: agent.id, workflowId, dispatch };
 }
 
@@ -1736,10 +1849,12 @@ function assignmentMatchesRisk(
   riskFlags: readonly string[],
 ): boolean {
   const assignmentRisks = assignment.risk_flags;
+
   const actions: readonly (() => boolean)[] = [
     () => true,
     () => Boolean(assignmentRisks?.some((risk) => riskFlags.includes(risk))),
   ];
+
   return actions[Number(Boolean(assignmentRisks))]!();
 }
 
@@ -1764,11 +1879,13 @@ function selectConfiguredWorkflow(
     () => ({ workflow_id: team.default_workflow, workflow: config.workflows[team.default_workflow] }),
     () => selectWorkflow(config, { team: teamId, ...(workItem as Omit<WorkItemSelection, 'team'>) }),
   ];
+
   return actions[Number(Boolean(workItem))]!();
 }
 
 const externalToolNames = new Set(['web.search']);
 const egressDestinationKeys = new Set(['url', 'uri', 'href', 'destination', 'target']);
+
 const deniedToolCall = (): { readonly proceed: false; readonly output: string } => ({
   proceed: false,
   output: 'Mastra tool denied by configured role policy',
@@ -1777,13 +1894,16 @@ const deniedToolCall = (): { readonly proceed: false; readonly output: string } 
 function egressDestinationValues(input: unknown): readonly string[] {
   const values: string[] = [];
   const visited = new WeakSet<object>();
+
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
       if (visited.has(value)) return;
       visited.add(value);
       value.forEach(visit);
+
       return;
     }
+
     if (!isPlainRecord(value) || visited.has(value)) return;
     visited.add(value);
     Object.entries(value).forEach(([key, nestedValue]) => {
@@ -1791,16 +1911,21 @@ function egressDestinationValues(input: unknown): readonly string[] {
       visit(nestedValue);
     });
   };
+
   visit(input);
+
   return values;
 }
 
 function allowedEgressDestination(input: unknown, egressAllowlist: ReadonlySet<string>): boolean {
   const destinations = egressDestinationValues(input);
+
   if (destinations.length === 0) return false;
+
   return destinations.every((destination) => {
     try {
       const url = new URL(destination);
+
       return (
         url.protocol === 'https:' &&
         url.username === '' &&
@@ -1827,6 +1952,7 @@ function allowedToolDecision(
         : undefined,
     () => undefined,
   ];
+
   return actions[Number(!allowedTools.has(toolName) ? 0 : externalToolNames.has(toolName) ? 1 : 2)]!();
 }
 
@@ -1849,26 +1975,32 @@ export function createConfiguredMastra(
   const profile = config.agents.profiles[selectedProfileId] as AgentRoleProfile | undefined;
   assert(Boolean(profile), 'agent role profile is not registered: ' + selectedProfileId);
   const selectedProfile = profile as AgentRoleProfile;
+
   const profileEgress = definedValue<readonly string[]>(
     [],
     config.agents.egress_policies[selectedProfile.egress_policy]?.allowed_hosts,
   );
+
   const egressAllowlist = Object.freeze(profileEgress.filter((host) => policy.egress_allowlist.includes(host)));
   const egressAllowlistSet = new Set(egressAllowlist.map((host) => host.toLowerCase()));
+
   const profileTools = definedValue<readonly string[]>(
     [],
     config.agents.tool_policies[selectedProfile.tools_policy]?.allowed_tools,
   );
+
   const allowedTools = new Set(
     profileTools.filter(
       (tool) => policy.tool_allowlist.includes(tool) && (!externalToolNames.has(tool) || egressAllowlist.length > 0),
     ),
   );
+
   const hooks: ToolHooks = Object.freeze({
     beforeToolCall: ({ toolName, input }: ToolHookContext) =>
       allowedToolDecision(allowedTools, toolName, input, egressAllowlistSet),
     afterToolCall: async (_context: ToolHookContext) => {},
   });
+
   return {
     ...createMastraForValidatedProfile(
       selectedProfile,
@@ -1897,6 +2029,7 @@ export async function runLibSqlSmoke(): Promise<LibSqlSmokeResult> {
   const database = path.join(root, 'candidate.db');
   const owner: LibSqlSmokeCleanupOwner = { root };
   let outcome: DatabaseWorkOutcome<LibSqlSmokeResult>;
+
   try {
     const first = new LibSQLStore({ id: 'candidate-storage', url: 'file:' + database });
     owner.store = first;
@@ -1920,13 +2053,16 @@ export async function runLibSqlSmoke(): Promise<LibSqlSmokeResult> {
     await second.init();
     const secondMemory = await second.getStore('memory');
     const reopened = Boolean(secondMemory);
+
     const persisted = Boolean(
       await secondMemory?.getThreadById({ threadId: 'candidate-thread', resourceId: 'candidate-resource' }),
     );
+
     outcome = { ok: true, value: { reopened, persisted, cleanupDeferred: false } };
   } catch (error) {
     outcome = { ok: false, error };
   }
+
   return finishWorkspaceDatabaseCloseAsync(
     owner,
     outcome,

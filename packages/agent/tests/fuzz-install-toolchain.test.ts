@@ -10,6 +10,7 @@ import { parameters } from './helpers/fuzz-boundary.ts';
 
 const integer = fc.integer();
 const nonString = fc.oneof(fc.constant(null), fc.boolean(), integer, fc.array(integer));
+
 const manifest = {
   name: 'vida-install-fuzz',
   packageManager: 'bun@' + Bun.version,
@@ -42,6 +43,7 @@ test.each([
   ['incomplete JSON objects', fc.string({ maxLength: 60 }).map((key) => '{' + JSON.stringify(key) + ':'), SyntaxError],
 ] as const)('installer fuzz rejects %s before dispatch', (_name, malformed, expected) => {
   const root = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), 'vida-installer-fuzz-'));
+
   try {
     for (const relative of installerProtectedFiles) {
       if (relative === 'package.json') continue;
@@ -49,6 +51,7 @@ test.each([
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, relative === '.bun-version' ? Bun.version + '\n' : '');
     }
+
     const manifestPath = path.join(root, 'package.json');
     const rejectDispatch = () => assert.fail('Malformed install manifest reached process dispatch');
     assertProperty(

@@ -23,6 +23,7 @@ const acceptance = () => ({
 test('acceptance schema compilation is lazy, shared, and validates each value', async () => {
   const compilation = observeAjvCompiles((schema) => {
     if (typeof schema !== 'object' || schema === null || !('$id' in schema)) return false;
+
     return schema.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
   });
 
@@ -38,6 +39,7 @@ test('acceptance schema compilation is lazy, shared, and validates each value', 
     const validatorModule = (await import(
       `../src/contracts/acceptance-manifest-schema.ts?acceptance=${query}`
     )) as typeof import('../src/contracts/acceptance-manifest-schema.js');
+
     expect(compilation.schemas).toHaveLength(0);
 
     const valid = acceptance();
@@ -62,10 +64,13 @@ test('acceptance schema predicate captures its schema before callers can mutate 
   const schemaModule = await import('../schemas/acceptance-manifest.v1.schema.json', {
     with: { type: 'json' },
   });
+
   const schema = schemaModule.default as { required: string[] };
   const originalRequired = schema.required;
+
   const compilation = observeAjvCompiles((candidate) => {
     if (typeof candidate !== 'object' || candidate === null || !('$id' in candidate)) return false;
+
     return candidate.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
   });
 
@@ -73,6 +78,7 @@ test('acceptance schema predicate captures its schema before callers can mutate 
     const validatorModule = (await import(
       `../src/contracts/acceptance-manifest-schema.ts?capture=${randomUUID()}`
     )) as typeof import('../src/contracts/acceptance-manifest-schema.js');
+
     schema.required = [];
 
     const missingScope = acceptance();

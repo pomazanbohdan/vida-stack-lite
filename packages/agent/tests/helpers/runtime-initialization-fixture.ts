@@ -12,6 +12,7 @@ export function fixtureInitializationTemplates(
   return initializationSchema.properties.templates.prefixItems.map(({ properties }) => {
     const template = properties.template.const;
     const output = properties.output.const;
+
     return {
       template,
       output,

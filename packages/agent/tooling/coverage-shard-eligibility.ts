@@ -41,7 +41,9 @@ const scopeKeys = [
   'test_fingerprint',
   'tool_fingerprint',
 ] as const;
+
 const envelopeKeys = ['review_scope_sha256', 'reviews', 'schema', 'scope'];
+
 const reviewKeys = [
   'exclusive_run',
   'review_scope_sha256',
@@ -50,6 +52,7 @@ const reviewKeys = [
   'test_file',
   'test_sha256',
 ];
+
 const digestPattern = /^[0-9a-f]{64}$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -83,6 +86,7 @@ function decodeScope(value: unknown): CoverageReviewScope | undefined {
   const provider = boundedText(value.provider);
   const platform = boundedText(value.platform);
   const architecture = boundedText(value.architecture);
+
   if (
     !source ||
     !tests ||
@@ -97,6 +101,7 @@ function decodeScope(value: unknown): CoverageReviewScope | undefined {
     !architecture
   )
     return undefined;
+
   return {
     source_fingerprint: source,
     test_fingerprint: tests,
@@ -115,15 +120,19 @@ function decodeScope(value: unknown): CoverageReviewScope | undefined {
 function decodeReviews(value: unknown): ReviewedTestResource[] | undefined {
   if (!Array.isArray(value) || value.length > 20_000) return undefined;
   const reviews: ReviewedTestResource[] = [];
+
   for (const entry of value) {
     if (!isRecord(entry) || !exactKeys(entry, reviewKeys)) return undefined;
     const resources = entry.shared_resources;
+
     if (!Array.isArray(resources) || resources.length > 128) return undefined;
     const resourceIds: string[] = [];
+
     for (const resource of resources) {
       if (typeof resource !== 'string') return undefined;
       resourceIds.push(resource);
     }
+
     if (
       typeof entry.test_file !== 'string' ||
       typeof entry.test_sha256 !== 'string' ||
@@ -141,12 +150,15 @@ function decodeReviews(value: unknown): ReviewedTestResource[] | undefined {
       shared_resources: resourceIds,
     });
   }
+
   return reviews;
 }
 
 export function canonicalCoverageReviewScope(value: unknown): string {
   const scope = decodeScope(value);
+
   if (!scope) throw new Error('Coverage resource review scope is malformed.');
+
   const canonical = canonicalJson({
     source_fingerprint: scope.source_fingerprint,
     test_fingerprint: scope.test_fingerprint,
@@ -160,7 +172,9 @@ export function canonicalCoverageReviewScope(value: unknown): string {
     architecture: scope.architecture,
     package_root_identity_sha256: scope.package_root_identity_sha256,
   });
+
   if (canonical === undefined) throw new Error('Coverage resource review scope cannot be serialized.');
+
   return sha256(canonical);
 }
 
@@ -168,10 +182,13 @@ function decodeEnvelope(value: unknown): CoverageShardEligibilityEnvelope | unde
   if (!isRecord(value) || !exactKeys(value, envelopeKeys) || value.schema !== 'VidaCoverageShardEligibility/v1')
     return undefined;
   const scope = decodeScope(value.scope);
+
   if (!scope || typeof value.review_scope_sha256 !== 'string' || !digestPattern.test(value.review_scope_sha256))
     return undefined;
   const reviews = decodeReviews(value.reviews);
+
   if (!reviews) return undefined;
+
   return {
     schema: 'VidaCoverageShardEligibility/v1',
     scope,
@@ -194,10 +211,13 @@ export function resolveCoverageShardEligibility(input: {
 }): CoverageShardEligibilityResult {
   if (input.mode !== 'current') return fallback('historical-mode');
   const expectedScope = decodeScope(input.scope);
+
   if (!expectedScope) return fallback('current-scope-malformed');
   const expectedReviewScope = canonicalCoverageReviewScope(expectedScope);
   const decoded = decodeEnvelope(input.envelope);
+
   if (!decoded) return fallback('eligibility-envelope-malformed', expectedReviewScope);
+
   if (
     canonicalCoverageReviewScope(decoded.scope) !== expectedReviewScope ||
     decoded.review_scope_sha256 !== expectedReviewScope
@@ -208,19 +228,23 @@ export function resolveCoverageShardEligibility(input: {
     if (decoded.reviews.length !== input.selectedTests.length)
       return fallback('review-selection-incomplete', expectedReviewScope);
     const plan = planCoverageShards(input.selectedTests, decoded.reviews, 2, expectedReviewScope);
+
     if (plan.waves.length !== 1 || plan.waves[0]?.exclusive !== false)
       return fallback('plan-requires-serial-wave', expectedReviewScope);
     const assignments = plan.waves[0].assignments;
+
     if (assignments.length < 1 || assignments.length > 2)
       return fallback('plan-assignment-count-invalid', expectedReviewScope);
     const assigned = assignments.flatMap((assignment) => assignment.tests);
     const selected = input.selectedTests.map(({ path }) => path).sort();
+
     if (
       assigned.length !== selected.length ||
       new Set(assigned).size !== selected.length ||
       [...assigned].sort().some((path, index) => path !== selected[index])
     )
       return fallback('plan-selection-mismatch', expectedReviewScope);
+
     return { status: 'eligible', reason: 'complete-current-review', reviewScopeSha256: expectedReviewScope, plan };
   } catch {
     return fallback('review-or-plan-validation-failed', expectedReviewScope);

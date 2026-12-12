@@ -17,6 +17,7 @@ const providerAccess = (provider: SafeRepositoryAccess['provider']) =>
 
 function loadHostCapability(): typeof import('../src/config/host-capability.ts') {
   delete hostCapabilityRequire.cache[hostCapabilityModulePath];
+
   return hostCapabilityRequire(hostCapabilityModulePath) as typeof import('../src/config/host-capability.ts');
 }
 
@@ -27,6 +28,7 @@ function expectCapabilityCall(
   expect(() => {
     observed.value = call();
   }).not.toThrow();
+
   return observed.value;
 }
 
@@ -66,6 +68,7 @@ describe('host capability provider boundary', () => {
   // Keep these namespace mocks exclusive until parallel coverage is qualified.
   afterEach(async () => {
     const cleanupErrors: unknown[] = [];
+
     for (const [specifier, exports] of [
       ['node:fs', realFsExports],
       ['../src/config/safe-repository-access.ts', realSafeAccessExports],
@@ -76,6 +79,7 @@ describe('host capability provider boundary', () => {
         cleanupErrors.push(error);
       }
     }
+
     if (cleanupErrors.length > 0) {
       throw new AggregateError(cleanupErrors, 'Host capability provider module restoration failed.');
     }
@@ -83,6 +87,7 @@ describe('host capability provider boundary', () => {
 
   test('returns null and rejects when the provider identity is not recognized', async () => {
     const parsedProvider: unknown = JSON.parse('"unrecognized"');
+
     if (typeof parsedProvider !== 'string') throw new Error('provider fixture must be a string');
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
@@ -110,6 +115,7 @@ describe('host capability provider boundary', () => {
       detectSafeRepositoryAccess: () => providerAccess('linux-proc-fd'),
     }));
     Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+
     try {
       const host = loadHostCapability();
       const repositoryRoot = process.cwd();
@@ -144,6 +150,7 @@ describe('host capability provider boundary', () => {
       constants: { ...realFsExports.constants, O_NOFOLLOW: 0 },
     }));
     const malformedResidualRisks: unknown = JSON.parse('"not-an-array"');
+
     if (typeof malformedResidualRisks !== 'string') throw new Error('malformed fixture must remain a string');
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
@@ -201,6 +208,7 @@ describe('host capability provider boundary', () => {
       detectSafeRepositoryAccess: () => providerAccess('linux-proc-fd'),
     }));
     Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+
     try {
       const host = loadHostCapability();
       expect(host.noFollowFlag).toBe(0);
@@ -280,10 +288,12 @@ async function assertWindowsFilesystemCapability(
     }),
   }));
   Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+
   try {
     const host = loadHostCapability();
     const repositoryRoot = process.cwd();
     const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(repositoryRoot));
+
     const expected: NativeNoFollowCapability = {
       schema: 'NativeNoFollowCapability/v1',
       platform: 'win32',
@@ -301,6 +311,7 @@ async function assertWindowsFilesystemCapability(
     };
 
     expect(capability).toStrictEqual(expected);
+
     if (expectedAttested) {
       expect(expectCapabilityCall(() => host.requireNativeNoFollowCapability(repositoryRoot))).toStrictEqual(expected);
     } else {

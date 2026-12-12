@@ -18,6 +18,7 @@ import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 
 const hashPattern = /^[a-f0-9]{64}$/;
 const byteLimit = 64 * 1024 * 1024;
+
 const requestKeys = [
   'schema',
   'identity',
@@ -44,6 +45,7 @@ const requestKeys = [
   'systemUpdateOperationId',
   'nativeSelfAttestationDigest',
 ] as const;
+
 const proofKeys = [
   'runtimeCodePaths',
   'oldRuntimeCodeDigest',
@@ -56,6 +58,7 @@ const proofKeys = [
   'systemUpdateOperationId',
   'nativeSelfAttestationDigest',
 ] as const;
+
 const recordKeys = [
   'schema',
   'identity',
@@ -77,6 +80,7 @@ const recordKeys = [
   'runtime_acceptance',
   'status',
 ] as const;
+
 const receiptKeys = [
   'schema',
   'record',
@@ -92,6 +96,7 @@ const receiptKeys = [
 function requireFrontier(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('initial-source frontier code rebind: ' + message);
 }
+
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
@@ -99,12 +104,14 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
     Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key as never))
   );
 }
+
 function exactEnvelope(
   value: unknown,
   keys: readonly string[],
   label: string,
 ): asserts value is Record<string, unknown> {
   requireFrontier(exactKeys(value, keys), label + ' fields differ');
+
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireFrontier(
@@ -116,8 +123,10 @@ function exactEnvelope(
     );
   }
 }
+
 function encodeEnvelope(value: Record<string, unknown>, keys: readonly string[], depth: number): string {
   canonicalJsonAtDepth(null, depth);
+
   return (
     '{' +
     [...keys]
@@ -134,9 +143,11 @@ function encodeEnvelope(value: Record<string, unknown>, keys: readonly string[],
     '}'
   );
 }
+
 function digest(value: unknown): value is string {
   return typeof value === 'string' && hashPattern.test(value);
 }
+
 function text(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -146,6 +157,7 @@ function text(value: unknown): value is string {
     !/\p{Cc}/u.test(value)
   );
 }
+
 function version(value: unknown): value is StateVersion {
   return (
     exactKeys(value, ['revision', 'digest']) &&
@@ -154,6 +166,7 @@ function version(value: unknown): value is StateVersion {
     digest((value as StateVersion).digest)
   );
 }
+
 function same(left: unknown, right: unknown): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
@@ -184,6 +197,7 @@ export interface InitialSourceFrontierCodeRebindRequest {
   readonly systemUpdateOperationId: string;
   readonly nativeSelfAttestationDigest: string;
 }
+
 export interface InitialSourceFrontierCodeRebindVerifiedCurrent {
   readonly runtimeCodePaths: readonly string[];
   readonly oldRuntimeCodeDigest: string;
@@ -196,15 +210,18 @@ export interface InitialSourceFrontierCodeRebindVerifiedCurrent {
   readonly systemUpdateOperationId: string;
   readonly nativeSelfAttestationDigest: string;
 }
+
 export interface InitialSourceFrontierCodeRebindState {
   readonly host: HostStateSnapshot;
   readonly journal: { readonly version: StateVersion; readonly state: MastraSessionLedgerState };
   readonly initialReceipt: InitialSourceContinuationReceipt;
 }
+
 export type InitialSourceFrontierCodeRebindVerifyCurrent = (
   request: InitialSourceFrontierCodeRebindRequest,
   state: InitialSourceFrontierCodeRebindState,
 ) => InitialSourceFrontierCodeRebindVerifiedCurrent;
+
 export interface InitialSourceFrontierCodeRebindRecord {
   readonly schema: 'InitialSourceFrontierCodeRebindRecord/v1';
   readonly identity: WorkIdentity;
@@ -226,6 +243,7 @@ export interface InitialSourceFrontierCodeRebindRecord {
   readonly runtime_acceptance: false;
   readonly status: 'rebound';
 }
+
 export interface InitialSourceFrontierCodeRebindReceipt {
   readonly schema: 'InitialSourceFrontierCodeRebindReceipt/v1';
   readonly record: InitialSourceFrontierCodeRebindRecord;
@@ -237,6 +255,7 @@ export interface InitialSourceFrontierCodeRebindReceipt {
   readonly runtime_acceptance: false;
   readonly status: 'rebound';
 }
+
 export function validateInitialSourceFrontierCodeRebindRequest(value: unknown): InitialSourceFrontierCodeRebindRequest {
   exactEnvelope(value, requestKeys, 'request');
   const request = value as unknown as InitialSourceFrontierCodeRebindRequest;
@@ -282,8 +301,10 @@ export function validateInitialSourceFrontierCodeRebindRequest(value: unknown): 
       digest(request.nativeSelfAttestationDigest),
     'request values invalid',
   );
+
   return request;
 }
+
 export function validateInitialSourceFrontierCodeRebindVerifiedCurrent(
   value: unknown,
   request: InitialSourceFrontierCodeRebindRequest,
@@ -304,36 +325,45 @@ export function validateInitialSourceFrontierCodeRebindVerifiedCurrent(
       proof.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest,
     'endpoint proof differs from request',
   );
+
   return proof;
 }
+
 export function initialSourceFrontierCodeRebindWorkProjection(work: WorkState): unknown {
   const value = JSON.parse(JSON.stringify(work)) as {
     revision?: unknown;
     binding: Record<string, unknown>;
     lifecycle: { revision?: unknown; config_binding: Record<string, unknown> };
   };
+
   delete value.revision;
   delete value.binding.runtime_code_digest;
   delete value.binding.runtime_source_revision;
   delete value.lifecycle.revision;
   delete value.lifecycle.config_binding.runtime_code_digest;
+
   return value;
 }
+
 function serializeInitialSourceFrontierCodeRebindRecord(
   record: InitialSourceFrontierCodeRebindRecord,
   depth = 0,
 ): string {
   exactEnvelope(record, recordKeys, 'record');
+
   return encodeEnvelope(record as unknown as Record<string, unknown>, recordKeys, depth);
 }
+
 export function initialSourceFrontierCodeRebindRecord(record: InitialSourceFrontierCodeRebindRecord): {
   payload: string;
   digest: string;
 } {
   const payload = serializeInitialSourceFrontierCodeRebindRecord(record);
   requireFrontier(Buffer.byteLength(payload, 'utf8') <= byteLimit, 'record exceeds its 64 MiB limit');
+
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
+
 function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialSourceFrontierCodeRebindRecord {
   exactEnvelope(value, recordKeys, 'record');
   const record = value as unknown as InitialSourceFrontierCodeRebindRecord;
@@ -382,14 +412,17 @@ function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialS
     'record binding differs',
   );
   serializeInitialSourceFrontierCodeRebindRecord(record);
+
   return record;
 }
+
 function serializeInitialSourceFrontierCodeRebindReceipt(
   receipt: InitialSourceFrontierCodeRebindReceipt,
   depth = 0,
 ): string {
   exactEnvelope(receipt, receiptKeys, 'receipt');
   canonicalJsonAtDepth(null, depth);
+
   const payload =
     '{' +
     [...receiptKeys]
@@ -404,17 +437,22 @@ function serializeInitialSourceFrontierCodeRebindReceipt(
       )
       .join(',') +
     '}';
+
   requireFrontier(Buffer.byteLength(payload, 'utf8') <= byteLimit, 'receipt exceeds its 64 MiB limit');
+
   return payload;
 }
+
 export function initialSourceFrontierCodeRebindReceiptRecord(receipt: InitialSourceFrontierCodeRebindReceipt): {
   payload: string;
   digest: string;
 } {
   const payload = serializeInitialSourceFrontierCodeRebindReceipt(receipt);
   requireFrontier(Buffer.byteLength(payload, 'utf8') <= byteLimit, 'receipt exceeds its 64 MiB limit');
+
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
+
 export function validateInitialSourceFrontierCodeRebindReceipt(value: unknown): InitialSourceFrontierCodeRebindReceipt {
   exactEnvelope(value, receiptKeys, 'receipt');
   const receipt = value as unknown as InitialSourceFrontierCodeRebindReceipt;
@@ -431,8 +469,10 @@ export function validateInitialSourceFrontierCodeRebindReceipt(value: unknown): 
     'receipt values invalid',
   );
   serializeInitialSourceFrontierCodeRebindReceipt(receipt);
+
   return receipt;
 }
+
 export function readInitialSourceFrontierCodeRebindReceiptRecord(
   payload: string,
   recordDigest: string,
@@ -442,16 +482,21 @@ export function readInitialSourceFrontierCodeRebindReceiptRecord(
     'stored receipt exceeds its bound or has an invalid digest',
   );
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(payload);
   } catch {
     throw new Error('initial-source frontier code rebind: stored receipt JSON is invalid');
   }
+
   const receipt = validateInitialSourceFrontierCodeRebindReceipt(parsed),
     encoded = initialSourceFrontierCodeRebindReceiptRecord(receipt);
+
   requireFrontier(encoded.payload === payload && encoded.digest === recordDigest, 'stored receipt checksum differs');
+
   return receipt;
 }
+
 export function snapshotInitialSourceFrontierCodeRebindReceipt(
   receipt: InitialSourceFrontierCodeRebindReceipt,
 ): InitialSourceFrontierCodeRebindReceipt {

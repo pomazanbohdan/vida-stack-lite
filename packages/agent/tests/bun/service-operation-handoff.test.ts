@@ -28,6 +28,7 @@ const terminalDigest = 'f'.repeat(64);
 const handoffDigest = '9'.repeat(64);
 const operationId = 'handoff-operation';
 const launchPid = 7312;
+
 type HandoffVerifier = Parameters<typeof handoffServiceOperationCustody>[7];
 
 // Fault-only dependency response: no proof is issued and no operation callback runs.
@@ -37,8 +38,10 @@ for (const route of ['handoff', 'reconciliation'] as const) {
     const fixture = openCustodyFixture('service-inert-admission-result-');
     let restoreAdmission: (() => void) | undefined;
     let failure: { error: unknown } | undefined;
+
     try {
       let source = fixture.database;
+
       if (route === 'handoff') {
         finishOperation(fixture, 'release-pack-worker');
         source = expectReturned(() =>
@@ -55,14 +58,18 @@ for (const route of ['handoff', 'reconciliation'] as const) {
             evidenceDigest,
           ),
         );
+
       const before = expectReturned(() =>
         readServiceOperationCustodyForOperation(source, fixture.workspaceId, operationId),
       );
+
       const inert = spyOn(storageAdmission, 'withExclusiveServiceOperationAdmission').mockImplementation(
         async () => undefined as never,
       );
+
       restoreAdmission = () => inert.mockRestore();
       let verifierCalls = 0;
+
       const operation =
         route === 'handoff'
           ? handoffServiceOperationCustody(
@@ -75,6 +82,7 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               retargetDigest,
               async () => {
                 verifierCalls++;
+
                 return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
               },
             )
@@ -88,9 +96,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               requestDigest,
               () => {
                 verifierCalls++;
+
                 return { phase: 'prepared', evidence_digest: evidenceDigest };
               },
             );
+
       await expectRejection(
         operation,
         `Service operation custody: same-operation ${route === 'handoff' ? 'handoff' : 'reconciliation'} did not close`,
@@ -98,9 +108,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
       restoreAdmission();
       restoreAdmission = undefined;
       expect(verifierCalls).toBe(0);
+
       const reader = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       try {
         expect(
           expectReturned(() => readServiceOperationCustodyForOperation(reader, fixture.workspaceId, operationId)),
@@ -116,10 +128,12 @@ for (const route of ['handoff', 'reconciliation'] as const) {
         [
           () => {
             restoreAdmission?.();
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
+
             return undefined;
           },
         ],
@@ -140,9 +154,11 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
     let restoreRawOpen: (() => void) | undefined;
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       fixture.database.exec('PRAGMA journal_mode=WAL');
       let source = fixture.database;
+
       if (route === 'handoff') {
         finishOperation(fixture, 'release-pack-worker');
         source = expectReturned(() =>
@@ -163,26 +179,34 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
       const verificationWriteDenied: boolean[] = [];
       let verifierEntered = false;
       const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
       const watched = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
         const database = nativeOpen(...args);
+
         if (args[0] !== fixture.root || args[1] !== fixture.relative) return database;
         // Observe real SQLite transport under the real captured source owner.
         // This vector cannot round-trip through a JavaScript Number.
         integers.push(database.query<{ value: number | bigint }, []>('SELECT 9007199254740993 AS value').get()?.value);
+
         if (!verifierEntered) {
           let denied = false;
+
           try {
             database.exec('UPDATE agent_host_service_operation_custody SET revision=revision WHERE 0');
           } catch (error) {
             if (!(error instanceof Error) || !('code' in error) || error.code !== 'SQLITE_READONLY') throw error;
             denied = true;
           }
+
           verificationWriteDenied.push(denied);
         }
+
         return database;
       });
+
       restoreRawOpen = () => watched.mockRestore();
       let prepared: Awaited<ReturnType<typeof reconcileServiceOperationCustody>>;
+
       if (route === 'handoff')
         prepared = await expectAsyncReturned(() =>
           handoffServiceOperationCustody(
@@ -195,6 +219,7 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
             retargetDigest,
             async (prior) => {
               verifierEntered = true;
+
               return preparedReceipt(prior);
             },
           ),
@@ -213,6 +238,7 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
               requestDigest,
               () => {
                 verifierEntered = true;
+
                 return Promise.reject(receiptFailure);
               },
             ),
@@ -220,14 +246,18 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
         ).toBe(receiptFailure);
         restoreRawOpen();
         restoreRawOpen = undefined;
+
         const reader = expectReturned(() =>
           openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
         );
+
         try {
           const row = expectReturned(() =>
             readServiceOperationCustodyForOperation(reader, fixture.workspaceId, operationId),
           );
+
           expect(row).not.toBeNull();
+
           if (!row) throw new Error('Expected persisted UNKNOWN reconciliation row.');
           prepared = row;
         } finally {
@@ -245,6 +275,7 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
             requestDigest,
             () => {
               verifierEntered = true;
+
               return { phase: 'prepared', evidence_digest: evidenceDigest };
             },
           ),
@@ -253,7 +284,9 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
       restoreRawOpen = undefined;
       expect(integers.length).toBeGreaterThan(0);
       expect(verificationWriteDenied.length).toBeGreaterThan(0);
+
       for (const denied of verificationWriteDenied) expect(denied).toBe(true);
+
       for (const value of integers) expect(value).toBe(9007199254740993n);
       expect(prepared).toBeObject();
       expect(prepared.phase).toBe(route === 'reconciliation_unknown' ? 'unknown' : 'prepared');
@@ -269,15 +302,18 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
         [
           () => {
             restoreRawOpen?.();
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
+
             return undefined;
           },
         ],
         primaryFailure,
       );
+
       if (completed && route !== 'reconciliation_unknown') rmSync(fixture.root, { recursive: true, force: true });
       else
         console.error('SERVICE_CUSTODY_INTEGER_TRANSPORT_FIXTURE_RETAINED', {
@@ -295,9 +331,11 @@ test('reconciliation rejects malformed keys and request digests before verifying
   let reader: Database | undefined;
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     closeServiceOperationDatabase(fixture.database);
     let verifierCalls = 0;
+
     for (const key of [
       {
         kind: 'release-pack-worker' as const,
@@ -321,6 +359,7 @@ test('reconciliation rejects malformed keys and request digests before verifying
       const source = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       reader = source;
       await expectRejection(
         reconcileServiceOperationCustody(
@@ -333,6 +372,7 @@ test('reconciliation rejects malformed keys and request digests before verifying
           key.digest,
           () => {
             verifierCalls++;
+
             return { phase: 'prepared', evidence_digest: evidenceDigest };
           },
         ),
@@ -341,10 +381,13 @@ test('reconciliation rejects malformed keys and request digests before verifying
       closeServiceOperationDatabase(source);
       reader = undefined;
     }
+
     expect(verifierCalls).toBe(0);
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     reader = reopened;
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -358,15 +401,18 @@ test('reconciliation rejects malformed keys and request digests before verifying
       [
         () => {
           if (reader) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('Retained failed reconciliation operation-key fixture: ' + fixture.root);
   }
@@ -376,6 +422,7 @@ test('handoff rejects malformed prior and new request digests before verifying a
   const fixture = openCustodyFixture('handoff-invalid-request-digest-');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
     let verifierCalls = 0;
@@ -385,6 +432,7 @@ test('handoff rejects malformed prior and new request digests before verifying a
         prior,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
         'Service operation custody: prior request digest is invalid',
@@ -397,6 +445,7 @@ test('handoff rejects malformed prior and new request digests before verifying a
         prior,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
         'Service operation custody: request digest is invalid',
@@ -414,11 +463,13 @@ test('handoff rejects malformed prior and new request digests before verifying a
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       failure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('Retained failed handoff prior-digest fixture: ' + fixture.root);
   }
@@ -429,6 +480,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
   const unbound = new Database(path.join(fixture.root, fixture.relative));
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     let verifierCalls = 0;
     await expectRejection(
@@ -442,6 +494,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
@@ -458,6 +511,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
@@ -474,10 +528,13 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         'c'.repeat(64),
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toBeObject();
+
     if (!before) throw new Error('The exact database path binding beforeimage must remain present.');
     const differentRoot = path.join(fixture.root, 'different-root');
     await expectRejection(
@@ -491,6 +548,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
@@ -507,6 +565,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
@@ -525,6 +584,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
@@ -541,6 +601,7 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
@@ -560,15 +621,18 @@ test('handoff and reconciliation reject unbound connections and mismatched datab
       [
         () => {
           unbound.close();
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('Retained failed database binding fixture: ' + fixture.root);
   }
@@ -580,11 +644,14 @@ for (const route of ['handoff', 'reconciliation'] as const) {
     let reader: Database | undefined;
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       const before = fixture.database
         .query("SELECT sql FROM sqlite_master WHERE name='agent_host_service_operation_custody'")
         .get();
+
       let verifierCalls = 0;
+
       const operation =
         route === 'handoff'
           ? handoffServiceOperationCustody(
@@ -597,6 +664,7 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               retargetDigest,
               async () => {
                 verifierCalls++;
+
                 return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
               },
             )
@@ -610,9 +678,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               requestDigest,
               () => {
                 verifierCalls++;
+
                 return { phase: 'prepared', evidence_digest: evidenceDigest };
               },
             );
+
       await expectRejection(
         operation,
         route === 'handoff'
@@ -620,9 +690,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
           : 'Service operation custody: same-operation reconciliation is not applicable',
       );
       expect(verifierCalls).toBe(0);
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       reader = reopened;
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -640,15 +712,18 @@ for (const route of ['handoff', 'reconciliation'] as const) {
         [
           () => {
             if (reader !== undefined) closeServiceOperationDatabase(reader);
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
+
             return undefined;
           },
         ],
         primaryFailure,
       );
+
       if (completed) rmSync(fixture.root, { recursive: true, force: true });
       else console.error('Retained failed missing-operation fixture: ' + fixture.root);
     }
@@ -661,6 +736,7 @@ test('reconciliation rejects schema drift before receipt verification and succee
   let retry: Database | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const reservation = expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -672,11 +748,14 @@ test('reconciliation rejects schema drift before receipt verification and succee
         evidenceDigest,
       ),
     );
+
     fixture.database.exec('ALTER TABLE agent_host_service_operation_custody ADD COLUMN unexpected TEXT');
     const before = fixture.database.query('SELECT * FROM agent_host_service_operation_custody').all();
+
     const schema = fixture.database
       .query("SELECT sql FROM sqlite_master WHERE name='agent_host_service_operation_custody'")
       .get();
+
     let verifierCalls = 0;
     await expectRejection(
       reconcileServiceOperationCustody(
@@ -689,6 +768,7 @@ test('reconciliation rejects schema drift before receipt verification and succee
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
@@ -705,10 +785,13 @@ test('reconciliation rejects schema drift before receipt verification and succee
     inspection.exec('ALTER TABLE agent_host_service_operation_custody DROP COLUMN unexpected');
     inspection.close();
     inspection = undefined;
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     retry = reopened;
+
     const reconciled = await expectAsyncReturned(() =>
       reconcileServiceOperationCustody(
         reopened,
@@ -720,10 +803,12 @@ test('reconciliation rejects schema drift before receipt verification and succee
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
     );
+
     expect(verifierCalls).toBe(1);
     expect(reconciled).toBeObject();
     expect(reconciled.phase).toBe('prepared');
@@ -740,19 +825,23 @@ test('reconciliation rejects schema drift before receipt verification and succee
       [
         () => {
           inspection?.close();
+
           return undefined;
         },
         () => {
           if (retry !== undefined) closeServiceOperationDatabase(retry);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('Retained failed reconciliation schema-drift fixture: ' + fixture.root);
   }
@@ -763,6 +852,7 @@ test('reconciliation rechecks a gate replaced immediately before its operation c
   let restoreAdmission: (() => void) | undefined;
   let reader: Database | undefined;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -774,22 +864,28 @@ test('reconciliation rechecks a gate replaced immediately before its operation c
         evidenceDigest,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     const nativeAdmission = storageAdmission.withExclusiveServiceOperationAdmission;
     let interleavings = 0;
     let verifierCalls = 0;
+
     const interleave: typeof nativeAdmission = (root, workspaceId, verify, operation) =>
       nativeAdmission(root, workspaceId, verify, async (proof) => {
         // Keep the real gate, held-owner verification and source close, then
         // interleave a real namespace replacement at the callback boundary.
         replaceAdmissionGate(fixture);
         interleavings++;
+
         return operation(proof);
       });
+
     const admission = spyOn(storageAdmission, 'withExclusiveServiceOperationAdmission').mockImplementation(interleave);
     restoreAdmission = () => admission.mockRestore();
+
     const failure = await rejectionReason(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -801,21 +897,26 @@ test('reconciliation rechecks a gate replaced immediately before its operation c
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
     );
+
     restoreAdmission();
     restoreAdmission = undefined;
     expect(interleavings).toBe(1);
     expect(verifierCalls).toBe(0);
     const cause: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
     expect(cause).toBeInstanceOf(Error);
+
     if (!(cause instanceof Error)) throw new Error('Expected the real gate identity denial.');
     expect(cause.message).toBe('Project storage admission: gate file or parent was replaced');
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     reader = reopened;
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -828,18 +929,22 @@ test('reconciliation rechecks a gate replaced immediately before its operation c
       [
         () => {
           restoreAdmission?.();
+
           return undefined;
         },
         () => {
           if (reader) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           console.error('SERVICE_CUSTODY_ENTRY_GATE_REPLACEMENT_FIXTURE_RETAINED', fixture.root);
+
           return undefined;
         },
       ],
@@ -854,32 +959,43 @@ test('handoff rechecks a gate replaced immediately before its operation callback
   let restoreRawOpen: (() => void) | undefined;
   let reader: Database | undefined;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     finishOperation(fixture, 'release-pack-worker');
+
     const source = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(source, fixture.workspaceId, operationId),
     );
+
     const nativeAdmission = storageAdmission.withExclusiveServiceOperationAdmission;
     let interleavings = 0;
     let verifierCalls = 0;
     let openedAfterGateLoss = 0;
     const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
     const watchedOpen = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
       if (interleavings > 0 && args[0] === fixture.root && args[1] === fixture.relative) openedAfterGateLoss++;
+
       return nativeOpen(...args);
     });
+
     restoreRawOpen = () => watchedOpen.mockRestore();
+
     const interleave: typeof nativeAdmission = (root, workspaceId, verify, operation) =>
       nativeAdmission(root, workspaceId, verify, async (proof) => {
         replaceAdmissionGate(fixture);
         interleavings++;
+
         return operation(proof);
       });
+
     const admission = spyOn(storageAdmission, 'withExclusiveServiceOperationAdmission').mockImplementation(interleave);
     restoreAdmission = () => admission.mockRestore();
+
     const failure = await rejectionReason(
       handoffServiceOperationCustody(
         source,
@@ -891,10 +1007,12 @@ test('handoff rechecks a gate replaced immediately before its operation callback
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
     );
+
     restoreAdmission();
     restoreAdmission = undefined;
     restoreRawOpen();
@@ -904,6 +1022,7 @@ test('handoff rechecks a gate replaced immediately before its operation callback
     expect(openedAfterGateLoss).toBe(0);
     const cause: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
     expect(cause).toBeInstanceOf(Error);
+
     if (!(cause instanceof Error)) throw new Error('Expected the real gate identity denial.');
     expect(cause.message).toBe('Project storage admission: gate file or parent was replaced');
     reader = expectReturned(() => openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId));
@@ -918,22 +1037,27 @@ test('handoff rechecks a gate replaced immediately before its operation callback
       [
         () => {
           restoreAdmission?.();
+
           return undefined;
         },
         () => {
           restoreRawOpen?.();
+
           return undefined;
         },
         () => {
           if (reader) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           console.error('SERVICE_CUSTODY_HANDOFF_ENTRY_GATE_REPLACEMENT_FIXTURE_RETAINED', fixture.root);
+
           return undefined;
         },
       ],
@@ -944,12 +1068,16 @@ test('handoff rechecks a gate replaced immediately before its operation callback
 
 test('terminal pack custody transfers to one prepared release image with exact lineage and no owner token', async () => {
   const fixture = openCustodyFixture('handoff-positive-');
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
+
     const source = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     let verifierCalls = 0;
+
     const result = await expectAsyncReturned(() =>
       handoffServiceOperationCustody(
         source,
@@ -962,16 +1090,20 @@ test('terminal pack custody transfers to one prepared release image with exact l
         async (observed) => {
           verifierCalls++;
           expect(observed).toEqual(prior);
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
     );
+
     expect(verifierCalls).toBe(1);
     expect(() => source.query('SELECT 1').get()).toThrow();
     expectHandoffLineage(result, prior);
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -990,14 +1122,17 @@ test('handoff rejects custody schema drift before verification and succeeds afte
   let inspection: Database | undefined;
   let retry: Database | undefined;
   let completed = false;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
     source = expectReturned(() => openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId));
     source.exec('ALTER TABLE agent_host_service_operation_custody ADD COLUMN unexpected TEXT');
     const before = source.query('SELECT * FROM agent_host_service_operation_custody').all();
+
     const schema = source
       .query("SELECT sql FROM sqlite_master WHERE name='agent_host_service_operation_custody'")
       .get();
+
     let verifierCalls = 0;
     await expectRejection(
       handoffServiceOperationCustody(
@@ -1010,6 +1145,7 @@ test('handoff rejects custody schema drift before verification and succeeds afte
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
@@ -1032,6 +1168,7 @@ test('handoff rejects custody schema drift before verification and succeeds afte
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(retry!, fixture.workspaceId, operationId)),
     ).toEqual(prior);
+
     const result = await expectAsyncReturned(() =>
       handoffServiceOperationCustody(
         retry!,
@@ -1044,17 +1181,21 @@ test('handoff rejects custody schema drift before verification and succeeds afte
         async (observed) => {
           verifierCalls++;
           expect(observed).toEqual(prior);
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ),
     ).finally(() => {
       retry = undefined;
     });
+
     expect(verifierCalls).toBe(1);
     expectHandoffLineage(result, prior);
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -1062,11 +1203,15 @@ test('handoff rejects custody schema drift before verification and succeeds afte
     } finally {
       closeServiceOperationDatabase(reopened);
     }
+
     completed = true;
   } finally {
     inspection?.close();
+
     if (source !== undefined) closeServiceOperationDatabase(source);
+
     if (retry !== undefined) closeServiceOperationDatabase(retry);
+
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
     else console.error('Retained failed handoff schema-drift fixture: ' + fixture.root);
   }
@@ -1081,6 +1226,7 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
   let restoreClose: (() => void) | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
     source = expectReturned(() => openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId));
@@ -1088,17 +1234,22 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
 
     let ownedSource: Database | undefined;
     const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
     const watchedOpen = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
       const database = nativeOpen(...args);
+
       if (ownedSource === undefined && args[0] === fixture.root && args[1] === fixture.relative) ownedSource = database;
+
       return database;
     });
+
     restoreRawOpen = () => watchedOpen.mockRestore();
 
     const closeError = new Error('injected handoff source cleanup failure');
     let closeFaultReached = false;
     let verifierCalls = 0;
     const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+
     const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       force?: boolean,
@@ -1107,8 +1258,10 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
         closeFaultReached = true;
         throw closeError;
       }
+
       nativeClose.call(this, force);
     });
+
     restoreClose = () => watchedClose.mockRestore();
 
     const failure = await rejectionReason(
@@ -1128,13 +1281,16 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
         source = undefined;
       }),
     );
+
     expect(closeFaultReached).toBe(true);
     expect(verifierCalls).toBe(0);
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('Handoff source read and close causes must survive.');
     expect(failure.message).toBe('handoff source read and close failed');
     expect(failure.errors).toHaveLength(2);
     expect(failure.errors[0]).toBeInstanceOf(Error);
+
     if (!(failure.errors[0] instanceof Error)) throw new Error('The custody schema read error must survive.');
     expect(failure.errors[0].message).toBe('Service operation custody: owned service table is absent or differs');
     expect(failure.errors[1]).toBe(closeError);
@@ -1170,45 +1326,55 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
   } catch (error) {
     primaryFailure = { error };
   }
+
   try {
     completeOwnedCleanup(
       [
         () => {
           restoreClose?.();
+
           return undefined;
         },
         () => {
           restoreRawOpen?.();
+
           return undefined;
         },
         () => {
           retryPendingWorkspaceDatabaseCloses();
+
           return undefined;
         },
         () => {
           if (source !== undefined) closeServiceOperationDatabase(source);
+
           return undefined;
         },
         () => {
           inspection?.close();
+
           return undefined;
         },
         () => {
           if (reader !== undefined) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (primaryFailure !== undefined) throw primaryFailure.error;
   } catch (error) {
     console.error('Retained failed handoff source-read close fixture: ' + fixture.root);
     throw error;
   }
+
   if (completed) rmSync(fixture.root, { recursive: true, force: true });
 });
 
@@ -1221,6 +1387,7 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
   let restoreClose: (() => void) | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1232,10 +1399,13 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
         'c'.repeat(64),
       ),
     );
+
     const prior = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(prior).not.toBeNull();
+
     if (!prior) throw new Error('The exact reconciliation source beforeimage must remain present.');
     expectReturned(() => closeServiceOperationDatabase(fixture.database));
     source = expectReturned(() => openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId));
@@ -1243,17 +1413,22 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
 
     let ownedSource: Database | undefined;
     const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
     const watchedOpen = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
       const database = nativeOpen(...args);
+
       if (ownedSource === undefined && args[0] === fixture.root && args[1] === fixture.relative) ownedSource = database;
+
       return database;
     });
+
     restoreRawOpen = () => watchedOpen.mockRestore();
 
     const closeError = new Error('injected reconciliation source cleanup failure');
     let closeFaultReached = false;
     let verifierCalls = 0;
     const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+
     const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       force?: boolean,
@@ -1262,8 +1437,10 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
         closeFaultReached = true;
         throw closeError;
       }
+
       nativeClose.call(this, force);
     });
+
     restoreClose = () => watchedClose.mockRestore();
 
     const failure = await rejectionReason(
@@ -1283,14 +1460,17 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
         source = undefined;
       }),
     );
+
     expect(closeFaultReached).toBe(true);
     expect(verifierCalls).toBe(0);
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError))
       throw new Error('Reconciliation source read and close causes must survive.');
     expect(failure.message).toBe('reconciliation source read and close failed');
     expect(failure.errors).toHaveLength(2);
     expect(failure.errors[0]).toBeInstanceOf(Error);
+
     if (!(failure.errors[0] instanceof Error)) throw new Error('The custody schema read error must survive.');
     expect(failure.errors[0].message).toBe('Service operation custody: owned service table is absent or differs');
     expect(failure.errors[1]).toBe(closeError);
@@ -1315,45 +1495,55 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
   } catch (error) {
     primaryFailure = { error };
   }
+
   try {
     completeOwnedCleanup(
       [
         () => {
           restoreClose?.();
+
           return undefined;
         },
         () => {
           restoreRawOpen?.();
+
           return undefined;
         },
         () => {
           retryPendingWorkspaceDatabaseCloses();
+
           return undefined;
         },
         () => {
           if (source !== undefined) closeServiceOperationDatabase(source);
+
           return undefined;
         },
         () => {
           inspection?.close();
+
           return undefined;
         },
         () => {
           if (reader !== undefined) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
       ],
       primaryFailure,
     );
+
     if (primaryFailure !== undefined) throw primaryFailure.error;
   } catch (error) {
     console.error('Retained failed reconciliation source-read close fixture: ' + fixture.root);
     throw error;
   }
+
   if (completed) rmSync(fixture.root, { recursive: true, force: true });
   else console.error('Retained failed reconciliation source-read close fixture: ' + fixture.root);
 });
@@ -1367,21 +1557,27 @@ test('handoff stops before receipt verification when a valid source read cannot 
   let restoreClose: (() => void) | undefined;
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
     source = expectReturned(() => openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId));
 
     const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
     const watchedOpen = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
       const database = nativeOpen(...args);
+
       if (ownedSource === undefined && args[0] === fixture.root && args[1] === fixture.relative) ownedSource = database;
+
       return database;
     });
+
     restoreRawOpen = () => watchedOpen.mockRestore();
 
     const closeError = new Error('injected handoff source close failure after successful read');
     let closeFaultReached = false;
     const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+
     const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       force?: boolean,
@@ -1390,11 +1586,14 @@ test('handoff stops before receipt verification when a valid source read cannot 
         closeFaultReached = true;
         throw closeError;
       }
+
       nativeClose.call(this, force);
     });
+
     restoreClose = () => watchedClose.mockRestore();
 
     let verifierCalls = 0;
+
     const failure = await rejectionReason(
       handoffServiceOperationCustody(
         source,
@@ -1406,12 +1605,14 @@ test('handoff stops before receipt verification when a valid source read cannot 
         retargetDigest,
         async () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         },
       ).finally(() => {
         source = undefined;
       }),
     );
+
     expect(closeFaultReached).toBe(true);
     expect(verifierCalls).toBe(0);
     expect(failure).toBe(closeError);
@@ -1434,31 +1635,38 @@ test('handoff stops before receipt verification when a valid source read cannot 
       [
         () => {
           restoreClose?.();
+
           return undefined;
         },
         () => {
           restoreRawOpen?.();
+
           return undefined;
         },
         () => {
           retryPendingWorkspaceDatabaseCloses();
+
           return undefined;
         },
         () => {
           if (source !== undefined) closeServiceOperationDatabase(source);
+
           return undefined;
         },
         () => {
           if (reader !== undefined) closeServiceOperationDatabase(reader);
+
           return undefined;
         },
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
           if (completed) rmSync(fixture.root, { recursive: true, force: true });
           else console.error('Retained handoff valid-read close fixture: ' + fixture.root);
+
           return undefined;
         },
       ],
@@ -1486,6 +1694,7 @@ test('handoff rejects a release owner, a different prior request, and a nontermi
 test('handoff rejects a missing verifier before touching the exact terminal pack row', async () => {
   const fixture = openCustodyFixture('handoff-missing-verifier-');
   let completed = false;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
     expect(
@@ -1505,53 +1714,66 @@ test('handoff rejects a missing verifier before touching the exact terminal pack
 
 test('verifier rejection and malformed prepared receipt preserve the terminal pack row', async () => {
   const fixture = openCustodyFixture('handoff-verifier-failure-');
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
+
     const verifierFailure = async (): Promise<never> => {
       throw new Error('retarget receipt unavailable');
     };
+
     const afterVerifierFailure = await expectHandoffFailure(
       fixture,
       prior,
       verifierFailure,
       'retarget receipt unavailable',
     );
+
     expect(afterVerifierFailure).toEqual(prior);
+
     const malformedReceipt: HandoffVerifier = async () => ({
       phase: 'prepared',
       evidence_digest: 'invalid',
       handoff_digest: handoffDigest,
     });
+
     const afterMalformedReceipt = await expectHandoffFailure(
       fixture,
       prior,
       malformedReceipt,
       /handoff install image digest is invalid/u,
     );
+
     expect(afterMalformedReceipt).toEqual(prior);
+
     const malformedHandoffReceipt: HandoffVerifier = async () => ({
       phase: 'prepared',
       evidence_digest: evidenceDigest,
       handoff_digest: 'invalid',
     });
+
     const afterMalformedHandoffReceipt = await expectHandoffFailure(
       fixture,
       prior,
       malformedHandoffReceipt,
       'Service operation custody: retarget receipt digest is invalid',
     );
+
     expect(afterMalformedHandoffReceipt).toEqual(prior);
+
     const wrongPhaseReceipt = (async () => ({
       phase: 'terminal',
       evidence_digest: evidenceDigest,
       handoff_digest: handoffDigest,
     })) as unknown as HandoffVerifier;
+
     const afterWrongPhaseReceipt = await expectHandoffFailure(
       fixture,
       prior,
       wrongPhaseReceipt,
       /handoff receipt is not a prepared install image/u,
     );
+
     expect(afterWrongPhaseReceipt).toEqual(prior);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
@@ -1565,9 +1787,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
       const cleanupError = new Error('injected exact service connection close failure');
       let restoreClose: (() => void) | undefined;
       let reconciled = false;
+
       try {
         let prior: Awaited<ReturnType<typeof handoffServiceOperationCustody>>;
         let source = fixture.database;
+
         if (route === 'handoff') {
           prior = finishOperation(fixture, 'release-pack-worker');
           source = expectReturned(() =>
@@ -1584,23 +1808,30 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               evidenceDigest,
             ),
           );
+
           const row = expectReturned(() =>
             readServiceOperationCustodyForOperation(source, fixture.workspaceId, operationId),
           );
+
           expect(row).not.toBeNull();
+
           if (!row) throw new Error('Expected exact reconciliation beforeimage.');
           prior = row;
         }
+
         if (failCas)
           source.exec(
             'CREATE TRIGGER reject_operation BEFORE UPDATE ON agent_host_service_operation_custody ' +
               `BEGIN SELECT RAISE(ABORT, 'injected ${route} CAS failure'); END`,
           );
+
         const verify = async () => {
           // Install only after the real beforeimage connection has closed.
           restoreClose = failExactServiceClose(fixture, cleanupError);
+
           return { phase: 'prepared' as const, evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
         };
+
         const failure = await rejectionReason(
           route === 'handoff'
             ? handoffServiceOperationCustody(
@@ -1624,13 +1855,16 @@ for (const route of ['handoff', 'reconciliation'] as const) {
                 verify,
               ),
         );
+
         if (failCas) {
           expect(failure).toBeInstanceOf(AggregateError);
+
           if (!(failure instanceof AggregateError)) throw new Error('CAS and close failures must both survive.');
           expect(failure.message).toBe(`${route} CAS and close failed`);
           const causes: readonly unknown[] = failure.errors;
           expect(causes).toHaveLength(2);
           expect(causes[0]).toBeInstanceOf(Error);
+
           if (!(causes[0] instanceof Error)) throw new Error('The native CAS failure must survive.');
           expect(causes[0].message).toContain(`injected ${route} CAS failure`);
           expect(causes[1]).toBe(cleanupError);
@@ -1638,17 +1872,22 @@ for (const route of ['handoff', 'reconciliation'] as const) {
         restoreClose?.();
         restoreClose = undefined;
         retryPendingWorkspaceDatabaseCloses();
+
         const reopened = expectReturned(() =>
           openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
         );
+
         try {
           const row = expectReturned(() =>
             readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
           );
+
           if (failCas) expect(row).toEqual(prior);
           else {
             expect(row).not.toBeNull();
+
             if (row === null) throw new Error('The committed handoff must remain observable.');
+
             if (route === 'handoff') expectHandoffLineage(row, prior);
             else {
               expect(row.phase).toBe('prepared');
@@ -1658,6 +1897,7 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               expect(row.evidence_digest).toBe(evidenceDigest);
             }
           }
+
           reconciled = true;
         } finally {
           closeServiceOperationDatabase(reopened);
@@ -1665,6 +1905,7 @@ for (const route of ['handoff', 'reconciliation'] as const) {
       } finally {
         restoreClose?.();
         retryPendingWorkspaceDatabaseCloses();
+
         if (reconciled) rmSync(fixture.root, { recursive: true, force: true });
         else console.error('SERVICE_CUSTODY_CLOSE_FAULT_FIXTURE_RETAINED', fixture.root);
       }
@@ -1677,6 +1918,7 @@ test('receipt failure retains its cause when closing the real UNKNOWN connection
   const receiptError = new Error('injected receipt verification failure');
   const cleanupError = new Error('injected UNKNOWN source close failure');
   let restoreClose: (() => void) | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -1688,6 +1930,7 @@ test('receipt failure retains its cause when closing the real UNKNOWN connection
         evidenceDigest,
       ),
     );
+
     const failure = await rejectionReason(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -1703,20 +1946,25 @@ test('receipt failure retains its cause when closing the real UNKNOWN connection
         },
       ),
     );
+
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('Receipt and close failures must both survive.');
     expect(failure.message).toBe('reconciliation receipt failed and UNKNOWN custody cleanup is unresolved');
     expect(failure.errors).toEqual([receiptError, cleanupError]);
     restoreClose?.();
     restoreClose = undefined;
     retryPendingWorkspaceDatabaseCloses();
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       const row = expectReturned(() =>
         readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId),
       );
+
       expect(row?.phase).toBe('unknown');
       expect(row?.owner_token).toBeNull();
       expect(row?.revision).toBe(2);
@@ -1733,10 +1981,12 @@ test('receipt failure retains its cause when closing the real UNKNOWN connection
 function failExactServiceClose(fixture: ServiceCustodyFixture, error: Error): () => void {
   const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
   const file = path.join(fixture.root, fixture.relative);
+
   const close = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean): void {
     if (path.resolve(this.filename) === file) throw error;
     nativeClose.call(this, force);
   });
+
   return () => close.mockRestore();
 }
 
@@ -1747,24 +1997,31 @@ for (const operation of ['handoff', 'reconciliation'] as const) {
     const nativeExec = Reflect.get(Database.prototype, 'exec') as Database['exec'];
     let restoreExec: (() => void) | undefined;
     let removals = 0;
+
     const removeAfterCommit = () => {
       const exec = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
         const result = nativeExec.call(this, sql);
+
         if (path.resolve(this.filename) === file && sql === 'COMMIT') {
           // A real commit followed by an external deletion, not a forged CAS result.
           nativeExec.call(this, 'DELETE FROM agent_host_service_operation_custody');
           removals++;
         }
+
         return result;
       });
+
       restoreExec = () => exec.mockRestore();
     };
+
     try {
       if (operation === 'handoff') {
         finishOperation(fixture, 'release-pack-worker');
+
         const source = expectReturned(() =>
           openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
         );
+
         await expectRejection(
           handoffServiceOperationCustody(
             source,
@@ -1776,6 +2033,7 @@ for (const operation of ['handoff', 'reconciliation'] as const) {
             retargetDigest,
             async () => {
               removeAfterCommit();
+
               return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
             },
           ),
@@ -1803,18 +2061,22 @@ for (const operation of ['handoff', 'reconciliation'] as const) {
             requestDigest,
             () => {
               removeAfterCommit();
+
               return { phase: 'prepared', evidence_digest: evidenceDigest };
             },
           ),
           'reconciled owner row disappeared',
         );
       }
+
       expect(removals).toBe(1);
       restoreExec?.();
       restoreExec = undefined;
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       try {
         expect(
           expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -1850,11 +2112,14 @@ for (const [label, column, value] of invalidPersistedHandoffCases) {
     let database: ReturnType<typeof openServiceOperationDatabase> | undefined;
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       finishOperation(fixture, 'release-pack-worker');
+
       const source = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       await expectAsyncReturned(() =>
         handoffServiceOperationCustody(
           source,
@@ -1885,11 +2150,13 @@ for (const [label, column, value] of invalidPersistedHandoffCases) {
         [
           () => {
             if (database) closeServiceOperationDatabase(database);
+
             return undefined;
           },
           () => {
             if (completed) rmSync(fixture.root, { recursive: true, force: true });
             else console.error('SERVICE_CUSTODY_INVALID_HANDOFF_FIXTURE_RETAINED', { root: fixture.root, label });
+
             return undefined;
           },
         ],
@@ -1902,20 +2169,25 @@ for (const [label, column, value] of invalidPersistedHandoffCases) {
 test('handoff rolls back when an AFTER UPDATE trigger deletes its CAS row', async () => {
   const fixture = openCustodyFixture('handoff-missing-afterimage-');
   let completed = false;
+
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
+
     const setup = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     setup.exec(
       'CREATE TRIGGER remove_handoff_custody AFTER UPDATE OF owner_kind ON agent_host_service_operation_custody ' +
         "WHEN NEW.owner_kind='release-worker' BEGIN DELETE FROM agent_host_service_operation_custody " +
         'WHERE workspace_id=NEW.workspace_id AND operation_id=NEW.operation_id; END',
     );
     expectReturned(() => closeServiceOperationDatabase(setup));
+
     const source = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     await expectRejection(
       handoffServiceOperationCustody(
         source,
@@ -1929,9 +2201,11 @@ test('handoff rolls back when an AFTER UPDATE trigger deletes its CAS row', asyn
       ),
       'handed-off owner row disappeared',
     );
+
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     try {
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -1939,6 +2213,7 @@ test('handoff rolls back when an AFTER UPDATE trigger deletes its CAS row', asyn
     } finally {
       closeServiceOperationDatabase(reopened);
     }
+
     completed = true;
   } finally {
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
@@ -1955,9 +2230,11 @@ for (const [column, value] of [
   test(`handoff rolls back a valid but changed ${column} afterimage`, async () => {
     const fixture = openCustodyFixture('handoff-changed-afterimage-');
     let completed = false;
+
     try {
       const prior = finishOperation(fixture, 'release-pack-worker');
       const setup = openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId);
+
       try {
         const literal = typeof value === 'string' ? "'" + value + "'" : String(value);
         setup.exec(
@@ -1971,6 +2248,7 @@ for (const [column, value] of [
       } finally {
         closeServiceOperationDatabase(setup);
       }
+
       const source = openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId);
       await expectRejection(
         handoffServiceOperationCustody(
@@ -1986,11 +2264,13 @@ for (const [column, value] of [
         'handed-off owner row differs from receipt',
       );
       const reopened = openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId);
+
       try {
         expect(readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)).toEqual(prior);
       } finally {
         closeServiceOperationDatabase(reopened);
       }
+
       completed = true;
     } finally {
       if (completed) rmSync(fixture.root, { recursive: true, force: true });
@@ -2006,9 +2286,11 @@ for (const route of ['handoff', 'reconciliation'] as const) {
     let reader: Database | undefined;
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       let source = fixture.database;
       let prior: ReturnType<typeof readServiceOperationCustodyForOperation>;
+
       if (route === 'handoff') {
         prior = finishOperation(fixture, 'release-pack-worker');
         source = expectReturned(() =>
@@ -2030,20 +2312,27 @@ for (const route of ['handoff', 'reconciliation'] as const) {
         );
         expect(prior).toBeObject();
       }
+
       let gateLost = false;
       let openedAfterGateLoss = 0;
       const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
+
       const watched = spyOn(workspaceRaw, 'openUnadmittedWorkspaceDatabase').mockImplementation((...args) => {
         if (gateLost) openedAfterGateLoss++;
+
         return nativeOpen(...args);
       });
+
       restoreRawOpen = () => watched.mockRestore();
+
       const verifyReceipt = async () => {
         await Promise.resolve();
         replaceAdmissionGate(fixture);
         gateLost = true;
+
         return { phase: 'prepared' as const, evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
       };
+
       const failure = await rejectionReason(
         route === 'handoff'
           ? handoffServiceOperationCustody(
@@ -2067,17 +2356,21 @@ for (const route of ['handoff', 'reconciliation'] as const) {
               verifyReceipt,
             ),
       );
+
       restoreRawOpen();
       restoreRawOpen = undefined;
       const cause: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
       expect(cause).toBeInstanceOf(Error);
+
       if (!(cause instanceof Error)) throw new Error('Expected gate identity denial after the awaited receipt.');
       expect(cause.message).toBe('Project storage admission: gate file or parent was replaced');
       // A revoked owner must fail before acquiring another SQLite connection.
       expect(openedAfterGateLoss).toBe(0);
+
       const reopened = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
       );
+
       reader = reopened;
       expect(
         expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
@@ -2091,19 +2384,23 @@ for (const route of ['handoff', 'reconciliation'] as const) {
         [
           () => {
             restoreRawOpen?.();
+
             return undefined;
           },
           () => {
             if (reader) closeServiceOperationDatabase(reader);
+
             return undefined;
           },
           () => {
             closeServiceOperationDatabase(fixture.database);
+
             return undefined;
           },
         ],
         primaryFailure,
       );
+
       if (completed) rmSync(fixture.root, { recursive: true, force: true });
       else console.error('Retained failed awaited gate replacement fixture: ' + fixture.root);
     }
@@ -2121,6 +2418,7 @@ function finishOperation(fixture: ServiceCustodyFixture, kind: 'release-pack-wor
       evidenceDigest,
     ),
   );
+
   expectReturned(() =>
     recordServiceOperationLaunchPid(
       fixture.database,
@@ -2133,6 +2431,7 @@ function finishOperation(fixture: ServiceCustodyFixture, kind: 'release-pack-wor
       reservation.child_capability,
     ),
   );
+
   const handle = expectReturned(() =>
     claimReservedServiceOperationLaunch(
       fixture.database,
@@ -2144,12 +2443,17 @@ function finishOperation(fixture: ServiceCustodyFixture, kind: 'release-pack-wor
       reservation.child_capability,
     ),
   );
+
   expectReturned(() => closeServiceOperationCustody(handle, 'terminal', terminalDigest));
+
   const terminal = expectReturned(() =>
     readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
   );
+
   expectReturned(() => closeServiceOperationCustodyHandle(handle));
+
   if (!terminal) throw new Error('Terminal operation custody row disappeared.');
+
   return terminal;
 }
 
@@ -2189,14 +2493,18 @@ async function assertRejectedLineage(
   expected: string | RegExp,
 ): Promise<void> {
   const fixture = openCustodyFixture(prefix);
+
   try {
     const prior = finishOperation(fixture, kind);
     let verifierCalls = 0;
+
     const verifier: HandoffVerifier = async (observed) => {
       verifierCalls++;
       expect(observed).toEqual(prior);
+
       return preparedReceipt(observed);
     };
+
     expect(await expectHandoffFailure(fixture, prior, verifier, expected, priorRequest)).toEqual(prior);
     expect(verifierCalls).toBe(0);
   } finally {
@@ -2206,6 +2514,7 @@ async function assertRejectedLineage(
 
 async function assertPreparedPackCannotHandoff(): Promise<void> {
   const fixture = openCustodyFixture('handoff-nonterminal-');
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2217,6 +2526,7 @@ async function assertPreparedPackCannotHandoff(): Promise<void> {
         evidenceDigest,
       ),
     );
+
     const prepared = await expectAsyncReturned(() =>
       reconcileServiceOperationCustody(
         fixture.database,
@@ -2229,12 +2539,16 @@ async function assertPreparedPackCannotHandoff(): Promise<void> {
         async () => ({ phase: 'prepared', evidence_digest: evidenceDigest }),
       ),
     );
+
     expect(prepared).toBeObject();
     expect(prepared.phase).toBe('prepared');
+
     const reader = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
+
     let reservationFailure: { error: unknown } | undefined;
+
     try {
       expect(() =>
         reserveServiceOperationLaunch(
@@ -2257,17 +2571,22 @@ async function assertPreparedPackCannotHandoff(): Promise<void> {
         [
           () => {
             closeServiceOperationDatabase(reader);
+
             return undefined;
           },
         ],
         reservationFailure,
       );
     }
+
     let verifierCalls = 0;
+
     const verifier: HandoffVerifier = async () => {
       verifierCalls++;
+
       return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
     };
+
     expect(await expectHandoffFailure(fixture, prepared, verifier, /only the exact terminal pack owner/u)).toEqual(
       prepared,
     );
@@ -2280,6 +2599,7 @@ async function assertPreparedPackCannotHandoff(): Promise<void> {
 test('same-metadata reconciliation rejects a replaced admission gate before receipt or row effects', async () => {
   const fixture = openCustodyFixture('reconcile-entry-replaced-gate-');
   let primaryFailure: { error: unknown } | undefined;
+
   try {
     expectReturned(() =>
       reserveServiceOperationLaunch(
@@ -2291,9 +2611,11 @@ test('same-metadata reconciliation rejects a replaced admission gate before rece
         evidenceDigest,
       ),
     );
+
     const before = expectReturned(() =>
       readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
     );
+
     expect(before).toBeObject();
 
     // Keep the exact admitted connection and metadata, but replace the real gate
@@ -2301,6 +2623,7 @@ test('same-metadata reconciliation rejects a replaced admission gate before rece
     const retainedStatement = fixture.database.query(
       'SELECT * FROM agent_host_service_operation_custody WHERE workspace_id=? AND operation_id=?',
     );
+
     const nativeBefore = expectReturned(() => retainedStatement.get(fixture.workspaceId, operationId));
     replaceAdmissionGate(fixture);
     let verifierCalls = 0;
@@ -2315,6 +2638,7 @@ test('same-metadata reconciliation rejects a replaced admission gate before rece
         requestDigest,
         () => {
           verifierCalls++;
+
           return { phase: 'prepared', evidence_digest: evidenceDigest };
         },
       ),
@@ -2331,6 +2655,7 @@ test('same-metadata reconciliation rejects a replaced admission gate before rece
       [
         () => {
           closeServiceOperationDatabase(fixture.database);
+
           return undefined;
         },
         () => {
@@ -2339,6 +2664,7 @@ test('same-metadata reconciliation rejects a replaced admission gate before rece
             reason: 'entry admission gate replacement left the launching owner unresolved',
             externalProcessStarted: false,
           });
+
           return undefined;
         },
       ],
@@ -2358,6 +2684,7 @@ async function expectHandoffFailure(
   const source = expectReturned(() =>
     openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
   );
+
   await expectRejection(
     handoffServiceOperationCustody(
       source,
@@ -2371,9 +2698,11 @@ async function expectHandoffFailure(
     ),
     message,
   );
+
   const reopened = expectReturned(() =>
     openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
   );
+
   try {
     return expectReturned(() =>
       readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, prior.operation_id),

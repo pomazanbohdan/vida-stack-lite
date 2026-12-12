@@ -13,17 +13,21 @@ function model() {
   const value: unknown = parse(
     readFileSync(new URL('../docs/decisions/configuration/project-config.proposed.yaml', import.meta.url), 'utf8'),
   );
+
   if (!isPlainRecord(value)) throw Error('Expected approved model');
+
   return productModelSchema.parse({ schema: 'ProductModel/v1', version: 1, ...value });
 }
 
 test('terminal builds three full products without guessed paths or business defaults', async () => {
   const expected = model();
+
   const answers = [
     expected.repository.repository_id,
     expected.repository.prefix,
     JSON.stringify(expected.projects.map((p) => p.project_id)),
   ];
+
   for (const product of expected.projects) {
     answers.push(
       product.title,
@@ -40,14 +44,19 @@ test('terminal builds three full products without guessed paths or business defa
       JSON.stringify(product.work_items.enabled_types),
       product.work_items.hierarchy.mode,
     );
+
     if (product.work_items.hierarchy.mode === 'custom')
       answers.push(JSON.stringify(product.work_items.hierarchy.allowed_children));
   }
+
   const labels: string[] = [];
+
   const port = createTerminalSetupPort(async (label) => {
     labels.push(label);
+
     return answers.shift();
   });
+
   try {
     const result = await resolveCliSetup({ projectRoot: path.resolve('.'), reconcile: false }, port);
     expect(result).toEqual({
@@ -71,8 +80,10 @@ test('terminal completes one missing nested path while preserving explicit value
   });
   const draft: Record<string, unknown> = structuredClone(expected);
   const projects = draft.projects;
+
   if (!Array.isArray(projects) || !isPlainRecord(projects[0])) throw Error('Fixture shape');
   const documents = projects[0].documents;
+
   if (
     !isPlainRecord(documents) ||
     !isPlainRecord(documents.requirements) ||
@@ -80,14 +91,18 @@ test('terminal completes one missing nested path while preserving explicit value
   )
     throw Error('Fixture area');
   const entry = Object.values(documents.requirements.areas)[0];
+
   if (!isPlainRecord(entry)) throw Error('Fixture requirement');
   const business = entry.business;
   delete entry.business;
   const labels: string[] = [];
+
   const port = createTerminalSetupPort(async (label) => {
     labels.push(label);
+
     return String(business);
   });
+
   try {
     expect(await resolveCliSetup({ projectRoot: path.resolve('.'), model: draft, reconcile: true }, port)).toEqual({
       status: 'ready',
@@ -106,11 +121,15 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
   async (kind) => {
     const port = createTerminalSetupPort(async () => {
       if (kind === 'throw') throw Error('Question transport closed');
+
       if (kind === 'EOF') return undefined;
+
       return kind === 'invalid JSON' ? '{' : '["NOT_A_TYPE"]';
     });
+
     try {
       let draft: unknown;
+
       if (kind === 'invalid catalog') {
         const current = model();
         draft = {
@@ -123,10 +142,12 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
       } else if (kind === 'invalid JSON') {
         draft = { ...model(), projects: [] };
       }
+
       const result = await resolveCliSetup(
         { ...(draft === undefined ? {} : { model: draft }), projectRoot: path.resolve('.'), reconcile: false },
         port,
       );
+
       expect(result.status).toBe(kind === 'EOF' ? 'cancelled' : 'refused');
     } finally {
       port.close();
@@ -143,6 +164,7 @@ test.each([
   const input = new PassThrough();
   const output = new PassThrough();
   const port = createTerminalSetupPort({ input, output });
+
   try {
     const result = resolveCliSetup({ projectRoot: path.resolve('.'), reconcile: false }, port);
     input.write(keys);
@@ -161,6 +183,7 @@ test('native terminal completes a valid final answer', async () => {
   const input = new PassThrough();
   const output = new PassThrough();
   const port = createTerminalSetupPort({ input, output });
+
   try {
     const result = resolveCliSetup({ projectRoot, model: draft, reconcile: false }, port);
     input.write(expected.repository.prefix + '\r');
@@ -175,10 +198,13 @@ test('native terminal completes a valid final answer', async () => {
 test('complete model bypasses terminal questions and explicit invalid values refuse first', async () => {
   const current = model();
   let calls = 0;
+
   const port = createTerminalSetupPort(async () => {
     calls++;
+
     return undefined;
   });
+
   try {
     expect(
       (await resolveCliSetup({ projectRoot: path.resolve('.'), model: current, reconcile: false }, port)).status,
@@ -195,7 +221,9 @@ test('complete model bypasses terminal questions and explicit invalid values ref
 
 function withFirstHierarchy(current: ReturnType<typeof model>, hierarchy: unknown) {
   const [first, ...remaining] = current.projects;
+
   if (!first) throw Error('Fixture must contain a first product');
+
   return {
     ...current,
     projects: [{ ...first, work_items: { ...first.work_items, hierarchy } }, ...remaining],
@@ -207,11 +235,14 @@ test.each(['allowed_children', 'mode', 'both'] as const)(
   async (missingField) => {
     const expected = model();
     const hierarchy = expected.projects[0]?.work_items.hierarchy;
+
     if (hierarchy?.mode !== 'custom') throw Error('Fixture must supply a custom hierarchy');
+
     const initial = {
       ...(missingField === 'allowed_children' ? { mode: hierarchy.mode } : {}),
       ...(missingField === 'mode' ? { allowed_children: hierarchy.allowed_children } : {}),
     };
+
     const draft = { projectRoot: path.resolve('.'), model: withFirstHierarchy(expected, initial), reconcile: false };
     expect(await resolveSetupInput(draft)).toEqual({
       status: 'input_required',
@@ -221,10 +252,13 @@ test.each(['allowed_children', 'mode', 'both'] as const)(
     });
 
     const prompts: string[] = [];
+
     const port = createTerminalSetupPort(async (label) => {
       prompts.push(label);
+
       return label.startsWith('Hierarchy mode') ? hierarchy.mode : JSON.stringify(hierarchy.allowed_children);
     });
+
     try {
       expect(await resolveCliSetup(draft, port)).toEqual({ status: 'ready', input: { ...draft, model: expected } });
       expect(prompts).toEqual([
@@ -239,18 +273,22 @@ test.each(['allowed_children', 'mode', 'both'] as const)(
 
 test('setup completes absent model identity literals', async () => {
   const expected = model();
+
   const draft = {
     projectRoot: path.resolve('.'),
     model: { repository: expected.repository, projects: expected.projects },
     reconcile: false,
   };
+
   expect(await resolveSetupInput(draft)).toEqual({
     status: 'input_required',
     missing: ['/model/schema', '/model/version'],
   });
+
   const port = createTerminalSetupPort(async () => {
     throw Error('Fixed schema identity needs no question');
   });
+
   try {
     expect(await resolveCliSetup(draft, port)).toEqual({ status: 'ready', input: { ...draft, model: expected } });
   } finally {
@@ -267,6 +305,7 @@ test.each([
   const port = createTerminalSetupPort(async () => {
     throw Error('Malformed supplied fields must be refused');
   });
+
   try {
     expect(
       await resolveCliSetup(
@@ -281,10 +320,13 @@ test.each([
 
 test('setup rejects unknown hierarchy rules after completing their missing mode', async () => {
   const prompts: string[] = [];
+
   const port = createTerminalSetupPort(async (label) => {
     prompts.push(label);
+
     return 'custom';
   });
+
   try {
     expect(
       await resolveCliSetup(

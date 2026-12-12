@@ -2,11 +2,14 @@ import { expect, test } from 'bun:test';
 import { validateRuntimeDiagnosticJUnit } from '../../../tooling/agent/ci-runtime-diagnostic.ts';
 
 const selectedName = 'binds admission to the released journal and released maintenance proof';
+
 type Case = { name: string; state?: 'skipped' | 'failure' | 'error' };
+
 function report(cases: Case[], file = 'tests/run-entrypoint.test.ts'): string {
   const skipped = cases.filter((entry) => entry.state === 'skipped').length;
   const failures = cases.filter((entry) => entry.state === 'failure').length;
   const errors = cases.filter((entry) => entry.state === 'error').length;
+
   return (
     `<testsuite file="${file}" tests="${cases.length}" assertions="0" failures="${failures}" errors="${errors}" skipped="${skipped}">` +
     cases
@@ -23,6 +26,7 @@ test('runtime diagnostic admits one selected execution while retaining filtered 
   const result = validateRuntimeDiagnosticJUnit(
     report([{ name: selectedName }, { name: 'filtered', state: 'skipped' }]),
   );
+
   expect(result).toMatchObject({ tests: 2, skipped: 1, failures: 0, errors: 0, outcome: 'passed' });
 });
 

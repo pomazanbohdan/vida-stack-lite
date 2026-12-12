@@ -13,19 +13,23 @@ interface ScopeArguments {
 }
 
 const scopeOptionsByName = new Map(cliCommandContracts.scope.options.map((option) => [option.name, option]));
+
 const scopeRepeatedValues = new Set(
   cliCommandContracts.scope.options.filter((option) => option.repeatable).map((option) => option.name),
 );
+
 const scopeUsage = cliCommandContracts.scope.syntax;
 
 function recordScopeOption(values: ScopeArguments, key: string, value: string) {
   if (Object.hasOwn(values, key)) throw new Error('duplicate scope option');
+
   if (key === '--project-root' || key === '--repository') values[key] = value;
   else throw new Error(scopeUsage);
 }
 
 function appendRepeatedScopeValue(key: string, repeatedValues: Map<string, string[]>, value: string) {
   const repeated = repeatedValues.get(key);
+
   if (!repeated) throw new Error(scopeUsage);
   repeated.push(value);
 }
@@ -39,34 +43,44 @@ function assertRequiredScopeArguments(values: ScopeArguments, repeatedValues: Ma
 
 function parseScopeArguments(args: readonly string[]): ScopeArguments {
   const values: ScopeArguments = { projects: [], paths: [], repositoryPaths: [] };
+
   const repeatedValues = new Map([
     ['--project', values.projects],
     ['--path', values.paths],
     ['--repository-path', values.repositoryPaths],
   ]);
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index] ?? '';
     const value = args[index + 1] ?? '';
     const option = scopeOptionsByName.get(key);
+
     if (!key || !value || option?.arity !== 1) throw new Error(scopeUsage);
+
     if (scopeRepeatedValues.has(key)) appendRepeatedScopeValue(key, repeatedValues, value);
     else recordScopeOption(values, key, value);
   }
+
   assertRequiredScopeArguments(values, repeatedValues);
+
   return values;
 }
 
 function requireScopeRoot(suppliedRoot: string | undefined) {
   if (!suppliedRoot || !path.isAbsolute(suppliedRoot)) throw new Error('scope requires an absolute project root');
+
   return path.resolve(suppliedRoot);
 }
 
 async function loadScopeDependencies() {
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
+
   const { loadProjectSetContext, projectMayScopeRepositoryPath, resolveProjectPathMembership } =
     await import('../src/config/project-context.ts');
+
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { snapshotDeclaredSources } = await import('../src/orchestration/scoped-source-snapshot.ts');
+
   return {
     loadRuntimeConfig,
     loadProjectSetContext,
@@ -103,7 +117,9 @@ function assertRepositoryPaths(
 function uniqueScopePaths(projectPaths: readonly string[], repositoryPaths: readonly string[]) {
   const paths = [...projectPaths, ...repositoryPaths];
   const fold = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value);
+
   if (new Set(paths.map(fold)).size !== paths.length) throw new Error('duplicate scope path');
+
   return paths;
 }
 
@@ -114,10 +130,12 @@ export async function inspectScope(args: readonly string[]) {
   const dependencies = await loadScopeDependencies();
   const config = dependencies.loadRuntimeConfig(root);
   const repository = values['--repository'];
+
   if (!repository) throw new Error('scope requires a repository identifier');
   const context = dependencies.loadProjectSetContext(root, config, repository, values.projects);
   assertProjectPaths(config.projects, values.paths, context.project_ids, dependencies.projectMayScopeRepositoryPath);
   assertRepositoryPaths(config.projects, values.repositoryPaths, dependencies.resolveProjectPathMembership);
+
   return dependencies.snapshotDeclaredSources(dependencies.requireSafeRepositoryAccess(root), paths);
 }
 

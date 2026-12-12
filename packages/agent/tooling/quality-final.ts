@@ -14,9 +14,13 @@ import { isRecord } from '../src/contracts/forward-controller-values.ts';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
 const maximumOutputBytes = 128 * 1024 * 1024;
+
 type Budget = { path: string; sha256: string };
+
 type Inputs = Awaited<ReturnType<typeof qualityInputProjections>>;
+
 type ChildResult = Awaited<ReturnType<typeof executeMutationCommand>>;
+
 type QualityReports = {
   coverage: Record<string, unknown>;
   coverageMetrics: Record<string, { total: number; covered: number; pct: number }>;
@@ -24,12 +28,15 @@ type QualityReports = {
   crapSha256: string;
   inputs: Inputs;
 };
+
 const orchestrationDurationMs = 7 * 24 * 60 * 60 * 1000;
+
 const finalProjectionInputs = {
   coverage: [],
   mutation: mutationToolInputs,
   guard: [...mutationToolInputs, 'tooling/quality-final.ts'],
 } as const;
+
 const childTerminationGraceMs = 5_000;
 const childForceWaitMs = 5_000;
 
@@ -37,7 +44,9 @@ export function orchestrationDeadline(startedAt: number, durationMs: number): nu
   if (!Number.isFinite(startedAt) || !Number.isSafeInteger(durationMs) || durationMs < 1)
     throw new Error('Orchestration deadline inputs are invalid.');
   const deadlineAt = startedAt + durationMs;
+
   if (!Number.isFinite(deadlineAt)) throw new Error('Orchestration deadline is outside the finite clock range.');
+
   return deadlineAt;
 }
 
@@ -53,6 +62,7 @@ export function remainingChildTimeoutMs(
     cleanupReservationMs < 0
   )
     throw new Error('Child deadline inputs are invalid.');
+
   return Math.max(0, Math.floor(deadlineAt - now - cleanupReservationMs));
 }
 
@@ -70,16 +80,21 @@ function sameFile(left: BigIntStats, right: BigIntStats) {
 
 async function readBoundedRegularFile(file: string, label: string, byteLimit: number): Promise<Buffer> {
   const pathInfo = await lstat(file, { bigint: true });
+
   if (!pathInfo.isFile() || pathInfo.isSymbolicLink() || pathInfo.size > BigInt(byteLimit))
     throw new Error(`${label} is missing, linked or outside its size limit.`);
   const handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+
   try {
     const before = await handle.stat({ bigint: true });
+
     if (!sameFile(pathInfo, before)) throw new Error(`${label} changed while opening.`);
     const bytes = await handle.readFile();
     const after = await handle.stat({ bigint: true });
+
     if (!sameFile(before, after) || bytes.length !== Number(before.size) || bytes.length > byteLimit)
       throw new Error(`${label} changed or exceeded its size limit while reading.`);
+
     return bytes;
   } finally {
     await handle.close();
@@ -88,8 +103,10 @@ async function readBoundedRegularFile(file: string, label: string, byteLimit: nu
 
 function parseRecord(bytes: Buffer, label: string): Record<string, unknown> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`${label} is not a JSON object.`);
+
   return value as Record<string, unknown>;
 }
 
@@ -98,9 +115,11 @@ export async function readBudgetPlan(): Promise<Budget> {
     process.env.VIDA_CRAP_BUDGET_PLAN ??
       path.join(repositoryRoot, '.agent/work/core-runtime-reactivation/crap-budgets.v1.json'),
   );
+
   const bytes = await readBoundedRegularFile(file, 'Frozen CRAP budget plan', 4 * 1024 * 1024);
   const value = parseRecord(bytes, 'Frozen CRAP budget plan');
   assertCrapPlanPrerequisites(value, repositoryRoot);
+
   return { path: file, sha256: sha256(bytes) };
 }
 
@@ -121,6 +140,7 @@ async function writeEvidenceRecord(
   record: Record<string, unknown>,
 ): Promise<void> {
   const handle = await open(path.join(runDirectory, fileName), 'wx', 0o600);
+
   try {
     await handle.writeFile(`${JSON.stringify(record, null, 2)}\n`);
     await handle.sync();
@@ -143,6 +163,7 @@ async function runCommand(
   const startedAt = performance.now();
   const timeoutMs = remainingChildTimeoutMs(deadlineAt, cleanupReservationMs, startedAt);
   const launched = timeoutMs > 0;
+
   const result = launched
     ? await executeMutationCommand(command, packageRoot, timeoutMs, {
         stdoutFile: path.join(runDirectory, `${name}.stdout.log`),
@@ -160,6 +181,7 @@ async function runCommand(
         processCustody: null,
         output_capture: { complete: false as const },
       };
+
   const execution = {
     schema: 'FinalQualityChildExecution/v1',
     stage: name,
@@ -170,13 +192,16 @@ async function runCommand(
     launched,
     result,
   };
+
   lastChildExecution = execution;
   await writeEvidenceRecord(runDirectory, `${name}.execution.json`, execution);
+
   return result;
 }
 
 function requireCommandPass(result: ChildResult, name: string): void {
   const output = result.output_capture;
+
   if (
     result.exitCode !== 0 ||
     result.signal !== null ||
@@ -196,7 +221,9 @@ export function assertMutationSummary(summary: Record<string, unknown>, inputs: 
     summary.test_fingerprint === inputs.test_fingerprint,
     summary.tool_fingerprint === inputs.tool_fingerprint,
   ].every(Boolean);
+
   if (!identityValid) throw new Error('Mutation gate summary does not bind current input identities.');
+
   const scoreValid = [
     summary.schema === 'CandidateMutationReport/v4',
     summary.qualification_scope === 'full' && summary.full_qualification === true,
@@ -208,9 +235,11 @@ export function assertMutationSummary(summary: Record<string, unknown>, inputs: 
     Array.isArray(summary.non_killed) && summary.non_killed.length === 0,
     Array.isArray(summary.unknown_mutants) && summary.unknown_mutants.length === 0,
   ].every(Boolean);
+
   if (!scoreValid)
     throw new Error('Mutation gate summary does not bind a current 100% confirmed assertion-caused Killed run.');
   const map = summary.mutant_map;
+
   if (
     !isRecord(map) ||
     map.schema !== 'CandidateMutantMap/v1' ||
@@ -236,7 +265,9 @@ async function readMutationSummary(
     'Mutation gate summary',
     maximumOutputBytes,
   );
+
   const captured = result.output_capture;
+
   if (
     !captured?.complete ||
     sha256(bytes) !== captured.stdout.sha256 ||
@@ -248,6 +279,7 @@ async function readMutationSummary(
   assertMutationSummary(summary, inputs);
   const map = summary.mutant_map as { file: string; bytes: number; sha256: string };
   const directory = summary.evidence_directory;
+
   if (
     typeof directory !== 'string' ||
     path.dirname(directory) !== path.join(packageRoot, '.tmp') ||
@@ -255,6 +287,7 @@ async function readMutationSummary(
   )
     throw new Error('Global mutant map is outside its owned mutation evidence directory.');
   const mapBytes = await readBoundedRegularFile(path.join(directory, map.file), 'Global mutant map', 32 * 1024 * 1024);
+
   if (mapBytes.length !== map.bytes || sha256(mapBytes) !== map.sha256)
     throw new Error('Global mutant map bytes changed.');
   assertGlobalMutationMap(
@@ -269,6 +302,7 @@ async function readMutationSummary(
     inputs.sources,
     inventory.partitions,
   );
+
   return summary;
 }
 
@@ -283,6 +317,7 @@ function assertCoverageIdentity(
     coverage.tool_fingerprint === inputs.tool_fingerprint,
     expectedRunId === null || coverage.run_id === expectedRunId,
   ];
+
   if (!matches.every(Boolean)) throw new Error('Fresh coverage report does not match captured current inputs.');
 }
 
@@ -293,10 +328,13 @@ function captureFourCoverageMetrics(
     throw new Error('Coverage validator returned no aggregate metric totals.');
   const metrics = totals;
   const names = ['functions', 'lines', 'statements', 'branches'];
+
   if (Object.keys(metrics).sort().join(',') !== names.slice().sort().join(','))
     throw new Error('Coverage totals do not contain exactly the four maintained metrics.');
   const captured: Record<string, { total: number; covered: number; pct: number }> = {};
+
   for (const name of names) captured[name] = exactCoverageMetric(metrics[name], name);
+
   return captured;
 }
 
@@ -310,10 +348,13 @@ function exactCoverageMetric(value: unknown, name: string): { total: number; cov
   const metric = value as Record<string, unknown>;
   const total = metric.total;
   const covered = metric.covered;
+
   if (!positiveSafeMetricTotal(total))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
+
   if (typeof covered !== 'number' || covered !== total || metric.pct !== 100)
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
+
   return { total, covered, pct: 100 };
 }
 
@@ -331,20 +372,24 @@ function assertCrapIdentity(
     crap.budget_plan_sha256 === budget.sha256,
     expectedRunId === null || crap.coverage_run_id === expectedRunId,
   ];
+
   if (!matches.every(Boolean))
     throw new Error('CRAP evidence is stale or does not bind fresh coverage and frozen budget.');
 }
 
 async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null = null): Promise<QualityReports> {
   const currentBudget = await readBudgetPlan();
+
   const crapBytes = await readBoundedRegularFile(
     path.join(packageRoot, 'coverage/bun-unified/crap-budget-report.json'),
     'CRAP gate report',
     32 * 1024 * 1024,
   );
+
   const coveragePath = path.join(packageRoot, 'coverage/bun-unified/coverage-final.json');
   const validated = await validateCurrentCoverageReportWithInputs(coveragePath, packageRoot, finalProjectionInputs);
   const inputs = validated.input_projections;
+
   if (
     inputs.coverage.source_fingerprint !== inputs.mutation.source_fingerprint ||
     inputs.coverage.test_fingerprint !== inputs.mutation.test_fingerprint ||
@@ -358,12 +403,14 @@ async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null 
   assertCoverageIdentity(coverage, inputs.coverage, expectedRunId);
   const crap = parseRecord(crapBytes, 'CRAP gate report');
   assertCrapIdentity(crap, coverage, budget, expectedRunId);
+
   return { coverage, coverageMetrics, crap, crapSha256: sha256(crapBytes), inputs };
 }
 
 function assertInventoryComplete(inventory: Record<string, unknown>): void {
   if (inventory.schema !== 'CandidateMutationInventory/v1' || !Array.isArray(inventory.partitions))
     throw new Error('Mutation inventory schema or partition list is invalid.');
+
   const emptyArrays = [
     'pending_partition_sources',
     'unassigned_sources',
@@ -372,6 +419,7 @@ function assertInventoryComplete(inventory: Record<string, unknown>): void {
     'missing_package_sources',
     'invalid_zero_mutant_sources',
   ];
+
   if (!emptyArrays.every((field) => Array.isArray(inventory[field]) && inventory[field].length === 0))
     throw new Error('Mutation inventory is incomplete or reports unresolved gate inputs.');
 }
@@ -384,13 +432,17 @@ async function readMutationInventory(runDirectory: string, deadlineAt: number): 
     deadlineAt,
     maximumOutputBytes,
   );
+
   requireCommandPass(result, 'Read-only mutation inventory');
+
   const bytes = await readBoundedRegularFile(
     path.join(runDirectory, 'mutation-inventory.stdout.log'),
     'Mutation inventory',
     maximumOutputBytes,
   );
+
   const captured = result.output_capture;
+
   if (
     !captured?.complete ||
     sha256(bytes) !== captured.stdout.sha256 ||
@@ -400,6 +452,7 @@ async function readMutationInventory(runDirectory: string, deadlineAt: number): 
     throw new Error('Mutation inventory bytes differ from the complete child output receipt.');
   const inventory = parseRecord(bytes, 'Mutation inventory');
   assertInventoryComplete(inventory);
+
   return inventory;
 }
 
@@ -414,10 +467,12 @@ async function prepareRun(): Promise<{ budget: Budget; runDirectory: string }> {
   const evidenceRoot = path.join(repositoryRoot, '.tmp');
   await mkdir(evidenceRoot, { recursive: true, mode: 0o700 });
   const evidenceInfo = await lstat(evidenceRoot);
+
   if (!evidenceInfo.isDirectory() || evidenceInfo.isSymbolicLink())
     throw new Error('Final quality evidence root must be a regular .tmp directory.');
   const runDirectory = await mkdtemp(path.join(evidenceRoot, 'final-quality-v5-'));
   evidenceDirectory = runDirectory;
+
   return { budget, runDirectory };
 }
 
@@ -429,11 +484,14 @@ async function runCoverageGate(runDirectory: string, budget: Budget, deadlineAt:
     deadlineAt,
     maximumOutputBytes,
   );
+
   requireCommandPass(result, 'Fresh coverage and CRAP gates');
   const reports = await readCoverageAndCrap(budget);
+
   if (typeof reports.coverage.run_id !== 'string' || !reports.coverage.run_id)
     throw new Error('Fresh coverage report has no run identity.');
   requireTimeRemaining(deadlineAt, 'after fresh coverage and CRAP evidence');
+
   return reports;
 }
 
@@ -451,8 +509,10 @@ async function runMutationGate(
     deadlineAt,
     maximumOutputBytes,
   );
+
   requireCommandPass(result, 'Manual mutation qualification');
   const summary = await readMutationSummary(runDirectory, inputs.mutation, result, inventory);
+
   return summary;
 }
 
@@ -468,6 +528,7 @@ async function publishFinalReport(
 ): Promise<void> {
   const finalQualityReports = await readCoverageAndCrap(budget, coverageRunId);
   assertSameInputs(inputs, finalQualityReports.inputs, 'final report validation');
+
   if (finalQualityReports.crapSha256 !== firstQualityReports.crapSha256)
     throw new Error('CRAP evidence changed during the final mutation gate.');
   requireTimeRemaining(deadlineAt, 'before final pass report');
@@ -528,6 +589,7 @@ async function main(): Promise<void> {
   const coverage = await runCoverageGate(run.runDirectory, run.budget, deadlineAt);
   currentStage = 'mutation';
   const mutation = await runMutationGate(run.runDirectory, coverage.inputs, run.budget, deadlineAt, inventory);
+
   if (typeof coverage.coverage.run_id !== 'string' || !coverage.coverage.run_id)
     throw new Error('Fresh coverage report has no run identity.');
   const coverageRunId = coverage.coverage.run_id;
@@ -551,6 +613,7 @@ function requireTimeRemaining(deadlineAt: number, boundary: string): void {
 
 async function recordUnknown(error: unknown): Promise<void> {
   const reason = error instanceof Error ? error.message : String(error);
+
   if (evidenceDirectory) {
     try {
       await writeEvidenceRecord(evidenceDirectory, 'final-quality-unknown.json', {
@@ -565,6 +628,7 @@ async function recordUnknown(error: unknown): Promise<void> {
       process.stderr.write(`Could not persist final quality UNKNOWN receipt: ${detail}\n`);
     }
   }
+
   const evidence = evidenceDirectory ? `; retained evidence: ${evidenceDirectory}` : '';
   process.stderr.write(`Final quality qualification failed or is UNKNOWN: ${reason}${evidence}\n`);
   process.exitCode = 1;

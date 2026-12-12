@@ -18,10 +18,12 @@ export const bodyContext = new AsyncLocalStorage<MutationBodyState>();
 /** Keep the instrumenter's process counter while attributing each hit to its active body. */
 export function installMutationActivationTracking(): void {
   const namespace = (globalThis as typeof globalThis & { __stryker__?: unknown }).__stryker__;
+
   if (namespace === null || typeof namespace !== 'object' || Array.isArray(namespace))
     throw new Error('Mutation activation namespace is unavailable.');
   const state = namespace as Record<string, unknown>;
   const initial = state.hitCount;
+
   if (typeof initial !== 'number' || !Number.isSafeInteger(initial) || initial < 0)
     throw new Error('Mutation activation counter is invalid.');
   let total = initial;
@@ -32,17 +34,22 @@ export function installMutationActivationTracking(): void {
     set(next: unknown) {
       if (typeof next !== 'number' || !Number.isSafeInteger(next) || (next !== total && next !== total + 1))
         throw new Error('Mutation activation counter did not advance by one hit.');
+
       if (next === total) return;
       total = next;
       const body = bodyContext.getStore();
+
       if (body?.active) body.activationHits++;
     },
   });
 }
 
 type BodyRegistration = { test_file: string; body_id: number; expected_failure: boolean; describe_ids: number[] };
+
 type DescribeRegistration = { test_file: string; describe_id: number; parent_ids: number[]; title: string };
+
 type HookRegistration = { test_file: string; hook_id: number; hook: string; describe_ids: number[] };
+
 type Invocation = {
   test_file: string;
   kind: 'body' | 'hook';
@@ -52,6 +59,7 @@ type Invocation = {
   outcome: 'pending' | 'returned' | 'threw';
   elapsed_ms: number;
 };
+
 export type MutationPerTestCapture = {
   schema: 'MutationPerTestCapture/v2';
   describes: DescribeRegistration[];
@@ -67,6 +75,7 @@ const captureFile: string | undefined = undefined;
 
 function coverageCounters(value: unknown): value is Record<string, number> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+
   return Object.values(Object.getOwnPropertyDescriptors(value)).every(
     (descriptor) => 'value' in descriptor && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0,
   );
@@ -86,12 +95,14 @@ class MutationCoverageCapture {
   constructor(readonly output: string) {
     const globals = globalThis as typeof globalThis & { __stryker__?: InstrumenterContext };
     const namespace = (globals.__stryker__ ??= {});
+
     if (Object.hasOwn(namespace, 'currentTestId')) throw new Error('Mutation coverage context is already configured.');
     // The instrumenter reads this public property for every hit. ALS also keeps
     // concurrent bodies separate; settled background tasks become static hits.
     Object.defineProperty(namespace, 'currentTestId', {
       get() {
         const state = bodyContext.getStore();
+
         return state?.active ? `${state.testFile}#body:${state.id}` : undefined;
       },
     });
@@ -106,6 +117,7 @@ class MutationCoverageCapture {
   #scope(testFile: string, ids: readonly number[]): number[] {
     for (const [index, id] of ids.entries()) {
       const scope = this.#describes.get(`${testFile}#describe:${id}`);
+
       if (
         !scope ||
         scope.parent_ids.length !== index ||
@@ -113,11 +125,13 @@ class MutationCoverageCapture {
       )
         throw new Error('Mutation coverage describe ancestry is invalid.');
     }
+
     return [...ids];
   }
 
   describe(testFile: string, id: number, parentIds: readonly number[], title: string): void {
     const key = `${testFile}#describe:${id}`;
+
     if (this.#describes.has(key) || this.#describes.size >= 50_000)
       throw new Error('Mutation coverage describe registration is duplicate or exceeds its bound.');
     this.#describes.set(key, {
@@ -130,6 +144,7 @@ class MutationCoverageCapture {
 
   registerHook(testFile: string, id: number, hook: string, describeIds: readonly number[]): void {
     const key = `${testFile}#hook:${id}`;
+
     if (
       this.#hooks.has(key) ||
       this.#hooks.size >= 50_000 ||
@@ -141,6 +156,7 @@ class MutationCoverageCapture {
 
   register(testFile: string, id: number, expectedFailure: boolean, describeIds: readonly number[]): void {
     const key = `${testFile}#body:${id}`;
+
     if (this.#registrations.has(key) || this.#registrations.size >= 50_000)
       throw new Error('Mutation coverage registration is duplicate or exceeds its bound.');
     this.#registrations.set(key, {
@@ -153,9 +169,11 @@ class MutationCoverageCapture {
 
   body(state: MutationBodyState, run: () => unknown): unknown {
     const key = `${state.testFile}#body:${state.id}`;
+
     if (!this.#registrations.has(key) || this.#started.has(key))
       throw new Error('Mutation coverage body has no unique registration.');
     this.#started.add(key);
+
     return this.#observe({ test_file: state.testFile, kind: 'body', id: state.id }, run, () => {
       state.active = false;
     });
@@ -163,7 +181,9 @@ class MutationCoverageCapture {
 
   hook(testFile: string, hookId: number, run: () => unknown): unknown {
     const registration = this.#hooks.get(`${testFile}#hook:${hookId}`);
+
     if (!registration) throw new Error('Mutation coverage hook has no registration.');
+
     return bodyContext.exit(() =>
       this.#observe(
         { test_file: testFile, kind: 'hook', id: ++this.#hookId, hook: registration.hook, hook_id: hookId },
@@ -182,17 +202,21 @@ class MutationCoverageCapture {
     const entry: Invocation = { ...identity, outcome: 'pending', elapsed_ms: 0 };
     this.#invocations.push(entry);
     const start = performance.now();
+
     const finish = (outcome: 'returned' | 'threw'): void => {
       settle();
       entry.outcome = outcome;
       entry.elapsed_ms = performance.now() - start;
     };
+
     try {
       const result = run();
+
       if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
         return Promise.resolve(result).then(
           (value: unknown) => {
             finish('returned');
+
             return value;
           },
           (error: unknown) => {
@@ -201,7 +225,9 @@ class MutationCoverageCapture {
           },
         );
       }
+
       finish('returned');
+
       return result;
     } catch (error) {
       finish('threw');
@@ -212,9 +238,12 @@ class MutationCoverageCapture {
   finish(): void {
     if (this.#finished) throw new Error('Mutation coverage capture was already finalized.');
     this.#finished = true;
+
     if (this.#unsupported) throw new Error(this.#unsupported);
+
     const coverage: MutantCoverage =
       this.#namespace.mutantCoverage === undefined ? { static: {}, perTest: {} } : this.#namespace.mutantCoverage;
+
     if (
       !coverage ||
       typeof coverage !== 'object' ||
@@ -225,9 +254,11 @@ class MutationCoverageCapture {
       Array.isArray(coverage.perTest)
     )
       throw new Error('Mutation coverage map shape is invalid.');
+
     for (const [id, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(coverage.perTest)))
       if (!this.#started.has(id) || !('value' in descriptor) || !coverageCounters(descriptor.value))
         throw new Error('Mutation coverage map has an unknown test or invalid counters.');
+
     const capture: MutationPerTestCapture = {
       schema: 'MutationPerTestCapture/v2',
       describes: [...this.#describes.values()],
@@ -237,7 +268,9 @@ class MutationCoverageCapture {
       coverage_observed: this.#namespace.mutantCoverage !== undefined,
       mutant_coverage: coverage,
     };
+
     const bytes = JSON.stringify(capture);
+
     if (Buffer.byteLength(bytes) > 4 * 1024 * 1024)
       throw new Error('Mutation per-test capture exceeds its size bound.');
     writeFileSync(this.output, bytes + '\n', { encoding: 'utf8', flag: 'wx', mode: 0o600 });

@@ -22,7 +22,9 @@ import {
 } from '../src/config/safe-repository-access.js';
 
 type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
+
 type NativeBinding = { readonly renameNoReplace: (...args: NativePathArgs) => void };
+
 type Identity = { readonly dev: number; readonly ino: number };
 
 const linuxTest = test.skipIf(process.platform !== 'linux' || !safeRepositoryProviderAvailable);
@@ -31,6 +33,7 @@ const nativeRequire = createRequire(import.meta.url);
 
 function identity(filePath: string): Identity {
   const stats = lstatSync(filePath);
+
   return { dev: stats.dev, ino: stats.ino };
 }
 
@@ -47,12 +50,16 @@ function nativeBinding(): NativeBinding {
   const entry = nativeRequire.resolve('@openclaw/fs-safe');
   const packageRoot = path.resolve(path.dirname(entry), '..');
   const nativeModule: unknown = nativeRequire(path.join(packageRoot, 'dist', 'native.js'));
+
   if (typeof nativeModule !== 'object' || nativeModule === null || !('getNativeBinding' in nativeModule))
     throw new TypeError('fs-safe native module has no binding accessor');
+
   if (typeof nativeModule.getNativeBinding !== 'function')
     throw new TypeError('fs-safe native binding accessor is invalid');
   const binding: unknown = nativeModule.getNativeBinding.call(nativeModule);
+
   if (!isNativeBinding(binding)) throw new TypeError('fs-safe native binding has no no-replace rename');
+
   return binding;
 }
 
@@ -68,8 +75,10 @@ function failRestoreFor(
   const original = binding.renameNoReplace;
   const quarantineNames: string[] = [];
   let injected = false;
+
   const replacement = (...args: NativePathArgs): void => {
     const [, sourceRelPath, , targetRelPath] = args;
+
     if (
       !injected &&
       sourceRelPath === guardName &&
@@ -78,8 +87,10 @@ function failRestoreFor(
     ) {
       original(...args);
       afterQuarantine(targetRelPath);
+
       return;
     }
+
     if (
       !injected &&
       targetRelPath === guardName &&
@@ -90,10 +101,13 @@ function failRestoreFor(
       quarantineNames.push(sourceRelPath);
       throw failure;
     }
+
     original(...args);
   };
+
   if (!Reflect.set(binding, 'renameNoReplace', replacement))
     throw new Error('attested fs-safe native binding does not permit scoped rename fault injection');
+
   return {
     restore: () => {
       if (!Reflect.set(binding, 'renameNoReplace', original))
@@ -106,25 +120,32 @@ function failRestoreFor(
 function errorChain(error: unknown): readonly unknown[] {
   const pending: unknown[] = [error];
   const chain: unknown[] = [];
+
   while (pending.length > 0) {
     const current = pending.pop();
+
     if (current === undefined || chain.includes(current)) continue;
     chain.push(current);
+
     if (current instanceof Error) {
       if (current.cause !== undefined) pending.push(current.cause);
+
       if (current instanceof AggregateError) {
         const errors: readonly unknown[] = current.errors;
         pending.push(...errors);
       }
     }
   }
+
   return chain;
 }
 
 function endedOwnedChildPid(): number {
   const child = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { encoding: 'utf8' });
+
   if (child.error || child.status !== 0 || child.pid === undefined)
     throw new Error('ended owned child did not provide a dead PID for reclaim guard evidence');
+
   return child.pid;
 }
 
@@ -145,6 +166,7 @@ function createForeignGuard(parent: string, guardName: string): { readonly owner
   writeFileSync(ownerPath, bytes, { mode: 0o600 });
   utimesSync(ownerPath, staleTime, staleTime);
   utimesSync(guardPath, staleTime, staleTime);
+
   return { ownerPath, bytes };
 }
 
@@ -190,6 +212,7 @@ linuxTest('does not admit a callback after foreign reclaim-guard restoration fai
     try {
       access.withExclusiveLock('data/admission', 'restore failure admission fixture', () => {
         callbackCalls += 1;
+
         return 'must not be returned';
       });
       returned = true;
@@ -208,6 +231,7 @@ linuxTest('does not admit a callback after foreign reclaim-guard restoration fai
   expect(operationError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(errorChain(operationError).includes(restoreFailure)).toBe(true);
   const quarantineName = fault.quarantineNames()[0];
+
   if (quarantineName === undefined) throw new Error('failed guard restoration did not retain quarantine identity');
   expectRetainedQuarantinedGuard(parent, guardName, quarantineName, guardIdentity, guard.bytes, true);
   expect(operationError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_RESTORE_INCOMPLETE' });
@@ -217,15 +241,18 @@ linuxTest('does not admit a callback after foreign reclaim-guard restoration fai
   let contenderCalls = 0;
   let contenderReturned = false;
   let contenderError: unknown;
+
   try {
     contender.withExclusiveLock('data/admission', 'quarantined guard contender', () => {
       contenderCalls += 1;
+
       return 'must remain blocked';
     });
     contenderReturned = true;
   } catch (error) {
     contenderError = error;
   }
+
   expect(contenderCalls).toBe(0);
   expect(contenderReturned).toBe(false);
   expect(contenderError).toBeInstanceOf(SafeRepositoryLockContentionError);
@@ -263,6 +290,7 @@ linuxTest('reports failed foreign guard restoration as incomplete release and wi
         const guard = createForeignGuard(parent, guardName);
         guardBytes = guard.bytes;
         guardIdentity = identity(path.join(parent, guardName));
+
         return 'must not be returned';
       });
       returned = true;
@@ -281,11 +309,13 @@ linuxTest('reports failed foreign guard restoration as incomplete release and wi
   expect(operationError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(operationError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_RESTORE_INCOMPLETE' });
   expect(errorChain(operationError).includes(restoreFailure)).toBe(true);
+
   if (lockBytes === undefined || lockIdentity === undefined || guardIdentity === undefined || guardBytes === undefined)
     throw new Error('release lock or foreign guard custody snapshot is incomplete');
   expect(readFileSync(path.join(parent, 'release.lock'))).toEqual(lockBytes);
   expect(identity(path.join(parent, 'release.lock'))).toEqual(lockIdentity);
   const quarantineName = fault.quarantineNames()[0];
+
   if (quarantineName === undefined) throw new Error('failed guard restoration did not retain quarantine identity');
   expectRetainedQuarantinedGuard(parent, guardName, quarantineName, guardIdentity, guardBytes, true);
 });
@@ -310,12 +340,14 @@ linuxTest('preserves an unsafe foreign owner failure when restoring its guard al
   const guardIdentity = identity(guardPath);
   let ownerLinkIdentity: Identity | undefined;
   const restoreFailure = Object.assign(new Error('injected unsafe guard restore EIO'), { code: 'EIO' });
+
   const fault = failRestoreFor(nativeBinding(), guardName, restoreFailure, (name) => {
     const movedOwner = path.join(parent, name, 'owner.json');
     unlinkSync(movedOwner);
     symlinkSync(targetPath, movedOwner);
     ownerLinkIdentity = identity(movedOwner);
   });
+
   let callbackCalls = 0;
   let operationError: unknown;
 
@@ -323,6 +355,7 @@ linuxTest('preserves an unsafe foreign owner failure when restoring its guard al
     try {
       access.withExclusiveLock('data/unsafe-owner', 'unsafe owner restoration fixture', () => {
         callbackCalls += 1;
+
         return 'must not be returned';
       });
     } catch (error) {
@@ -343,10 +376,12 @@ linuxTest('preserves an unsafe foreign owner failure when restoring its guard al
     true,
   );
   const quarantineName = fault.quarantineNames()[0];
+
   if (quarantineName === undefined)
     throw new Error('failed unsafe-owner restoration did not retain quarantine identity');
   const quarantinePath = path.join(parent, quarantineName);
   expect(identity(quarantinePath)).toEqual(guardIdentity);
+
   if (ownerLinkIdentity === undefined) throw new Error('quarantined owner symlink identity was not captured');
   expect(identity(path.join(quarantinePath, 'owner.json'))).toEqual(ownerLinkIdentity);
   expect(readFileSync(targetPath)).toEqual(Buffer.from(targetBytes));
@@ -362,9 +397,11 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   const lockName = 'combined.lock';
   const lockPath = path.join(parent, lockName);
   const guardName = lockName + '.reclaim';
+
   const lockBytes = Buffer.from(
     JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: 2_147_483_647, label: 'fixture' }),
   );
+
   writeFileSync(lockPath, lockBytes, { mode: 0o600 });
   utimesSync(lockPath, staleTime, staleTime);
   const lockIdentity = identity(lockPath);
@@ -378,8 +415,10 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   let guardIdentity: Identity | undefined;
   let ownerBytes: Buffer<ArrayBuffer> | undefined;
   let ownerIdentity: Identity | undefined;
+
   const replacement = (...args: NativePathArgs): void => {
     const [, sourceRelPath, , targetRelPath] = args;
+
     if (
       lockFaults === 0 &&
       sourceRelPath === lockName &&
@@ -389,6 +428,7 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
       lockFaults += 1;
       throw primaryFailure;
     }
+
     if (
       guardFaults === 0 &&
       sourceRelPath === guardName &&
@@ -404,8 +444,10 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
       ownerIdentity = identity(ownerPath);
       throw cleanupFailure;
     }
+
     original(...args);
   };
+
   if (!Reflect.set(binding, 'renameNoReplace', replacement))
     throw new Error('attested fs-safe native binding does not permit scoped rename fault injection');
 
@@ -413,10 +455,12 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   let returned = false;
   let operationError: unknown;
   let bindingRestored = false;
+
   try {
     try {
       access.withExclusiveLock('data/combined', 'combined reclaim failure fixture', () => {
         callbackCalls += 1;
+
         return 'must not be returned';
       });
       returned = true;
@@ -436,6 +480,7 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   expect(operationError).toBeInstanceOf(Error);
   expect(operationError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(operationError).toBeInstanceOf(AggregateError);
+
   if (!(operationError instanceof AggregateError)) throw new Error('combined reclaim failure was not aggregated');
   expect(operationError.errors).toEqual([primaryFailure, cleanupFailure]);
   expect(operationError.cause).toBe(primaryFailure);
@@ -443,6 +488,7 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   expect(errorChain(operationError).includes(cleanupFailure)).toBe(true);
   expect(readFileSync(lockPath)).toEqual(lockBytes);
   expect(identity(lockPath)).toEqual(lockIdentity);
+
   if (
     guardEntries === undefined ||
     guardIdentity === undefined ||

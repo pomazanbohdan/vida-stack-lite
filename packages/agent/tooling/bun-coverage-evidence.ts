@@ -22,13 +22,16 @@ import {
 } from './published-coverage-inputs.ts';
 
 export type InputDigest = { path: string; sha256: string };
+
 export type FocusedDiagnosticSelection = {
   mode: 'focused-diagnostic';
   contour: string;
   sources: readonly string[];
   tests: readonly string[];
 };
+
 type QualityInputSelectionMode = 'current' | 'published-baseline-bun-native' | FocusedDiagnosticSelection;
+
 type TestSelection = {
   baseline_ref?: string;
   package_script?: string;
@@ -55,6 +58,7 @@ type TestSelection = {
   | { mode: 'full-current-test-set' | 'published-baseline-bun-native'; contour?: never; sources?: never }
   | { mode: 'focused-diagnostic'; contour: string; sources: string[] }
 );
+
 export type CoverageInputs = {
   sources: InputDigest[];
   source_fingerprint: string;
@@ -67,6 +71,7 @@ export type CoverageInputs = {
   module_inputs: InputDigest[];
   input_bytes: Record<string, Buffer>;
 };
+
 type PublishedContract = {
   bytes: Map<string, Buffer>;
   sources: string[];
@@ -77,11 +82,13 @@ type PublishedContract = {
   argv: string[];
   publishedArgv: string[];
 };
+
 export type FinalQualityProjectionInputs = {
   coverage: readonly string[];
   mutation: readonly string[];
   guard: readonly string[];
 };
+
 type QualityInputCapture = {
   sources: InputDigest[];
   testInputs: InputDigest[];
@@ -97,23 +104,28 @@ type QualityInputCapture = {
   executionImageToolPaths?: string[];
   publishedContract?: PublishedContract;
 };
+
 export type SdkFormationQualityInputCapture = {
   readonly selectedInputs: ReadonlyMap<string, Buffer>;
   readonly inputDigests: ReadonlyMap<string, string>;
 };
+
 export type SdkInputPreparation = (input: {
   root: string;
   tests: readonly string[];
   selectedInputs: ReadonlyMap<string, Buffer>;
 }) => Promise<void>;
+
 const sdkFormationQualityInputs = new WeakMap<CoverageInputs, SdkFormationQualityInputCapture>();
 const sdkFormationCaptureInputs = new WeakMap<QualityInputCapture, SdkFormationQualityInputCapture>();
 const maxInputFileBytes = 4 * 1024 * 1024;
 const maxInputBytes = 128 * 1024 * 1024;
 const maxInputPaths = 20000;
 let walkedPathCount = 0;
+
 function enforceWalkBounds(directory: string, depth: number, entries: Dirent[]): void {
   walkedPathCount += entries.length;
+
   if (depth > 64 || walkedPathCount > maxInputPaths || entries.length > maxInputPaths)
     throw new Error(`Coverage input tree limit exceeded: ${directory}`);
 }
@@ -178,22 +190,29 @@ const executionImageConfigInputs = [
 
 export const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 export const canonicalJson = (value: unknown): string | undefined => JSON.stringify(value);
+
 export function testSelectionFingerprint(
   selection: Pick<TestSelection, 'mode' | 'tests'>,
   files: readonly InputDigest[],
 ): string {
   const json = canonicalJson({ selection, files });
+
   if (json === undefined) throw new Error('Coverage test identity is not serializable.');
+
   return sha256(json);
 }
 /** Match Bun test's documented NODE_ENV default while binding every other string environment value exactly. */
+
 export function coverageEnvironmentSha256(environment: NodeJS.ProcessEnv): string {
   const values = Object.fromEntries(
     Object.entries(environment).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
   );
+
   if (values.NODE_ENV === undefined) values.NODE_ENV = 'test';
+
   if (values.TZ === undefined) values.TZ = 'Etc/UTC';
   const selected = Object.fromEntries(Object.entries(values).sort(([left], [right]) => left.localeCompare(right)));
+
   return sha256(canonicalJson(selected) ?? '');
 }
 
@@ -202,14 +221,18 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   if (!wrappedInvocation) return coverageEnvironmentSha256(environment);
   const raw = environment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY;
   const exact = () => coverageEnvironmentSha256(environment);
+
   if (typeof raw !== 'string' || raw.length > 4096) return exact();
   let policy: unknown;
+
   try {
     policy = JSON.parse(raw);
   } catch {
     return exact();
   }
+
   if (typeof policy !== 'object' || policy === null || Array.isArray(policy)) return exact();
+
   const keys = [
     'ancestor_duration_ms',
     'ancestor_expiry_ms',
@@ -221,14 +244,20 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     'original_expiry_ms',
     'report_reserve_ms',
   ];
+
   if (Object.keys(policy).sort().join(',') !== keys.join(',')) return exact();
   const read = (key: string): unknown => Reflect.get(policy, key);
+
   const decimal = (value: unknown): value is string =>
     typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
+
   const ceilingKeys = ['ancestor_duration_ms', 'ancestor_expiry_ms', 'original_duration_ms', 'original_expiry_ms'];
+
   if (ceilingKeys.some((key) => read(key) !== null && !decimal(read(key)))) return exact();
+
   const maximum = read('maximum_ms'),
     issuedAt = read('issued_at_ms');
+
   if (
     typeof maximum !== 'number' ||
     !Number.isSafeInteger(maximum) ||
@@ -240,8 +269,10 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     issuedAt < 0
   )
     return exact();
+
   const budgetText = read('budget_ms'),
     deadlineText = read('deadline_ms');
+
   if (
     !decimal(budgetText) ||
     !decimal(deadlineText) ||
@@ -249,13 +280,18 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     environment.VIDA_PINNED_COMMAND_DEADLINE_MS !== deadlineText
   )
     return exact();
+
   const budget = Number(budgetText),
     deadline = Number(deadlineText);
+
   if (budget <= 0 || budget > maximum || deadline <= issuedAt || deadline - issuedAt > budget) return exact();
+
   for (const key of ceilingKeys) {
     const value = read(key);
+
     if (value !== null && (key.endsWith('duration_ms') ? budget : deadline) > Number(value)) return exact();
   }
+
   return coverageEnvironmentSha256({
     ...environment,
     VIDA_PINNED_COMMAND_BUDGET_MS: undefined,
@@ -267,11 +303,13 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     }),
   });
 }
+
 export const repositoryToolingInputPrefix = '_repository/tooling/agent';
 const repositoryCompilerInputPrefix = '_repository/compiler';
 
 function compilerRepositoryPath(relative: string): boolean {
   if (relative === 'package.json') return true;
+
   return (
     !relative.startsWith('packages/agent/') &&
     !relative.startsWith('tooling/agent/') &&
@@ -281,14 +319,18 @@ function compilerRepositoryPath(relative: string): boolean {
 
 function compilerRepositoryRelativePath(logical: string): string | null {
   const prefix = repositoryCompilerInputPrefix + '/';
+
   if (!logical.startsWith(prefix)) return null;
   const relative = logical.slice(prefix.length);
+
   return compilerRepositoryPath(relative) ? relative : null;
 }
+
 const installerToolchainTest = 'tests/install-toolchain.test.ts';
 // Computed module loads are invisible to Bun's static import scanner. Keep
 // their test-owned entrypoints explicit, then let the shared bounded closure
 // capture each entrypoint's literal transitive imports and freshness inputs.
+
 const computedModuleEntryPointsByTest: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'tests/envelopes-boundary.test.ts': ['src/contracts/envelopes.ts'],
   'tests/fs-safe-attestation.test.ts': ['src/config/fs-safe-attestation.ts'],
@@ -299,13 +341,16 @@ const computedModuleEntryPointsByTest: Readonly<Record<string, readonly string[]
   'tests/work-item-cli.test.ts': ['bin/vida-agent.ts'],
   'tests/bun/service-operation-launch-capability.test.ts': [`${repositoryToolingInputPrefix}/release-local.ts`],
 });
+
 export const repositoryTestContextInputPrefix = '_repository/test-context';
+
 export const repositoryTestContextFiles: readonly string[] = Object.freeze([
   'agent-runtime.config.v1.yaml',
   'AGENTS.md',
   'AGENT.sidecar.md',
   'docs/agent-instructions/documentation-policy.v1.json',
 ]);
+
 const repositoryTestContextPaths = new Map(
   repositoryTestContextFiles.map((file) => [`${repositoryTestContextInputPrefix}/${file}`, file]),
 );
@@ -316,28 +361,38 @@ export function repositoryTestContextRelativePath(logicalPath: string): string |
 
 export function repositoryRootForPackage(packageRoot: string): string | null {
   const packageBase = path.resolve(packageRoot);
+
   if (path.basename(packageBase) !== 'agent' || path.basename(path.dirname(packageBase)) !== 'packages') return null;
+
   return path.resolve(packageBase, '../..');
 }
 
 async function repositoryToolingInputPaths(packageRoot: string): Promise<string[]> {
   const repositoryRoot = repositoryRootForPackage(packageRoot);
+
   if (!repositoryRoot) return [];
   const repositoryEntries = await readdir(repositoryRoot, { withFileTypes: true });
   const toolingEntry = repositoryEntries.find((entry) => entry.name === 'tooling');
+
   if (!toolingEntry) return [];
+
   if (toolingEntry.isSymbolicLink())
     throw new Error(`Quality input symlink is not supported: ${path.join(repositoryRoot, toolingEntry.name)}`);
+
   if (!toolingEntry.isDirectory()) return [];
   const toolingRoot = path.join(repositoryRoot, 'tooling');
   const toolingEntries = await readdir(toolingRoot, { withFileTypes: true });
   const agentEntry = toolingEntries.find((entry) => entry.name === 'agent');
+
   if (!agentEntry) return [];
+
   if (agentEntry.isSymbolicLink())
     throw new Error(`Quality input symlink is not supported: ${path.join(toolingRoot, agentEntry.name)}`);
+
   if (!agentEntry.isDirectory()) return [];
   const repositoryPrefix = 'tooling/agent/';
   const paths = await walkFiles(repositoryRoot, path.join(repositoryRoot, 'tooling', 'agent'));
+
   return paths.map((file) => `${repositoryToolingInputPrefix}/${file.slice(repositoryPrefix.length)}`);
 }
 
@@ -345,7 +400,9 @@ export function canonicalCapturedModulePath(packageRoot: string, absolutePath: s
   const packageBase = path.resolve(packageRoot);
   const target = path.resolve(absolutePath);
   const packageRelative = path.relative(packageBase, target);
+
   if (packageRelative.split(path.sep)[0] === '_repository') return null;
+
   if (
     packageRelative !== '' &&
     packageRelative !== '..' &&
@@ -354,14 +411,19 @@ export function canonicalCapturedModulePath(packageRoot: string, absolutePath: s
   )
     return packageRelative.split(path.sep).join('/');
   const repositoryBase = repositoryRootForPackage(packageBase);
+
   if (!repositoryBase) return null;
   const repositoryRelative = path.relative(repositoryBase, target);
   const contextPath = repositoryRelative.split(path.sep).join('/');
+
   if (repositoryTestContextFiles.includes(contextPath)) return `${repositoryTestContextInputPrefix}/${contextPath}`;
   const repositoryToolingPrefix = `tooling${path.sep}agent${path.sep}`;
+
   if (repositoryRelative.startsWith(repositoryToolingPrefix) && !path.isAbsolute(repositoryRelative))
     return `${repositoryToolingInputPrefix}/${repositoryRelative.slice(repositoryToolingPrefix.length).split(path.sep).join('/')}`;
+
   if (compilerRepositoryPath(contextPath)) return `${repositoryCompilerInputPrefix}/${contextPath}`;
+
   return null;
 }
 
@@ -376,6 +438,7 @@ function requireCapturedInputPath(logicalPath: string): void {
     logicalPath.split('/').some((part) => part === '' || part === '.' || part === '..')
   )
     throw new Error(`Captured module path is malformed: ${String(logicalPath)}`);
+
   if (
     logicalPath === '_repository' ||
     (logicalPath.startsWith('_repository/') &&
@@ -392,51 +455,67 @@ export function capturedModuleAbsolutePath(packageRoot: string, logicalPath: str
   const repositoryPrefix = `${repositoryToolingInputPrefix}/`;
   const contextPath = repositoryTestContextRelativePath(logicalPath);
   const compilerPath = compilerRepositoryRelativePath(logicalPath);
+
   if (logicalPath.startsWith('_repository/') && !repositoryRootForPackage(packageBase))
     throw new Error(`Captured module path is outside admitted roots: ${logicalPath}`);
+
   const absolute =
     contextPath !== null || compilerPath !== null
       ? path.resolve(packageBase, '../..', contextPath ?? compilerPath!)
       : logicalPath.startsWith(repositoryPrefix)
         ? path.resolve(packageBase, '../..', 'tooling/agent', logicalPath.slice(repositoryPrefix.length))
         : path.resolve(packageBase, ...logicalPath.split('/'));
+
   if (canonicalCapturedModulePath(packageBase, absolute) !== logicalPath)
     throw new Error(`Captured module path is outside admitted roots: ${logicalPath}`);
+
   return absolute;
 }
 
 /** Preserve exact captured filenames; a Bun query alias may select only captured bytes. */
 export function capturedModuleRequestPath(request: string, capturedPaths: ReadonlySet<string>): string {
   if (capturedPaths.has(request)) return request;
+
   for (let query = request.lastIndexOf('?'); query >= 0; query = request.lastIndexOf('?', query - 1)) {
     const file = request.slice(0, query);
+
     if (capturedPaths.has(file)) return file;
+
     if (query === 0) break;
   }
+
   return request;
 }
 
 export function isExternalModulePath(value: unknown): boolean {
   if (typeof value !== 'string' || value.length === 0) return false;
+
   if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /[\\\0]/u.test(value)) return false;
   const parts = value.split('/');
+
   if (parts.some((part) => part.length === 0 || part === '.' || part === '..')) return false;
+
   return !['src', 'bin', 'tests', 'tooling'].includes(parts[0] ?? '');
 }
 
 export function canonicalTestSelection(value: unknown): string | null {
   function sortKeys(item: unknown): unknown {
     if (Array.isArray(item)) return item.map(sortKeys);
+
     if (typeof item !== 'object' || item === null) return item;
+
     return Object.fromEntries(
       Object.entries(item)
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([key, child]) => [key, sortKeys(child)]),
     );
   }
+
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+
   return JSON.stringify(sortKeys(value)) ?? null;
 }
+
 export const readBunPin = async (root: string): Promise<string> =>
   (await readFile(path.join(root, '.bun-version'), 'utf8')).trim();
 
@@ -444,6 +523,7 @@ const baselineRef = 'b549951';
 const baselineCommit = 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
 
 const publishedContracts = new Map<string, PublishedContract>();
+
 const baselineContractPaths = [
   'package.json',
   'tooling/run-bun-native-coverage.mjs',
@@ -452,6 +532,7 @@ const baselineContractPaths = [
   'tooling/bun-native-coverage-preload.mjs',
 ];
 // Exact subjects/data referenced by the frozen tests and their selected tool branches.
+
 const baselineFixtureToolPaths = [
   ...baselineContractPaths,
   '.bun-version',
@@ -479,28 +560,37 @@ function publishedGit(root: string, args: string[], options: { input?: string; m
     input: options.input,
     windowsHide: true,
   });
+
   if (result.error || result.signal || result.status !== 0)
     throw new Error(`Published baseline query is UNKNOWN: git ${args.join(' ')}`);
+
   return result.stdout;
 }
 
 function publishedManifest(bytes: Buffer): Record<string, unknown> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Published baseline package manifest is malformed.');
+
   const scripts =
     'scripts' in value && typeof value.scripts === 'object' && value.scripts !== null && !Array.isArray(value.scripts)
       ? value.scripts
       : undefined;
+
   const command = scripts && 'test:coverage:pinned' in scripts ? scripts['test:coverage:pinned'] : undefined;
+
   if (typeof command !== 'string' || !/(?:^|&&)\s*bun tooling\/run-bun-native-coverage\.mjs(?:\s|$)/u.test(command))
     throw new Error('Published baseline coverage command does not declare the Bun native runner.');
+
   return Object.fromEntries(Object.entries(value));
 }
 
 function publishedTestPaths(runner: string): string[] {
   const block = runner.match(/const nativeTests\s*=\s*\[([\s\S]*?)\];/u)?.[1];
+
   if (block === undefined) throw new Error('Published baseline Bun native test list is missing.');
+
   for (const option of [
     '--env-file=tooling/bun-native-coverage.env',
     '--parallel=1',
@@ -511,6 +601,7 @@ function publishedTestPaths(runner: string): string[] {
     if (!runner.includes(option)) throw new Error(`Published baseline runner omits ${option}.`);
   const remainder = block.replace(/'[^'\r\n]*'/gu, '').replace(/[\s,]/gu, '');
   const tests = [...block.matchAll(/'([^'\r\n]*)'/gu)].map((match) => match[1] ?? '');
+
   if (
     remainder ||
     !tests.length ||
@@ -521,18 +612,22 @@ function publishedTestPaths(runner: string): string[] {
     )
   )
     throw new Error('Published baseline Bun native test list is malformed.');
+
   return tests;
 }
 
 function requiredPublishedBytes(bytes: Map<string, Buffer>, file: string): Buffer {
   const value = bytes.get(file);
+
   if (!value) throw new Error(`Published baseline bytes are missing: ${file}`);
+
   return value;
 }
 
 function validatePublishedExecution(bytes: Map<string, Buffer>): void {
   const envText = new TextDecoder('utf-8', { fatal: true }).decode(bytes.get('tooling/bun-native-coverage.env'));
   const configText = new TextDecoder('utf-8', { fatal: true }).decode(bytes.get('tooling/bun-coverage.toml'));
+
   const expected = [
     'telemetry = false',
     'env = false',
@@ -548,33 +643,42 @@ function validatePublishedExecution(bytes: Map<string, Buffer>): void {
     'coverageSkipTestFiles = true',
     '',
   ].join('\n');
+
   if (!/^AGENT_RUNTIME_NATIVE_COVERAGE_MAIN=1\r?\n?$/u.test(envText) || configText !== expected)
     throw new Error('Published Bun env/config contract is unsupported.');
 }
 
 function capturePublishedBaselineContract(root: string): PublishedContract {
   const cached = publishedContracts.get(root);
+
   if (cached) return cached;
   const head = publishedGit(root, ['rev-parse', 'HEAD']).toString('utf8').trim();
+
   const resolved = publishedGit(root, [`rev-parse`, `${baselineRef}^{commit}`])
     .toString('utf8')
     .trim();
+
   if (head !== baselineCommit || resolved !== baselineCommit)
     throw new Error('Published baseline Bun selection requires an isolated b549951 checkout.');
+
   const bytes = new Map<string, Buffer>(
     baselineContractPaths.map((file): [string, Buffer] => [
       file,
       publishedGit(root, ['show', `${baselineRef}:packages/agent/${file}`]),
     ]),
   );
+
   const manifest = publishedManifest(requiredPublishedBytes(bytes, 'package.json'));
+
   if (!Array.isArray(manifest.files) || !manifest.files.every((file): file is string => typeof file === 'string'))
     throw new Error('Published package source inventory is invalid.');
+
   const tests = publishedTestPaths(
     new TextDecoder('utf-8', { fatal: true }).decode(
       requiredPublishedBytes(bytes, 'tooling/run-bun-native-coverage.mjs'),
     ),
   );
+
   const tree = new TextDecoder('utf-8', { fatal: true }).decode(
     publishedGit(root, [
       'ls-tree',
@@ -599,32 +703,43 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
       'packages/agent/vitest.config.mjs',
     ]),
   );
+
   const entries = new Map<string, { mode: string; id: string }>();
+
   for (const record of tree.split('\0').filter(Boolean)) {
     const match = /^([0-7]{6}) blob ([0-9a-f]{40})\tpackages\/agent\/([^\r\n]+)$/u.exec(record);
     const mode = match?.[1];
     const id = match?.[2];
     const file = match?.[3];
+
     if (!mode || !id || !file || !isSafeProjectionPath(file) || entries.has(file))
       throw new Error('Published baseline input tree is malformed.');
     entries.set(file, { mode, id });
   }
+
   if (entries.size > maxInputPaths) throw new Error('Published baseline input path limit exceeded.');
+
   const sources = selectMaintainedSourcePaths(
     [...entries.keys()].filter((file) => /^src\/.+\.ts$|^bin\/.+\.mjs$/u.test(file)),
     manifest.files,
   );
+
   const testInputs = [...entries.keys()].filter((file) => file.startsWith('tests/')).sort();
   const resources = [...entries.keys()].filter((file) => /^(?:schemas|templates|instructions|docs)\//u.test(file));
   const inputs = [...new Set([...sources, ...testInputs, ...tests, ...baselineFixtureToolPaths, ...resources])].sort();
   const objectIds = new Set<string>();
+
   for (const file of inputs) {
     const entry = entries.get(file);
+
     if (!entry || !['100644', '100755'].includes(entry.mode))
       throw new Error(`Published baseline input is not a regular blob: ${file}`);
+
     if (!bytes.has(file)) objectIds.add(entry.id);
   }
+
   const ids = [...objectIds];
+
   const blobs = parsePublishedGitBatch(
     publishedGit(root, ['cat-file', '--batch'], {
       input: ids.map((id) => id + '\n').join(''),
@@ -634,13 +749,16 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     maxInputFileBytes,
     maxInputBytes,
   );
+
   for (const file of inputs) {
     if (bytes.has(file)) continue;
     const entry = entries.get(file);
     const value = entry && blobs.get(entry.id);
+
     if (!value) throw new Error(`Published baseline blob is missing: ${file}`);
     bytes.set(file, value);
   }
+
   if (
     [...bytes.values()].some((value) => value.byteLength > maxInputFileBytes) ||
     [...bytes.values()].reduce((total, value) => total + value.byteLength, 0) > maxInputBytes
@@ -648,6 +766,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     throw new Error('Published fixture bytes exceed their input limits.');
   const fixture = publishedFixtureIdentity(inputs, entries, bytes);
   validatePublishedExecution(bytes);
+
   const argv = [
     '--env-file=tooling/bun-native-coverage.env',
     'test',
@@ -656,6 +775,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     '--config=tooling/bun-coverage.toml',
     ...tests,
   ];
+
   const publishedArgv = [
     '--env-file=tooling/bun-native-coverage.env',
     'test',
@@ -666,6 +786,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     '--config=tooling/bun-coverage.toml',
     ...tests,
   ];
+
   const contract = {
     bytes,
     sources,
@@ -676,22 +797,29 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     argv,
     publishedArgv,
   };
+
   publishedContracts.set(root, contract);
+
   return contract;
 }
 
 function publishedBaselineSelection(root: string): TestSelection {
   const contract = capturePublishedBaselineContract(root);
+
   const fixtureDigests = new Map<string, string>(
     contract.fixture.inputs.map((entry): [string, string] => [entry.path, entry.sha256]),
   );
+
   const published_contract_inputs = [...baselineContractPaths, ...contract.tests]
     .map((file) => {
       const digest = fixtureDigests.get(file);
+
       if (!digest) throw new Error('Published contract is absent from fixture custody: ' + file);
+
       return { path: file, sha256: digest };
     })
     .sort((left, right) => left.path.localeCompare(right.path));
+
   return {
     mode: 'published-baseline-bun-native',
     baseline_ref: baselineRef,
@@ -726,19 +854,26 @@ export function instrumentSource(
   // Mutation workers validate captured inputs without instrumenting Source. Keep
   // the synchronous instrumentation owner lazy, with a literal captured edge.
   const implementation = require('./source-instrumentation.ts') as typeof import('./source-instrumentation.ts');
+
   return implementation.instrumentSource(...args);
 }
 
 async function walkFiles(root: string, directory: string, depth = 0): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
   enforceWalkBounds(directory, depth, entries);
+
   const nested = entries.map(async (entry): Promise<string[]> => {
     const absolute = path.join(directory, entry.name);
+
     if (entry.isSymbolicLink()) throw new Error(`Quality input symlink is not supported: ${absolute}`);
+
     if (entry.isDirectory()) return walkFiles(root, absolute, depth + 1);
+
     if (!entry.isFile()) return [];
+
     return [path.relative(root, absolute).replaceAll('\\', '/')];
   });
+
   return (await Promise.all(nested)).flat().sort();
 }
 
@@ -757,19 +892,25 @@ export function readBoundedInput(
     rejectSymlinks: true,
     allowedType: 'file',
   });
+
   if (!opened.ok) {
     const code = (opened.error as NodeJS.ErrnoException | undefined)?.code;
+
     if (allowMissing && opened.reason === 'path' && (code === 'ENOENT' || code === 'ENOTDIR')) return null;
     throw new Error(`Coverage input rejected (${opened.reason}): ${absolute}`, { cause: opened.error });
   }
+
   const failures: unknown[] = [];
   let result: Buffer | undefined;
+
   try {
     const before = fstatSync(opened.fd, { bigint: true });
+
     if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maxInputFileBytes))
       throw new Error(`${label} file limit exceeded: ${absolute}`);
     result = readFileDescriptorBoundedSync(opened.fd, maxInputFileBytes);
     const after = fstatSync(opened.fd, { bigint: true });
+
     if (
       !after.isFile() ||
       after.dev !== before.dev ||
@@ -784,13 +925,17 @@ export function readBoundedInput(
   } catch (error) {
     failures.push(error);
   }
+
   try {
     closeSync(opened.fd);
   } catch (error) {
     failures.push(error);
   }
+
   if (failures.length === 1) throw failures[0];
+
   if (failures.length > 1) throw new AggregateError(failures, `${label} read and close failed: ${absolute}`);
+
   return result!;
 }
 
@@ -801,11 +946,14 @@ function selectTestSelection(
   mode: 'current' | 'published-baseline-bun-native',
 ): TestSelection {
   let selection: TestSelection;
+
   if (mode === 'current')
     selection = { mode: 'full-current-test-set', tests: testInputsAll.filter((file) => supportedTest.test(file)) };
   else if (mode === 'published-baseline-bun-native') selection = publishedBaselineSelection(root);
   else throw new Error('Unsupported Bun coverage test selection mode.');
+
   if (!selection.tests.length) throw new Error('Bun Test coverage selection is empty.');
+
   return selection;
 }
 
@@ -816,21 +964,26 @@ function checkedFocusedDiagnosticSelection(
 ): TestSelection {
   if (typeof selection.contour !== 'string' || !selection.contour.trim())
     throw new Error('Focused diagnostic contour must be non-empty.');
+
   for (const [label, paths, inventoryName, inventory] of [
     ['source', selection.sources, 'maintained source inventory', sources],
     ['test', selection.tests, 'supported test inventory', supportedTests],
   ] as const) {
     if (!Array.isArray(paths) || paths.length === 0)
       throw new Error(`Focused diagnostic ${label} selection must be non-empty.`);
+
     if (!paths.every(isSafeProjectionPath))
       throw new Error(`Focused diagnostic ${label} selection contains an unsafe path.`);
+
     if (new Set(paths).size !== paths.length)
       throw new Error(`Focused diagnostic ${label} selection contains a duplicate path.`);
     const admitted = new Set(inventory);
     const foreign = paths.filter((file) => !admitted.has(file));
+
     if (foreign.length)
       throw new Error(`Focused diagnostic ${label} path is outside the ${inventoryName}: ${foreign.join(', ')}`);
   }
+
   return {
     mode: 'focused-diagnostic',
     contour: selection.contour,
@@ -845,6 +998,7 @@ function qualityToolInputPaths(
   mode: 'current' | 'published-baseline-bun-native',
 ): string[] {
   const baselineInputs = mode === 'published-baseline-bun-native' ? baselineContractPaths : [];
+
   return [...new Set([...coverageToolInputs, ...additionalToolInputs, ...contractInputs, ...baselineInputs])].sort();
 }
 
@@ -878,6 +1032,7 @@ export function sdkFormationToolInputPaths(
   selection: TestSelection,
 ): string[] {
   if (selectionMode !== 'current' || !selectedTestsRequireSdkArtifacts(selection.tests)) return [];
+
   return [
     'tooling/build-package.ts',
     'tsconfig.json',
@@ -890,10 +1045,12 @@ export function sdkFormationToolInputPaths(
 export type CoverageReviewGitChange =
   | { status: 'A' | 'M' | 'D'; path: string }
   | { status: 'R'; old_path: string; path: string };
+
 export type CoverageReviewInventory = Pick<
   CoverageInputs,
   'sources' | 'test_inputs' | 'tool_inputs' | 'test_selection'
 >;
+
 export type CoverageReviewInputPathResult = CoverageReviewInventory & {
   added_sources: string[];
   added_tests: string[];
@@ -911,6 +1068,7 @@ function changedCapturedInputPaths(anchor: CoverageReviewInventory, current: Cov
       digest,
     ]),
   );
+
   return [...current.sources, ...current.test_inputs, ...current.tool_inputs]
     .filter((entry) => anchorDigests.has(entry.path) && anchorDigests.get(entry.path) !== entry.sha256)
     .map((entry) => entry.path);
@@ -923,6 +1081,7 @@ export function coverageReviewInputPaths(
 ): CoverageReviewInputPathResult {
   if (anchor.test_selection.mode !== 'full-current-test-set')
     throw new Error('Incremental review discovery requires a current test selection.');
+
   if (current.test_selection.mode !== 'full-current-test-set')
     throw new Error('Incremental review discovery requires a current test selection.');
   const anchorSources = new Set(anchor.sources.map((row) => row.path));
@@ -938,6 +1097,7 @@ export function coverageReviewInputPaths(
   const added_tools = [...currentTools].filter((file) => !anchorTools.has(file)).sort();
   const removed_paths = [...anchorPaths].filter((file) => !currentPaths.has(file)).sort();
   const changedPaths = new Set<string>();
+
   const renamed_paths = changes
     .filter((change): change is Extract<CoverageReviewGitChange, { status: 'R' }> => change.status === 'R')
     .map(({ old_path, path: new_path }) => ({ old_path, new_path }))
@@ -946,9 +1106,11 @@ export function coverageReviewInputPaths(
         ? left.new_path.localeCompare(right.new_path)
         : left.old_path.localeCompare(right.old_path),
     );
+
   for (const change of changes) {
     if (change.status !== 'D') changedPaths.add(change.path);
   }
+
   const refresh_paths = [
     ...new Set([
       ...added_sources,
@@ -960,6 +1122,7 @@ export function coverageReviewInputPaths(
   ]
     .filter((file) => currentPaths.has(file))
     .sort();
+
   return {
     sources: [...current.sources],
     test_inputs: [...current.test_inputs],
@@ -988,9 +1151,11 @@ function verifyPublishedBaselineInputs(
     contract.bytes,
     inputBytes,
   );
+
   for (const file of baselineContractPaths) {
     const published = requiredPublishedBytes(contract.bytes, file);
     const actual = inputBytes.get(file);
+
     if (!actual || !actual.equals(published))
       throw new Error(`Published baseline input bytes differ from ${baselineRef}: ${file}`);
   }
@@ -1005,10 +1170,12 @@ export async function readQualityInputs(
   // Validate the complete finite selection before opening any path. Sorting and
   // deduplication make a repeated selection share one retained byte capture.
   const declared: readonly unknown[] = files;
+
   const selected = [...new Set(declared)]
     .map((file) => {
       if (typeof file !== 'string') throw new Error('Captured module path must be a string.');
       requireCapturedInputPath(file);
+
       return {
         file,
         absolute:
@@ -1017,15 +1184,20 @@ export async function readQualityInputs(
       };
     })
     .sort((left, right) => left.file.localeCompare(right.file));
+
   const result = new Map<string, Buffer>();
   let total = 0;
+
   for (const { file, absolute, boundary } of selected) {
     const bytes = readBoundedInput(absolute, boundary, 'Coverage input', false);
+
     if (!bytes) throw new Error(`Coverage input is missing: ${file}`);
     total += bytes.byteLength;
+
     if (total > maxInputBytes) throw new Error('Coverage input aggregate byte limit exceeded.');
     result.set(file, bytes);
   }
+
   return result;
 }
 
@@ -1034,6 +1206,7 @@ function capturedModuleBoundaryRoot(packageRoot: string, logicalPath: string): s
 }
 
 const runtimeSourceExtension = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/u;
+
 const importResolutionExtensions = [
   '.ts',
   '.tsx',
@@ -1058,11 +1231,13 @@ const importResolutionExtensions = [
   '.csv',
   '.md',
 ];
+
 const declaredRuntimeRoots = ['src', 'bin', 'tests', 'tooling'];
 const resourceRoots = ['schemas', 'templates', 'instructions'];
 
 function importScanLoader(file: string): 'ts' | 'tsx' | 'js' | 'jsx' {
   const extension = path.extname(file);
+
   return extension === '.tsx' ? 'tsx' : extension === '.jsx' ? 'jsx' : /^(?:\.[mc]?ts)$/u.test(extension) ? 'ts' : 'js';
 }
 
@@ -1076,10 +1251,12 @@ function importCandidates(packageRoot: string, importer: string, specifier: stri
   const importerPath = capturedModuleAbsolutePath(packageRoot, importer);
   const resolvedAbsolute = path.resolve(path.dirname(importerPath), specifier);
   const resolved = canonicalCapturedModulePath(packageRoot, resolvedAbsolute);
+
   if (!resolved) throw new Error(`Local runtime import is outside admitted package roots: ${importer} -> ${specifier}`);
   const root = resolved.split('/')[0] ?? '';
   const packageMetadata = resolved === 'package.json';
   const packageDeveloperConfig = !resolved.includes('/') && /^[^/]+\.config\.ts$/u.test(resolved);
+
   if (
     !resolved.startsWith(`${repositoryToolingInputPrefix}/`) &&
     ![...declaredRuntimeRoots, ...resourceRoots].includes(root) &&
@@ -1089,18 +1266,23 @@ function importCandidates(packageRoot: string, importer: string, specifier: stri
     throw new Error(`Local runtime import is outside admitted package roots: ${importer} -> ${specifier}`);
   const extension = path.posix.extname(resolved);
   const candidates = new Set<string>(extension ? [resolved] : []);
+
   const sourceAliases: Record<string, string[]> = {
     '.js': ['.ts', '.tsx', '.mts', '.cts'],
     '.jsx': ['.tsx', '.ts'],
     '.mjs': ['.mts', '.ts'],
     '.cjs': ['.cts', '.ts'],
   };
+
   for (const replacement of sourceAliases[extension] ?? [])
     candidates.add(resolved.slice(0, -extension.length) + replacement);
+
   if (!extension) {
     for (const suffix of importResolutionExtensions) candidates.add(resolved + suffix);
+
     for (const suffix of importResolutionExtensions) candidates.add(path.posix.join(resolved, 'index' + suffix));
   }
+
   return [...candidates];
 }
 
@@ -1128,41 +1310,52 @@ export async function captureRuntimeInputClosure(
   const queued = [...entrypoints];
   const runtimeTools = new Set<string>();
   let capturedBytes = [...inputBytes.values()].reduce((total, bytes) => total + bytes.byteLength, 0);
+
   while (queued.length) {
     const importer = queued.pop();
+
     if (!importer || visited.has(importer)) continue;
     visited.add(importer);
     const bytes = inputBytes.get(importer);
+
     if (!bytes) throw new Error(`Coverage input snapshot is missing: ${importer}`);
     const firstPathPart = importer.split('/')[0] ?? '';
+
     if (
       !sources.has(importer) &&
       !tests.has(importer) &&
       !(resourceRoots.includes(firstPathPart) && inputBytes.has(importer))
     )
       runtimeTools.add(importer);
+
     if (!importScanSource(importer)) continue;
     const loader = importScanLoader(importer);
     let scanner = scanners.get(loader);
+
     if (!scanner) {
       scanner = new Bun.Transpiler({ loader, target: 'bun' });
       scanners.set(loader, scanner);
     }
+
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     // Bun's import scanner does not accept ECMAScript's location-sensitive hashbang comment.
     // Hide only a hashbang at byte-decoded offset zero, leaving its line terminator and all
     // captured bytes intact for every other inventory and fingerprint consumer.
     const scanSource = source.startsWith('#!') ? source.replace(/^#![^\r\n\u2028\u2029]*/u, '') : source;
     let requests: ReturnType<Bun.Transpiler['scanImports']>;
+
     try {
       requests = scanner.scanImports(scanSource);
     } catch (cause) {
       throw new Error(`Unable to scan captured runtime imports from ${importer}.`, { cause });
     }
+
     if (requests.some((request) => request.path === 'vitest'))
       throw new Error(`Bun Test qualification cannot include a Vitest-owned test before migration: ${importer}`);
+
     for (const request of requests) {
       const specifier = request.path;
+
       if (!specifier.startsWith('.')) {
         if (
           specifier.startsWith('/') ||
@@ -1172,28 +1365,36 @@ export async function captureRuntimeInputClosure(
           throw new Error(`Unsupported package-local runtime import from ${importer}: ${specifier}`);
         continue;
       }
+
       let resolved: string | undefined;
+
       for (const candidate of importCandidates(root, importer, specifier)) {
         if (inputBytes.has(candidate)) {
           resolved = candidate;
           break;
         }
+
         if (candidate === 'package.json') continue;
         const discovered = readDiscoveredRuntimeInput(root, candidate);
+
         if (discovered) {
           capturedBytes += discovered.byteLength;
+
           if (capturedBytes > maxInputBytes) throw new Error('Coverage input aggregate byte limit exceeded.');
+
           if (inputBytes.size + 1 > maxInputPaths) throw new Error('Coverage input path limit exceeded.');
           inputBytes.set(candidate, discovered);
           resolved = candidate;
           break;
         }
       }
+
       if (!resolved) throw new Error(`Unresolved package-local runtime import: ${importer} -> ${specifier}`);
       observeResolvedEdge?.(importer, resolved);
       queued.push(resolved);
     }
   }
+
   return [
     ...new Set([...runtimeTools, ...captureConfiguredTestContextInputs(root, visited, inputBytes, capturedBytes)]),
   ].sort();
@@ -1210,6 +1411,7 @@ function captureConfiguredTestContextInputs(
     : [];
   // These fixtures read package data through fs rather than a module import.
   // Bind it once for their closures, without adding it to unrelated scopes.
+
   for (const reader of [
     'tests/helpers/documentation-policy-fixture.ts',
     'tests/helpers/init-bundle.ts',
@@ -1228,7 +1430,9 @@ function captureConfiguredTestContextInputs(
       break;
     }
   }
+
   if (visited.has('tests/init-entrypoint-v8.test.ts')) paths.push('README.md');
+
   if (
     [
       'tests/init-product-model-cli.test.ts',
@@ -1238,15 +1442,20 @@ function captureConfiguredTestContextInputs(
     ].some((reader) => visited.has(reader))
   )
     paths.push('docs/decisions/configuration/project-config.proposed.yaml');
+
   for (const file of paths) {
     if (inputBytes.has(file)) continue;
+
     if (inputBytes.size + 1 > maxInputPaths) throw new Error('Coverage input path limit exceeded.');
     const bytes = readDiscoveredRuntimeInput(root, file);
+
     if (!bytes) throw new Error(`Configured test context input is missing: ${file}`);
     capturedBytes += bytes.byteLength;
+
     if (capturedBytes > maxInputBytes) throw new Error('Coverage input aggregate byte limit exceeded.');
     inputBytes.set(file, bytes);
   }
+
   return paths;
 }
 
@@ -1263,12 +1472,16 @@ function reachableSdkBuilderToolPaths(
   const selectedBase = new Set(['package.json', 'bun.lock', '.bun-version', 'bunfig.toml', 'tsconfig.json']);
   const visited = new Set<string>();
   const pending = [entrypoint];
+
   while (pending.length) {
     const current = pending.pop();
+
     if (!current || visited.has(current)) continue;
     visited.add(current);
+
     for (const resolved of edges.get(current) ?? []) pending.push(resolved);
   }
+
   return [...visited]
     .filter(
       (file) =>
@@ -1300,25 +1513,32 @@ function checkedFinalQualityProjectionInputs(value: unknown): FinalQualityProjec
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Final quality projections must be a named object.');
   const names = Object.keys(value).sort();
+
   if (names.join(',') !== 'coverage,guard,mutation')
     throw new Error('Final quality projections must include exactly coverage, mutation and guard.');
   let coverage: readonly string[] = [];
   let mutation: readonly string[] = [];
   let guard: readonly string[] = [];
+
   for (const name of names) {
     let paths: unknown;
+
     if (name === 'coverage' && 'coverage' in value) paths = value.coverage;
     else if (name === 'mutation' && 'mutation' in value) paths = value.mutation;
     else if ('guard' in value) paths = value.guard;
+
     if (!Array.isArray(paths)) throw new Error(`Final quality projection paths are malformed: ${name}`);
     const pathValues: readonly unknown[] = paths;
+
     if (!pathValues.every(isSafeProjectionPath))
       throw new Error(`Final quality projection paths are malformed: ${name}`);
     const checked = [...pathValues];
+
     if (name === 'coverage') coverage = Object.freeze(checked);
     else if (name === 'mutation') mutation = Object.freeze(checked);
     else guard = Object.freeze(checked);
   }
+
   return Object.freeze({ coverage, mutation, guard });
 }
 
@@ -1336,32 +1556,41 @@ async function captureQualityInputBase(
   walkedPathCount = 0;
   const inventory = maintainedSourceInventory(root);
   const maintainedSources = inventory.mutationSources;
+
   if (!maintainedSources.length || maintainedSources.some((file) => !/^src\/.+\.ts$|^bin\/.+\.(?:mjs|ts)$/u.test(file)))
     throw new Error('Maintained coverage inventory is empty or contains an unsupported source path.');
   const testInputsAll = await walkFiles(root, path.join(root, 'tests'));
   const supportedTest = /\.(?:test|spec)\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/u;
   const testLike = /\.(?:test|spec)\./u;
   const unsupported = testInputsAll.filter((file) => testLike.test(file) && !supportedTest.test(file));
+
   if (unsupported.length) throw new Error(`Unsupported Bun test extension: ${unsupported.join(', ')}`);
   const supportedTests = testInputsAll.filter((file) => supportedTest.test(file));
+
   const testSelection = focused
     ? checkedFocusedDiagnosticSelection(focused, maintainedSources, supportedTests)
     : selectTestSelection(root, testInputsAll, supportedTest, selectionMode);
+
   const sources = testSelection.mode === 'focused-diagnostic' ? testSelection.sources : maintainedSources;
+
   const sdkFormationSourcePaths =
     focused && selectedTestsRequireSdkArtifacts(testSelection.tests)
       ? maintainedSources.filter((file) => file.startsWith('src/'))
       : undefined;
+
   const capturedTestPaths = focused ? testSelection.tests : testInputsAll;
+
   const contractInputs = (
     await Promise.all(
       ['schemas', 'templates', 'instructions'].map((directory) => walkFiles(root, path.join(root, directory))),
     )
   ).flat();
+
   if (selectionMode === 'current' && testSelection.tests.includes(installerToolchainTest))
     contractInputs.push(...installerProtectedFiles);
   const repositoryToolInputs = selectionMode === 'current' ? await repositoryToolingInputPaths(root) : [];
   const sdkFormationTools = sdkFormationToolInputPaths(selectionMode, testSelection);
+
   const tools = qualityToolInputPaths(
     [
       ...additionalToolInputs,
@@ -1372,29 +1601,39 @@ async function captureQualityInputBase(
     contractInputs,
     selectionMode,
   );
+
   const runtimeEntrypoints = [...testSelection.tests, ...runtimeToolEntrypoints];
+
   if (!focused && selectionMode === 'current') runtimeEntrypoints.push('tooling/crap-gate.ts');
+
   for (const testPath of selectionMode === 'current' ? testSelection.tests : [])
     runtimeEntrypoints.push(...(computedModuleEntryPointsByTest[testPath] ?? []));
   const sdkArtifactPaths = ['dist/sdk-formation.json', ...expectedJavascriptFiles.map((file) => `dist/src/${file}`)];
   const prepareSdkArtifacts = Boolean(prepareSdkInputs && sdkFormationTools.length);
+
   const allInputs = [
     ...new Set([...sources, ...(sdkFormationSourcePaths ?? []), ...capturedTestPaths, ...runtimeEntrypoints, ...tools]),
   ]
     .filter((file) => !prepareSdkArtifacts || !sdkArtifactPaths.includes(file))
     .sort();
+
   const inputBytes = await readQualityInputs(root, allInputs);
+
   if (selectionMode === 'published-baseline-bun-native')
     verifyPublishedBaselineInputs(root, inputBytes, sources, testInputsAll);
+
   const sdkBuilderEntrypoint =
     selectionMode === 'current' &&
     inputBytes.has('tooling/build-package.ts') &&
     (!executionImage || selectedTestsRequireSdkArtifacts(testSelection.tests))
       ? 'tooling/build-package.ts'
       : undefined;
+
   const sdkBuilderEdges = new Map<string, Set<string>>();
   const runtimeTestPaths = focused ? testSelection.tests : testInputsAll;
+
   if (sdkBuilderEntrypoint) runtimeEntrypoints.push(sdkBuilderEntrypoint);
+
   const runtimeToolPaths =
     selectionMode === 'current'
       ? await captureRuntimeInputClosure(
@@ -1412,6 +1651,7 @@ async function captureQualityInputBase(
             : undefined,
         )
       : [];
+
   const sdkBuilderToolPaths = sdkBuilderEntrypoint
     ? reachableSdkBuilderToolPaths(
         sdkBuilderEntrypoint,
@@ -1421,16 +1661,21 @@ async function captureQualityInputBase(
         contractInputs.filter((file) => file.startsWith('schemas/')),
       )
     : undefined;
+
   let sdkFormationSelectedInputs: Map<string, Buffer> | undefined;
+
   if (sdkBuilderToolPaths) {
     const { projectSdkFormationInputBytes } = await import('./build-package.ts');
+
     const projected = projectSdkFormationInputBytes({
       inputBytes,
       sourcePaths: sdkFormationSourcePaths ?? sources.filter((file) => file.startsWith('src/')),
       schemaPaths: contractInputs.filter((file) => file.startsWith('schemas/')),
       buildToolPaths: sdkBuilderToolPaths,
     });
+
     sdkFormationSelectedInputs = new Map([...projected].map(([file, bytes]) => [file, Buffer.from(bytes)] as const));
+
     if (prepareSdkArtifacts && prepareSdkInputs) {
       await prepareSdkInputs({
         root,
@@ -1440,18 +1685,24 @@ async function captureQualityInputBase(
         ),
       });
       const artifacts = await readQualityInputs(root, sdkArtifactPaths);
+
       for (const [file, bytes] of artifacts) inputBytes.set(file, bytes);
       const capturedBytes = [...inputBytes.values()].reduce((total, bytes) => total + bytes.byteLength, 0);
+
       if (inputBytes.size > maxInputPaths) throw new Error('Coverage input path limit exceeded.');
+
       if (capturedBytes > maxInputBytes) throw new Error('Coverage input aggregate byte limit exceeded.');
     }
   }
+
   const capturedTestInputs = focused
     ? [...new Set([...capturedTestPaths, ...runtimeToolPaths.filter((file) => file.startsWith('tests/'))])].sort()
     : capturedTestPaths;
+
   const capturedRuntimeTools = focused
     ? runtimeToolPaths.filter((file) => !file.startsWith('tests/'))
     : runtimeToolPaths;
+
   const digestPaths = [
     ...new Set([
       ...sources,
@@ -1461,15 +1712,20 @@ async function captureQualityInputBase(
       ...capturedRuntimeTools,
     ]),
   ];
+
   const inputDigests = new Map(
     digestPaths.map((file) => {
       const bytes = inputBytes.get(file);
+
       if (!bytes) throw new Error(`Coverage input snapshot is missing: ${file}`);
+
       return [file, { path: file, sha256: sha256(bytes) }];
     }),
   );
+
   const sourceInputs = qualityInputDigests(sources, inputBytes, inputDigests);
   const testInputs = qualityInputDigests(capturedTestInputs, inputBytes, inputDigests);
+
   return {
     sources: sourceInputs,
     testInputs,
@@ -1498,9 +1754,12 @@ function qualityInputDigests(
 ): InputDigest[] {
   return files.map((file) => {
     const known = knownDigests?.get(file);
+
     if (known) return known;
     const bytes = inputBytes.get(file);
+
     if (!bytes) throw new Error(`Coverage input snapshot is missing: ${file}`);
+
     return { path: file, sha256: sha256(bytes) };
   });
 }
@@ -1511,6 +1770,7 @@ async function projectQualityInputCapture(
   selectionMode: 'current' | 'published-baseline-bun-native',
 ): Promise<CoverageInputs> {
   const numericSources = new Set(capture.sources.map((entry) => entry.path));
+
   const tools = [
     ...new Set([
       ...qualityToolInputPaths(additionalToolInputs, capture.contractInputs, selectionMode),
@@ -1522,37 +1782,50 @@ async function projectQualityInputCapture(
   ]
     .filter((file) => !numericSources.has(file))
     .sort();
+
   const sources = capture.sources;
   const sourceJson = canonicalJson(sources);
+
   if (sourceJson === undefined) throw new Error('Coverage source identity is not serializable.');
   const sourceFingerprint = sha256(sourceJson);
   const testFingerprint = testSelectionFingerprint(capture.testSelection, capture.testInputs);
   const toolInputs = qualityInputDigests(tools, capture.inputBytes, capture.inputDigests);
   const toolJson = canonicalJson(toolInputs);
+
   if (toolJson === undefined) throw new Error('Coverage tool identity is not serializable.');
+
   const projectedPaths = [
     ...new Set([...sources.map((entry) => entry.path), ...capture.testInputs.map((entry) => entry.path), ...tools]),
   ].sort();
+
   const inputBytes: Record<string, Buffer> = {};
+
   for (const file of projectedPaths) {
     const bytes = capture.inputBytes.get(file);
+
     if (!bytes) throw new Error(`Coverage input snapshot is missing: ${file}`);
     inputBytes[file] = bytes;
   }
+
   if (selectionMode === 'published-baseline-bun-native') {
     const fixture = capture.testSelection.published_fixture;
+
     if (!fixture) throw new Error('Published fixture identity is missing.');
     // The contract cache supplies original Git blobs; current tools never overwrite them.
     const contract = capture.publishedContract;
+
     if (!contract) throw new Error('Published fixture bytes are missing.');
+
     for (const entry of fixture.inputs)
       inputBytes[fixture.directory + '/' + entry.path] = requiredPublishedBytes(contract.bytes, entry.path);
   }
+
   if (
     Object.keys(inputBytes).length > maxInputPaths ||
     Object.values(inputBytes).reduce((total, value) => total + value.byteLength, 0) > maxInputBytes
   )
     throw new Error('Combined fixture/measurement snapshot exceeds its input limits.');
+
   const projected: CoverageInputs = {
     sources,
     source_fingerprint: sourceFingerprint,
@@ -1569,40 +1842,53 @@ async function projectQualityInputCapture(
     }),
     input_bytes: inputBytes,
   };
+
   if (selectionMode === 'current' && capture.sdkBuilderToolPaths) {
     sdkFormationQualityInputs.set(projected, await sdkFormationInputsForCapture(capture));
   }
+
   return projected;
 }
 
 async function sdkFormationInputsForCapture(capture: QualityInputCapture): Promise<SdkFormationQualityInputCapture> {
   const retained = sdkFormationCaptureInputs.get(capture);
+
   if (retained) return retained;
   const selectedInputs = capture.sdkFormationSelectedInputs;
+
   if (!selectedInputs) throw new Error('SDK formation selected input bytes are unavailable for this capture.');
   const inputDigests = new Map<string, string>();
+
   for (const file of selectedInputs.keys()) {
     const digest = capture.inputDigests.get(file)?.sha256;
+
     if (!digest) throw new Error(`SDK formation capture is missing the selected input digest: ${file}`);
     inputDigests.set(file, digest);
   }
+
   const snapshot = Object.freeze({
     selectedInputs: new Map([...selectedInputs].map(([file, bytes]) => [file, Buffer.from(bytes)] as const)),
     inputDigests,
   });
+
   sdkFormationCaptureInputs.set(capture, snapshot);
+
   return snapshot;
 }
 
 /** Return the SDK projection tied to this exact current quality capture. */
 export function sdkFormationInputsFromQualityCapture(inputs: CoverageInputs): SdkFormationQualityInputCapture {
   const captured = sdkFormationQualityInputs.get(inputs);
+
   if (!captured) throw new Error('SDK formation inputs are unavailable for this quality capture.');
+
   for (const [file, snapshot] of captured.selectedInputs) {
     const exposed = inputs.input_bytes[file];
+
     if (!Buffer.isBuffer(exposed) || !exposed.equals(snapshot))
       throw new Error(`SDK formation quality capture bytes changed: ${file}`);
   }
+
   return Object.freeze({
     selectedInputs: new Map([...captured.selectedInputs].map(([file, bytes]) => [file, Buffer.from(bytes)])),
     inputDigests: new Map(captured.inputDigests),
@@ -1614,8 +1900,10 @@ export function sdkFormationInputDigestsFromQualityCapture(inputs: CoverageInput
   const requiresSdkFormation =
     (inputs.test_selection.mode === 'full-current-test-set' || inputs.test_selection.mode === 'focused-diagnostic') &&
     selectedTestsRequireSdkArtifacts(inputs.tests);
+
   if (!requiresSdkFormation) return null;
   const snapshot = sdkFormationInputsFromQualityCapture(inputs);
+
   return Object.freeze(
     [...snapshot.inputDigests]
       .map(([file, digest]) => Object.freeze({ path: file, sha256: digest }))
@@ -1627,7 +1915,9 @@ export function sdkFormationInputDigestsFromQualityCapture(inputs: CoverageInput
 function checkedSdkImageRow(row: unknown): InputDigest {
   if (typeof row !== 'object' || row === null || Array.isArray(row))
     throw new Error('SDK formation input rows are malformed.');
+
   if (!('path' in row) || !('sha256' in row)) throw new Error('SDK formation input rows are malformed.');
+
   if (
     typeof row.path !== 'string' ||
     !isSafeProjectionPath(row.path) ||
@@ -1635,21 +1925,27 @@ function checkedSdkImageRow(row: unknown): InputDigest {
     !/^[a-f0-9]{64}$/u.test(row.sha256)
   )
     throw new Error('SDK formation input rows are malformed.');
+
   return { path: row.path, sha256: row.sha256 };
 }
 
 function sdkImageSnapshot(inputs: CoverageInputs, rows: readonly InputDigest[]): SdkFormationQualityInputCapture {
   const selectedInputs = new Map<string, Buffer>();
   const inputDigests = new Map<string, string>();
+
   for (const value of rows as readonly unknown[]) {
     const row = checkedSdkImageRow(value);
+
     if (inputDigests.has(row.path)) throw new Error(`SDK formation input row is duplicated: ${row.path}`);
     const bytes = inputs.input_bytes[row.path];
+
     if (!Buffer.isBuffer(bytes)) throw new Error(`SDK formation image input is missing: ${row.path}`);
+
     if (sha256(bytes) !== row.sha256) throw new Error(`SDK formation image input digest changed: ${row.path}`);
     selectedInputs.set(row.path, Buffer.from(bytes));
     inputDigests.set(row.path, row.sha256);
   }
+
   return Object.freeze({ selectedInputs, inputDigests });
 }
 
@@ -1661,22 +1957,29 @@ export async function restoreSdkFormationInputsFromQualityCapture(
   const requiresSdkFormation =
     (inputs.test_selection.mode === 'full-current-test-set' || inputs.test_selection.mode === 'focused-diagnostic') &&
     selectedTestsRequireSdkArtifacts(inputs.tests);
+
   if (!requiresSdkFormation) {
     if (rows !== null) throw new Error('SDK formation rows are not permitted for a non-SDK test selection.');
     sdkFormationQualityInputs.delete(inputs);
+
     return;
   }
+
   if (!Array.isArray(rows) || rows.length === 0) throw new Error('SDK formation input rows are incomplete.');
   const snapshot = sdkImageSnapshot(inputs, rows);
   sdkFormationQualityInputs.set(inputs, snapshot);
+
   try {
     const artifactPaths = ['dist/sdk-formation.json', ...expectedJavascriptFiles.map((file) => `dist/src/${file}`)];
     const artifacts = new Map<string, Buffer>();
+
     for (const file of artifactPaths) {
       const bytes = inputs.input_bytes[file];
+
       if (!Buffer.isBuffer(bytes)) throw new Error(`Captured SDK formation artifact is missing: ${file}`);
       artifacts.set(file, bytes);
     }
+
     const { captureSelectedSdkJavascriptOutputsFromCapturedBytes } = await import('./sdk-artifact-capture.ts');
     captureSelectedSdkJavascriptOutputsFromCapturedBytes(
       root,
@@ -1694,10 +1997,12 @@ function freezeQualityProjection(inputs: CoverageInputs): CoverageInputs {
     for (const entry of entries) Object.freeze(entry);
     Object.freeze(entries);
   }
+
   Object.freeze(inputs.tests);
   Object.freeze(inputs.test_selection.tests);
   Object.freeze(inputs.test_selection);
   Object.freeze(inputs.input_bytes);
+
   return Object.freeze(inputs);
 }
 
@@ -1708,6 +2013,7 @@ export async function qualityInputProjections(
   const checked = checkedFinalQualityProjectionInputs(projections);
   const unionAdditionalTools = [...new Set([...checked.coverage, ...checked.mutation, ...checked.guard])].sort();
   const capture = await captureQualityInputBase(root, unionAdditionalTools, 'current');
+
   return Object.freeze({
     coverage: freezeQualityProjection(await projectQualityInputCapture(capture, checked.coverage, 'current')),
     mutation: freezeQualityProjection(await projectQualityInputCapture(capture, checked.mutation, 'current')),
@@ -1725,7 +2031,9 @@ export async function qualityInputs(
     process.env.VIDA_QUALITY_IMAGE_MANIFEST === undefined && process.env.VIDA_QUALITY_IMAGE_SHA256 === undefined
       ? null
       : await (await import('./quality-execution-image.ts')).loadQualityExecutionImageInputs(root);
+
   if (image) return checkedImageProjection(image, additionalToolInputs, selectionMode);
+
   const capture = await captureQualityInputBase(
     root,
     additionalToolInputs,
@@ -1735,6 +2043,7 @@ export async function qualityInputs(
     [],
     prepareSdkInputs,
   );
+
   return projectQualityInputCapture(
     capture,
     additionalToolInputs,
@@ -1748,16 +2057,20 @@ function checkedImageProjection(
   selection: QualityInputSelectionMode,
 ): CoverageInputs {
   const declared = inputs.test_selection;
+
   if (typeof selection === 'string' || declared.mode !== 'focused-diagnostic')
     throw new Error('Focused execution image cannot establish full or historical input coverage.');
+
   if (
     selection.contour !== declared.contour ||
     JSON.stringify([...selection.sources].sort()) !== JSON.stringify([...declared.sources].sort()) ||
     JSON.stringify([...selection.tests].sort()) !== JSON.stringify([...declared.tests].sort())
   )
     throw new Error('Requested selection differs from the execution image.');
+
   if (tools.some((file) => !Object.hasOwn(inputs.input_bytes, file)))
     throw new Error('Execution image does not contain a requested tool input.');
+
   return inputs;
 }
 
@@ -1778,6 +2091,7 @@ export async function executionImageQualityInputs(
     semanticToolInputs,
     prepareSdkInputs,
   );
+
   return projectQualityInputCapture(capture, additionalToolInputs, 'current');
 }
 
@@ -1792,13 +2106,16 @@ export function capturedModuleInputs(
 ): InputDigest[] {
   const executable = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx|json|txt|yaml|yml|toml|md|svg|png|jpe?g|webp|wasm|xml|csv)$/u;
   const modules = new Map<string, InputDigest>();
+
   for (const entry of [...inputs.sources, ...inputs.test_inputs, ...inputs.tool_inputs]) {
     if (!executable.test(entry.path) || /\.d\.(?:mts|cts|ts)$/u.test(entry.path)) continue;
     const previous = modules.get(entry.path);
+
     if (previous && previous.sha256 !== entry.sha256)
       throw new Error('Captured module input digest conflicts across categories: ' + entry.path);
     modules.set(entry.path, entry);
   }
+
   return [...modules.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
@@ -1812,7 +2129,10 @@ export function qualityFingerprint(
     tooling: inputs.tool_fingerprint,
     ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
   };
+
   const fingerprintJson = canonicalJson(fingerprintPayload);
+
   if (fingerprintJson === undefined) throw new Error('Quality fingerprint is not serializable.');
+
   return sha256(fingerprintJson);
 }

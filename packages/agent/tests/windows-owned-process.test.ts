@@ -11,6 +11,7 @@ const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.e
 
 async function fixture(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'vida-windows-job-'));
+
   return root;
 }
 
@@ -54,11 +55,13 @@ function digest(bytes: Uint8Array): string {
 async function writeChild(root: string, source: string): Promise<string> {
   const file = path.join(root, 'child.ts');
   await writeFile(file, source, { flag: 'wx' });
+
   return file;
 }
 
 async function powershellLeader(root: string, waitForTimeout: boolean): Promise<string> {
   const script = path.join(root, 'leader.ps1');
+
   const contents = [
     'param([string]$Bun, [string]$ChildScript, [string]$PidFile)',
     '$info = [System.Diagnostics.ProcessStartInfo]::new()',
@@ -71,13 +74,16 @@ async function powershellLeader(root: string, waitForTimeout: boolean): Promise<
       ? 'Start-Sleep -Seconds 60'
       : '[System.IO.File]::WriteAllText($PidFile, [string]$child.Id)\r\nexit 0',
   ].join('\r\n');
+
   await writeFile(script, contents, { flag: 'wx' });
+
   return script;
 }
 
 describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
   test('round trips argv, cwd, and env and captures both streams', async () => {
     const root = await fixture();
+
     const args = [
       '',
       'two words',
@@ -86,6 +92,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       'slash\\',
       'tail\\',
     ];
+
     const child = await writeChild(
       root,
       `
@@ -93,6 +100,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       process.stderr.write('stderr-\u0436\u0443\u0440\u043d\u0430\u043b');
     `,
     );
+
     const result = await executeMutationCommand([process.execPath, '--no-env-file', child, ...args], root, 5_000, {
       ownedProcessGroup: true,
       outputByteLimit: 4096,
@@ -102,6 +110,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       terminationGraceMs: 1000,
       forceWaitMs: 1000,
     });
+
     await persist(root, 'result.json', result);
     const stdout = await readFile(path.join(root, 'stdout.bin'));
     const stderr = await readFile(path.join(root, 'stderr.bin'));
@@ -136,6 +145,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const child = await writeChild(root, 'await Bun.sleep(60_000);');
     const pidFile = path.join(root, 'grandchild.pid');
     const leader = await powershellLeader(root, false);
+
     const result = await run(root, [
       powershell,
       '-NoProfile',
@@ -146,6 +156,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       child,
       pidFile,
     ]);
+
     await persist(root, 'result.json', result);
     const pidText = await readFile(pidFile, 'utf8');
     expectClosed(result, 2);
@@ -159,11 +170,13 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const root = await fixture();
     const child = await writeChild(root, 'await Bun.sleep(60_000);');
     const leader = await powershellLeader(root, true);
+
     const result = await run(
       root,
       [powershell, '-NoProfile', '-NonInteractive', '-File', leader, process.execPath, child],
       2_000,
     );
+
     await persist(root, 'result.json', result);
     expectClosed(result, 2);
     expect(result.timedOut).toBe(true);
@@ -173,12 +186,14 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const root = await fixture();
     const effect = path.join(root, 'effect.json');
     const child = await writeChild(root, `await Bun.write(${JSON.stringify(effect)}, 'ran');`);
+
     const result = await executeMutationCommand([process.execPath, '--no-env-file', child], root, 3_000, {
       ownedProcessGroup: true,
       nativeStatusFile: path.join(root, 'native-status.json'),
       stdoutFile: path.join(root, 'stdout.bin'),
       stderrFile: path.join(root, 'stderr.bin'),
     });
+
     await persist(root, 'result.json', result);
     expect(result.native_status_file).toBe(path.join(root, 'native-status.json'));
     expect(result.native_status_error).toBe('windows-native-status-unsupported');

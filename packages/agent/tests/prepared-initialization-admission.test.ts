@@ -39,15 +39,18 @@ const preservedPreparationTimeoutMs = 30_000;
 
 test('prepared intent requires the live bound gate and resumes the exact journaled operation once', async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-prepared-init-')));
+
   const request = {
     projectRoot: root,
     repository: 'prepared-repo',
     projectMappings: ['agent=agent', 'codex=codex', 'powers=powers'],
   };
+
   let expired: InitConfigAdmissionProof | undefined;
   {
     for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
     const workspace = deriveWorkspaceId(request.repository, root);
+
     const clean =
       JSON.stringify({
         schema: 'ConsumerCleanInitializationOperation/v1',
@@ -57,11 +60,13 @@ test('prepared intent requires the live bound gate and resumes the exact journal
         root,
         workspace_id: workspace,
       }) + '\n';
+
     writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
     const access = requireSafeRepositoryAccess(root);
     await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
       expired = proof;
       const before = readdirSync(path.join(root, '.agent')).sort();
+
       for (const forged of [{ assertActive: () => {} }, { ...proof }])
         await Promise.resolve(
           expect(
@@ -91,10 +96,12 @@ test('prepared intent requires the live bound gate and resumes the exact journal
       const prepared = prepareInitializationUnderAdmission(proof, request, digest(clean));
       expect(Object.isFrozen(prepared)).toBe(true);
       expect(Object.isFrozen(prepared.projectIdentities)).toBe(true);
+
       const forgedIntent = {
         ...prepared,
         intent: JSON.stringify({ ...JSON.parse(prepared.intent), config_digest: '0'.repeat(64) }) + '\n',
       };
+
       await Promise.resolve(
         expect(finishPreparedInitializationUnderAdmission(proof, request, forgedIntent, digest(clean))).rejects.toThrow(
           'Prepared initialization inputs changed',
@@ -146,6 +153,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
       expect(readFileSync(path.join(root, pendingPath), 'utf8')).toBe(foreign);
       await access.replaceAtomicAsync(pendingPath, digest(foreign), prepared.intent, 'restore test intent');
       const mutableRequest = { ...request, projectMappings: [...request.projectMappings] };
+
       const rehydrated = {
         resourceDigest: prepared.resourceDigest,
         projectIdentities: [...prepared.projectIdentities],
@@ -153,6 +161,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
         rootIdentity: prepared.rootIdentity,
         intent: prepared.intent,
       };
+
       await Promise.resolve(
         expect(
           Promise.resolve().then(() =>
@@ -187,6 +196,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
       expect(readFileSync(path.join(root, finished.receipt), 'utf8')).toBe(receipt);
       expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(clean);
     });
+
     if (!expired) throw new Error('Proof was not captured');
     await Promise.resolve(
       expect(
@@ -216,33 +226,40 @@ test(
   'v2 preparation adopts exact preserved bytes into the fresh initialization receipt',
   async () => {
     const startedAt = performance.now();
+
     const assertWithinBudget = () => {
       if (performance.now() - startedAt >= preservedPreparationTimeoutMs)
         throw new Error('Preserved preparation fixture exceeded its 30000ms whole-case budget');
     };
+
     let allocatedRoot: string | undefined;
     let failed = false;
     let bodyError: unknown;
+
     try {
       assertWithinBudget();
       allocatedRoot = mkdtempSync(path.join(tmpdir(), 'vida-clean-preserved-'));
       console.error('Allocated v2 preservation fixture: ' + allocatedRoot);
       assertWithinBudget();
       const root = realpathSync(allocatedRoot);
+
       const request = {
         projectRoot: root,
         repository: 'prepared-repo',
         projectMappings: ['agent=agent', 'codex=codex', 'powers=powers'],
         executorModel: 'gpt-6.2-sol',
       };
+
       const sidecar = Buffer.from('project-owned sidecar bytes\n', 'utf8');
       const originalRoot = path.join(root, 'before-archive');
       mkdirSync(originalRoot);
+
       for (const directory of ['.agent', 'agent', 'codex', 'powers']) {
         assertWithinBudget();
         mkdirSync(path.join(root, directory));
         mkdirSync(path.join(originalRoot, directory));
       }
+
       await initializeProject({
         projectRoot: originalRoot,
         repository: request.repository,
@@ -251,6 +268,7 @@ test(
       const configName = 'agent-runtime.config.v1.yaml';
       const configPath = path.join(root, configName);
       const originalConfig = parseRuntimeConfigYaml(readFileSync(path.join(originalRoot, configName), 'utf8'));
+
       const archiveConfig = Buffer.from(
         stringify({
           ...originalConfig,
@@ -259,6 +277,7 @@ test(
           ),
         }),
       );
+
       writeFileSync(configPath, archiveConfig);
       assertWithinBudget();
       writeFileSync(path.join(root, 'AGENT.sidecar.md'), sidecar);
@@ -266,6 +285,7 @@ test(
       const access = requireSafeRepositoryAccess(root);
       assertWithinBudget();
       const identity = access.observeFileIdentity?.('AGENT.sidecar.md', 'test preserved sidecar');
+
       if (!identity) throw new Error('verified capture is unavailable');
       assertWithinBudget();
       const operationId = randomUUID();
@@ -277,8 +297,10 @@ test(
       const archiveTarget = archiveRoot + '/' + configName;
       const archivePath = path.join(root, archiveTarget);
       const archiveIdentity = access.observeFileIdentity?.(configName, 'test archived configuration');
+
       if (!archiveIdentity) throw new Error('archived configuration identity is unavailable');
       renameSync(configPath, archivePath);
+
       const operation = sealCleanInitializationOperationV2({
         schema: 'ConsumerCleanInitializationOperation/v2',
         version: 2,
@@ -327,6 +349,7 @@ test(
         prepared: null,
         initialization: 'not-started',
       });
+
       const preserved = operation.preserved.map(({ type, path: file, identity: fileIdentity, size, sha256 }) => ({
         type,
         path: file,
@@ -334,6 +357,7 @@ test(
         size,
         sha256,
       }));
+
       const clean = JSON.stringify({ ...operation, preserved }) + '\n';
       assertWithinBudget();
       writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
@@ -342,10 +366,12 @@ test(
         assertWithinBudget();
         const prepared = prepareInitializationUnderAdmission(proof, request, digest(clean));
         assertWithinBudget();
+
         const receipt = JSON.parse(prepared.intent) as {
           provenance: string;
           templates: Array<{ output: string; output_sha256: string }>;
         };
+
         expect(receipt.provenance).toBe('adopted_existing');
         expect(receipt.templates.find((entry) => entry.output === 'AGENT.sidecar.md')?.output_sha256).toBe(
           digest(sidecar),
@@ -357,6 +383,7 @@ test(
           'consumer-clean-initialization.pending.v1.json',
         ]);
         assertWithinBudget();
+
         const issued = {
           ...Object.fromEntries(Object.entries(operation).filter(([key]) => key !== 'binding')),
           phase: 'initializing',
@@ -369,6 +396,7 @@ test(
           },
           initialization: 'issued',
         };
+
         const issuedBytes = JSON.stringify({ ...sealCleanInitializationOperationV2(issued), preserved }) + '\n';
         const issuedDigest = digest(issuedBytes);
         await access.replaceAtomicAsync(
@@ -383,43 +411,59 @@ test(
         let archiveParses = 0;
         const attemptedWrites: { target: string; reads: number }[] = [];
         const observe = repositoryAccess.repositoryReadOnlyObservation;
+
         const observationSpy = spyOn(repositoryAccess, 'repositoryReadOnlyObservation').mockImplementation((owner) => {
           const observation = observe(owner);
+
           if (owner.repository_root !== root) return observation;
+
           return {
             ...observation,
             readBytes: (target, label) => {
               if (target === CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH) journalReads++;
+
               if (target === archiveTarget) archiveReads++;
+
               return observation.readBytes(target, label);
             },
           };
         });
+
         const parseConfig = runtimeConfig.parseRuntimeConfigYaml;
         const archiveText = archiveConfig.toString('utf8');
+
         const parserSpy = spyOn(runtimeConfig, 'parseRuntimeConfigYaml').mockImplementation((text) => {
           if (text === archiveText) archiveParses++;
+
           return parseConfig(text);
         });
+
         const realAccess = repositoryAccess.requireSafeRepositoryAccess;
+
         const writerSpy = spyOn(repositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
           const owner = realAccess(directory);
+
           if (owner.repository_root !== root) return owner;
+
           return {
             ...owner,
             prepareExclusiveCreation: async () => {
               const creator = await owner.prepareExclusiveCreation();
+
               return {
                 ...creator,
                 writeExclusive: async (target, bytes, label) => {
                   attemptedWrites.push({ target, reads: journalReads });
+
                   if (target === configName) throw new Error('Fixture interrupted before writing configuration');
+
                   return creator.writeExclusive(target, bytes, label);
                 },
               };
             },
           };
         });
+
         try {
           await expectRejection(
             finishPreparedInitializationUnderAdmission(proof, request, prepared, issuedDigest),
@@ -430,6 +474,7 @@ test(
           parserSpy.mockRestore();
           observationSpy.mockRestore();
         }
+
         const firstOutput = readFileSync(path.join(root, 'AGENTS.md'));
         expect(attemptedWrites.map(({ target }) => target)).toEqual([pendingPath, 'AGENTS.md', configName]);
         expect(existsSync(configPath)).toBe(false);
@@ -438,6 +483,7 @@ test(
         const changedArchive = Buffer.from(archiveConfig);
         changedArchive[0] = changedArchive[0]! ^ 1;
         writeFileSync(archivePath, changedArchive);
+
         try {
           await Promise.resolve(
             expect(finishPreparedInitializationUnderAdmission(proof, request, prepared, issuedDigest)).rejects.toThrow(
@@ -450,6 +496,7 @@ test(
         } finally {
           writeFileSync(archivePath, archiveConfig);
         }
+
         assertWithinBudget();
         const result = await finishPreparedInitializationUnderAdmission(proof, request, prepared, issuedDigest);
         expect(result.status).toBe('resumed_initialization');
@@ -464,11 +511,13 @@ test(
         expect(readFileSync(path.join(root, 'AGENTS.md'))).toEqual(firstOutput);
         expect(access.observeFileIdentity?.('AGENT.sidecar.md', 'test preserved sidecar')).toBe(identity);
         expect(existsSync(path.join(root, pendingPath))).toBe(false);
+
         const completed = sealCleanInitializationOperationV2({
           ...issued,
           phase: 'complete',
           initialization: 'completed',
         });
+
         const completedBytes = JSON.stringify({ ...completed, preserved }) + '\n';
         await access.replaceAtomicAsync(
           CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
@@ -481,6 +530,7 @@ test(
         expect(retried).toEqual({ ...result, status: 'already_completed' });
         expect(readFileSync(path.join(root, result.receipt), 'utf8')).toBe(prepared.intent);
         expect(readFileSync(path.join(root, 'AGENT.sidecar.md'))).toEqual(sidecar);
+
         for (const drift of [
           {
             target: CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
@@ -497,17 +547,22 @@ test(
         ]) {
           const file = path.join(root, drift.target);
           let reads = 0;
+
           const driftSpy = spyOn(repositoryAccess, 'repositoryReadOnlyObservation').mockImplementation((owner) => {
             const observation = observe(owner);
+
             if (owner.repository_root !== root) return observation;
+
             return {
               ...observation,
               readBytes: (target, label) => {
                 if (target === drift.target && ++reads === 2) writeFileSync(file, drift.changed);
+
                 return observation.readBytes(target, label);
               },
             };
           });
+
           try {
             await expectRejection(
               finishPreparedInitializationUnderAdmission(proof, request, prepared, completedDigest),
@@ -522,6 +577,7 @@ test(
             writeFileSync(file, drift.original);
           }
         }
+
         expect(attemptedWrites.slice(1).map(({ reads }, index) => reads - attemptedWrites[index]!.reads)).toEqual([
           1, 1,
         ]);
@@ -537,13 +593,18 @@ test(
     } finally {
       if (allocatedRoot !== undefined) console.error('Retained v2 preservation fixture: ' + allocatedRoot);
     }
+
     const elapsedMs = performance.now() - startedAt;
+
     const budgetError =
       elapsedMs >= preservedPreparationTimeoutMs
         ? new Error('Preserved preparation fixture completed after its 30000ms budget: ' + elapsedMs.toFixed(3) + 'ms')
         : undefined;
+
     if (failed && budgetError) throw new AggregateError([bodyError, budgetError], 'Fixture body and budget failed');
+
     if (failed) throw bodyError;
+
     if (budgetError) throw budgetError;
   },
   preservedPreparationTimeoutMs,

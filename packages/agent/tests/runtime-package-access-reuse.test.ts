@@ -19,6 +19,7 @@ test('one admission operation reuses its checked runtime package access for inve
   let accessSpy: Mock<typeof safeRepositoryAccess.requireSafeRepositoryAccess> | undefined;
   let packageAccessSpy: Mock<typeof runtimeConfig.runtimePackageAccess> | undefined;
   let success = false;
+
   try {
     const input = fixture.prepare('runtime-access-reuse', 'user:runtime-access-reuse');
     input.intakePath = '.agent/work/runtime-access-reuse/raw-intake.json';
@@ -41,6 +42,7 @@ test('one admission operation reuses its checked runtime package access for inve
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
     accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       if (path.resolve(root) === packageRoot) packageAccesses.push(root);
+
       return original(root);
     });
     const originalPackageAccess = runtimeConfig.runtimePackageAccess;
@@ -52,39 +54,49 @@ test('one admission operation reuses its checked runtime package access for inve
       // the original independent access-reuse count instead of pre-caching it.
       const nativePackageAccess = originalPackageAccess();
       const originalVerifiedRead = nativePackageAccess.readVerifiedCaptureBytes;
+
       if (!originalVerifiedRead) throw new Error('Admission requires the verified package-byte reader');
+
       return {
         ...nativePackageAccess,
         readBytes(target: string, label: string): Buffer {
           if (target === schemaPath) rawSchemaReads += 1;
+
           return nativePackageAccess.readBytes.call(nativePackageAccess, target, label);
         },
         readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
           const bytes = originalVerifiedRead.call(nativePackageAccess, target, label, maxBytes);
+
           if (target === schemaPath) verifiedSchemaReads.push(Buffer.from(bytes));
+
           return bytes;
         },
       };
     });
     let admitted: ReturnType<typeof fixture.admit>;
+
     try {
       admitted = fixture.admit(input);
     } finally {
       packageAccessSpy.mockRestore();
       packageAccessSpy = undefined;
     }
+
     expect(packageAccesses).toHaveLength(1);
     const work = admitted.host.work;
+
     if (!work) throw new Error('admitted fixture has no work');
     expect(rawSchemaReads).toBe(0);
     // The schema digest comes from the same full verified runtime snapshot, without a cache;
     // the later assertAdmittedRuntimeCodeCurrent call remains a separate freshness fence.
     expect(verifiedSchemaReads).toHaveLength(1);
     const capturedSchema = verifiedSchemaReads[0];
+
     if (!capturedSchema) throw new Error('Admission did not capture its package schema');
     const schemaDigest = createHash('sha256').update(capturedSchema).digest('hex');
     expect(verifiedSchemaReads.every((bytes) => bytes.equals(capturedSchema))).toBe(true);
     expect(work.binding.schema_digest).toBe(schemaDigest);
+
     const identity = {
       repository_id: work.binding.repository_id,
       project_ids: work.binding.project_ids,
@@ -106,6 +118,7 @@ test('admission denies missing captured schema after its original cutoff without
   const fixture = createAutomaticWorkAdmissionFixture(false, true);
   let pathsSpy: Mock<typeof runtimeConfig.runtimePackageCodePaths> | undefined;
   let success = false;
+
   try {
     const input = fixture.prepare('missing-runtime-schema', 'user:missing-runtime-schema');
     // Admission deliberately retains this rollback cutoff before fallible scope/schema preparation.
@@ -116,9 +129,11 @@ test('admission denies missing captured schema after its original cutoff without
       scopePath: input.scopePath,
       acceptancePath: input.acceptancePath,
     });
+
     const before = snapshotFixtureDatabase(fixture.database),
       originalPaths = runtimeConfig.runtimePackageCodePaths,
       schemaPath = input.config.runtime.bundle + '/schemas/agent-runtime-config.v1.schema.json';
+
     pathsSpy = spyOn(runtimeConfig, 'runtimePackageCodePaths').mockImplementation((bundle, access) =>
       originalPaths(bundle, access).filter((entry) => entry !== schemaPath),
     );
@@ -141,14 +156,17 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
   const nativeAccess = runtimeConfig.runtimePackageAccess();
   const originalReadBytes = nativeAccess.readBytes;
   const originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
+
   const malformedSchema = Buffer.from(
     '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","$comment":"bad-valid"}',
   );
+
   const malformedMarker = Buffer.from('bad-valid');
   malformedSchema[malformedSchema.indexOf(malformedMarker) + 4] = 0xff;
   let rawReads = 0;
   let verifiedReads = 0;
   let contextCallsAtSchema: number | undefined;
+
   try {
     const input = fixture.prepare('renew-schema-test', 'user:renew-schema-test', 'fixture-session');
     input.intakePath = '.agent/work/renew-schema-test/raw-intake.json';
@@ -169,6 +187,7 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
     const admitted = fixture.admit(input);
     await bindControlledRuntimeInitialization(fixture.root, fixture.config, fixture.store);
     const work = admitted.host.work;
+
     if (!work) throw new Error('admitted fixture has no work');
     const before = snapshotFixtureDatabase(fixture.database);
     accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
@@ -176,17 +195,22 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
       readBytes(target: string, label: string): Buffer {
         if (target === 'schemas/implementation-scope.v1.schema.json' && label === 'renew scope schema') {
           rawReads += 1;
+
           return Buffer.from(malformedSchema);
         }
+
         return originalReadBytes.call(nativeAccess, target, label);
       },
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         if (target === 'schemas/implementation-scope.v1.schema.json' && label === 'renew scope schema') {
           verifiedReads += 1;
           contextCallsAtSchema = contextSpy?.mock.calls.length;
+
           return Buffer.from(malformedSchema);
         }
+
         if (originalVerifiedRead) return originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
+
         return originalReadBytes.call(nativeAccess, target, label);
       },
     }));
@@ -232,6 +256,7 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
     );
     expect(verifiedReads).toBe(1);
     expect(rawReads).toBe(0);
+
     if (contextCallsAtSchema === undefined) throw new Error('Renewal schema boundary was not observed.');
     expect(contextSpy.mock.calls.length).toBe(contextCallsAtSchema);
     expect(snapshotFixtureDatabase(fixture.database)).toEqual(before);
@@ -262,6 +287,7 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
     const originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
     let rawReads = 0;
     const verifiedSchemaReads: Buffer[] = [];
+
     try {
       if (!originalVerifiedRead) throw new Error('Lease renewal requires the native verified package-byte reader');
       const input = fixture.prepare('renew-runtime-schema-test', 'user:renew-runtime-schema-test', 'fixture-session');
@@ -283,6 +309,7 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       );
       const admitted = admitLocalSessionWork(input);
       await bindControlledRuntimeInitialization(fixture.root, fixture.config, fixture.store);
+
       const ledgerOwner = new MastraSessionLedger(
         fixture.database,
         fixture.store.workspaceId,
@@ -290,6 +317,7 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
         fixture.root,
         fixture.store,
       );
+
       bridge = await MastraSessionBridge.open({
         repositoryRoot: fixture.root,
         config: fixture.config,
@@ -302,26 +330,34 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       });
       await bridge.start(admitted.source);
       const initial = admitted.host.work;
+
       if (!initial) throw new Error('admitted fixture has no work');
+
       const identity = {
         repository_id: initial.binding.repository_id,
         project_ids: initial.binding.project_ids,
         integrations_digest: initial.binding.integrations_digest,
         work_id: input.context.work_id,
       };
+
       const before = fixture.store.readHostStateSnapshot(identity),
         journal = fixture.store.readWorkSessionJournal(identity),
         work = before.work,
         ledger = before.ledger;
+
       if (!work?.lease || !before.workVersion || !before.ledgerVersion || !journal || !ledger)
         throw new Error('Renewal fixture has no current lease, Host CAS versions, or journal version');
       const nativeQuery = fixture.database.query.bind(fixture.database);
       let runtimeHostReads = 0;
+
       const observedQuery: typeof fixture.database.query = (sql) => {
         if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) runtimeHostReads++;
+
         return nativeQuery(sql);
       };
+
       const querySpy = spyOn(fixture.database, 'query').mockImplementation(observedQuery);
+
       try {
         expect(assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity).native_session_handle).toBe(
           input.nativeSessionHandle,
@@ -329,12 +365,16 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       } finally {
         querySpy.mockRestore();
       }
+
       expect(runtimeHostReads).toBe(4);
+
       const ticketBefore = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
         claimBefore = ledger.claims.find(
           (claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active',
         );
+
       if (!ticketBefore || !claimBefore) throw new Error('Renewal fixture has no current ticket and active claim');
+
       const sourceBefore = snapshotDeclaredSources(safeRepositoryAccess.requireSafeRepositoryAccess(fixture.root), [
         'AGENT.sidecar.md',
       ]);
@@ -343,15 +383,19 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
         ...nativeAccess,
         readBytes(target: string, label: string): Buffer {
           if (target === 'schemas/agent-runtime-config.v1.schema.json') rawReads += 1;
+
           return originalReadBytes.call(nativeAccess, target, label);
         },
         readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
           const bytes = originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
+
           if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'lease renewal schema')
             verifiedSchemaReads.push(Buffer.from(bytes));
+
           return bytes;
         },
       }));
+
       const result = await run([
         '--project-root',
         fixture.root,
@@ -392,16 +436,20 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       expect(result.status).toBe('inspected');
       expect(verifiedSchemaReads).toHaveLength(1);
       const verifiedSchemaBytes = verifiedSchemaReads[0];
+
       if (!verifiedSchemaBytes) throw new Error('Late renewal schema bytes were not observed');
       expect(createHash('sha256').update(verifiedSchemaBytes).digest('hex')).toBe(work.binding.schema_digest);
       expect(rawReads).toBe(0);
+
       const after = fixture.store.readHostStateSnapshot(identity),
         renewed = after.work?.lease,
         renewedTicket = after.ledger?.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
         renewedClaim = after.ledger?.claims.find(
           (claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active',
         );
+
       expect(renewed).toEqual(work.lease);
+
       if (!renewedTicket?.expires_at || !renewedClaim) throw new Error('Renewal has no ticket expiry or active claim');
       expect(renewedClaim.lease_expires_at).toBe(renewedTicket.expires_at);
       expect(Date.parse(renewedTicket?.expires_at ?? '')).toBeGreaterThan(Date.parse(ticketBefore.expires_at ?? ''));
@@ -422,22 +470,26 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       bodyError = error;
     } finally {
       accessSpy?.mockRestore();
+
       try {
         await bridge?.close();
       } catch (error) {
         cleanupErrors.push(error);
       }
+
       try {
         fixture.close({ retainRoot: !success || cleanupErrors.length > 0 || performance.now() >= deadlineAt });
       } catch (error) {
         cleanupErrors.push(error);
       }
     }
+
     if (cleanupErrors.length > 0)
       throw new AggregateError(
         success ? cleanupErrors : [bodyError, ...cleanupErrors],
         'Renewal fixture cleanup failed',
       );
+
     if (!success) throw bodyError;
   },
   realProducerRenewalTimeoutMs,
@@ -449,6 +501,7 @@ function snapshotFixtureDatabase(
   const tables = database
     .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all();
+
   return tables.map(({ name }) => ({
     name,
     rows: database.query(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all(),

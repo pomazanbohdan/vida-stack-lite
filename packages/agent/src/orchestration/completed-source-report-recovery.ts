@@ -16,6 +16,7 @@ import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 
 const hashPattern = /^[a-f0-9]{64}$/;
+
 const requestKeys = [
   'schema',
   'identity',
@@ -61,6 +62,7 @@ const requestKeys = [
   'terminalCallerObservationRef',
   'terminalCommandReceiptRef',
 ] as const;
+
 const verifiedKeys = [
   'schema',
   'terminal',
@@ -70,6 +72,7 @@ const verifiedKeys = [
   'systemUpdate',
   'nativeSelfAttestationDigest',
 ] as const;
+
 const terminalKeys = [
   'ownerId',
   'ownerThreadId',
@@ -88,6 +91,7 @@ const terminalKeys = [
   'sourceDiffDigest',
   'reportSourcePaths',
 ] as const;
+
 const sourceKeys = [
   'reservationDigest',
   'authorizationDigest',
@@ -97,8 +101,10 @@ const sourceKeys = [
   'diffRef',
   'changedPaths',
 ] as const;
+
 const runtimeKeys = ['codeDigest', 'codePaths', 'manifestRef', 'manifestDigest', 'installRef'] as const;
 const systemUpdateKeys = ['ref', 'operationId'] as const;
+
 const recordKeys = [
   'schema',
   'identity',
@@ -126,6 +132,7 @@ const recordKeys = [
   'runtime_acceptance',
   'status',
 ] as const;
+
 const receiptKeys = [
   'schema',
   'identity',
@@ -148,6 +155,7 @@ const receiptKeys = [
 function requireRecovery(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('completed Source report recovery: ' + message);
 }
+
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
@@ -155,12 +163,14 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
     Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key as never))
   );
 }
+
 function exactEnvelope(
   value: unknown,
   keys: readonly string[],
   label: string,
 ): asserts value is Record<string, unknown> {
   requireRecovery(exactKeys(value, keys), `${label} fields differ`);
+
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireRecovery(
@@ -172,9 +182,11 @@ function exactEnvelope(
     );
   }
 }
+
 function hash(value: unknown): value is string {
   return typeof value === 'string' && hashPattern.test(value);
 }
+
 function text(value: unknown, maximum = 4096): value is string {
   return (
     typeof value === 'string' &&
@@ -184,6 +196,7 @@ function text(value: unknown, maximum = 4096): value is string {
     !/\p{Cc}/u.test(value)
   );
 }
+
 function stateVersion(value: unknown): value is StateVersion {
   return (
     exactKeys(value, ['revision', 'digest']) &&
@@ -192,6 +205,7 @@ function stateVersion(value: unknown): value is StateVersion {
     hash((value as StateVersion).digest)
   );
 }
+
 function same(left: unknown, right: unknown, encode = canonicalJsonDigest): boolean {
   try {
     return encode(left) === encode(right);
@@ -199,9 +213,11 @@ function same(left: unknown, right: unknown, encode = canonicalJsonDigest): bool
     return false;
   }
 }
+
 function validIdentity(value: unknown): value is WorkIdentity {
   if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
   const identity = value as WorkIdentity;
+
   return (
     text(identity.repository_id, 256) &&
     Array.isArray(identity.project_ids) &&
@@ -213,6 +229,7 @@ function validIdentity(value: unknown): value is WorkIdentity {
     text(identity.work_id, 256)
   );
 }
+
 function canonicalPaths(value: unknown, maximumCount: number): value is readonly string[] {
   return (
     Array.isArray(value) &&
@@ -236,12 +253,15 @@ function canonicalPaths(value: unknown, maximumCount: number): value is readonly
     )
   );
 }
+
 function runtimePaths(value: unknown): value is readonly string[] {
   return canonicalPaths(value, 4096);
 }
+
 function sourcePaths(value: unknown): value is readonly string[] {
   return canonicalPaths(value, 512);
 }
+
 function equalsWorkIdentity(work: WorkState, identity: WorkIdentity): boolean {
   return (
     work.binding.repository_id === identity.repository_id &&
@@ -250,6 +270,7 @@ function equalsWorkIdentity(work: WorkState, identity: WorkIdentity): boolean {
     work.binding.lifecycle_work_id === identity.work_id
   );
 }
+
 function workIdentityCore(work: Pick<WorkState, 'binding' | 'lifecycle'>): Record<string, unknown> {
   const result = { ...work } as unknown as Record<string, unknown>;
   delete result.revision;
@@ -264,8 +285,10 @@ function workIdentityCore(work: Pick<WorkState, 'binding' | 'lifecycle'>): Recor
   delete config.runtime_code_digest;
   lifecycle.config_binding = config;
   result.lifecycle = lifecycle;
+
   return result;
 }
+
 function recoveryWorkDescendantCore(work: WorkState): Record<string, unknown> {
   const lifecycle = { ...work.lifecycle } as unknown as Record<string, unknown>;
   delete lifecycle.revision;
@@ -277,6 +300,7 @@ function recoveryWorkDescendantCore(work: WorkState): Record<string, unknown> {
   const configBinding = { ...work.lifecycle.config_binding } as unknown as Record<string, unknown>;
   delete configBinding.runtime_code_digest;
   lifecycle.config_binding = configBinding;
+
   return {
     schema: work.schema,
     workspace_id: work.workspace_id,
@@ -289,17 +313,21 @@ function recoveryWorkDescendantCore(work: WorkState): Record<string, unknown> {
     artifacts: work.artifacts,
   };
 }
+
 function preservesAttemptPrefix(ancestor: WorkState, descendant: WorkState): boolean {
   const prefix = ancestor.execution.assignment_attempts,
     current = descendant.execution.assignment_attempts;
+
   return current.length >= prefix.length && prefix.every((attempt, index) => same(attempt, current[index]));
 }
+
 function recoveryExecutionTicketMatches(
   ticket: unknown,
   request: CompletedSourceReportRecoveryRequest,
   source: CoordinationTicket,
 ): ticket is CoordinationTicket {
   const resource = `execution:${request.identity.work_id}`;
+
   return (
     isPlainRecord(ticket) &&
     ticket.schema === 'CoordinationTicket/v1' &&
@@ -320,6 +348,7 @@ function recoveryExecutionTicketMatches(
     ticket.generation > 0
   );
 }
+
 function recoveryExecutionClaimMatches(
   claim: unknown,
   ticket: CoordinationTicket,
@@ -337,6 +366,7 @@ function recoveryExecutionClaimMatches(
     same(claim.resources, [`execution:${request.identity.work_id}`])
   );
 }
+
 function validExpiredExecutionRebindChain(
   ledger: NonNullable<HostStateSnapshot['ledger']>,
   work: WorkState,
@@ -345,17 +375,24 @@ function validExpiredExecutionRebindChain(
   const request = record.request,
     workId = request.identity.work_id,
     resource = `execution:${workId}`;
+
   const predecessor = record.execution_ticket,
     predecessorClaim = record.execution_claim;
+
   const scopedRebinds = ledger.rebinds.filter((entry) => isPlainRecord(entry) && entry.work_id === workId);
+
   if (scopedRebinds.some((entry) => !Number.isSafeInteger(entry.to_ledger_revision))) return false;
+
   const recoveries = scopedRebinds.filter(
     (entry) => Number(entry.to_ledger_revision) > record.successor_ledger_version.revision,
   );
+
   let previousTicketId = predecessor.ticket_id,
     previousClaimId = predecessorClaim.claim_id;
+
   let previousGeneration = predecessor.generation;
   let previousRebindRevision = record.successor_ledger_version.revision;
+
   const expectedRebindKeys = [
     'schema',
     'rebind_id',
@@ -375,6 +412,7 @@ function validExpiredExecutionRebindChain(
     'to_ledger_revision',
     'created_at',
   ] as const;
+
   for (const rebind of recoveries) {
     if (
       !exactKeys(rebind, expectedRebindKeys) ||
@@ -403,6 +441,7 @@ function validExpiredExecutionRebindChain(
       return false;
     const oldTicket = ledger.tickets.find((entry) => entry.ticket_id === previousTicketId);
     const oldClaim = ledger.claims.find((entry) => entry.claim_id === previousClaimId);
+
     if (
       !oldTicket ||
       !recoveryExecutionTicketMatches(oldTicket, request, predecessor) ||
@@ -421,6 +460,7 @@ function validExpiredExecutionRebindChain(
       return false;
     const nextTicket = ledger.tickets.find((entry) => entry.ticket_id === rebind.ticket_id);
     const nextClaims = nextTicket ? ledger.claims.filter((entry) => nextTicket.claim_ids.includes(entry.claim_id)) : [];
+
     if (
       !nextTicket ||
       !recoveryExecutionTicketMatches(nextTicket, request, predecessor) ||
@@ -429,6 +469,7 @@ function validExpiredExecutionRebindChain(
     )
       return false;
     const nextClaim = nextClaims[0]!;
+
     if (nextTicket.status === 'active') {
       if (
         !same(nextTicket.active_resources, [resource]) ||
@@ -449,12 +490,16 @@ function validExpiredExecutionRebindChain(
     previousGeneration = nextTicket.generation;
     previousRebindRevision = Number(rebind.to_ledger_revision);
   }
+
   const currentLease = work.lease;
   const currentTicket = currentLease && ledger.tickets.find((entry) => entry.ticket_id === currentLease.ticket_id);
+
   const currentClaims = currentTicket
     ? ledger.claims.filter((entry) => currentTicket.claim_ids.includes(entry.claim_id) && entry.status === 'active')
     : [];
+
   const activeOwners = ledger.claims.filter((entry) => entry.status === 'active' && entry.resources.includes(resource));
+
   return Boolean(
     currentLease &&
     currentLease.ticket_id === previousTicketId &&
@@ -474,11 +519,13 @@ function validExpiredExecutionRebindChain(
     activeOwners[0]!.ticket_id === currentTicket.ticket_id,
   );
 }
+
 function exactCompletedItems(journal: MastraSessionLedgerState, actionId: string, issueId: string) {
   return [...journal.completed.flatMap((wave) => wave.items), ...journal.items].filter(
     (item) => item.request.action_id === actionId && item.issue_id === issueId && item.observation !== null,
   );
 }
+
 function checkJournal(
   value: unknown,
   identity: WorkIdentity,
@@ -591,6 +638,7 @@ export interface CompletedSourceReportRecoveryVerifiedCurrent {
   readonly systemUpdate: { readonly ref: string; readonly operationId: string };
   readonly nativeSelfAttestationDigest: string;
 }
+
 export interface CompletedSourceReportRecoveryState {
   readonly host: HostStateSnapshot;
   readonly journal: { readonly version: StateVersion; readonly state: MastraSessionLedgerState };
@@ -598,10 +646,12 @@ export interface CompletedSourceReportRecoveryState {
   readonly frontierReceipt: InitialSourceFrontierCodeRebindReceipt | null;
   readonly recoveryReceipt: CompletedSourceReportRecoveryReceipt | null;
 }
+
 export type CompletedSourceReportRecoveryVerifyCurrent = (
   request: CompletedSourceReportRecoveryRequest,
   state: CompletedSourceReportRecoveryState,
 ) => CompletedSourceReportRecoveryVerifiedCurrent;
+
 export interface CompletedSourceReportRecoveryRecord {
   readonly schema: 'CompletedSourceReportRecoveryRecord/v1';
   readonly identity: WorkIdentity;
@@ -629,6 +679,7 @@ export interface CompletedSourceReportRecoveryRecord {
   readonly runtime_acceptance: false;
   readonly status: 'completed_report_recovered';
 }
+
 export interface CompletedSourceReportRecoveryReceipt {
   readonly schema: 'CompletedSourceReportRecoveryReceipt/v1';
   readonly identity: WorkIdentity;
@@ -714,6 +765,7 @@ export function validateCompletedSourceReportRecoveryRequest(value: unknown): Co
     'request fields or bounds invalid',
   );
   checkJournal(r.nextJournal, r.identity, r.attempt);
+
   return r;
 }
 
@@ -769,6 +821,7 @@ export function validateCompletedSourceReportRecoveryVerifiedCurrent(
       p.nativeSelfAttestationDigest === r.nativeSelfAttestationDigest,
     'verified terminal, source, native, or update proof differs from request',
   );
+
   return p;
 }
 
@@ -800,9 +853,11 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
       !executionTicket.exclusive_resources.some((entry) => entry.startsWith('file:')),
     'successor ticket is not execution-only',
   );
+
   const priorAttempt = priorWork.execution.assignment_attempts.find(
     (entry) => entry.attempt_id === request.hostAttemptId,
   );
+
   requireRecovery(
     priorAttempt?.status === 'started' &&
       priorAttempt.result === null &&
@@ -826,6 +881,7 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
       completedAttempt.result_digest === request.reportDigest,
     'completed attempt does not carry the exact Journal report',
   );
+
   const successor: WorkState = {
     ...priorWork,
     revision: priorWork.revision + 2,
@@ -851,6 +907,7 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
       config_binding: { ...priorWork.lifecycle.config_binding, runtime_code_digest: request.currentRuntimeCodeDigest },
     },
   };
+
   const priorAfterCompletion = {
     ...priorWork,
     execution: {
@@ -860,10 +917,12 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
       ),
     },
   };
+
   requireRecovery(
     same(workIdentityCore(priorAfterCompletion), workIdentityCore(successor)),
     'successor Work changed beyond the exact completed attempt, runtime binding, lease, and revisions',
   );
+
   return freezeJsonValue(successor);
 }
 
@@ -875,21 +934,28 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
   validateCompletedSourceReportRecoveryVerifiedCurrent(record.verified_current, request);
   const priorWorkRecord = isPlainRecord(record.prior_work) ? record.prior_work : null;
   const priorExecution = priorWorkRecord && isPlainRecord(priorWorkRecord.execution) ? priorWorkRecord.execution : null;
+
   const priorAttempts: readonly unknown[] =
     priorExecution && Array.isArray(priorExecution.assignment_attempts) ? priorExecution.assignment_attempts : [];
+
   const successorWorkRecord = isPlainRecord(record.successor_work) ? record.successor_work : null;
+
   const successorExecution =
     successorWorkRecord && isPlainRecord(successorWorkRecord.execution) ? successorWorkRecord.execution : null;
+
   const successorAttempts: readonly unknown[] =
     successorExecution && Array.isArray(successorExecution.assignment_attempts)
       ? successorExecution.assignment_attempts
       : [];
+
   const priorAttempt = priorAttempts.find(
     (entry) => isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId,
   ) as AssignmentAttempt | undefined;
+
   const completedInSuccessor = successorAttempts.find(
     (entry) => isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId,
   ) as AssignmentAttempt | undefined;
+
   const priorAfterCompletion =
     priorWorkRecord && priorExecution
       ? {
@@ -902,6 +968,7 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
           },
         }
       : null;
+
   checkJournal(record.prior_journal, request.identity, request.attempt);
   checkJournal(record.successor_journal, request.identity, request.attempt);
   requireRecovery(priorAfterCompletion !== null, 'completed Source recovery preimage is missing');
@@ -1003,6 +1070,7 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
       ),
     'successor Journal does not preserve its completed prefix',
   );
+
   const oldAuth = record.prior_work.lifecycle.references.filter(
     (ref) =>
       ref.kind === 'execution_approval' &&
@@ -1010,14 +1078,17 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
       ref.decision === 'approved' &&
       ref.disposition === 'current',
   );
+
   requireRecovery(
     oldAuth.length === 1 && oldAuth[0]!.sha256 === request.originalSourceAuthorizationDigest,
     'original Source authorization digest differs',
   );
+
   const changes =
     record.prior_journal.source_scope && record.successor_journal.source_scope
       ? compareScopedSourceSnapshots(record.prior_journal.source_scope, record.successor_journal.source_scope)
       : null;
+
   requireRecovery(
     changes !== null &&
       record.prior_journal.source_scope!.digest === request.originalSourceScopeDigest &&
@@ -1030,6 +1101,7 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
       canonicalJsonDigest(items[0]!.host_reservation) === request.sourceReservationDigest,
     'retained source authorization, reservation, or exact diff digest differs',
   );
+
   return record;
 }
 
@@ -1061,12 +1133,16 @@ export function validateCompletedSourceReportRecoveryReceipt(value: unknown): Co
       receipt.runtime_acceptance === false,
     'outer receipt differs from its immutable record',
   );
+
   return receipt;
 }
+
 export function snapshotCompletedSourceReportRecoveryReceipt(value: unknown): CompletedSourceReportRecoveryReceipt {
   const snapshot: unknown = JSON.parse(completedSourceReportRecoveryReceiptJson(value));
+
   return freezeJsonValue(validateCompletedSourceReportRecoveryReceipt(snapshot));
 }
+
 export function readCompletedSourceReportRecoveryReceiptRecord(
   payload: string,
   expectedDigest: string,
@@ -1080,6 +1156,7 @@ export function readCompletedSourceReportRecoveryReceiptRecord(
     createHash('sha256').update(completedSourceReportRecoveryReceiptJson(value)).digest('hex') === expectedDigest,
     'stored recovery receipt integrity differs',
   );
+
   return validateCompletedSourceReportRecoveryReceipt(value);
 }
 
@@ -1090,6 +1167,7 @@ export function isAcceptedCompletedSourceWave(
   receipt: CompletedSourceReportRecoveryReceipt | null | undefined,
 ): boolean {
   const item = journal.items[0];
+
   return Boolean(
     receipt &&
     journal.research_wave_exposure === undefined &&
@@ -1109,6 +1187,7 @@ export function validateCompletedSourceReportRecoveryLineage(
   state: CompletedSourceReportRecoveryState,
 ): CompletedSourceReportRecoveryReceipt {
   const receipt = validateCompletedSourceReportRecoveryReceipt(state.recoveryReceipt);
+
   if (state.host.work && state.host.runtimeCodeContinuations?.length)
     state = {
       ...state,
@@ -1121,8 +1200,10 @@ export function validateCompletedSourceReportRecoveryLineage(
         ),
       },
     };
+
   const record = receipt.record,
     request = record.request;
+
   requireRecovery(
     state.host.work &&
       state.host.ledger &&
@@ -1169,6 +1250,7 @@ export function validateCompletedSourceReportRecoveryLineage(
     'current Work/Journal is not a descendant of the recovery afterimage',
   );
   const frontier = state.frontierReceipt;
+
   if (request.frontierReceiptId === null) {
     requireRecovery(
       frontier === null &&
@@ -1189,6 +1271,7 @@ export function validateCompletedSourceReportRecoveryLineage(
       'frontier receipt does not precede the completed report recovery',
     );
   }
+
   const items = exactCompletedItems(state.journal.state, request.actionId, request.issueId);
   requireRecovery(
     items.length === 1 &&
@@ -1205,6 +1288,7 @@ export function validateCompletedSourceReportRecoveryLineage(
     validExpiredExecutionRebindChain(state.host.ledger, state.host.work, record),
     'current Work does not hold the retained execution-only claim',
   );
+
   return receipt;
 }
 

@@ -23,6 +23,7 @@ export function requireRunnableMutationPartition(
 ): MutationPartition {
   const matches = partitions.filter((partition) => partition.name === name);
   const partition = matches[0];
+
   if (
     matches.length !== 1 ||
     !partition ||
@@ -33,6 +34,7 @@ export function requireRunnableMutationPartition(
     !mutationPartitionSources(partition).length
   )
     throw new Error('Mutation pilot requires exactly one declared runnable partition.');
+
   return partition;
 }
 
@@ -53,13 +55,18 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
     strict: true,
     allowPositionals: false,
   });
+
   const finite = (raw: string | undefined) => {
     const number = Number(raw);
+
     if (!Number.isSafeInteger(number) || number < 1 || number > 128 || String(number) !== raw)
       throw new Error('Mutation batch bounds must be integers from1 through128.');
+
     return number;
   };
+
   const partition = requireRunnableMutationPartition(values.contour, partitions);
+
   if (partition.environment !== 'main' && partition.environment !== 'bun')
     throw new Error('Native mutation batch pilot currently supports main and Bun contours only.');
   const batchSize = finite(values['batch-size']);
@@ -69,8 +76,10 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
   const diagnosticMutantIds = values['diagnostic-mutant-ids']?.split(',');
   const perTestCapture = values['capture-per-test-diagnostic'] === true ? ('diagnostic-v2' as const) : undefined;
   const isolatedWorkers = values['isolated-workers'] === true;
+
   if (values.workers !== undefined && (!isolatedWorkers || !['2', '4'].includes(values.workers)))
     throw new Error('Worker count requires isolated workers and must be exactly 2 or 4.');
+
   if (
     isolatedWorkers &&
     (perTestCapture !== undefined ||
@@ -88,17 +97,22 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
     throw new Error(
       'Isolated workers require a reviewed contour, without capture or ID selectors. Complete admission still requires the full current universe and unchanged native proof gates.',
     );
+
   if (partition.name === 'bun-project-upgrade-storage-admission' && values.workers === '4')
     throw new Error('Storage admission isolated workers are bounded to two workers.');
+
   if (perTestCapture !== undefined && admitComplete)
     throw new Error('Per-test diagnostic capture cannot use complete admission.');
+
   if (perTestCapture !== undefined && (diagnosticMutantId !== undefined || diagnosticMutantIds !== undefined))
     throw new Error('Per-test diagnostic capture runs only the complete baseline, without mutant selection.');
+
   if (
     diagnosticMutantId !== undefined &&
     (!diagnosticMutantId || diagnosticMutantId.length > 200 || batchSize !== 1 || maxBatches !== 1 || admitComplete)
   )
     throw new Error('Targeted diagnostics require one mutant, one batch and no complete admission.');
+
   if (
     diagnosticMutantIds !== undefined &&
     (diagnosticMutantId !== undefined || batchSize !== 1 || maxBatches !== 1 || admitComplete)
@@ -106,7 +120,9 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
     throw new Error(
       'Targeted diagnostic sets require 1 through 32 unique IDs, singleton batches and no complete admission.',
     );
+
   if (diagnosticMutantIds !== undefined) nativeDiagnosticIdSet(diagnosticMutantIds);
+
   return {
     partition,
     batchSize,
@@ -125,8 +141,10 @@ export function nativeDiagnosticIdSet(diagnosticMutantIds: readonly string[]): S
   if (diagnosticMutantIds.length < 1 || diagnosticMutantIds.length > 32)
     throw new Error('Targeted diagnostic sets require 1 through 32 IDs.');
   const wanted = new Set(diagnosticMutantIds);
+
   if (wanted.size !== diagnosticMutantIds.length || diagnosticMutantIds.some((id) => !id || id.length > 200))
     throw new Error('Targeted diagnostic set IDs must be unique nonempty tokens up to 200 characters.');
+
   return wanted;
 }
 
@@ -146,9 +164,12 @@ const maintainedFuzzFiles = {
 
 export function maintainedFuzzSelections() {
   const partitions = new Map(mutationPartitions().map((partition) => [partition.name, partition]));
+
   return Object.entries(maintainedFuzzFiles).map(([contour, test]) => {
     const partition = partitions.get(contour);
+
     if (!partition) throw new Error('Missing maintained fuzz contour: ' + contour);
+
     return {
       mode: 'focused-diagnostic' as const,
       contour,
@@ -191,6 +212,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'bin/standalone-resources.ts',
     'bin/standalone.ts',
   ];
+
   const releaseTests = [
     'tests/development-controller.test.ts',
     'tests/native-delivery-evidence-repair.test.ts',
@@ -200,6 +222,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'tests/standalone.test.ts',
     'tests/delivered-work-continuation.test.ts',
   ];
+
   const initSources = [
     'bin/init-cli-input.ts',
     'bin/init-core.ts',
@@ -209,6 +232,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'bin/init.ts',
     'src/config/product-model.ts',
   ];
+
   const originalInitTests = [
     'tests/initialization.test.ts',
     'tests/init-entrypoint-v8.test.ts',
@@ -218,6 +242,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'tests/init-product-model-terminal.test.ts',
     'tests/product-model.test.ts',
   ];
+
   const mainSlices: MutationPartition[] = [
     {
       name: 'main-runtime-core',
@@ -291,6 +316,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       sources: ['src/index.ts', 'src/config/index.ts'],
     },
   ];
+
   const partitions: MutationPartition[] = [
     ...mainSlices
       .filter((slice) => slice.environment !== 'static')
@@ -860,6 +886,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-windows.json',
     },
   ];
+
   if (options.includeRetired)
     partitions.push(
       {
@@ -972,5 +999,6 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         report: 'main-governance.json',
       },
     );
+
   return partitions;
 }

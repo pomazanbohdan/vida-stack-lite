@@ -29,6 +29,7 @@ export const workflowWorkItemSchema = z
 
 const workContextDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const workContextTextSchema = z.string().min(1).max(2048);
+
 export const workExecutionContextSchema = z
   .object({
     schema: z.literal('WorkExecutionContext/v1'),
@@ -79,6 +80,7 @@ export const workExecutionContextSchema = z
       .strict(),
   })
   .strict();
+
 export type WorkExecutionContext = z.infer<typeof workExecutionContextSchema>;
 
 export const workflowAttemptReceiptSchema = z
@@ -170,6 +172,7 @@ const repositoryMode = z.literal('monorepo');
 const processingScope = z.enum(['whole_repository', 'selected_project']);
 const pathLayer = z.enum(['root-config', 'tenant-config', 'project-config', 'trusted-override']);
 const pathKind = z.enum(PATH_PROFILE_KEYS);
+
 const pathProfileSchema = z
   .object({
     schema: z.literal('ResolvedPathProfile/v1'),
@@ -186,6 +189,7 @@ const pathProfileSchema = z
     digest,
   })
   .strict();
+
 const integrationBindingSchema = z
   .object({
     schema: z.literal('ProjectIntegrationBinding/v1'),
@@ -197,6 +201,7 @@ const integrationBindingSchema = z
     digest,
   })
   .strict();
+
 const pathBindingsSchema = z
   .object({
     schema: z.literal('ProjectPathBindings/v1'),
@@ -220,6 +225,7 @@ const pathBindingsSchema = z
     ),
   })
   .strict();
+
 const projectBindingSchema = z
   .object({
     schema: z.literal('ProjectContextProjectBinding/v1'),
@@ -235,6 +241,7 @@ const projectBindingSchema = z
     path_bindings: pathBindingsSchema,
   })
   .strict();
+
 const projectContextSchema = z
   .object({
     schema: z.literal('ProjectContext/v1'),
@@ -254,6 +261,7 @@ const projectContextSchema = z
     path_bindings_digest: digest,
   })
   .strict();
+
 const operationSchema = z
   .object({
     id: text,
@@ -263,6 +271,7 @@ const operationSchema = z
     evidence_class: z.enum(['Decision', 'Code', 'Static', 'Runtime']),
   })
   .strict();
+
 const authenticationSchema = z
   .object({
     schema: z.literal('TrustedHostAuthentication/v1'),
@@ -277,6 +286,7 @@ const authenticationSchema = z
     permittedOperations: z.array(z.enum(['runtime.read', 'runtime.write', 'workflow'])),
   })
   .strict();
+
 const assignmentSchema = z
   .object({
     role: text,
@@ -285,6 +295,7 @@ const assignmentSchema = z
     risk_flags: z.array(text).optional(),
   })
   .strict();
+
 const stageSchema = z
   .object({
     id: text,
@@ -299,6 +310,7 @@ const stageSchema = z
     context_skill_refs: z.array(text).optional(),
   })
   .strict();
+
 const profileSchema = z
   .object({
     model: text,
@@ -309,6 +321,7 @@ const profileSchema = z
     egress_policy: text,
   })
   .strict();
+
 const roleInstructionSchema = z
   .object({
     description: text,
@@ -317,13 +330,16 @@ const roleInstructionSchema = z
     rules: z.array(text),
   })
   .strict();
+
 const assignmentAttemptSchema = workflowAttemptReceiptSchema.shape.attempt;
+
 const approvalAuthorizationSchema = z
   .object({
     receipt: workflowAttemptReceiptSchema,
     approval: workflowApprovalConsumptionRecordSchema.nullable(),
   })
   .strict();
+
 const workflowSessionReservationSchema = z
   .object({
     schema: z.literal('WorkflowSessionReservation/v1'),
@@ -372,5 +388,6 @@ const workflowSessionReservationSchema = z
 /** Parse one complete persisted runtime-kernel reservation as data, without granting rights. */
 export function parseWorkflowSessionReservationData(value: unknown): WorkflowSessionReservation {
   assertCanonicalJsonValue(value, '$.host_reservation');
+
   return workflowSessionReservationSchema.parse(value) as WorkflowSessionReservation;
 }

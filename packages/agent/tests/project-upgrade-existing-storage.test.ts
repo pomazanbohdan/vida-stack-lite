@@ -20,6 +20,7 @@ const requireStorageImage = createRequire(import.meta.url);
 function loadFreshStorageImage(): typeof import('../src/config/project-upgrade-existing-storage.ts') {
   const file = requireStorageImage.resolve('../src/config/project-upgrade-existing-storage.ts');
   delete requireStorageImage.cache[file];
+
   return requireStorageImage(file) as typeof import('../src/config/project-upgrade-existing-storage.ts');
 }
 
@@ -40,13 +41,16 @@ async function expectPreparedImage(
   expect(image.schema).toBe('VidaUnifiedWorkspaceImage/v1');
   expect(image.binding !== null && typeof image.binding === 'object').toBe(true);
   expect(Number.isSafeInteger(image.size)).toBe(true);
+
   for (const key of ['sha256', 'bytes_base64', 'schema_digest', 'host_rows_digest', 'mastra_rows_digest'] as const)
     expect(typeof image[key]).toBe('string');
+
   return image;
 }
 
 function closedImage(database: Database): ClosedDatabaseImage {
   const bytes = Buffer.from(database.serialize());
+
   return { device: 'fixture-device', inode: 'fixture-inode', size: bytes.byteLength, sha256: sha256(bytes), bytes };
 }
 
@@ -56,18 +60,23 @@ function countUserTableRows(database: Database): bigint {
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
     )
     .all();
+
   return tables.reduce((total, { name }) => {
     const quoted = '"' + name.replaceAll('"', '""') + '"';
+
     const count = database
       .query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM ' + quoted)
       .get()?.count;
+
     if (count === undefined) throw new Error('SQLite row count is unavailable for table ' + name);
+
     return total + BigInt(count);
   }, 0n);
 }
 
 function makeHost(sequenceValue: bigint | number | string = 9007199254740993n): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database
@@ -87,6 +96,7 @@ function makeHost(sequenceValue: bigint | number | string = 9007199254740993n): 
     );
     database.query('INSERT INTO merge_sequence_secondary_fixture(label) VALUES(?)').run('secondary-sequence');
     database.query("UPDATE sqlite_sequence SET seq=? WHERE name='merge_sequence_secondary_fixture'").run(41);
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -95,15 +105,20 @@ function makeHost(sequenceValue: bigint | number | string = 9007199254740993n): 
 
 function makeHostWithLogicalInsertionOrder(reverse: boolean): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     database.exec('CREATE TABLE logical_order_fixture(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+
     const rows = [
       { key: 'alpha', value: 'first' },
       { key: 'bravo', value: 'second' },
       { key: 'charlie', value: 'third' },
     ];
+
     const insert = database.query('INSERT INTO logical_order_fixture(key,value) VALUES(?,?)');
+
     for (const row of reverse ? [...rows].reverse() : rows) insert.run(row.key, row.value);
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -112,6 +127,7 @@ function makeHostWithLogicalInsertionOrder(reverse: boolean): ClosedDatabaseImag
 
 function makeHostWithForeignKeyViolation(): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database.exec('PRAGMA foreign_keys=OFF');
@@ -120,6 +136,7 @@ function makeHostWithForeignKeyViolation(): ClosedDatabaseImage {
       'CREATE TABLE merge_fk_child(id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES merge_fk_parent(id))',
     );
     database.query('INSERT INTO merge_fk_child VALUES(?,?)').run('orphan', 'missing-parent');
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -128,12 +145,14 @@ function makeHostWithForeignKeyViolation(): ClosedDatabaseImage {
 
 function makeHostWithCheckConstraintViolation(): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database.exec('CREATE TABLE merge_integrity_fixture(id INTEGER CHECK(id > 0))');
     database.exec('PRAGMA ignore_check_constraints=ON');
     database.query('INSERT INTO merge_integrity_fixture VALUES(?)').run(-1);
     database.exec('PRAGMA ignore_check_constraints=OFF');
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -142,8 +161,10 @@ function makeHostWithCheckConstraintViolation(): ClosedDatabaseImage {
 
 function makeHostWithUnownedSequenceRow(): ClosedDatabaseImage {
   const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
+
   try {
     database.query('INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)').run('unowned_sequence_fixture', 9);
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -152,9 +173,11 @@ function makeHostWithUnownedSequenceRow(): ClosedDatabaseImage {
 
 function makeHostWithCheckFixture(): ClosedDatabaseImage {
   const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
+
   try {
     database.exec('CREATE TABLE final_integrity_fixture(value INTEGER NOT NULL CHECK(value > 0))');
     database.query('INSERT INTO final_integrity_fixture VALUES(1)').run();
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -163,6 +186,7 @@ function makeHostWithCheckFixture(): ClosedDatabaseImage {
 
 function makeHostOverTableBound(): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     database.exec('PRAGMA page_size=512');
     initializeHostDatabaseSchema(database);
@@ -174,6 +198,7 @@ function makeHostOverTableBound(): ClosedDatabaseImage {
           'CREATE INDEX merge_schema_bound_fixture_index_' + index + ' ON merge_schema_bound_fixture(indexed_value)',
       ).join(';'),
     );
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -182,6 +207,7 @@ function makeHostOverTableBound(): ClosedDatabaseImage {
 
 function makeHostOverSingleTableRowBound(rowCount = 100001): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database.exec('CREATE TABLE merge_row_bound_fixture(id INTEGER PRIMARY KEY)');
@@ -191,6 +217,7 @@ function makeHostOverSingleTableRowBound(rowCount = 100001): ClosedDatabaseImage
         ') ' +
         'INSERT INTO merge_row_bound_fixture SELECT id FROM rows',
     );
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -199,6 +226,7 @@ function makeHostOverSingleTableRowBound(rowCount = 100001): ClosedDatabaseImage
 
 function makeHostOverCombinedRowBound(): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     initializeHostDatabaseSchema(database);
     database.exec('CREATE TABLE merge_combined_row_fixture_a(id INTEGER PRIMARY KEY)');
@@ -211,6 +239,7 @@ function makeHostOverCombinedRowBound(): ClosedDatabaseImage {
       'WITH RECURSIVE rows(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM rows WHERE id<50001) ' +
         'INSERT INTO merge_combined_row_fixture_b SELECT id FROM rows',
     );
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -219,9 +248,11 @@ function makeHostOverCombinedRowBound(): ClosedDatabaseImage {
 
 function oversizedHostImage(): ClosedDatabaseImage {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
+
   try {
     database.exec('CREATE TABLE oversized_fixture(payload BLOB NOT NULL)');
     database.query('INSERT INTO oversized_fixture(payload) VALUES(zeroblob(?))').run(4 * 1024 * 1024);
+
     return closedImage(database);
   } finally {
     database.close(true);
@@ -236,10 +267,12 @@ async function makeMastra(): Promise<ClosedDatabaseImage> {
     const client = createInMemoryBunSqliteClient(database);
     const storage = new LibSQLStore({ id: 'existing-storage-merge-test', client });
     let initialized: ClosedDatabaseImage | undefined;
+
     try {
       await storage.init();
       await client.settle();
       const memory = await storage.getStore('memory');
+
       if (!memory) throw new Error('Mastra memory store is unavailable');
       await memory.saveThread({
         thread: {
@@ -257,11 +290,14 @@ async function makeMastra(): Promise<ClosedDatabaseImage> {
       await storage.close();
       database.close(true);
     }
+
     if (initialized === undefined) throw new Error('Mastra fixture initialization produced no closed image');
     const bytes = Buffer.from(initialized.bytes);
     mastraFixtureTemplate = Object.freeze({ bytes, size: bytes.byteLength, sha256: initialized.sha256 });
   }
+
   const bytes = Buffer.from(mastraFixtureTemplate.bytes);
+
   return {
     device: 'fixture-device',
     inode: 'fixture-inode',
@@ -293,11 +329,13 @@ function serializedBytesEqual(bytes: Parameters<typeof Database.deserialize>[0],
   const view = ArrayBuffer.isView(bytes)
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     : new Uint8Array(bytes);
+
   return Buffer.from(view).equals(expected);
 }
 
 function nativeStatementMember(statement: object, property: PropertyKey): unknown {
   const value: unknown = Reflect.get(statement, property, statement);
+
   return typeof value === 'function' ? (...args: unknown[]): unknown => Reflect.apply(value, statement, args) : value;
 }
 
@@ -331,34 +369,44 @@ async function expectPinnedPhaseFailure(
   let databaseCloseReached = false;
   let closingStoreInProgress = false;
   const closeProbes: { first: unknown; next: () => unknown; all: () => unknown; finalize: () => void }[] = [];
+
   const initializing = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (
     this: LibSQLStore,
     ...args
   ) {
     const current = ++initCount;
+
     if (current === targetInit) {
       targetStores.add(this);
       observingTargetInit = true;
     }
+
     try {
       const result = await init.apply(this, args);
+
       if (current === targetInit) targetReady = true;
+
       return result;
     } finally {
       observingTargetInit = false;
     }
   });
+
   const observingQueries = spyOn(Database.prototype, 'query').mockImplementation(function (
     this: Database,
     sql: string,
   ) {
     if (observingTargetInit) targetDatabases.add(this);
+
     return Reflect.apply(query, this, [sql]);
   } as typeof Database.prototype.query);
+
   let settling: { mockRestore(): void } | undefined;
+
   if (faults.transaction) {
     const probe = new Database(':memory:', { strict: true, safeIntegers: true });
     let settleOwner: Pick<ReturnType<typeof createInMemoryBunSqliteClient>, 'settle'>;
+
     try {
       const client = createInMemoryBunSqliteClient(probe);
       settleOwner = Object.getPrototypeOf(client) as typeof settleOwner;
@@ -366,42 +414,54 @@ async function expectPinnedPhaseFailure(
     } finally {
       probe.close(true);
     }
+
     const settle = settleOwner.settle;
     settling = spyOn(settleOwner, 'settle').mockImplementation(async function (this: typeof settleOwner, ...args) {
       const result = await settle.apply(this, args);
       // The client already guards transactions during settle. Change real
       // state only after that owner succeeds to exercise the caller's fence.
+
       if (targetReady && !bodyReached) {
         for (const database of targetDatabases) {
           database.exec('BEGIN');
           expect(database.inTransaction).toBe(true);
         }
+
         bodyReached = true;
       }
+
       return result;
     });
   }
+
   const serializing = spyOn(Database.prototype, 'serialize').mockImplementation(function (this: Database, ...args) {
     const bytes = serialize.apply(this, args);
+
     if (targetReady && targetDatabases.has(this)) {
       targetReady = false;
       bodyReached = true;
+
       if (faults.serialize) throw bodyError;
     }
+
     return bytes;
   });
+
   const closingStore = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (
     this: LibSQLStore,
     ...args
   ) {
     closingStoreInProgress = true;
+
     try {
       if (targetStores.has(this) && faults.storeCloseBeforeNative) {
         storeCloseReached = true;
+
         for (const database of targetDatabases) {
           const statement = database.prepare<{ value: number | bigint }, []>(
             'SELECT 1 AS value UNION ALL SELECT 2 AS value',
           );
+
           const cursor = statement.iterate();
           closeProbes.push({
             first: cursor.next(),
@@ -410,27 +470,37 @@ async function expectPinnedPhaseFailure(
             finalize: () => statement.finalize(),
           });
         }
+
         throw storeCloseError;
       }
+
       const result = await storeClose.apply(this, args);
+
       if (targetStores.has(this)) {
         storeCloseReached = true;
+
         if (faults.storeClose) throw storeCloseError;
       }
+
       return result;
     } finally {
       closingStoreInProgress = false;
     }
   });
+
   const closingDatabase = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
     databaseClose.apply(this, args);
+
     if (targetDatabases.has(this)) {
       databaseCloseReached = true;
+
       if (faults.databaseClose && !closingStoreInProgress) throw undefined;
     }
   });
+
   let fixtureFailure: { error: unknown } | undefined;
   const cleanupFailures: unknown[] = [];
+
   try {
     const failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     expect(initCount).toBe(targetInit);
@@ -440,17 +510,23 @@ async function expectPinnedPhaseFailure(
     expect(storeCloseReached).toBe(true);
     expect(databaseCloseReached).toBe(true);
     const expected: unknown[] = [];
+
     if (faults.transaction) {
       const cause: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
       expect(cause).toBeInstanceOf(Error);
+
       if (!(cause instanceof Error)) throw new Error('Expected an open pinned transaction denial.');
       expect(cause.message).toBe('Existing storage merge: pinned initializer left a transaction open');
       expected.push(cause);
     } else if (faults.serialize) expected.push(bodyError);
+
     if (faults.storeClose) expected.push(storeCloseError);
+
     if (faults.databaseClose) expected.push(undefined);
+
     if (expected.length > 1) {
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('Expected retained body and cleanup causes.');
       expect(failure.errors).toHaveLength(expected.length);
       expected.forEach((cause, index) => expect(failure.errors[index]).toBe(cause));
@@ -460,12 +536,15 @@ async function expectPinnedPhaseFailure(
           : 'pinned schema initialization and close failed',
       );
     } else expect(failure).toBe(expected[0]);
+
     if (faults.storeCloseBeforeNative) expect(closeProbes).toHaveLength(1);
+
     for (const probe of closeProbes) {
       expect(probe.first).toEqual({ value: { value: 1n }, done: false });
       expect(probe.next).toThrow('Database has closed');
       expect(probe.all).toThrow('Database has closed');
     }
+
     for (const database of targetDatabases) expect(() => database.query('SELECT 1').get()).toThrow();
   } catch (error) {
     fixtureFailure = { error };
@@ -476,6 +555,7 @@ async function expectPinnedPhaseFailure(
     observingQueries.mockRestore();
     initializing.mockRestore();
     settling?.mockRestore();
+
     for (const probe of closeProbes) {
       try {
         probe.finalize();
@@ -483,6 +563,7 @@ async function expectPinnedPhaseFailure(
         cleanupFailures.push(error);
       }
     }
+
     if (faults.storeCloseBeforeNative) {
       for (const store of targetStores) {
         try {
@@ -491,6 +572,7 @@ async function expectPinnedPhaseFailure(
           cleanupFailures.push(error);
         }
       }
+
       for (const database of targetDatabases) {
         try {
           databaseClose.call(database, true);
@@ -500,12 +582,14 @@ async function expectPinnedPhaseFailure(
       }
     }
   }
+
   if (cleanupFailures.length)
     throw new AggregateError(
       [...(fixtureFailure ? [fixtureFailure.error] : []), ...cleanupFailures],
       'Pinned phase fixture cleanup failed',
       fixtureFailure ? { cause: fixtureFailure.error } : undefined,
     );
+
   if (fixtureFailure) throw fixtureFailure.error;
 }
 
@@ -560,21 +644,28 @@ test.each([
   const setupDatabases = new Set<Database>();
   const observed: { database?: Database } = {};
   let ownedCloses = 0;
+
   const querying = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
     if (sql === 'PRAGMA database_list' && !setupDatabases.has(this)) {
       setupDatabases.add(this);
+
       if (setupDatabases.size === targetSetup) {
         observed.database = this;
         throw setupError;
       }
     }
+
     return Reflect.apply(query, this, [sql]);
   } as typeof Database.prototype.query);
+
   const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
     const result = close.apply(this, args);
+
     if (this === observed.database) ownedCloses++;
+
     return result;
   });
+
   try {
     const failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     expect(failure).toBe(setupError);
@@ -584,6 +675,7 @@ test.each([
   } finally {
     closing.mockRestore();
     querying.mockRestore();
+
     if (observed.database && ownedCloses === 0) observed.database.close(true);
   }
 });
@@ -610,22 +702,27 @@ test.each([
     const serialize = Reflect.get(Database.prototype, 'serialize') as typeof Database.prototype.serialize;
     const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
     const deserialize = Database.deserialize.bind(Database);
+
     const schemaQuery =
       'SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master ' +
       "WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name";
+
     const observed: { inventoryBuilder?: Database } = {};
     let inventoryBytes: Buffer | undefined;
     let catalog: Database | undefined;
     let schemaQueryReached = false;
     let catalogCloseReached = false;
     let originalCatalogRows: unknown;
+
     const locatingBuilder = spyOn(Database.prototype, 'query').mockImplementation(function (
       this: Database,
       sql: string,
     ) {
       if (observed.inventoryBuilder === undefined && sql === 'PRAGMA database_list') observed.inventoryBuilder = this;
+
       if (this === catalog && sql === schemaQuery) {
         const statement = Reflect.apply(query, this, [sql]);
+
         return new Proxy(statement, {
           get(target, property) {
             if (property === 'all')
@@ -633,33 +730,45 @@ test.each([
                 const rows: unknown = Reflect.apply(Reflect.get(target, property, target), target, args);
                 schemaQueryReached = true;
                 originalCatalogRows = rows;
+
                 if (failSchemaQuery) throw bodyError;
+
                 if (inventoryMode === 'empty') return [];
+
                 if (inventoryMode === 'exact-bound' || inventoryMode === 'over-bound') {
                   if (!Array.isArray(rows) || rows.length === 0)
                     throw new Error('Expected native pinned catalog rows for the controlled-bound fixture.');
                   const nativeRows: readonly unknown[] = rows;
                   const rowCount = inventoryMode === 'exact-bound' ? 1024 : 1025;
+
                   return Array.from({ length: rowCount }, (_, index) => nativeRows[index % nativeRows.length]);
                 }
+
                 return rows;
               };
+
             return nativeStatementMember(target, property);
           },
         }) as ReturnType<typeof query>;
       }
+
       return Reflect.apply(query, this, [sql]);
     } as typeof Database.prototype.query);
+
     const capturingInventoryBytes = spyOn(Database.prototype, 'serialize').mockImplementation(function (
       this: Database,
       ...args
     ) {
       const bytes = serialize.apply(this, args);
+
       if (this === observed.inventoryBuilder) inventoryBytes = Buffer.from(bytes);
+
       return bytes;
     });
+
     const locatingCatalog = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
       const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+
       if (
         inventoryBytes !== undefined &&
         typeof options !== 'boolean' &&
@@ -667,20 +776,27 @@ test.each([
         serializedBytesEqual(bytes, inventoryBytes)
       )
         catalog = database;
+
       return database;
     });
+
     const failingCatalogClose = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       ...args
     ) {
       const result = close.apply(this, args);
+
       if (this === catalog) {
         catalogCloseReached = true;
+
         if (failClose) throw closeError;
       }
+
       return result;
     });
+
     let failure: unknown;
+
     try {
       failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     } finally {
@@ -689,27 +805,34 @@ test.each([
       capturingInventoryBytes.mockRestore();
       locatingBuilder.mockRestore();
     }
+
     expect(observed.inventoryBuilder).toBeDefined();
     expect(inventoryBytes).toBeDefined();
     expect(catalog).toBeDefined();
     expect(schemaQueryReached).toBe(true);
     expect(catalogCloseReached).toBe(true);
+
     if (inventoryMode === 'empty' || inventoryMode === 'over-bound') {
       expect(Array.isArray(originalCatalogRows)).toBe(true);
+
       if (!Array.isArray(originalCatalogRows)) throw new Error('Expected native pinned catalog rows.');
       expect(originalCatalogRows.length).toBeGreaterThan(0);
       expect(failure).toBeInstanceOf(Error);
+
       if (!(failure instanceof Error)) throw new Error('Expected pinned inventory bound denial.');
       expect(failure.message).toBe('Existing storage merge: pinned inventory exceeds bounds');
     } else if (inventoryMode === 'exact-bound') {
       expect(Array.isArray(originalCatalogRows)).toBe(true);
+
       if (!Array.isArray(originalCatalogRows)) throw new Error('Expected native pinned catalog rows.');
       expect(originalCatalogRows.length).toBeGreaterThan(0);
       expect(failure).toBeInstanceOf(Error);
+
       if (!(failure instanceof Error)) throw new Error('Expected the public prepare to reject the controlled catalog.');
       expect(failure.message).toBe('Existing storage merge: Mastra schema differs from pinned empty-init inventory');
     } else if (failSchemaQuery && failClose) {
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('Expected the catalog query and close causes.');
       expect(failure.errors).toHaveLength(2);
       expect(failure.message).toBe('pinned inventory catalog and close failed');
@@ -730,17 +853,21 @@ test('rejects an extra table on the observed Host clone before importing rows', 
   const setupDatabases = new Set<Database>();
   const observed: { clone?: Database } = {};
   let insertedExtraTable = false;
+
   const observing = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
     if (sql === 'PRAGMA database_list' && !setupDatabases.has(this)) {
       setupDatabases.add(this);
+
       if (setupDatabases.size === 2) {
         observed.clone = this;
         exec.apply(this, ['CREATE TABLE unexpected_host_clone_fixture(id INTEGER PRIMARY KEY)']);
         insertedExtraTable = true;
       }
     }
+
     return Reflect.apply(query, this, [sql]);
   } as typeof Database.prototype.query);
+
   try {
     await expectRejection(
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -749,6 +876,7 @@ test('rejects an extra table on the observed Host clone before importing rows', 
   } finally {
     observing.mockRestore();
   }
+
   expect(observed.clone).toBeDefined();
   expect(insertedExtraTable).toBe(true);
   expect(() => observed.clone?.query('SELECT 1').get()).toThrow();
@@ -764,24 +892,33 @@ test('reports an outer close acknowledgement error after a successful merge and 
   const opened: Database[] = [];
   const targets = new Set<Database>();
   let targetCloseReached = false;
+
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
     const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
     opened.push(database);
+
     return database;
   });
+
   const executing = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
     const result = exec.apply(this, args);
+
     if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) targets.add(this);
+
     return result;
   });
+
   const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
     close.apply(this, args);
+
     if (targets.has(this)) {
       targetCloseReached = true;
       throw closeError;
     }
   });
+
   let failure: unknown;
+
   try {
     failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
   } finally {
@@ -789,13 +926,16 @@ test('reports an outer close acknowledgement error after a successful merge and 
     executing.mockRestore();
     opening.mockRestore();
   }
+
   expect(targets.size).toBe(1);
   expect(targetCloseReached).toBe(true);
   expect(opened.length).toBeGreaterThan(0);
   expect(failure).toBeInstanceOf(AggregateError);
+
   if (!(failure instanceof AggregateError)) throw new Error('Expected the close acknowledgement error.');
   expect(failure.message).toBe('existing merge database close failed');
   expect(failure.errors).toEqual([closeError]);
+
   for (const database of opened) expect(() => database.query('SELECT 1').get()).toThrow();
 });
 
@@ -805,6 +945,7 @@ test('rejects an unsupported image binding before opening either SQLite image', 
   const hostBefore = Buffer.from(host.bytes);
   const mastraBefore = Buffer.from(mastra.bytes);
   const opening = spyOn(Database, 'deserialize');
+
   try {
     await expectRejection(
       Promise.resolve().then(() =>
@@ -835,29 +976,38 @@ test('preserves strict named bindings and exact integer reads on every prepared 
   const deserialize = Database.deserialize.bind(Database);
   const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const opened: Database[] = [];
+
   const probes: { missingBindingError: string | undefined; missingBindingIsNull: boolean; exactInteger: unknown }[] =
     [];
+
   const closeProbes: { next: () => unknown; all: () => unknown; first: unknown; finalize: () => void }[] = [];
   const closingHandles = new Set<Database>();
+
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
     const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
     opened.push(database);
     let missingBindingError: string | undefined;
     let missingBindingIsNull = false;
+
     try {
       const row = database
         .query<{ message: string | null }, [{ messag: string }]>('SELECT $message AS message')
         .get({ messag: 'x' });
+
       missingBindingIsNull = row?.message === null;
     } catch (error) {
       missingBindingError = error instanceof Error ? error.message : String(error);
     }
+
     const exactInteger = database
       .query<{ value: number | bigint }, []>('SELECT 9007199254740993 AS value')
       .get()?.value;
+
     probes.push({ missingBindingError, missingBindingIsNull, exactInteger });
+
     return database;
   });
+
   const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
     if (opened.includes(this) && !closingHandles.has(this)) {
       closingHandles.add(this);
@@ -871,34 +1021,42 @@ test('preserves strict named bindings and exact integer reads on every prepared 
         finalize: () => statement.finalize(),
       });
     }
+
     return close.apply(this, args);
   });
+
   try {
     const image = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
     );
+
     expect(image.schema).toBe('VidaUnifiedWorkspaceImage/v1');
     expect(closeProbes).toHaveLength(5);
+
     for (const probe of closeProbes) {
       expect(probe.first).toEqual({ value: { value: 1n }, done: false });
       expect(probe.next).toThrow('Database has closed');
       expect(probe.all).toThrow('Database has closed');
     }
+
     for (const database of opened) expect(() => database.query('SELECT 1').get()).toThrow();
   } finally {
     closing.mockRestore();
     opening.mockRestore();
+
     for (const probe of closeProbes) {
       try {
         probe.finalize();
       } catch {}
     }
+
     for (const database of opened) {
       try {
         close.call(database, true);
       } catch {}
     }
   }
+
   expect(probes).toHaveLength(5);
   expect(probes.every((probe) => probe.missingBindingError === 'Missing parameter "message"')).toBe(true);
   expect(probes.every((probe) => !probe.missingBindingIsNull)).toBe(true);
@@ -911,11 +1069,14 @@ test('imports an owned Mastra sqlite_sequence row from the serialized Mastra ima
   const host = makeHost();
   const generatedMastra = await makeMastra();
   const originalBytes = Uint8Array.from(generatedMastra.bytes);
+
   const mastraDatabase = Database.deserialize(Buffer.from(generatedMastra.bytes), {
     strict: true,
     safeIntegers: true,
   });
+
   let mastra: ClosedDatabaseImage;
+
   try {
     mastraDatabase.exec('CREATE TABLE vida_storage_sequence_seed(id INTEGER PRIMARY KEY AUTOINCREMENT)');
     mastraDatabase.query('INSERT INTO vida_storage_sequence_seed DEFAULT VALUES').run();
@@ -928,14 +1089,18 @@ test('imports an owned Mastra sqlite_sequence row from the serialized Mastra ima
   } finally {
     mastraDatabase.close(true);
   }
+
   expect(Buffer.from(generatedMastra.bytes)).toEqual(Buffer.from(originalBytes));
   const serializedMastra = Uint8Array.from(mastra.bytes);
+
   const image = await expectPreparedImage(() =>
     prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
   );
+
   expect(image).toMatchObject({ schema: 'VidaUnifiedWorkspaceImage/v1', binding: binding(host, mastra) });
   expect(Buffer.from(mastra.bytes)).toEqual(Buffer.from(serializedMastra));
   const merged = openUnified(image.bytes_base64);
+
   try {
     expect(
       merged.query<{ seq: number | bigint }, []>("SELECT seq FROM sqlite_sequence WHERE name='mastra_threads'").get()
@@ -960,30 +1125,39 @@ test.each([false, true])(
     let opened: Database | undefined;
     let closed = false;
     let opens = 0;
+
     const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
       if (++opens === 2) throw primary;
       opened = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+
       return opened;
     });
+
     const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
       close.apply(this, args);
+
       if (this === opened) {
         closed = true;
+
         if (cleanupFails) throw cleanup;
       }
     });
+
     try {
       const failure = await rejectionReason(prepareUnifiedExistingStorageImage(image, image, binding(image, image)));
       expect(opens).toBe(2);
       expect(closed).toBe(true);
+
       if (cleanupFails) {
         expect(failure).toBeInstanceOf(AggregateError);
+
         if (!(failure instanceof AggregateError)) throw new Error('Expected both retained causes.');
         expect(failure.errors).toEqual([primary, cleanup]);
       } else expect(failure).toBe(primary);
     } finally {
       opening.mockRestore();
       closing.mockRestore();
+
       if (opened && !closed) opened.close(true);
     }
   },
@@ -993,26 +1167,33 @@ test('existing merge preserves a thrown undefined inspection cause while closing
   const image = makeHost();
   const deserialize = Database.deserialize.bind(Database);
   const opened: Database[] = [];
+
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
     const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
     opened.push(database);
+
     return database;
   });
+
   let inspected = false;
+
   const querying = spyOn(Database.prototype, 'query').mockImplementation(() => {
     inspected = true;
     throw undefined;
   });
+
   try {
     const failure = await rejectionReason(prepareUnifiedExistingStorageImage(image, image, binding(image, image)));
     expect(inspected).toBe(true);
     expect(opened).toHaveLength(2);
     expect(failure).toBeUndefined();
     querying.mockRestore();
+
     for (const database of opened) expect(() => database.query('SELECT 1').get()).toThrow();
   } finally {
     querying.mockRestore();
     opening.mockRestore();
+
     for (const database of opened) database.close(true);
   }
 });
@@ -1023,6 +1204,7 @@ function preserveMergeFixture(merged: Database): void {
       'SELECT group_id,ordinal,body FROM merge_sequence_fixture ORDER BY id',
     )
     .all();
+
   expect(
     rows.map((row) => ({
       group_id: row.group_id,
@@ -1048,11 +1230,13 @@ function preserveMergeFixture(merged: Database): void {
   expect(merged.query<{ label: string }, []>('SELECT label FROM merge_sequence_secondary_fixture').get()?.label).toBe(
     'secondary-sequence',
   );
+
   const thread = merged
     .query<{ id: string; title: string; resourceId: string }, [string]>(
       'SELECT id,title,"resourceId" FROM mastra_threads WHERE id=?',
     )
     .get('merge-thread-1');
+
   expect(thread).toEqual({
     id: 'merge-thread-1',
     title: 'merge preservation fixture',
@@ -1064,26 +1248,33 @@ function materializeClosedWalImage(root: string, name: string, source: ClosedDat
   const file = path.join(root, name);
   writeFileSync(file, source.bytes, { flag: 'wx' });
   const database = new Database(file, { create: false, strict: true, safeIntegers: true });
+
   try {
     const journal = database.query<{ journal_mode: string }, []>('PRAGMA journal_mode=WAL').get();
     expect(journal?.journal_mode.toLowerCase()).toBe('wal');
+
     const checkpoint = database
       .query<{ busy: number | bigint; log: number | bigint; checkpointed: number | bigint }, []>(
         'PRAGMA wal_checkpoint(TRUNCATE)',
       )
       .get();
+
     expect(checkpoint).not.toBeNull();
+
     if (checkpoint === null) throw new Error('WAL checkpoint returned no row');
     expect(BigInt(checkpoint.busy)).toBe(0n);
     expect(BigInt(checkpoint.checkpointed)).toBe(BigInt(checkpoint.log));
   } finally {
     database.close();
   }
+
   const bytes = readFileSync(file);
   expect(bytes[18]).toBe(2);
   expect(bytes[19]).toBe(2);
+
   for (const suffix of ['-wal', '-shm', '-journal']) expect(existsSync(file + suffix)).toBe(false);
   const info = statSync(file, { bigint: true });
+
   return {
     device: String(info.dev),
     inode: String(info.ino),
@@ -1096,6 +1287,7 @@ function materializeClosedWalImage(root: string, name: string, source: ClosedDat
 async function assertWalImageMerge(walHost: boolean, walMastra: boolean): Promise<void> {
   const root = mkdtempSync(path.join(tmpdir(), 'existing-storage-wal-'));
   let passed = false;
+
   try {
     const originalHost = makeHost();
     const originalMastra = await makeMastra();
@@ -1116,17 +1308,21 @@ async function assertWalImageMerge(walHost: boolean, walMastra: boolean): Promis
     expect(mastra.sha256).toBe(mastraDigest);
     expect(Buffer.from(host.bytes).equals(Buffer.from(hostBytes))).toBe(true);
     expect(Buffer.from(mastra.bytes).equals(Buffer.from(mastraBytes))).toBe(true);
+
     if (walHost)
       expect(Buffer.from(readFileSync(path.join(root, 'host.sqlite'))).equals(Buffer.from(hostBytes))).toBe(true);
+
     if (walMastra)
       expect(Buffer.from(readFileSync(path.join(root, 'mastra.sqlite'))).equals(Buffer.from(mastraBytes))).toBe(true);
 
     const merged = openUnified(image.bytes_base64);
+
     try {
       preserveMergeFixture(merged);
     } finally {
       merged.close(true);
     }
+
     passed = true;
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
@@ -1179,6 +1375,7 @@ describe('existing storage image preparation', () => {
     const host = makeHost();
     const mastra = await makeMastra();
     const opening = spyOn(Database, 'deserialize');
+
     try {
       await expectRejection(
         prepareUnifiedExistingStorageImage(host, mastra, { ...binding(host, mastra), [field]: '0'.repeat(64) }),
@@ -1206,34 +1403,43 @@ describe('existing storage image preparation', () => {
     expect(image.schema_digest).toMatch(/^[0-9a-f]{64}$/u);
 
     const merged = openUnified(image.bytes_base64);
+
     try {
       preserveMergeFixture(merged);
+
       const migrationRows = merged
         .query<{ id: number | bigint; payload: string; digest: string }, []>(
           'SELECT id,payload,digest FROM vida_workspace_storage_migration',
         )
         .all();
+
       expect(migrationRows).toHaveLength(1);
       const migrationRow = migrationRows[0];
       expect(migrationRow).toBeDefined();
+
       if (migrationRow === undefined) throw new Error('expected one migration ledger row');
       expect(migrationRow.id).toBe(1n);
+
       const expectedMigrationPayload = canonicalize({
         ...expectedBinding,
         host_rows_digest: image.host_rows_digest,
         mastra_rows_digest: image.mastra_rows_digest,
       });
+
       if (expectedMigrationPayload === undefined)
         throw new Error('expected migration ledger payload could not be canonicalized');
       expect(migrationRow.payload).toBe(expectedMigrationPayload);
       expect(migrationRow.digest).toBe(sha256(Buffer.from(expectedMigrationPayload, 'utf8')));
+
       const schema = merged
         .query<{ type: string; name: string; table_name: string; sql: string | null }, []>(
           'SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master ' +
             "WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name",
         )
         .all();
+
       const serializedSchema = canonicalize(schema);
+
       if (serializedSchema === undefined) throw new Error('reopened unified schema could not be canonicalized');
       expect(image.schema_digest).toBe(sha256(Buffer.from(serializedSchema, 'utf8')));
     } finally {
@@ -1245,31 +1451,38 @@ describe('existing storage image preparation', () => {
     const firstHost = makeHost();
     const changedDatabase = Database.deserialize(Buffer.from(firstHost.bytes), { strict: true, safeIntegers: true });
     let secondHost: ClosedDatabaseImage;
+
     try {
       changedDatabase.query('UPDATE merge_sequence_fixture SET ordinal=? WHERE id=1').run(9007199254740997n);
       secondHost = closedImage(changedDatabase);
     } finally {
       changedDatabase.close(true);
     }
+
     const mastra = await makeMastra();
+
     const first = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(firstHost, mastra, binding(firstHost, mastra)),
     );
+
     const second = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(secondHost, mastra, binding(secondHost, mastra)),
     );
 
     expect(firstHost.sha256).not.toBe(secondHost.sha256);
     expect(first.host_rows_digest).not.toBe(second.host_rows_digest);
+
     for (const [image, expectedOrdinal] of [
       [first, 9007199254740993n],
       [second, 9007199254740997n],
     ] as const) {
       const merged = openUnified(image.bytes_base64);
+
       try {
         const row = merged
           .query<{ ordinal: number | bigint }, []>('SELECT ordinal FROM merge_sequence_fixture WHERE id=1')
           .get();
+
         expect(row?.ordinal).toBe(expectedOrdinal);
       } finally {
         merged.close(true);
@@ -1281,6 +1494,7 @@ describe('existing storage image preparation', () => {
     const forwardHost = makeHostWithLogicalInsertionOrder(false);
     const reverseHost = makeHostWithLogicalInsertionOrder(true);
     const mastra = await makeMastra();
+
     const canonicalHostRows = canonicalize([
       {
         name: 'logical_order_fixture',
@@ -1288,14 +1502,17 @@ describe('existing storage image preparation', () => {
         rows: ['["alpha","first"]', '["bravo","second"]', '["charlie","third"]'].sort(),
       },
     ]);
+
     if (canonicalHostRows === undefined) throw new Error('logical Host fixture could not be canonicalized');
     const expectedHostRowsDigest = sha256(Buffer.from(canonicalHostRows, 'utf8'));
     expect(forwardHost.sha256).not.toBe(reverseHost.sha256);
     const forwardBinding = binding(forwardHost, mastra);
     const reverseBinding = binding(reverseHost, mastra);
+
     const forward = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(forwardHost, mastra, forwardBinding),
     );
+
     const reverse = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(reverseHost, mastra, reverseBinding),
     );
@@ -1307,8 +1524,10 @@ describe('existing storage image preparation', () => {
     expect(forward.schema_digest).toBe(reverse.schema_digest);
     expect(forward.binding.source_host_digest).toBe(forwardHost.sha256);
     expect(reverse.binding.source_host_digest).toBe(reverseHost.sha256);
+
     for (const image of [forward, reverse]) {
       const merged = openUnified(image.bytes_base64);
+
       try {
         expect(
           merged
@@ -1327,21 +1546,26 @@ describe('existing storage image preparation', () => {
 
   test('preserves Host tables whose names start with sqlite plus a non-underscore character', async () => {
     const names = ['sqliteXledger', 'SQLiteXarchive', 'merge_quote"fixture'] as const;
+
     const selectNamesSql =
       "SELECT type,name FROM sqlite_master WHERE type='table' AND name IN (" +
       names.map(() => '?').join(',') +
       ') ORDER BY name';
+
     const expectedTables = names
       .map((name) => ({ type: 'table', name }))
       .sort((left, right) => Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)));
+
     const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       for (const [index, name] of names.entries()) {
         const quoted = '"' + name.replaceAll('"', '""') + '"';
         database.exec('CREATE TABLE ' + quoted + '(id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
         database.query('INSERT INTO ' + quoted + '(id,payload) VALUES(?,?)').run('row-' + index, 'kept-' + name);
       }
+
       expect(database.query<{ type: string; name: string }, string[]>(selectNamesSql).all(...names)).toEqual(
         expectedTables,
       );
@@ -1356,14 +1580,17 @@ describe('existing storage image preparation', () => {
     const image = await expectPreparedImage(() => prepareUnifiedExistingStorageImage(host, mastra, expectedBinding));
     expect(image).toMatchObject({ schema: 'VidaUnifiedWorkspaceImage/v1', binding: expectedBinding });
     const merged = openUnified(image.bytes_base64);
+
     try {
       expect(merged.query<{ type: string; name: string }, string[]>(selectNamesSql).all(...names)).toEqual(
         expectedTables,
       );
+
       for (const [index, name] of names.entries()) {
         const quoted = '"' + name.replaceAll('"', '""') + '"';
         expect(merged.query('SELECT id,payload FROM ' + quoted).values()).toEqual([['row-' + index, 'kept-' + name]]);
       }
+
       expect(merged.query('PRAGMA integrity_check').values()).toEqual([['ok']]);
     } finally {
       merged.close(true);
@@ -1375,6 +1602,7 @@ describe('existing storage image preparation', () => {
     async (encoding) => {
       const database = new Database(':memory:', { strict: true, safeIntegers: true });
       let host: ClosedDatabaseImage;
+
       try {
         database.exec("PRAGMA encoding='" + encoding + "'");
         initializeHostDatabaseSchema(database);
@@ -1386,11 +1614,15 @@ describe('existing storage image preparation', () => {
       } finally {
         database.close(true);
       }
+
       const mastra = await makeMastra();
+
       const image = await expectPreparedImage(() =>
         prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
       );
+
       const merged = openUnified(image.bytes_base64);
+
       try {
         expect(merged.query('PRAGMA encoding').values()).toEqual([[encoding]]);
         expect(merged.query('SELECT payload FROM "xÿ"').values()).toEqual([['first Unicode row']]);
@@ -1408,20 +1640,26 @@ describe('existing storage image preparation', () => {
     const hostBefore = Buffer.from(host.bytes);
     const mastraBefore = Buffer.from(mastra.bytes);
     const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
+
     const faultyEncodingQuery = function (this: Database, sql: string) {
       const statement = Reflect.apply(query, this, [sql]);
+
       if (sql !== 'PRAGMA encoding') return statement;
+
       return new Proxy(statement, {
         get(target, property) {
           if (property === 'get') return () => ({ encoding: 'UTF-32' });
           const original: unknown = Reflect.get(target, property, target);
+
           return original;
         },
       });
     };
+
     const encodingFault = spyOn(Database.prototype, 'query').mockImplementation(
       faultyEncodingQuery as typeof Database.prototype.query,
     );
+
     try {
       await expectRejection(
         prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -1430,11 +1668,14 @@ describe('existing storage image preparation', () => {
     } finally {
       encodingFault.mockRestore();
     }
+
     expect(Buffer.from(host.bytes).equals(hostBefore)).toBe(true);
     expect(Buffer.from(mastra.bytes).equals(mastraBefore)).toBe(true);
+
     const healthy = await expectPreparedImage(() =>
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
     );
+
     expect(healthy.schema).toBe('VidaUnifiedWorkspaceImage/v1');
   });
 
@@ -1507,30 +1748,39 @@ describe('existing storage image preparation', () => {
       const occurrences = new Map<Database, number>();
       const faultDatabases = new Set<Database>();
       let faultReached = false;
+
       const locatingDatabases = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
         const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
         opened.add(database);
+
         if (opened.size === 5) finalTarget = database;
+
         return database;
       });
+
       const injectingMissingRow = spyOn(Database.prototype, 'query').mockImplementation(function (
         this: Database,
         sql: string,
       ) {
         const statement = Reflect.apply(query, this, [sql]);
+
         if (sql !== faultSql || (targetOnly && this !== finalTarget)) return statement;
         const occurrence = (occurrences.get(this) ?? 0) + 1;
         occurrences.set(this, occurrence);
+
         if (occurrence !== faultOccurrence) return statement;
         faultDatabases.add(this);
         faultReached = true;
+
         return new Proxy(statement, {
           get(target, property) {
             if (property === faultMethod) return () => faultValue;
+
             return nativeStatementMember(target, property);
           },
         });
       } as typeof Database.prototype.query);
+
       try {
         const failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
         expect(faultReached).toBe(true);
@@ -1541,10 +1791,12 @@ describe('existing storage image preparation', () => {
         expect(Buffer.from(host.bytes).equals(hostBefore)).toBe(true);
         expect(Buffer.from(mastra.bytes).equals(mastraBefore)).toBe(true);
         expect(opened.size).toBeGreaterThan(0);
+
         for (const database of opened) expect(() => database.query('SELECT 1').get()).toThrow();
       } finally {
         injectingMissingRow.mockRestore();
         locatingDatabases.mockRestore();
+
         for (const database of opened) {
           try {
             database.close(true);
@@ -1566,27 +1818,35 @@ describe('existing storage image preparation', () => {
     let sourceHost: Database | undefined;
     let sourceMastra: Database | undefined;
     let readonlyInputs = 0;
+
     const locatingInputs = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
       const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+
       if (typeof options !== 'boolean' && options?.readonly === true) {
         readonlyInputs++;
+
         if (readonlyInputs === 1) sourceHost = database;
+
         if (readonlyInputs === 2) sourceMastra = database;
       }
+
       return database;
     });
+
     const injectingHiddenColumns = spyOn(Database.prototype, 'query').mockImplementation(function (
       this: Database,
       sql: string,
     ) {
       const statement = Reflect.apply(query, this, [sql]);
       let injected: { readonly name: string; readonly hidden: number }[] | undefined;
+
       if (this === sourceHost && sql === 'PRAGMA table_xinfo("agent_host_state")') {
         observed.hostHiddenRow++;
         injected = [{ name: '__injected_hidden_host_column__', hidden: 1 }];
       } else if (this === sourceMastra && sql === 'PRAGMA table_xinfo("mastra_threads")') {
         const occurrence = (occurrences.get(this) ?? 0) + 1;
         occurrences.set(this, occurrence);
+
         if (occurrence === 2) {
           observed.mastraImportHiddenRows++;
           injected = [1, 2, 3].map((hidden) => ({
@@ -1595,29 +1855,37 @@ describe('existing storage image preparation', () => {
           }));
         }
       }
+
       if (injected === undefined) return statement;
       const extraRows = injected;
+
       return new Proxy(statement, {
         get(target, property) {
           if (property === 'all')
             return (...args: unknown[]) => {
               const nativeAll = nativeStatementMember(target, property) as (...values: unknown[]) => unknown;
               const rows = nativeAll(...args);
+
               if (!Array.isArray(rows)) throw new Error('Native table_xinfo result is not an array');
               const nativeRows: readonly unknown[] = rows;
+
               return [...nativeRows, ...extraRows];
             };
+
           return nativeStatementMember(target, property);
         },
       });
     } as typeof Database.prototype.query);
+
     let image: Awaited<ReturnType<PrepareUnifiedExistingStorageImage>>;
+
     try {
       image = await expectPreparedImage(() => prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     } finally {
       injectingHiddenColumns.mockRestore();
       locatingInputs.mockRestore();
     }
+
     expect(observed.hostHiddenRow).toBe(1);
     expect(observed.mastraImportHiddenRows).toBe(1);
     expect(occurrences.get(sourceMastra as Database)).toBe(2);
@@ -1625,6 +1893,7 @@ describe('existing storage image preparation', () => {
     expect(Buffer.from(host.bytes).equals(hostBefore)).toBe(true);
     expect(Buffer.from(mastra.bytes).equals(mastraBefore)).toBe(true);
     const merged = openUnified(image.bytes_base64);
+
     try {
       expect(
         merged.query<{ id: string }, [string]>('SELECT id FROM mastra_threads WHERE id=?').get('merge-thread-1'),
@@ -1638,6 +1907,7 @@ describe('existing storage image preparation', () => {
   test('accepts a healthy Host schema above sixteen objects within the supported bounds', async () => {
     const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       database.exec(
         Array.from(
@@ -1652,17 +1922,20 @@ describe('existing storage image preparation', () => {
     } finally {
       database.close(true);
     }
+
     const mastra = await makeMastra();
     const expectedBinding = binding(host, mastra);
     const image = await expectPreparedImage(() => prepareUnifiedExistingStorageImage(host, mastra, expectedBinding));
     expect(image).toMatchObject({ schema: 'VidaUnifiedWorkspaceImage/v1', binding: expectedBinding });
     const merged = openUnified(image.bytes_base64);
+
     try {
       const schemaObjectCount = merged
         .query<{ count: number | bigint }, []>(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
         )
         .get()?.count;
+
       expect(schemaObjectCount).toBeDefined();
       expect(Number(schemaObjectCount)).toBeGreaterThan(16);
       expect(Number(schemaObjectCount)).toBeLessThanOrEqual(1024);
@@ -1683,14 +1956,17 @@ describe('existing storage image preparation', () => {
     const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
     let expectedViewCount = 0n;
+
     try {
       const initialCount = database
         .query<{ count: number | bigint }, []>(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
         )
         .get()?.count;
+
       if (initialCount === undefined) throw new Error('Host schema object count is unavailable');
       const missingObjects = 1024 - Number(initialCount);
+
       if (!Number.isInteger(missingObjects) || missingObjects <= 0)
         throw new Error('Host fixture does not leave room for the 1024-object boundary');
       database.transaction(() => {
@@ -1702,17 +1978,20 @@ describe('existing storage image preparation', () => {
           );
         }
       })();
+
       const schemaCount = database
         .query<{ count: number | bigint }, []>(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
         )
         .get()?.count;
+
       expect(schemaCount).toBe(1024n);
       expectedViewCount = BigInt(missingObjects);
       host = closedImage(database);
     } finally {
       database.close(true);
     }
+
     const mastra = await makeMastra();
     expect(host.size).toBeLessThan(4 * 1024 * 1024);
     expect(mastra.size).toBeLessThan(4 * 1024 * 1024);
@@ -1722,12 +2001,14 @@ describe('existing storage image preparation', () => {
     expect(image.binding).toEqual(expectedBinding);
     expect(image.size).toBeLessThan(4 * 1024 * 1024);
     const merged = openUnified(image.bytes_base64);
+
     try {
       const boundaryViews = merged
         .query<{ count: number | bigint }, []>(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name GLOB 'merge_capacity_boundary_*'",
         )
         .get()?.count;
+
       expect(boundaryViews).toBe(expectedViewCount);
       expect(
         merged
@@ -1746,6 +2027,7 @@ describe('existing storage image preparation', () => {
       const initializedMastra = await makeMastra();
       const database = Database.deserialize(Buffer.from(initializedMastra.bytes), { strict: true, safeIntegers: true });
       let mastra: ClosedDatabaseImage;
+
       try {
         const quoted = '"' + tableName.replaceAll('"', '""') + '"';
         database.exec('CREATE TABLE ' + quoted + '(id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
@@ -1763,6 +2045,7 @@ describe('existing storage image preparation', () => {
       } finally {
         database.close(true);
       }
+
       const host = makeHost();
       const originalBytes = Buffer.from(mastra.bytes);
       await expectRejection(
@@ -1776,18 +2059,22 @@ describe('existing storage image preparation', () => {
   test('rejects a valid but empty Mastra database image before comparing it with the pinned inventory', async () => {
     const database = new Database(':memory:', { strict: true, safeIntegers: true });
     let mastra: ClosedDatabaseImage;
+
     try {
       database.exec('VACUUM');
+
       const tableCount = database
         .query<{ count: number | bigint }, []>(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'",
         )
         .get()?.count;
+
       expect(tableCount).toBe(0n);
       mastra = closedImage(database);
     } finally {
       database.close(true);
     }
+
     const host = makeHost();
     await expectRejection(
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -1825,20 +2112,25 @@ describe('existing storage image preparation', () => {
       const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
       const observed: { target?: Database } = {};
       let changedState: number | bigint | undefined;
+
       const mutating = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
         const result = exec.apply(this, args);
+
         if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
           observed.target = this;
           exec.apply(this, [mutationSql]);
           changedState = this.query<{ count: number | bigint }, []>(observationSql).get()?.count;
         }
+
         return result;
       });
+
       try {
         await expectRejection(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)), diagnostic);
       } finally {
         mutating.mockRestore();
       }
+
       expect(observed.target).toBeDefined();
       expect(changedState).toBe(expectedCount);
       expect(() => observed.target?.query('SELECT 1').get()).toThrow();
@@ -1857,8 +2149,10 @@ describe('existing storage image preparation', () => {
       const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
       const observed: { target?: Database } = {};
       let changedRows = 0;
+
       const mutating = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
         const result = exec.apply(this, args);
+
         if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
           observed.target = this;
           changedRows =
@@ -1873,13 +2167,16 @@ describe('existing storage image preparation', () => {
                     "INSERT INTO agent_host_service_operation_custody(workspace_id,owner_kind,operation_id,request_digest,revision,phase,evidence_digest) VALUES(?,'release-pack-worker',?,?,1,'prepared',?)",
                   ).run('e'.repeat(64), 'merge-fixture-operation', 'f'.repeat(64), 'a'.repeat(64)).changes;
         }
+
         return result;
       });
+
       try {
         await expectRejection(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)), diagnostic);
       } finally {
         mutating.mockRestore();
       }
+
       expect(observed.target).toBeDefined();
       expect(changedRows).toBe(1);
       expect(() => observed.target?.query('SELECT 1').get()).toThrow();
@@ -1907,35 +2204,45 @@ describe('existing storage image preparation', () => {
     let rowReadReached = false;
     let rowsRead = 0;
     const observed: { target?: Database } = {};
+
     const locatingMastra = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
       const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+
       if (typeof options !== 'boolean' && options?.readonly === true && serializedBytesEqual(bytes, mastraBytes))
         sourceMastra = database;
+
       return database;
     });
+
     const interceptingStatements = spyOn(Database.prototype, 'query').mockImplementation(function (
       this: Database,
       sql: string,
     ) {
       if (this === sourceMastra && sql === 'PRAGMA table_xinfo("mastra_threads")') awaitingThreadInsert = true;
+
       if (this === sourceMastra && awaitingThreadInsert && sql.startsWith('SELECT ')) awaitingThreadInsert = false;
       const statement = Reflect.apply(query, this, [sql]);
+
       if (this !== sourceMastra && awaitingThreadInsert && sql.startsWith('INSERT INTO "mastra_threads"')) {
         awaitingThreadInsert = false;
         threadInsertPrepared = true;
         observed.target = this;
+
         return new Proxy(statement, {
           get(target, property) {
             if (property === 'finalize')
               return (...args: unknown[]) => {
                 Reflect.apply(Reflect.get(target, property, target), target, args);
                 targetStatementFinalized = true;
+
                 if (failFinalize) throw finalizeError;
               };
+
             return nativeStatementMember(target, property);
           },
         }) as ReturnType<typeof query>;
       }
+
       if (
         this === sourceMastra &&
         threadInsertPrepared &&
@@ -1949,29 +2256,38 @@ describe('existing storage image preparation', () => {
                 const rows: unknown = Reflect.apply(Reflect.get(target, property, target), target, args);
                 rowsRead = Array.isArray(rows) ? rows.length : 0;
                 rowReadReached = true;
+
                 if (failRowRead) throw bodyError;
+
                 return rows;
               };
+
             return nativeStatementMember(target, property);
           },
         }) as ReturnType<typeof query>;
+
       return statement;
     } as typeof Database.prototype.query);
+
     let failure: unknown;
+
     try {
       failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     } finally {
       interceptingStatements.mockRestore();
       locatingMastra.mockRestore();
     }
+
     expect(sourceMastra).toBeDefined();
     expect(threadInsertPrepared).toBe(true);
     expect(rowReadReached).toBe(true);
     expect(rowsRead).toBeGreaterThan(0);
     expect(targetStatementFinalized).toBe(true);
     expect(observed.target).toBeDefined();
+
     if (failRowRead && failFinalize) {
       expect(failure).toBeInstanceOf(AggregateError);
+
       if (!(failure instanceof AggregateError)) throw new Error('Expected the row-read and finalization causes.');
       expect(failure.errors).toHaveLength(2);
       expect(failure.message).toBe('Mastra row import and statement finalize failed');
@@ -2007,13 +2323,16 @@ describe('existing storage image preparation', () => {
       const selectedMastra = label === 'Mastra' ? readable : mastra;
       const hostBefore = Buffer.from(selectedHost.bytes);
       const mastraBefore = Buffer.from(selectedMastra.bytes);
+
       const image = await expectPreparedImage(() =>
         prepareUnifiedExistingStorageImage(selectedHost, selectedMastra, binding(selectedHost, selectedMastra)),
       );
+
       expect(image.binding).toEqual(binding(selectedHost, selectedMastra));
       expect(Buffer.from(selectedHost.bytes).equals(hostBefore)).toBe(true);
       expect(Buffer.from(selectedMastra.bytes).equals(mastraBefore)).toBe(true);
       const merged = openUnified(image.bytes_base64);
+
       try {
         expect(merged.query('PRAGMA integrity_check').values()).toEqual([['ok']]);
       } finally {
@@ -2040,12 +2359,15 @@ describe('existing storage image preparation', () => {
 
   test('rejects a Host table name colliding with the initialized pinned Mastra schema', async () => {
     const mastra = await makeMastra();
+
     const mastraDb = Database.deserialize(Buffer.from(mastra.bytes), {
       readonly: true,
       strict: true,
       safeIntegers: true,
     });
+
     let collisionName: string;
+
     try {
       collisionName =
         mastraDb
@@ -2056,9 +2378,11 @@ describe('existing storage image preparation', () => {
     } finally {
       mastraDb.close(true);
     }
+
     if (!collisionName) throw new Error('initialized Mastra schema has no table to use for collision fixture');
     const database = new Database(':memory:', { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       initializeHostDatabaseSchema(database);
       database.exec('CREATE TABLE "' + collisionName.replaceAll('"', '""') + '"(fixture_id TEXT)');
@@ -2066,6 +2390,7 @@ describe('existing storage image preparation', () => {
     } finally {
       database.close(true);
     }
+
     await expectRejection(
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
       /Host\/Mastra schema name collision/u,
@@ -2075,12 +2400,14 @@ describe('existing storage image preparation', () => {
   test('rejects a Host schema using the reserved migration sentinel name', async () => {
     const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       database.exec('CREATE TABLE vida_workspace_storage_migration(id INTEGER PRIMARY KEY)');
       host = closedImage(database);
     } finally {
       database.close(true);
     }
+
     const mastra = await makeMastra();
     await expectRejection(
       prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -2092,6 +2419,7 @@ describe('existing storage image preparation', () => {
     const maximumBytes = 4 * 1024 * 1024;
     const database = new Database(':memory:', { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       database.exec('PRAGMA page_size=4096');
       database.exec('CREATE TABLE boundary_row(id INTEGER PRIMARY KEY, label TEXT NOT NULL)');
@@ -2108,12 +2436,14 @@ describe('existing storage image preparation', () => {
     } finally {
       database.close(true);
     }
+
     expect(host.bytes.byteLength).toBe(maximumBytes);
     const before = Buffer.from(host.bytes);
     const mastra = await makeMastra();
     const initializing = spyOn(LibSQLStore.prototype, 'init');
     const closing = spyOn(LibSQLStore.prototype, 'close');
     let image: Awaited<ReturnType<PrepareUnifiedExistingStorageImage>>;
+
     try {
       image = await expectPreparedImage(() => prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
       const initializedStores: readonly unknown[] = initializing.mock.contexts;
@@ -2127,10 +2457,12 @@ describe('existing storage image preparation', () => {
       closing.mockRestore();
       initializing.mockRestore();
     }
+
     expect(image.size).toBeLessThanOrEqual(maximumBytes);
     expect(expectReturned(() => loadFreshStorageImage().validateUnifiedDatabaseImage(image))).toEqual(image);
     expect(Buffer.from(host.bytes).equals(before)).toBe(true);
     const merged = openUnified(image.bytes_base64);
+
     try {
       expect(merged.query('SELECT * FROM boundary_row').all()).toEqual([{ id: 1n, label: 'kept' }]);
       expect(merged.query('SELECT * FROM capacity_padding').all()).toEqual([]);
@@ -2147,6 +2479,7 @@ describe('existing storage image preparation', () => {
     const host = oversizedHostImage();
     const mastra = await makeMastra();
     const opening = spyOn(Database, 'deserialize');
+
     try {
       await expectRejection(
         prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -2164,15 +2497,18 @@ describe('existing storage image preparation', () => {
       const validHost = makeHost();
       const validMastra = await makeMastra();
       const emptyBytes = Buffer.alloc(0);
+
       const emptyImage: ClosedDatabaseImage = {
         ...(label === 'Host' ? validHost : validMastra),
         size: emptyBytes.byteLength,
         sha256: sha256(emptyBytes),
         bytes: emptyBytes,
       };
+
       const host = label === 'Host' ? emptyImage : validHost;
       const mastra = label === 'Mastra' ? emptyImage : validMastra;
       const opening = spyOn(Database, 'deserialize');
+
       try {
         await expectRejection(
           prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -2205,10 +2541,13 @@ describe('existing storage image preparation', () => {
       const invalidMastra = label === 'Mastra' ? invalid : mastra;
       const deserialize = Database.deserialize.bind(Database);
       let opens = 0;
+
       const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
         opens++;
+
         return typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
       });
+
       try {
         await expectRejection(
           prepareUnifiedExistingStorageImage(invalidHost, invalidMastra, binding(invalidHost, invalidMastra)),
@@ -2259,23 +2598,30 @@ describe('existing storage image preparation', () => {
       const initializedMastra = await makeMastra();
       const database = Database.deserialize(Buffer.from(initializedMastra.bytes), { strict: true, safeIntegers: true });
       let mastra: ClosedDatabaseImage;
+
       try {
         const table = database
           .query<{ name: string }, []>(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name LIMIT 1",
           )
           .get()?.name;
+
         if (table === undefined) throw new Error('Mastra fixture has no supported table for schema-bound indexes');
+
         const column = database
           .query<{ name: string }, []>('PRAGMA table_info("' + table.replaceAll('"', '""') + '")')
           .get()?.name;
+
         if (column === undefined) throw new Error('Mastra fixture table has no column for schema-bound indexes');
         const quotedTable = '"' + table.replaceAll('"', '""') + '"';
         const quotedColumn = '"' + column.replaceAll('"', '""') + '"';
+
         const initialCount = database
           .query<{ count: bigint }, []>("SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'")
           .get()?.count;
+
         expect(typeof initialCount).toBe('bigint');
+
         if (initialCount === undefined || initialCount >= BigInt(targetCount))
           throw new Error('Mastra fixture has no room for the exact schema boundary');
         database.exec(
@@ -2290,14 +2636,17 @@ describe('existing storage image preparation', () => {
               quotedTable,
           ).join(';'),
         );
+
         const objectCount = database
           .query<{ count: bigint }, []>("SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'")
           .get()?.count;
+
         expect(objectCount).toBe(BigInt(targetCount));
         mastra = closedImage(database);
       } finally {
         database.close(true);
       }
+
       const host = makeHost();
       expect(mastra.size).toBeLessThan(4 * 1024 * 1024);
       const before = Buffer.from(mastra.bytes);
@@ -2314,6 +2663,7 @@ describe('existing storage image preparation', () => {
   test('rejects a merged serialized image above 4 MiB when both source images are below the input bound', async () => {
     const hostDatabase = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
+
     try {
       hostDatabase.exec('CREATE TABLE merge_output_size_host_fixture(payload BLOB NOT NULL)');
       hostDatabase.query('INSERT INTO merge_output_size_host_fixture(payload) VALUES(zeroblob(?))').run(2_300_000);
@@ -2326,11 +2676,14 @@ describe('existing storage image preparation', () => {
       strict: true,
       safeIntegers: true,
     });
+
     let mastra: ClosedDatabaseImage;
+
     try {
       const updated = mastraDatabase
         .query('UPDATE mastra_threads SET metadata=? WHERE id=?')
         .run(JSON.stringify({ payload: 'm'.repeat(2_300_000) }), 'merge-thread-1');
+
       expect(updated.changes).toBe(1);
       mastra = closedImage(mastraDatabase);
     } finally {
@@ -2382,8 +2735,10 @@ describe('existing storage image preparation', () => {
       strict: true,
       safeIntegers: true,
     });
+
     let mastra: ClosedDatabaseImage;
     let mastraRowCount: bigint;
+
     try {
       mastraRowCount = countUserTableRows(mastraDatabase);
       mastra = closedImage(mastraDatabase);
@@ -2394,12 +2749,14 @@ describe('existing storage image preparation', () => {
     const database = Database.deserialize(Buffer.from(makeHost().bytes), { strict: true, safeIntegers: true });
     let host: ClosedDatabaseImage;
     let expectedBoundaryTableRows: bigint;
+
     try {
       // This case owns the real total-row bound; exact integer/BLOB values have
       // dedicated cases. Keep its repeated rows cheap under isolated mutation.
       database.exec('CREATE TABLE merge_exact_total_boundary(marker TEXT NOT NULL)');
       const existingHostRows = countUserTableRows(database);
       expectedBoundaryTableRows = 100_000n - existingHostRows - mastraRowCount;
+
       if (expectedBoundaryTableRows <= 0n || expectedBoundaryTableRows > 100_000n)
         throw new Error('Real Host and Mastra fixtures leave no valid exact-total row count');
       database
@@ -2423,6 +2780,7 @@ describe('existing storage image preparation', () => {
     expect(image.binding).toEqual(expectedBinding);
     expect(image.size).toBeLessThan(4 * 1024 * 1024);
     const merged = openUnified(image.bytes_base64);
+
     try {
       expect(
         merged.query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM merge_exact_total_boundary').get()
@@ -2477,11 +2835,15 @@ describe('existing storage image preparation', () => {
     const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
     const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
     const observed: { target?: Database } = {};
+
     const observingExec = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
       const result = exec.apply(this, args);
+
       if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) observed.target = this;
+
       return result;
     });
+
     const corruptingFinalCheck = spyOn(Database.prototype, 'query').mockImplementation(function (
       this: Database,
       sql: string,
@@ -2491,8 +2853,10 @@ describe('existing storage image preparation', () => {
         Reflect.apply(query, this, ['UPDATE final_integrity_fixture SET value=-1']).run();
         exec.apply(this, ['PRAGMA ignore_check_constraints=OFF']);
       }
+
       return Reflect.apply(query, this, [sql]);
     } as typeof Database.prototype.query);
+
     try {
       await expectRejection(
         prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)),
@@ -2502,6 +2866,7 @@ describe('existing storage image preparation', () => {
       corruptingFinalCheck.mockRestore();
       observingExec.mockRestore();
     }
+
     expect(observed.target).toBeDefined();
     expect(() => observed.target?.query('SELECT 1').get()).toThrow();
   });
@@ -2514,27 +2879,37 @@ describe('existing storage image preparation', () => {
     const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
     const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
     const observed: { target?: Database } = {};
+
     const failingBody = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
       const result = exec.apply(this, args);
+
       if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
         observed.target = this;
         throw bodyError;
       }
+
       return result;
     });
+
     const failingClose = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
       const result = close.apply(this, args);
+
       if (this === observed.target) throw closeError;
+
       return result;
     });
+
     let failure: unknown;
+
     try {
       failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
     } finally {
       failingClose.mockRestore();
       failingBody.mockRestore();
     }
+
     expect(failure).toBeInstanceOf(AggregateError);
+
     if (!(failure instanceof AggregateError)) throw new Error('Expected the body and target-close failures.');
     expect(failure.message).toBe('existing merge and database close failed');
     expect(failure.errors).toHaveLength(2);

@@ -30,6 +30,7 @@ export function fingerprintDigestForManifest(manifest: readonly ManifestEntry[])
     digest.update(zero);
   });
   digest.update('{"absence":[]}');
+
   return digest.digest('hex');
 }
 
@@ -42,26 +43,34 @@ export async function captureFingerprint(packageRoot: string = candidateRoot): P
   const candidateRoot = path.resolve(packageRoot);
   const repositoryRoot = path.resolve(candidateRoot, '..', '..');
   const repositoryAccess = requireSafeRepositoryAccess(repositoryRoot);
+
   function relativePath(absolute: string): string {
     const relative = path.relative(repositoryRoot, absolute);
+
     if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep))
       throw new Error('fingerprint path escapes repository root');
+
     return relative.replaceAll(path.sep, '/');
   }
 
   function isExcludedDirectory(absolute: string): boolean {
     const relative = path.relative(candidateRoot, absolute).replaceAll(path.sep, '/');
+
     return !relative.includes('/') && excludedDirectories.has(relative);
   }
 
   async function fingerprintEntryFiles(directory: string, name: string): Promise<string[]> {
     const absolute = path.join(directory, name);
     const stats = await lstat(absolute);
+
     if (stats.isSymbolicLink())
       throw new Error('fingerprint refuses symbolic-link/reparse entry: ' + relativePath(absolute));
+
     if (stats.isDirectory()) return isExcludedDirectory(absolute) ? [] : walk(absolute);
+
     if (stats.isFile() && name.toLowerCase().endsWith('.tgz'))
       throw new Error('fingerprint refuses generated package archive: ' + relativePath(absolute));
+
     if (stats.isFile()) return excludedFiles.has(name) ? [] : [absolute];
     throw new Error('fingerprint refuses unsupported filesystem entry: ' + relativePath(absolute));
   }
@@ -70,34 +79,45 @@ export async function captureFingerprint(packageRoot: string = candidateRoot): P
     const before = repositoryAccess.directoryIdentity(directory, 'fingerprint directory');
     const names = repositoryAccess.listFiles(directory, 'fingerprint directory listing').slice().sort();
     const files: string[] = [];
+
     for (const name of names) files.push(...(await fingerprintEntryFiles(directory, name)));
     const after = repositoryAccess.directoryIdentity(directory, 'fingerprint directory stability');
+
     if (before !== after)
       throw new Error('fingerprint directory changed during enumeration: ' + relativePath(directory));
+
     return files;
   }
 
   async function readStableFile(absolute: string, label: string): Promise<{ bytes: Buffer; mode: number }> {
     const before = await lstat(absolute, { bigint: true });
+
     if (!before.isFile() || before.isSymbolicLink())
       throw new Error('fingerprint refuses unstable filesystem entry: ' + relativePath(absolute));
     const bytes = repositoryAccess.readBytes(relativePath(absolute), label);
     const after = await lstat(absolute, { bigint: true });
+
     if (fileIdentity(before) !== fileIdentity(after))
       throw new Error('fingerprint file changed during read: ' + relativePath(absolute));
+
     return { bytes, mode: Number(before.mode & 0o777n) };
   }
 
   const configurationSource = activeRuntimeConfigurationSource(repositoryAccess);
+
   const authorityPaths =
     configurationSource === '.vida/project.yaml'
       ? Object.values(PROJECT_CONFIGURATION_PATHS).map((relative) => path.join(repositoryRoot, relative))
       : [path.join(repositoryRoot, configurationSource)];
+
   repositoryAccess.directoryIdentity(candidateRoot, 'fingerprint candidate root');
+
   const files = [...new Set([...authorityPaths, ...(await walk(candidateRoot))])].sort((left, right) =>
     relativePath(left) < relativePath(right) ? -1 : Number(relativePath(left) > relativePath(right)),
   );
+
   const manifest: ManifestEntry[] = [];
+
   for (const file of files) {
     const sample = await readStableFile(file, 'fingerprint file');
     manifest.push({
@@ -107,7 +127,9 @@ export async function captureFingerprint(packageRoot: string = candidateRoot): P
       sha256: sha256(sample.bytes),
     });
   }
+
   repositoryAccess.directoryIdentity(candidateRoot, 'fingerprint candidate stability');
+
   return {
     schema: 'CandidateFingerprint/v1',
     algorithm:

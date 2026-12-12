@@ -17,14 +17,18 @@ test('exact expired-owner consent prepares assurance and preserves execution own
   const f = await createFailedFinalCorrectionFixture('passing');
   let completed = false;
   let failure: { error: unknown } | undefined;
+
   try {
     // Seed one legal, later waiter in the disposable DB; the active claim remains unchanged.
     const ledger = f.store.readHostStateSnapshot(f.identity).ledger;
     assert.ok(ledger);
+
     const activeTicket = ledger.tickets.find(
       (entry) => entry.status === 'active' && entry.active_resources.includes('execution:' + f.identity.work_id),
     );
+
     assert.ok(activeTicket && ledger.next_sequence > activeTicket.sequence);
+
     const queued = {
       ...activeTicket,
       ticket_id: 'later-terminal-assurance-waiter',
@@ -36,12 +40,14 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       claim_ids: [],
       expires_at: null,
     };
+
     const withWaiter = {
       ...ledger,
       revision: ledger.revision + 1,
       next_sequence: ledger.next_sequence + 1,
       tickets: [...ledger.tickets, queued],
     };
+
     const seeded = f.database
       .query(
         "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared'",
@@ -52,14 +58,18 @@ test('exact expired-owner consent prepares assurance and preserves execution own
         coordinationLedgerDigest(withWaiter),
         ledger.workspace_id,
       );
+
     assert.equal(seeded.changes, 1);
+
     const before = f.store.readWorkSessionSnapshot(f.identity, 1),
       work = before.host.work,
       journal = before.journal;
+
     assert.ok(work?.lease && journal && before.host.workVersion && before.host.ledgerVersion);
     const lease = work.lease;
     const ticket = before.host.ledger?.tickets.find(({ ticket_id }) => ticket_id === lease.ticket_id);
     assert.ok(ticket?.expires_at);
+
     const request = {
       identity: f.identity,
       attempt: 1,
@@ -71,9 +81,12 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       expectedMaintenanceGeneration: before.host.maintenanceGeneration,
       preparationPath: f.preparationPath,
     };
+
     const readRows = nativeDatabaseSnapshotReader(f.database),
       rows = readRows();
+
     const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+
     try {
       const requestPath = '.agent/work/terminal-assurance-request.json';
       writeFileSync(
@@ -83,6 +96,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
           schema: 'ExpiredTerminalAssurancePreparationRequest/v1',
         }),
       );
+
       const command = [
         '--prepare-expired-terminal-assurance',
         'true',
@@ -91,18 +105,24 @@ test('exact expired-owner consent prepares assurance and preserves execution own
         '--request',
         requestPath,
       ];
+
       const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
       const writerConnections = new Set<Database>();
+
       const observe = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql, ...params) {
         if (this.filename === f.database.filename && sql === 'PRAGMA journal_mode=WAL') writerConnections.add(this);
+
         return exec.call(this, sql, ...params);
       });
+
       let checked;
+
       try {
         checked = await run([...command, '--mode', 'inspect']);
       } finally {
         observe.mockRestore();
       }
+
       expect(writerConnections.size).toBe(0);
       expect(checked).toMatchObject({ status: 'terminal_assurance_preparation_inspected', rights_granted: false });
       assert.ok(
@@ -118,6 +138,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const prepare = () => run([...command, '--mode', 'apply', '--authorization', approval]);
       await assert.rejects(prepare());
       expect(readRows()).toEqual(rows);
+
       const authorization = {
         schema: 'TerminalAssurancePreparationAuthorization/v1',
         action: 'assurance.prepare',
@@ -126,11 +147,13 @@ test('exact expired-owner consent prepares assurance and preserves execution own
         request_digest: requestDigest,
         expires_at: new Date(Date.now() + 60_000).toISOString(),
       };
+
       writeFileSync(approvalPath, JSON.stringify({ ...authorization, request_digest: 'f'.repeat(64) }));
       await assert.rejects(prepare(), /owner authorization differs or expired/u);
       expect(readRows()).toEqual(rows);
       writeFileSync(approvalPath, JSON.stringify(authorization));
       // An open gate belongs to reconciliation, even when it names the exact same work.
+
       const gate: ReconciliationGate = {
         schema: 'ReconciliationGate/v1',
         revision: 1,
@@ -148,9 +171,11 @@ test('exact expired-owner consent prepares assurance and preserves execution own
           work: [{ identity: f.identity, version: request.expectedWork }],
         },
       };
+
       f.database
         .query('INSERT INTO agent_host_reconciliation VALUES(?,?,?,?)')
         .run(ledger.workspace_id, gate.revision, canonicalJson(gate), canonicalJsonDigest(gate));
+
       try {
         const withGate = readRows();
         await assert.rejects(prepare(), /open reconciliation gate/u);
@@ -160,9 +185,11 @@ test('exact expired-owner consent prepares assurance and preserves execution own
           .query('DELETE FROM agent_host_reconciliation WHERE workspace_id=? AND digest=?')
           .run(ledger.workspace_id, canonicalJsonDigest(gate));
       }
+
       expect(readRows()).toEqual(rows);
       const preparationPath = path.join(f.root, f.preparationPath);
       const beforePreparation = readFileSync(preparationPath);
+
       try {
         writeFileSync(preparationPath, Buffer.concat([beforePreparation, Buffer.from('\n')]));
         await assert.rejects(prepare(), /owner authorization differs or expired/u);
@@ -170,6 +197,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       } finally {
         writeFileSync(preparationPath, beforePreparation);
       }
+
       const manifest = finalAssurancePreparationSchema.parse(JSON.parse(beforePreparation.toString('utf8')));
       const prerequisite = manifest.prerequisites.find(({ kind }) => kind === 'platform_knowledge');
       assert.ok(prerequisite);
@@ -183,21 +211,27 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const originalRead = HostStateStore.prototype.readFinalAssurance;
       // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
       const originalTransition = HostStateStore.prototype.projectLifecycleTransition;
+
       const swap = spyOn(HostStateStore.prototype, 'readFinalAssurance').mockImplementationOnce(function (
         this: HostStateStore,
         ...args: Parameters<typeof originalRead>
       ) {
         writeFileSync(prerequisitePath, JSON.stringify(replacement));
+
         return originalRead.apply(this, args);
       });
+
       const restore = spyOn(HostStateStore.prototype, 'projectLifecycleTransition').mockImplementation(function (
         this: HostStateStore,
         ...args: Parameters<typeof originalTransition>
       ) {
         writeFileSync(prerequisitePath, approvedBytes);
+
         return originalTransition.apply(this, args);
       });
+
       let applied: Awaited<ReturnType<typeof prepare>>;
+
       try {
         applied = await prepare();
         expect(swap).toHaveBeenCalled();
@@ -254,6 +288,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
     } finally {
       clock.mockRestore();
     }
+
     completed = true;
   } catch (error) {
     failure = { error };
@@ -263,6 +298,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       [
         () => {
           f.close(completed);
+
           return undefined;
         },
       ],

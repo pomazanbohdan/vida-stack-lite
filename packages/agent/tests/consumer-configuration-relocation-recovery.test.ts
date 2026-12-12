@@ -17,10 +17,12 @@ const encoded = (bytes: Uint8Array) => ({
   base64: Buffer.from(bytes).toString('base64'),
   sha256: createHash('sha256').update(bytes).digest('hex'),
 });
+
 test('read-only recovery admits only the original object and qualified directory snapshots', async () => {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-recovery-')));
   let succeeded = false;
+
   try {
     await mkdir(path.join(root, 'old/nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
@@ -33,6 +35,7 @@ test('read-only recovery admits only the original object and qualified directory
     const access = requireSafeRepositoryAccess(root);
     const identity = access.directoryIdentity('.', 'configuration root');
     const relocation = freezeConsumerRelocation(request, original, identity);
+
     const record = (): ConsumerConfigurationOperation => ({
       schema: 'ConsumerConfigurationOperation/v1',
       version: 1,
@@ -48,10 +51,13 @@ test('read-only recovery admits only the original object and qualified directory
       progress: 'intent',
       relocation,
     });
+
     const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+
     const observe = async (value: unknown) => {
       const pending = Buffer.from(JSON.stringify(value) + '\n');
       await writeFile(pendingPath, pending);
+
       const result = captureConsumerConfigurationForRecovery(request, {
         pending,
         before: original.before,
@@ -59,9 +65,12 @@ test('read-only recovery admits only the original object and qualified directory
         beforeReceipt: null,
         targetReceipt: null,
       });
+
       expect(await readFile(pendingPath)).toEqual(pending);
+
       return result;
     };
+
     expect((await observe(record())).plan.binding).toBe(original.plan.binding);
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), original.targetConfig);
     await writeFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), original.targetPolicy);
@@ -87,10 +96,12 @@ test('read-only recovery admits only the original object and qualified directory
     await rename(path.join(root, 'old/nested/a.txt'), path.join(root, 'new/nested/a.txt'));
     await Promise.resolve(expect(observe({ ...record(), relocation: issued })).rejects.toThrow());
     expect((await observe({ ...record(), relocation: qualified })).plan.binding).toBe(original.plan.binding);
+
     const completed = {
       ...qualified,
       inventory: [{ ...qualified.inventory[0]!, files: [{ ...file, state: 'completed' as const }] }],
     };
+
     expect(
       (await observe({ ...record(), relocation: completed })).relocationInventory[0]!.files[0]!.bytes.toString(),
     ).toBe('sentinel');
@@ -104,6 +115,7 @@ test('read-only recovery admits only the original object and qualified directory
     await rm(path.join(root, 'old/nested/a.txt'));
     await writeFile(path.join(root, 'new/nested/a.txt'), 'changed');
     await Promise.resolve(expect(observe({ ...record(), relocation: completed })).rejects.toThrow());
+
     const invalid: unknown[] = [
       {
         ...record(),
@@ -122,10 +134,12 @@ test('read-only recovery admits only the original object and qualified directory
         },
       },
     ];
+
     for (const value of invalid) expect(() => validateConsumerConfigurationOperation(value)).toThrow();
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
+
     if (succeeded) expect(performance.now()).toBeLessThan(deadline);
   }
 }, 30000);

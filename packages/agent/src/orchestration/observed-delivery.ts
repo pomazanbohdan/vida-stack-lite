@@ -40,17 +40,20 @@ function requireDelivery(condition: unknown, message: string): asserts condition
 /** The agent proposes presentation facts only; the runtime derives every authority binding. */
 export function parseObservedDeliveryProposal(observation: SessionBridgeObservation) {
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(observation.summary);
   } catch {
     throw new Error('observed delivery: proposal summary is not structured JSON');
   }
+
   const proposal = proposalSchema.parse(parsed);
   requireDelivery(observation.status === 'reported_complete', 'delivery preparation did not complete');
   requireDelivery(
     canonicalJsonDigest(proposal.evidence_refs) === canonicalJsonDigest(observation.evidence_refs),
     'proposal evidence references differ from report',
   );
+
   return proposal;
 }
 
@@ -78,10 +81,12 @@ export function prepareObservedDeliveryInstruction(input: {
     testReceipt,
     authority,
   } = input;
+
   validateImplementationResult(packet, implementationResult);
   const scope = journal.state.source_scope;
   requireDelivery(scope, 'full recorded Source scope is required');
   const paths = scope.entries.map(({ path }) => path);
+
   const source =
     input.sourceStore && input.host
       ? snapshotAdmittedTaskSources({
@@ -92,6 +97,7 @@ export function prepareObservedDeliveryInstruction(input: {
           attempt: journal.state.attempt,
         })
       : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
+
   requireDelivery(
     source.digest === implementationResult.implementation_fingerprint &&
       journal.state.source_scope?.digest === source.digest &&
@@ -99,6 +105,7 @@ export function prepareObservedDeliveryInstruction(input: {
       journal.state.attempt === packet.attempt,
     'source or work changed after validated implementation',
   );
+
   const candidates = [...journal.state.completed.flatMap((entry) => entry.items), ...journal.state.items].filter(
     (item) =>
       item.issue_id &&
@@ -107,8 +114,10 @@ export function prepareObservedDeliveryInstruction(input: {
         (stage) => stage.id === item.request.stage_id && stage.kind === 'deliver',
       ),
   );
+
   requireDelivery(candidates.length === 1, 'one persisted configured delivery proposal is required');
   const item = candidates[0]!;
+
   const actions = sessionActionsForWave(
     config,
     { team: packet.team_id, ...packet.work_item },
@@ -117,6 +126,7 @@ export function prepareObservedDeliveryInstruction(input: {
     item.request.wave_index,
     [],
   );
+
   const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
   requireDelivery(
     action?.stage_kind === 'deliver' &&
@@ -133,6 +143,7 @@ export function prepareObservedDeliveryInstruction(input: {
     'delivery proposal is not bound to the configured issued action',
   );
   const proposal = parseObservedDeliveryProposal(item.observation!);
+
   return prepareDeliveryInstruction(
     config,
     packet,

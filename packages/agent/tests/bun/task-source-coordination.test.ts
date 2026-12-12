@@ -12,9 +12,11 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
   let resolve: (value: T) => void = () => {
     throw new Error('deferred promise has not been initialized');
   };
+
   const promise = new Promise<T>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
@@ -50,11 +52,13 @@ test('TaskSource uses a canonical FIFO reservation, then promotes the same ticke
     expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     policyVerifier: async ({ request }) => allowedPolicyDecision(request),
   });
+
   let completed = false;
   let hasPrimaryError = false;
   let primaryError: unknown;
   let hasCleanupError = false;
   let cleanupError: unknown;
+
   try {
     const peer = fixture.seedPeerReservation();
     fixture.prepare();
@@ -84,6 +88,7 @@ test('TaskSource uses a canonical FIFO reservation, then promotes the same ticke
 
     const peerBeforeRelease = fixture.store.readHostStateSnapshot(peer.identity);
     requireHostState(peerBeforeRelease);
+
     const released = suspendLocalWork({
       store: fixture.store,
       identity: peer.identity,
@@ -101,6 +106,7 @@ test('TaskSource uses a canonical FIFO reservation, then promotes the same ticke
         work_id: peer.identity.work_id,
       },
     });
+
     requireHostState(released);
     expect(released.work.execution.status).toBe('suspended');
     expect(released.ledger.tickets.find((entry) => entry.ticket_id === 'ticket-task-source-peer')?.status).toBe(
@@ -136,37 +142,46 @@ test('TaskSource uses a canonical FIFO reservation, then promotes the same ticke
       cleanupError = error;
     }
   }
+
   if (hasPrimaryError && hasCleanupError) {
     throw new AggregateError([primaryError, cleanupError], 'TaskSource fixture cleanup failed', {
       cause: primaryError,
     });
   }
+
   if (hasPrimaryError) throw primaryError;
+
   if (hasCleanupError) throw cleanupError;
 });
 
 test('issue rechecks canonical owner expiry after async policy before writing action or exposing argv', async () => {
   const expiresAt = new Date(Date.now() + 500).toISOString();
+
   const policyEntered = deferred<void>(),
     resumePolicy = deferred<void>();
+
   const fixture = createFixture({
     expiresAt,
     policyVerifier: async ({ request }) => {
       policyEntered.resolve(undefined);
       await resumePolicy.promise;
+
       return allowedPolicyDecision(request);
     },
   });
+
   let completed = false;
   let hasPrimaryError = false;
   let primaryError: unknown;
   let hasCleanupError = false;
   let cleanupError: unknown;
   let issue: ReturnType<HostStateStore['issueTaskSourceBindingOperation']> | undefined;
+
   try {
     fixture.prepare();
     const before = fixture.store.readHostStateSnapshot(identity);
     issue = fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
+
     const policyWait = await Promise.race([
       policyEntered.promise.then(() => 'entered'),
       issue.then<'returned'>(
@@ -176,8 +191,10 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
         },
       ),
     ]);
+
     expect(policyWait).toBe('entered');
     const remaining = Date.parse(expiresAt) - Date.now();
+
     if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining + 10));
     resumePolicy.resolve(undefined);
 
@@ -205,7 +222,12 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
     primaryError = error;
   } finally {
     resumePolicy.resolve(undefined);
-    if (issue) await issue.catch(() => undefined);
+
+    if (issue)
+      await issue.catch(() => {
+        /* primary error already recorded above; draining only prevents an unhandled rejection during fixture close */ return undefined;
+      });
+
     try {
       fixture.close(completed);
     } catch (error: unknown) {
@@ -213,11 +235,14 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
       cleanupError = error;
     }
   }
+
   if (hasPrimaryError && hasCleanupError) {
     throw new AggregateError([primaryError, cleanupError], 'TaskSource fixture cleanup failed', {
       cause: primaryError,
     });
   }
+
   if (hasPrimaryError) throw primaryError;
+
   if (hasCleanupError) throw cleanupError;
 });

@@ -39,15 +39,18 @@ test.each([
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-gate-cli-'));
   const relativeReport = 'nested reports/звіт.json';
   const report = path.join(root, relativeReport);
+
   try {
     if (bytes !== null) {
       mkdirSync(path.dirname(report));
       writeFileSync(report, bytes);
     }
+
     const childEnvironment: NodeJS.ProcessEnv = { ...process.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' };
     // Each fixture supplies its complete argv; ambient Bun arguments must not
     // replace the report-path/decoding scenario selected by this test.
     delete childEnvironment.BUN_OPTIONS;
+
     const child = spawnSync(
       process.execPath,
       ['--no-env-file', '--no-install', `--config=${path.join(packageRoot, 'bunfig.toml')}`, gate, relativeReport],
@@ -59,6 +62,7 @@ test.each([
         env: childEnvironment,
       },
     );
+
     expect(child.error).toBeUndefined();
     expect(child.signal).toBeNull();
     expect(child.status).toBe(1);
@@ -67,12 +71,15 @@ test.each([
     expect(result).toMatchObject({ schema: 'CandidateCoverageReport/v3', status: 'fail' });
     expect(result).not.toHaveProperty('totals');
     expect(result).not.toHaveProperty('run_id');
+
     if (result === null || typeof result !== 'object' || !('reason' in result))
       throw new Error('Gate denial has no reason');
     expect(typeof result.reason).toBe('string');
     expect(String(result.reason).length).toBeGreaterThan(0);
+
     if (_name === 'decoded shape without provenance')
       expect(result.reason).toBe('Coverage manifest path is not canonical.');
+
     if (bytes === null) expect(() => readFileSync(report)).toThrow(/ENOENT/u);
     else expect(readFileSync(report)).toEqual(bytes);
   } finally {
@@ -83,6 +90,7 @@ test.each([
 test('native coverage gate is delivered and captured under its maintained TS path', () => {
   const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   expect(manifest).toMatchObject({ scripts: { 'coverage:gate:pinned': 'bun tooling/coverage-gate.ts' } });
+
   if (manifest === null || typeof manifest !== 'object' || !('files' in manifest) || !Array.isArray(manifest.files))
     throw new Error('Package payload is unavailable');
   expect(manifest.files).toContain('tooling/coverage-gate.ts');

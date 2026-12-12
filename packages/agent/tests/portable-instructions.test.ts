@@ -7,6 +7,7 @@ import { boundedSpawnSync, executionBudget } from '../bin/bun.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 
 const bundleRoot = path.resolve(import.meta.dirname, '..');
+
 const required = [
   'development-lifecycle',
   'agent-allocation',
@@ -15,15 +16,18 @@ const required = [
   'requirement-routing',
   'knowledge-graph',
 ];
+
 const roots: string[] = [];
 const fixtures = new Map<string, { consumer: string; bundle: string; agents: string }>();
 const phaseBudget = executionBudget(undefined, 30_000);
+
 afterAll(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 beforeAll(() => {
   const started = performance.now();
+
   for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'vida agent-\u0454-'));
     roots.push(root);
@@ -32,18 +36,22 @@ beforeAll(() => {
     mkdirSync(consumer);
     mkdirSync(path.join(bundle, 'bin'), { recursive: true });
     cpSync(path.join(bundleRoot, 'instructions'), path.join(bundle, 'instructions'), { recursive: true });
+
     for (const relative of standaloneDiscoveryFiles) {
       const destination = path.join(bundle, relative);
       mkdirSync(path.dirname(destination), { recursive: true });
       cpSync(path.join(bundleRoot, relative), destination);
     }
+
     const agents = readFileSync(path.join(bundleRoot, 'templates/AGENTS.template.md'), 'utf8').replaceAll(
       '{{BUNDLE}}',
       'vida-agent',
     );
+
     writeFileSync(path.join(consumer, 'AGENTS.md'), agents);
     fixtures.set(bundleName, { consumer, bundle, agents });
   }
+
   phaseBudget.remaining();
   process.stderr.write(
     JSON.stringify({ stage: 'relocation fixture preparation', elapsed_ms: performance.now() - started }) + '\n',
@@ -56,8 +64,10 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     expect(agents).not.toContain('{{BUNDLE}}');
     expect(agents).toContain('vida-agent instructions --path development-lifecycle');
     expect(agents).toContain('vida-agent instructions --path NAME');
+
     for (const name of required) expect(agents).toContain(name);
     const bootstrapSection = agents.slice(0, agents.indexOf('## Trace intent to implementation'));
+
     for (const name of required) expect(bootstrapSection).toContain(name);
     expect(existsSync(path.join(consumer, 'vida-agent'))).toBe(false);
     expect(agents).not.toContain(bundle);
@@ -68,9 +78,11 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     expect(agents).not.toContain('New tenant/project work uses protocol v4');
     expect(agents).not.toContain('add tenant/project\ncontour keys');
   });
+
   for (const name of required)
     test(`portable AGENTS discovers package instruction after relocation: ${bundleName}/${name}`, () => {
       const { consumer, bundle } = fixtures.get(bundleName)!;
+
       const result = boundedSpawnSync(
         spawnSync,
         process.execPath,
@@ -85,12 +97,14 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
         },
         `relocated instruction ${bundleName}/${name}`,
       );
+
       if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
         throw new Error('Relocated instruction child did not return complete text output');
       expect(result.error).toBeUndefined();
       expect(result.signal).toBeNull();
       expect(result.status, result.stderr).toBe(0);
       const instruction: unknown = JSON.parse(result.stdout);
+
       if (
         typeof instruction !== 'object' ||
         instruction === null ||
@@ -119,10 +133,12 @@ test('relocated sidecar keeps project context outside a Unicode bundle', () => {
   const projects = 'project-one, project-two';
   mkdirSync(path.join(root, bundleName));
   const template = readFileSync(path.join(bundleRoot, 'templates', 'AGENT.sidecar.template.md'), 'utf8');
+
   const rendered = template
     .replaceAll('{{REPOSITORY}}', repository)
     .replaceAll('{{PROJECTS}}', projects)
     .replaceAll('{{BUNDLE}}', bundleName);
+
   const sidecar = path.join(root, 'AGENT.sidecar.md');
   writeFileSync(sidecar, rendered);
   expect(readFileSync(sidecar, 'utf8')).toBe(rendered);

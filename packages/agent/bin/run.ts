@@ -30,6 +30,7 @@ import {
 
 const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
 // Informational help must complete before loading operation-only runtime modules.
+
 if (isRunMain && process.argv[2] === '--help') {
   await printRunHelp(process.argv.slice(2));
   process.exit(0);
@@ -37,6 +38,7 @@ if (isRunMain && process.argv[2] === '--help') {
 
 const { canonicalJson, canonicalJsonDigest } = await import('../src/contracts/canonical-json-core.ts');
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
+
 const {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -44,10 +46,14 @@ const {
   openCliHostStateDatabase,
   openCliWorkspaceDatabase,
 } = await import('./workspace-database-cli.ts');
+
 const { finishWorkspaceDatabaseClose, withWorkspaceDatabaseClose, withWorkspaceDatabaseCloseAsync } =
   await import('../src/config/workspace-database-raw.ts');
+
 type RunLedgerCloseOutcome = import('../src/config/workspace-database-raw.ts').DatabaseWorkOutcome<void>;
+
 const { verifyForwardReviewSet } = await import('./forward-review-proof.ts');
+
 const {
   parseDocumentationPolicyTransitionEnvelope,
   parseForwardClearCheckpoint,
@@ -60,31 +66,39 @@ const {
 const bundleRoot = standaloneRuntime()?.root ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isBunRuntime = typeof Bun !== 'undefined';
 /** @param {Uint8Array} bytes @returns {string} */
+
 const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 /** @param {unknown} value @returns {string} */
+
 const controllerJson = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 /** @param {string} file @param {{maximumBytes: number, message: string}} [limit] @returns {Buffer} */
 function regularFile(file: string, limit?: { maximumBytes: number; message: string }): Buffer {
   let stat;
+
   try {
     stat = lstatSync(file);
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority is missing.');
   }
+
   if (!stat.isFile() || stat.isSymbolicLink())
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority is not a regular file.');
+
   if (limit && stat.size > limit.maximumBytes) fail('GAP-VIDA-RUN-SELECTOR-001', limit.message);
+
   return readFileSync(file);
 }
 
 export function checkedDirectory(directory: string): void {
   let stat;
+
   try {
     stat = lstatSync(directory);
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority directory is missing.');
   }
+
   if (!stat.isDirectory() || stat.isSymbolicLink())
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority directory is unsafe.');
 }
@@ -92,6 +106,7 @@ export function checkedDirectory(directory: string): void {
 export function pathExists(file: string): boolean {
   try {
     lstatSync(file);
+
     return true;
   } catch (error) {
     if (nodeErrorCode(error) === 'ENOENT') return false;
@@ -111,12 +126,15 @@ function readControllerRecord(file: string, schema: string): Record<string, unkn
   const bytes = regularFile(file);
   /** @type {unknown} */
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority is invalid.');
   }
+
   assertControllerRecord(bytes, value, schema);
+
   return value;
 }
 
@@ -135,8 +153,11 @@ export function compareStrings(left: string, right: string): number {
 }
 
 type RunSessionSnapshot = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot;
+
 type RunSessionObservation = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeObservation;
+
 type RunSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
+
 type RunSessionBridge = {
   close: () => Promise<void>;
   snapshot: () => Promise<RunSessionSnapshot | null>;
@@ -157,6 +178,7 @@ function closeRunSessionBridge(bridge: RunSessionBridge): Promise<void> {
 function parseJsonUnknown(text: string): unknown {
   /** @type {unknown} */
   const value: unknown = JSON.parse(text);
+
   return value;
 }
 
@@ -180,6 +202,7 @@ type ActiveRuntimeSelectorRecord = Record<string, unknown> & {
 
 export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRuntimeSelectorRecord {
   if (!isRecord(value)) return false;
+
   const base = [
     'schema',
     'generation',
@@ -189,10 +212,12 @@ export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRu
     'archive_manifest_sha256',
     'plan_sha256',
   ];
+
   const keys =
     value.payload_manifest_sha256 === undefined
       ? base
       : [...base, 'payload_manifest_sha256', 'state_policy', 'activation_decision_sha256'];
+
   return exactStringFields(value, keys, keys);
 }
 
@@ -205,6 +230,7 @@ function requireActiveRuntimeSelectorRecord(
 
 export function recordField(value: unknown, key: string): unknown {
   if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority is invalid.');
+
   return value[key];
 }
 
@@ -270,13 +296,16 @@ function isEvidenceKindEntry(value: unknown): value is EvidenceKindEntry {
 /** @param {unknown} value @returns {value is EvidenceKindEntry[]} */
 function isEvidenceKindArray(value: unknown): value is EvidenceKindEntry[] {
   if (!isUnknownArray(value)) return false;
+
   for (const entry of value) if (!isEvidenceKindEntry(entry)) return false;
+
   return true;
 }
 
 /** @param {unknown} value @param {readonly string[]} expected @returns {value is EvidenceKindEntry[]} */
 function hasEvidenceKinds(value: unknown, expected: readonly string[]): value is EvidenceKindEntry[] {
   if (!isEvidenceKindArray(value) || value.length !== expected.length) return false;
+
   return (
     value
       .map((entry) => entry.kind)
@@ -361,6 +390,7 @@ function describeUncertainIssuedAction<Item extends { issue_id: unknown; request
   describe: (item: Item) => Record<string, unknown>,
 ): Record<string, unknown> {
   if (issuedNow) return { ...describe(item), prior_issue_outcome: 'unknown' };
+
   return {
     request: item.request,
     issue_id: item.issue_id,
@@ -389,10 +419,13 @@ export function describeIssuedAction(
     issue_id: item.issue_id,
     host_attempt_id: item.host_reservation?.receipt.attempt.attempt_id,
   };
+
   const activation = item.research_activation;
+
   if (!activation) return action;
   const bindings = researchBindings.get(item.request.action_id);
   const researchStage = stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'research';
+
   return {
     ...action,
     instruction_activation: activation.use,
@@ -418,6 +451,7 @@ type ForwardFileChange = {
   old_size: number | null;
   new_size: number;
 };
+
 type ForwardUpdatePlan = Record<string, unknown> & {
   schema: string;
   operation_id: string;
@@ -431,6 +465,7 @@ type ForwardUpdatePlan = Record<string, unknown> & {
   changed: ForwardFileChange[];
   preserved_mutable_outputs: unknown[];
 };
+
 type ForwardUpdateAuthorization = Record<string, unknown> & {
   schema: string;
   operation_id: string;
@@ -440,6 +475,7 @@ type ForwardUpdateAuthorization = Record<string, unknown> & {
   plan_sha256: string;
   evidence: unknown;
 };
+
 type CutoverEvidence = { actor: string; path: string; pointer: string; sha256: string; status: string };
 
 /** @param {unknown} value @returns {value is CutoverEvidence} */
@@ -546,18 +582,21 @@ function requireForwardParentSelector(value: unknown): asserts value is ActiveRu
 /** @param {string | undefined} leaf @returns {string} */
 function requireForwardFileLeaf(leaf: string | undefined): string {
   if (!leaf) fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed forward bundle path is invalid.');
+
   return leaf;
 }
 
 /** @param {unknown} value @returns {Record<string, unknown>} */
 function requireSelectorRecord(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable output record is invalid.');
+
   return value;
 }
 
 /** @param {unknown} value @returns {PreparedPayloadEntry} */
 function parsePreparedPayloadEntry(value: unknown): PreparedPayloadEntry {
   if (!isPreparedPayloadEntry(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
+
   if (typeof value.source_path === 'string' && typeof value.source_sha256 === 'string')
     return {
       path: value.path,
@@ -566,8 +605,10 @@ function parsePreparedPayloadEntry(value: unknown): PreparedPayloadEntry {
       source_sha256: value.source_sha256,
       source_path: value.source_path,
     };
+
   if (typeof value.source_sha256 === 'string')
     return { path: value.path, sha256: value.sha256, size: value.size, source_sha256: value.source_sha256 };
+
   return { path: value.path, sha256: value.sha256, size: value.size };
 }
 
@@ -621,14 +662,17 @@ function readBoundManifest(
   expectedSha: string,
 ): { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> } {
   const raw = regularFile(file);
+
   if (digest(raw) !== expectedSha) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest drift.');
   /** @type {unknown} */
   let manifest: unknown;
+
   try {
     manifest = JSON.parse(raw.toString('utf8'));
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest is invalid.');
   }
+
   if (
     !isRecord(manifest) ||
     manifest.schema !== 'VidaAgentPreparedPayload/v1' ||
@@ -639,33 +683,42 @@ function readBoundManifest(
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest is invalid.');
   /** @type {Map<string, PreparedPayloadEntry>} */
   const files: Map<string, PreparedPayloadEntry> = new Map();
+
   for (const rawEntry of manifest.files) {
     const entry = parsePreparedPayloadEntry(rawEntry);
+
     if (files.has(entry.path)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
     files.set(entry.path, entry);
   }
+
   return { manifest, files };
 }
 /** @param {string} projectRoot @param {ReadonlySet<string>} expected @returns {void} */
+
 function installedBundleInventory(projectRoot: string, expected: ReadonlySet<string>): void {
   const root = path.join(projectRoot, 'vida-agent');
   checkedDirectory(root);
   /** @type {Set<string>} */
   const observed: Set<string> = new Set();
   /** @param {string} directory @param {string} prefix @returns {void} */
+
   function walk(directory: string, prefix: string): void {
     for (const name of readdirSync(directory)) {
       if (!prefix && name === 'node_modules') continue;
       const relative = prefix ? `${prefix}/${name}` : name;
       const absolute = path.join(directory, name);
       const info = lstatSync(absolute);
+
       if (info.isSymbolicLink()) fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed bundle symlink is unsafe.');
+
       if (info.isDirectory()) walk(absolute, relative);
       else if (info.isFile()) observed.add(`vida-agent/${relative}`);
       else fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed bundle node is unsafe.');
     }
   }
+
   walk(root, '');
+
   if (observed.size !== expected.size || [...observed].some((item) => !expected.has(item)))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed bundle inventory differs from forward manifest.');
 }
@@ -686,22 +739,27 @@ export function repairAuthority(
   skipInstalledBundle: boolean = false,
 ): void {
   const hash = /^[a-f0-9]{64}$/;
+
   const plan = readControllerRecord(
     path.join(generationRoot, 'repair-plan.v1.json'),
     'VidaActiveLauncherRepairPlan/v1',
   );
+
   const authorization = readControllerRecord(
     path.join(generationRoot, 'repair-authorization.v1.json'),
     'VidaActiveLauncherRepairAuthorization/v1',
   );
+
   const decision = readControllerRecord(
     path.join(generationRoot, 'repair-decision.v1.json'),
     'VidaActiveLauncherRepairDecision/v1',
   );
+
   const commit = readControllerRecord(
     path.join(generationRoot, 'repair-selector-commit.v1.json'),
     'VidaActiveLauncherRepairSelectorCommit/v1',
   );
+
   if (
     !exactStringFields(
       plan,
@@ -798,6 +856,7 @@ export function repairAuthority(
     commit.selector_sha256 !== selectorSha
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
+
   if (
     !isEvidenceKindArray(authorization.evidence) ||
     authorization.evidence.length !== 3 ||
@@ -808,6 +867,7 @@ export function repairAuthority(
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair review bindings are invalid.');
   const evidencePaths = new Set();
+
   for (const entry of authorization.evidence) {
     if (
       !exactStringFields(entry, ['kind', 'path', 'sha256', 'status'], ['kind', 'path', 'sha256', 'status']) ||
@@ -823,37 +883,47 @@ export function repairAuthority(
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair review bindings are invalid.');
     evidencePaths.add(entry.path);
   }
+
   const parent = readControllerRecord(path.join(generationRoot, 'parent-selector.v1.json'), 'ActiveRuntimeSelector/v1');
   const parentRoot = path.join(projectRoot, '.agent', 'cutover', plan.parent_cutover_id);
   checkedDirectory(parentRoot);
+
   const parentCommit = readControllerRecord(
     path.join(parentRoot, 'selector-commit.json'),
     'VidaPreparedSelectorCommit/v1',
   );
+
   const parentDecision = readControllerRecord(
     path.join(parentRoot, 'activation-decision.v1.json'),
     'VidaCutoverActivationDecision/v1',
   );
+
   const parentJournal = readControllerRecord(
     path.join(parentRoot, 'prepared-install.json'),
     'VidaPreparedInstallJournal/v1',
   );
+
   const parentReady = readControllerRecord(path.join(parentRoot, 'install-ready.json'), 'VidaPreparedInstallReady/v1');
+
   const parentLock = readControllerRecord(
     path.join(parentRoot, 'maintenance-lock.released.v1.json'),
     'VidaCutoverMaintenanceLock/v1',
   );
+
   const parentRelease = readControllerRecord(
     path.join(parentRoot, 'maintenance-release.v1.json'),
     'VidaCutoverMaintenanceRelease/v1',
   );
+
   const parentCutoff = readControllerRecord(
     path.join(parentRoot, 'cutoff-witness.json'),
     'VidaNewWorkCutoffWitness/v1',
   );
+
   const parentSha = digest(Buffer.from(controllerJson(parent)));
   const { activation_decision_sha256: _parentDecisionHash, ...parentIntent } = parent;
   const parentEvidenceKinds = ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'];
+
   if (
     !exactStringFields(
       parent,
@@ -1027,8 +1097,10 @@ export function repairAuthority(
     pathExists(path.join(parentRoot, 'cutoff-witness.lock'))
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+
   for (const kind of parentEvidenceKinds) {
     const item = recordField(parentDecision.evidence, kind);
+
     if (
       !exactStringFields(
         item,
@@ -1047,14 +1119,17 @@ export function repairAuthority(
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent evidence is invalid.');
   }
+
   const parentManifest = readBoundManifest(
     path.join(generationRoot, 'parent-payload.manifest.v1.json'),
     plan.parent_payload_manifest_sha256,
   );
+
   const successorManifest = readBoundManifest(
     path.join(generationRoot, 'successor-payload.manifest.v1.json'),
     plan.successor_payload_manifest_sha256,
   );
+
   if (
     parentManifest.files.size !== successorManifest.files.size ||
     [...successorManifest.files].some(
@@ -1068,34 +1143,46 @@ export function repairAuthority(
       JSON.stringify({ ...successorManifest.manifest, files: [] })
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload delta is invalid.');
+
   for (const [relative, entry] of successorManifest.files) {
     if (skipInstalledBundle) continue;
     // Root integration outputs can change through governed work after the repair;
     // the installed bundle remains immutable admission authority.
+
     if (!relative.startsWith('vida-agent/')) continue;
     const parts = relative.split('/');
     let at = projectRoot;
+
     for (const part of parts.slice(0, -1)) {
       at = path.join(at, part);
       checkedDirectory(at);
     }
+
     const leaf = parts.at(-1);
+
     if (!leaf) fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed repair path is invalid.');
     const actual = regularFile(path.join(at, leaf));
+
     if (actual.length !== entry.size || digest(actual) !== entry.sha256)
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed repair payload drift.');
   }
+
   const lockPath = path.join(generationRoot, 'maintenance-lock.v1.json');
+
   if (pathExists(lockPath)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Launcher repair maintenance is still active.');
+
   const lock = readControllerRecord(
     path.join(generationRoot, 'maintenance-lock.released.v1.json'),
     'VidaActiveLauncherRepairMaintenance/v1',
   );
+
   const release = readControllerRecord(
     path.join(generationRoot, 'maintenance-release.v1.json'),
     'VidaActiveLauncherRepairRelease/v1',
   );
+
   const cutoff = readControllerRecord(path.join(generationRoot, 'cutoff-witness.json'), 'VidaNewWorkCutoffWitness/v1');
+
   if (
     !exactKeys(lock, ['schema', 'repair_id', 'operator', 'plan_sha256', 'decision_sha256', 'selector_sha256']) ||
     !exactKeys(release, ['schema', 'repair_id', 'operator', 'lock_sha256', 'status']) ||
@@ -1130,16 +1217,20 @@ function readForwardDocumentationEvidence(projectRoot: string, relative: string)
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward documentation evidence path invalid.');
   let at = projectRoot;
+
   for (const part of relative.split('/').slice(0, -1)) {
     at = path.join(at, part);
     checkedDirectory(at);
   }
+
   const bytes = regularFile(path.join(at, path.basename(relative)), {
     maximumBytes: 16 * 1024 * 1024,
     message: 'Forward documentation evidence exceeds bound.',
   });
+
   if (bytes.length > 16 * 1024 * 1024)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward documentation evidence exceeds bound.');
+
   return bytes;
 }
 
@@ -1158,6 +1249,7 @@ function verifyCurrentForwardDocumentationAuthority(
   verifyForwardDocumentationReceipt(authority, plan, () =>
     read(generationRelative + '/forward-journal.v1.jsonl').toString('utf8'),
   );
+
   const identity = verifySelectedForwardPolicyProof({
     operationBytes: authority.operationBytes,
     baselineBytes: authority.baselineBytes,
@@ -1174,6 +1266,7 @@ function verifyCurrentForwardDocumentationAuthority(
     authorizationDigest: digest(Buffer.from(controllerJson(authorization))),
     changes: plan.changed,
   });
+
   if (identity !== relative) throw Error('leaf canonical identity differs');
 }
 
@@ -1196,9 +1289,12 @@ function readCurrentForwardDocumentationAuthority(
   const receiptPath = generationRelative + '/documentation-forward.v1.json';
   const receipt = readControllerRecord(path.join(projectRoot, receiptPath), 'VidaForwardLifecycleClearBinding/v1');
   const baselinePath = receipt.baseline_path;
+
   if (typeof baselinePath !== 'string') throw Error('leaf baseline path is invalid');
+
   const baselineBytes = read(baselinePath),
     baseline = parseForwardClearCheckpoint(baselineBytes);
+
   const baselineWorkId = requireRunString(baseline.work_id, 'leaf baseline work id is invalid');
   assertForwardDocumentationBaselinePath(baselinePath, baselineWorkId);
   const operationBytes = read('.agent/work/' + baselineWorkId + '/documentation-policy-transition.v1.json');
@@ -1206,9 +1302,11 @@ function readCurrentForwardDocumentationAuthority(
   const closeoutPath = readForwardDocumentationCloseoutPath(operation.closeout, baselineWorkId);
   const closeoutBytes = read(closeoutPath);
   const transition = operation.plan;
+
   if (!isRecord(transition) || !isRecord(transition.source_admission)) throw Error('leaf transition plan is invalid');
   const changelogPath = requireRunString(transition.changelog_path, 'leaf changelog path is invalid');
   const targetSha256 = requireRunString(transition.source_admission.target_sha256, 'leaf target digest is invalid');
+
   return {
     receiptPath,
     receipt,
@@ -1225,6 +1323,7 @@ function readCurrentForwardDocumentationAuthority(
 /** @param {unknown} value @param {string} message @returns {string} */
 function requireRunString(value: unknown, message: string): string {
   if (typeof value !== 'string') throw Error(message);
+
   return value;
 }
 
@@ -1240,11 +1339,13 @@ function assertForwardDocumentationBaselinePath(baselinePath: string, workId: st
 /** @param {unknown} closeout @param {string} workId @returns {string} */
 function readForwardDocumentationCloseoutPath(closeout: unknown, workId: string): string {
   const closeoutPath = isRecord(closeout) ? closeout.path : undefined;
+
   if (
     typeof closeoutPath !== 'string' ||
     !closeoutPath.startsWith('.agent/work/' + workId + '/documentation-closeout-')
   )
     throw Error('leaf closeout work path differs');
+
   return closeoutPath;
 }
 
@@ -1257,6 +1358,7 @@ function verifyForwardDocumentationReceipt(
   const journal = parseForwardJournal(readJournal());
   const proof = journal.filter((event) => event.phase === 'documentation_closeout_verified');
   const proofEvent = proof.length === 1 ? proof[0] : undefined;
+
   if (!isForwardDocumentationReceiptBound(proofEvent, authority, plan))
     throw Error('leaf forward journal/receipt differs');
 }
@@ -1324,6 +1426,7 @@ function forwardPolicyAuthority(
   /** @param {string} file @returns {Buffer} */
   const read = (file: string) => readForwardDocumentationEvidence(projectRoot, file);
   const generationRelative = path.relative(projectRoot, generationRoot).split(path.sep).join('/');
+
   try {
     if (!historical) {
       verifyCurrentForwardDocumentationAuthority(
@@ -1336,19 +1439,26 @@ function forwardPolicyAuthority(
         newManifest,
         read,
       );
+
       return;
     }
     // Only recursive committed-parent traversal reaches this observational path.
     // Current identity locates retained events; old rights/configuration are not reinterpreted.
+
     const identity = parseForwardPolicyIdentity(read(relative), relative);
+
     if (typeof identity.changelog_path !== 'string') throw Error('committed policy changelog path is invalid');
     const lines = read(identity.changelog_path).toString('utf8').trim().split('\n');
+
     const parsed = lines.map((line) => ({
       bytes: Buffer.from(line + '\n'),
       event: parseForwardDocumentationEvent(Buffer.from(line)),
     }));
+
     const change = plan.changed.find((entry) => entry.path === relative);
+
     if (!change) throw Error('committed policy change is missing');
+
     const policies = parsed.filter(
       ({ event }) =>
         event.operation === 'finalize' &&
@@ -1357,29 +1467,38 @@ function forwardPolicyAuthority(
         event.before_sha256 === change.old_sha256 &&
         event.after_sha256 === change.new_sha256,
     );
+
     if (policies.length !== 1) throw Error('committed policy event missing or ambiguous');
     const policy = policies[0];
+
     if (!policy) throw Error('committed policy event missing');
     const policyWork = policy.event.work_id;
+
     if (typeof policyWork !== 'string') throw Error('committed event work is invalid');
     const work = policyWork;
+
     if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(work)) throw Error('committed event work invalid');
     const workRoot = '.agent/work/' + work;
     checkedDirectory(path.join(projectRoot, '.agent'));
     checkedDirectory(path.join(projectRoot, '.agent/work'));
     checkedDirectory(path.join(projectRoot, workRoot));
+
     const names = readdirSync(path.join(projectRoot, workRoot)).filter((file) =>
       /^documentation-(baseline|closeout)-[0-9]{4}\.v1\.json$/.test(file),
     );
+
     if (names.length > 256) throw Error('committed checkpoint inventory exceeds bound');
+
     const checkpoints = names.flatMap((name) => {
       try {
         const bytes = read(workRoot + '/' + name);
+
         return [{ path: workRoot + '/' + name, bytes, record: parseForwardClearCheckpoint(bytes) }];
       } catch {
         return [];
       }
     });
+
     const documents = parsed.filter(
       ({ event }) =>
         event.work_id === work &&
@@ -1392,7 +1511,9 @@ function forwardPolicyAuthority(
             entry.new_sha256 === event.after_sha256,
         ),
     );
+
     let matches = 0;
+
     for (const baseline of checkpoints.filter((entry) => entry.record.phase === 'baseline'))
       for (const closeout of checkpoints.filter(
         (entry) => entry.record.phase === 'closeout' && entry.record.baseline_digest === baseline.record.digest,
@@ -1414,6 +1535,7 @@ function forwardPolicyAuthority(
             /* An unrelated checkpoint is not a substitute for the exact committed byte pair. */
           }
         }
+
     if (matches !== 1) throw Error('committed policy event/CLEAR closure missing or ambiguous');
   } catch (error) {
     fail(
@@ -1443,32 +1565,41 @@ export function forwardUpdateAuthority(
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent chain cycles or exceeds bound.');
   seen.add(selector.generation);
   const hash = /^[a-f0-9]{64}$/;
+
   const plan = readControllerRecord(
     path.join(generationRoot, 'forward-intent.v1.json'),
     'VidaForwardUpdateMaintenance/v1',
   );
+
   const authorization = readControllerRecord(
     path.join(generationRoot, 'forward-authorization.v1.json'),
     'VidaForwardUpdateAuthorization/v1',
   );
+
   const decision = readControllerRecord(
     path.join(generationRoot, 'forward-decision.v1.json'),
     'VidaForwardUpdateDecision/v1',
   );
+
   const commit = readControllerRecord(
     path.join(generationRoot, 'forward-selector-commit.v1.json'),
     'VidaForwardUpdateSelectorCommit/v1',
   );
+
   const parent = readControllerRecord(path.join(generationRoot, 'parent-selector.v1.json'), 'ActiveRuntimeSelector/v1');
+
   const lock = readControllerRecord(
     path.join(generationRoot, 'maintenance-lock.released.v1.json'),
     'VidaForwardUpdateMaintenance/v1',
   );
+
   const release = readControllerRecord(
     path.join(generationRoot, 'maintenance-release.v1.json'),
     'VidaForwardUpdateRelease/v1',
   );
+
   const cutoff = readControllerRecord(path.join(generationRoot, 'cutoff-witness.json'), 'VidaNewWorkCutoffWitness/v1');
+
   if (
     !exactStringFields(
       plan,
@@ -1584,17 +1715,21 @@ export function forwardUpdateAuthority(
   requireForwardUpdateAuthorization(authorization);
   requireForwardParentSelector(parent);
   requireForwardReviewEvidence(authorization.evidence);
+
   try {
     verifyForwardReviewSet(projectRoot, selector.generation, authorization.plan_sha256, authorization.evidence);
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward review evidence is invalid.');
   }
+
   const parentRoot = path.join(projectRoot, '.agent', 'cutover', plan.parent_generation);
   checkedDirectory(parentRoot);
+
   const parentCutoff = readControllerRecord(
     path.join(parentRoot, 'cutoff-witness.json'),
     'VidaNewWorkCutoffWitness/v1',
   );
+
   if (
     parent.generation !== plan.parent_generation ||
     digest(Buffer.from(controllerJson(parent))) !== plan.parent_selector_sha256 ||
@@ -1605,17 +1740,22 @@ export function forwardUpdateAuthority(
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent selector or cutoff drift.');
   const parentForward = pathExists(path.join(parentRoot, 'forward-intent.v1.json'));
   const parentRepair = pathExists(path.join(parentRoot, 'repair-plan.v1.json'));
+
   if (parentForward === parentRepair) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent authority type is ambiguous.');
+
   if (parentForward) forwardUpdateAuthority(projectRoot, parent, plan.parent_selector_sha256, parentRoot, true, seen);
   else repairAuthority(projectRoot, parent, plan.parent_selector_sha256, parentRoot, true);
+
   const oldManifest = readBoundManifest(
     path.join(generationRoot, 'parent-payload.manifest.v1.json'),
     plan.old_payload_manifest_sha256,
   );
+
   const newManifest = readBoundManifest(
     path.join(generationRoot, 'successor-payload.manifest.v1.json'),
     plan.new_payload_manifest_sha256,
   );
+
   if (
     !Array.isArray(plan.changed) ||
     !Array.isArray(plan.preserved_mutable_outputs) ||
@@ -1623,15 +1763,18 @@ export function forwardUpdateAuthority(
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward manifest deletion or preservation proof invalid.');
   const retired = [...oldManifest.files.keys()].filter((item) => !newManifest.files.has(item)).sort();
+
   if (
     retired.length &&
     JSON.stringify(retired) !== JSON.stringify(['AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Only the complete project-owned integration pair may retire.');
+
   if (plan.preserved_mutable_outputs.length) {
     const preserved = plan.preserved_mutable_outputs[0];
     const configEntry = oldManifest.files.get('agent-runtime.config.v1.yaml');
     const nextConfig = newManifest.files.get('agent-runtime.config.v1.yaml');
+
     if (
       !exactStringFields(
         preserved,
@@ -1650,10 +1793,13 @@ export function forwardUpdateAuthority(
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable-output preservation proof invalid.');
   }
+
   const changed = [];
+
   for (const [relative, after] of [...newManifest.files].sort(([left], [right]) => compareStrings(left, right))) {
     const before = oldManifest.files.get(relative);
     const changedEntry = !before || before.sha256 !== after.sha256 || before.size !== after.size;
+
     if (changedEntry) {
       if (!relative.startsWith('vida-agent/') && relative !== 'AGENTS.md')
         forwardPolicyAuthority(
@@ -1676,6 +1822,7 @@ export function forwardUpdateAuthority(
     }
     // Older repair-base manifests retain source preimage hashes; only the selected
     // installed successor asserts that a non-generated mapping is same-byte.
+
     if (
       !skipInstalledBundle &&
       relative !== 'AGENTS.md' &&
@@ -1683,17 +1830,21 @@ export function forwardUpdateAuthority(
       (after.source_path !== relative || after.source_sha256 !== after.sha256)
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected source provenance differs.');
+
     if (relative === 'AGENTS.md' && changedEntry) {
       const template = newManifest.files.get('vida-agent/templates/AGENTS.template.md');
+
       if (
         !template ||
         after.source_path !== 'vida-agent/templates/AGENTS.template.md' ||
         after.source_sha256 !== template.sha256
       )
         fail('GAP-VIDA-RUN-SELECTOR-001', 'Generated root AGENTS provenance differs.');
+
       if (!skipInstalledBundle) {
         const templateBytes = regularFile(path.join(projectRoot, 'vida-agent/templates/AGENTS.template.md'));
         const expected = Buffer.from(templateBytes.toString('utf8').replaceAll('{{BUNDLE}}', 'vida-agent'));
+
         if (
           templateBytes.length !== template.size ||
           digest(templateBytes) !== template.sha256 ||
@@ -1705,26 +1856,34 @@ export function forwardUpdateAuthority(
           fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed generated root AGENTS drift.');
       }
     }
+
     if (!skipInstalledBundle && (relative.startsWith('vida-agent/') || (changedEntry && relative !== 'AGENTS.md'))) {
       const parts = relative.split('/');
       let at = projectRoot;
+
       for (const part of parts.slice(0, -1)) {
         at = path.join(at, part);
         checkedDirectory(at);
       }
+
       const actual = regularFile(path.join(at, requireForwardFileLeaf(parts.at(-1))));
+
       if (actual.length !== after.size || digest(actual) !== after.sha256)
         fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed forward bundle drift.');
     }
   }
+
   if (JSON.stringify(changed) !== JSON.stringify(plan.changed) || !changed.length)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward changed-path proof differs.');
+
   if (!skipInstalledBundle)
     installedBundleInventory(
       projectRoot,
       new Set([...newManifest.files.keys()].filter((item) => item.startsWith('vida-agent/'))),
     );
+
   if (skipInstalledBundle || plan.preserved_mutable_outputs.length === 0) return null;
+
   return requireSelectorRecord(plan.preserved_mutable_outputs[0]);
 }
 
@@ -1781,20 +1940,26 @@ function buildActiveSelectorState(
 function activeSelector(projectRoot: string): ActiveSelectorState | null {
   const agentRoot = path.join(projectRoot, '.agent');
   const selectorPath = path.join(agentRoot, 'active-runtime-selector.v1.json');
+
   if (!pathExists(selectorPath)) {
     const cutoverRoot = path.join(agentRoot, 'cutover');
+
     if (pathExists(cutoverRoot)) {
       checkedDirectory(agentRoot);
       checkedDirectory(cutoverRoot);
+
       if (readdirSync(cutoverRoot).length > 0)
         fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover records exist without an active selector.');
     }
+
     return null;
   }
+
   checkedDirectory(agentRoot);
   const selector = readControllerRecord(selectorPath, 'ActiveRuntimeSelector/v1');
   requireActiveRuntimeSelectorRecord(selector);
   const hash = /^[a-f0-9]{64}$/;
+
   const expectedKeys = [
     'schema',
     'generation',
@@ -1807,6 +1972,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       ? []
       : ['payload_manifest_sha256', 'state_policy', 'activation_decision_sha256']),
   ];
+
   if (
     !exactStringFields(selector, expectedKeys, expectedKeys) ||
     !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(selector.generation) ||
@@ -1829,6 +1995,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
   let currentMutableOutput: Record<string, unknown> | null = null;
   const payloadManifestSha256 = selector.payload_manifest_sha256;
   const activationDecisionSha256 = selector.activation_decision_sha256;
+
   if (forward) {
     if (
       !isPreparedDigest(payloadManifestSha256) ||
@@ -1852,11 +2019,14 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       !isPreparedDigest(activationDecisionSha256)
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared selector is incomplete.');
+
     const journal = readControllerRecord(
       path.join(generationRoot, 'prepared-install.json'),
       'VidaPreparedInstallJournal/v1',
     );
+
     const ready = readControllerRecord(path.join(generationRoot, 'install-ready.json'), 'VidaPreparedInstallReady/v1');
+
     if (
       journal.cutover_id !== selector.generation ||
       journal.plan_sha256 !== selector.plan_sha256 ||
@@ -1870,15 +2040,19 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       ready.status !== 'ready_for_selector'
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover journal is incomplete.');
+
     const decision = readControllerRecord(
       path.join(generationRoot, 'activation-decision.v1.json'),
       'VidaCutoverActivationDecision/v1',
     );
+
     const commit = readControllerRecord(
       path.join(generationRoot, 'selector-commit.json'),
       'VidaPreparedSelectorCommit/v1',
     );
+
     const { activation_decision_sha256: _decisionHash, ...selectorIntent } = selector;
+
     if (
       JSON.stringify(Object.keys(decision).sort()) !==
         JSON.stringify(
@@ -1911,8 +2085,10 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       commit.selector_sha256 !== selectorSha
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
+
     for (const kind of ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime']) {
       const item = recordField(decision.evidence, kind);
+
       if (
         !isCutoverEvidence(item) ||
         item.status !== 'passed' ||
@@ -1929,6 +2105,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
     }
   } else {
     const journal = readControllerRecord(path.join(generationRoot, 'journal.json'), 'VidaCutoverStageJournal/v1');
+
     if (
       journal.cutover_id !== selector.generation ||
       journal.plan_sha256 !== selector.plan_sha256 ||
@@ -1938,6 +2115,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover journal is incomplete.');
   }
+
   return buildActiveSelectorState(generationRoot, selector, selectorSha, repaired, forward, currentMutableOutput);
 }
 
@@ -1959,17 +2137,22 @@ function hasPreparedMaintenanceBindings(retained: Record<string, unknown>, selec
 /** @param {ActiveSelectorState | null | undefined} selector @returns {void} */
 export function assertNoActiveCutoverMaintenance(selector: ActiveSelectorState | null | undefined): void {
   if (!selector) return;
+
   if (selector.repaired || selector.forward) return;
+
   if (pathExists(path.join(selector.generationRoot, 'maintenance-lock.v1.json')))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover maintenance is still active.');
+
   const retained = readControllerRecord(
     path.join(selector.generationRoot, 'maintenance-lock.released.v1.json'),
     'VidaCutoverMaintenanceLock/v1',
   );
+
   const receipt = readControllerRecord(
     path.join(selector.generationRoot, 'maintenance-release.v1.json'),
     'VidaCutoverMaintenanceRelease/v1',
   );
+
   if (
     (selector.payloadManifestSha256 !== undefined &&
       !exactKeys(retained, [
@@ -2007,6 +2190,7 @@ export function writeDurable(file: string, value: unknown): void {
   const bytes = Buffer.from(controllerJson(value));
   const target = `${file}.pending-${randomUUID()}`;
   const fd = openSync(target, 'wx', 0o600);
+
   try {
     withWorkspaceDatabaseClose(
       fd,
@@ -2023,10 +2207,14 @@ export function writeDurable(file: string, value: unknown): void {
       unlinkSync(target);
     } catch (cleanupError) {
       if (nodeErrorCode(cleanupError) !== 'ENOENT')
-        throw new AggregateError([error, cleanupError], 'Cutoff publication and temporary cleanup failed.');
+        throw new AggregateError([error, cleanupError], 'Cutoff publication and temporary cleanup failed.', {
+          cause: cleanupError,
+        });
     }
+
     throw error;
   }
+
   if (!regularFile(file).equals(bytes)) fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness publication failed.');
 }
 
@@ -2048,6 +2236,7 @@ export async function advanceCutoff(
   if (!selector) return;
   const file = path.join(selector.generationRoot, 'cutoff-witness.json');
   const lock = path.join(selector.generationRoot, 'cutoff-witness.lock');
+
   if (pathExists(lock)) fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness is held or unsafe.');
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
@@ -2058,6 +2247,7 @@ export async function advanceCutoff(
   const access = requireSafeRepositoryAccess(values.project_root);
   access.ensureDirectory(config.control.work_root, 'cutoff transaction root');
   const databasePath = sessionHandoffDatabasePath(values.project_root, config);
+
   try {
     withCliHostStateExclusiveTransaction(
       values.project_root,
@@ -2101,15 +2291,20 @@ function advanceLockedCutoff(
     selector_sha256: selector.selectorSha,
     first_admitted_work_attempt: null,
   };
+
   if (!pathExists(file)) fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness is missing.');
   const witness = readControllerRecord(file, 'VidaNewWorkCutoffWitness/v1');
+
   if (witness.generation !== selector.generation || witness.selector_sha256 !== selector.selectorSha)
     fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness is bound to another selector.');
+
   if (witness.first_admitted_work_attempt !== null) {
     if (typeof witness.first_admitted_work_attempt !== 'string' || witness.first_admitted_work_attempt.length === 0)
       fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness identity is invalid.');
+
     return;
   }
+
   writeDurable(file, {
     ...initial,
     first_admitted_work_attempt: `${values.repository}/${values.work_id}/${values.attempt}/${values.scope_digest}`,
@@ -2126,6 +2321,7 @@ function requireHostWork(
   message: string,
 ): import('../src/host-state.ts').WorkState {
   if (!snapshot.work) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+
   return snapshot.work;
 }
 
@@ -2164,18 +2360,21 @@ function requireRunValue(value: unknown, message: string): asserts value {
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
 function requireRunData<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+
   return value;
 }
 
 /** @param {unknown} value @param {string} message @returns {Record<string, unknown>} */
 function requireRunRecord(value: unknown, message: string): Record<string, unknown> {
   if (!isRecord(value)) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+
   return value;
 }
 
 /** @param {unknown} left @param {unknown} right @returns {boolean} */
 function sameImplementationPaths(left: unknown, right: unknown): boolean {
   if (!isStringArray(left) || !isStringArray(right)) return false;
+
   return JSON.stringify([...left].sort(compareStrings)) === JSON.stringify([...right].sort(compareStrings));
 }
 
@@ -2199,6 +2398,7 @@ function readExpectedStateVersion(
   digest: unknown,
 ): import('../src/host-state.ts').StateVersion | undefined {
   if (typeof revision !== 'string' || typeof digest !== 'string') return undefined;
+
   return { revision: Number(revision), digest };
 }
 
@@ -2216,6 +2416,7 @@ function parseWorkflowWorkItem(
   value: unknown,
 ): WorkItem {
   if (!isRecord(value)) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
+
   return schema.parse(value);
 }
 
@@ -2225,6 +2426,7 @@ function parseAdmittedIntakeWorkItem(
   value: unknown,
 ): WorkItem {
   if (!isRecord(value)) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
+
   return parseWorkflowWorkItem(schema, value.work_item);
 }
 
@@ -2237,9 +2439,12 @@ function workflowSelectionBase(
   workItem: WorkItem | undefined,
 ): Omit<WorkItemSelection, 'project'> {
   const kind = schema.shape.canonical_kind.safeParse(kindValue);
+
   if (!kind.success) throw Error('workflow selection work item kind is invalid');
   const intent = schema.shape.intent.safeParse(intentValue);
+
   if (!intent.success) throw Error('workflow selection intent is invalid');
+
   return {
     team,
     kind: kind.data,
@@ -2290,18 +2495,27 @@ export function requireNoCompletedReadonlyRelease(operations: readonly unknown[]
 type TaskSourceOperation = 'prepare' | 'inspect' | 'issue' | 'report' | 'recover';
 
 type WorkIdentity = import('../src/host-state.ts').WorkIdentity;
+
 type WorkItemSelection = import('../src/config/runtime-config.ts').WorkItemSelection;
+
 type WorkItem = import('../src/runtime-kernel.ts').WorkExecutionContextRequest['workItem'];
+
 type UnpreparedWorkRecoveryRequest = import('../src/host-state.ts').UnpreparedWorkRecoveryRequest;
+
 type RecoveryReviewBinding = import('../src/host-state.ts').RecoveryReviewBinding;
+
 type StateVersion = import('../src/host-state.ts').StateVersion;
+
 type ScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
+
 type HistoricalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').inspectHistoricalOwnerWork
 >[0];
+
 type TerminalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').suspendTerminalOwnerWork
 >[0];
+
 type HistoricalOwnerPredicate =
   | 'completed_readonly'
   | 'unknown_readonly'
@@ -2309,6 +2523,7 @@ type HistoricalOwnerPredicate =
   | 'unissued_prepared'
   | 'settled_research'
   | 'readonly_bookkeeping';
+
 type HistoricalOwnerReleaseInspection = Record<string, unknown> & {
   expectedWork: StateVersion;
   expectedLedger: StateVersion;
@@ -2322,6 +2537,7 @@ type HistoricalOwnerReleaseInspection = Record<string, unknown> & {
   preimage_binding: string | null;
   nativeSessionHandle: string;
 };
+
 type HistoricalOwnerReleaseRequest = {
   schema: string;
   identity: WorkIdentity;
@@ -2332,7 +2548,9 @@ type HistoricalOwnerReleaseRequest = {
   preimage_ref?: string;
   inspection?: HistoricalOwnerReleaseInspection;
 };
+
 type TerminalOwnerEvidenceReference = { path: string; sha256: string };
+
 type TerminalOwnerReleaseInspection = {
   expectedWork: StateVersion;
   expectedLedger: StateVersion;
@@ -2349,6 +2567,7 @@ type TerminalOwnerReleaseInspection = {
   ownerGeneration: number;
   nativeSessionHandle: string;
 };
+
 type TerminalOwnerReleaseEvidence = {
   originalIssue: TerminalOwnerEvidenceReference;
   originalDispatch: TerminalOwnerEvidenceReference;
@@ -2356,6 +2575,7 @@ type TerminalOwnerReleaseEvidence = {
   currentTask: TerminalOwnerEvidenceReference;
   currentThread: TerminalOwnerEvidenceReference;
 };
+
 type TerminalOwnerReleaseRequest = {
   schema: 'TerminalOwnerReleaseRequest/v1';
   kind: TerminalOwnerSuspension['kind'];
@@ -2366,11 +2586,15 @@ type TerminalOwnerReleaseRequest = {
   evidence?: TerminalOwnerReleaseEvidence;
   inspection?: TerminalOwnerReleaseInspection;
 };
+
 type InternalRecoveryReviewInput = Parameters<
   typeof import('./runtime-config-rebind.ts').openInternalRecoveryReview
 >[0];
+
 type RecoveryReviewExport = Omit<InternalRecoveryReviewInput, 'repositoryRoot'> & { observation?: unknown };
+
 type CompletedReadonlyReleaseIdentity = WorkIdentity & { thread_id?: unknown };
+
 type CompletedReadonlyReleaseRequest = {
   schema: 'CompletedReadonlyReleaseRequest/v1';
   workspace_id: string;
@@ -2383,22 +2607,34 @@ type CompletedReadonlyReleaseRequest = {
   userRequestPointer: string;
   requestIntent: 'linked_correction' | 'next_work';
 };
+
 type ReadonlyReleaseEngineSnapshotRow = { workflow_name: string; snapshot: string };
+
 type ReadonlyReleaseEngineWaveCandidate = { waveIndex: number | null; value: unknown };
+
 type ReadonlyReleaseEngineWave = { waveIndex: number; value: unknown };
+
 type ReadonlyReleaseEngineStepWave = ReadonlyReleaseEngineWave & { value: Record<string, unknown> };
+
 type HostStoppedSourceCaptureInput = Parameters<
   import('../src/host-state.ts').HostStateStore['captureStoppedSourceObservation']
 >[0];
+
 type StoppedSourceCaptureRequest = Omit<HostStoppedSourceCaptureInput, 'verifyCurrent' | 'observation'> & {
   workspace_id: string;
   observation: StoppedSourceCaptureObservation;
 };
+
 type StoppedSourceCaptureObservation = NonNullable<HostStoppedSourceCaptureInput['observation']>;
+
 type StoppedSourceCaptureTerminalEvidence = HostStoppedSourceCaptureInput['terminalEvidence'];
+
 type StoppedSourceCaptureSnapshot = HostStoppedSourceCaptureInput['candidateSnapshot'];
+
 type StoppedSourceCaptureEntry = StoppedSourceCaptureSnapshot['entries'][number];
+
 type StoppedSourceDriftCandidate = Extract<StoppedSourceCaptureSnapshot, { schema: 'StoppedSourceDriftCandidate/v1' }>;
+
 type StoppedSourceCandidateReview = {
   actor_id: string;
   history_ref: string;
@@ -2407,6 +2643,7 @@ type StoppedSourceCandidateReview = {
   candidate_binding: string;
   receipt_ref: string;
 };
+
 type StoppedSourceTerminalRecord = {
   schema: string;
   status: string;
@@ -2423,6 +2660,7 @@ type StoppedSourceTerminalRecord = {
   source_io_ended_at?: unknown;
   terminal_inventory?: unknown;
 };
+
 interface RunOptionValues {
   projects: string[];
   scope_paths: string[];
@@ -2493,6 +2731,7 @@ type TaskSourceRunOptions = Omit<
 > & { project_root: string; task_source_operation: TaskSourceOperation; task_source_request: string };
 
 type ParsedRunOptions = StandardRunOptions | TaskSourceRunOptions;
+
 type RunIssuedAction = {
   request: import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeRequest;
   issue_id: string | null;
@@ -2520,6 +2759,7 @@ function hasConfiguredDevelopmentStage(
   stageId: string,
 ): boolean {
   const workflow = config.workflows[workflowId];
+
   return workflow !== undefined && workflow.stages.some((stage) => stage.id === stageId && stage.kind === 'develop');
 }
 
@@ -2566,6 +2806,7 @@ function isRunScalarOptionKey(key: string): key is keyof typeof runScalarOptionF
 /** @param {string} key @returns {RunScalarOptionField | undefined} */
 function runScalarFieldFor(key: string): RunScalarOptionField | undefined {
   if (isRunScalarOptionKey(key)) return runScalarOptionFields[key];
+
   return undefined;
 }
 
@@ -2623,6 +2864,7 @@ function isUnpreparedRecoveryEnvelope(
 function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typeof lstatSync>): void {
   if (!before) throw Error('Unprepared recovery Host missing');
   const after = lstatSync(file);
+
   if (
     !after.isFile() ||
     after.isSymbolicLink() ||
@@ -2636,6 +2878,7 @@ function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typ
 /** @template T @param {T | null} operation @returns {T} */
 export function requireRecoveryOperation<T>(operation: T | null): T {
   if (operation === null) throw Error('Recovery review operation is unavailable');
+
   return operation;
 }
 
@@ -2728,6 +2971,7 @@ function isRecoveryReviewExport(
   observationRequired: boolean,
 ): value is RecoveryReviewExport {
   if (!isRecord(value) || !exactKeys(value, keys) || !isRecoveryReviewExportIdentity(value)) return false;
+
   return isRecoveryReviewOptionalFields(value, requestRequired, observationRequired);
 }
 
@@ -2840,6 +3084,7 @@ function isHistoricalOwnerReleaseRequest(
 ): value is HistoricalOwnerReleaseRequest {
   if (!isHistoricalOwnerReleaseHeader(value)) return false;
   const writer = value.predicate === 'settled_writer_failed_validators';
+
   const keys = [
     'schema',
     'identity',
@@ -2850,6 +3095,7 @@ function isHistoricalOwnerReleaseRequest(
     ...(writer ? ['preimage_ref'] : []),
     ...(mode === 'apply' ? ['inspection'] : []),
   ];
+
   return (
     exactKeys(value, keys) &&
     value.schema === schema &&
@@ -2892,13 +3138,16 @@ function parseHistoricalOwnerReleaseRequest(
 ): HistoricalOwnerReleaseRequest {
   /** @type {unknown} */
   let value: unknown;
+
   try {
     value = JSON.parse(source);
   } catch {
     throw Error('Historical release request shape or predicate invalid');
   }
+
   if (!isHistoricalOwnerReleaseRequest(value, schema, predicates, mode))
     throw Error('Historical release request shape or predicate invalid');
+
   return value;
 }
 
@@ -3007,6 +3256,7 @@ function isTerminalOwnerReleaseRequest(
     ].includes(String(value.kind))
   )
     return false;
+
   const readonly = value.kind === 'observed_terminal_readonly',
     keys = [
       'schema',
@@ -3018,6 +3268,7 @@ function isTerminalOwnerReleaseRequest(
       ...(readonly ? ['evidence'] : []),
       ...(mode === 'apply' ? ['inspection'] : []),
     ];
+
   return (
     exactKeys(value, keys) &&
     value.schema === 'TerminalOwnerReleaseRequest/v1' &&
@@ -3028,12 +3279,15 @@ function isTerminalOwnerReleaseRequest(
 
 function parseTerminalOwnerReleaseRequest(bytes: Uint8Array, mode: 'inspect' | 'apply'): TerminalOwnerReleaseRequest {
   let value: unknown;
+
   try {
     value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw Error('Terminal owner release request must be bounded strict UTF-8 JSON');
   }
+
   if (!isTerminalOwnerReleaseRequest(value, mode)) throw Error('Terminal owner release request shape is invalid');
+
   return value;
 }
 
@@ -3061,6 +3315,7 @@ function requireTerminalReadonlyFrozenBrief(
   dispatch: Record<string, unknown>,
 ): string {
   let value: unknown;
+
   try {
     value = JSON.parse(text);
   } catch {
@@ -3071,11 +3326,14 @@ function requireTerminalReadonlyFrozenBrief(
       !text.includes(input.identity.work_id)
     )
       throw Error('Frozen readonly brief does not bind the original issue, action and work');
+
     return text;
   }
+
   if (!isRecord(value) || !isRecord(value.thread) || !Array.isArray(value.items))
     throw Error('Frozen readonly history has no complete originating thread');
   const historyItems: unknown[] = value.items;
+
   const historyThread = value.thread,
     messages = historyItems.filter(
       (item): item is Record<string, unknown> & { text: string } =>
@@ -3088,6 +3346,7 @@ function requireTerminalReadonlyFrozenBrief(
         item.textTruncated === false &&
         isString(item.text),
     );
+
   if (
     historyThread.threadId !== dispatch.childThreadId ||
     historyThread.parentThreadId !== input.nativeSessionHandle ||
@@ -3101,6 +3360,7 @@ function requireTerminalReadonlyFrozenBrief(
     !/attempt\s*1/i.test(messages[0]!.text)
   )
     throw Error('Frozen readonly user brief is not the complete issued thread input');
+
   return messages[0]!.text;
 }
 
@@ -3130,6 +3390,7 @@ function requireTerminalReadonlyProvenance(
     status = isRecord(task) ? task : {},
     thread = isRecord(threadRead) && isRecord(threadRead.thread) ? threadRead.thread : {},
     items = isRecord(threadRead) && Array.isArray(threadRead.items) ? threadRead.items : [];
+
   if (
     !isString(issue.issue_id) ||
     !isRecord(issue.request) ||
@@ -3153,6 +3414,7 @@ function requireTerminalReadonlyProvenance(
   )
     throw Error('Original readonly issue binding or configured rights differ');
   const request = input.parseRequest(issue.request);
+
   if (
     action.action_id !== request.action_id ||
     action.stage_id !== request.stage_id ||
@@ -3162,10 +3424,12 @@ function requireTerminalReadonlyProvenance(
     !input.configuredReadonlyAssignment(input.originalConfig, request)
   )
     throw Error('Original readonly action differs from its native request');
+
   const originalItem = [
     ...input.journal.state.completed.flatMap((wave) => wave.items),
     ...input.journal.state.items,
   ].filter((item) => item.issue_id === issue.issue_id && item.request.action_id === request.action_id);
+
   if (
     originalItem.length !== 1 ||
     input.digestJson(originalItem[0]!.request) !== input.digestJson(request) ||
@@ -3173,12 +3437,14 @@ function requireTerminalReadonlyProvenance(
     originalItem[0]!.issue_id !== issue.issue_id
   )
     throw Error('Original readonly issue is not the exact persisted pending journal action');
+
   const profile =
       input.originalConfig.agents.profiles[
         input.originalConfig.workflows[request.workflow_id]?.stages.find((stage) => stage.id === request.stage_id)
           ?.assignments[request.assignment_index]?.profile ?? ''
       ],
     policy = profile && input.originalConfig.agents.egress_policies[profile.egress_policy];
+
   if (
     !profile ||
     !policy ||
@@ -3186,6 +3452,7 @@ function requireTerminalReadonlyProvenance(
     input.digestJson(action.resolved_profile.egress_policy.allowed_hosts) !== input.digestJson(policy.allowed_hosts)
   )
     throw Error('Original readonly egress policy differs');
+
   if (
     !isString(launch.taskId) ||
     !isString(launch.childThreadId) ||
@@ -3229,6 +3496,7 @@ function requireTerminalReadonlyProvenance(
     )
   )
     throw Error('Current builtin terminal task/thread provenance differs or lacks final content');
+
   const frozenUserBrief = requireTerminalReadonlyFrozenBrief(
     brief,
     input,
@@ -3236,6 +3504,7 @@ function requireTerminalReadonlyProvenance(
     action.action_id as string,
     launch,
   );
+
   const binding = input.digestJson({
     issued,
     dispatch,
@@ -3244,6 +3513,7 @@ function requireTerminalReadonlyProvenance(
     frozenBriefDigest: digest(Buffer.from(brief, 'utf8')),
     frozenUserBriefDigest: digest(Buffer.from(frozenUserBrief, 'utf8')),
   });
+
   return { actionId: request.action_id as string, issueId: issue.issue_id, binding };
 }
 
@@ -3254,6 +3524,7 @@ export function historicalReleaseInspection(
   current: HistoricalOwnerReleaseInspection,
 ): HistoricalOwnerReleaseInspection {
   if (mode === 'apply' && supplied) return supplied;
+
   return current;
 }
 
@@ -3282,6 +3553,7 @@ export function historicalConfiguredContexts(
 ): Array<Record<string, unknown> & { schema: 'ConfiguredContext/v1'; digest: string }> {
   return actions.flatMap((action) => {
     if (!isRecord(action) || !isHistoricalConfiguredContext(action.configured_context)) return [];
+
     return [action.configured_context];
   });
 }
@@ -3289,6 +3561,7 @@ export function historicalConfiguredContexts(
 /** @template T @param {T | undefined} value @returns {T} */
 export function requireHistoricalItem<T>(value: T | undefined): T {
   if (value === undefined) throw Error('Historical context history action differs');
+
   return value;
 }
 
@@ -3303,12 +3576,15 @@ export function isHistoricalScopedSnapshot(
     value.schema !== 'ScopedSourceSnapshot/v1'
   )
     return false;
+
   if (!isNonEmptyArray(value.entries) || value.entries.length > 512) return false;
   let prior;
+
   for (const raw of value.entries) {
     if (!isHistoricalScopedEntry(raw, relative, prior)) return false;
     prior = raw.path;
   }
+
   return isString(value.digest);
 }
 
@@ -3319,7 +3595,9 @@ function isHistoricalScopedEntry(
   prior: string | undefined,
 ): value is Record<string, unknown> & { path: string } {
   if (!isHistoricalScopedEntryPath(value, relative, prior)) return false;
+
   if (value.exists) return isHistoricalPresentScopedEntry(value);
+
   return value.bytes === null && value.sha256 === null;
 }
 
@@ -3352,7 +3630,9 @@ function isHistoricalPresentScopedEntry(value: Record<string, unknown>): boolean
 /** @param {readonly string[]} args @param {number} index @returns {string} */
 function requireReadonlyReleaseArg(args: readonly string[], index: number): string {
   const value = args[index];
+
   if (value === undefined) throw Error('Readonly release requires mode, exact root and request');
+
   return value;
 }
 
@@ -3441,18 +3721,22 @@ function requireOnlyReadonlyReleaseSnapshotRow(
   rows: ReadonlyReleaseEngineSnapshotRow[],
 ): ReadonlyReleaseEngineSnapshotRow {
   if (rows.length !== 1 || !rows[0]) throw Error('Readonly release original engine missing/ambiguous');
+
   return rows[0];
 }
 
 /** @template T @param {readonly T[]} values @returns {T} */
 function requireFirstReadonlyReleaseValue<T>(values: readonly T[]): T {
   const value = values[0];
+
   if (value === undefined) throw Error('Readonly release actual engine frontier differs');
+
   return value;
 }
 
 export function requireOneReadonlyReleaseMatch<T>(values: readonly T[]): T {
   if (values.length !== 1 || values[0] === undefined) throw Error('Readonly release actual engine completion differs');
+
   return values[0];
 }
 
@@ -3488,9 +3772,11 @@ export function assertReadonlyReleaseObservedFrontier(
   const refuse = () => {
     throw Error('Readonly release actual engine frontier differs');
   };
+
   const actionIds = journal.map((entry) => entry.issued.action_id),
     issueIds = journal.map((entry) => entry.item.issue_id),
     expectedActionIds = expected.map((entry) => entry.action_id);
+
   if (
     inertCount !== 0 ||
     expected.length === 0 ||
@@ -3501,10 +3787,12 @@ export function assertReadonlyReleaseObservedFrontier(
     !equal([...actionIds].sort(), [...expectedActionIds].sort())
   )
     refuse();
+
   for (const request of expected) {
     const match = requireOneReadonlyReleaseMatch(
       journal.filter((entry) => entry.issued.action_id === request.action_id),
     );
+
     if (
       !equal(match.issued, request) ||
       match.item.issue_id === null ||
@@ -3551,6 +3839,7 @@ function isReadonlyReleaseSuccessfulWave(value: ReadonlyReleaseEngineWave): valu
 
 export function parseReadonlyReleaseArray<T>(values: unknown, parse: (value: unknown) => T): T[] {
   if (!isUnknownArray(values)) throw Error('Readonly release actual engine completion differs');
+
   return values.map((value) => parse(value));
 }
 
@@ -3571,6 +3860,7 @@ function isReadonlyReleaseFrontierStep(
 function requireOption(value: unknown, flag: string): string {
   if (typeof value !== 'string' || value.length === 0)
     fail('GAP-VIDA-RUN-CLI-001', `Required launcher option ${flag} is missing.`);
+
   return value;
 }
 
@@ -3579,15 +3869,18 @@ function parseArgs(args: string[]): ParsedRunOptions {
   const allowed = new Set<string>([...Object.keys(runScalarOptionFields), ...runRepeatedOptions]);
   /** @type {RunOptionValues} */
   const values: RunOptionValues = { projects: [], scope_paths: [] };
+
   for (let index = 0; index < args.length; index += 2) {
     const key = runOptionKey(args[index]);
     const value = args[index + 1];
     const field = runScalarFieldFor(key);
+
     if (!allowed.has(key) || !isNonEmptyString(value) || (field !== undefined && Object.hasOwn(values, field)))
       fail(
         'GAP-VIDA-RUN-CLI-001',
         'Usage: run.mjs --project-root ABSOLUTE_PATH --repository ID --project ID --work-path RELATIVE_PATH --work-id ID --attempt NUMBER --scope-digest SHA256 --team ID --kind KIND --intent INTENT --workflow WORKFLOW_ID [--recover-expired-lease true --native-session-handle HANDLE --lease-generation NUMBER --expected-revision NUMBER --expected-digest SHA256]',
       );
+
     if (key === '--project') values.projects.push(value);
     else if (key === '--scope-path') values.scope_paths.push(value);
     else {
@@ -3595,6 +3888,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
       values[field] = key === '--project-root' && path.isAbsolute(value) ? path.resolve(value) : value;
     }
   }
+
   if (values.task_source_operation !== undefined || values.task_source_request !== undefined) {
     const unrelated = Object.keys(values).filter(
       (key) =>
@@ -3607,9 +3901,11 @@ function parseArgs(args: string[]): ParsedRunOptions {
           'task_source_report',
         ].includes(key),
     );
+
     const projectRoot = values.project_root;
     const operation = values.task_source_operation;
     const request = values.task_source_request;
+
     if (
       unrelated.length > 0 ||
       values.projects.length > 0 ||
@@ -3625,6 +3921,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
         'GAP-VIDA-RUN-CLI-001',
         'Task source operations require --project-root ABSOLUTE_PATH, --task-source-operation prepare|inspect|issue|report|recover and --task-source-request RELATIVE_PATH; report also requires --task-source-report RELATIVE_PATH.',
       );
+
     return Object.freeze({
       project_root: projectRoot,
       task_source_operation: operation,
@@ -3632,7 +3929,9 @@ function parseArgs(args: string[]): ParsedRunOptions {
       ...(values.task_source_report ? { task_source_report: values.task_source_report } : {}),
     });
   }
+
   const requiredPresent = runRequiredFields.map((field) => values[field]);
+
   const deriveScope =
     values.scope_paths.length > 0 &&
     !values.recover_expired_lease &&
@@ -3643,6 +3942,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
     !values.inspect &&
     !values.continuation &&
     !values.export_staged_witness;
+
   if (requiredPresent.some((value) => !value) || values.projects.length < 1 || (!values.scope_digest && !deriveScope))
     fail('GAP-VIDA-RUN-CLI-001', 'All launcher arguments are required.');
   const projectRoot = requireOption(values.project_root, '--project-root');
@@ -3651,6 +3951,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
   const attempt = requireOption(values.attempt, '--attempt');
   const changing = runChangingFields.some((field) => Boolean(values[field]));
   const exporting = Boolean(values.export_staged_witness || values.payload_manifest_sha256);
+
   if (
     runChangingFields.filter((field) => Boolean(values[field])).length > 1 ||
     (values.issue_wave && values.issue_wave !== 'true') ||
@@ -3706,19 +4007,24 @@ function parseArgs(args: string[]): ParsedRunOptions {
       'GAP-VIDA-RUN-CLI-001',
       'Mutation modes require one mode and an exact expected state version; renewal also requires the current owner and lease generation.',
     );
+
   if (!path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
     fail('GAP-VIDA-RUN-CLI-002', 'The project root must be one canonical absolute path.');
   let identity;
+
   try {
     identity = lstatSync(projectRoot);
+
     if (!identity.isDirectory() || identity.isSymbolicLink() || realpathSync(projectRoot) !== projectRoot)
       fail('GAP-VIDA-RUN-CLI-004', 'The project root must be an existing canonical directory.');
   } catch (error) {
     if (nodeErrorCode(error)?.startsWith('GAP-VIDA-RUN-')) throw error;
     fail('GAP-VIDA-RUN-CLI-004', 'The project root must be an existing canonical directory.');
   }
+
   if (![repository, ...values.projects].every((value) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(value)))
     fail('GAP-VIDA-RUN-CLI-003', 'Repository and project must be valid lowercase identifiers.');
+
   if (
     !/^[a-z0-9][a-z0-9-]{0,127}$/.test(workId) ||
     !/^[1-9][0-9]*$/.test(attempt) ||
@@ -3727,14 +4033,17 @@ function parseArgs(args: string[]): ParsedRunOptions {
   )
     fail('GAP-VIDA-RUN-CLI-003', 'Work attempt and scope must be valid explicit identifiers.');
   values.projects = [...new Set(values.projects)].sort();
+
   if (values.scope_paths.length > 512 || new Set(values.scope_paths).size !== values.scope_paths.length)
     fail('GAP-VIDA-RUN-CLI-003', 'Scope paths must be unique and bounded.');
+
   const {
     task_source_operation: _taskSourceOperation,
     task_source_request: _taskSourceRequest,
     task_source_report: _taskSourceReport,
     ...standardValues
   } = values;
+
   return Object.freeze({
     ...standardValues,
     project_root: projectRoot,
@@ -3763,6 +4072,7 @@ const publicMessages: Readonly<Record<string, string>> = Object.freeze({
   'GAP-VIDA-RUN-REPORT-001': 'The session report is missing, unsafe, oversized, or invalid JSON.',
   'GAP-VIDA-RUN-TASK-SOURCE-001': 'The task source operation could not be prepared or inspected.',
 });
+
 const publicCodes = new Set(Object.keys(publicMessages));
 
 /** @param {unknown} error */
@@ -3776,6 +4086,7 @@ function publicErrorMessage(error: unknown): string {
 /** @param {unknown} error @returns {string} */
 function publicCodeForError(error: unknown): string {
   const candidateCode = nodeErrorCode(error);
+
   return candidateCode && publicCodes.has(candidateCode) ? candidateCode : 'GAP-VIDA-RUN-EXECUTION-001';
 }
 
@@ -3785,6 +4096,7 @@ function publicFailure(error: unknown) {
   // Classify only known validation language. Never expose caller messages, paths,
   // credentials or stack traces through the public diagnostic envelope.
   /** @type {Array<[RegExp, string, string, string]>} */
+
   const reasons: Array<[RegExp, string, string, string]> = [
     [
       /failed prewriter (?:owner )?recovery:|issued writer outcome must settle before expired lease recovery|issued writer-bound wave must advance before expired lease recovery|expired recovery requires an entirely unissued (?:current )?wave/,
@@ -3835,12 +4147,15 @@ function publicFailure(error: unknown) {
       'Inspect the exact work and conflicting resource ownership; do not repeat a source action.',
     ],
   ];
+
   const message = publicErrorMessage(error);
   // The CLI code owns malformed-argument output. Parser usage text can contain
   // unrelated lease, revision or source flags and must not override that contract.
+
   const reason = code.startsWith('GAP-VIDA-RUN-CLI-')
     ? undefined
     : reasons.find(([pattern]) => pattern instanceof RegExp && pattern.test(message));
+
   return {
     schema: 'VidaAgentRunResult/v1',
     status: 'blocked',
@@ -3879,6 +4194,7 @@ interface LocalSessionIntake {
 /** @param {string} file @returns {Promise<LocalSessionIntake>} */
 async function readLocalSessionIntake(file: string): Promise<LocalSessionIntake> {
   const { z } = await import('zod');
+
   const schema = z
     .object({
       schema: z.literal('VidaLocalSessionIntake/v1'),
@@ -3907,6 +4223,7 @@ async function readLocalSessionIntake(file: string): Promise<LocalSessionIntake>
       change_kind: z.enum(['feature', 'fix', 'refactor', 'migration', 'documentation', 'incident']),
     })
     .strict();
+
   try {
     return schema.parse(readBoundedReport(file));
   } catch {
@@ -3917,12 +4234,15 @@ async function readLocalSessionIntake(file: string): Promise<LocalSessionIntake>
 /** @param {string} file @returns {unknown} */
 function readBoundedReport(file: string): unknown {
   let fd;
+
   try {
     const stat = lstatSync(file);
+
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size < 1 || stat.size > 32768)
       fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unsafe or too large.');
     fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
+
     if (
       !opened.isFile() ||
       opened.nlink !== 1 ||
@@ -3934,12 +4254,16 @@ function readBoundedReport(file: string): unknown {
       fail('GAP-VIDA-RUN-REPORT-001', 'Report file changed or is unsafe.');
     const bytes = Buffer.alloc(32769);
     let length = 0;
+
     while (length < bytes.length) {
       const count = readSync(fd, bytes, length, bytes.length - length, null);
+
       if (count === 0) break;
       length += count;
     }
+
     if (length < 1 || length > 32768) fail('GAP-VIDA-RUN-REPORT-001', 'Report size changed.');
+
     return JSON.parse(bytes.subarray(0, length).toString('utf8'));
   } catch {
     fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unavailable or invalid.');
@@ -4018,8 +4342,11 @@ function isStoppedSourceCaptureEntry(value: unknown): value is StoppedSourceCapt
 function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSourceCaptureEntry {
   if (!isRecord(value) || !isString(value.path)) return false;
   const keys = Object.keys(value).sort();
+
   if (keys.join('\0') !== ['path', 'presence', 'sha256', 'size'].sort().join('\0')) return false;
+
   if (value.presence === 'absent') return value.sha256 === null && value.size === null;
+
   return (
     value.presence === 'present' &&
     typeof value.sha256 === 'string' &&
@@ -4032,12 +4359,15 @@ function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSo
 /** @param {unknown} value @returns {value is StoppedSourceCaptureSnapshot} */
 function isStoppedSourceCaptureSnapshot(value: unknown): value is StoppedSourceCaptureSnapshot {
   if (!isRecord(value) || !Array.isArray(value.entries)) return false;
+
   if (value.schema === 'UnverifiedSourceSnapshot/v1') return value.entries.every(isStoppedSourceCaptureEntry);
+
   if (value.schema === 'StoppedSourceCandidatePresence/v1')
     return (
       Object.keys(value).sort().join('\0') === ['entries', 'schema'].join('\0') &&
       value.entries.every(isStoppedSourceCapturePresenceEntry)
     );
+
   return (
     value.schema === 'StoppedSourceDriftCandidate/v1' &&
     Object.keys(value).sort().join('\0') ===
@@ -4129,6 +4459,7 @@ function isStoppedSourceCaptureRequestEvidence(value: unknown): value is Stopped
 function requireStoppedSourceCaptureRequest(value: unknown, expectedWorkspace: string): StoppedSourceCaptureRequest {
   if (!isStoppedSourceCaptureRequest(value) || value.workspace_id !== expectedWorkspace)
     throw Error('Capture workspace/root binding differs');
+
   return value;
 }
 
@@ -4149,6 +4480,7 @@ function isStoppedSourceTerminalRecord(value: unknown): value is StoppedSourceTe
 /** @param {unknown} value @returns {StoppedSourceTerminalRecord} */
 function requireStoppedSourceTerminalRecord(value: unknown): StoppedSourceTerminalRecord {
   if (!isStoppedSourceTerminalRecord(value)) throw Error('actual terminal fixture evidence differs');
+
   return value;
 }
 
@@ -4188,6 +4520,7 @@ function requireStoppedSourceCaptureAuthorization(value: unknown): {
   reviews: StoppedSourceCandidateReview[];
 } {
   if (!isStoppedSourceCaptureAuthorization(value)) throw Error('Capture exact manifest/owner authorization differs');
+
   return value;
 }
 
@@ -4225,36 +4558,46 @@ async function captureStoppedSource(args: string[]) {
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const base = path.resolve(import.meta.dirname, '../../..');
+
   if (args.length !== 6 || args[0] !== '--mode' || args[2] !== '--project-root' || args[4] !== '--request')
     throw Error(
       'Usage: run.mjs --capture-stopped-source true --mode inspect|plan|apply|resume --project-root ABS --request REL',
     );
+
   const mode = requireOption(args[1], '--mode'),
     root = realpathSync(requireOption(args[3], '--project-root')),
     requestPath = requireOption(args[5], '--request');
+
   if (!['inspect', 'plan', 'apply', 'resume'].includes(mode)) throw Error('Capture operation mode invalid');
   const fixture = path.dirname(root) === base && path.basename(root).startsWith('fixture-');
   const config = loadRuntimeConfig(root);
   const databasePath = fixture ? path.join(root, 'fixture.sqlite') : sessionHandoffDatabasePath(root, config);
   const expectedWorkspace = deriveWorkspaceId(config.repository.repository_id, root);
+
   const file = path.resolve(root, requestPath),
     requestRelative = path.relative(root, file);
+
   if (requestRelative.startsWith('..') || path.isAbsolute(requestRelative) || realpathSync(file) !== file)
     throw Error('Bounded capture request path differs');
   const requestStat = lstatSync(file);
+
   if (requestStat.isFile() && requestStat.size > 1048576) throw Error('Capture request exceeds bound');
   const bytes = readFileSync(file);
+
   if (bytes.length > 1048576) throw Error('Capture request exceeds bound');
   /** @type {unknown} */
   const decodedInput: unknown = JSON.parse(bytes.toString('utf8'));
   const input = requireStoppedSourceCaptureRequest(decodedInput, expectedWorkspace);
   /** @type {[string, Buffer][]} */
   let approvedFiles: [string, Buffer][] = [];
+
   function verifyCurrent() {
     for (const [absolute, approved] of approvedFiles)
       if (!readFileSync(absolute).equals(approved)) throw Error('Capture approved evidence changed');
+
     const terminalPath = path.resolve(root, input.terminalEvidence.observation_ref),
       terminalRelative = path.relative(root, terminalPath);
+
     if (
       terminalRelative.startsWith('..') ||
       path.isAbsolute(terminalRelative) ||
@@ -4262,13 +4605,16 @@ async function captureStoppedSource(args: string[]) {
     )
       throw Error('Terminal observation path differs');
     const terminalStat = lstatSync(terminalPath);
+
     if (terminalStat.isFile() && terminalStat.size > 65536) throw Error('Terminal evidence exceeds bound');
     const terminalBytes = readFileSync(terminalPath);
+
     if (terminalBytes.length > 65536) throw Error('Terminal evidence exceeds bound');
     /** @type {unknown} */
     /** @type {unknown} */
     const decodedTerminal: unknown = JSON.parse(terminalBytes.toString('utf8'));
     const terminal = requireStoppedSourceTerminalRecord(decodedTerminal);
+
     if (
       !fixture &&
       (terminal.native_status !== 'completed' ||
@@ -4278,6 +4624,7 @@ async function captureStoppedSource(args: string[]) {
         terminal.owner_thread_id !== input.nativeSessionHandle)
     )
       throw Error('Actual stopped SOURCE turn provenance incomplete');
+
     if (
       terminal.schema !== (fixture ? 'FixtureObservedStoppedSource/v1' : 'RootObservedStoppedSource/v1') ||
       terminal.status !== 'partial_stopped' ||
@@ -4288,17 +4635,21 @@ async function captureStoppedSource(args: string[]) {
       terminal.observation_ref !== input.terminalEvidence.observation_ref
     )
       throw Error('actual terminal fixture evidence differs');
+
     if (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
       const candidate = input.candidateSnapshot as StoppedSourceDriftCandidate;
+
       if (
         terminal.source_io_ended_at !== candidate.source_io_ended_at ||
         canonicalJsonDigest(terminal.terminal_inventory) !== canonicalJsonDigest(candidate.terminal_inventory)
       )
         throw Error('terminal actor inventory or Source I/O end binding differs');
+
       const current = snapshotDeclaredSources(
         requireSafeRepositoryAccess(root),
         candidate.entries.map((entry) => entry.path),
       );
+
       const actual = current.entries
         .map((entry) =>
           entry.exists
@@ -4306,21 +4657,28 @@ async function captureStoppedSource(args: string[]) {
             : { path: entry.path, presence: 'absent', sha256: null, size: null },
         )
         .sort((left, right) => left.path.localeCompare(right.path));
+
       const expected = [...candidate.entries].sort((left, right) => left.path.localeCompare(right.path));
+
       if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
         throw Error('candidate source presence or bytes changed after frozen request');
+
       for (const change of candidate.external_changes) {
         const eventPath = path.resolve(root, change.event_ref),
           relative = path.relative(root, eventPath);
+
         if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(eventPath) !== eventPath)
           throw Error('external readonly change evidence path differs');
         const eventStat = lstatSync(eventPath);
+
         if (eventStat.isSymbolicLink() || !eventStat.isFile() || eventStat.size > 65536)
           throw Error('external readonly change evidence is not a bounded regular file');
         const eventBytes = readFileSync(eventPath);
+
         if (eventBytes.length > 65536) throw Error('external readonly change evidence exceeds bound');
         /** @type {unknown} */
         const decodedEvent: unknown = JSON.parse(eventBytes.toString('utf8'));
+
         if (
           !isRecord(decodedEvent) ||
           Object.keys(decodedEvent).sort().join('\0') !==
@@ -4360,6 +4718,7 @@ async function captureStoppedSource(args: string[]) {
         requireSafeRepositoryAccess(root),
         input.candidateSnapshot.entries.map((entry) => entry.path),
       );
+
       const actual = current.entries
         .map((entry) =>
           entry.exists
@@ -4367,39 +4726,51 @@ async function captureStoppedSource(args: string[]) {
             : { path: entry.path, presence: 'absent', sha256: null, size: null },
         )
         .sort((left, right) => left.path.localeCompare(right.path));
+
       const expected = [...input.candidateSnapshot.entries].sort((left, right) => left.path.localeCompare(right.path));
+
       if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
         throw Error('candidate source changed after frozen request');
     } else {
       for (const entry of input.candidateSnapshot.entries) {
         const absolute = path.resolve(root, entry.path),
           relative = path.relative(root, absolute);
+
         if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
           throw Error('candidate source path differs');
         const data = readFileSync(absolute);
+
         if (data.length !== entry.size || createHash('sha256').update(data).digest('hex') !== entry.sha256)
           throw Error('candidate source changed after frozen request');
       }
     }
   }
+
   verifyCurrent();
   const workspace = inspectCliHostWorkspaceDatabase(root, databasePath, input.workspace_id);
   const selected = workspace.work.find((row) => row.identity.work_id === input.identity.work_id);
+
   if (!selected) throw Error('fixture exact work missing');
   const { workspace_id: _workspaceId, ...operation } = input;
+
   const planPath = fixture
     ? path.join(root, 'capture-plan.json')
     : path.join(path.dirname(file), 'capture-plan-' + operation.identity.work_id + '.json');
+
   async function verifyAuthorization() {
     if (fixture) return;
+
     const authorizationPath = path.resolve(root, operation.terminalEvidence.owner_decision_ref),
       relative = path.relative(root, authorizationPath);
+
     if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(authorizationPath) !== authorizationPath)
       throw Error('Capture authorization path differs');
     const authorizationStat = lstatSync(authorizationPath);
+
     if (authorizationStat.isFile() && authorizationStat.size > 65536)
       throw Error('Capture authorization exceeds bound');
     const bytes = readFileSync(authorizationPath);
+
     if (bytes.length > 65536) throw Error('Capture authorization exceeds bound');
     /** @type {unknown} */
     const decodedAuthorization: unknown = JSON.parse(bytes.toString('utf8'));
@@ -4407,10 +4778,13 @@ async function captureStoppedSource(args: string[]) {
     const { developmentControllerBinding } = await import('./development-controller.ts');
     const candidateBinding = developmentControllerBinding(bundleRoot);
     /** @type {unknown} */
+
     const currentTerminal: unknown = JSON.parse(
       readFileSync(path.resolve(root, operation.terminalEvidence.observation_ref), 'utf8'),
     );
+
     const checkedCurrentTerminal = requireStoppedSourceTerminalRecord(currentTerminal);
+
     if (
       authorization.schema !== 'StoppedSourceCaptureAuthorization/v1' ||
       authorization.action !== 'source.capture-failed-and-release' ||
@@ -4422,6 +4796,7 @@ async function captureStoppedSource(args: string[]) {
     )
       throw Error('Capture exact manifest/owner authorization differs');
     const reviews = authorization.reviews;
+
     if (
       reviews.length !== 3 ||
       new Set(reviews.map((r) => r.actor_id)).size !== 3 ||
@@ -4437,9 +4812,11 @@ async function captureStoppedSource(args: string[]) {
     )
       throw Error('Three fresh candidate review references required');
     approvedFiles = [[authorizationPath, bytes]];
+
     for (const review of reviews) {
       const receiptPath = path.resolve(root, review.receipt_ref),
         receiptRelative = path.relative(root, receiptPath);
+
       if (
         receiptRelative.startsWith('..') ||
         path.isAbsolute(receiptRelative) ||
@@ -4447,11 +4824,14 @@ async function captureStoppedSource(args: string[]) {
       )
         throw Error('Capture review receipt path differs');
       const receiptStat = lstatSync(receiptPath);
+
       if (receiptStat.isFile() && receiptStat.size > 65536) throw Error('Capture review receipt exceeds bound');
       const receiptBytes = readFileSync(receiptPath);
+
       if (receiptBytes.length > 65536) throw Error('Capture review receipt exceeds bound');
       /** @type {unknown} */
       const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
+
       if (
         !isRecord(receipt) ||
         receipt.schema !== 'StoppedSourceCandidateReview/v1' ||
@@ -4465,6 +4845,7 @@ async function captureStoppedSource(args: string[]) {
         throw Error('Capture frozen review receipt differs');
       approvedFiles.push([receiptPath, receiptBytes]);
     }
+
     verifyCurrent();
   }
 
@@ -4474,6 +4855,7 @@ async function captureStoppedSource(args: string[]) {
       canonicalJsonDigest(workspace.ledger_version) !== canonicalJsonDigest(operation.expectedLedger)
     )
       throw Error('capture plan CAS differs');
+
     const plan = {
       schema: 'StoppedSourceCapturePlan/v1',
       request_digest: canonicalJsonDigest(operation),
@@ -4482,7 +4864,9 @@ async function captureStoppedSource(args: string[]) {
       canonical_acceptance: false,
       requires_exact_manifest_authorization: !fixture,
     };
+
     if (mode === 'plan') writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n', { flag: 'wx' });
+
     return {
       status: mode === 'plan' ? 'planned' : 'inspect_current',
       plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
@@ -4492,6 +4876,7 @@ async function captureStoppedSource(args: string[]) {
     /** @type {unknown} */
     const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
     await verifyAuthorization();
+
     if (
       !isStoppedSourceCapturePlan(plan) ||
       plan.schema !== 'StoppedSourceCapturePlan/v1' ||
@@ -4499,9 +4884,11 @@ async function captureStoppedSource(args: string[]) {
     )
       throw Error('frozen capture plan differs');
     const database = openCliHostStateDatabase(root, databasePath, expectedWorkspace);
+
     try {
       const store = createCliHostStateStore(database, expectedWorkspace);
       const result = store.captureStoppedSourceObservation({ ...operation, verifyCurrent });
+
       return {
         status: 'captured_partial_source_released',
         work_version: result.workVersion,
@@ -4525,21 +4912,26 @@ async function recoverUnpreparedWork(args: string[]) {
     args[6] !== '--request'
   )
     throw Error('Unprepared recovery requires mode, exact root, original owner handle and request');
+
   const mode = requireOption(args[1], '--mode'),
     root = realpathSync(requireOption(args[3], '--project-root')),
     operatorHandle = requireOption(args[5], '--native-session-handle');
+
   if (!['inspect', 'apply'].includes(mode)) throw Error('Unprepared recovery mode invalid');
   const { loadRuntimeConfig, validateRuntimeConfigRepairTargetBytes } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { loadProjectSetContext } = await import('../src/config/project-context.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
+
   const access = requireSafeRepositoryAccess(root),
     current = loadRuntimeConfig(root),
     bytes = access.readBytes(requireOption(args[7], '--request'), 'unprepared recovery request');
+
   if (!bytes.length || bytes.length > 262144) throw Error('Unprepared recovery request exceeds bound');
   /** @type {unknown} */
   const input: unknown = JSON.parse(bytes.toString('utf8'));
+
   if (
     !isUnpreparedRecoveryEnvelope(
       input,
@@ -4549,6 +4941,7 @@ async function recoverUnpreparedWork(args: string[]) {
     )
   )
     throw Error('Unprepared recovery request shape differs');
+
   if (
     mode === 'apply' &&
     !exactKeys(input.request, [
@@ -4565,11 +4958,14 @@ async function recoverUnpreparedWork(args: string[]) {
     ])
   )
     throw Error('Unprepared recovery retained request shape differs');
+
   const original = validateRuntimeConfigRepairTargetBytes(
     access.readBytes(input.baselinePath, 'unprepared original configuration'),
     root,
   );
+
   const project = loadProjectSetContext(root, current, input.identity.repository_id, input.identity.project_ids);
+
   if (
     project.integrations_digest !== input.identity.integrations_digest ||
     current.control.work_root !== original.control.work_root
@@ -4577,17 +4973,22 @@ async function recoverUnpreparedWork(args: string[]) {
     throw Error('Unprepared recovery original project or storage differs');
   const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
   const relative = sessionHandoffDatabaseRelativePath(current);
+
   if (!access.fileExists(relative, 'existing unprepared Host')) throw Error('Unprepared recovery Host unavailable');
+
   const file = sessionHandoffDatabasePath(root, current),
     before = lstatSync(file);
+
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1)
     throw Error('Unprepared recovery Host path unsafe');
+
   const database = openCliWorkspaceDatabase(
     root,
     file,
     deriveWorkspaceId(project.repository_id, root),
     mode === 'inspect',
   );
+
   try {
     const store = createCliHostStateStore(
       database,
@@ -4598,6 +4999,7 @@ async function recoverUnpreparedWork(args: string[]) {
       undefined,
       root,
     );
+
     const context = {
       identity: input.identity,
       attempt: input.attempt,
@@ -4605,8 +5007,10 @@ async function recoverUnpreparedWork(args: string[]) {
       decisionPointer: input.decisionPointer,
       config: original,
     };
+
     if (mode === 'inspect') {
       const request = store.inspectUnpreparedWorkRecovery(context);
+
       return {
         status: 'unprepared_recovery_inspected',
         request: { ...input, request },
@@ -4615,8 +5019,10 @@ async function recoverUnpreparedWork(args: string[]) {
         runtime_acceptance: false,
       };
     }
+
     const supplied = input.request as UnpreparedWorkRecoveryRequest;
     const result = store.releaseUnpreparedWork(context, supplied);
+
     return {
       status: 'unprepared_execution_released',
       work_version: result.workVersion,
@@ -4633,7 +5039,9 @@ async function recoverUnpreparedWork(args: string[]) {
 }
 
 type RetiredSourceItem = Record<string, unknown> & { id: string; type: string };
+
 type RetiredSourceChange = { path: string; diff: { text: string; truncated: boolean } };
+
 type RetiredSourceIssuedAction = Record<string, unknown> & {
   request: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
   action: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
@@ -4647,6 +5055,7 @@ type RetiredSourceIssuedAction = Record<string, unknown> & {
   issue_id: string;
   host_attempt_id: string;
 };
+
 type RetiredSourceEffect = {
   path: string;
   event_ref: string;
@@ -4654,6 +5063,7 @@ type RetiredSourceEffect = {
   evidence_sha256: string;
   patch_ref?: string;
 };
+
 type RetiredSourceExpected = {
   sourceThreadId: string;
   sourceTurnId: string;
@@ -4664,6 +5074,7 @@ type RetiredSourceExpected = {
   attempt: number;
   sourcePaths: string[];
 };
+
 type RetiredSourceCaptureEnvelope = Record<string, unknown> & {
   schema: 'RetiredSourceCapture/v1';
   workspace_id: string;
@@ -5011,6 +5422,7 @@ function retiredSourceEffects(
     /** @type {{path: string, sha256: string}[]} */
     retained: { path: string; sha256: string }[] = [];
   /** @param {RetiredSourceItem} event @param {string} sourcePath @param {'command' | 'patch' | 'file_change'} kind @param {string} body @param {string | undefined} patchRef */
+
   const add = (
     event: RetiredSourceItem,
     sourcePath: string,
@@ -5019,7 +5431,9 @@ function retiredSourceEffects(
     patchRef: string | undefined,
   ) => {
     const relative = path.isAbsolute(sourcePath) ? path.relative(root, sourcePath).replaceAll('\\', '/') : sourcePath;
+
     if (relative.startsWith('.tmp/') || relative.startsWith('.agent/')) return;
+
     if (!scope.has(relative)) throw Error('Retired-source mutation path is outside the original scope');
     effects.push({
       path: relative,
@@ -5029,18 +5443,22 @@ function retiredSourceEffects(
       ...(patchRef ? { patch_ref: patchRef } : {}),
     });
   };
+
   for (const event of items) {
     if (event.type === 'fileChange') {
       addRetiredSourceFileEffects(event, add);
       continue;
     }
+
     if (event.type !== 'commandExecution') continue;
     const command = event.command;
+
     if (typeof command !== 'string' || typeof event.exitCode !== 'number')
       throw Error('Retired-source command outcome is invalid');
     addRetiredSourcePatchEffects(root, event, command, add, retained);
     addRetiredSourceCommandEffects(event, command, add);
   }
+
   return { effects, retained };
 }
 
@@ -5057,6 +5475,7 @@ function addRetiredSourceFileEffects(
 ): void {
   if (!Array.isArray(event.changes) || !event.changes.every(isRetiredSourceChange))
     throw Error('Retired-source file-change event is invalid');
+
   for (const change of event.changes) {
     if (isRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
   }
@@ -5078,21 +5497,30 @@ function addRetiredSourcePatchEffects(
 ): void {
   for (const match of command.matchAll(/git apply\b([^;\n]*)/g)) {
     const commandArguments = match[1] ?? '';
+
     if (/--(?:check|stat|numstat|summary)\b/.test(commandArguments)) continue;
+
     const patchRefs = [...commandArguments.matchAll(/\.tmp\/[A-Za-z0-9_./-]+\.patch/g)].flatMap((value) =>
       value[0] ? [value[0]] : [],
     );
+
     if (event.exitCode !== 0 || patchRefs.length !== 1) throw Error('Retired-source patch outcome is unresolved');
     const patchRef = patchRefs[0];
+
     if (!patchRef) throw Error('Retired-source patch reference is missing');
     const absolute = path.resolve(root, patchRef);
+
     const bytes = readRetiredSourcePatchBytes(absolute),
       body = bytes.toString('utf8');
+
     const excluded = [...commandArguments.matchAll(/--exclude=['"]([^'"]+)['"]/g)].flatMap((value) =>
       value[1] ? [value[1]] : [],
     );
+
     const paths = retiredSourcePatchPaths(body);
+
     if (!paths.length) throw Error('Retired-source patch paths are missing');
+
     for (const value of paths.filter((value) => !excluded.includes(value))) add(event, value, 'patch', body, patchRef);
     retained.push({ path: patchRef, sha256: digest(bytes) });
   }
@@ -5101,6 +5529,7 @@ function addRetiredSourcePatchEffects(
 /** @param {string} absolute @returns {Buffer} */
 function readRetiredSourcePatchBytes(absolute: string): Buffer {
   const metadata = lstatSync(absolute);
+
   if (
     realpathSync(absolute) !== absolute ||
     !metadata.isFile() ||
@@ -5109,6 +5538,7 @@ function readRetiredSourcePatchBytes(absolute: string): Buffer {
     metadata.size > 5 * 1024 * 1024
   )
     throw Error('Retired-source referenced patch is unsafe');
+
   return readFileSync(absolute);
 }
 
@@ -5131,10 +5561,14 @@ function addRetiredSourceCommandEffects(
 ): void {
   if (!hasRetiredSourceWriteSyntax(command)) return;
   const paths = extractRetiredSourceWritePaths(command);
+
   if (hasRetiredSourceEditHelper(command)) paths.push(...retiredSourceDeclaredEditPaths(event, command));
+
   if (!paths.length && /(?:packages\/agent|docs)\//.test(command))
     throw Error('Retired-source command mutation paths are unresolved: ' + event.id);
+
   if (paths.length && event.exitCode !== 0) throw Error('Retired-source command effect is unresolved');
+
   for (const value of new Set(paths)) add(event, value, 'command', command, undefined);
 }
 
@@ -5150,20 +5584,25 @@ function hasRetiredSourceWriteSyntax(command: string): boolean {
 function extractRetiredSourceWritePaths(command: string): string[] {
   /** @type {string[]} */
   const paths: string[] = [];
+
   const patterns = [
     /\b(\w+)\s*=\s*Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)/g,
     /with Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.open\(['"](?:a|w)/g,
     /Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.(?:write_text|write_bytes)\(/g,
     /with \(root\/['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]\)\.open\(['"](?:a|w)/g,
   ];
+
   for (const [index, pattern] of patterns.entries()) {
     for (const match of command.matchAll(pattern)) {
       const candidate = match[index === 0 ? 2 : 1];
+
       if (!candidate) continue;
+
       if (index !== 0 || new RegExp('\\b' + match[1] + '\\.(?:write_text|write_bytes)\\(').test(command))
         paths.push(candidate);
     }
   }
+
   return paths;
 }
 
@@ -5179,15 +5618,19 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
   const declared = [...command.matchAll(/\bedit\(['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]/g)].flatMap(
     (match) => (match[1] ? [match[1]] : []),
   );
+
   const output = isRecord(event.output) && typeof event.output.text === 'string' ? event.output.text : '';
   let report;
+
   try {
     report = parseJsonUnknown(output);
   } catch {
     throw Error('Retired-source document edit result is unresolved');
   }
+
   if (!isRecord(report) || !isStringArray(report.updated) || report.updated.some((value) => !declared.includes(value)))
     throw Error('Retired-source document edit paths differ from the recorded command');
+
   return report.updated;
 }
 
@@ -5225,14 +5668,20 @@ function parseRetiredSourceNativeTurnPayload(
     !hasRetiredSourceReadData(artifactValue.data)
   )
     throw Error('Retired-source native evidence contract differs');
+
   const thread = artifactValue.data.thread,
     turn = artifactValue.data.turns[0];
+
   if (!hasRetiredSourceTurnItems(turn)) throw Error('Retired-source turn is invalid');
+
   const items = turn.items.map((value) => {
     if (!isRetiredSourceItem(value)) throw Error('Retired-source thread item is invalid');
+
     return value;
   });
+
   const binding = assertRetiredSourceTurnBinding(thread, turn, items, expected);
+
   return { ...binding, items };
 }
 
@@ -5254,23 +5703,29 @@ function assertRetiredSourceTurnBinding(
     items.some((item) => item.type === 'agentMessage' && item.phase === 'final')
   )
     throw Error('Retired-source original thread or interrupted turn differs');
+
   return { threadId: thread.id, threadStatus: thread.status.type, turnId: turn.id, turnStatus: 'interrupted' };
 }
 
 /** @param {unknown} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
 function collectRetiredSourceThreadOutput(value: unknown, depth: number, issued: unknown[], waves: unknown[]): void {
   if (depth > 5 || value === null || value === undefined) return;
+
   if (typeof value === 'string') return collectRetiredSourceJsonText(value, depth, issued, waves);
+
   if (isUnknownArray(value)) {
     for (const entry of value) collectRetiredSourceThreadOutput(entry, depth + 1, issued, waves);
+
     return;
   }
+
   if (isRecord(value)) collectRetiredSourceOutputRecord(value, depth, issued, waves);
 }
 
 /** @param {string} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
 function collectRetiredSourceJsonText(value: string, depth: number, issued: unknown[], waves: unknown[]): void {
   if (value.length > 256 * 1024 || !/^[\s]*[[{]/.test(value)) return;
+
   try {
     collectRetiredSourceThreadOutput(parseJsonUnknown(value), depth + 1, issued, waves);
   } catch {
@@ -5287,7 +5742,9 @@ function collectRetiredSourceOutputRecord(
 ): void {
   if (value.schema === 'VidaAgentRunResult/v1' && isUnknownArray(value.issued_actions))
     for (const action of value.issued_actions) issued.push(action);
+
   if (value.status === 'wave_issued' && typeof value.issue_id === 'string') waves.push(value);
+
   if (typeof value.stdout === 'string') collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
 }
 
@@ -5301,6 +5758,7 @@ function readRetiredSourceCommand(
     command = item.command,
     status = item.status,
     exitCode = item.exitCode;
+
   if (
     typeof itemId !== 'string' ||
     commandIds.has(itemId) ||
@@ -5312,8 +5770,10 @@ function readRetiredSourceCommand(
     throw Error('Retired-source command inventory has a duplicate or unresolved outcome');
   commandIds.add(itemId);
   const { output, present, truncated } = readRetiredSourceCommandOutput(item);
+
   if (present) collect(output);
   assertRetiredSourceCommandOutputIsSafe(truncated, command);
+
   return {
     ref: itemId,
     status,
@@ -5333,8 +5793,10 @@ function readRetiredSourceCommandOutput(item: RetiredSourceItem): {
 } {
   const outputRecord = isRecord(item.output) ? item.output : undefined;
   const present = item.output !== null && item.output !== undefined;
+
   if (!isCompleteRetiredSourceCommandOutput(present, outputRecord))
     throw Error('Retired-source command output is incomplete');
+
   return {
     output: present && outputRecord && typeof outputRecord.text === 'string' ? outputRecord.text : '',
     present,
@@ -5368,11 +5830,13 @@ function matchesRetiredSourceIssueWave(value: unknown, expected: RetiredSourceEx
 function readRetiredSourceFileChange(root: string, item: RetiredSourceItem): { ref: string; paths: string[] } {
   if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(isRetiredSourceChange))
     throw Error('Retired-source file-change event is unresolved');
+
   return {
     ref: item.id,
     paths: item.changes.map((change) => {
       if (!isRetiredSourceChange(change) || change.diff.truncated !== false)
         throw Error('Retired-source file-change evidence is incomplete');
+
       return path.relative(root, path.resolve(change.path)).replaceAll('\\', '/');
     }),
   };
@@ -5398,9 +5862,11 @@ function readRetiredSourceNativeTurn(
 } {
   if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
     throw Error('Retired-source native evidence must reference a retained .tmp read');
+
   const file = path.resolve(root, reference),
     relative = path.relative(root, file),
     before = lstatSync(file);
+
   if (
     relative.startsWith('..') ||
     path.isAbsolute(relative) ||
@@ -5410,9 +5876,12 @@ function readRetiredSourceNativeTurn(
     before.nlink !== 1
   )
     throw Error('Retired-source native evidence path differs');
+
   if (before.size > 5 * 1024 * 1024) throw Error('Retired-source native evidence changed or exceeds its bound');
+
   const bytes = readFileSync(file),
     after = lstatSync(file);
+
   if (
     bytes.length > 5 * 1024 * 1024 ||
     !after.isFile() ||
@@ -5425,23 +5894,29 @@ function readRetiredSourceNativeTurn(
     throw Error('Retired-source native evidence changed or exceeds its bound');
   /** @type {unknown} */
   const parsedArtifact: unknown = JSON.parse(bytes.toString('utf8'));
+
   if (!isRecord(parsedArtifact)) throw Error('Retired-source native evidence must be an object');
+
   const { threadId, threadStatus, turnId, turnStatus, items } = parseRetiredSourceNativeTurnPayload(
     parsedArtifact,
     expected,
   );
   /** @type {unknown[]} */
+
   const issued: unknown[] = [];
   /** @type {unknown[]} */
   const waves: unknown[] = [];
   /** @param {unknown} value @param {number} [depth] @returns {void} */
   const collect = (value: unknown, depth: number = 0) => collectRetiredSourceThreadOutput(value, depth, issued, waves);
   /** @type {Set<string>} */
+
   const commandIds: Set<string> = new Set(),
     commands = items
       .filter((item) => item.type === 'commandExecution')
       .map((item) => readRetiredSourceCommand(item, commandIds, collect));
+
   if (!commands.length || commands.length > 512) throw Error('Retired-source complete command inventory is absent');
+
   const matches = issued
     .filter(isRetiredSourceIssuedAction)
     .filter(
@@ -5451,13 +5926,18 @@ function readRetiredSourceNativeTurn(
         entry.issue_id === expected.issueId &&
         entry.host_attempt_id === expected.hostAttemptId,
     );
+
   const direct = waves.filter((entry) => matchesRetiredSourceIssueWave(entry, expected));
+
   if (matches.length !== 1 || direct.length !== 1) throw Error('Retired-source original issue mapping differs');
   const matched = matches[0];
   const issuedWave = direct[0];
+
   if (!matched || !isRecord(issuedWave)) throw Error('Retired-source original issue mapping is missing');
+
   const action = matched.action,
     packet = matched.development_packet;
+
   if (
     !packet ||
     packet.schema !== 'DevelopmentTaskPacket/v1' ||
@@ -5470,9 +5950,11 @@ function readRetiredSourceNativeTurn(
     action.scope_digest !== matched.request.scope_digest
   )
     throw Error('Retired-source original issued packet binding differs');
+
   const fileChanges = items
     .filter((item) => item.type === 'fileChange')
     .map((item) => readRetiredSourceFileChange(root, item));
+
   const issue = {
     action_id: action.action_id,
     issue_id: matched.issue_id,
@@ -5484,8 +5966,10 @@ function readRetiredSourceNativeTurn(
     stage_id: action.stage_id,
     scope_digest: action.scope_digest,
   };
+
   const sourceEffects = retiredSourceEffects(root, items, expected.sourcePaths);
   /** @type {import('../src/host-state.ts').RetiredSourceNativeReadResult} */
+
   const nativeReadResult: import('../src/host-state.ts').RetiredSourceNativeReadResult = {
     schema: 'RetiredSourceNativeTurnEvidence/v1',
     artifact_ref: reference,
@@ -5499,6 +5983,7 @@ function readRetiredSourceNativeTurn(
     file_change_refs: fileChanges.map((entry) => entry.ref),
     source_effects: sourceEffects.effects,
   };
+
   return {
     artifact_sha256: nativeReadResult.artifact_sha256,
     nativeReadResult,
@@ -5518,6 +6003,7 @@ async function captureRetiredSource(args: string[]) {
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { parseSessionBridgeObservation } = await import('../src/orchestration/mastra-session-bridge-contract.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+
   if (
     args.length !== 6 ||
     args[0] !== '--project-root' ||
@@ -5525,32 +6011,41 @@ async function captureRetiredSource(args: string[]) {
     args[4] !== '--request'
   )
     throw Error('Retired-source capture requires exact root, current owner handle and request');
+
   const root = realpathSync(requireOption(args[1], '--project-root')),
     operatorHandle = requireOption(args[3], '--native-session-handle'),
     config = loadRuntimeConfig(root),
     workspaceId = deriveWorkspaceId(config.repository.repository_id, root),
     requestPath = path.resolve(root, requireOption(args[5], '--request')),
     requestRelative = path.relative(root, requestPath);
+
   if (requestRelative.startsWith('..') || path.isAbsolute(requestRelative) || realpathSync(requestPath) !== requestPath)
     throw Error('Retired-source request path differs');
   const requestStat = lstatSync(requestPath);
+
   if (requestStat.isFile() && requestStat.size > 1048576) throw Error('Retired-source request exceeds bound');
   const requestBytes = readFileSync(requestPath);
+
   if (requestBytes.length > 1048576) throw Error('Retired-source request exceeds bound');
   /** @type {unknown} */
   const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
+
   if (!isRetiredSourceCaptureEnvelope(parsedInput))
     throw Error('Retired-source request workspace or owner binding differs');
   const input = parsedInput;
+
   if (input.workspace_id !== workspaceId || input.operatorHandle !== operatorHandle)
     throw Error('Retired-source request workspace or owner binding differs');
+
   const { workspace_id: _workspace, nativeTurnEvidenceRef, observation: rawObservation, ...operation } = input,
     observation = parseSessionBridgeObservation(rawObservation),
     hostAttemptId = input.observation.host_attempt_id;
+
   if (observation.host_attempt_id !== hostAttemptId) throw Error('Retired-source observation owner binding differs');
   const interruptedTurnStatus = 'interrupted';
   /** @type {'completed'} */
   const completedCommandStatus = 'completed' as const;
+
   const access = requireSafeRepositoryAccess(root),
     readResult = readRetiredSourceNativeTurn(root, nativeTurnEvidenceRef, {
       sourceThreadId: operation.terminalEvidence.source_thread_id,
@@ -5563,6 +6058,7 @@ async function captureRetiredSource(args: string[]) {
       sourcePaths: operation.candidateSnapshot.entries.map((entry) => entry.path),
     });
   /** @type {import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence} */
+
   const terminalEvidence: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence = {
     ...operation.terminalEvidence,
     source_thread_status: readResult.nativeReadResult.thread_status,
@@ -5573,6 +6069,7 @@ async function captureRetiredSource(args: string[]) {
     host_attempt_id: readResult.issue.host_attempt_id,
     observed_commands: readResult.observed_commands,
   };
+
   const sourceFileChanges = readResult.nativeReadResult.source_effects.map((event) => ({
       call_ref: event.event_ref,
       path: event.path,
@@ -5603,6 +6100,7 @@ async function captureRetiredSource(args: string[]) {
         runtimeConfigDigest(loadRuntimeConfig(root)) !== runtimeConfigDigest(config)
       )
         throw Error('Retired-source request or configuration changed');
+
       const reread = readRetiredSourceNativeTurn(root, nativeTurnEvidenceRef, {
         sourceThreadId: terminalEvidence.source_thread_id,
         sourceTurnId: terminalEvidence.source_turn_id,
@@ -5613,26 +6111,33 @@ async function captureRetiredSource(args: string[]) {
         attempt: operation.attempt,
         sourcePaths: operation.candidateSnapshot.entries.map((entry) => entry.path),
       });
+
       if (
         reread.artifact_sha256 !== readResult.artifact_sha256 ||
         !isDeepStrictEqual(reread.nativeReadResult.source_effects, readResult.nativeReadResult.source_effects)
       )
         throw Error('Retired-source native turn evidence changed');
+
       for (const entry of operation.candidateSnapshot.entries) {
         const absolute = path.resolve(root, entry.path),
           relative = path.relative(root, absolute);
+
         if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
           throw Error('Retired-source candidate path differs');
         const bytes = access.readBytes(entry.path, 'retired-source candidate');
+
         if (bytes.length !== entry.size || createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
           throw Error('Retired-source candidate changed after attribution');
       }
     };
+
   verifyCurrent();
   const database = openCliHostStateDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId);
+
   try {
     const store = createCliHostStateStore(database, workspaceId),
       result = store.captureRetiredSourceObservation({ ...operationWithEvidence, verifyCurrent });
+
     return {
       schema: 'RetiredSourceCapture/v1',
       status: 'captured_original_partial_source_failure',
@@ -5667,6 +6172,7 @@ function assertInterruptedSourceRetirementInput(value: unknown): asserts value i
 /** @param {string[]} args */
 async function retireInterruptedSourceOwner(args: string[]) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+
   if (
     args.length !== 8 ||
     args[0] !== '--mode' ||
@@ -5675,26 +6181,33 @@ async function retireInterruptedSourceOwner(args: string[]) {
     args[6] !== '--request'
   )
     throw Error('Interrupted Source retirement requires mode, exact root, current owner handle and request');
+
   const mode = requireOption(args[1], '--mode'),
     root = realpathSync(requireOption(args[3], '--project-root')),
     operatorHandle = requireOption(args[5], '--native-session-handle');
+
   if (mode !== 'inspect' && mode !== 'apply') throw Error('Interrupted Source retirement mode invalid');
   const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { loadProjectSetContext } = await import('../src/config/project-context.ts');
   const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
+
   const config = loadRuntimeConfig(root),
     access = requireSafeRepositoryAccess(root),
     requestBytes = access.readBytes(requireOption(args[7], '--request'), 'interrupted Source retirement request');
+
   if (!requestBytes.length || requestBytes.length > 65536)
     throw Error('Interrupted Source retirement request exceeds bound');
   /** @type {unknown} */
   const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
+
   if (!isRecord(parsedInput)) throw Error('Interrupted Source retirement request shape differs');
   const input = parsedInput;
+
   if (!isInterruptedSourceRetirementModeInput(mode, input))
     throw Error('Interrupted Source retirement request shape differs');
+
   if (
     input.identity.repository_id !== config.repository.repository_id ||
     input.identity.project_ids.length !== 1 ||
@@ -5702,16 +6215,19 @@ async function retireInterruptedSourceOwner(args: string[]) {
   )
     throw Error('Interrupted Source retirement identity differs');
   const project = loadProjectSetContext(root, config, input.identity.repository_id, input.identity.project_ids);
+
   if (project.integrations_digest !== input.identity.integrations_digest)
     throw Error('Interrupted Source retirement ProjectContext differs');
   const ledger = openConfiguredMastraSessionLedger(root);
   let retirementCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
   try {
     const store = ledger.hostState,
       snapshot = store.readWorkSessionSnapshot(input.identity, input.attempt),
       host = snapshot.host,
       intake = readAdmittedSessionIntake(root, store, input.identity),
       journalRow = snapshot.journal;
+
     if (
       !host.work ||
       !journalRow ||
@@ -5723,6 +6239,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
       (host.work.lease && host.work.lease.thread_id !== operatorHandle)
     )
       throw Error('Interrupted Source retirement current owner or project binding differs');
+
     const journal = journalRow.state,
       items = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)],
       eligible = items.filter(
@@ -5736,8 +6253,10 @@ async function retireInterruptedSourceOwner(args: string[]) {
       item = eligible.length === 1 ? eligible[0] : null,
       reservation = item?.host_reservation,
       authorization = reservation?.authorization;
+
     if (!item || !item.issue_id || !authorization || authorization.receipt.attempt.lease.thread_id !== operatorHandle)
       throw Error('Interrupted Source retirement requires one exact pending Source issue');
+
     const projection = {
       identity: input.identity,
       attempt: input.attempt,
@@ -5748,8 +6267,10 @@ async function retireInterruptedSourceOwner(args: string[]) {
       expectedJournal: journalRow.version,
       expectedMaintenanceGeneration: host.maintenanceGeneration,
     };
+
     if (mode === 'inspect') {
       if (!host.work.lease) throw Error('Interrupted Source owner already has no active lease');
+
       return {
         status: 'interrupted_source_retirement_inspected',
         request: projection,
@@ -5758,7 +6279,9 @@ async function retireInterruptedSourceOwner(args: string[]) {
         attempt_outcome_resolved: false,
       };
     }
+
     assertInterruptedSourceRetirementInput(input);
+
     const request = {
         identity: input.identity,
         attempt: input.attempt,
@@ -5778,6 +6301,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
           (entry) => entry.operation_id === 'interrupted-source-release-' + canonicalJsonDigest(request),
         ) ?? false;
     /** @type {Array<keyof typeof projection>} */
+
     const projectionKeys: Array<keyof typeof projection> = [
       'identity',
       'attempt',
@@ -5788,11 +6312,14 @@ async function retireInterruptedSourceOwner(args: string[]) {
       'expectedJournal',
       'expectedMaintenanceGeneration',
     ];
+
     for (const key of projectionKeys) {
       if (priorRelease && ['expectedWork', 'expectedLedger'].includes(key)) continue;
+
       if (canonicalJsonDigest(input[key]) !== canonicalJsonDigest(projection[key]))
         throw Error('Interrupted Source retirement Work/Ledger/Journal/maintenance CAS differs');
     }
+
     if (
       !item ||
       item.issue_id !== input.issueId ||
@@ -5818,10 +6345,13 @@ async function retireInterruptedSourceOwner(args: string[]) {
       !input.decisionPointer.trim()
     )
       throw Error('Interrupted Source retirement target or cooperative evidence differs');
+
     const result = store.retireInterruptedSourceOwner(request),
       after = store.readWorkSessionSnapshot(input.identity, input.attempt).journal;
+
     if (!after || canonicalJsonDigest(after.version) !== canonicalJsonDigest(input.expectedJournal))
       throw Error('Interrupted Source retirement unexpectedly changed the session journal');
+
     return {
       status: 'interrupted_source_owner_released',
       operation_id: result.operation_id,
@@ -5868,11 +6398,14 @@ function buildReadonlyReleaseRequest(
 /** @param {string[]} args */
 async function releaseCompletedReadonly(args: string[]) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+
   if (args.length !== 6 || args[0] !== '--mode' || args[2] !== '--project-root' || args[4] !== '--request')
     throw Error('Readonly release requires mode, exact root and request');
+
   const mode = requireReadonlyReleaseArg(args, 1),
     root = realpathSync(requireReadonlyReleaseArg(args, 3)),
     requestPath = requireReadonlyReleaseArg(args, 5);
+
   if (!['inspect', 'plan', 'apply', 'resume'].includes(mode)) throw Error('Readonly release mode invalid');
   const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
@@ -5880,6 +6413,7 @@ async function releaseCompletedReadonly(args: string[]) {
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const { suspendCompletedReadOnlyWork } = await import('../src/orchestration/suspend-local-work.ts');
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
+
   const {
     buildSessionBridgeRequest,
     parseSessionBridgeObservation,
@@ -5887,38 +6421,51 @@ async function releaseCompletedReadonly(args: string[]) {
     parseSessionBridgeRunState,
     sessionBridgeRunId,
   } = await import('../src/orchestration/mastra-session-bridge-contract.ts');
+
   const { configuredContextForStage } = await import('../src/orchestration/configured-context.ts');
   const { sessionBridgeDatabasePath } = await import('../src/config/project-paths.ts');
   const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
+
   const config = loadRuntimeConfig(root),
     access = requireSafeRepositoryAccess(root);
+
   const requestBytes = access.readBytes(requestPath, 'completed readonly release request');
+
   if (requestBytes.length > 65536) throw Error('Readonly release request exceeds bound');
   /** @type {unknown} */
   const decodedRequest: unknown = JSON.parse(requestBytes.toString('utf8'));
+
   if (!isCompletedReadonlyReleaseRequest(decodedRequest)) throw Error('Readonly release identity differs');
+
   const request = decodedRequest,
     equal = (/** @type {unknown} */ a: unknown, /** @type {unknown} */ b: unknown) =>
       canonicalJsonDigest(a) === canonicalJsonDigest(b);
+
   if (
     request.workspace_id !== deriveWorkspaceId(config.repository.repository_id, root) ||
     request.identity.project_ids.length !== 1 ||
     (request.requestIntent !== 'linked_correction' && request.requestIntent !== 'next_work')
   )
     throw Error('Readonly release identity differs');
+
   const databasePath = sessionHandoffDatabasePath(root, config),
     workspace = inspectCliHostWorkspaceDatabase(root, databasePath, request.workspace_id);
+
   const selected = workspace.work.find((row) => equal(row.identity, request.identity)),
     row = workspace.journals.find((j) => j.work_id === request.identity.work_id && j.attempt === request.attempt);
+
   if (!selected || !row || !equal(row.version, request.expectedJournal))
     throw Error('Readonly release journal identity/CAS differs');
+
   const { settledSessionItems, configuredReadonlyAssignment, validateWorkSessionBinding } =
     await import('../src/orchestration/final-assurance.ts');
+
   const work = selected.state,
     state = row.state,
     settlement = settledSessionItems(state),
     items = settlement.observed,
     inertItems = settlement.inert;
+
   if (
     work.binding.config_digest !== runtimeConfigDigest(config) ||
     state.run_id !== (state.corrective_execution?.engine_run_id ?? work.execution.run_id) ||
@@ -5929,20 +6476,28 @@ async function releaseCompletedReadonly(args: string[]) {
   )
     throw Error('Readonly release current binding or host effects differ');
   const engine = openCliWorkspaceDatabase(root, sessionBridgeDatabasePath(root, config), request.workspace_id, true);
+
   try {
     const rawSnapshots = readReadonlyReleaseSnapshotRows(engine, state.run_id);
+
     if (!isReadonlyReleaseSnapshotRows(rawSnapshots)) throw Error('Readonly release original engine missing/ambiguous');
+
     const snapshots = rawSnapshots,
       snapshotRow = requireOnlyReadonlyReleaseSnapshotRow(snapshots),
       snapshot = parseReadonlyReleaseEngineSnapshot(snapshotRow.snapshot);
+
     if (!isReadonlyReleaseEngineSnapshot(snapshot)) throw Error('Readonly release original engine binding differs');
+
     const parseRunState = (/** @type {unknown} */ value: unknown) => {
         const parsed = parseSessionBridgeRunState(value);
+
         if (!equal(parsed, value)) throw Error('Readonly release actual engine completion differs');
+
         return parsed;
       },
       input = parseRunState(snapshot.context.input),
       context = { work_id: input.work_id, attempt: input.attempt, scope_digest: input.scope_digest };
+
     if (
       snapshot.status !== 'suspended' ||
       snapshot.runId !== state.run_id ||
@@ -5956,12 +6511,14 @@ async function releaseCompletedReadonly(args: string[]) {
     )
       throw Error('Readonly release original engine binding differs');
     /** @type {ReadonlyReleaseEngineWaveCandidate[]} */
+
     const waveCandidates: ReadonlyReleaseEngineWaveCandidate[] = Object.entries(snapshot.context).map(
       ([key, value]) => ({
         waveIndex: /^wave-(\d+)$/.test(key) ? Number(key.slice(5)) : null,
         value,
       }),
     );
+
     const engineWaves = waveCandidates
         .filter(isReadonlyReleaseEngineWave)
         .sort(
@@ -5969,17 +6526,24 @@ async function releaseCompletedReadonly(args: string[]) {
             a.waveIndex - b.waveIndex,
         ),
       frontiers = engineWaves.filter(isReadonlyReleaseSuspendedWave);
+
     if (frontiers.length !== 1) throw Error('Readonly release actual engine frontier differs');
+
     const frontier = requireFirstReadonlyReleaseValue(frontiers),
       frontierStep = frontier.value;
+
     if (engineWaves.some((entry) => !isReadonlyReleaseSuccessfulWave(entry) && entry.waveIndex !== frontier.waveIndex))
       throw Error('Readonly release actual engine frontier differs');
+
     if (!isReadonlyReleaseFrontierStep(frontierStep)) throw Error('Readonly release actual engine frontier differs');
     const frontierRequests = frontierStep.suspendPayload.requests.map((value) => parseSessionBridgeRequest(value));
+
     if (!frontierRequests.length) throw Error('Readonly release actual engine frontier differs');
+
     const firstFrontierRequest = requireFirstReadonlyReleaseValue(frontierRequests),
       correctiveExecution = firstFrontierRequest.corrective_execution,
       baseRunId = sessionBridgeRunId(request.workspace_id, context, input.workflow_id);
+
     if (
       frontierRequests.some((entry) => !isDeepStrictEqual(entry.corrective_execution, correctiveExecution)) ||
       !isDeepStrictEqual(
@@ -5992,6 +6556,7 @@ async function releaseCompletedReadonly(args: string[]) {
       baseRunId !== work.execution.run_id
     )
       throw Error('Readonly release original engine binding differs');
+
     if (correctiveExecution) {
       validateWorkSessionBinding(
         work,
@@ -6001,6 +6566,7 @@ async function releaseCompletedReadonly(args: string[]) {
     } else {
       validateWorkSessionBinding(work, { attempt: state.attempt, run_id: state.run_id }, root);
     }
+
     if (
       correctiveExecution
         ? correctiveExecution.base_run_id !== baseRunId || correctiveExecution.engine_run_id !== state.run_id
@@ -6008,6 +6574,7 @@ async function releaseCompletedReadonly(args: string[]) {
     )
       throw Error('Readonly release original engine binding differs');
     /** @type {Map<number, {item: (typeof items)[number], issued: ReturnType<typeof parseSessionBridgeRequest>, observed: ReturnType<typeof parseSessionBridgeObservation>}[]>} */
+
     const groupedItems: Map<
       number,
       {
@@ -6016,9 +6583,11 @@ async function releaseCompletedReadonly(args: string[]) {
         observed: ReturnType<typeof parseSessionBridgeObservation>;
       }[]
     > = new Map();
+
     for (const item of items) {
       const issued = parseSessionBridgeRequest(item.request),
         observed = parseSessionBridgeObservation(item.observation);
+
       if (
         !equal(issued, item.request) ||
         !equal(observed, item.observation) ||
@@ -6042,8 +6611,10 @@ async function releaseCompletedReadonly(args: string[]) {
       group.push({ item, issued, observed });
       groupedItems.set(issued.wave_index, group);
     }
+
     const observedIssueIds = items.map((item) => item.issue_id),
       observedActionIds = [...groupedItems.values()].flatMap((group) => group.map((entry) => entry.issued.action_id));
+
     if (
       new Set(observedIssueIds).size !== observedIssueIds.length ||
       new Set(observedActionIds).size !== observedActionIds.length
@@ -6051,6 +6622,7 @@ async function releaseCompletedReadonly(args: string[]) {
       throw Error('Readonly release actual accepted readonly action differs');
     let priorState = input;
     const verifiedWaves = new Set();
+
     for (const { waveIndex, value: step } of engineWaves.filter(isReadonlyReleaseSuccessfulWave)) {
       if (
         waveIndex >= frontier.waveIndex ||
@@ -6061,6 +6633,7 @@ async function releaseCompletedReadonly(args: string[]) {
       )
         throw Error('Readonly release actual engine completion differs');
       const waveInput = parseRunState(step.payload);
+
       if (
         !equal(waveInput, priorState) ||
         waveInput.work_id !== input.work_id ||
@@ -6072,14 +6645,19 @@ async function releaseCompletedReadonly(args: string[]) {
       )
         throw Error('Readonly release actual engine completion differs');
       const resumePayload = step.resumePayload;
+
       if (!isRecord(resumePayload) || !Array.isArray(resumePayload.observations))
         throw Error('Readonly release actual engine completion differs');
       const resumeObservations = parseReadonlyReleaseArray(resumePayload.observations, parseSessionBridgeObservation);
+
       if (!equal(resumePayload, { observations: resumeObservations }))
         throw Error('Readonly release actual engine completion differs');
+
       const output = parseRunState(step.output),
         expectedOutput = { ...waveInput, observations: [...waveInput.observations, ...resumeObservations] };
+
       if (!equal(output, expectedOutput)) throw Error('Readonly release actual engine completion differs');
+
       const actions = sessionActionsForWave(
         config,
         waveInput.selection,
@@ -6090,6 +6668,7 @@ async function releaseCompletedReadonly(args: string[]) {
         correctiveExecution,
         work.lifecycle.risk,
       );
+
       const expectedRequests = actions.map((action) =>
         buildReadonlyReleaseRequest(
           buildSessionBridgeRequest,
@@ -6106,7 +6685,9 @@ async function releaseCompletedReadonly(args: string[]) {
           correctiveExecution,
         ),
       );
+
       const journalItems = groupedItems.get(waveIndex) ?? [];
+
       if (
         !expectedRequests.length ||
         journalItems.length !== expectedRequests.length ||
@@ -6114,11 +6695,14 @@ async function releaseCompletedReadonly(args: string[]) {
         new Set(resumeObservations.map((entry) => entry.action_id)).size !== resumeObservations.length
       )
         throw Error('Readonly release actual engine completion differs');
+
       for (const expected of expectedRequests) {
         const matches = journalItems.filter((entry) => entry.issued.action_id === expected.action_id);
         const engineMatches = resumeObservations.filter((entry) => entry.action_id === expected.action_id);
+
         const match = requireOneReadonlyReleaseMatch(matches),
           engineMatch = requireOneReadonlyReleaseMatch(engineMatches);
+
         if (
           !equal(match.issued, expected) ||
           !equal(engineMatch, match.observed) ||
@@ -6126,10 +6710,13 @@ async function releaseCompletedReadonly(args: string[]) {
         )
           throw Error('Readonly release actual engine completion differs');
       }
+
       verifiedWaves.add(waveIndex);
       priorState = output;
     }
+
     const frontierInput = parseRunState(frontierStep.payload);
+
     if (
       !equal(frontierInput, priorState) ||
       frontierInput.work_id !== input.work_id ||
@@ -6140,6 +6727,7 @@ async function releaseCompletedReadonly(args: string[]) {
       !equal(frontierInput.selection, input.selection)
     )
       throw Error('Readonly release actual engine frontier differs');
+
     const frontierActions = sessionActionsForWave(
       config,
       frontierInput.selection,
@@ -6150,6 +6738,7 @@ async function releaseCompletedReadonly(args: string[]) {
       correctiveExecution,
       work.lifecycle.risk,
     );
+
     const expectedFrontier = frontierActions.map((action) =>
       buildReadonlyReleaseRequest(
         buildSessionBridgeRequest,
@@ -6172,8 +6761,10 @@ async function releaseCompletedReadonly(args: string[]) {
         correctiveExecution,
       ),
     );
+
     const inertRequests = inertItems.map((item) => {
       const issued = parseSessionBridgeRequest(item.request);
+
       if (
         !equal(issued, item.request) ||
         item.issue_id !== null ||
@@ -6183,17 +6774,22 @@ async function releaseCompletedReadonly(args: string[]) {
         item.research_normalization
       )
         throw Error('Readonly release actual engine frontier differs');
+
       return issued;
     });
+
     if (
       !expectedFrontier.length ||
       new Set(expectedFrontier.map((entry) => entry.action_id)).size !== expectedFrontier.length ||
       !equal(frontierRequests, expectedFrontier)
     )
       throw Error('Readonly release actual engine frontier differs');
+
     const frontierJournalItems = groupedItems.get(frontier.waveIndex) ?? [],
       inertFrontier = inertItems.length === expectedFrontier.length && equal(inertRequests, expectedFrontier);
+
     let observedFrontier = false;
+
     if (inertFrontier) {
       if (frontierJournalItems.length !== 0) throw Error('Readonly release actual engine frontier differs');
     } else {
@@ -6206,30 +6802,39 @@ async function releaseCompletedReadonly(args: string[]) {
       );
       observedFrontier = true;
     }
+
     if (groupedItems.size !== verifiedWaves.size + (observedFrontier ? 1 : 0))
       throw Error('Readonly release actual engine completion differs');
   } finally {
     closeWorkspaceDatabaseWithAdmission(engine);
   }
+
   const planPath = path.join(
     path.dirname(path.resolve(root, requestPath)),
     'readonly-release-plan-' + request.identity.work_id + '.json',
   );
+
   const projectId = request.identity.project_ids[0];
+
   if (!projectId) throw Error('Readonly release identity differs');
+
   if (mode === 'inspect') {
     const database = openCliWorkspaceDatabase(root, databasePath, request.workspace_id, true);
+
     try {
       const store = createCliHostStateStore(database, request.workspace_id),
         intake = readAdmittedSessionIntake(root, store, request.identity);
+
       if (
         intake.native_session_handle !== request.nativeSessionHandle ||
         (readonlyReleaseThreadId(work.binding) !== request.identity.thread_id &&
           request.identity.thread_id !== undefined)
       )
         throw Error('Readonly release original owner differs');
+
       if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
         throw Error('Readonly release work/ledger CAS differs');
+
       return {
         status: 'readonly_release_inspected',
         plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
@@ -6239,18 +6844,23 @@ async function releaseCompletedReadonly(args: string[]) {
       closeWorkspaceDatabaseWithAdmission(database);
     }
   }
+
   const database = openCliHostStateDatabase(root, databasePath, request.workspace_id);
+
   try {
     const store = createCliHostStateStore(database, request.workspace_id),
       intake = readAdmittedSessionIntake(root, store, request.identity);
+
     if (
       intake.native_session_handle !== request.nativeSessionHandle ||
       (readonlyReleaseThreadId(work.binding) !== request.identity.thread_id && request.identity.thread_id !== undefined)
     )
       throw Error('Readonly release original owner differs');
+
     if (mode === 'plan') {
       if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
         throw Error('Readonly release work/ledger CAS differs');
+
       const plan = {
         schema: 'CompletedReadonlyReleasePlan/v1',
         request_digest: canonicalJsonDigest(request),
@@ -6258,7 +6868,9 @@ async function releaseCompletedReadonly(args: string[]) {
         rights_granted: false,
         canonical_acceptance: false,
       };
+
       writeFileSync(planPath, controllerJson(plan), { flag: 'wx' });
+
       return {
         status: 'readonly_release_planned',
         plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
@@ -6266,8 +6878,11 @@ async function releaseCompletedReadonly(args: string[]) {
       };
     }
     /** @type {unknown} */
+
     const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
+
     if (!isReadonlyReleasePlan(plan)) throw Error('Readonly release frozen context changed');
+
     if (
       plan.schema !== 'CompletedReadonlyReleasePlan/v1' ||
       plan.request_digest !== canonicalJsonDigest(request) ||
@@ -6275,6 +6890,7 @@ async function releaseCompletedReadonly(args: string[]) {
       runtimeConfigDigest(loadRuntimeConfig(root)) !== work.binding.config_digest
     )
       throw Error('Readonly release frozen context changed');
+
     const result = suspendCompletedReadOnlyWork({
       store,
       identity: request.identity,
@@ -6292,6 +6908,7 @@ async function releaseCompletedReadonly(args: string[]) {
       },
       config,
     });
+
     return {
       status: 'completed_readonly_owner_released',
       work_version: result.workVersion,
@@ -6311,6 +6928,7 @@ function completedSourceOwnerConfigMatches(
 ): boolean {
   const oldExecutor = baseline.agents.profiles.executor;
   const executor = current.agents.profiles.executor;
+
   if (
     !oldExecutor ||
     !executor ||
@@ -6318,6 +6936,7 @@ function completedSourceOwnerConfigMatches(
     current.schema !== 'AgentRuntimeConfig/v1'
   )
     return false;
+
   return (
     canonicalJson(baseline) ===
     canonicalJson({
@@ -6334,23 +6953,31 @@ async function completedSourceOwnerEvidence(
   access: import('../src/config/safe-repository-access.ts').SafeRepositoryAccess,
 ) {
   const { currentNativeSelfAttestation } = await import('./runtime-config-rebind.ts');
+
   const { LEGACY_RUNTIME_CONFIGURATION_PATH, RUNTIME_INITIALIZATION_PATH } =
     await import('../src/config/project-paths.ts');
+
   const native = currentNativeSelfAttestation();
   let runtime: string;
+
   if (native) {
     runtime = digest(Buffer.from(canonicalJson(native)));
   } else {
     const { runtimePackageAccess } = await import('../src/config/runtime-config.ts');
+
     const { repositoryReadOnlyObservation, SafeRepositoryLockContentionError } =
       await import('../src/config/safe-repository-access.ts');
+
     const { runtimeExecutableInventory } = await import('../tooling/maintained-source-inventory.ts');
     const { snapshotDeclaredSources } = await import('../src/orchestration/scoped-source-snapshot.ts');
     const source = runtimePackageAccess();
+
     const capture = (reader: Pick<typeof source, 'fileExists' | 'listFiles' | 'readBytes' | 'readStableBytes'>) =>
       snapshotDeclaredSources(reader, runtimeExecutableInventory(source.repository_root, 'source', reader));
+
     const observation = repositoryReadOnlyObservation(source);
     let snapshot: ReturnType<typeof capture>;
+
     try {
       snapshot = capture({ ...observation, readStableBytes: observation.readBytes });
     } catch (error) {
@@ -6358,10 +6985,12 @@ async function completedSourceOwnerEvidence(
       if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
       snapshot = capture(source);
     }
+
     if (snapshot.entries.some((entry) => !entry.exists))
       throw Error('Terminal owner executing Source inventory changed');
     runtime = snapshot.digest;
   }
+
   return digest(
     Buffer.from(
       canonicalJson({
@@ -6385,49 +7014,63 @@ async function completedSourceOwnerEvidence(
 async function releaseTerminalOwner(args: string[]): Promise<unknown> {
   if (args.length !== 10) throw Error('Terminal owner release requires its exact argument set');
   const values: Record<string, string> = {};
+
   for (let index = 0; index < args.length; index += 2) {
     const key = runOptionKey(args[index]),
       value = args[index + 1];
+
     if (Object.hasOwn(values, key) || !value) throw Error('Terminal owner release arguments are invalid');
     values[key] = value;
   }
+
   const projectRoot = values['--project-root'],
     requestPath = values['--request'];
+
   if (!projectRoot || !path.isAbsolute(projectRoot) || !requestPath || !isPreparedRelativePath(requestPath))
     throw Error('Terminal owner release root or request path is invalid');
+
   const root = realpathSync(projectRoot),
     { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts'),
     access = requireSafeRepositoryAccess(root),
     requestBytes = access.readCapturedBytes(requestPath, 'terminal owner release request', 65536);
+
   let header: unknown;
+
   try {
     header = JSON.parse(decodeTerminalOwnerText(requestBytes, 'terminal owner release request'));
   } catch {
     throw Error('Terminal owner release request must be bounded strict UTF-8 JSON');
   }
+
   if (!isRecord(header) || header.schema !== 'TerminalOwnerReleaseRequest/v1')
     throw Error('Terminal owner release request schema differs');
   const mode = values['--mode'];
+
   if (mode !== 'inspect' && mode !== 'apply') throw Error('Terminal owner release mode is invalid');
   const expectedArguments = ['--mode', '--project-root', '--native-session-handle', '--baseline-config', '--request'];
+
   if (
     Object.keys(values).sort().join('|') !== expectedArguments.sort().join('|') ||
     !isString(values['--native-session-handle']) ||
     !isPreparedRelativePath(values['--baseline-config'])
   )
     throw Error('Terminal owner release arguments invalid');
+
   const request = parseTerminalOwnerReleaseRequest(requestBytes, mode),
     { inspection: suppliedInspection, ...base } = request,
     identity = base.identity,
     nativeSessionHandle = values['--native-session-handle']!,
     completedSource = request.kind === 'completed_source_workflow';
+
   if (identity.project_ids.length !== 1 || !identity.work_id || request.attempt <= 0)
     throw Error('Terminal owner work identity invalid');
+
   const baselineBytes = access.readCapturedBytes(
     values['--baseline-config']!,
     'terminal owner original configuration',
     1024 * 1024,
   );
+
   const { parseRuntimeConfigYaml, loadRuntimeConfig, runtimeConfigDigest } =
       await import('../src/config/runtime-config.ts'),
     originalConfig = parseRuntimeConfigYaml(decodeTerminalOwnerText(baselineBytes, 'terminal owner baseline')),
@@ -6441,12 +7084,14 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
     { parseSessionBridgeRequest } = await import('../src/orchestration/mastra-session-bridge-contract.ts'),
     workspaceId = deriveWorkspaceId(currentConfig.repository.repository_id, root),
     digestJson = canonicalJsonDigest;
+
   if (
     currentAuthority.binding.repository_id !== identity.repository_id ||
     !currentConfig.projects.some((project) => project.project_id === identity.project_ids[0]) ||
     currentAuthority.binding.config_digest !== (completedSource ? originalConfigDigest : currentConfigDigest)
   )
     throw Error('Terminal owner current accepted configuration differs');
+
   if (
     completedSource &&
     (request.requestIntent !== 'next_work' ||
@@ -6459,14 +7104,17 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       !completedSourceOwnerConfigMatches(originalConfig, currentConfig))
   )
     throw Error('Completed Source owner requires the accepted baseline and an executor-model-only configuration delta');
+
   if (
     originalConfig.repository.repository_id !== identity.repository_id ||
     !originalConfig.projects.some((project) => project.project_id === identity.project_ids[0])
   )
     throw Error('Terminal owner original configuration identity differs');
+
   if (request.kind === 'corrective_source_frontier' && originalConfigDigest !== currentConfigDigest)
     throw Error('Corrective terminal owner requires the current accepted configuration');
   const completedSourceBinding = completedSource ? await completedSourceOwnerEvidence(access) : null;
+
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts'),
     { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts'),
     { configuredReadonlyAssignment, validateWorkSessionBindingAndReturnCorrectiveAuthority } =
@@ -6478,32 +7126,41 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       workspaceId,
       mode === 'inspect',
     );
+
   try {
     const store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, undefined, root),
       current = store.readWorkSessionSnapshot(identity, request.attempt),
       work = current.host.work,
       ledger = current.host.ledger,
       journal = current.journal;
+
     if (!work || !ledger || !current.host.workVersion || !current.host.ledgerVersion || !journal)
       throw Error('Terminal owner Host work, ledger or journal is unavailable');
     const intake = readAdmittedSessionIntake(root, store, identity);
+
     if (intake.native_session_handle !== nativeSessionHandle)
       throw Error('Terminal owner original native-session handle differs');
+
     if (journal.state.workspace_id !== workspaceId || journal.state.attempt !== request.attempt)
       throw Error('Terminal owner journal workspace or attempt differs');
+
     const allItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items],
       scopes = [...new Set(allItems.map((item) => item.request.scope_digest))];
+
     if (!scopes.length || scopes.length !== 1) throw Error('Terminal owner journal scope is missing or mixed');
+
     const resumeStatus = allItems.some((item) => item.issue_id !== null && item.observation === null)
       ? 'issued_outcome_uncertain'
       : completedSource && journal.state.step_id === null && journal.state.items.length === 0
         ? 'complete'
         : 'ready_to_resume';
+
     const journalSnapshot: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = {
       state: journal.state,
       version: journal.version,
       resume_status: resumeStatus,
     };
+
     let engineSnapshot: RunSessionSnapshot | undefined,
       verifiedCurrentSource: import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot | undefined,
       sourceEvidence:
@@ -6519,10 +7176,13 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       evidenceBinding: string | null = null,
       engineBinding: string | null = null,
       authorityBinding: string;
+
     const evidenceRefs: { readonly path: string; readonly bytes: Buffer }[] = [];
+
     if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
       if (work.binding.config_digest !== currentConfigDigest || originalConfigDigest !== currentConfigDigest)
         throw Error('Terminal owner Work is not bound to current accepted configuration');
+
       if (request.kind === 'corrective_source_frontier') {
         const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
           work,
@@ -6533,12 +7193,14 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
           },
           root,
         );
+
         if (!authority || !journal.state.corrective_execution)
           throw Error('Corrective terminal owner consumed authority is missing');
         authorityBinding = digestJson({ authority, execution: journal.state.corrective_execution });
       } else {
         const tester = journal.state.items[0],
           historical = journal.state.source_scope;
+
         if (
           !historical ||
           journal.state.items.length !== 1 ||
@@ -6563,6 +7225,7 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         };
         authorityBinding = digestJson({ intake, originalConfigDigest, ...sourceEvidence, terminalIssue });
       }
+
       const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts'),
         workItem = workflowWorkItemSchema.parse(intake.work_item),
         selection: WorkItemSelection = {
@@ -6585,7 +7248,9 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
           correctiveExecution: journal.state.corrective_execution ?? undefined,
         },
         reader = await import('../src/orchestration/session-engine-snapshot.ts');
+
       engineSnapshot = reader.readSessionEngineSnapshot(readerBinding) ?? undefined;
+
       if (!engineSnapshot) throw Error('Corrective terminal persisted engine snapshot is missing');
       engineBinding = digestJson(engineSnapshot);
     } else if (completedSource) {
@@ -6596,18 +7261,24 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       if (work.binding.config_digest !== originalConfigDigest)
         throw Error('Readonly terminal owner original configuration binding differs');
       const evidence = request.evidence!;
+
       for (const ref of [evidence.originalIssue, evidence.originalDispatch, evidence.frozenBrief])
         if (!ref.path.startsWith(`.agent/work/${identity.work_id}/`))
           throw Error('Readonly terminal original issue, dispatch and brief must remain in their old work record');
+
       for (const ref of [evidence.currentTask, evidence.currentThread])
         if (!ref.path.startsWith('.agent/work/'))
           throw Error('Readonly terminal builtin provenance must remain in the work evidence store');
+
       const capture = (ref: TerminalOwnerEvidenceReference, label: string) => {
         const bytes = access.readCapturedBytes(ref.path, label, 1024 * 1024);
+
         if (digest(bytes) !== ref.sha256) throw Error(`${label} bytes or digest differ`);
         evidenceRefs.push({ path: ref.path, bytes });
+
         return bytes;
       };
+
       const issueBytes = capture(evidence.originalIssue, 'original readonly issue binding'),
         dispatchBytes = capture(evidence.originalDispatch, 'original readonly dispatch'),
         briefBytes = capture(evidence.frozenBrief, 'frozen readonly worker brief'),
@@ -6635,22 +7306,29 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
             digestJson,
           },
         );
+
       terminalIssue = { action_id: provenance.actionId, issue_id: provenance.issueId };
       evidenceBinding = digestJson(
         evidenceRefs.map(({ path: refPath, bytes }) => ({ path: refPath, sha256: digest(bytes) })),
       );
       authorityBinding = provenance.binding;
     }
+
     const leaseTicketId = work.lease?.ticket_id ?? suppliedInspection?.ownerTicketId;
+
     if (!leaseTicketId) throw Error('Terminal owner exact ticket is unavailable');
     const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === leaseTicketId);
+
     if (tickets.length !== 1 || !tickets[0]) throw Error('Terminal owner ticket is missing or ambiguous');
+
     const ticket = tickets[0],
       claim = work.lease
         ? ledger.claims.filter((entry) => entry.ticket_id === leaseTicketId && entry.status === 'active')
         : ledger.claims.filter((entry) => entry.claim_id === suppliedInspection?.ownerClaimId);
+
     if (claim.length !== 1 || !claim[0]) throw Error('Terminal owner exact claim is missing or ambiguous');
     authorityBinding = digestJson({ acceptedAuthority: currentAuthority, terminalBinding: authorityBinding });
+
     const currentInspection: TerminalOwnerReleaseInspection = {
       expectedWork: current.host.workVersion,
       expectedLedger: current.host.ledgerVersion,
@@ -6667,24 +7345,30 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       ownerGeneration: ticket.generation,
       nativeSessionHandle,
     };
+
     if (work.lease && (claim[0].generation !== work.lease.generation || ticket.generation !== work.lease.generation))
       throw Error('Terminal owner ticket, claim and lease generation differ');
+
     if (!work.lease && (ticket.status !== 'released' || claim[0].status !== 'released'))
       throw Error('Terminal owner replay has a third-state ticket or claim');
+
     if (mode === 'apply') {
       if (!suppliedInspection) throw Error('Terminal owner apply inspection is missing');
+
       const comparable = (inspectionValue: TerminalOwnerReleaseInspection, replay: boolean) =>
         replay
           ? Object.fromEntries(
               Object.entries(inspectionValue).filter(([key]) => !['expectedWork', 'expectedLedger'].includes(key)),
             )
           : inspectionValue;
+
       if (
         digestJson(comparable(suppliedInspection, !work.lease)) !==
         digestJson(comparable(currentInspection, !work.lease))
       )
         throw Error('Terminal owner request, evidence, owner or fresh CAS binding changed');
     }
+
     const inspection = mode === 'inspect' ? currentInspection : suppliedInspection!,
       requestDigest = digestJson({
         requestSha256: digest(requestBytes),
@@ -6728,8 +7412,10 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         ...(terminalIssue ? { terminalIssue } : {}),
         ...(verifiedCurrentSource ? { verifiedCurrentSource } : {}),
       };
+
     if (mode === 'inspect') {
       inspectTerminalOwnerWork(suspension, requestDigest);
+
       return {
         status: 'terminal_owner_release_inspected',
         request: { ...base, inspection: currentInspection },
@@ -6739,14 +7425,17 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         runtime_acceptance: false,
       };
     }
+
     if (!access.readCapturedBytes(requestPath, 'terminal owner request stability', 65536).equals(requestBytes))
       throw Error('Terminal owner request changed before CAS');
+
     if (
       !access
         .readCapturedBytes(values['--baseline-config']!, 'terminal owner baseline stability', 1024 * 1024)
         .equals(baselineBytes)
     )
       throw Error('Terminal owner baseline changed before CAS');
+
     for (const captured of evidenceRefs)
       if (
         !access
@@ -6754,14 +7443,17 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
           .equals(captured.bytes)
       )
         throw Error('Terminal owner evidence changed before CAS');
+
     const freshConfig = loadRuntimeConfig(root),
       freshAuthority = readRuntimeInitializationAuthority(root, freshConfig);
+
     if (
       runtimeConfigDigest(freshConfig) !== currentConfigDigest ||
       digestJson(freshAuthority) !== digestJson(currentAuthority) ||
       (completedSource && (await completedSourceOwnerEvidence(access)) !== completedSourceBinding)
     )
       throw Error('Terminal owner current configuration or accepted authority changed before CAS');
+
     if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
       const freshEngine = (await import('../src/orchestration/session-engine-snapshot.ts')).readSessionEngineSnapshot({
         repositoryRoot: root,
@@ -6794,10 +7486,13 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         lifecycleRisk: work.lifecycle.risk,
         correctiveExecution: journal.state.corrective_execution ?? undefined,
       });
+
       if (digestJson(freshEngine) !== digestJson(engineSnapshot))
         throw Error('Terminal owner persisted engine changed before CAS');
     }
+
     const result = suspendTerminalOwnerWork(suspension, requestDigest);
+
     return {
       status: work.lease ? 'terminal_owner_released' : 'terminal_owner_release_replayed',
       work_version: result.workVersion,
@@ -6827,16 +7522,21 @@ async function releaseHistoricalOwner(
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   /** @type {Record<string, string>} */
   const values: Record<string, string> = {};
+
   if (![10, 12].includes(args.length))
     throw Error('Historical release requires mode, exact root, owner, baseline and request');
+
   for (let index = 0; index < args.length; index += 2) {
     const key = runOptionKey(args[index]),
       value = args[index + 1];
+
     if (Object.hasOwn(values, key) || !value) throw Error('Historical release arguments invalid');
     values[key] = value;
   }
+
   const mode = runOptionKey(values['--mode']),
     projectRoot = runOptionKey(values['--project-root']);
+
   if (
     Object.keys(values).sort().join('|') !==
       [
@@ -6861,13 +7561,16 @@ async function releaseHistoricalOwner(
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
   const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+
   const { inspectHistoricalOwnerWork, suspendHistoricalOwnerWork } =
     await import('../src/orchestration/suspend-local-work.ts');
+
   const access = requireSafeRepositoryAccess(root),
     requestPath = requireOption(values['--request'], '--request'),
     baselinePath = requireOption(values['--baseline-config'], '--baseline-config'),
     nativeSessionHandle = requireOption(values['--native-session-handle'], '--native-session-handle');
   /** @param {unknown} value @returns {value is string} */
+
   const relative = (value: unknown): value is string =>
     typeof value === 'string' &&
     value.length > 0 &&
@@ -6876,10 +7579,13 @@ async function releaseHistoricalOwner(
     !/^(?:\/|[A-Za-z]:)/.test(value) &&
     !/\p{Cc}/u.test(value) &&
     value.split('/').every((part) => part && part !== '.' && part !== '..');
+
   if (!relative(requestPath) || !relative(baselinePath))
     throw Error('Historical release references must be bounded repository-relative paths');
   const requestBytes = access.readBytes(requestPath, 'historical owner request');
+
   if (requestBytes.length > 65536) throw Error('Historical release request exceeds bound');
+
   const contract = historicalOwnerReleaseContract(readonlyBookkeeping, settledResearch, unissuedOwner),
     decodedRequest = parseHistoricalOwnerReleaseRequest(
       requestBytes.toString('utf8'),
@@ -6888,7 +7594,9 @@ async function releaseHistoricalOwner(
       mode,
     ),
     { inspection: suppliedInspection, ...base } = decodedRequest;
+
   const writer = base.predicate === 'settled_writer_failed_validators';
+
   if (
     (writer ? !isString(base.preimage_ref) : Object.hasOwn(base, 'preimage_ref')) ||
     (mode === 'inspect' ? suppliedInspection !== undefined : !suppliedInspection)
@@ -6899,39 +7607,53 @@ async function releaseHistoricalOwner(
   let historyBytes: Buffer | undefined;
   /** @type {unknown} */
   let originalContexts: unknown;
+
   if (historyRef !== undefined) {
     if (!relative(historyRef)) throw Error('Historical context history path differs');
     const historyReference = historyRef;
     historyBytes = access.readBytes(historyReference, 'original caller context export');
+
     if (historyBytes.length > 1024 * 1024) throw Error('Historical context history exceeds bound');
     /** @type {unknown} */
     let body: unknown;
+
     try {
       body = JSON.parse(historyBytes.toString('utf8'));
     } catch {
       throw Error('Historical context history must be an original run result');
     }
+
     const current = loadRuntimeConfig(root);
+
     if (!isHistoricalRunHistory(body)) throw Error('Historical context history must be an original run result');
+
     const host = inspectCliHostWorkspaceDatabase(
       root,
       sessionHandoffDatabasePath(root, current),
       deriveWorkspaceId(current.repository.repository_id, root),
     );
+
     const journals = host.journals.filter(
       (entry) => entry.work_id === base.identity.work_id && entry.attempt === base.attempt,
     );
+
     if (journals.length !== 1) throw Error('Historical context history Journal differs');
     const historyJournal = journals[0];
+
     if (!historyJournal) throw Error('Historical context history Journal differs');
+
     const state = historyJournal.state,
       items = [...state.items, ...state.completed.flatMap((wave) => wave.items)];
+
     const contexts = historicalConfiguredContexts(body.next_actions);
+
     if (!contexts.length || contexts.length > 256) throw Error('Historical context history is missing or excessive');
     originalContexts = contexts.map((context) => {
       const matches = items.filter((item) => item.request.configured_context_digest === context.digest);
+
       if (matches.length !== 1) throw Error('Historical context history action differs');
       const request = requireHistoricalItem(matches[0]).request;
+
       return {
         action_id: request.action_id,
         wave_index: request.wave_index,
@@ -6942,31 +7664,40 @@ async function releaseHistoricalOwner(
       };
     });
   }
+
   const original = inspectHistoricalOwnerContext(root, baselinePath, base.identity, base.attempt, originalContexts);
   /** @type {ScopedSourceSnapshot | undefined} */
   let preimage: ScopedSourceSnapshot | undefined;
   /** @type {Buffer | undefined} */
   let preimageBytes: Buffer | undefined;
+
   if (writer) {
     if (!relative(base.preimage_ref)) throw Error('Historical preimage reference invalid');
     preimageBytes = access.readBytes(base.preimage_ref, 'complete original source preimage');
+
     if (preimageBytes.length > 1024 * 1024) throw Error('Historical preimage exceeds bound');
     /** @type {unknown} */
     let decodedPreimage: unknown;
+
     try {
       decodedPreimage = JSON.parse(preimageBytes.toString('utf8'));
     } catch {
       throw Error('Historical preimage must be one complete pure scoped snapshot');
     }
+
     if (!isHistoricalScopedSnapshot(decodedPreimage, relative))
       throw Error('Historical preimage must be one complete pure scoped snapshot');
     preimage = decodedPreimage;
     const originalScope = original.journal.state.source_scope;
+
     if (!originalScope) throw Error('Historical source preimage has no retained owner scope');
     compareScopedSourceSnapshots(decodedPreimage, originalScope);
   }
+
   const expectedLedger = original.workspace.ledger_version;
+
   if (!expectedLedger) throw Error('Historical release ledger version is unavailable');
+
   const inspection = {
     expectedWork: original.owner.version,
     expectedLedger,
@@ -6980,31 +7711,40 @@ async function releaseHistoricalOwner(
     preimage_binding: writer && preimageBytes ? canonicalJsonDigest(preimageBytes.toString('utf8')) : null,
     nativeSessionHandle,
   };
+
   const selectedInspection = historicalReleaseInspection(mode, suppliedInspection, inspection);
+
   if (mode === 'apply') {
     const prior = original.owner.state.lease === null;
     /** @param {HistoricalOwnerReleaseInspection} value */
+
     const comparable = (value: HistoricalOwnerReleaseInspection) =>
       prior
         ? Object.fromEntries(Object.entries(value).filter(([key]) => !['expectedWork', 'expectedLedger'].includes(key)))
         : value;
+
     if (canonicalJsonDigest(comparable(selectedInspection)) !== canonicalJsonDigest(comparable(inspection)))
       throw Error('Historical frozen configuration/engine/evidence or Work/Ledger/Journal/maintenance CAS changed');
   }
+
   const db = openCliWorkspaceDatabase(
     root,
     sessionHandoffDatabasePath(root, original.current),
     original.journal.state.workspace_id,
     mode === 'inspect',
   );
+
   try {
     const store = createCliHostStateStore(db, original.journal.state.workspace_id),
       intake = readAdmittedSessionIntake(root, store, base.identity);
+
     if (intake.native_session_handle !== nativeSessionHandle) throw Error('Historical release original owner differs');
+
     const pending = [
       ...original.journal.state.items,
       ...original.journal.state.completed.flatMap((wave) => wave.items),
     ].filter((item) => item.issue_id !== null && item.observation === null);
+
     const suspension: HistoricalOwnerSuspension = /** @type {HistoricalOwnerSuspension} */ ({
       store,
       identity: base.identity,
@@ -7029,8 +7769,10 @@ async function releaseHistoricalOwner(
         work_id: base.identity.work_id,
       },
     });
+
     if (mode === 'inspect') {
       inspectHistoricalOwnerWork(suspension);
+
       return {
         status: 'historical_owner_release_inspected',
         request: { ...base, inspection },
@@ -7040,6 +7782,7 @@ async function releaseHistoricalOwner(
         runtime_acceptance: false,
       };
     }
+
     if (
       !access.readBytes(requestPath, 'historical request stability').equals(requestBytes) ||
       (historyBytes &&
@@ -7052,6 +7795,7 @@ async function releaseHistoricalOwner(
     )
       throw Error('Historical frozen request/preimage changed before CAS');
     const latest = inspectHistoricalOwnerContext(root, baselinePath, base.identity, base.attempt, originalContexts);
+
     if (
       latest.baseline_binding !== original.baseline_binding ||
       latest.receipt_binding !== original.receipt_binding ||
@@ -7061,6 +7805,7 @@ async function releaseHistoricalOwner(
     )
       throw Error('Historical original authority changed before CAS');
     const result = suspendHistoricalOwnerWork(suspension);
+
     return {
       status: 'historical_owner_released',
       work_version: result.workVersion,
@@ -7075,18 +7820,23 @@ async function releaseHistoricalOwner(
   }
 }
 /** @param {string[]} args */
+
 async function recoveryReview(args: string[]) {
   if (args.length !== 6) throw Error('Recovery review requires exact mode, root and caller-history export');
   /** @type {Record<string, string>} */
   const values: Record<string, string> = {};
+
   for (let i = 0; i < args.length; i += 2) {
     const key = runOptionKey(args[i]),
       value = args[i + 1];
+
     if (Object.hasOwn(values, key) || !value) throw Error('Recovery review arguments invalid');
     values[key] = value;
   }
+
   const mode = runOptionKey(values['--mode']);
   const projectRoot = runOptionKey(values['--project-root']);
+
   if (
     Object.keys(values).sort().join('|') !== ['--mode', '--project-root', '--request'].sort().join('|') ||
     !isRecoveryReviewMode(mode) ||
@@ -7096,24 +7846,32 @@ async function recoveryReview(args: string[]) {
   const root = realpathSync(projectRoot);
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { openInternalRecoveryReview } = await import('./runtime-config-rebind.ts');
+
   const bytes = requireSafeRepositoryAccess(root).readBytes(
     runOptionKey(values['--request']),
     'recovery caller-history export',
   );
+
   if (bytes.length > 262144) throw Error('Recovery caller-history export exceeds bound');
   /** @type {unknown} */
   const input: unknown = JSON.parse(bytes.toString('utf8'));
   const keys = ['identity', 'attempt', 'baselinePath', 'callerSession', 'controllerId', 'userInstructionRef'];
+
   if (hasRecoveryReviewOriginalContexts(input)) keys.push('originalContexts');
+
   if (mode !== 'prepare') keys.push('request');
+
   if (mode === 'complete') keys.push('observation');
+
   if (!isRecoveryReviewExport(input, keys, mode !== 'prepare', mode === 'complete'))
     throw Error('Recovery caller-history export shape invalid');
   const route = openInternalRecoveryReview({ ...input, repositoryRoot: root, mode });
+
   try {
     const operation = requireRecoveryOperation(
       mode === 'begin' ? route.begin() : mode === 'complete' ? route.complete(input.observation) : route.inspect(),
     );
+
     return {
       status: operation.status,
       request: route.request,
@@ -7138,6 +7896,7 @@ function assertInitializationIntegrations(
   integrationsDigest: string,
 ) {
   if (authority.format !== 'RuntimeInitialization/v1') return;
+
   if (authority.receipt.integrations_digest !== integrationsDigest)
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization integrations are stale.');
 }
@@ -7145,6 +7904,7 @@ function assertInitializationIntegrations(
 /** @param {readonly string[]} args @param {number} selectorIndex @returns {boolean} */
 function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): boolean {
   const selector = runSpecialSelectors[selectorIndex];
+
   return typeof selector === 'string' && args.includes(selector);
 }
 
@@ -7161,6 +7921,7 @@ export function hasCompletedTerminalStage(
     !(stage.kind === 'deliver' || (stage.kind === 'synthesize' && stage.produces.includes('ResearchSynthesis/v1')))
   )
     return false;
+
   if (
     stage.kind === 'deliver' &&
     journal.state.completed
@@ -7169,6 +7930,7 @@ export function hasCompletedTerminalStage(
   )
     return false;
   const observations = journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
+
   return (
     snapshot.status === 'success' &&
     snapshot.run_id === expectedRunId &&
@@ -7192,8 +7954,10 @@ function terminalSynthesisStage(
       stage.kind === 'synthesize' &&
       stage.produces.includes('ResearchSynthesis/v1'),
   );
+
   if (stages.length > 1)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal research synthesis must have one declared output stage.');
+
   return stages[0];
 }
 
@@ -7207,10 +7971,13 @@ async function readTerminalSynthesisArtifact(
   const items = journal.state.completed
     .flatMap((entry) => entry.items)
     .filter((item) => item.request.stage_id === stageId && item.request.workflow_id === workflowId);
+
   const item = items[0];
+
   if (items.length !== 1 || !item?.research_normalization || !item.observation || !item.issue_id)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis has no unique canonical observation.');
   const plan = item.research_normalization;
+
   const artifact = work?.artifacts.find(
     (entry) =>
       entry.schema === 'ResearchSynthesis/v1' &&
@@ -7218,6 +7985,7 @@ async function readTerminalSynthesisArtifact(
       entry.path === plan.record_path &&
       entry.sha256 === plan.record_sha256,
   );
+
   if (
     !artifact ||
     plan.binding.action_id !== item.request.action_id ||
@@ -7227,12 +7995,15 @@ async function readTerminalSynthesisArtifact(
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis is not bound to its admitted artifact.');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(artifact.path, 'terminal synthesis artifact');
+
   if (bytes.length > 64 * 1024 || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis bytes changed.');
   const { validateResearchSynthesis } = await import('../src/research-decision.ts');
   const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')));
+
   if (synthesis.bundle_id !== artifact.artifact_id || synthesis.digest !== plan.result_digest)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis identity changed.');
+
   return synthesis;
 }
 
@@ -7248,13 +8019,17 @@ async function recoverTerminalSynthesisForReport(
     work.execution.assignment_attempts.some((attempt) => attempt.status === 'started' || attempt.status === 'uncertain')
   )
     return null;
+
   try {
     const workflow = binding.config.workflows[binding.workflowId];
     const stage = workflow && terminalSynthesisStage(workflow);
+
     if (!stage) return null;
     const { readSessionEngineSnapshot } = await import('../src/orchestration/session-engine-snapshot.ts');
     const snapshot = readSessionEngineSnapshot({ ...binding, lifecycleRisk: work.lifecycle.risk });
+
     if (!snapshot || !hasCompletedTerminalStage(journal, snapshot, stage, binding.runId, false)) return null;
+
     return await readTerminalSynthesisArtifact(binding.repositoryRoot, journal, work, binding.workflowId, stage.id);
   } catch {
     // The observation remains committed when completion evidence is unavailable.
@@ -7264,9 +8039,11 @@ async function recoverTerminalSynthesisForReport(
 
 async function prepareExpiredTerminalAssurance(args: readonly string[]) {
   const values = new Map<string, string>();
+
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
+
     if (
       !key ||
       !value ||
@@ -7277,10 +8054,12 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
       throw Error('Terminal assurance preparation arguments differ');
     values.set(key, value);
   }
+
   const root = values.get('--project-root'),
     requestPath = values.get('--request'),
     mode = values.get('--mode'),
     authorization = values.get('--authorization');
+
   if (
     !root ||
     !path.isAbsolute(root) ||
@@ -7298,9 +8077,11 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
   const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
   const { default: z } = await import('zod');
   const access = requireSafeRepositoryAccess(root);
+
   const versionSchema = z
     .object({ revision: z.number().int().positive(), digest: z.string().regex(/^[0-9a-f]{64}$/u) })
     .strict();
+
   const request = z
     .object({
       schema: z.literal('ExpiredTerminalAssurancePreparationRequest/v1'),
@@ -7323,16 +8104,21 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
     })
     .strict()
     .parse(JSON.parse(access.readCapturedBytes(requestPath, 'terminal assurance request', 32768).toString('utf8')));
+
   const config = loadRuntimeConfig(root);
   const missingLedger = 'Terminal assurance preparation requires an existing Host ledger';
+
   if (
     mode === 'apply' &&
     !access.fileExists(sessionHandoffDatabaseRelativePath(config), 'terminal assurance Host ledger')
   )
     throw Error(missingLedger);
+
   const ledger =
     mode === 'inspect' ? openConfiguredMastraSessionLedger(root, { config }) : openConfiguredMastraSessionLedger(root);
+
   if (!ledger) throw Error(missingLedger);
+
   return withWorkspaceDatabaseClose(
     ledger,
     () => {
@@ -7343,7 +8129,9 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
           rights_granted: false,
           runtime_acceptance: false,
         };
+
       if (!authorization) throw Error('Terminal assurance owner authorization missing');
+
       return {
         status: 'terminal_assurance_prepared',
         ...ledger.hostState.prepareExpiredTerminalAssurance(request, authorization),
@@ -7359,109 +8147,148 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
 export async function run(args: string[] = process.argv.slice(2)) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+
   if (hasRunSpecialSelector(args, 0)) {
     if (args[0] !== runSpecialSelectors[0] || args[1] !== 'true')
       throw Error('Initial source continuation requires its exact separate signal');
     const { continueInitialSource } = await import('./continue-initial-source.ts');
+
     return continueInitialSource(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 1)) {
     if (args[0] !== runSpecialSelectors[1] || args[1] !== 'true')
       throw Error('Unprepared recovery requires its exact separate signal');
+
     return recoverUnpreparedWork(args.slice(2));
   }
+
   if (!isBunRuntime) {
     const { runPinnedBun } = await import('./bun.ts');
+
     return runPinnedBun([fileURLToPath(import.meta.url), ...args], {
       root: bundleRoot,
       cwd: bundleRoot,
     });
   }
+
   if (hasRunSpecialSelector(args, 2)) {
     if (args[0] !== runSpecialSelectors[2] || args[1] !== 'true' || hasRunSpecialConflict(args, 2))
       throw Error('Completed Source report recovery requires its exact separate signal');
     const { recoverCompletedSourceReport } = await import('./recover-completed-source-report.ts');
+
     return recoverCompletedSourceReport(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 3)) {
     if (args[0] !== runSpecialSelectors[3] || args[1] !== 'true')
       throw Error('Failed prewriter transition requires its exact separate signal');
     const { transitionFailedPrewriter } = await import('./transition-failed-prewriter.ts');
+
     return transitionFailedPrewriter(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 4)) {
     if (args[0] !== runSpecialSelectors[4] || args[1] !== 'true')
       throw Error('Failed prewriter owner recovery requires its exact separate signal');
     const { recoverFailedPrewriterOwner } = await import('./recover-failed-prewriter-owner.ts');
+
     return recoverFailedPrewriterOwner(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 5)) {
     if (args[0] !== runSpecialSelectors[5] || args[1] !== 'true')
       throw Error('Recovery review requires its exact separate signal');
+
     return recoveryReview(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 6)) {
     if (args[0] !== runSpecialSelectors[6] || args[1] !== 'true')
       throw Error('Historical release requires its exact separate signal');
+
     return releaseHistoricalOwner(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 7)) {
     if (args[0] !== runSpecialSelectors[7] || args[1] !== 'true' || hasRunSpecialConflict(args, 7))
       throw Error('Historical normalization resume requires its exact separate signal');
     const { resumeHistoricalNormalization } = await import('./historical-normalization-resume.ts');
+
     return resumeHistoricalNormalization(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 8)) {
     if (args[0] !== runSpecialSelectors[8] || args[1] !== 'true' || hasRunSpecialConflict(args, 8))
       throw Error('Historical terminal synthesis capture requires its exact separate signal');
     const { captureHistoricalTerminalSynthesis } = await import('./historical-terminal-synthesis-capture.ts');
+
     return captureHistoricalTerminalSynthesis(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 9)) {
     if (args[0] !== runSpecialSelectors[9] || args[1] !== 'true')
       throw Error('Unissued owner release requires its exact separate signal');
+
     return releaseHistoricalOwner(args.slice(2), true);
   }
+
   if (hasRunSpecialSelector(args, 10)) {
     if (args[0] !== runSpecialSelectors[10] || args[1] !== 'true')
       throw Error('Settled research release requires its exact separate signal');
+
     return releaseHistoricalOwner(args.slice(2), false, true);
   }
+
   if (hasRunSpecialSelector(args, 11)) {
     if (args[0] !== runSpecialSelectors[11] || args[1] !== 'true')
       throw Error('Readonly bookkeeping release requires its exact separate signal');
+
     return releaseHistoricalOwner(args.slice(2), false, false, true);
   }
+
   if (hasRunSpecialSelector(args, 12)) {
     if (args[0] !== runSpecialSelectors[12] || args[1] !== 'true' || hasRunSpecialConflict(args, 12))
       throw Error('Interrupted Source retirement requires its exact separate signal');
+
     return retireInterruptedSourceOwner(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 13)) {
     if (args[0] !== runSpecialSelectors[13] || args[1] !== 'true' || hasRunSpecialConflict(args, 13))
       throw Error('Readonly release requires separate exact signal');
+
     return releaseCompletedReadonly(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 14)) {
     if (args[0] !== runSpecialSelectors[14] || args[1] !== 'true' || hasRunSpecialConflict(args, 14))
       throw Error('Retired-source capture requires its exact separate capture signal');
+
     return captureRetiredSource(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 15)) {
     if (args[0] !== runSpecialSelectors[15] || args[1] !== 'true' || hasRunSpecialConflict(args, 15))
       throw Error('Stopped-source capture requires exact separate capture signal');
+
     return captureStoppedSource(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 16)) {
     if (args[0] !== runSpecialSelectors[16] || args[1] !== 'true' || hasRunSpecialConflict(args, 16))
       throw Error('Terminal owner release requires its exact separate signal');
+
     return releaseTerminalOwner(args.slice(2));
   }
+
   if (hasRunSpecialSelector(args, 17)) {
     if (args[0] !== runSpecialSelectors[17] || args[1] !== 'true' || hasRunSpecialConflict(args, 17))
       throw Error('Expired terminal assurance requires its exact separate signal');
+
     return prepareExpiredTerminalAssurance(args.slice(2));
   }
+
   const { checkManifest, readPin } = await import('./bun.ts');
   let values = parseArgs(args);
   // The pre-activation cutover directory is expected to exist when exporting
@@ -7469,6 +8296,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
   const selector = values.export_staged_witness ? null : activeSelector(values.project_root);
   assertNoActiveCutoverMaintenance(selector);
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+
   const {
     loadRuntimeConfig,
     readRuntimePackageResourceBytes,
@@ -7478,14 +8306,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
     runtimePackageCodePaths,
     selectWorkflow,
   } = await import('../src/config/runtime-config.ts');
+
   const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
   const { resolveSelectedProjectForRepositoryPath } = await import('../src/config/project-context.ts');
   const pin = readPin(bundleRoot);
   checkManifest(bundleRoot, pin);
+
   if (Bun.version !== pin) fail('GAP-VIDA-RUN-BUN-001', `Pinned Bun ${pin} is required; running ${Bun.version}.`);
   const config = loadRuntimeConfig(values.project_root);
+
   if (!values.scope_digest && !values.task_source_operation) {
     const { inspectScope } = await import('./scope.ts');
+
     const snapshot = await inspectScope([
       '--project-root',
       values.project_root,
@@ -7494,43 +8326,54 @@ export async function run(args: string[] = process.argv.slice(2)) {
       ...values.projects.flatMap((project) => ['--project', project]),
       ...values.scope_paths.flatMap((relative) => ['--path', relative]),
     ]);
+
     values = Object.freeze({ ...values, scope_digest: snapshot.digest });
   }
+
   if (selector?.currentMutableOutput && selector.currentMutableOutput.path !== config.research_decision.paths.changelog)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected mutable-output path differs from validated current configuration.');
   const configDigest = runtimeConfigDigest(config);
+
   if (selector && config.runtime.bundle !== 'vida-agent')
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected bundle differs from configured runtime.');
   const { readRuntimeInitializationAuthority } = await import('../src/runtime-initialization.ts');
   let initializationAuthority;
+
   try {
     initializationAuthority = readRuntimeInitializationAuthority(values.project_root, config);
   } catch {
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization authority is unavailable.');
   }
+
   const initialization = initializationAuthority.receipt;
   const initializationBinding = initializationAuthority.binding;
+
   if (
     initializationBinding.repository_id !== config.repository.repository_id ||
     (!values.task_source_operation && initializationBinding.repository_id !== values.repository)
   )
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization repository identity is stale.');
   const configuredProjectIds = config.projects.map((entry) => entry.project_id).sort(compareStrings);
+
   if (
     !isStringArray(initializationBinding.project_ids) ||
     JSON.stringify([...initializationBinding.project_ids].sort(compareStrings)) !== JSON.stringify(configuredProjectIds)
   )
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization project configuration is stale.');
   assertInitializationIntegrations(initializationAuthority, canonicalJsonDigest(config.integrations));
+
   if (initializationBinding.config_digest !== configDigest)
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization configuration is stale.');
+
   if (initializationBinding.workspace_id !== deriveWorkspaceId(config.repository.repository_id, values.project_root))
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization workspace identity is stale.');
   const { assertRuntimePackageExports } = await import('../tooling/maintained-source-inventory.ts');
   assertRuntimePackageExports(runtimePackageAccess().repository_root);
+
   if (values.task_source_operation) {
     const { executeTaskSourceBindingOperation } =
       await import('../src/orchestration/task-source-binding-operations.ts');
+
     return {
       schema: 'VidaAgentRunResult/v1',
       status: `task_source_${values.task_source_operation}`,
@@ -7543,19 +8386,24 @@ export async function run(args: string[] = process.argv.slice(2)) {
       initialization_status: initialization.workspace_binding_status,
     };
   }
+
   assertStandardRunOptions(values);
+
   if (values.projects.some((id) => !config.projects.some((project) => project.project_id === id)))
     fail('GAP-VIDA-RUN-CONTEXT-001', 'The project context is not bound to the requested identity.');
   let pathProject;
+
   try {
     pathProject = resolveSelectedProjectForRepositoryPath(config.projects, values.work_path, values.projects);
   } catch {
     fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is not bound to the selected project context.');
   }
+
   if (!values.projects.includes(pathProject.project_id))
     fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is outside the selected project context.');
   /** @type {WorkItem | undefined} */
   let selectedWorkItem: WorkItem | undefined;
+
   if (values.intake)
     selectedWorkItem = parseWorkflowWorkItem(
       workflowWorkItemSchema,
@@ -7565,14 +8413,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+
     const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
       pathProject.project_id,
     ]);
+
     const selectionLedger = values.inspect
       ? openConfiguredMastraSessionLedger(values.project_root, { config })
       : openConfiguredMastraSessionLedger(values.project_root);
+
     if (selectionLedger) {
       let selectionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
       try {
         const work = selectionLedger.hostState.readHostStateSnapshot({
           repository_id: project.repository_id,
@@ -7580,20 +8432,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
           integrations_digest: project.integrations_digest,
           work_id: values.work_id,
         }).work;
+
         if (work) {
           const ref = work.artifacts.find(
             (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
           );
+
           if (!ref) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake is missing.');
+
           const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(
             ref.path,
             'current selection intake',
           );
+
           if (bytes.length > 32768 || digest(bytes) !== ref.sha256)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
           /** @type {unknown} */
           const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
           selectedWorkItem = parseAdmittedIntakeWorkItem(workflowWorkItemSchema, intakeValue);
+
           if (canonicalJsonDigest(selectedWorkItem) !== work.binding.work_item_digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted work item changed.');
         }
@@ -7610,6 +8467,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
   }
+
   const selectionBase = workflowSelectionBase(
     workflowWorkItemSchema,
     values.team,
@@ -7617,33 +8475,40 @@ export async function run(args: string[] = process.argv.slice(2)) {
     values.intent,
     selectedWorkItem,
   );
+
   const selections = values.projects.map((projectId) =>
     selectWorkflow(config, { ...selectionBase, project: projectId }),
   );
+
   if (selections.some((selection) => selection.workflow_id !== values.workflow))
     fail('GAP-VIDA-RUN-WORKFLOW-001', 'The requested workflow is not the configured workflow for this selection.');
   const activeWorkflow = config.workflows[values.workflow];
   requireRunValue(activeWorkflow, 'Configured workflow is unavailable for the selected run.');
+
   if (values.export_staged_witness) {
     const payloadManifestSha256 = requireOption(values.payload_manifest_sha256, '--payload-manifest-sha256'),
       stagedWorkId = requireOption(values.work_id, '--work-id'),
       stagedAttempt = Number(requireOption(values.attempt, '--attempt'));
+
     const { createStagedRuntimeWitness } = await import('../src/orchestration/staged-runtime-witness.ts');
     const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
     const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+
     const project = loadProjectSetContext(
       values.project_root,
       config,
       config.repository.repository_id,
       values.projects,
     );
+
     const workspace = inspectCliHostWorkspaceDatabase(
       values.project_root,
       sessionHandoffDatabasePath(values.project_root, config),
       deriveWorkspaceId(project.repository_id, values.project_root),
     );
+
     const work = workspace.work.find(
       (entry) =>
         entry.identity.work_id === values.work_id &&
@@ -7651,9 +8516,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         entry.identity.integrations_digest === project.integrations_digest &&
         JSON.stringify(entry.identity.project_ids) === JSON.stringify(project.project_ids),
     )?.state;
+
     const lifecycleRisk = work?.lifecycle.risk;
+
     if (!isLifecycleRisk(lifecycleRisk))
       fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
+
     const witness = await createStagedRuntimeWitness({
       repositoryRoot: values.project_root,
       payloadManifestSha256,
@@ -7662,21 +8530,26 @@ export async function run(args: string[] = process.argv.slice(2)) {
       lifecycleRisk,
       selection: { ...selectionBase, project: pathProject.project_id },
     });
+
     const access = requireSafeRepositoryAccess(values.project_root);
     const directory = `.agent/cutover/${values.export_staged_witness}`;
     access.ensureDirectory('.agent', 'staged witness owner');
     access.ensureDirectory('.agent/cutover', 'staged witness directory');
     access.ensureDirectory(directory, 'staged witness generation');
     const observations = witness.ledger_state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
+
     const refs = observations.map((observation, index) => {
       const relative = `${directory}/observation-${index}.json`;
       const bytes = Buffer.from(controllerJson(observation));
       access.writeExclusive(relative, bytes.toString('utf8'), 'staged native observation');
+
       return { path: relative, sha256: digest(bytes) };
     });
+
     const witnessPath = `${directory}/witness.json`;
     const witnessBytes = Buffer.from(controllerJson(witness));
     access.writeExclusive(witnessPath, witnessBytes.toString('utf8'), 'staged runtime witness');
+
     const evidence = {
       schema: 'VidaStagedRuntimeEvidence/v1',
       status: 'passed',
@@ -7686,8 +8559,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
       witness: { path: witnessPath, sha256: digest(witnessBytes) },
       observations: refs,
     };
+
     const evidencePath = `${directory}/staged_runtime.json`;
     access.writeExclusive(evidencePath, controllerJson(evidence), 'staged runtime evidence');
+
     return {
       schema: 'VidaAgentRunResult/v1',
       status: 'staged_witness_exported',
@@ -7697,38 +8572,47 @@ export async function run(args: string[] = process.argv.slice(2)) {
       run_id: witness.run_id,
     };
   }
+
   if (values.recover_expired_lease) {
     const recoveryAttempt = Number(requireOption(values.attempt, '--attempt')),
       nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
       leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
       expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
       expectedDigest = requireOption(values.expected_digest, '--expected-digest');
+
     const {
       readInitialSourceContinuationLineageView,
       acceptedSourceAuthorizationRevision,
       validateInitialSourceContinuationLineage,
     } = await import('../src/orchestration/admitted-development-packet.ts');
+
     const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+
     const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
       await import('../src/orchestration/scoped-source-snapshot.ts');
+
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
     const { completedSourceJournalObservationMatches } = await import('../src/host-state.ts');
     const { isAcceptedCompletedSourceWave } = await import('../src/orchestration/completed-source-report-recovery.ts');
     const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
+
     const identity = {
       repository_id: project.repository_id,
       project_ids: project.project_ids,
       integrations_digest: project.integrations_digest,
       work_id: values.work_id,
     };
+
     const ledger = openConfiguredMastraSessionLedger(values.project_root);
     let recoveryCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
     try {
       const journal = ledger.resume(values.work_id, recoveryAttempt);
       const host = ledger.hostState.readHostStateSnapshot(identity);
+
       if (
         !journal ||
         !host.work ||
@@ -7757,23 +8641,28 @@ export async function run(args: string[] = process.argv.slice(2)) {
         verifyCurrent: (work, state, sourceRoot) => {
           const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
           const corrective = state.corrective_execution;
+
           const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
             work,
             state,
             initialLineage?.completedSourceReportRecovery,
           );
+
           const currentConfig = loadRuntimeConfig(values.project_root);
+
           const approval = work.lifecycle.references.find(
             (reference) =>
               reference.kind === 'execution_approval' &&
               reference.disposition === 'current' &&
               reference.decision === 'approved',
           );
+
           if (!approval || approval.artifact_schema !== 'LocalSourceWriteAuthorization/v1')
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires the existing attributable source authority.');
           const existingAuthority = readLocalSourceWriteAuthorization(values.project_root, approval.path);
           const authority = existingAuthority.authorization;
           const acceptedAuthorityRevision = acceptedSourceAuthorizationRevision(work, state, approval, initialLineage);
+
           if (
             existingAuthority.sha256 !== approval.sha256 ||
             authority.schema !== 'LocalSourceWriteAuthorization/v1' ||
@@ -7794,23 +8683,29 @@ export async function run(args: string[] = process.argv.slice(2)) {
             )
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery existing source authority changed.');
+
           if (values.rebind_current_bundle !== 'true')
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires explicit current bundle rebind.');
+
           for (const wave of state.completed)
             for (const item of wave.items) {
               const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
                 (entry) => entry.id === item.request.stage_id,
               );
+
               const assignment = stage?.assignments[item.request.assignment_index];
               const profile = assignment && currentConfig.agents.profiles[assignment.profile];
               const recoveredSource = initialLineage?.completedSourceReportRecovery;
+
               const retainedInitialResult = Boolean(
                 recoveredSource &&
                 item.request.action_id === recoveredSource.action_id &&
                 item.issue_id === recoveredSource.issue_id &&
                 completedSourceJournalObservationMatches(work, item),
               );
+
               const retainedRequestScope = recoveredSource?.record.prior_journal.source_scope?.digest;
+
               if (
                 !assignment ||
                 !profile ||
@@ -7830,14 +8725,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   'GAP-VIDA-RUN-CONTEXT-001',
                   'Expired recovery predecessor evidence is not accepted readonly current-source evidence.',
                 );
+
               if (item.research_normalization) {
                 const plan = item.research_normalization;
+
                 const artifact = work.artifacts.find(
                   (entry) =>
                     entry.path === plan.record_path &&
                     entry.sha256 === plan.record_sha256 &&
                     entry.stage_id === item.request.stage_id,
                 );
+
                 if (
                   !artifact ||
                   digest(access.readBytes(artifact.path, 'expired recovery accepted research')) !== artifact.sha256 ||
@@ -7854,6 +8752,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot import unnormalized research.');
               }
             }
+
           if (
             work.lifecycle.references.some(
               (reference) =>
@@ -7863,12 +8762,15 @@ export async function run(args: string[] = process.argv.slice(2)) {
             )
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot retain bundle-bound execution approval.');
+
           for (const item of state.items) {
             const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
               (entry) => entry.id === item.request.stage_id,
             );
+
             const assignment = stage?.assignments[item.request.assignment_index];
             const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+
             if (
               !assignment ||
               !profile ||
@@ -7881,6 +8783,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 'Expired lease recovery current request or issued writer binding is unsafe.',
               );
           }
+
           if (
             runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
             work.binding.repository_id !== values.repository ||
@@ -7896,24 +8799,31 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
           const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
           const sourcePaths = sourceScope.entries.map((entry) => entry.path);
+
           if (corrective) {
             if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
+
             for (const contract of [work.contracts.scope, work.contracts.acceptance])
               if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
                 fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
           }
+
           const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
+
           if (source.digest !== sourceScope.digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
           const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
+
           if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake is unavailable.');
           const intakeBytes = access.readBytes(intakeRef.path, 'expired lease recovery intake');
+
           if (digest(intakeBytes) !== intakeRef.sha256)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
           const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
           const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
           const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
+
           if (
             canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory) &&
             !initialLineage?.frontierCodeRebind &&
@@ -7923,11 +8833,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'GAP-VIDA-RUN-CONTEXT-001',
               'Expired recovery intake requires qualified canonical runtime inventory repair.',
             );
+
           const runtime = snapshotRuntimePackageSources(
             runtimePackageAccess(),
             currentConfig.runtime.bundle,
             inventory,
           );
+
           if (initialLineage?.frontierCodeRebind || initialLineage?.completedSourceReportRecovery) {
             validateInitialSourceContinuationLineage(
               work,
@@ -7937,6 +8849,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               initialLineage.completedSourceReportRecovery,
               initialLineage.runtimeCodeContinuations,
             );
+
             if (
               canonicalJsonDigest(
                 initialLineage.runtimeCodeContinuations?.at(-1)?.request.currentRuntimeCodePaths ??
@@ -7950,6 +8863,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 'Expired recovery current code does not match its qualified frontier record.',
               );
           }
+
           const schema = digest(
             readRuntimePackageResourceBytes(
               runtimePackageAccess(),
@@ -7957,15 +8871,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'expired lease recovery schema',
             ),
           );
+
           if (
             schema !== work.binding.schema_digest ||
             intake.native_session_handle !== values.native_session_handle ||
             canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery schema, intake or owner changed.');
+
           return { runtimeCodeDigest: runtime.digest, authorityPointer: approval.record_id };
         },
       });
+
       return inspectLocalSession({
         repositoryRoot: values.project_root,
         config,
@@ -7986,16 +8903,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
   }
+
   if (values.renew_lease) {
     const { completedSourceJournalObservationMatches } = await import('../src/host-state.ts');
     const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+
     const { snapshotDeclaredSources, snapshotRuntimePackageSources, compareScopedSourceSnapshots } =
       await import('../src/orchestration/scoped-source-snapshot.ts');
+
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
     const { Ajv2020 } = await import('ajv/dist/2020.js');
+
     const validateScope = new Ajv2020({ strict: true, allErrors: true }).compile(
       JSON.parse(
         readRuntimePackageResourceText(
@@ -8005,23 +8926,29 @@ export async function run(args: string[] = process.argv.slice(2)) {
         ),
       ),
     );
+
     const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
+
     const identity = {
       repository_id: project.repository_id,
       project_ids: project.project_ids,
       integrations_digest: project.integrations_digest,
       work_id: values.work_id,
     };
+
     const ledger = openConfiguredMastraSessionLedger(values.project_root);
     let renewalCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
     try {
       const renewalAttempt = Number(requireOption(values.attempt, '--attempt')),
         nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
         leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
         expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
         expectedDigest = requireOption(values.expected_digest, '--expected-digest');
+
       const journal = ledger.resume(values.work_id, renewalAttempt);
       const host = ledger.hostState.readHostStateSnapshot(identity);
+
       if (
         !journal ||
         !host.work ||
@@ -8047,16 +8974,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           requireCurrentLeaseOwner(work, nativeSessionHandle);
           const currentConfig = loadRuntimeConfig(values.project_root);
           /** @type {import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization | undefined} */
+
           let currentWriterAuthority:
             | import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization
             | undefined;
+
           for (const item of state.items) {
             const settledWriter = item.host_reservation && completedSourceJournalObservationMatches(work, item);
+
             const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
               (entry) => entry.id === item.request.stage_id,
             );
+
             const assignment = stage?.assignments[item.request.assignment_index];
             const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+
             if (
               !assignment ||
               !profile ||
@@ -8071,6 +9003,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   item.host_reservation.receipt.attempt.lease.generation !== work.lease.generation))
             )
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal current request or issued writer binding is unsafe.');
+
             if (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !settledWriter) {
               const reference = work.lifecycle.references.find(
                 (entry) =>
@@ -8079,10 +9012,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   entry.disposition === 'current' &&
                   entry.decision === 'approved',
               );
+
               if (!reference) fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority was revoked.');
               const bound = readLocalSourceWriteAuthorization(values.project_root, reference.path);
               const authority = bound.authorization;
               currentWriterAuthority = authority;
+
               if (
                 bound.sha256 !== reference.sha256 ||
                 authority.work_id !== work.binding.lifecycle_work_id ||
@@ -8097,6 +9032,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority changed.');
             }
           }
+
           if (
             runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
             work.binding.repository_id !== values.repository ||
@@ -8106,13 +9042,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal configuration, projects or scope differs.');
           const sourceScope = requireRunData(state.source_scope, 'Lease renewal source scope is unavailable.');
           const verifiedSourceRoot = requireRunData(sourceRoot, 'Lease renewal source root is unavailable.');
+
           const source = snapshotDeclaredSources(
             requireSafeRepositoryAccess(verifiedSourceRoot),
             sourceScope.entries.map((entry) => entry.path),
           );
+
           const scopeBytes = access.readBytes(work.contracts.scope.path, 'renew bound scope');
           /** @type {unknown} */
           const scope: unknown = JSON.parse(scopeBytes.toString('utf8'));
+
           if (
             digest(scopeBytes) !== work.contracts.scope.sha256 ||
             !isValidatedRenewalScope(scope, validateScope) ||
@@ -8130,6 +9069,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bound scope differs.');
           const changes = compareScopedSourceSnapshots(sourceScope, source);
+
           if (
             changes.some(
               (change) =>
@@ -8140,23 +9080,28 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal source changed outside issued writer authority.');
           const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
+
           if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake is unavailable.');
           const intakeBytes = access.readBytes(intakeRef.path, 'lease renewal intake');
+
           if (digest(intakeBytes) !== intakeRef.sha256)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake changed.');
           const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
           const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
           const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
+
           if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory))
             fail(
               'GAP-VIDA-RUN-CONTEXT-001',
               'Lease renewal intake requires qualified canonical runtime inventory repair.',
             );
+
           const runtime = snapshotRuntimePackageSources(
             runtimePackageAccess(),
             currentConfig.runtime.bundle,
             inventory,
           );
+
           const schema = digest(
             readRuntimePackageResourceBytes(
               runtimePackageAccess(),
@@ -8164,6 +9109,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'lease renewal schema',
             ),
           );
+
           if (
             runtime.digest !== work.binding.runtime_code_digest ||
             schema !== work.binding.schema_digest ||
@@ -8173,6 +9119,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bundle, intake or owner changed.');
         },
       });
+
       return inspectLocalSession({
         repositoryRoot: values.project_root,
         config,
@@ -8193,16 +9140,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
   }
+
   if (!values.inspect) {
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
     const access = requireSafeRepositoryAccess(values.project_root);
+
     if (access.fileExists(sessionHandoffDatabaseRelativePath(config), 'existing preparation inspection')) {
       const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
       const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
       const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
         pathProject.project_id,
       ]);
+
       const prior = inspectLocalSession({
         repositoryRoot: values.project_root,
         config,
@@ -8211,6 +9162,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         workId: values.work_id,
         attempt: Number(values.attempt),
       });
+
       if (prior.work_version && !prior.journal_version && prior.lease)
         fail(
           'GAP-VIDA-RUN-PREPARATION-001',
@@ -8218,6 +9170,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
     }
   }
+
   if (
     !values.inspect &&
     !values.issue_wave &&
@@ -8230,33 +9183,42 @@ export async function run(args: string[] = process.argv.slice(2)) {
   {
     const { parseSessionBridgeObservation, sessionBridgeRunId } =
       await import('../src/orchestration/mastra-session-bridge-contract.ts');
+
     const { configuredContextForStage } = await import('../src/orchestration/configured-context.ts');
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
     const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+
     const { compareScopedSourceSnapshots, snapshotAdmittedTaskSources, snapshotDeclaredSources } =
       await import('../src/orchestration/scoped-source-snapshot.ts');
+
     const scopeDigest = requireOption(values.scope_digest, '--scope-digest');
     /** @type {import('../src/orchestration/session-handoff.ts').SessionHandoffContext} */
+
     const context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext = {
       work_id: values.work_id,
       attempt: Number(values.attempt),
       scope_digest: scopeDigest,
     };
+
     const selection = { ...selectionBase, project: pathProject.project_id };
     const reportValue = values.report ? readBoundedReport(values.report) : undefined;
+
     const ledger = values.inspect
       ? openConfiguredMastraSessionLedger(values.project_root, { config })
       : openConfiguredMastraSessionLedger(values.project_root);
+
     if (!ledger) {
       const { loadProjectSetContext } = await import('../src/config/project-context.ts');
       const { inspectLocalSessionSnapshot } = await import('../src/orchestration/inspect-local-session.ts');
+
       const project = loadProjectSetContext(
         values.project_root,
         config,
         config.repository.repository_id,
         values.projects,
       );
+
       return inspectLocalSessionSnapshot(
         {
           repositoryRoot: values.project_root,
@@ -8270,17 +9232,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
         null,
       );
     }
+
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
       try {
         const observation = parseSessionBridgeObservation(reportValue);
         const { loadProjectSetContext } = await import('../src/config/project-context.ts');
         let retrieved: ReturnType<typeof ledger.retrieveReportedObservation>;
+
         try {
           retrieved = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
         } catch (error) {
           // Attached post-commit processing can fail after the observation is
           // already persisted; retrieval still owes the caller that state.
           const persisted = ledger.resume(context.work_id, context.attempt);
+
           const item = persisted
             ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
                 (item) =>
@@ -8289,23 +9254,28 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
               )
             : undefined;
+
           if (!persisted || !item) throw error;
           retrieved = { snapshot: persisted, item };
         }
+
         if (retrieved) {
           const { snapshot: recorded, item } = retrieved;
+
           const project = loadProjectSetContext(
             values.project_root,
             config,
             config.repository.repository_id,
             values.projects,
           );
+
           const host = ledger.hostState.readHostStateSnapshot({
             repository_id: project.repository_id,
             project_ids: project.project_ids,
             integrations_digest: project.integrations_digest,
             work_id: context.work_id,
           });
+
           if (
             !host.work ||
             host.work.binding.workflow_id !== values.workflow ||
@@ -8319,6 +9289,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
           const correctiveExecution = recorded.state.corrective_execution ?? undefined;
+
           const researchSynthesis = await recoverTerminalSynthesisForReport(
             {
               repositoryRoot: values.project_root,
@@ -8334,6 +9305,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             recorded,
             host.work,
           );
+
           const response = {
             schema: 'VidaAgentRunResult/v1',
             status: 'report_retrieved',
@@ -8350,7 +9322,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
             recorded_observation: observation,
             initialization_status: initialization.workspace_binding_status,
           };
+
           ledger.close();
+
           return response;
         }
       } catch (error) {
@@ -8362,8 +9336,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
     }
+
     const { loadProjectSetContext: loadAdmissionProjectContext } = await import('../src/config/project-context.ts');
     let admissionProject;
+
     try {
       admissionProject = loadAdmissionProjectContext(
         values.project_root,
@@ -8379,14 +9355,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run operation and owned ledger close both failed',
       );
     }
+
     let admissionHost;
     let continuationLookup;
+
     const admissionIdentity = {
       repository_id: admissionProject.repository_id,
       project_ids: admissionProject.project_ids,
       integrations_digest: admissionProject.integrations_digest,
       work_id: context.work_id,
     };
+
     try {
       admissionHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
       continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
@@ -8398,41 +9377,53 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run operation and owned ledger close both failed',
       );
     }
+
     if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
       const admissionWork = requireHostWork(
         admissionHost,
         'Delivered prewriter continuation has no current Host work.',
       );
+
       let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
       try {
         const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
         if (values.prepare_assurance || values.correct || values.reconcile)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'The current prewriter wave must finish before dependent execution.');
         let current = continuationLookup;
         const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+
         if (values.issue_wave || values.report) {
           requireRunValue(expected, 'Delivered prewriter Journal version is stale.');
+
           if (
             current.journal.version.revision !== expected.revision ||
             current.journal.version.digest !== expected.digest
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal version is stale.');
         }
+
         const effectiveScope =
           current.recovery?.request.currentSourceScope ?? current.receipt.request.currentSourceScope;
+
         const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
         const owner = admissionWork.lease?.thread_id;
+
         if (!owner) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter has no original owner lease.');
+
         const source = ledger.hostState.snapshotCurrentTaskSourceSources(
           admissionIdentity,
           owner,
           sourcePaths,
           context.attempt,
         );
+
         if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
         const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
         const currentLedger = ledger.resume(context.work_id, context.attempt);
+
         if (
           !currentLedger ||
           currentLedger.version.revision !== current.journal.version.revision ||
@@ -8440,6 +9431,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         )
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal changed before packet construction.');
         const continuedWorkItem = workflowWorkItemSchema.parse(intake.work_item);
+
         const packet = buildAdmittedDevelopmentPacket({
           repositoryRoot: values.project_root,
           config,
@@ -8456,11 +9448,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             context,
           ),
         });
+
         let status = 'continuation_prewrite_ready';
         let issuedNow = false;
+
         if (values.report) {
           const observed = parseSessionBridgeObservation(reportValue);
           const issued = current.items.find((item) => item.request.action_id === observed.action_id);
+
           if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
             return {
               schema: 'VidaAgentRunResult/v1',
@@ -8471,6 +9466,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               issued_actions: [],
               next_actions: [],
             };
+
           if (!issued?.issue_id || issued.issue_id !== observed.issue_id)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Prewriter report has no matching retained issuance.');
           requireRunValue(expected, 'Prewriter report has no expected Journal version.');
@@ -8490,6 +9486,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         } else if (current.action_status === 'issued') status = 'wave_retrieved';
         else if (current.action_status === 'reported') status = 'continuation_prewrite_reported';
         const wave = current.items[0]?.request.wave_index;
+
         const actions =
           wave === undefined
             ? []
@@ -8504,14 +9501,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 admissionWork.lifecycle.risk,
               );
         /** @param {import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]} item */
+
         const describe = (item: import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]) => {
           const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
+
           if (
             !action ||
             action.stage_id !== 'review_source_prewrite' ||
             action.resolved_profile.tools_policy.source_write
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
+
           return {
             request: item.request,
             action,
@@ -8526,13 +9526,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
             ...(item.issue_id ? { issue_id: item.issue_id, logical_action_id: item.request.action_id } : {}),
           };
         };
+
         if (!values.inspect && current.action_status === 'reported') {
           const observations = current.items.map((item) => {
             const observation = item.observation;
             requireReportedCompleteObservation(observation);
+
             return observation;
           });
+
           const { MastraSessionBridge } = await import('../src/orchestration/mastra-session-bridge.ts');
+
           const bridge = await MastraSessionBridge.open({
             repositoryRoot: values.project_root,
             config,
@@ -8545,12 +9549,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             lifecycleRisk: admissionWork.lifecycle.risk,
             configuredFrontier: { identity: admissionIdentity, attempt: context.attempt },
           });
+
           const prewriterStepId = current.journal.state.step_id;
           requireRunValue(prewriterStepId, 'Reported delivered prewriter has no retained step identifier.');
           const resumed = await bridge.resume(prewriterStepId, observations, source);
           const resumedLedger = ledger.resume(context.work_id, context.attempt);
           requireRunValue(resumedLedger, 'Delivered prewriter Journal disappeared after resume.');
           const nextWave = resumed.requests[0]?.wave_index;
+
           const nextActions =
             nextWave === undefined
               ? []
@@ -8564,6 +9570,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   undefined,
                   admissionWork.lifecycle.risk,
                 );
+
           return {
             schema: 'VidaAgentRunResult/v1',
             status: 'continuation_resumed',
@@ -8590,8 +9597,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             runtime_accepted: false,
           };
         }
+
         const responseLedger = ledger.resume(context.work_id, context.attempt);
         requireRunValue(responseLedger, 'Delivered prewriter Journal is unavailable for response construction.');
+
         return {
           schema: 'VidaAgentRunResult/v1',
           status,
@@ -8633,9 +9642,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
     }
+
     if (continuationLookup) {
       requireHistoricalReviewAction(continuationLookup.receipt.request.action);
       const actionRequest = continuationLookup.receipt.request.action.request;
+
       if (
         !admissionHost.work ||
         admissionHost.work.binding.workflow_id !== values.workflow ||
@@ -8660,6 +9671,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Run validation and owned ledger close both failed',
         );
       }
+
       const candidates = sessionActionsForWave(
         config,
         selection,
@@ -8670,6 +9682,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         optionalCorrectiveExecution(continuationLookup.journal.state.corrective_execution),
         admissionHost.work.lifecycle.risk,
       ).filter((action) => action.action_id === actionRequest.action_id);
+
       const configuredContext = configuredContextForStage(
         values.project_root,
         config,
@@ -8677,13 +9690,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
         actionRequest.stage_id,
         context,
       );
+
       const configuredFiles = configuredContext
         ? configuredContext.entries
             .filter((entry) => entry.sha256 !== null)
             .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
         : [];
+
       const reviewAction = candidates[0];
       requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
+
       if (
         candidates.length !== 1 ||
         reviewAction.stage_id !== actionRequest.stage_id ||
@@ -8699,6 +9715,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Run validation and owned ledger close both failed',
         );
       }
+
       if (continuationLookup.action_status !== 'reported' && (values.prepare_assurance || values.correct)) {
         return withWorkspaceDatabaseClose(
           ledger,
@@ -8711,6 +9728,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Run validation and owned ledger close both failed',
         );
       }
+
       if (values.reconcile) {
         return withWorkspaceDatabaseClose(
           ledger,
@@ -8720,40 +9738,52 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Run validation and owned ledger close both failed',
         );
       }
+
       if (values.issue_wave || values.report || values.inspect || !(values.prepare_assurance || values.correct)) {
         let continuationCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
         try {
           let reviewLookup = continuationLookup,
             reviewStatus = 'continuation_review_ready';
+
           const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+
           if (values.issue_wave || values.report) {
             requireRunValue(expected, 'Delivered-work review Journal version is stale.');
+
             if (
               reviewLookup.journal.version.revision !== expected.revision ||
               reviewLookup.journal.version.digest !== expected.digest
             )
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review Journal version is stale.');
           }
+
           if (values.report) {
             const observation = parseSessionBridgeObservation(reportValue);
+
             if (
               reviewLookup.action_status === 'unissued' ||
               observation.action_id !== actionRequest.action_id ||
               observation.issue_id !== reviewLookup.item.issue_id
             )
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Review report does not match the persisted delivered-work issuance.');
+
             const sourcePaths = continuationLookup.receipt.request.currentSourceScope.entries.map(
               (entry) => entry.path,
             );
+
             const leaseThread = admissionHost.work?.lease?.thread_id;
+
             if (!leaseThread)
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review has no current Host execution lease.');
+
             const currentSourceScope = ledger.hostState.snapshotCurrentTaskSourceSources(
               admissionIdentity,
               leaseThread,
               sourcePaths,
               context.attempt,
             );
+
             if (currentSourceScope.digest !== continuationLookup.receipt.request.currentSourceScope.digest)
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Current Source changed after delivered-work review preparation.');
             requireRunValue(expected, 'Review report has no expected Journal version.');
@@ -8765,6 +9795,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           } else if (values.issue_wave && reviewLookup.action_status === 'unissued') {
             requireRunValue(expected, 'Review issue has no expected Journal version.');
             const issuedJournal = ledger.issueWave(context.work_id, context.attempt, expected);
+
             if (issuedJournal.state.items.length !== 1)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review did not issue exactly one action.');
             const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
@@ -8776,12 +9807,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
           } else if (reviewLookup.action_status === 'reported') {
             reviewStatus = 'continuation_review_reported';
           }
+
           const currentRequest = reviewLookup.item.request;
           const capture = reviewLookup.receipt.historical_capture;
           const reviewActionReceipt = reviewLookup.receipt.request.action;
           requireRunValue(capture, 'Retained review body bytes differ from Host custody.');
           requireHistoricalReviewAction(reviewActionReceipt);
           const captureBytes = Buffer.from(capture.body_base64, 'base64');
+
           if (
             captureBytes.byteLength !== capture.body_byte_length ||
             digest(captureBytes) !== capture.body_sha256 ||
@@ -8789,6 +9822,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             reviewActionReceipt.original_request_pointer !== capture.request.user_request_pointer
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Retained review body bytes differ from Host custody.');
+
           const historicalReviewInput = {
             body_base64: capture.body_base64,
             body_sha256: capture.body_sha256,
@@ -8796,7 +9830,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
             body_ref: reviewActionReceipt.capture.body_ref,
             original_request_pointer: reviewActionReceipt.original_request_pointer,
           };
+
           const currentJournal = ledger.resume(context.work_id, context.attempt);
+
           if (
             !currentJournal ||
             currentJournal.version.revision !== reviewLookup.journal.version.revision ||
@@ -8804,6 +9840,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
           const currentItem = reviewLookup.item;
+
           const issued = currentItem.issue_id
             ? [
                 {
@@ -8817,10 +9854,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 },
               ]
             : [];
+
           const completedObservations = [
             ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
             ...(currentItem.observation ? [currentItem.observation] : []),
           ];
+
           const response = {
             schema: 'VidaAgentRunResult/v1',
             status: reviewStatus,
@@ -8865,6 +9904,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             runtime_accepted: false,
             initialization_status: initialization.workspace_binding_status,
           };
+
           return response;
         } catch (error) {
           continuationCloseOutcome = { ok: false, error };
@@ -8879,6 +9919,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         }
       }
     }
+
     if (values.inspect) {
       return withWorkspaceDatabaseClose(
         ledger,
@@ -8893,9 +9934,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run inspection and owned ledger close both failed',
       );
     }
+
     let finalJournal = ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt);
+
     if (values.prepare_assurance || (finalJournal && !values.correct)) {
       let assuranceCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
       try {
         const {
           prepareFinalAssurance,
@@ -8904,7 +9948,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
           finalAssuranceStatus,
           finalAssuranceReceiptReferences,
         } = await import('../src/orchestration/final-assurance.ts');
+
         const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+
         if (
           values.prepare_assurance &&
           finalJournal &&
@@ -8912,10 +9958,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
             finalJournal.state.packet.preparation_path
         )
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation retry differs from the current packet.');
+
         if (values.prepare_assurance && !finalJournal) {
           requireRunValue(expected, 'Assurance preparation has no expected Journal version.');
           assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
           const journal = ledger.resume(context.work_id, context.attempt);
+
           if (!journal || journal.version.revision !== expected.revision || journal.version.digest !== expected.digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation journal version is stale.');
           finalJournal = prepareFinalAssurance({
@@ -8927,18 +9975,24 @@ export async function run(args: string[] = process.argv.slice(2)) {
             preparationPath: path.relative(values.project_root, values.prepare_assurance).split(path.sep).join('/'),
           });
         }
+
         requireRunValue(finalJournal, 'Final assurance state is unavailable.');
         let assurance = finalJournal;
+
         let status = 'assurance_resumed',
           /** @type {import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number][]} */
           issued: import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number][] = [];
+
         if (values.issue_wave || values.report) {
           requireRunValue(expected, 'Final assurance operation has no expected Journal version.');
           assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
           const next = values.issue_wave
             ? issueFinalAssuranceWave(assurance.state)
             : reportFinalAssurance(assurance.state, reportValue);
+
           const duplicate = canonicalJsonDigest(next) === canonicalJsonDigest(assurance.state);
+
           if (!duplicate) {
             if (assurance.version.revision !== expected.revision || assurance.version.digest !== expected.digest)
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Final assurance journal version is stale.');
@@ -8954,18 +10008,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
               next,
             });
           }
+
           status = values.issue_wave
             ? 'assurance_wave_issued'
             : duplicate
               ? 'assurance_report_retrieved'
               : 'assurance_reported';
+
           if (values.issue_wave)
             issued = assurance.state.actions.filter((action) => action.issue_id && !action.observation);
         }
+
         let host = ledger.hostState.readHostStateSnapshot(admissionIdentity),
           deliveryGap = null;
+
         requireRunValue(host.work, 'Final assurance has no current Host work.');
         const assuranceWork = host.work;
+
         if (
           (values.report || values.prepare_assurance) &&
           finalAssuranceStatus(assurance.state) === 'reviewed' &&
@@ -8995,8 +10054,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             deliveryGap = error instanceof Error ? error.message : String(error);
           }
         }
+
         requireRunValue(host.work, 'Final assurance delivery has no current Host work.');
         /** @param {import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number]} entry */
+
         const action = (
           entry: import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number],
         ) => ({
@@ -9017,11 +10078,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
               ? 'Fresh isolated blind review. Observe correctness, security and assurance checks explicitly; report only actual findings.'
               : 'Same reviewer performs a separate reverse validation of its accepted review, scope/trace, tests/security/rollback and evidence/invalidation/bindings.',
         });
+
         const nextKind = assurance.state.actions
           .filter((entry) => entry.kind === 'review')
           .every((entry) => entry.observation?.verdict === 'pass')
           ? 'reverse'
           : 'review';
+
         return {
           schema: 'VidaAgentRunResult/v1',
           status: host.work.lifecycle.phase === 'DELIVERY' ? 'delivery' : status,
@@ -9053,7 +10116,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
     }
+
     let admissionIntake;
+
     try {
       admissionIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
     } catch (error) {
@@ -9064,6 +10129,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run operation and owned ledger close both failed',
       );
     }
+
     if (admissionIntake) {
       if (
         admissionIntake.work_item.id !== context.work_id ||
@@ -9079,6 +10145,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Run validation and owned ledger close both failed',
         );
       }
+
       try {
         ledger.hostState.recordAdmissionAttempt(context.work_id, context.attempt, {
           workItem: admissionIntake.work_item,
@@ -9096,17 +10163,24 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
     }
+
     if (values.correct) {
       let correctionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
       try {
-        const { correctiveExecutionPlanSchema, prepareLifecycleForCorrection } =
+        const { correctiveExecutionPlanSchema, prepareLifecycleForCorrection, readCorrectiveAuthorizationArtifact } =
           await import('../src/orchestration/final-assurance.ts');
+
         const plan = correctiveExecutionPlanSchema.parse(readBoundedReport(values.correct));
+
         if (plan.work_id !== context.work_id || plan.attempt !== context.attempt)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction plan belongs to another work or attempt.');
+
         const { runtimeConfigDigest, runtimePackageAccess, readRuntimePackageResourceBytes } =
           await import('../src/config/runtime-config.ts');
+
         const beforeSuccessor = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+
         const bindingNow = beforeSuccessor.work?.binding,
           successorPlan = plan.historical_successor ?? null,
           needsSuccessorByConfig = bindingNow !== undefined && bindingNow.config_digest !== runtimeConfigDigest(config),
@@ -9115,6 +10189,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             successorPlan !== null &&
             (successorPlan.target_runtime_code_digest !== bindingNow.runtime_code_digest ||
               successorPlan.target_schema_digest !== bindingNow.schema_digest);
+
         const expected = {
           revision: Number(requireOption(values.expected_revision, '--expected-revision')),
           digest: requireOption(values.expected_digest, '--expected-digest'),
@@ -9124,19 +10199,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
         // joins this binding, so skip the commit and refresh the journal
         // expected version past the successor's +1 bump (digest unchanged)
         // instead of denying stale or committing a second successor.
+
         const existingSuccessor =
           bindingNow !== undefined
             ? (ledger.hostState.readHistoricalCorrectiveSuccessor?.(admissionIdentity, context.attempt) ?? null)
             : null;
+
         const planTransitionDigest =
           successorPlan === null
             ? null
             : (successorPlan.source_transition as { transition_digest?: string }).transition_digest;
+
         const alreadySuccessorBound =
           existingSuccessor !== null &&
           bindingNow !== undefined &&
           canonicalJsonDigest(existingSuccessor.successor_binding) === canonicalJsonDigest(bindingNow) &&
           (successorPlan === null || existingSuccessor.transition_digest === planTransitionDigest);
+
         if (
           existingSuccessor !== null &&
           bindingNow !== undefined &&
@@ -9148,7 +10227,60 @@ export async function run(args: string[] = process.argv.slice(2)) {
             'GAP-VIDA-RUN-CONTEXT-001',
             'Work already has a historical corrective successor binding for a different transition; denied without any CAS write.',
           );
-        if (bindingNow && !alreadySuccessorBound && (needsSuccessorByConfig || needsSuccessorByPlanes)) {
+        const writerJournal = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+
+        const writerFailedActionIds =
+          writerJournal === null
+            ? []
+            : [...writerJournal.state.completed.flatMap((wave) => wave.items), ...writerJournal.state.items]
+                .filter((item) => item.observation?.status === 'reported_failed')
+                .map((item) => item.request.action_id);
+        // After authorization the corrective journal is fresh; its failed
+        // action lives in the authority, so join it for the precommit guard.
+
+        const correctiveAuthorizationRef = writerJournal?.state.corrective_execution?.authorization;
+
+        if (correctiveAuthorizationRef) {
+          try {
+            writerFailedActionIds.push(
+              ...readCorrectiveAuthorizationArtifact(values.project_root, correctiveAuthorizationRef).failed_action_ids,
+            );
+          } catch {
+            // A tampered authority denies downstream at its own binding gate.
+          }
+        }
+
+        const isWriterCorrection = writerFailedActionIds.some(
+          (actionId) =>
+            ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !== null,
+        );
+
+        if (isWriterCorrection) {
+          if (!bindingNow || bindingNow.config_digest !== runtimeConfigDigest(config))
+            fail(
+              'GAP-VIDA-RUN-CONTEXT-001',
+              'Writer correction is same-configuration only; denied without any CAS write (precommit).',
+            );
+
+          if (existingSuccessor !== null)
+            fail(
+              'GAP-VIDA-RUN-CONTEXT-001',
+              'Writer correction under a historical successor binding is denied without any CAS write (precommit).',
+            );
+
+          if (!plan.implementation_paths?.length)
+            fail(
+              'GAP-VIDA-RUN-CONTEXT-001',
+              'Writer correction plan requires explicit implementation_paths; denied without any CAS write (precommit).',
+            );
+        }
+
+        if (
+          bindingNow &&
+          !isWriterCorrection &&
+          !alreadySuccessorBound &&
+          (needsSuccessorByConfig || needsSuccessorByPlanes)
+        ) {
           if (!successorPlan)
             fail(
               'GAP-VIDA-RUN-CONTEXT-001',
@@ -9162,11 +10294,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
           );
           // CAS safety: the caller-supplied expected journal version must
           // match the PRE-successor state; a mismatch denies before commit.
+
           if (
             journalBefore!.version.revision !== expected.revision ||
             journalBefore!.version.digest !== expected.digest
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+
           const committed = ledger.hostState.commitHistoricalCorrectiveSuccessor({
             identity: admissionIdentity,
             attempt: context.attempt,
@@ -9181,8 +10315,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             sourceTransition: successorPlan!
               .source_transition as import('../src/orchestration/delivered-work-continuation.ts').DeliveredContinuationProof,
           });
+
           const journalAfter = ledger.hostState.readWorkSessionJournal(admissionIdentity);
           requireRunValue(journalAfter, 'Correction journal is unavailable after the historical successor.');
+
           if (
             committed.status === 'committed' &&
             (journalAfter!.version.revision !== journalBefore!.version.revision + 1 ||
@@ -9197,6 +10333,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         } else if (bindingNow && alreadySuccessorBound) {
           const journalNow = ledger.hostState.readWorkSessionJournal(admissionIdentity);
           requireRunValue(journalNow, 'Correction journal is unavailable for the historical successor re-entry.');
+
           if (
             journalNow!.version.digest !== expected.digest ||
             (journalNow!.version.revision !== expected.revision &&
@@ -9205,7 +10342,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
           expected.revision = journalNow!.version.revision;
           expected.digest = journalNow!.version.digest;
-        } else if (bindingNow && !successorPlan) {
+        } else if (bindingNow && !isWriterCorrection && !successorPlan) {
           // Schema-only successor detection when no plan was supplied: the
           // live executing-bundle schema plane decides, not the request.
           const liveSchemaDigest = createHash('sha256')
@@ -9217,13 +10354,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
               ),
             )
             .digest('hex');
+
           if (bindingNow.schema_digest !== liveSchemaDigest)
             fail(
               'GAP-VIDA-RUN-CONTEXT-001',
               'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
             );
         }
+
         assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
         let corrective = ledger.hostState.retrieveCorrectiveAuthorization({
           identity: admissionIdentity,
           attempt: context.attempt,
@@ -9232,11 +10372,48 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ...(plan.implementation_paths ? { implementationPaths: plan.implementation_paths } : {}),
           userInstructionRef: plan.user_instruction_ref,
         });
+
         if (!corrective) {
           const current = ledger.resume(context.work_id, context.attempt);
           requireRunValue(current, 'Correction journal version is stale.');
+
           if (current.version.revision !== expected.revision || current.version.digest !== expected.digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+
+          if (isWriterCorrection) {
+            const beforeReacquire = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+
+            if (beforeReacquire.work?.execution.status === 'suspended' && beforeReacquire.work.lease === null) {
+              const writerActionId = writerFailedActionIds.find(
+                (actionId) =>
+                  ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !==
+                  null,
+              );
+
+              requireRunValue(writerActionId, 'Writer correction capture receipt is unavailable.');
+
+              const receipt = ledger.hostState.readStoppedSourceCaptureReceipt(
+                admissionIdentity,
+                context.attempt,
+                writerActionId!,
+              );
+
+              requireRunValue(receipt?.original_work.lease, 'Writer correction original owner is unavailable.');
+              requireRunValue(
+                beforeReacquire.workVersion && beforeReacquire.ledgerVersion,
+                'Writer correction reacquisition has no current Host CAS versions.',
+              );
+              ledger.hostState.reacquireWriterCorrectionLease({
+                identity: admissionIdentity,
+                attempt: context.attempt,
+                expectedWork: beforeReacquire.workVersion!,
+                expectedLedger: beforeReacquire.ledgerVersion!,
+                nativeSessionHandle: receipt!.original_work.lease!.thread_id,
+                config,
+              });
+            }
+          }
+
           const host = prepareLifecycleForCorrection({
             root: values.project_root,
             config,
@@ -9245,6 +10422,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             journal: current,
             preparationPath: plan.preparation_path,
           });
+
           requireRunValue(host.workVersion, 'Correction authorization has no current Host CAS versions.');
           requireRunValue(host.ledgerVersion, 'Correction authorization has no current Host CAS versions.');
           corrective = ledger.hostState.authorizeCorrectiveExecution({
@@ -9259,8 +10437,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             config,
           });
         }
+
         const current = ledger.resume(context.work_id, context.attempt);
         requireRunValue(current, 'Correction Journal disappeared after authorization.');
+
         return {
           schema: 'VidaAgentRunResult/v1',
           status: 'correction_authorized',
@@ -9284,13 +10464,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
     }
+
     if (admissionHost.work?.lease && !ledger.resume(context.work_id, context.attempt)?.state.corrective_execution) {
       try {
         const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
         const canonicalIntake = readAdmittedSessionIntake(values.project_root, ledger.hostState, admissionIdentity);
+
         const canonicalRef = admissionHost.work.artifacts.find(
           (artifact) => artifact.artifact_id === 'local-session-intake',
         );
+
         ledger.hostState.reconcileCompletedSourceOwnership({
           identity: admissionIdentity,
           nativeSessionHandle: canonicalIntake.native_session_handle,
@@ -9319,11 +10502,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
     /** @type {RunSessionBridge | null} */
+
     let bridge: RunSessionBridge | null = null;
     /**
      * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest} request
      * @param {readonly string[]} [allowedChangedPaths]
      */
+
     const requireConfiguredContext = (
       request: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest,
       allowedChangedPaths: readonly string[] = [],
@@ -9335,19 +10520,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
         request.stage_id,
         context,
       );
+
       if ((current?.digest ?? undefined) === request.configured_context_digest) return current;
       const previous = request.configured_context_files;
+
       if (!current || !previous || allowedChangedPaths.length === 0)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed before native action use.');
       const priorFiles = new Map(previous.map((entry) => [entry.path, entry.sha256]));
+
       const currentFiles = new Map(
         current.entries.filter((entry) => entry.sha256 !== null).map((entry) => [entry.location, entry.sha256]),
       );
+
       const changed = [...new Set([...priorFiles.keys(), ...currentFiles.keys()])].filter(
         (entry) => priorFiles.get(entry) !== currentFiles.get(entry),
       );
+
       if (changed.length === 0 || changed.some((entry) => !allowedChangedPaths.includes(entry)))
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed outside the admitted native output.');
+
       return current;
     };
     /**
@@ -9355,6 +10546,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
      * @param {boolean} [requireImplementation]
      * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest | null} [pendingDeveloper]
      */
+
     const admittedEvidence = async (
       currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
       requireImplementation: boolean = true,
@@ -9362,9 +10554,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
     ) => {
       const { openAdmittedSessionExecution, readAdmittedSessionExecutionContext } =
         await import('../src/orchestration/admitted-session-execution.ts');
+
       const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
+
       const { buildAdmittedImplementationResult } =
         await import('../src/orchestration/admitted-implementation-result.ts');
+
       const execution = requireImplementation
         ? await openAdmittedSessionExecution(
             values.project_root,
@@ -9378,22 +10573,27 @@ export async function run(args: string[] = process.argv.slice(2)) {
             pathProject.project_id,
             context.work_id,
           );
+
       const host = ledger.hostState.readHostStateSnapshot(execution.identity);
       const work = host.work;
       requireRunValue(work, 'Admitted work is missing for evidence.');
       const selectedWorkflow = activeWorkflow;
       requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for evidence.');
+
       const developer = currentJournal.state.completed
         .flatMap((entry) => entry.items)
         .find((item) =>
           selectedWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'develop'),
         );
+
       const configuredContext = pendingDeveloper
         ? requireConfiguredContext(pendingDeveloper)
         : developer
           ? requireConfiguredContext(developer.request, developer.observation?.changed_paths ?? [])
           : null;
+
       const workItem = workflowWorkItemSchema.parse(execution.workItem);
+
       const captured = buildAdmittedDevelopmentPacket(
         {
           repositoryRoot: values.project_root,
@@ -9407,7 +10607,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         },
         'capture',
       );
+
       const { packet, retained } = captured;
+
       const implementationResult = requireImplementation
         ? buildAdmittedImplementationResult({
             repositoryRoot: values.project_root,
@@ -9419,11 +10621,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
             ...(retained ? { retainedWriter: retained.writer } : {}),
           })
         : undefined;
+
       const authority = requireImplementation
         ? 'composition' in execution
           ? execution.composition.deliveryEvidenceAuthority
           : fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted execution has no trusted delivery authority.')
         : undefined;
+
       return {
         packet,
         implementationResult,
@@ -9436,6 +10640,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
      * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
      * @param {Awaited<ReturnType<typeof admittedEvidence>>} evidence
      */
+
     const completedValidationReceipts = async (
       currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
       evidence: Awaited<ReturnType<typeof admittedEvidence>>,
@@ -9451,14 +10656,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const projector = createSessionActionProjector(config, selection, values.workflow, currentWork.lifecycle.risk);
       const correctiveExecution = optionalCorrectiveExecution(currentJournal.state.corrective_execution);
       const retained = evidence.retained;
+
       const expected = projector
         .executableWaveIndices(retained ? undefined : correctiveExecution?.stage_ids)
         .filter((index) => projector.waveHasStageKind(index, 'validate'))
         .flatMap((index) => {
           const focused = (action: ReturnType<typeof projector.actionsForWave>[number]) =>
             action.stage_kind === 'validate' && action.produces.includes('ValidationReceipt/v1');
+
           const current = projector.actionsForWave(context, index, [], correctiveExecution).filter(focused);
+
           if (!retained || !correctiveExecution) return current.map(({ action_id }) => ({ actionId: action_id }));
+
           return projector
             .actionsForWave(context, index, [])
             .filter(focused)
@@ -9471,8 +10680,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   ),
                   'Current corrective validator is missing.',
                 );
+
                 return { actionId: selected.action_id };
               }
+
               const retainedValidation = requireRunData(
                 retained.validations.find(
                   ({ item }) =>
@@ -9481,9 +10692,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 ),
                 'Retained corrective validator is missing.',
               );
+
               return { actionId: retainedValidation.item.request.action_id, retainedValidation };
             });
         });
+
       const receipts = expected.map((entry) =>
         issueObservedValidationReceipt({
           repositoryRoot: values.project_root,
@@ -9497,17 +10710,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
           sourceStore: ledger.hostState,
         }),
       );
+
       if (
         new Set(receipts.map((receipt) => receipt.validator_role)).size !== expected.length ||
         receipts.some((receipt) => receipt.verdict !== 'pass')
       )
         fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured validator receipts are incomplete or failed.');
+
       return receipts;
     };
     /**
      * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
      * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} [evidenceJournal]
      */
+
     const preparedDelivery = async (
       currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
       evidenceJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = currentJournal,
@@ -9520,6 +10736,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       requireRunValue(evidence.host.work, 'Prepared delivery requires current admitted implementation authority.');
       const receipts = await completedValidationReceipts(evidenceJournal, evidence);
       const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
+
       const {
         instruction: testerInstruction,
         receipt: testReceipt,
@@ -9534,7 +10751,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         host: evidence.host,
         sourceStore: ledger.hostState,
       });
+
       const { prepareObservedDeliveryInstruction } = await import('../src/orchestration/observed-delivery.ts');
+
       const instruction = prepareObservedDeliveryInstruction({
         repositoryRoot: values.project_root,
         config,
@@ -9548,14 +10767,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
         host: evidence.host,
         sourceStore: ledger.hostState,
       });
+
       return { instruction, evidence: testerEvidence, validationReceipts: receipts, testReceipt };
     };
     /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
+
     const normalizeObservedResearch = async (
       currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
     ) => {
       const selectedWorkflow = activeWorkflow;
       requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for research.');
+
       const researchItems = currentJournal.state.items.filter(
         (item) =>
           item.observation?.status === 'reported_complete' &&
@@ -9565,37 +10787,50 @@ export async function run(args: string[] = process.argv.slice(2)) {
               (stage.produces.includes('ResearchResult/v1') || stage.produces.includes('ResearchSynthesis/v1')),
           ),
       );
+
       if (researchItems.length === 0) return currentJournal;
       const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
       const capturedProject = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
         pathProject.project_id,
       ]);
+
       const capturedOwner = ledger.hostState.readHostStateSnapshot({
         repository_id: capturedProject.repository_id,
         project_ids: capturedProject.project_ids,
         integrations_digest: capturedProject.integrations_digest,
         work_id: context.work_id,
       });
+
       requireNoCompletedReadonlyRelease(capturedOwner.ledger?.operations, context.work_id);
+
       const { readAdmittedSessionExecutionContext } =
         await import('../src/orchestration/admitted-session-execution.ts');
+
       const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+
       const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
         await import('../src/orchestration/observed-synthesis-result.ts');
+
       const { currentObservedResearchBinding } = await import('../src/orchestration/observed-research-binding.ts');
       const { commitObservedResearchArtifact } = await import('../src/orchestration/observed-research-artifact.ts');
+
       const { prepareObservedResearchRecord, recordObservedResearchResultAsync, validateResearchResult } =
         await import('../src/research-decision.ts');
+
       const execution = readAdmittedSessionExecutionContext(
         values.project_root,
         ledger.hostState,
         pathProject.project_id,
         context.work_id,
       );
+
       const researchWorkItem = workflowWorkItemSchema.parse(execution.workItem);
       const access = requireSafeRepositoryAccess(values.project_root);
+
       for (const original of researchItems) {
         const item = currentJournal.state.items.find((entry) => entry.request.action_id === original.request.action_id);
+
         if (!item?.observation || !item.issue_id || !item.research_activation)
           fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed research action lacks issued activation.');
         const host = ledger.hostState.readHostStateSnapshot(execution.identity);
@@ -9603,9 +10838,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const researchWork = host.work;
         const selectedStage = selectedWorkflow.stages.find((stage) => stage.id === item.request.stage_id);
         const admittedPlan = item.research_normalization;
+
         const artifactSchema = selectedStage?.produces.includes('ResearchSynthesis/v1')
           ? 'ResearchSynthesis/v1'
           : 'ResearchResult/v1';
+
         const admittedArtifact =
           admittedPlan &&
           researchWork.artifacts.find(
@@ -9615,8 +10852,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
               artifact.sha256 === admittedPlan.record_sha256 &&
               artifact.stage_id === item.request.stage_id,
           );
+
         if (admittedArtifact) {
           const bytes = access.readBytes(admittedArtifact.path, 'admitted research replay');
+
           if (
             createHash('sha256').update(bytes).digest('hex') !== admittedArtifact.sha256 ||
             (artifactSchema === 'ResearchResult/v1'
@@ -9628,6 +10867,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted research record changed after normalization.');
           continue;
         }
+
         const base = {
           config,
           observation: item.observation,
@@ -9639,6 +10879,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           acceptanceBytes: access.readBytes(researchWork.contracts.acceptance.path, 'research accepted acceptance'),
           workItem: researchWorkItem,
         };
+
         const result =
           artifactSchema === 'ResearchSynthesis/v1'
             ? buildObservedSynthesisResult({
@@ -9652,6 +10893,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 }),
               })
             : buildObservedResearchResult(base);
+
         const current = () =>
           currentObservedResearchBinding({
             repositoryRoot: values.project_root,
@@ -9661,8 +10903,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             attempt: context.attempt,
             actionId: item.request.action_id,
           });
+
         const binding = current();
         let plan = item.research_normalization;
+
         if (!plan) {
           plan = await prepareObservedResearchRecord({
             root: values.project_root,
@@ -9683,6 +10927,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             (entry) => entry.request.action_id === item.request.action_id,
           )?.research_normalization;
         }
+
         if (!plan) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research normalization reservation is missing.');
         await recordObservedResearchResultAsync({
           root: values.project_root,
@@ -9703,19 +10948,24 @@ export async function run(args: string[] = process.argv.slice(2)) {
           result,
         });
       }
+
       return currentJournal;
     };
     /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
+
     const unresolvedHostEffect = async (
       currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
     ) => {
       if (currentJournal.resume_status !== 'ready') return null;
       const selectedWorkflow = activeWorkflow;
       requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for Host reconciliation.');
+
       const writers = currentJournal.state.items.filter((item) => {
         if (item.issue_id !== null) return false;
+
         return selectedWorkflow.stages.some((stage) => {
           const assignment = stage.assignments[item.request.assignment_index];
+
           return (
             stage.id === item.request.stage_id &&
             assignment?.profile !== undefined &&
@@ -9723,16 +10973,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           );
         });
       });
+
       if (writers.length === 0) return null;
+
       const { readAdmittedSessionExecutionContext } =
         await import('../src/orchestration/admitted-session-execution.ts');
+
       const execution = readAdmittedSessionExecutionContext(
         values.project_root,
         ledger.hostState,
         pathProject.project_id,
         context.work_id,
       );
+
       const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+
       for (const item of writers) {
         const previous = host.work?.execution.assignment_attempts.findLast(
           (attempt) =>
@@ -9740,6 +10995,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             attempt.assignment_index === item.request.assignment_index &&
             attempt.correction_generation === (currentJournal.state.corrective_execution?.correction_generation ?? 0),
         );
+
         if (
           previous &&
           (previous.status !== 'no_effect' ||
@@ -9756,22 +11012,30 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 : 'host attempt exists without a session issue; inspect native dispatch and reconcile before retry',
           };
       }
+
       return null;
     };
+
     let runCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
     let committedReportObservation:
       | import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeObservation
       | null = null;
+
     try {
       if ((values.issue_wave || values.report) && !values.intake) {
         const paused = ledger.resume(context.work_id, context.attempt);
+
         const replacement = paused?.state.items.find((item) =>
           ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, item.request.action_id),
         );
+
         const replacementPlan =
           replacement &&
           ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, replacement.request.action_id);
+
         const replacementReport = values.report ? parseSessionBridgeObservation(reportValue) : null;
+
         const activeReplacement =
           replacementReport &&
           paused?.state.items.find(
@@ -9779,6 +11043,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               ledger.replacementDispatch(context.work_id, context.attempt, item.request.action_id)
                 ?.dispatch_action_id === replacementReport.action_id,
           );
+
         const issuedReplacement = values.issue_wave
           ? paused?.state.items.find(
               (item) =>
@@ -9786,6 +11051,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 item.observation === null,
             )
           : undefined;
+
         if (paused && (replacement || activeReplacement || issuedReplacement)) {
           if (
             paused.version.revision !== Number(values.expected_revision) ||
@@ -9793,30 +11059,36 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement research journal version is stale.');
           const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
           const project = loadProjectSetContext(
             values.project_root,
             config,
             config.repository.repository_id,
             values.projects,
           );
+
           const identity = {
             repository_id: project.repository_id,
             project_ids: project.project_ids,
             integrations_digest: project.integrations_digest,
             work_id: context.work_id,
           };
+
           const ownerSnapshot = ledger.hostState.readHostStateSnapshot(identity);
           const owner = ownerSnapshot.work;
           const currentReplacement = replacement ?? activeReplacement ?? issuedReplacement;
+
           if (!currentReplacement) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement action is missing.');
           const currentRequest = currentReplacement.request;
           const stored = paused.state.source_scope;
+
           const fresh =
             stored &&
             snapshotDeclaredSources(
               requireSafeRepositoryAccess(values.project_root),
               stored.entries.map((entry) => entry.path),
             );
+
           if (
             !owner ||
             (activeReplacement
@@ -9833,8 +11105,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             currentRequest.config_digest !== configDigest
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement research binding changed.');
+
           const { assertAdmittedRuntimeCodeCurrent } =
             await import('../src/orchestration/admitted-session-execution.ts');
+
           try {
             assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
           } catch {
@@ -9843,20 +11117,26 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
             );
           }
+
           requireConfiguredContext(currentRequest);
+
           if (activeReplacement && replacementReport) {
             const { researchObservationOutputContract } =
               await import('../src/orchestration/observed-research-result.ts');
             /** @type {unknown} */
+
             let output: unknown;
+
             try {
               output = parseJsonUnknown(replacementReport.summary);
             } catch {
               fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
             }
             /** @type {unknown} */
+
             const parsedOutput: unknown = output;
             const required = researchObservationOutputContract.required_fields;
+
             if (
               !isRecord(parsedOutput) ||
               parsedOutput.schema !== researchObservationOutputContract.summary_json_schema ||
@@ -9871,18 +11151,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 canonicalJsonDigest([...owner.binding.ac_ids].sort())
             )
               fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
+
             const { readAdmittedSessionExecutionContext } =
               await import('../src/orchestration/admitted-session-execution.ts');
+
             const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+
             const execution = readAdmittedSessionExecutionContext(
               values.project_root,
               ledger.hostState,
               pathProject.project_id,
               context.work_id,
             );
+
             const currentItem = paused.state.items.find(
               (item) => item.request.action_id === activeReplacement.request.action_id,
             );
+
             if (!currentItem?.research_activation || !currentItem.issue_id)
               fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research activation is missing.');
             const access = requireSafeRepositoryAccess(values.project_root);
@@ -9898,6 +11183,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               acceptanceBytes: access.readBytes(owner.contracts.acceptance.path, 'research accepted acceptance'),
               workItem: replacementWorkItem,
             });
+
             const observed = ledger.reportReadOnlyReplacement(
               context.work_id,
               context.attempt,
@@ -9905,7 +11191,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
               replacementReport,
               stored,
             );
+
             const normalized = await normalizeObservedResearch(observed);
+
             return {
               schema: 'VidaAgentRunResult/v1',
               status: 'replacement_observed',
@@ -9919,6 +11207,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               next_actions: [],
             };
           }
+
           const activated = replacement
             ? ledger.activateReadOnlyReplacement(
                 context.work_id,
@@ -9934,12 +11223,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   currentReplacement.request.action_id,
                 ),
               };
+
           const { resumePausedLocalWork } = await import('../src/orchestration/resume-paused-local-work.ts');
+
           const nativeHandle =
             replacementPlan?.native_session_handle ??
             ledger.replacementNativeHandle(context.work_id, context.attempt, currentReplacement.request.action_id);
+
           if (!nativeHandle || !ownerSnapshot.workVersion || !ownerSnapshot.ledgerVersion || !stored || !owner)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease context is incomplete.');
+
           if (owner.lease === null) {
             const resumed = resumePausedLocalWork({
               store: ledger.hostState,
@@ -9953,22 +11246,28 @@ export async function run(args: string[] = process.argv.slice(2)) {
               configDigest,
               sourceDigest: stored.digest,
             });
+
             if (resumed.status !== 'resumed')
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease needs current-state inspection.');
           } else if (owner.lease.thread_id !== nativeHandle) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement lease belongs to another native owner.');
           }
+
           if (!activated.dispatch) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement dispatch is missing.');
+
           const { readAdmittedSessionExecutionContext } =
             await import('../src/orchestration/admitted-session-execution.ts');
+
           const { issueObservedResearchActivation } =
             await import('../src/orchestration/observed-research-activation.ts');
+
           const execution = readAdmittedSessionExecutionContext(
             values.project_root,
             ledger.hostState,
             pathProject.project_id,
             context.work_id,
           );
+
           const research = await issueObservedResearchActivation({
             repositoryRoot: values.project_root,
             config,
@@ -9977,8 +11276,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             journal: activated.snapshot,
             actionId: currentRequest.action_id,
           });
+
           const { researchObservationOutputContract } =
             await import('../src/orchestration/observed-research-result.ts');
+
           return {
             schema: 'VidaAgentRunResult/v1',
             status: issuedReplacement ? 'wave_retrieved' : 'wave_issued',
@@ -10004,11 +11305,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
           };
         }
       }
+
       let admittedSource = null;
+
       if (values.intake) {
         const { z } = await import('zod');
         const intake = admissionIntake;
         requireRunValue(intake, 'Requested local session intake is unavailable.');
+
         if (values.continuation) {
           const stateVersion = z
             .object({
@@ -10016,6 +11320,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               digest: z.string().regex(/^[a-f0-9]{64}$/),
             })
             .strict();
+
           const continuationSchema = z
             .object({
               schema: z.literal('VidaLocalContinuation/v1'),
@@ -10029,34 +11334,42 @@ export async function run(args: string[] = process.argv.slice(2)) {
               request_intent: z.enum(['linked_correction', 'next_work']),
             })
             .strict();
+
           let continuation;
+
           try {
             continuation = continuationSchema.parse(readBoundedReport(values.continuation));
           } catch {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'The continuation request is invalid.');
           }
+
           if (
             continuation.predecessor_work_id === context.work_id ||
             continuation.native_session_handle !== intake.native_session_handle
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Continuation identity differs from the new task.');
           const predecessor = ledger.resume(continuation.predecessor_work_id, continuation.predecessor_attempt);
+
           if (
             !predecessor ||
             canonicalJsonDigest(predecessor.version) !== canonicalJsonDigest(continuation.predecessor_journal)
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Predecessor journal changed or is missing.');
           const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
           const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
             pathProject.project_id,
           ]);
+
           const identity = {
             repository_id: project.repository_id,
             project_ids: project.project_ids,
             integrations_digest: project.integrations_digest,
             work_id: continuation.predecessor_work_id,
           };
+
           const priorHost = ledger.hostState.readHostStateSnapshot(identity);
+
           if (
             !priorHost.work ||
             priorHost.work.binding.config_digest !== configDigest ||
@@ -10083,6 +11396,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             },
           });
         }
+
         const { admitLocalSessionWork } = await import('../src/orchestration/local-work-admission.ts');
         admittedSource = admitLocalSessionWork({
           repositoryRoot: values.project_root,
@@ -10104,21 +11418,26 @@ export async function run(args: string[] = process.argv.slice(2)) {
           changeKind: intake.change_kind,
         }).source;
       }
+
       const currentJournal = ledger.resume(context.work_id, context.attempt);
       const storedScope = currentJournal?.state.source_scope;
+
       const scopePaths =
         values.scope_paths.length > 0
           ? values.scope_paths
           : (admittedSource?.entries.map((entry) => entry.path) ??
             storedScope?.entries.map((entry) => entry.path) ??
             []);
+
       const workflowHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
       const workflowWork = workflowHost.work;
       requireRunValue(workflowWork, 'Current admitted Work is unavailable for workflow execution.');
+
       if (!isLifecycleRisk(workflowWork.lifecycle.risk))
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
       const lifecycleRisk = workflowWork.lifecycle.risk;
       const reportObservation = values.report ? parseSessionBridgeObservation(reportValue) : null;
+
       const writerReport =
         currentJournal &&
         reportObservation?.status === 'reported_complete' &&
@@ -10136,21 +11455,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
               observation: reportObservation,
             }
           : null;
+
       if (
         writerReport &&
         (currentJournal?.version.revision !== writerReport.expectedJournal.revision ||
           currentJournal.version.digest !== writerReport.expectedJournal.digest)
       )
         fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+
       const capturedWriterSource = writerReport
         ? ledger.hostState.readTaskSourceWriterReport(admissionIdentity, writerReport)
         : null;
+
       if (
         capturedWriterSource &&
         canonicalJsonDigest([...scopePaths].sort()) !==
           canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
       )
         fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
+
       const sourceSnapshot =
         capturedWriterSource?.source ??
         (scopePaths.length > 0
@@ -10162,14 +11485,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
               attempt: context.attempt,
             })
           : null);
+
       if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
       const configuredView = ledger.hostState.readConfiguredFrontierRecoveryView(admissionIdentity, context.attempt);
       const configuredContinuation = configuredView?.original ?? null;
+
       const initialSourceContinuation = ledger.hostState.readInitialSourceContinuationReceipt(
         admissionIdentity,
         context.attempt,
       );
+
       const initialSourceFrontierCodeRebind = initialSourceContinuation
         ? ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
             admissionIdentity,
@@ -10177,23 +11503,32 @@ export async function run(args: string[] = process.argv.slice(2)) {
             initialSourceContinuation.continuation_id,
           )
         : null;
+
       const completedSourceReportRecovery = initialSourceContinuation
         ? ledger.hostState.readCompletedSourceReportRecoveryReceipt(admissionIdentity, context.attempt)
         : null;
+
       if (configuredContinuation && initialSourceContinuation)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
+
       const pendingInitialSourceWriteReport = (() => {
         if (!initialSourceContinuation || !values.report || !storedScope || !sourceSnapshot) return false;
+
         try {
           const observed = requireRunData(reportObservation, 'Current writer observation is unavailable.');
+
           const pending =
             currentJournal?.state.items.filter((item) => item.issue_id !== null && item.observation === null) ?? [];
+
           if (pending.length !== 1) return false;
           const item = pending[0];
+
           if (!item) return false;
+
           const changedPaths = compareScopedSourceSnapshots(storedScope, sourceSnapshot)
             .map((change) => change.path)
             .sort();
+
           return (
             item.host_reservation?.approvalAction === 'source.write' &&
             observed.status === 'reported_complete' &&
@@ -10214,6 +11549,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           return false;
         }
       })();
+
       if (
         initialSourceContinuation &&
         sourceSnapshot?.digest !== initialSourceContinuation.request.currentSourceScope.digest &&
@@ -10225,8 +11561,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Initial Source continuation does not match the current scoped Source snapshot.',
         );
       const bridgeCorrection = currentJournal?.state.corrective_execution;
+
       if (configuredContinuation && !configuredView)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured frontier recovery view is unavailable.');
+
       const bridgeArgs = {
         ledger,
         projectIds: admissionProject.project_ids,
@@ -10246,26 +11584,33 @@ export async function run(args: string[] = process.argv.slice(2)) {
           : {}),
       };
       /** @returns {Promise<RunSessionBridge>} */
+
       const openBridge = async () =>
         (bridge ??= await (
           await import('../src/orchestration/mastra-session-bridge.ts')
         ).MastraSessionBridge.open(bridgeArgs));
+
       const {
         readSessionEngineSnapshot,
         readConfiguredContinuationSessionEngineSnapshot,
         readInitialSourceContinuationSessionEngineSnapshot,
       } = await import('../src/orchestration/session-engine-snapshot.ts');
+
       const expectedRunId =
         initialSourceContinuation?.prior_work.execution.run_id ??
         configuredContinuation?.prior_work.execution.run_id ??
         bridgeArgs.correctiveExecution?.engine_run_id ??
         sessionBridgeRunId(initialization.workspace_id, context, values.workflow);
+
       const persistedJournal = currentJournal;
+
       const configuredViewForEngine = configuredContinuation
         ? requireRunData(configuredView, 'Configured frontier recovery view is unavailable.')
         : undefined;
+
       if (persistedJournal && persistedJournal.state.run_id !== expectedRunId)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'The persisted attempt differs from the current launcher context.');
+
       if (initialSourceContinuation) {
         if (
           !workflowHost.work ||
@@ -10273,8 +11618,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
           context.scope_digest !== initialSourceContinuation.request.currentSourceScope.digest
         )
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Initial Source receipt no longer binds the active Work and Journal.');
+
         const { validateInitialSourceContinuationLineage } =
           await import('../src/orchestration/admitted-development-packet.ts');
+
         validateInitialSourceContinuationLineage(
           workflowHost.work,
           initialSourceContinuation,
@@ -10284,7 +11631,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
           workflowHost.runtimeCodeContinuations,
         );
       }
+
       const engineBinding = { ...bridgeArgs, runId: expectedRunId };
+
       let workflowSnapshot = configuredContinuation
         ? readConfiguredContinuationSessionEngineSnapshot(
             engineBinding,
@@ -10303,9 +11652,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
               completedSourceReportRecovery,
             )
           : readSessionEngineSnapshot(engineBinding);
+
       const created = !workflowSnapshot;
+
       if (initialSourceContinuation && !workflowSnapshot)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'The receipt-bound retained Mastra run is missing.');
+
       if (!workflowSnapshot) {
         if (values.issue_wave || values.report || values.reconcile)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra run has not been prepared.');
@@ -10314,16 +11666,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'Prepared Mastra snapshot is unavailable.',
         );
       }
+
       if (!workflowSnapshot) fail('GAP-VIDA-RUN-CONTEXT-001', 'The prepared Mastra snapshot is unavailable.');
+
       let journal = requireRunData(
         ledger.resume(context.work_id, context.attempt),
         'Current producer journal is unavailable.',
       );
+
       const pendingSourceEffect = journal.state.items.some(
         (item) => item.host_reservation && item.issue_id && item.observation === null,
       );
+
       const retainedSource =
         pendingSourceEffect && storedScope?.digest !== sourceSnapshot?.digest ? storedScope : sourceSnapshot;
+
       if (journal.state.source_scope && journal.state.source_scope.digest !== retainedSource?.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Current producer journal source differs from the prepared scope.');
       let reconciliationRequired = await unresolvedHostEffect(journal);
@@ -10332,32 +11689,40 @@ export async function run(args: string[] = process.argv.slice(2)) {
       let issuedActions: RunIssuedAction[] = [];
       let issuedEvidence: Awaited<ReturnType<typeof admittedEvidence>> | null = null;
       /** @type {ReturnType<typeof import('../src/orchestration/observed-validation.ts').issueObservedValidationReceipt>[]} */
+
       let validationReceipts: ReturnType<
         typeof import('../src/orchestration/observed-validation.ts').issueObservedValidationReceipt
       >[] = [];
+
       let testerInstruction = null;
       let testReceipt = null;
       let testEvidence = null;
       let deliveryInstruction = null;
+
       if (values.issue_wave || values.report || values.reconcile) {
         if (
           journal.version.revision !== Number(values.expected_revision) ||
           journal.version.digest !== values.expected_digest
         )
           fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+
         if (values.reconcile) {
           if (!reconciliationRequired || !sourceSnapshot)
             fail('GAP-VIDA-RUN-EXECUTION-001', 'No unissued native host attempt is eligible for reconciliation.');
+
           const { readAdmittedSessionExecutionContext } =
             await import('../src/orchestration/admitted-session-execution.ts');
+
           const { reconcileUnissuedLocalSessionAction } =
             await import('../src/orchestration/local-session-reconciliation.ts');
+
           const execution = readAdmittedSessionExecutionContext(
             values.project_root,
             ledger.hostState,
             pathProject.project_id,
             context.work_id,
           );
+
           const relativeProof = path.relative(values.project_root, values.reconcile).split(path.sep).join('/');
           await reconcileUnissuedLocalSessionAction({
             root: values.project_root,
@@ -10375,17 +11740,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'GAP-VIDA-RUN-EXECUTION-001',
               'Initial Source continuation has an issued action with unknown outcome; automatic reissue is forbidden.',
             );
+
           if (reconciliationRequired)
             fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt requires explicit reconciliation before issue.');
           const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
           const { assertAdmittedRuntimeCodeCurrent } =
             await import('../src/orchestration/admitted-session-execution.ts');
+
           const project = loadProjectSetContext(
             values.project_root,
             config,
             config.repository.repository_id,
             values.projects,
           );
+
           try {
             assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, {
               repository_id: project.repository_id,
@@ -10399,41 +11768,53 @@ export async function run(args: string[] = process.argv.slice(2)) {
               'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
             );
           }
+
           for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
+
           const issueKinds = new Set(
             workflowSnapshot.requests.map(
               (request) => activeWorkflow.stages.find((stage) => stage.id === request.stage_id)?.kind,
             ),
           );
+
           const issuedStages = workflowSnapshot.requests.map((request) =>
             activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
           );
+
           const researchItems = journal.state.items.filter((item) => {
             const stage = config.workflows[item.request.workflow_id]?.stages.find(
               (candidate) => candidate.id === item.request.stage_id,
             );
+
             return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
           });
+
           const hasIssuedResearchWave =
             researchItems.length > 0 && journal.state.items.some((item) => item.issue_id !== null);
+
           if (issueKinds.has('develop')) {
             const developerRequest = workflowSnapshot.requests.find(
               (request) => activeWorkflow.stages.find((stage) => stage.id === request.stage_id)?.kind === 'develop',
             );
+
             issuedEvidence = await admittedEvidence(journal, false, developerRequest);
           }
+
           if (!issuedEvidence && issuedStages.some(isPacketOnlyDevelopmentStage))
             issuedEvidence = await admittedEvidence(journal, false);
+
           if (issuedStages.some((stage) => stage?.consumes.includes('ImplementationResult/v1'))) {
             const implementationEvidence = await admittedEvidence(journal);
             requireRunValue(implementationEvidence.implementationResult, 'Implementation authority is unavailable.');
             requireRunValue(implementationEvidence.authority, 'Delivery evidence authority is unavailable.');
             issuedEvidence = implementationEvidence;
+
             if (
               issueKinds.has('deliver') ||
               issuedStages.some((stage) => stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1'))
             )
               validationReceipts = await completedValidationReceipts(journal, issuedEvidence);
+
             if (issueKinds.has('test')) {
               const { buildObservedTesterInstruction } = await import('../src/orchestration/observed-testing.ts');
               testerInstruction = buildObservedTesterInstruction(
@@ -10441,6 +11822,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 implementationEvidence.implementationResult,
               );
             }
+
             if (issueKinds.has('deliver')) {
               const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
               ({
@@ -10457,41 +11839,51 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 host: implementationEvidence.host,
                 sourceStore: ledger.hostState,
               }));
+
               if (testReceipt.status !== 'pass')
                 fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
             }
           }
           /** @type {Map<string, readonly import('../src/research-decision.ts').InstructionBinding[]>} */
+
           const researchBindings: Map<string, readonly import('../src/research-decision.ts').InstructionBinding[]> =
             new Map();
+
           if (hasIssuedResearchWave) {
             if (journal.state.research_wave_exposure === 'possible')
               fail(
                 'GAP-VIDA-RUN-EXECUTION-001',
                 'Research batch exposure may already have occurred; report or reconcile the existing issue before any retry.',
               );
+
             if (journal.state.research_wave_exposure === undefined)
               journal = ledger.beginLegacyResearchPreparationRecovery(
                 context.work_id,
                 context.attempt,
                 journal.version,
               );
+
             if (
               journal.state.research_wave_exposure !== 'preparing' ||
               journal.state.items.some(isResearchPreparationUnsafe)
             )
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Research preparation is not safely resumable for the current wave.');
+
             const { readAdmittedSessionExecutionContext } =
               await import('../src/orchestration/admitted-session-execution.ts');
+
             const { currentObservedResearchBinding } =
               await import('../src/orchestration/observed-research-binding.ts');
+
             const { applyInstructionActivationUseWriteAsync } = await import('../src/research-decision.ts');
+
             const execution = readAdmittedSessionExecutionContext(
               values.project_root,
               ledger.hostState,
               pathProject.project_id,
               context.work_id,
             );
+
             for (const item of journal.state.items.filter((entry) =>
               researchItems.some((candidate) => candidate.request.action_id === entry.request.action_id),
             )) {
@@ -10504,6 +11896,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   attempt: context.attempt,
                   actionId: item.request.action_id,
                 };
+
                 const binding = currentObservedResearchBinding(bindingInput);
                 await applyInstructionActivationUseWriteAsync({
                   root: values.project_root,
@@ -10514,8 +11907,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   readCurrent: () => currentObservedResearchBinding(bindingInput),
                 });
               }
+
               const { issueObservedResearchActivation } =
                 await import('../src/orchestration/observed-research-activation.ts');
+
               const activated = await issueObservedResearchActivation({
                 repositoryRoot: values.project_root,
                 config,
@@ -10524,15 +11919,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 journal,
                 actionId: item.request.action_id,
               });
+
               journal = activated.journal;
               researchBindings.set(item.request.action_id, activated.bindings);
             }
+
             status = 'wave_recovered';
             issuedActions = journal.state.items.map((item) =>
               describeIssuedAction(item, researchBindings, activeWorkflow.stages),
             );
           } else {
             const waveIndex = workflowSnapshot.requests[0]?.wave_index;
+
             const waveActions =
               waveIndex === undefined
                 ? []
@@ -10546,41 +11944,51 @@ export async function run(args: string[] = process.argv.slice(2)) {
                     journal.state.corrective_execution ?? undefined,
                     lifecycleRisk,
                   );
+
             const writers = waveActions.filter((action) => action.mutation_scope === 'repository_source');
             /** @type {Record<string, import('../src/runtime-kernel.ts').WorkflowSessionReservation>} */
             let reservations: Record<string, import('../src/runtime-kernel.ts').WorkflowSessionReservation> = {};
+
             if (writers.length > 0) {
               if (writers.length !== 1 || !sourceSnapshot)
                 fail('GAP-VIDA-RUN-EXECUTION-001', 'Source-writing wave needs one admitted exact-path scope.');
               const writerAction = requireRunData(writers[0], 'Mastra source writer action is missing.');
+
               const writerRequest = journal.state.items.find(
                 (item) => item.request.action_id === writerAction.action_id,
               )?.request;
+
               if (!writerRequest) fail('GAP-VIDA-RUN-EXECUTION-001', 'Mastra source action is missing.');
               const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
               const projectContext = loadProjectSetContext(
                 values.project_root,
                 config,
                 config.repository.repository_id,
                 [pathProject.project_id],
               );
+
               const writerIdentity = {
                 repository_id: projectContext.repository_id,
                 project_ids: projectContext.project_ids,
                 integrations_digest: projectContext.integrations_digest,
                 work_id: context.work_id,
               };
+
               const beforeWriter = ledger.hostState.readHostStateSnapshot(writerIdentity);
               const writerWork = requireRunData(beforeWriter.work, 'Mastra source writer Work is missing.');
               const writerLease = requireRunData(writerWork.lease, 'Mastra source writer lease is unavailable.');
+
               const writerWorkVersion = requireRunData(
                 beforeWriter.workVersion,
                 'Mastra source writer Work version is missing.',
               );
+
               const writerLedgerVersion = requireRunData(
                 beforeWriter.ledgerVersion,
                 'Mastra source writer Ledger version is missing.',
               );
+
               const { acquireLocalSourceWriterLease } = await import('../src/orchestration/local-work-admission.ts');
               acquireLocalSourceWriterLease({
                 repositoryRoot: values.project_root,
@@ -10594,31 +12002,39 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 expectedLedger: writerLedgerVersion,
                 expectedSessionJournal: { attempt: context.attempt, version: journal.version },
               });
+
               const { openAdmittedSessionExecution } =
                 await import('../src/orchestration/admitted-session-execution.ts');
+
               const { prepareWorkflowExecution, reserveWorkflowAssignmentForSession } =
                 await import('../src/runtime-kernel.ts');
+
               const execution = await openAdmittedSessionExecution(
                 values.project_root,
                 ledger.hostState,
                 pathProject.project_id,
                 context.work_id,
               );
+
               const capability = requireRunData(
                 execution.composition.workflowExecutionCapability,
                 'Workflow execution capability is missing.',
               );
+
               const prepared = await prepareWorkflowExecution(capability, {
                 repositoryRoot: values.project_root,
                 configDigest,
                 teamId: values.team,
                 workItemId: context.work_id,
               });
+
               const action = requireRunData(writers[0], 'Mastra source writer action is missing.');
+
               const request = requireRunData(
                 journal.state.items.find((item) => item.request.action_id === action.action_id)?.request,
                 'Mastra source action is missing.',
               );
+
               const reserved = await reserveWorkflowAssignmentForSession(capability, {
                 repositoryRoot: values.project_root,
                 configDigest,
@@ -10631,20 +12047,26 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 workContextDigest: prepared.workContextDigest,
                 input: { bindings_manifest_ref: request.bindings_manifest_ref },
               });
+
               reservations = { [action.action_id]: reserved };
             }
+
             journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
+
             if (issuedStages.some(isResearchOutputStage)) {
               const { readAdmittedSessionExecutionContext } =
                 await import('../src/orchestration/admitted-session-execution.ts');
+
               const { issueObservedResearchActivation } =
                 await import('../src/orchestration/observed-research-activation.ts');
+
               const execution = readAdmittedSessionExecutionContext(
                 values.project_root,
                 ledger.hostState,
                 pathProject.project_id,
                 context.work_id,
               );
+
               for (const item of journal.state.items.filter((entry) =>
                 activeWorkflow.stages.some((stage) => isResearchOutputForStage(stage, entry.request.stage_id)),
               )) {
@@ -10656,10 +12078,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   journal,
                   actionId: item.request.action_id,
                 });
+
                 journal = activated.journal;
                 researchBindings.set(item.request.action_id, activated.bindings);
               }
             }
+
             status = 'wave_issued';
             issuedActions = journal.state.items.map((item) =>
               describeIssuedAction(item, researchBindings, activeWorkflow.stages),
@@ -10669,14 +12093,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
           const observation = requireRunData(reportObservation, 'Current report is unavailable.');
           const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
           const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
+
           if (reportedStage?.kind === 'validate' && reportedStage.produces.includes('ValidationReceipt/v1')) {
             const { parseObservedValidatorVerdict } = await import('../src/orchestration/observed-validation.ts');
             parseObservedValidatorVerdict(observation);
           }
+
           if (issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id)?.kind === 'test') {
             const { parseObservedTesterVerdict } = await import('../src/orchestration/observed-testing.ts');
             parseObservedTesterVerdict(observation);
           }
+
           if (
             issued &&
             observation.status === 'reported_complete' &&
@@ -10684,16 +12111,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ) {
             if (!issued.issue_id || !issued.research_activation)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Research action lacks a committed instruction activation.');
+
             const { readAdmittedSessionExecutionContext } =
               await import('../src/orchestration/admitted-session-execution.ts');
+
             const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+
             const execution = readAdmittedSessionExecutionContext(
               values.project_root,
               ledger.hostState,
               pathProject.project_id,
               context.work_id,
             );
+
             const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+
             if (!host.work) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research work is missing.');
             const access = requireSafeRepositoryAccess(values.project_root);
             const workItem = parseWorkflowWorkItem(workflowWorkItemSchema, execution.workItem);
@@ -10709,6 +12141,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               workItem,
             });
           }
+
           if (
             issued &&
             observation.status === 'reported_complete' &&
@@ -10718,17 +12151,22 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ) {
             if (!issued.issue_id || !issued.research_activation)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Synthesis action lacks a committed instruction activation.');
+
             const { readAdmittedSessionExecutionContext } =
               await import('../src/orchestration/admitted-session-execution.ts');
+
             const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
               await import('../src/orchestration/observed-synthesis-result.ts');
+
             const execution = readAdmittedSessionExecutionContext(
               values.project_root,
               ledger.hostState,
               pathProject.project_id,
               context.work_id,
             );
+
             const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+
             if (!host.work) fail('GAP-VIDA-RUN-EXECUTION-001', 'Synthesis work is missing.');
             const access = requireSafeRepositoryAccess(values.project_root);
             const workItem = parseWorkflowWorkItem(workflowWorkItemSchema, execution.workItem);
@@ -10751,6 +12189,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               }),
             });
           }
+
           if (
             issued &&
             observation.status === 'reported_complete' &&
@@ -10774,28 +12213,34 @@ export async function run(args: string[] = process.argv.slice(2)) {
               journal,
             );
           }
+
           if (issued?.host_reservation) {
             if (observation.host_attempt_id !== issued.host_reservation.receipt.attempt.attempt_id)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
             const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+
             const changedPaths =
               storedScope && sourceSnapshot
                 ? compareScopedSourceSnapshots(storedScope, sourceSnapshot).map((entry) => entry.path)
                 : null;
+
             if (
               !changedPaths ||
               canonicalJsonDigest(changedPaths) !== canonicalJsonDigest([...(observation.changed_paths ?? [])].sort())
             )
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes differ from scoped files.');
             const issuedResources = issued.host_reservation.invocation.workContext.permit.lease.active_resources;
+
             if (
               !Array.isArray(observation.changed_paths) ||
               changedPaths.some((file) => !issuedResources.includes('file:' + file))
             )
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the issued writer scope.');
             requireConfiguredContext(issued.request, observation.changed_paths);
+
             const { completeAdmittedTaskSourceWriterReport, openAdmittedSessionExecution } =
               await import('../src/orchestration/admitted-session-execution.ts');
+
             if (writerReport && capturedWriterSource) {
               await completeAdmittedTaskSourceWriterReport(
                 values.project_root,
@@ -10812,12 +12257,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 pathProject.project_id,
                 context.work_id,
               );
+
               const live = ledger.hostState.readHostStateSnapshot(execution.identity);
+
               const prior = live.work?.execution.assignment_attempts.find(
                 (item) => item.attempt_id === observation.host_attempt_id,
               );
+
               if (prior?.status === 'started') {
                 const ticket = live.ledger?.tickets.find(({ ticket_id }) => ticket_id === prior.lease.ticket_id);
+
                 if (changedPaths.some((file) => !ticket?.active_resources.includes('file:' + file)))
                   fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the current writer scope.');
                 const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
@@ -10833,7 +12282,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
             }
           }
+
           if (!issued?.host_reservation && issued) requireConfiguredContext(issued.request);
+
           try {
             journal = ledger.report(
               context.work_id,
@@ -10847,6 +12298,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             // The journal CAS commits before attached post-report processing runs;
             // a later failure must not masquerade as a rejected report.
             const persisted = ledger.resume(context.work_id, context.attempt);
+
             const recorded = persisted
               ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
                   (item) =>
@@ -10855,15 +12307,19 @@ export async function run(args: string[] = process.argv.slice(2)) {
                     canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
                 )
               : undefined;
+
             if (!persisted || !recorded) throw error;
             committedReportObservation = observation;
             throw error;
           }
+
           committedReportObservation = observation;
           status = 'reported';
         }
       }
+
       journal = await normalizeObservedResearch(journal);
+
       if (journal.resume_status === 'ready_to_resume') {
         if (
           journal.state.items.some((item) =>
@@ -10877,6 +12333,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             testReceipt,
           } = await preparedDelivery(journal));
         const stepId = journal.state.step_id;
+
         if (!stepId) fail('GAP-VIDA-RUN-EXECUTION-001', 'The Mastra resume step is missing.');
         workflowSnapshot = requireRunData(
           await (
@@ -10896,9 +12353,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
         status = journal.resume_status === 'complete' ? 'all_reports_collected' : 'resumed';
       }
+
       const terminalDeliveryStages = activeWorkflow.stages.filter(
         (stage) => activeWorkflow.terminal_stages.includes(stage.id) && stage.kind === 'deliver',
       );
+
       const terminalDeliveryComplete = hasCompletedTerminalStage(
         journal,
         workflowSnapshot,
@@ -10906,6 +12365,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         expectedRunId,
         Boolean(reconciliationRequired),
       );
+
       if (
         (journal.resume_status === 'complete' || terminalDeliveryComplete) &&
         !deliveryInstruction &&
@@ -10923,6 +12383,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         } = await preparedDelivery(journal));
       let researchSynthesis = null;
       const terminalStage = terminalSynthesisStage(activeWorkflow);
+
       const terminalSynthesisComplete = hasCompletedTerminalStage(
         journal,
         workflowSnapshot,
@@ -10930,15 +12391,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
         expectedRunId,
         Boolean(reconciliationRequired),
       );
+
       if (terminalSynthesisComplete && terminalStage) {
         const { readAdmittedSessionExecutionContext } =
           await import('../src/orchestration/admitted-session-execution.ts');
+
         const execution = readAdmittedSessionExecutionContext(
           values.project_root,
           ledger.hostState,
           pathProject.project_id,
           context.work_id,
         );
+
         const host = ledger.hostState.readHostStateSnapshot(execution.identity);
         researchSynthesis = await readTerminalSynthesisArtifact(
           values.project_root,
@@ -10948,9 +12412,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           terminalStage.id,
         );
       }
+
       reconciliationRequired = await unresolvedHostEffect(journal);
+
       const actionWave = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').requests[0]
         ?.wave_index;
+
       const actions =
         actionWave === undefined
           ? []
@@ -10964,15 +12431,19 @@ export async function run(args: string[] = process.argv.slice(2)) {
               journal.state.corrective_execution ?? undefined,
               lifecycleRisk,
             );
+
       const actionById = new Map(actions.map((action) => [action.action_id, action]));
       const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
       const { synthesisObservationOutputContract, admittedResearchResultsForSynthesis, synthesisSourceCatalog } =
         await import('../src/orchestration/observed-synthesis-result.ts');
+
       const synthesisStageIds = new Set(
         activeWorkflow.stages
           .filter((stage) => stage.produces.includes('ResearchSynthesis/v1'))
           .map((stage) => stage.id),
       );
+
       const synthesisCatalog = journal.state.items.some(
         (item) =>
           synthesisStageIds.has(item.request.stage_id) &&
@@ -10980,15 +12451,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
       )
         ? await (async () => {
             const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
             const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
               pathProject.project_id,
             ]);
+
             const host = ledger.hostState.readHostStateSnapshot({
               repository_id: project.repository_id,
               project_ids: project.project_ids,
               integrations_digest: project.integrations_digest,
               work_id: context.work_id,
             });
+
             return synthesisSourceCatalog(
               admittedResearchResultsForSynthesis({
                 repositoryRoot: values.project_root,
@@ -11000,12 +12474,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             );
           })()
         : null;
+
       const contextByAction = new Map(
         (journal.resume_status === 'ready' || issuedActions.length > 0 ? journal.state.items : []).map((item) => [
           item.request.action_id,
           requireConfiguredContext(item.request),
         ]),
       );
+
       const result = {
         schema: 'VidaAgentRunResult/v1',
         status,
@@ -11109,6 +12585,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             }
           : {}),
       };
+
       if (issuedActions.length > 0 && journal.state.research_wave_exposure === 'preparing') {
         journal = ledger.markResearchWaveExposurePossible(context.work_id, context.attempt, journal.version);
         result.state_version = journal.version;
@@ -11116,9 +12593,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
         result.research_preparation_status = 'exposure_possible';
         result.action_statuses = result.action_statuses.map(markUncertainResearchStatus);
       }
+
       return result;
     } catch (error) {
       const persisted = committedReportObservation === null ? null : ledger.resume(context.work_id, context.attempt);
+
       if (committedReportObservation !== null && persisted !== null) {
         // The exact observation is already committed; return its persisted state
         // instead of a blocked envelope that would read as a rejected report.
@@ -11137,9 +12616,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           recorded_observation: committedReportObservation,
           initialization_status: initialization.workspace_binding_status,
         };
+
         runCloseOutcome = { ok: true, value: undefined };
+
         return response;
       }
+
       runCloseOutcome = { ok: false, error };
       throw error;
     } finally {
@@ -11165,6 +12647,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 function applyIntegerExitResult(exit: Partial<Pick<NodeJS.Process, 'exitCode'>>, result: unknown): boolean {
   if (typeof result !== 'number' || !Number.isInteger(result)) return false;
   exit.exitCode = result;
+
   return true;
 }
 
@@ -11185,9 +12668,11 @@ export async function main({
   if (!isMain) return;
   // Set the supported cache namespace before TypeScript modules are imported.
   // A library import/call never enters this actual-entrypoint-only route.
+
   if (isBunRuntime && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     const { pinnedEnvironment, runPinnedBun } = await import('./bun.ts');
     const environment = pinnedEnvironment(process.execPath, process.env, bundleRoot);
+
     if (environment.BUN_RUNTIME_TRANSPILER_CACHE_PATH !== process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH) {
       exit.exitCode = runPinnedBun([fileURLToPath(import.meta.url), ...args], {
         root: bundleRoot,
@@ -11195,19 +12680,24 @@ export async function main({
         executable: process.execPath,
         env: environment,
       });
+
       return;
     }
   }
+
   try {
     const result = await execute(args);
+
     if (!applyIntegerExitResult(exit, result)) {
       const text = JSON.stringify(result);
+
       if (io === undefined && isBunRuntime) await writeBunRunOutput('stdout', text + '\n');
       else (io ?? console).log(text);
     }
   } catch (error) {
     exit.exitCode = 1;
     const text = JSON.stringify(publicFailure(error));
+
     if (io === undefined && isBunRuntime) await writeBunRunOutput('stderr', text + '\n');
     else (io ?? console).error(text);
   }
@@ -11222,11 +12712,14 @@ async function writeBunRunOutput(stream: 'stdout' | 'stderr', text: string): Pro
 async function printRunHelp(args: string[]): Promise<void> {
   const { cliMetadataResult } = await import('./cli-metadata.ts');
   const text = JSON.stringify(cliMetadataResult(['run', ...args], { name: 'vida-agent', version: '0.0.0' })) + '\n';
+
   if (typeof Bun !== 'undefined') {
     await writeBunRunOutput('stdout', text);
+
     return;
   }
   // Explicit entrypoint exit follows the actual pipe-write completion, not enqueueing.
+
   await new Promise((resolve, reject) => {
     process.stdout.write(text, (error) => {
       if (error) reject(error);

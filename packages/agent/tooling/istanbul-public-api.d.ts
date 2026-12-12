@@ -39,6 +39,7 @@ declare module 'istanbul-lib-instrument' {
 
 declare module 'istanbul-lib-coverage' {
   import type { FileCoverageData } from 'istanbul-lib-instrument';
+
   export interface CoverageMetricSummary {
     total: number;
     covered: number;

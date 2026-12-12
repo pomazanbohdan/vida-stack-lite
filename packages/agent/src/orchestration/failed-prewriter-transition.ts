@@ -107,14 +107,18 @@ const recoveryKeys = [
   'accepted_result',
   'runtime_acceptance',
 ] as const;
+
 const recoveryByteLimit = 64 * 1024 * 1024;
 
 /** Keep ordinary component limits and their actual depth inside the artifact. */
 function componentJson(value: unknown, depth: number, key: string): string {
   if (key === 'prior_ledger' || key === 'successor_ledger') return coordinationLedgerJson(value, depth);
+
   if (key === 'original') return serializeDeliveredWorkContinuationReceipt(value as ConfiguredFrontierReceipt, depth);
+
   return canonicalJsonAtDepth(value, depth);
 }
+
 function envelopeGuard(value: unknown, keys: readonly string[]): void {
   requireTransition(
     isPlainRecord(value) &&
@@ -122,6 +126,7 @@ function envelopeGuard(value: unknown, keys: readonly string[]): void {
       Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key)),
     'artifact envelope keys differ',
   );
+
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireTransition(
@@ -133,14 +138,18 @@ function envelopeGuard(value: unknown, keys: readonly string[]): void {
     );
   }
 }
+
 function boundedArtifact(text: string): string {
   requireTransition(Buffer.byteLength(text, 'utf8') <= recoveryByteLimit, 'recovery artifact exceeds its byte bound');
+
   return text;
 }
 /** Identical canonical v1 bytes, with each existing state component checked separately. */
+
 export function serializeFailedPrewriterRecoveryReceipt(receipt: FailedPrewriterRecoveryReceipt, depth = 0): string {
   canonicalJsonAtDepth(null, depth);
   envelopeGuard(receipt, recoveryKeys);
+
   return boundedArtifact(
     '{' +
       [...recoveryKeys]
@@ -150,16 +159,20 @@ export function serializeFailedPrewriterRecoveryReceipt(receipt: FailedPrewriter
       '}',
   );
 }
+
 export function failedPrewriterRecoveryDigest(receipt: FailedPrewriterRecoveryReceipt): string {
   return failedPrewriterRecoveryRecord(receipt).digest;
 }
+
 export function failedPrewriterRecoveryRecord(receipt: FailedPrewriterRecoveryReceipt): {
   payload: string;
   digest: string;
 } {
   const payload = serializeFailedPrewriterRecoveryReceipt(receipt);
+
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
+
 export function snapshotFailedPrewriterRecoveryReceipt(
   receipt: FailedPrewriterRecoveryReceipt,
 ): FailedPrewriterRecoveryReceipt {
@@ -167,6 +180,7 @@ export function snapshotFailedPrewriterRecoveryReceipt(
     JSON.parse(serializeFailedPrewriterRecoveryReceipt(receipt)) as FailedPrewriterRecoveryReceipt,
   );
 }
+
 export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRecoveryView | null): string {
   if (view === null) return canonicalJsonDigest(null);
   const hasHistory = Object.hasOwn(view, 'runtimeCodeContinuations');
@@ -177,6 +191,7 @@ export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRec
   );
   const history = view.runtimeCodeContinuations ?? [];
   const historyJson = qualifiedRuntimeCodeHistoryJson(history, 1);
+
   const text = boundedArtifact(
     '{"original":' +
       componentJson(view.original, 1, 'original') +
@@ -185,17 +200,21 @@ export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRec
       (history.length ? ',"runtimeCodeContinuations":' + historyJson : '') +
       '}',
   );
+
   return createHash('sha256').update(text).digest('hex');
 }
 
 const same = (left: unknown, right: unknown, encode = canonicalJsonDigest) => encode(left) === encode(right);
+
 function requireTransition(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(`failed prewriter transition: ${message}`);
 }
+
 const exactKeys = (value: unknown, expected: string) =>
   value !== null &&
   typeof value === 'object' &&
   Object.keys(value).sort().join(',') === expected.split(',').sort().join(',');
+
 const stateVersion = (value: StateVersion) =>
   value && Number.isSafeInteger(value.revision) && value.revision > 0 && /^[a-f0-9]{64}$/.test(value.digest);
 
@@ -233,6 +252,7 @@ export function validateFailedPrewriterTransitionRequest(
     'native endpoint proof is outside the original continuation',
   );
   validateContinuationSourceChangePaths(original.prior_work, request.authorizedSourceChanges);
+
   return request;
 }
 
@@ -261,6 +281,7 @@ export function validateFailedPrewriterRecoveryReceipt(
       same(receipt.prior_journal_version, request.expectedJournal),
     'receipt request or prior versions differ',
   );
+
   for (const [before, after, beforeVersion, afterVersion, digest] of [
     [receipt.prior_work, receipt.successor_work, receipt.prior_work_version, receipt.work_version, canonicalJsonDigest],
     [
@@ -310,6 +331,7 @@ export function validateFailedPrewriterRecoveryReceipt(
     'Source transition differs',
   );
   const endpoint = request.sourceTransition.transition;
+
   const binding = {
     ...receipt.prior_work.binding,
     work_source_revision: request.currentSourceScope.digest,
@@ -318,6 +340,7 @@ export function validateFailedPrewriterRecoveryReceipt(
     runtime_code_digest: endpoint.target_runtime_code_digest,
     runtime_source_revision: endpoint.target_runtime_code_digest,
   };
+
   requireTransition(
     same(receipt.successor_work.binding, binding) &&
       same(receipt.successor_work.contracts, receipt.prior_work.contracts) &&
@@ -345,8 +368,10 @@ export function validateFailedPrewriterRecoveryReceipt(
       ),
     'successor state or fresh readonly cohort differs',
   );
+
   const before = receipt.prior_ledger,
     after = receipt.successor_ledger;
+
   const priorTicket = before.tickets.find((item) => item.ticket_id === receipt.prior_work.lease!.ticket_id)!;
   const oldClaim = before.claims.find((item) => item.ticket_id === priorTicket.ticket_id && item.status === 'active')!;
   const nextTicket = after.tickets.find((item) => item.ticket_id === receipt.successor_work.lease!.ticket_id);
@@ -452,6 +477,7 @@ export function validateFailedPrewriterRecoveryReceipt(
       ),
     'transition changed unrelated state or rights',
   );
+
   return receipt;
 }
 
@@ -463,6 +489,7 @@ function assertConfiguredCodeHistoryBoundary(
   const revision = original.work_version.revision;
   requireTransition(work.revision >= revision, 'configured code history predates its transition');
   let priorRevision = 0;
+
   for (const receipt of history) {
     requireTransition(
       receipt.work_version.revision > priorRevision &&
@@ -481,18 +508,22 @@ export function projectConfiguredRuntimeCodeAncestor(
   original: ConfiguredFrontierReceipt,
 ): WorkState {
   validateConfiguredFrontierReceiptStructure({ receipt: original });
+
   const history = (values ?? []).map(validateQualifiedRuntimeCodeContinuationReceipt),
     revision = original.work_version.revision;
+
   assertConfiguredCodeHistoryBoundary(work, history, original);
   projectQualifiedRuntimeCodeAncestor(
     original.prior_work,
     history.filter((receipt) => receipt.work_version.revision < revision),
   );
+
   const projected = projectQualifiedRuntimeCodeAncestor(
     work,
     history.filter((receipt) => receipt.work_version.revision > revision),
     revision,
   );
+
   validateLifecycleReferencePreservation(original.successor_work.lifecycle.references, projected.lifecycle.references);
   requireTransition(
     same(projected.binding, original.successor_work.binding) &&
@@ -500,6 +531,7 @@ export function projectConfiguredRuntimeCodeAncestor(
         runtimeCodeContinuationProtectedWorkDigest(original.successor_work),
     'configured code history does not preserve its successor',
   );
+
   return projected;
 }
 
@@ -513,11 +545,14 @@ export function projectRecoveryRuntimeCodeAncestor(
   if (!sourceRecovery) {
     if (!original) return projectQualifiedRuntimeCodeAncestor(work, values, anchorWorkRevision);
     requireTransition(anchorWorkRevision === original.work_version.revision, 'configured code anchor differs');
+
     return projectConfiguredRuntimeCodeAncestor(work, values, original);
   }
+
   const recovery = validateFailedPrewriterRecoveryReceipt(sourceRecovery, values),
     revision = recovery.work_version.revision,
     history = (values ?? []).map(validateQualifiedRuntimeCodeContinuationReceipt);
+
   assertConfiguredCodeHistoryBoundary(work, history, recovery.original);
   requireTransition(
     anchorWorkRevision === revision &&
@@ -536,11 +571,13 @@ export function projectRecoveryRuntimeCodeAncestor(
     history.filter((receipt) => receipt.work_version.revision < revision),
     recovery.original,
   );
+
   const projected = projectQualifiedRuntimeCodeAncestor(
     work,
     history.filter((receipt) => receipt.work_version.revision > revision),
     revision,
   );
+
   validateLifecycleReferencePreservation(recovery.successor_work.lifecycle.references, projected.lifecycle.references);
   requireTransition(
     same(projected.binding, recovery.successor_work.binding) &&
@@ -548,6 +585,7 @@ export function projectRecoveryRuntimeCodeAncestor(
         runtimeCodeContinuationProtectedWorkDigest(recovery.successor_work),
     'code history does not preserve the Source recovery successor',
   );
+
   return projected;
 }
 
@@ -564,6 +602,7 @@ export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView
 } {
   const recovery =
     view.recovery && validateFailedPrewriterRecoveryReceipt(view.recovery, view.runtimeCodeContinuations);
+
   requireTransition(
     !recovery ||
       serializeDeliveredWorkContinuationReceipt(recovery.original) ===
@@ -573,8 +612,10 @@ export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView
   const base = recovery?.successor_work ?? view.original.successor_work;
   const adopted = view.runtimeCodeContinuations?.at(-1);
   let currentBinding = recovery?.successor_work.binding ?? view.original.successor_binding;
+
   if (adopted) {
     const code = configuredRuntimeCodeEndpoint(base, adopted);
+
     const projected = {
       ...base,
       revision: Math.max(base.revision, adopted.work_version.revision),
@@ -591,6 +632,7 @@ export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView
         },
       },
     };
+
     requireTransition(
       same(
         projectRecoveryRuntimeCodeAncestor(
@@ -606,6 +648,7 @@ export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView
     );
     currentBinding = projected.binding;
   }
+
   return {
     currentSourceScope: recovery?.request.currentSourceScope ?? view.original.request.currentSourceScope,
     currentBinding,

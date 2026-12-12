@@ -9,7 +9,9 @@ import type { CoverageProducerOutcome } from './run-bun-coverage.ts';
 import type { TestRegistrationSite } from './test-function-audit.ts';
 
 type CaseLocation = Omit<TestRegistrationSite, 'title_start' | 'title_end'> & { id: number };
+
 export type TestCasePlan = InputDigest & { sites: Array<TestRegistrationSite & { id: number }> };
+
 export type CoverageTestCasePlan = Readonly<Record<string, TestCasePlan>>;
 
 export type CoverageTestCases = {
@@ -18,6 +20,7 @@ export type CoverageTestCases = {
   files: Array<InputDigest & { sites: CaseLocation[] }>;
   cases: Array<MutationJUnitCase & { site: number | null }>;
 };
+
 type CoverageTestCaseReport = { path: string; bytes: Uint8Array; tests: string[] };
 
 const xmlTitleEntities: Readonly<Record<string, string>> = {
@@ -37,13 +40,16 @@ export async function prepareCoverageTestCases(inputs: CoverageInputs): Promise<
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const hashes = new Map(inputs.test_inputs.map((file) => [file.path, file.sha256]));
   let nextId = 1;
+
   return Object.fromEntries(
     inputs.tests.map((file) => {
       const bytes = inputs.input_bytes[file];
       const sha256 = hashes.get(file);
+
       if (!bytes || !sha256) throw new Error('Selected test is absent from the captured input: ' + file);
       const sites: TestCasePlan['sites'] = [];
       let titleEnd = 0;
+
       for (const site of testRegistrationSites(decoder.decode(bytes), file).sort(
         (a, b) => a.title_start - b.title_start,
       )) {
@@ -52,6 +58,7 @@ export async function prepareCoverageTestCases(inputs: CoverageInputs): Promise<
         sites.push({ ...site, id: nextId++ });
         titleEnd = site.title_end;
       }
+
       return [file, { path: file, sha256, sites }];
     }),
   );
@@ -67,32 +74,44 @@ export async function captureCoverageTestCases(input: {
   const { runId, manifestSha256, plan, outcomes } = input;
   const reports: Array<CoverageTestCaseReport & { status: 0 | 1 }> = [];
   const observedFiles = new Map<string, TestCasePlan>();
+
   for (const outcome of outcomes) {
     const status = observedCoverageProducerExit(outcome);
+
     if (status !== 0 && status !== 1) continue;
     const report = input.readReport(outcome.shard_id);
+
     for (const test of report.tests) {
       const file = plan[test];
+
       if (!Object.hasOwn(plan, test) || file?.path !== test || observedFiles.has(test))
         throw new Error('JUnit report does not bind to a unique captured test file: ' + test);
       observedFiles.set(test, file);
     }
+
     reports.push({ ...report, status });
   }
+
   if (!reports.length) return undefined;
   const { observeJUnitCases } = await import('./mutation-evidence.ts');
+
   const files = [...observedFiles.values()].map(({ sites, ...file }) => ({
     ...file,
     sites: sites.map(({ id, start, end, line, column }) => ({ id, start, end, line, column })),
   }));
+
   const sites = coverageCaseSites(files);
   const cases: CoverageTestCases['cases'] = [];
+
   const junit = reports.map(({ path, bytes, tests, status }) => {
     const { cases: observed, failed } = observeLabelledJUnit(bytes, tests, runId, sites, observeJUnitCases);
+
     if (failed !== (status === 1)) throw new Error('JUnit failures do not agree with the captured producer exit.');
     cases.push(...observed);
+
     return { path, sha256: createHash('sha256').update(bytes).digest('hex') };
   });
+
   return { manifest_sha256: manifestSha256, junit, files, cases };
 }
 
@@ -109,18 +128,23 @@ export function observeLabelledJUnit(
 ) {
   const cases: CoverageTestCases['cases'] = [];
   const prefix = coverageTestMarkerPrefix(runId);
+
   const outcome = observe(new TextDecoder('utf-8', { fatal: true }).decode(bytes), tests, (row) => {
     if (!row.name.startsWith(prefix)) {
       cases.push({ ...row, name: junitTitle(row.name), site: null });
+
       return;
     }
+
     const end = row.name.indexOf('] ', prefix.length);
     const id = end < 0 ? '' : row.name.slice(prefix.length, end);
     const site = Number(id);
+
     if (!/^[1-9][0-9]*$/u.test(id) || sites.get(site) !== row.test_file)
       throw new Error('JUnit test case marker does not bind to its captured file.');
     cases.push({ ...row, site, name: junitTitle(row.name.slice(end + 2)) });
   });
+
   return { cases, failed: outcome.failures + outcome.errors > 0 };
 }
 
@@ -165,6 +189,7 @@ export function readCoverageTestCases(
   },
 ): CoverageTestCases | undefined {
   if (value === undefined) return undefined;
+
   if (
     !/^[A-Za-z0-9_-]+$/u.test(runId) ||
     !isRecord(value) ||
@@ -178,6 +203,7 @@ export function readCoverageTestCases(
     throw new Error('Invalid retained coverage test case results.');
   const reportPrefix = 'coverage/bun-unified/diagnostics/runs/' + runId + '/';
   const paths = new Set<string>();
+
   for (const junit of value.junit as unknown[]) {
     if (
       !digest(junit) ||
@@ -188,17 +214,21 @@ export function readCoverageTestCases(
       throw new Error('Coverage test results have a foreign JUnit binding.');
     paths.add(junit.path);
   }
+
   const files = new Map<string, string>();
   const sites = new Map<number, string>();
+
   for (const file of value.files as unknown[]) {
     if (!isRecord(file) || !digest(file) || files.has(file.path) || !Array.isArray(file.sites))
       throw new Error('Invalid captured test file binding.');
     files.set(file.path, file.sha256);
+
     for (const site of file.sites as unknown[]) {
       if (!location(site) || sites.has(site.id)) throw new Error('Invalid captured test AST site.');
       sites.set(site.id, file.path);
     }
   }
+
   for (const observed of value.cases as unknown[]) {
     if (
       !isRecord(observed) ||
@@ -210,8 +240,10 @@ export function readCoverageTestCases(
     )
       throw new Error('Coverage test result does not bind to its captured file.');
   }
+
   if (report) {
     const observed = new Map(files);
+
     if (
       report.manifest_sha256 !== value.manifest_sha256 ||
       !Array.isArray(report.tests) ||
@@ -222,5 +254,6 @@ export function readCoverageTestCases(
     )
       throw new Error('Coverage test results differ from the diagnostic input binding.');
   }
+
   return value as CoverageTestCases;
 }

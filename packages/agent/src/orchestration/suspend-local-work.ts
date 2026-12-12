@@ -57,11 +57,14 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
   if (input.config !== undefined) {
     const configured: ConfiguredSuspensionInput = { ...input, config: input.config },
       failedDelivery = settledDeliveryFailureItem(configured);
+
     if (failedDelivery !== null) {
       const current = input.store.readWorkSessionSnapshot(input.identity, input.journal.state.attempt),
         { work, ledger } = current.host;
+
       const expiresAt = ledger?.tickets.find((ticket) => ticket.ticket_id === work?.lease?.ticket_id)?.expires_at;
       const expired = typeof expiresAt === 'string' && Date.parse(expiresAt) <= Date.now();
+
       if (expired) {
         requireSuspension(
           work &&
@@ -74,9 +77,11 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
         );
         requireSettledDeliveryFailure(configured, work, ledger, failedDelivery);
       }
+
       return suspendLocalWorkCore(input, { capturedHost: current.host, settledDeliveryFailure: expired });
     }
   }
+
   return suspendLocalWorkCore(input);
 }
 
@@ -136,6 +141,7 @@ function releaseTerminalOwner(
     work = current.host.work,
     state = input.journal.state,
     items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
+
   requireSuspension(
     work &&
       current.journal &&
@@ -153,6 +159,7 @@ function releaseTerminalOwner(
     'terminal owner configuration or work binding differs',
   );
   let correctiveExecution: CorrectiveExecution | undefined;
+
   if (input.kind === 'corrective_source_frontier') {
     correctiveExecution = requireCorrectiveTerminalFrontier(input, work, items);
   } else if (input.kind === 'ordinary_completed_writer_failed_test') {
@@ -167,6 +174,7 @@ function releaseTerminalOwner(
         work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
       'completed Source owner has unsettled assignment history',
     );
+
     if (work.lease) {
       const ticket = current.host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
       requireSuspension(
@@ -177,6 +185,7 @@ function releaseTerminalOwner(
       );
     }
   }
+
   return suspendLocalWorkCore(input, {
     capturedHost: current.host,
     inspectOnly,
@@ -203,6 +212,7 @@ function requireOrdinaryFailedTest(
     { observed, inert } = settledSessionItems(state),
     tester = state.items[0],
     source = input.verifiedCurrentSource;
+
   requireSuspension(
     input.journal.resume_status === 'ready_to_resume' &&
       state.step_id !== null &&
@@ -225,13 +235,16 @@ function requireOrdinaryFailedTest(
     'ordinary failed tester frontier, configuration or Source effects differ',
   );
   compareScopedSourceSnapshots(state.source_scope, source);
+
   const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
     (entry) => entry.id === tester.request.stage_id,
   );
+
   const assignment = stage?.assignments[tester.request.assignment_index],
     profile = assignment && input.config.agents.profiles[assignment.profile],
     tools = profile && input.config.agents.tool_policies[profile.tools_policy],
     engine = input.engineSnapshot;
+
   requireSuspension(
     stage?.kind === 'test' &&
       stage.assignments.length === 1 &&
@@ -279,6 +292,7 @@ function requireOrdinaryFailedTest(
       predecessors.filter((item) => item.host_reservation).length === 1,
     'ordinary failed tester predecessors differ',
   );
+
   if (work.lease) {
     const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
     requireSuspension(
@@ -311,12 +325,15 @@ function requireCorrectiveTerminalFrontier(
 ): CorrectiveExecution {
   const state = input.journal.state,
     execution = state.corrective_execution;
+
   requireSuspension(execution, 'corrective terminal frontier has no persisted execution');
+
   const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
     work,
     { attempt: state.attempt, run_id: state.run_id, corrective_execution: execution },
     input.documentationContext.repository_root,
   );
+
   requireSuspension(
     authority &&
       execution.base_run_id === work.execution.run_id &&
@@ -329,8 +346,10 @@ function requireCorrectiveTerminalFrontier(
       work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
     'corrective authority, persisted frontier or Source effects are unsettled',
   );
+
   const workflow = input.config.workflows[work.binding.workflow_id],
     stages = execution.stage_ids.map((stageId) => workflow?.stages.find((stage) => stage.id === stageId));
+
   requireSuspension(
     workflow &&
       execution.stage_ids.length === 3 &&
@@ -341,21 +360,26 @@ function requireCorrectiveTerminalFrontier(
       stages.filter((stage) => stage?.kind === 'test').length === 1,
     'corrective stage subset differs from the configured develop/validate/test frontier',
   );
+
   const expected = stages.flatMap((stage) =>
     stage!.assignments.map((assignment, assignmentIndex) => ({ stage: stage!, assignment, assignmentIndex })),
   );
+
   requireSuspension(
     items.length === expected.length &&
       expected.every(({ stage, assignment, assignmentIndex }) => {
         const matches = items.filter(
           (item) => item.request.stage_id === stage.id && item.request.assignment_index === assignmentIndex,
         );
+
         if (matches.length !== 1) return false;
+
         const item = matches[0]!,
           request = item.request,
           profile = input.config.agents.profiles[assignment.profile],
           policy = profile && input.config.agents.tool_policies[profile.tools_policy],
           observation = item.observation;
+
         if (
           request.run_id !== state.run_id ||
           request.workflow_id !== work.binding.workflow_id ||
@@ -371,6 +395,7 @@ function requireCorrectiveTerminalFrontier(
           item.research_normalization
         )
           return false;
+
         if (stage.kind === 'develop')
           return Boolean(
             profile?.mutation_scope === 'repository_source' &&
@@ -378,11 +403,14 @@ function requireCorrectiveTerminalFrontier(
             observation.status === 'reported_complete' &&
             completedSourceJournalObservationMatches(work, item),
           );
+
         if (item.host_reservation || profile?.mutation_scope !== 'none' || policy?.source_write !== false) return false;
+
         if (stage.kind === 'validate')
           return (
             observation.status === 'reported_complete' && parseObservedValidatorVerdict(observation).verdict === 'pass'
           );
+
         return (
           stage.kind === 'test' &&
           ['reported_complete', 'reported_failed'].includes(observation.status) &&
@@ -410,6 +438,7 @@ function requireCorrectiveTerminalFrontier(
             canonicalJsonDigest(observations.filter((observation) => observation !== tester.observation)),
     'corrective engine requests or observations differ from the terminal journal',
   );
+
   return execution;
 }
 
@@ -420,6 +449,7 @@ function requireObservedTerminalReadonly(
 ): void {
   const state = input.journal.state,
     pending = items.filter((item) => item.issue_id !== null && item.observation === null);
+
   requireSuspension(
     !state.corrective_execution &&
       input.journal.resume_status === 'issued_outcome_uncertain' &&
@@ -456,17 +486,21 @@ export function suspendCompletedSourceWorkflowWork(input: CompletedSourceWorkflo
     'completed Source workflow journal or configuration differs',
   );
   requireCompletedSourceWorkflow(input, current.host.work);
+
   return suspendLocalWorkCore(input, { capturedHost: current.host, settledWriter: true });
 }
 
 /** The one current issued delivery whose persisted terminal report is a decline, if any. */
 function settledDeliveryFailureItem(input: ConfiguredSuspensionInput): SettledWorkflowItem | null {
   const state = input.journal.state;
+
   if (state.step_id === null) return null;
+
   const deliveries = state.items.filter((item) => {
     const stage = input.config.workflows[item.request.workflow_id]?.stages.find(
       (entry) => entry.id === item.request.stage_id,
     );
+
     return (
       stage?.kind === 'deliver' &&
       item.request.run_id === state.run_id &&
@@ -474,6 +508,7 @@ function settledDeliveryFailureItem(input: ConfiguredSuspensionInput): SettledWo
       item.observation?.status === 'reported_failed'
     );
   });
+
   return deliveries.length === 1 ? deliveries[0]! : null;
 }
 
@@ -488,6 +523,7 @@ function requireSettledDeliveryFailure(
 ): void {
   const state = input.journal.state,
     { observed, inert } = settledSessionItems(state);
+
   requireSuspension(
     input.journal.resume_status === 'blocked' &&
       state.step_id !== null &&
@@ -532,11 +568,13 @@ function requireSettledDeliveryFailure(
       kinds[observed.indexOf(writers[0]!)] === 'develop',
     'settled delivery failure lacks its unique declined delivery and accepted writer/test predecessors',
   );
+
   const request = delivery.request,
     observation = delivery.observation,
     stage = input.config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id),
     assignment = stage?.assignments[request.assignment_index],
     profile = assignment && input.config.agents.profiles[assignment.profile];
+
   requireSuspension(
     stage?.kind === 'deliver' &&
       assignment?.role === request.role &&
@@ -553,9 +591,11 @@ function requireSettledDeliveryFailure(
   );
   const lease = work.lease;
   requireSuspension(lease !== null, 'settled delivery failure has no owner lease');
+
   const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
     claims = (ledger?.claims ?? []).filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active'),
     resources = [...(ticket?.exclusive_resources ?? [])].sort();
+
   requireSuspension(
     ticket?.status === 'active' &&
       ticket.thread_id === input.nativeSessionHandle &&
@@ -589,6 +629,7 @@ type SettledWorkflowItem = MastraSessionLedgerSnapshot['state']['items'][number]
 function requireCompletedSourceWorkflow(input: CompletedSourceWorkflowSuspensionInput, work: WorkState): void {
   const state = input.journal.state,
     { observed, inert } = settledSessionItems(state);
+
   requireSuspension(
     input.journal.resume_status === 'complete' &&
       state.step_id === null &&
@@ -620,12 +661,15 @@ function completedWorkflowAssignment(input: ConfiguredSuspensionInput, work: Wor
     'Source workflow has foreign, failed or UNKNOWN activity',
   );
   const stage = input.config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
+
   const assignment = stage?.assignments[request.assignment_index],
     profile = assignment && input.config.agents.profiles[assignment.profile];
+
   requireSuspension(
     stage && assignment?.role === request.role && profile && !item.research_activation && !item.research_normalization,
     'Source workflow assignment differs',
   );
+
   return { stage, profile };
 }
 
@@ -635,6 +679,7 @@ function completedWorkflowItemKind(
   item: SettledWorkflowItem,
 ): string {
   const { stage, profile } = completedWorkflowAssignment(input, work, item);
+
   if (item.host_reservation) {
     requireSuspension(
       stage.kind === 'develop' &&
@@ -642,13 +687,16 @@ function completedWorkflowItemKind(
         completedSourceJournalObservationMatches(work, item),
       'Source result lacks its accepted Host reservation',
     );
+
     return 'develop';
   }
+
   requireSuspension(
     profile.mutation_scope === 'none' &&
       input.config.agents.tool_policies[profile.tools_policy]?.source_write === false,
     'completed workflow action is not configured readonly',
   );
+
   return completedReadonlyWorkflowKind(input.config, stage, item);
 }
 
@@ -659,25 +707,33 @@ function completedReadonlyWorkflowKind(
 ): string {
   const observation = item.observation;
   requireSuspension(observation, 'completed workflow observation is missing');
+
   if (stage.kind === 'test') {
     requireSuspension(parseObservedTesterVerdict(observation).status === 'pass', 'completed workflow tester failed');
+
     return 'test';
   }
+
   if (stage.kind === 'deliver') {
     parseObservedDeliveryProposal(observation);
+
     return 'deliver';
   }
+
   requireSuspension(
     configuredReadonlyAssignment(config, item.request, 'settled-validation'),
     'completed workflow readonly policy differs',
   );
+
   if (stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')) {
     requireSuspension(
       parseObservedValidatorVerdict(observation).verdict === 'pass',
       'completed workflow validator failed',
     );
+
     return 'validate-code';
   }
+
   if (stage.kind === 'validate' && stage.produces.includes('LifecyclePreparationObservation/v1')) {
     const preparation = lifecyclePreparationObservationSchema.parse(JSON.parse(observation.summary));
     requireSuspension(
@@ -685,6 +741,7 @@ function completedReadonlyWorkflowKind(
       'completed workflow prewrite remains GAP',
     );
   }
+
   return stage.kind;
 }
 
@@ -694,6 +751,7 @@ function completedReadonlyWorkflowKind(
  */
 export function suspendCompletedReadOnlyWork(input: SuspensionInput): HostStateSnapshot {
   requireCompletedReadonly(input);
+
   return suspendLocalWorkCore(input, { completedReadonly: true });
 }
 
@@ -702,6 +760,7 @@ function requireCompletedReadonly(input: SuspensionInput): void {
   const issues = input.config
     ? settledSessionItems(input.journal.state).observed
     : [...input.journal.state.completed.flatMap((step) => step.items), ...input.journal.state.items];
+
   requireSuspension(
     issues.length > 0 &&
       issues.every(
@@ -750,6 +809,7 @@ function requireReadonlyBookkeeping(
   const work = host.work,
     ledger = host.ledger,
     state = input.journal.state;
+
   requireSuspension(
     work && ledger && state.source_scope && work.execution.assignment_attempts.length === 0,
     'readonly bookkeeping has writer history or missing scope',
@@ -760,6 +820,7 @@ function requireReadonlyBookkeeping(
       items.filter((item) => item.issue_id !== null && item.observation === null).length <= 1,
     'readonly bookkeeping requires committed activation and at most one pending issue',
   );
+
   for (const item of items) {
     requireSuspension(
       !item.host_reservation &&
@@ -770,6 +831,7 @@ function requireReadonlyBookkeeping(
         configuredReadonlyAssignment(input.config, item.request),
       'readonly bookkeeping assignment or original scope differs',
     );
+
     if (item.issue_id === null) {
       requireSuspension(
         item.observation === null && !item.research_activation && !item.research_normalization,
@@ -777,15 +839,19 @@ function requireReadonlyBookkeeping(
       );
       continue;
     }
+
     const stage = input.config.workflows[item.request.workflow_id]!.stages.find(
       (stage) => stage.id === item.request.stage_id,
     )!;
+
     if (item.observation === null) {
       const profile = input.config.agents.profiles[stage.assignments[item.request.assignment_index]!.profile]!;
+
       const exactTerminalTarget =
         terminalSynthesisTarget !== undefined &&
         terminalSynthesisTarget.actionId === item.request.action_id &&
         terminalSynthesisTarget.issueId === item.issue_id;
+
       requireSuspension(
         (exactTerminalTarget ||
           input.config.agents.egress_policies[profile.egress_policy]!.allowed_hosts.length === 0) &&
@@ -799,10 +865,12 @@ function requireReadonlyBookkeeping(
           ['reported_complete', 'reported_failed'].includes(item.observation.status),
         'readonly bookkeeping observation is not terminal',
       );
+
     if (item.research_activation) {
       const activation = validateObservedActivationUseWritePlan(item.research_activation.plan),
         binding = activation.binding,
         ticket = ledger.tickets.find((ticket) => ticket.ticket_id === binding.lease_ticket_id);
+
       requireSuspension(
         binding.work_id === work.binding.lifecycle_work_id &&
           binding.attempt === state.attempt &&
@@ -830,13 +898,16 @@ function requireReadonlyBookkeeping(
         use: item.research_activation.use,
       });
     }
+
     if (item.research_normalization) {
       requireSuspension(
         item.research_activation && item.observation?.status === 'reported_complete',
         'readonly bookkeeping normalization lacks activation or completion',
       );
+
       const plan = validateObservedResearchRecordPlan(item.research_normalization),
         schema = plan.schema === 'ObservedSynthesisRecordPlan/v1' ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
+
       requireSuspension(
         canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
           plan.observation_digest === canonicalJsonDigest(item.observation) &&
@@ -872,8 +943,10 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
     host.work && host.maintenanceGeneration === input.expectedMaintenanceGeneration,
     'historical maintenance version differs',
   );
+
   const work = host.work,
     state = input.journal.state;
+
   requireSuspension(
     runtimeConfigDigest(input.config) === work.binding.config_digest &&
       canonicalJsonDigest(state) === input.journal.version.digest &&
@@ -882,6 +955,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
       work.lifecycle.source_revision === work.binding.work_source_revision,
     'historical original configuration, journal or base attempt differs',
   );
+
   if (input.predicate === 'settled_writer_failed_validators') {
     requireSuspension(input.preimage && state.source_scope, 'historical writer requires full original preimage');
     const { observed, inert } = settledSessionItems(state);
@@ -909,8 +983,10 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
         ),
       'historical writer requires exact four settled original actions',
     );
+
     const prep = preparation[0]!,
       writer = writers[0]!;
+
     requireSuspension(
       prep.request.role === 'research-synthesizer' &&
         prep.request.assignment_index === 0 &&
@@ -966,6 +1042,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
       input.preimage === undefined && state.source_scope?.digest === work.binding.work_source_revision,
       'historical readonly scope differs',
     );
+
     if (input.predicate === 'readonly_bookkeeping') requireReadonlyBookkeeping(input, host);
     else if (input.predicate === 'settled_research') {
       const { observed, inert } = settledSessionItems(state);
@@ -982,6 +1059,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
           ),
         'settled research has issued or reserved successor activity',
       );
+
       for (const item of observed) {
         requireSuspension(
           item.issue_id !== null &&
@@ -992,13 +1070,16 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
             configuredReadonlyAssignment(input.config, item.request),
           'settled research observation is not normalized readonly activity',
         );
+
         const plan = validateObservedResearchRecordPlan(item.research_normalization),
           activation = validateObservedActivationUseWritePlan(item.research_activation.plan),
           use = validateActivationUse(item.research_activation.use),
           binding = plan.binding;
+
         const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
           (stage) => stage.id === item.request.stage_id,
         );
+
         const schema = stage?.produces.includes('ResearchSynthesis/v1') ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
         const ticket = host.ledger?.tickets.find((ticket) => ticket.ticket_id === binding.lease_ticket_id);
         requireSuspension(
@@ -1027,6 +1108,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
             ),
           'settled research artifact or original binding differs',
         );
+
         const result = readHistoricalObservedResearchLineage({
           root: input.documentationContext.repository_root,
           feature: input.config.research_decision,
@@ -1034,6 +1116,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
           activation_plan: activation,
           activation_use: use,
         });
+
         requireSuspension(
           result.schema === schema &&
             result.work_item_id === binding.work_id &&
@@ -1063,6 +1146,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
     else if (input.predicate === 'terminal_synthesis_unaccepted') {
       const capture = input.capture;
       requireSuspension(capture, 'historical terminal synthesis capture is missing');
+
       const items = [...state.items, ...state.completed.flatMap((wave) => wave.items)],
         pending = items.filter((item) => item.issue_id !== null && item.observation === null),
         target = pending[0],
@@ -1071,6 +1155,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
           input.config.workflows[target.request.workflow_id]?.stages.find(
             (entry) => entry.id === target.request.stage_id,
           );
+
       requireSuspension(
         pending.length === 1 &&
           target &&
@@ -1105,6 +1190,7 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
 /** Historical disposal grants no execution or configuration adoption. Engine and caller provenance are checked by the public entrypoint. */
 export function suspendHistoricalOwnerWork(input: HistoricalSuspensionInput): HostStateSnapshot {
   requireHistoricalPredicate(input);
+
   return suspendLocalWorkCore(input, {
     completedReadonly: input.predicate === 'completed_readonly',
     settledWriter: input.predicate === 'settled_writer_failed_validators',
@@ -1120,11 +1206,13 @@ export function captureHistoricalTerminalSynthesisOwnerWork(
   input: HistoricalTerminalSynthesisCaptureInput,
 ): HostStateSnapshot {
   requireHistoricalPredicate(input);
+
   return suspendLocalWorkCore(input, { readonlyBookkeeping: true, terminalSynthesisCapture: input.capture });
 }
 
 export function inspectHistoricalOwnerWork(input: HistoricalSuspensionInput): HostStateSnapshot {
   requireHistoricalPredicate(input);
+
   return suspendLocalWorkCore(input, {
     inspectOnly: true,
     completedReadonly: input.predicate === 'completed_readonly',
@@ -1161,6 +1249,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     requestIntent,
     documentationContext,
   } = input;
+
   const {
     capturedHost,
     completedReadonly,
@@ -1173,6 +1262,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     terminalOwner,
     settledDeliveryFailure,
   } = options;
+
   requireSuspension(
     canonicalJsonDigest(journal.state) === journal.version.digest,
     'session journal evidence differs from its version',
@@ -1229,6 +1319,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
   );
   const issues = [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items];
   const pending = issues.filter((item) => item.issue_id !== null && item.observation === null);
+
   const unknownReadonly =
     pending.length === 1 &&
     input.config !== undefined &&
@@ -1239,10 +1330,13 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     work.lifecycle.source_revision === work.binding.work_source_revision &&
     issues.every((item) => {
       const request = item.request;
+
       const assignment = input.config!.workflows[work.binding.workflow_id]?.stages.find(
         (stage) => stage.id === request.stage_id,
       )?.assignments[request.assignment_index];
+
       const profile = assignment && input.config!.agents.profiles[assignment.profile];
+
       return (
         !item.host_reservation &&
         !item.research_activation &&
@@ -1263,12 +1357,14 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
             configuredReadonlyAssignment(input.config!, request))
       );
     });
+
   if (unknownReadonly) {
     requireSuspension(
       work.execution.assignment_attempts.length === 0,
       'issued readonly release cannot retire an earlier host writer assignment',
     );
   }
+
   requireSuspension(
     (readonlyBookkeeping ||
       unknownReadonly ||
@@ -1279,6 +1375,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       ),
     'native action or host assignment is still active or uncertain',
   );
+
   const operationId =
     terminalOwner === undefined
       ? `${terminalSynthesisCapture ? 'historical-terminal-synthesis-capture' : readonlyBookkeeping ? 'readonly-bookkeeping-release' : settledResearch ? 'settled-research-release' : unissuedPrepared ? 'unissued-owner-release' : settledWriter ? 'settled-writer-release' : completedReadonly ? 'completed-readonly-release' : 'session-release'}-${canonicalJsonDigest(
@@ -1303,11 +1400,13 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
           ownerClaimId: terminalOwner.ownerClaimId,
           ownerGeneration: terminalOwner.ownerGeneration,
         }).slice(0, 40)}`;
+
   if (work.lease === null) {
     if (terminalOwner) {
       const ticket = host.ledger.tickets.filter((item) => item.ticket_id === terminalOwner.ownerTicketId),
         claims = host.ledger.claims.filter((item) => item.claim_id === terminalOwner.ownerClaimId),
         operations = host.ledger.operations.filter((operation) => operation.operation_id === operationId);
+
       requireSuspension(
         work.execution.status === 'suspended' &&
           ticket.length === 1 &&
@@ -1342,8 +1441,10 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
         'prior suspension is not the same attributed request',
       );
     }
+
     return host;
   }
+
   requireSuspension(
     canonicalJsonDigest(host.workVersion) === canonicalJsonDigest(expectedWork) &&
       canonicalJsonDigest(host.ledgerVersion) === canonicalJsonDigest(expectedLedger),
@@ -1355,6 +1456,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
   const expectedResources = [...(ticket?.exclusive_resources ?? [])].sort();
   // An expired preparation may be released, never renewed or treated as an issued no-effect action.
   // Completed waves must already be terminally observed; only the current frontier may be unissued.
+
   const expiredUnissued =
     !completedReadonly &&
     work.lifecycle.seal === null &&
@@ -1407,6 +1509,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
         other.status === 'active' &&
         other.resources.some((resource) => expectedResources.includes(resource)),
     );
+
   requireSuspension(
     work.execution.status === 'active' &&
       work.lifecycle.phase !== 'COMPLETE' &&
@@ -1481,6 +1584,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     !terminalOwner || !host.ledger.operations.some((operation) => operation.operation_id === operationId),
     'terminal owner release operation already exists while its ticket is active',
   );
+
   const ownedQueued = host.ledger.tickets.filter(
     (item) =>
       item.status === 'queued' &&
@@ -1492,6 +1596,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       item.integrations_digest === identity.integrations_digest &&
       item.source_revision === work.binding.work_source_revision,
   );
+
   requireSuspension(
     ownedQueued.every((item) => item.active_resources.length === 0 && item.claim_ids.length === 0),
     'queued owner has ambiguous active effects',
@@ -1500,12 +1605,14 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     !terminalOwner || ownedQueued.length === 0,
     'terminal owner has queued rights outside the exact released ticket',
   );
+
   const releasedIds = new Set([
     ticket.ticket_id,
     ...(terminalSynthesisCapture || terminalOwner || settledDeliveryFailure
       ? []
       : ownedQueued.map((item) => item.ticket_id)),
   ]);
+
   const nextWork = {
     ...work,
     revision: work.revision + 1,
@@ -1535,6 +1642,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
                   : 'Prior work awaits user testing; new work must be admitted separately.',
     },
   };
+
   const nextLedger = {
     ...host.ledger,
     revision: host.ledger.revision + 1,
@@ -1584,7 +1692,9 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
           }))),
     ],
   };
+
   if (inspectOnly) return host;
+
   const stateChange = {
     expectedWork,
     expectedLedger,
@@ -1594,6 +1704,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     nextWork,
     nextLedger,
   };
+
   if (terminalSynthesisCapture) {
     const result = store.captureHistoricalTerminalSynthesisAndRelease({
       schema: 'HistoricalTerminalSynthesisCapture/v1',
@@ -1614,8 +1725,10 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       bodyBytes: terminalSynthesisCapture.bodyBytes,
       provenance: terminalSynthesisCapture.provenance,
     });
+
     return result.snapshot;
   }
+
   if (terminalOwner?.kind === 'ordinary_completed_writer_failed_test') {
     const source = terminalOwner.verifiedCurrentSource;
     requireSuspension(
@@ -1630,5 +1743,6 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       'ordinary failed tester current Source changed before CAS',
     );
   }
+
   return store.compareAndSwapHostState(stateChange);
 }

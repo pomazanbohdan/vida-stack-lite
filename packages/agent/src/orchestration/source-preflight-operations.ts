@@ -165,18 +165,21 @@ function configuredSourcePrewriter(
   const team = config.teams[teamId];
   const matches = workflow?.stages.filter((stage) => stage.id === 'review_source_prewrite') ?? [];
   const stage = matches.length === 1 ? matches[0] : undefined;
+
   const planners =
     stage?.assignments.flatMap((assignment, assignmentIndex) =>
       assignment.role === 'source-planner' && assignment.profile === 'architect'
         ? [{ assignment, assignmentIndex }]
         : [],
     ) ?? [];
+
   const reviewers =
     stage?.assignments.flatMap((assignment, assignmentIndex) =>
       assignment.role === 'security-prewriter' && assignment.profile === 'reviewer-security'
         ? [{ assignment, assignmentIndex }]
         : [],
     ) ?? [];
+
   const planner = planners.length === 1 ? planners[0] : undefined;
   const reviewer = reviewers.length === 1 ? reviewers[0] : undefined;
   const plannerProfile = planner && config.agents.profiles[planner.assignment.profile];
@@ -184,14 +187,18 @@ function configuredSourcePrewriter(
   const reviewerProfile = reviewer && config.agents.profiles[reviewer.assignment.profile];
   const reviewerPolicy = reviewerProfile && config.agents.tool_policies[reviewerProfile.tools_policy];
   const developers = workflow?.stages.filter((candidate) => candidate.kind === 'develop') ?? [];
+
   const writerAssignments = developers.flatMap((developer) =>
     developer.assignments.filter((assignment) => {
       const profile = config.agents.profiles[assignment.profile];
       const policy = profile && config.agents.tool_policies[profile.tools_policy];
+
       return profile?.mutation_scope === 'repository_source' && policy?.source_write === true;
     }),
   );
+
   const securityRiskFlags = ['security', 'data_loss', 'migration', 'high'];
+
   if (
     !stage ||
     matches.length !== 1 ||
@@ -223,6 +230,7 @@ function configuredSourcePrewriter(
     canonicalJsonDigest(developers[0]!.required_after) !== canonicalJsonDigest([stage.id])
   )
     return null;
+
   return {
     stageId: 'review_source_prewrite',
     plannerAssignmentIndex: planner!.assignmentIndex,
@@ -289,12 +297,14 @@ function attachObservedImplementationPolicyPreparation(input: {
   const ownerRows = workspace.work.filter((entry) => entry.work?.binding.lifecycle_work_id === input.workId);
   requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
   const owner = ownerRows[0]!.work!;
+
   const identity: WorkIdentity = {
     repository_id: owner.binding.repository_id,
     project_ids: [...owner.binding.project_ids],
     integrations_digest: owner.binding.integrations_digest,
     work_id: owner.binding.lifecycle_work_id,
   };
+
   const host = input.hostState.readHostStateSnapshot(identity);
   const work = host.work;
   const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
@@ -367,6 +377,7 @@ function attachObservedImplementationPolicyPreparation(input: {
       canonicalJsonDigest(workItem) === work.binding.work_item_digest,
     'prewriter attachment admitted work item differs from Host',
   );
+
   const selection: WorkItemSelection = {
     team: work.binding.team_id,
     kind: workItem.canonical_kind as WorkItemSelection['kind'],
@@ -375,6 +386,7 @@ function attachObservedImplementationPolicyPreparation(input: {
     risk_flags: [...workItem.risk_flags],
     labels: [...workItem.labels],
   };
+
   const taskPacket = buildAdmittedDevelopmentPacket({
     repositoryRoot: input.repositoryRoot,
     config,
@@ -386,6 +398,7 @@ function attachObservedImplementationPolicyPreparation(input: {
     scopeBytes,
     configuredContext: null,
   });
+
   requireCurrent(
     taskPacket.work_item_id === input.workId &&
       taskPacket.attempt === input.attempt &&
@@ -398,18 +411,22 @@ function attachObservedImplementationPolicyPreparation(input: {
   const workflowStages = workflow?.stages ?? [];
   const prewriterMatches = workflowStages.filter((stage) => stage.id === 'review_source_prewrite');
   const prewriter = prewriterMatches.length === 1 ? prewriterMatches[0] : undefined;
+
   const securityAssignments =
     prewriter?.assignments.flatMap((assignment, assignmentIndex) =>
       assignment.role === 'security-prewriter' && assignment.profile === 'reviewer-security'
         ? [{ assignment, assignmentIndex }]
         : [],
     ) ?? [];
+
   const prewriterAssignment = securityAssignments.length === 1 ? securityAssignments[0]!.assignment : undefined;
   const prewriterAssignmentIndex = securityAssignments.length === 1 ? securityAssignments[0]!.assignmentIndex : -1;
+
   const plannerAssignments =
     prewriter?.assignments.filter(
       (assignment) => assignment.role === 'source-planner' && assignment.profile === 'architect',
     ) ?? [];
+
   const prewriterProfile = prewriterAssignment && config.agents.profiles[prewriterAssignment.profile];
   const prewriterPolicy = prewriterProfile && config.agents.tool_policies[prewriterProfile.tools_policy];
   const developers = workflowStages.filter((stage) => stage.kind === 'develop');
@@ -463,11 +480,13 @@ function attachObservedImplementationPolicyPreparation(input: {
   );
 
   let sourceRecord: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
+
   try {
     sourceRecord = lifecyclePreparationObservationSchema.parse(JSON.parse(observation.summary));
   } catch {
     throw new Error('source write preflight: accepted prewriter report is not a LifecyclePreparationObservation/v1');
   }
+
   requireCurrent(
     sourceRecord.kind === 'implementation_policy' &&
       sourceRecord.work_id === input.workId &&
@@ -499,6 +518,7 @@ function attachObservedImplementationPolicyPreparation(input: {
     'prewriter preparation is missing or duplicates a required mechanic',
   );
   const receiptReference = observedReceiptEvidenceReference(journal, item.request.action_id, observation.output_digest);
+
   const derivedRecord = {
     ...sourceRecord,
     record_id: 'prewriter-' + item.request.action_id,
@@ -509,13 +529,16 @@ function attachObservedImplementationPolicyPreparation(input: {
       entry.mechanic === 'prewriter_security_gate' ? { ...entry, evidence_ref: receiptReference } : entry,
     ),
   };
+
   const derivedBytes = Buffer.from(canonicalJson(derivedRecord) + '\n');
+
   const relativePath = path.posix.join(
     config.control.work_root,
     input.workId,
     'preparations',
     `implementation-policy-prewriter-${item.request.action_id}.v1.json`,
   );
+
   const reference: LifecycleArtifactReference = {
     schema: 'LifecycleArtifactReference/v1',
     kind: 'implementation_policy',
@@ -533,9 +556,11 @@ function attachObservedImplementationPolicyPreparation(input: {
     decision: null,
     disposition: 'current',
   };
+
   const currentPolicyRefs = work.lifecycle.references.filter(
     (candidate) => candidate.kind === 'implementation_policy' && candidate.disposition === 'current',
   );
+
   if (currentPolicyRefs.length) {
     requireCurrent(
       currentPolicyRefs.length === 1 &&
@@ -544,16 +569,20 @@ function attachObservedImplementationPolicyPreparation(input: {
         access.readBytes(relativePath, 'prewriter preparation retry').equals(derivedBytes),
       'current implementation policy preparation belongs to a different observation',
     );
+
     return host;
   }
+
   requireCurrent(work.lifecycle.phase === 'PLAN', 'prewriter preparation attachment is outside PLAN');
   access.ensureDirectory(path.posix.dirname(relativePath), 'prewriter preparation directory');
+
   if (access.fileExists(relativePath, 'prewriter preparation retry'))
     requireCurrent(
       access.readBytes(relativePath, 'prewriter preparation retry').equals(derivedBytes),
       'prewriter preparation retry bytes differ',
     );
   else access.writeExclusive(relativePath, derivedBytes.toString('utf8'), 'prewriter preparation');
+
   const nextWork: WorkState = {
     ...work,
     revision: work.revision + 1,
@@ -563,6 +592,7 @@ function attachObservedImplementationPolicyPreparation(input: {
       references: [...work.lifecycle.references, reference],
     },
   };
+
   return input.hostState.compareAndSwapHostState({
     expectedWork: host.workVersion,
     expectedLedger: host.ledgerVersion,
@@ -589,10 +619,13 @@ function readAcceptedPrewriterObservation(
       item.request.config_digest === work.binding.config_digest &&
       item.request.scope_digest === work.binding.work_source_revision,
   );
+
   requireCurrent(items.length <= 1, 'configured prewriter assignment has multiple persisted observations');
   const item = items[0];
+
   if (!item || item.issue_id === null || !item.observation || item.host_reservation) return undefined;
   const observation = parseSessionBridgeObservation(item.observation);
+
   if (
     observation.status !== 'reported_complete' ||
     observation.action_id !== item.request.action_id ||
@@ -600,6 +633,7 @@ function readAcceptedPrewriterObservation(
     observation.output_digest !== canonicalJsonDigest(observation.summary)
   )
     return undefined;
+
   return { item, observation };
 }
 
@@ -616,11 +650,13 @@ function preparationFromPrewriterObservation(input: {
   readonly reference: LifecycleArtifactReference;
 } {
   let sourceRecord: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
+
   try {
     sourceRecord = lifecyclePreparationObservationSchema.parse(JSON.parse(input.observation.summary));
   } catch {
     throw new Error('source write preflight: accepted prewriter report is not a LifecyclePreparationObservation/v1');
   }
+
   const { work, item, observation, kind } = input;
   requireCurrent(
     sourceRecord.kind === kind &&
@@ -640,10 +676,12 @@ function preparationFromPrewriterObservation(input: {
       new Set(sourceRecord.observations.map((entry) => entry.mechanic)).size === sourceRecord.observations.length,
     'prewriter preparation evidence or mechanics are ambiguous',
   );
+
   const requiredMechanics =
     kind === 'source_plan'
       ? ['scope_acceptance_trace', 'verification_rollback']
       : ['root_cause_owner', 'affected_callers', 'existing_primitives'];
+
   if (sourceRecord.status === 'pass')
     requireCurrent(
       requiredMechanics.every(
@@ -653,11 +691,13 @@ function preparationFromPrewriterObservation(input: {
       ),
       'prewriter preparation is missing a required current observation',
     );
+
   const receiptReference = observedReceiptEvidenceReference(
     input.journal,
     item.request.action_id,
     observation.output_digest,
   );
+
   const record =
     kind === 'implementation_policy'
       ? {
@@ -677,7 +717,9 @@ function preparationFromPrewriterObservation(input: {
             ? [...sourceRecord.evidence_refs]
             : [...sourceRecord.evidence_refs, receiptReference],
         };
+
   const bytes = Buffer.from(canonicalJson(record) + '\n');
+
   const reference: LifecycleArtifactReference = {
     schema: 'LifecycleArtifactReference/v1',
     kind,
@@ -700,6 +742,7 @@ function preparationFromPrewriterObservation(input: {
     decision: null,
     disposition: 'current',
   };
+
   return { record, bytes, reference };
 }
 
@@ -722,9 +765,11 @@ function attachPreparationArtifact(input: {
       work.lifecycle.phase === input.expectedPhase,
     'prewriter preparation attachment phase or Host state changed',
   );
+
   const existing = work.lifecycle.references.filter(
     (reference) => reference.kind === input.artifact.reference.kind && reference.disposition === 'current',
   );
+
   if (existing.length) {
     requireCurrent(
       existing.length === 1 &&
@@ -735,9 +780,12 @@ function attachPreparationArtifact(input: {
           .equals(input.artifact.bytes),
       'current prewriter preparation belongs to a different accepted observation',
     );
+
     return input.host;
   }
+
   input.access.ensureDirectory(path.posix.dirname(input.artifact.reference.path), 'prewriter preparation directory');
+
   if (input.access.fileExists(input.artifact.reference.path, 'prewriter preparation retry'))
     requireCurrent(
       input.access.readBytes(input.artifact.reference.path, 'prewriter preparation retry').equals(input.artifact.bytes),
@@ -749,6 +797,7 @@ function attachPreparationArtifact(input: {
       Buffer.from(input.artifact.bytes).toString('utf8'),
       'prewriter preparation',
     );
+
   const nextWork: WorkState = {
     ...work,
     revision: work.revision + 1,
@@ -758,6 +807,7 @@ function attachPreparationArtifact(input: {
       references: [...work.lifecycle.references, input.artifact.reference],
     },
   };
+
   return input.hostState.compareAndSwapHostState({
     expectedWork: input.host.workVersion,
     expectedLedger: input.host.ledgerVersion,
@@ -781,6 +831,7 @@ function transitionObservedLifecycle(input: {
     work && ledger && input.host.workVersion && input.host.ledgerVersion,
     'prewriter lifecycle transition lacks a fresh Host snapshot',
   );
+
   const nextWork = input.hostState.projectLifecycleTransition(
     work,
     input.target,
@@ -788,6 +839,7 @@ function transitionObservedLifecycle(input: {
       ? 'Trace the accepted source plan against the current scope and acceptance.'
       : 'Complete planning with the accepted source plan before Source execution.',
   );
+
   return input.hostState.compareAndSwapHostState({
     expectedWork: input.host.workVersion,
     expectedLedger: input.host.ledgerVersion,
@@ -834,6 +886,7 @@ export function attachObservedSourcePreparation(input: {
   );
   const workspace = input.hostState.readWorkspaceSnapshot();
   const ownerRows = workspace.work.filter((entry) => entry.work?.binding.lifecycle_work_id === input.workId);
+
   if (ownerRows.length === 0) return null;
   requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
   const journal = input.journal;
@@ -854,12 +907,14 @@ export function attachObservedSourcePreparation(input: {
     'prewriter attachment requires an accepted complete observation',
   );
   const owner = ownerRows[0]!.work!;
+
   const identity: WorkIdentity = {
     repository_id: owner.binding.repository_id,
     project_ids: [...owner.binding.project_ids],
     integrations_digest: owner.binding.integrations_digest,
     work_id: owner.binding.lifecycle_work_id,
   };
+
   let host = input.hostState.readHostStateSnapshot(identity);
   let work = host.work;
   const hostMismatch = 'prewriter attachment Host owner, phase or configuration differs';
@@ -908,6 +963,7 @@ export function attachObservedSourcePreparation(input: {
     'accepted observation is not from the configured source planner or security prewriter',
   );
   const access = requireSafeRepositoryAccess(input.repositoryRoot);
+
   if (planner) {
     const planArtifact = preparationFromPrewriterObservation({
       config,
@@ -917,6 +973,7 @@ export function attachObservedSourcePreparation(input: {
       observation: planner.observation,
       kind: 'source_plan',
     });
+
     if (work.lifecycle.phase === 'INTAKE') {
       host = transitionObservedLifecycle({
         hostState: input.hostState,
@@ -927,6 +984,7 @@ export function attachObservedSourcePreparation(input: {
       });
       work = host.work!;
     }
+
     if (work.lifecycle.phase === 'TRACE') {
       host = attachPreparationArtifact({
         hostState: input.hostState,
@@ -938,6 +996,7 @@ export function attachObservedSourcePreparation(input: {
         expectedPhase: 'TRACE',
       });
       work = host.work!;
+
       if (planArtifact.record.status === 'pass') {
         host = transitionObservedLifecycle({
           hostState: input.hostState,
@@ -955,18 +1014,22 @@ export function attachObservedSourcePreparation(input: {
     const currentPlans = work.lifecycle.references.filter(
       (reference) => reference.kind === 'source_plan' && reference.disposition === 'current',
     );
+
     requireCurrent(currentPlans.length === 1, 'current Source plan is required before policy attachment');
     const planBytes = access.readBytes(currentPlans[0]!.path, 'current source plan');
     requireCurrent(sha256(planBytes) === currentPlans[0]!.sha256, 'current Source plan bytes differ from Host state');
     const currentPlan = lifecyclePreparationObservationSchema.parse(JSON.parse(planBytes.toString('utf8')));
+
     if (currentPlan.status === 'pass' && reviewer)
       host = attachObservedImplementationPolicyPreparation({ ...input, observation: reviewer.observation });
   }
+
   return host;
 }
 
 function currentReadEvidence(context: SourcePolicyCommonInput, operationBinding: unknown): Record<string, unknown> {
   const snapshot = context.hostSnapshot;
+
   return {
     schema: 'SourceWritePreflightEvidence/v1',
     operation_binding: operationBinding,
@@ -1007,6 +1070,7 @@ function exactContext(
       current.config_digest === runtimeConfigDigest(policy.config),
     'current ProjectContext differs from the Host repository binding',
   );
+
   return current;
 }
 
@@ -1031,12 +1095,14 @@ async function evaluateConfiguredSourcePolicy(input: {
 }): Promise<ActualSourcePolicyDecision> {
   const { repositoryRoot, operation, repositoryId, projectIds, sessionId, context, operationBinding } = input;
   await context.assertCurrent();
+
   const policy = createRuntimeKernelSourcePreflightPolicySession(
     repositoryRoot,
     operation.config_digest,
     sessionId,
     context.workflowHostCapability,
   );
+
   const projectContext = exactContext(
     repositoryRoot,
     operation.config_digest,
@@ -1045,12 +1111,15 @@ async function evaluateConfiguredSourcePolicy(input: {
     context,
     policy,
   );
+
   const identity: TrustedProjectIdentity = context.trustedIdentity;
+
   const edictumOperation = Object.freeze({
     operation_hash: operation.operation_hash,
     tenant: identity.tenant,
     project: identity.project,
   });
+
   const authorization: ProjectAuthorizationResult = policy.authorizeProject(
     {
       principal: identity.principal,
@@ -1066,15 +1135,18 @@ async function evaluateConfiguredSourcePolicy(input: {
     identity,
     projectContext,
   );
+
   requireCurrent(
     authorization.decision === 'allow' && authorization.receipt?.decision === 'allow',
     'configured Cedar policy denied Source write',
   );
 
   const stages = policy.config.governance.edictum.workflow.stages;
+
   const gateIndex = stages.findIndex(
     (stage, index) => stage.approval_required === true && stages[index + 1]?.tools.includes('runtime.write'),
   );
+
   const predecessor = stages[gateIndex - 1];
   requireCurrent(
     gateIndex === 1 &&
@@ -1087,12 +1159,14 @@ async function evaluateConfiguredSourcePolicy(input: {
 
   const readEvidence = currentReadEvidence(context, operationBinding);
   const preflightEvidenceDigest = canonicalJsonDigest(readEvidence);
+
   const edictumReadArguments = Object.freeze({
     operation_hash: operation.operation_hash,
     tenant: identity.tenant,
     project: identity.project,
     evidence_digest: preflightEvidenceDigest,
   });
+
   const readEvaluation = await policy.workflow.evaluate('runtime.read', edictumReadArguments);
   requireCurrent(
     readEvaluation.action === 'allow' && readEvaluation.stageId === predecessor.id,
@@ -1116,6 +1190,7 @@ async function evaluateConfiguredSourcePolicy(input: {
   );
   await context.assertCurrent();
   policy.assertCurrent();
+
   return {
     authorization,
     edictumOperation,
@@ -1131,6 +1206,7 @@ async function evaluateConfiguredSourcePolicy(input: {
  */
 export async function produceSourceWritePreflightApproval(input: SourceWritePreflightApprovalInput): Promise<void> {
   const { repositoryRoot, context, request, hostApprovalPrincipal, hostApproval } = input;
+
   const { authorization, edictumOperation, edictumEvaluation } = await evaluateConfiguredSourcePolicy({
     repositoryRoot,
     operation: request,
@@ -1163,12 +1239,15 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 
 function parseJsonRecord(bytes: Uint8Array, label: string): Record<string, unknown> {
   let value: unknown;
+
   try {
     value = JSON.parse(Buffer.from(bytes).toString('utf8'));
   } catch {
     throw new Error('source write preflight: ' + label + ' is not valid JSON');
   }
+
   requireCurrent(record(value), `${label} is not an object`);
+
   return value;
 }
 
@@ -1177,13 +1256,16 @@ function securityReviewers(
   workflowId: string,
 ): readonly { readonly stageId: string; readonly assignmentIndex: number; readonly role: string }[] {
   const workflow = config.workflows[workflowId];
+
   if (!workflow) return [];
   const result: { stageId: string; assignmentIndex: number; role: string }[] = [];
+
   for (const stage of workflow.stages) {
     if (stage.kind !== 'validate') continue;
     stage.assignments.forEach((assignment, assignmentIndex) => {
       const profile = config.agents.profiles[assignment.profile];
       const policy = profile && config.agents.tool_policies[profile.tools_policy];
+
       if (
         (assignment.contour === 'security_data' || /security/i.test(assignment.role)) &&
         profile?.mutation_scope === 'none' &&
@@ -1192,6 +1274,7 @@ function securityReviewers(
         result.push({ stageId: stage.id, assignmentIndex, role: assignment.role });
     });
   }
+
   return result;
 }
 
@@ -1247,16 +1330,20 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
   );
 
   const ticket = context.hostSnapshot.ledger?.tickets.find(({ ticket_id }) => ticket_id === work.lease!.ticket_id);
+
   const implementationPaths = journal.state.corrective_execution
     ? binding.implementation_paths.filter((path) => ticket?.active_resources.includes('file:' + path))
     : undefined;
+
   requireCurrent(implementationPaths?.length !== 0, 'task-source policy has no active implementation paths');
   const packetPaths = developmentPacketPaths(work, implementationPaths);
   const unsignedPacket = { ...taskPacket } as Record<string, unknown>;
   delete unsignedPacket.digest;
+
   const acceptanceContracts = Array.isArray(acceptance.contracts)
     ? (acceptance.contracts as readonly { id: string; definition: string }[])
     : [];
+
   requireCurrent(
     taskPacket.schema === 'DevelopmentTaskPacket/v1' &&
       taskPacket.work_item_id === binding.lifecycle_work_id &&
@@ -1274,20 +1361,25 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
   );
 
   const kinds = lifecyclePreparationObservationSchema.shape.kind.options;
+
   const currentReferences = work.lifecycle.references.filter(
     (reference) =>
       kinds.includes(reference.kind as (typeof kinds)[number]) &&
       reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
       reference.disposition === 'current',
   );
+
   requireCurrent(context.preparations.length === currentReferences.length, 'current preparation set is incomplete');
+
   const journalItems = sourcePreparationJournalEvidence(
     journal,
     work,
     context.planningJournal,
     context.successorReceipt ?? null,
   );
+
   const records = new Map<string, ReturnType<typeof lifecyclePreparationObservationSchema.parse>>();
+
   const mechanics: Readonly<Record<string, readonly string[]>> = {
     source_plan: ['scope_acceptance_trace', 'verification_rollback'],
     platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
@@ -1295,6 +1387,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
     change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
     documentation_validation: ['current_inventory', 'current_clear'],
   };
+
   const preparationConfigMatches = (configDigest: string): boolean =>
     historicalCorrectivePreparationConfigMatches({
       receipt: context.successorReceipt ?? null,
@@ -1309,6 +1402,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       configDigest,
       correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, context.successorReceipt ?? null),
     });
+
   for (const item of context.preparations) {
     const reference = item.reference;
     requireCurrent(
@@ -1324,11 +1418,13 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       'preparation reference is not current or its bytes changed',
     );
     let prepared: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
+
     try {
       prepared = lifecyclePreparationObservationSchema.parse(JSON.parse(Buffer.from(item.bytes).toString('utf8')));
     } catch {
       throw new Error('source write preflight: lifecycle preparation record is invalid');
     }
+
     requireCurrent(
       prepared.kind === reference.kind &&
         prepared.record_id === reference.record_id &&
@@ -1350,13 +1446,16 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       prepared.observations.every((observation) => prepared.evidence_refs.includes(observation.evidence_ref)),
       'preparation observation is missing its evidence reference',
     );
+
     for (const referenceValue of prepared.evidence_refs) {
       if (referenceValue.startsWith('artifact://session-observation/'))
         requireCurrent(journalItems.has(referenceValue), 'preparation cites a journal observation that is not current');
     }
+
     requireCurrent(!records.has(prepared.kind), 'lifecycle preparation set has duplicate kinds');
     records.set(prepared.kind, prepared);
   }
+
   requireCurrent(records.has('source_plan'), 'task-source mutation requires a current source plan');
 
   if (requiresSourcePrewriterSecurityReview(work.lifecycle.risk, taskPacket.risk_flags)) {
@@ -1366,6 +1465,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
         ?.observations.filter(
           (observation) => observation.mechanic === 'prewriter_security_gate' && observation.actual.trim().length > 0,
         ) ?? [];
+
     const reviewers = securityReviewers(config, binding.workflow_id);
     const evidence = security[0] && journalItems.get(security[0].evidence_ref);
     requireCurrent(
@@ -1390,6 +1490,7 @@ function validateTaskSourceMutationBinding(input: {
   readonly context: TaskSourceMutationPolicyContext;
 }): string {
   const { repositoryRoot, request, context } = input;
+
   const requestKeys = [
     'schema',
     'action',
@@ -1406,6 +1507,7 @@ function validateTaskSourceMutationBinding(input: {
     'proposed_argv',
     'prepared_record_cas',
   ];
+
   requireCurrent(
     record(request) && exactKeys(request as unknown as Record<string, unknown>, requestKeys),
     'task-source policy request has unexpected fields',
@@ -1485,6 +1587,7 @@ function validateTaskSourceMutationBinding(input: {
     'task-source operation differs from current trusted Host state, scope or identity',
   );
   const prepared = context.preparedOperation;
+
   const preparedBinding = {
     schema: request.schema,
     action: request.action,
@@ -1500,6 +1603,7 @@ function validateTaskSourceMutationBinding(input: {
     source_root: prepared.source_root,
     proposed_argv: prepared.proposed_argv,
   };
+
   const requestBinding = { ...request } as Record<string, unknown>;
   delete requestBinding.prepared_record_cas;
   requireCurrent(
@@ -1510,22 +1614,26 @@ function validateTaskSourceMutationBinding(input: {
   );
   const reference = context.sourceAuthorizationReference;
   const authorization = context.sourceAuthorization;
+
   const authorizationSourceRevision = acceptedSourceAuthorizationRevision(
     work,
     context.journal.state,
     reference,
     context.continuation,
   );
+
   const assignedSourceWriter = (stageId: string): boolean => {
     const stage = context.config.workflows[work.binding.workflow_id]?.stages.find(
       (candidate) => candidate.id === stageId,
     );
+
     return (
       stage?.assignments.some(
         (assignment) => context.config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
       ) === true
     );
   };
+
   const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
     receipt: context.successorReceipt ?? null,
     identity: {
@@ -1540,6 +1648,7 @@ function validateTaskSourceMutationBinding(input: {
     currentConfigDigest: request.config_digest,
     correctionAuthorized: hasFreshCorrectiveGeneration(work, context.journal.state, context.successorReceipt ?? null),
   });
+
   requireCurrent(
     reference.kind === 'execution_approval' &&
       reference.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
@@ -1565,6 +1674,7 @@ function validateTaskSourceMutationBinding(input: {
     'current scoped human Source permission does not authorize this task-source operation',
   );
   validateTaskSourcePlanAndSecurity(context);
+
   return reference.sha256;
 }
 
@@ -1581,6 +1691,7 @@ export async function evaluateTaskSourceMutationPolicy(input: {
   const { repositoryRoot, request, context } = input;
   const requestDigest = canonicalJsonDigest(request);
   const sourceAuthorizationSha256 = validateTaskSourceMutationBinding({ repositoryRoot, request, context });
+
   const { authorization, edictumOperation, edictumEvaluation, preflightEvidenceDigest } =
     await evaluateConfiguredSourcePolicy({
       repositoryRoot,
@@ -1596,11 +1707,13 @@ export async function evaluateTaskSourceMutationPolicy(input: {
         source_authorization_reference: context.sourceAuthorizationReference,
       },
     });
+
   await context.assertCurrent();
   requireCurrent(
     canonicalJsonDigest(request) === requestDigest,
     'task-source policy request changed during evaluation',
   );
+
   return Object.freeze({
     operation_id: request.operation_id,
     request_id: request.request_id,

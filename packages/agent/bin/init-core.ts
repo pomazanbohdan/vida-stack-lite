@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const isBunRuntime = typeof Bun !== 'undefined';
 const executingPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** @type {typeof import('ajv/dist/2020.js').Ajv2020 | null} */
+
 const Ajv2020 = isBunRuntime ? (await import('ajv/dist/2020.js')).Ajv2020 : null;
 const runtimeConfig = isBunRuntime ? await import('../src/config/runtime-config.ts') : null;
 const publicIngress = isBunRuntime ? await import('../src/contracts/public-ingress.ts') : null;
@@ -20,12 +21,19 @@ const productModel = isBunRuntime ? await import('../src/config/product-model.ts
 const cleanInitializationCodec = isBunRuntime ? await import('./consumer-clean-initialization-v2.ts') : null;
 
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
+
 type SafeRepositoryAccess = import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
+
 type SafeRepositoryObservation = import('../src/config/safe-repository-access.ts').SafeRepositoryObservation;
+
 type InitializationReferenceAccess = Pick<SafeRepositoryAccess, 'assertDirectory' | 'fileExists' | 'readText'>;
+
 type RuntimeInitializationReceipt = import('../src/config/initialization-record.ts').RuntimeInitializationReceipt;
+
 type DocumentationPolicy = ReturnType<typeof import('../src/documentation/policy.ts').validateDocumentationPolicy>;
+
 type ProjectMapping = ReturnType<typeof projectMappings>[number];
+
 type RenderedTemplate = {
   template: string;
   template_sha256: string;
@@ -33,10 +41,14 @@ type RenderedTemplate = {
   output_sha256: string;
   content: string;
 };
+
 type TemplateEvidence = Omit<RenderedTemplate, 'content'>;
+
 type CleanInitializationPreservedFile =
   import('./consumer-clean-initialization-v2.ts').ConsumerCleanInitializationOperationV2['preserved'][number];
+
 type InitializationObservation = SafeRepositoryObservation & Pick<SafeRepositoryAccess, 'assertDirectory'>;
+
 type InitializationRequest = {
   readonly projectRoot: string;
   readonly repository: string;
@@ -46,9 +58,11 @@ type InitializationRequest = {
   readonly legacyProjectIdMap?: Readonly<Record<string, string>>;
 };
 // Witnessed clean initialization is the only request surface that may carry an executor model.
+
 type CleanInitializationRequest = InitializationRequest & {
   readonly executorModel?: string;
 };
+
 type InitializationContext = {
   readonly access: SafeRepositoryAccess;
   readonly packageAccess: SafeRepositoryAccess;
@@ -60,6 +74,7 @@ type InitializationContext = {
 /** @template T @param {T | null} module @returns {T} */
 function requireRuntimeModule<T>(module: T | null): T {
   if (module === null) throw new Error('Project initialization requires the pinned Bun runtime.');
+
   return module;
 }
 
@@ -67,13 +82,16 @@ function requireRuntimeModule<T>(module: T | null): T {
 function initializationReceiptPath(): string {
   return requireRuntimeModule(projectPaths).RUNTIME_INITIALIZATION_PATH;
 }
+
 const pendingReceiptPath = '.agent/runtime-initialization.pending.v1.json';
+
 const outputs: readonly (readonly [string, string])[] = [
   ['AGENTS.template.md', 'AGENTS.md'],
   ['AGENT.sidecar.template.md', 'AGENT.sidecar.md'],
   ['agent-runtime.config.template.v1.yaml', 'agent-runtime.config.v1.yaml'],
   ['documentation-policy.template.v1.json', 'docs/agent-instructions/documentation-policy.v1.json'],
 ];
+
 const requiredInstructions = [
   'development-lifecycle.md',
   'agent-allocation.md',
@@ -83,22 +101,28 @@ const requiredInstructions = [
   'knowledge-graph.md',
 ];
 /** @template T @param {readonly T[]} values @param {number} index @param {string} label @returns {T} */
+
 function requireEntry<T>(values: readonly T[], index: number, label: string): T {
   const entry = values[index];
+
   if (entry === undefined) throw new Error(`${label} is missing`);
+
   return entry;
 }
 /** @param {string | Uint8Array} bytes */
+
 const hash = (bytes: string | Uint8Array): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 
 function assertPreservedOutput(access: SafeRepositoryAccess, entry: CleanInitializationPreservedFile): Buffer {
   const identify = access.observeReadOnlyFileIdentity ?? access.observeFileIdentity;
   const capture = access.readVerifiedCaptureBytes;
+
   if (!identify || !capture) throw new Error('Preserved initialization output requires verified file capture');
   const parent = path.posix.dirname(entry.path);
   const parentIdentity = access.directoryIdentity(parent, 'preserved initialization output parent');
   const identity = identify(entry.path, 'preserved initialization output');
   const bytes = capture(entry.path, 'preserved initialization output', 8 * 1024 * 1024);
+
   if (
     identity !== entry.identity ||
     identify(entry.path, 'preserved initialization output') !== entry.identity ||
@@ -107,6 +131,7 @@ function assertPreservedOutput(access: SafeRepositoryAccess, entry: CleanInitial
     access.directoryIdentity(parent, 'preserved initialization output parent') !== parentIdentity
   )
     throw new Error('Preserved initialization output changed: ' + entry.path);
+
   return bytes;
 }
 
@@ -117,15 +142,19 @@ function applyPreservedOutputs(
 ): void {
   const allowed = new Set(['AGENT.sidecar.md', 'AGENTS.md', 'docs/agent-instructions/documentation-policy.v1.json']);
   const byPath = new Map(preserved.map((entry) => [entry.path, entry]));
+
   if (byPath.size !== preserved.length || [...byPath.keys()].some((item) => !allowed.has(item)))
     throw new Error('Unsupported preserved initialization output');
+
   for (const entry of rendered) {
     const before = byPath.get(entry.output);
+
     if (!before) continue;
     const bytes = assertPreservedOutput(access, before);
     entry.content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     entry.output_sha256 = before.sha256;
   }
+
   if ([...byPath.keys()].some((output) => !rendered.some((entry) => entry.output === output)))
     throw new Error('Preserved initialization output is not produced by this runtime');
 }
@@ -134,11 +163,16 @@ function applyPreservedOutputs(
 function render(raw: string, values: Record<string, string>): string {
   const replaceTemplateValue = (_match: string, key: string): string => {
     const descriptor = Object.getOwnPropertyDescriptor(values, key);
+
     if (typeof descriptor?.value !== 'string') throw new Error('Unknown template parameter: ' + key);
+
     return descriptor.value;
   };
+
   const text = raw.replace(/\{\{([A-Z_]+)\}\}/g, replaceTemplateValue);
+
   if (/\{\{|\}\}/.test(text)) throw new Error('Malformed template parameter');
+
   return text;
 }
 
@@ -150,6 +184,7 @@ function withinProject(root: string, relative: string): string {
 /** @param {string} value */
 function configPrefix(value: string): string {
   const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
   return /^[A-Z]/.test(cleaned) ? cleaned : 'P' + cleaned;
 }
 
@@ -159,10 +194,13 @@ function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly Project
     throw new Error('Project mapping expansion requires a legacy neutral template');
   const projectTemplate = config.projects[0];
   const integrationTemplate = config.integrations.providers[0];
+
   if (!projectTemplate || !integrationTemplate) throw new Error('Neutral template must define one project integration');
+
   const projects = mappings.map(({ id: project, root }) => {
     const defaults = structuredClone(projectTemplate);
     const { documents, work_items: workItems } = defaults;
+
     return {
       ...defaults,
       project_id: project,
@@ -199,6 +237,7 @@ function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly Project
       },
     };
   });
+
   const providers = mappings.map(({ id: project }) => ({
       ...structuredClone(integrationTemplate),
       id: `local-${project}`,
@@ -214,6 +253,7 @@ function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly Project
         },
       ]),
     );
+
   return {
     ...structuredClone(config),
     projects,
@@ -228,17 +268,22 @@ function seedArchivedProjectConfiguration(
   archived: AgentRuntimeConfig,
 ): AgentRuntimeConfig {
   const archivedProjects = new Map(archived.projects.map((project) => [project.project_id, project]));
+
   if (archivedProjects.size !== archived.projects.length || archivedProjects.size !== expanded.projects.length)
     throw new Error('Archived initialization configuration project set differs');
+
   const projects = expanded.projects.map((project) => {
     const before = archivedProjects.get(project.project_id);
+
     if (before === undefined) throw new Error('Archived initialization configuration project set differs');
+
     return {
       ...project,
       delivery_group: before.delivery_group,
       ...(before.path_overrides === undefined ? {} : { path_overrides: structuredClone(before.path_overrides) }),
     };
   });
+
   return { ...expanded, integrations: structuredClone(archived.integrations), projects };
 }
 
@@ -262,12 +307,14 @@ function isPackageManifest(value: unknown): value is { readonly name: string } {
 /** @param {string} projectRoot @param {string} bundleRoot */
 function portableBundlePath(projectRoot: string, bundleRoot: string): string {
   const bundle = path.relative(projectRoot, bundleRoot).replaceAll(path.sep, '/');
+
   if (
     !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(bundle) ||
     bundle.split('/').some((part) => !part || part === '..' || part === '.')
   ) {
     return 'vida-agent';
   }
+
   return bundle;
 }
 
@@ -301,6 +348,7 @@ function initializationContext({
   const selectedPackageAccess = requireRuntimeModule(repositoryAccess).requireSafeRepositoryAccess(bundleRoot);
   // Explicit copied bundles remain selected inputs; only the executing package
   // uses its immutable-resource reader. Consumer access keeps its own CAS owner.
+
   const packageAccess: SafeRepositoryAccess =
     bundleRoot === executingPackageRoot
       ? {
@@ -322,14 +370,18 @@ function initializationContext({
         }
       : selectedPackageAccess;
   /** @type {unknown} */
+
   const packageManifest: unknown = JSON.parse(packageAccess.readText('package.json', 'runtime package identity'));
+
   if (!isPackageManifest(packageManifest) || packageManifest.name !== 'vida-agent')
     throw new Error('Runtime package identity differs');
   const canonicalRoot = requireRuntimeModule(workspaceIdentity).canonicalRepositoryRoot(projectRoot);
+
   if (canonicalRoot !== projectRoot)
     throw new Error('Initialization requires an explicit canonical physical project root');
   access.directoryIdentity('.', 'project root');
   packageAccess.assertDirectory('.', 'runtime package');
+
   return { access, packageAccess, bundle, canonicalRoot, selectedProjects };
 }
 
@@ -345,7 +397,9 @@ export function initializationObservationContext(request: {
     mappings: request.projectMappings,
     bundleRoot: executingPackageRoot,
   });
+
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(context.access);
+
   return {
     observation,
     bundle: context.bundle,
@@ -355,6 +409,7 @@ export function initializationObservationContext(request: {
     readPackageBytes: (target: string) => context.packageAccess.readBytes(target, 'executing package resource'),
     readPackageBinding: (paths: readonly string[]): readonly (readonly [string, string])[] => {
       const packageReader = requireRuntimeModule(runtimeConfig);
+
       const observe = (reader: SafeRepositoryAccess) =>
         paths.map(
           (entry) =>
@@ -363,7 +418,9 @@ export function initializationObservationContext(request: {
               hash(packageReader.readRuntimePackageResourceBytes(reader, entry, 'executing package resource')),
             ] as const,
         );
+
       const withRoot = context.packageAccess.readVerifiedCaptureBytes?.withRoot;
+
       return withRoot
         ? withRoot((read) => observe({ ...context.packageAccess, readVerifiedCaptureBytes: read }))
         : observe(context.packageAccess);
@@ -376,6 +433,7 @@ export function initializationObservationContext(request: {
       validateProjectDocumentationPolicy(context.packageAccess, config, content),
     describePolicy: (config: AgentRuntimeConfig, content: string) => {
       const policy = validateProjectDocumentationPolicy(context.packageAccess, config, content);
+
       return {
         policy_sha256: hash(content),
         canonical_roots: [...policy.canonical_roots],
@@ -395,25 +453,33 @@ export function initializationObservationContext(request: {
     ) => {
       const projectedFiles = new Map<string, Buffer>();
       const projectedDirectories = new Set<string>();
+
       for (const move of projection) {
         for (const file of move.files) projectedFiles.set(file.destination, file.bytes);
+
         for (const directory of move.directories)
           projectedDirectories.add(move.newRoot + directory.path.slice(move.oldRoot.length));
       }
+
       const hidden = (value: string) =>
         projection.some(({ oldRoot }) => value === oldRoot || value.startsWith(oldRoot + '/'));
+
       validateGeneratedReferences(
         {
           fileExists: (target, label) =>
             projectedFiles.has(target) || (!hidden(target) && observation.fileExists(target, label)),
           readText: (target, label) => {
             const bytes = projectedFiles.get(target);
+
             if (bytes !== undefined) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+
             if (hidden(target)) throw new Error('Projected source path is unavailable');
+
             return observation.readText(target, label);
           },
           assertDirectory: (target, label) => {
             if (projectedDirectories.has(target)) return;
+
             if (hidden(target)) throw new Error('Projected source directory is unavailable');
             context.access.assertDirectory(target, label);
           },
@@ -425,16 +491,19 @@ export function initializationObservationContext(request: {
     },
     defaultConfig: () => {
       const [template] = requireEntry(outputs, 2, 'Runtime configuration template');
+
       const values = initializationTemplateValues(
         context.bundle,
         request.repository,
         context.selectedProjects,
         '1970-01-01T00:00:00.000Z',
       );
+
       const configReader = requireRuntimeModule(runtimeConfig);
       const content = context.packageAccess.readText(`templates/${template}`, 'initialization template');
       const input = configReader.parseRuntimeConfigYaml(render(content, values));
       const expanded = expandProjectSet(input, context.selectedProjects);
+
       return configReader.parseRuntimeConfigYaml(requireRuntimeModule(yaml).stringify(expanded));
     },
   };
@@ -447,6 +516,7 @@ function existingInitialization(
   const required = [...outputs.map(([, output]) => output), initializationReceiptPath()];
   const existing = required.filter((output) => access.fileExists(output, 'initialization output'));
   const pending = access.fileExists(pendingReceiptPath, 'pending initialization intent');
+
   if (pending || (existing.length > 0 && existing.length < required.length))
     throw new Error(
       JSON.stringify({
@@ -459,6 +529,7 @@ function existingInitialization(
           : 'Complete the project-owned integration files, then use explicit reconciliation.',
       }),
     );
+
   return existing.length
     ? {
         status: 'existing',
@@ -475,6 +546,7 @@ function initializationTemplateValues(
   createdAt: string,
 ): Record<string, string> {
   const { id: firstProject } = requireEntry(selectedProjects, 0, 'Project mapping');
+
   return {
     REPOSITORY: repository,
     REPOSITORY_PREFIX: configPrefix(repository),
@@ -495,9 +567,11 @@ function renderTemplates(
   createdAt = new Date().toISOString(),
 ): RenderedTemplate[] {
   const values = initializationTemplateValues(bundle, repository, selectedProjects, createdAt);
+
   return outputs.map(([template, output]) => {
     const raw = packageAccess.readBytes(`templates/${template}`, 'initialization template');
     const content = render(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw), values);
+
     return {
       template: `templates/${template}`,
       template_sha256: hash(raw),
@@ -520,6 +594,7 @@ function configureRenderedTemplates(
   const templateConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content);
   const expanded = expandProjectSet(templateConfig, selectedProjects);
   const seeded = archivedConfig === undefined ? expanded : seedArchivedProjectConfiguration(expanded, archivedConfig);
+
   let config = request?.productModel
     ? requireRuntimeModule(runtimeConfig).applyProductModelToRuntimeConfig(
         seeded,
@@ -527,8 +602,10 @@ function configureRenderedTemplates(
         request.legacyProjectIdMap === undefined ? {} : { legacy_project_id_map: request.legacyProjectIdMap },
       )
     : seeded;
+
   if (executorModel !== undefined) {
     const executor = config.agents.profiles['executor'];
+
     if (executor === undefined) throw new Error('Executor profile is missing');
     config = requireRuntimeModule(runtimeConfig).validateRuntimeConfig({
       ...config,
@@ -538,8 +615,10 @@ function configureRenderedTemplates(
       },
     });
   }
+
   configTemplate.content = requireRuntimeModule(yaml).stringify(config);
   configTemplate.output_sha256 = hash(configTemplate.content);
+
   return {
     config,
     validatedConfig: requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content),
@@ -552,8 +631,10 @@ function projectDocumentationPolicySchema(packageAccess: SafeRepositoryAccess): 
   const schema: unknown = JSON.parse(
     packageAccess.readText('schemas/documentation-policy.v1.schema.json', 'documentation policy schema'),
   );
+
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema))
     throw new Error('Documentation policy schema is invalid');
+
   return schema;
 }
 
@@ -564,25 +645,32 @@ function validateProjectDocumentationPolicy(
   content: string,
 ): DocumentationPolicy {
   const relative = config.paths.defaults.documentation_policy_path;
+
   if (relative !== requireEntry(outputs, 3, 'Documentation policy output')[1])
     throw new Error('Generated documentation policy path differs from the configured default');
   const schema = projectDocumentationPolicySchema(packageAccess);
+
   const selectedSchemaValidator = new (requireRuntimeModule(Ajv2020))({
     strict: true,
     allErrors: true,
     formats: { 'date-time': true },
   }).compile(schema);
   /** @type {unknown} */
+
   let value: unknown;
+
   try {
     value = JSON.parse(content);
   } catch {
     throw new Error('Documentation policy is not JSON');
   }
+
   if (!selectedSchemaValidator(value)) throw new Error('Documentation policy does not satisfy selected v1 schema');
   const policy = requireRuntimeModule(documentationPolicy).validateDocumentationPolicy(value, relative);
+
   if (![config.config_id, config.repository.repository_id].includes(policy.project_id))
     throw new Error('Documentation policy identity differs from the configured repository');
+
   return policy;
 }
 
@@ -608,6 +696,7 @@ function validateGeneratedBindings(
   ) {
     throw new Error('Generated configuration does not match the requested repository, projects and bundle');
   }
+
   if (validatedConfig.repository.policy !== 'AGENTS.md' || validatedConfig.repository.sidecar !== 'AGENT.sidecar.md') {
     throw new Error('Generated configuration must use the fixed project integration files');
   }
@@ -623,6 +712,7 @@ function validateExistingBindings(
   const configured = validatedConfig.projects
     .map((entry) => ({ id: entry.project_id, root: entry.project_root }))
     .sort((left, right) => left.id.localeCompare(right.id));
+
   if (
     validatedConfig.runtime.bundle !== bundle ||
     validatedConfig.repository.repository_id !== repository ||
@@ -650,6 +740,7 @@ function requireConfiguredDirectories(
       });
     }
   }
+
   for (const instruction of requiredInstructions)
     packageAccess.readText(`instructions/${instruction}`, 'configured runtime instruction');
 }
@@ -661,10 +752,12 @@ function requireConfiguredMarkers(
   rendered: readonly RenderedTemplate[],
 ): Set<string> {
   const generatedPaths = new Set(rendered.map((entry) => entry.output));
+
   for (const marker of validatedConfig.repository.root_markers) {
     if (!generatedPaths.has(marker) && !access.fileExists(marker, 'configured root marker'))
       throw new Error('Missing configured root marker');
   }
+
   return generatedPaths;
 }
 
@@ -678,6 +771,7 @@ function requireConfiguredKnowledge(
   for (const source of validatedConfig.knowledge.sources.filter((entry) => entry.kind === 'local')) {
     if (!generatedPaths.has(source.location)) {
       const prefix = validatedConfig.runtime.bundle + '/';
+
       if (source.location.startsWith(prefix))
         packageAccess.readText(source.location.slice(prefix.length), 'configured package source');
       else access.readText(source.location, 'configured local source');
@@ -747,7 +841,9 @@ function existingOutputEvidence(
   return outputs.map(([template, output]) => {
     const templateBytes = packageAccess.readBytes(`templates/${template}`, 'initialization template');
     const outputBytes = access.readBytes(output, 'existing project integration file');
+
     if (outputBytes.length === 0) throw new Error(`Existing project integration file is empty: ${output}`);
+
     return {
       template: `templates/${template}`,
       template_sha256: hash(templateBytes),
@@ -768,6 +864,7 @@ function requireUnchangedExistingOutputs(
     if (hash(access.readBytes(entry.output, 'existing project integration file')) !== entry.output_sha256)
       throw new Error(`Project integration file changed during reconciliation: ${entry.output}`);
   }
+
   if (
     requireRuntimeModule(runtimeConfig).runtimeConfigDigest(
       requireRuntimeModule(runtimeConfig).loadRuntimeConfig(projectRoot),
@@ -788,10 +885,12 @@ function validateExistingReceipt(
   preparedIntent?: string,
 ): RuntimeInitializationReceipt {
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
+
   const receipt = validateReceipt(
     rawSchema,
     JSON.parse(access.readText(initializationReceiptPath(), 'existing initialization receipt')),
   );
+
   const config = preparedIntent
     ? readPreparedInitializationConfig(
         access,
@@ -802,8 +901,10 @@ function validateExistingReceipt(
         selectedProjects,
       )
     : readInitializationConfig(projectRoot);
+
   validateExistingBindings(config, bundle, repository, selectedProjects);
   const evidence = existingOutputEvidence(access, packageAccess);
+
   if (
     receipt.workspace_id !== requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(repository, canonicalRoot) ||
     receipt.repository_id !== repository ||
@@ -814,6 +915,7 @@ function validateExistingReceipt(
     JSON.stringify(receipt.templates) !== JSON.stringify(evidence)
   )
     throw new Error('Existing initialization receipt differs; reconciliation cannot replace it');
+
   return receipt;
 }
 
@@ -827,13 +929,17 @@ function readPreparedInitializationConfig(
 ): AgentRuntimeConfig {
   const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
   const expected = intent.templates.find((entry) => entry.output === configPath);
+
   if (!expected) throw new Error('Prepared initialization has no runtime configuration evidence');
   const bytes = access.readBytes(configPath, 'prepared runtime configuration');
+
   if (hash(bytes) !== expected.output_sha256) throw new Error('Prepared runtime configuration bytes differ');
   const config = requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(bytes, projectRoot);
+
   if (requireRuntimeModule(runtimeConfig).runtimeConfigDigest(config) !== intent.config_digest)
     throw new Error('Prepared runtime configuration digest differs');
   validateExistingBindings(config, bundle, repository, selectedProjects);
+
   return config;
 }
 
@@ -873,6 +979,7 @@ function preparePendingInitialization(
   const pendingBytes = access.readBytes(pendingReceiptPath, 'pending initialization intent');
   /** @type {unknown} */
   const parsedIntent: unknown = JSON.parse(pendingBytes.toString('utf8'));
+
   if (
     typeof parsedIntent === 'object' &&
     parsedIntent !== null &&
@@ -883,21 +990,25 @@ function preparePendingInitialization(
     throw new Error('Pending consumer configuration requires its own recovery');
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
   const intent = validateReceipt(rawSchema, parsedIntent);
+
   if (preparedResume) {
     if (!pendingBytes.equals(Buffer.from(preparedResume.intent)))
       throw new Error('Prepared initialization resume context differs from witnessed intent');
   } else if (intent.provenance !== 'generated' || intent.workspace_binding_status !== 'pending') {
     throw new Error('Pending initialization intent is not a generated recovery intent');
   }
+
   if (intent.workspace_binding_status !== 'pending')
     throw new Error('Pending initialization intent has no pending workspace binding');
   let rendered: readonly RenderedTemplate[];
   let validatedConfig: AgentRuntimeConfig;
+
   if (preparedResume) {
     ({ rendered, validatedConfig } = preparedResume);
   } else {
     const templates = renderTemplates(packageAccess, bundle, repository, selectedProjects, intent.created_at);
     const configured = configureRenderedTemplates(templates, selectedProjects, productRequest);
+
     const planned = buildReceipt(
       packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema'),
       bundle,
@@ -908,11 +1019,13 @@ function preparePendingInitialization(
       'generated',
       intent.created_at,
     );
+
     if (JSON.stringify(intent) !== JSON.stringify(planned))
       throw new Error('Pending initialization intent differs from the requested identity or current templates');
     rendered = templates;
     validatedConfig = configured.validatedConfig;
   }
+
   if (access.fileExists(initializationReceiptPath(), 'initialization receipt')) {
     const receipt = validateExistingReceipt(
       access,
@@ -924,6 +1037,7 @@ function preparePendingInitialization(
       packageAccess,
       preparedResume?.intent,
     );
+
     if (
       preparedResume &&
       !access
@@ -931,19 +1045,26 @@ function preparePendingInitialization(
         .equals(Buffer.from(preparedResume.intent))
     )
       throw new Error('Existing initialization receipt differs from witnessed prepared intent');
+
     if (receipt.created_at !== intent.created_at)
       throw new Error('Canonical receipt belongs to a different initialization operation');
+
     return { pendingBytes, intent, rawSchema, rendered, existing: [], existingReceipt: receipt };
   }
+
   const existing = rendered
     .filter((entry) => access.fileExists(entry.output, 'initialization output'))
     .map((entry) => {
       const bytes = access.readBytes(entry.output, 'existing initialization output');
+
       if (!bytes.length || (entry.output === 'AGENTS.md' && hash(bytes) !== entry.output_sha256))
         throw new Error('Managed AGENTS or empty owner output requires explicit diff resolution');
+
       return { output: entry.output, output_sha256: hash(bytes) };
     });
+
   const missing = rendered.filter((entry) => !existing.some((before) => before.output === entry.output));
+
   const effectiveConfig = access.fileExists(
     requireEntry(outputs, 2, 'Runtime configuration output')[1],
     'owner runtime configuration',
@@ -961,14 +1082,18 @@ function preparePendingInitialization(
         ? requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForInitializationRecovery(access, missing)
         : readInitializationConfig(canonicalRoot)
     : validatedConfig;
+
   validateExistingBindings(effectiveConfig, bundle, repository, selectedProjects);
   const policyTemplate = requireEntry(rendered, 3, 'Documentation policy template');
   const policyOutput = requireEntry(outputs, 3, 'Documentation policy output')[1];
+
   const policy = access.fileExists(policyOutput, 'owner documentation policy')
     ? access.readText(policyOutput, 'owner documentation policy')
     : policyTemplate.content;
+
   validateProjectDocumentationPolicy(packageAccess, effectiveConfig, policy);
   validateGeneratedReferences(access, effectiveConfig, missing, packageAccess);
+
   return { pendingBytes, intent, rawSchema, rendered, existing, existingReceipt: null };
 }
 
@@ -985,6 +1110,7 @@ async function resumePendingInitialization(
   productRequest?: InitializationRequest,
 ): Promise<{ status: string; receipt: string; config_digest: string }> {
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+
   const { pendingBytes, intent, rawSchema, rendered, existing, existingReceipt } = preparePendingInitialization(
     { ...observation, assertDirectory: access.assertDirectory },
     bundle,
@@ -995,42 +1121,55 @@ async function resumePendingInitialization(
     preparedResume,
     productRequest,
   );
+
   if (existingReceipt) {
     await archivePendingIntent(access, pendingBytes, intent, assertActive);
+
     return {
       status: 'resumed_initialization',
       receipt: initializationReceiptPath(),
       config_digest: existingReceipt.config_digest,
     };
   }
+
   const requireUnchanged = () => {
     if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
       throw new Error('Pending initialization intent changed during resume');
+
     for (const entry of existing)
       if (hash(access.readBytes(entry.output, 'owner initialization output')) !== entry.output_sha256)
         throw new Error('Owner initialization output changed during resume: ' + entry.output);
   };
+
   assertActive();
   const creator = await access.prepareExclusiveCreation();
+
   for (const entry of rendered) {
     assertActive();
     requireUnchanged();
+
     if (existing.some((before) => before.output === entry.output)) continue;
+
     if (entry.output === requireEntry(outputs, 3, 'Documentation policy output')[1]) {
       await creator.ensureDirectory('docs', 'documentation directory');
       assertActive();
       await creator.ensureDirectory('docs/agent-instructions', 'documentation policy directory');
     }
+
     assertActive();
     await creator.writeExclusive(entry.output, entry.content, 'known missing initialization output');
     existing.push({ output: entry.output, output_sha256: entry.output_sha256 });
   }
+
   const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
+
   const installed = requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(
     access.readBytes(configPath, 'newly initialized runtime configuration'),
     projectRoot,
   );
+
   const evidence = existingOutputEvidence(access, packageAccess);
+
   const provenance = preparedResume
     ? preparedResume.receipt.provenance
     : evidence.every(
@@ -1040,6 +1179,7 @@ async function resumePendingInitialization(
         )
       ? 'generated'
       : 'adopted_existing';
+
   const receipt = buildReceipt(
     packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema'),
     bundle,
@@ -1050,6 +1190,7 @@ async function resumePendingInitialization(
     provenance,
     intent.created_at,
   );
+
   if (preparedResume && JSON.stringify(receipt, null, 2) + '\n' !== preparedResume.intent)
     throw new Error('Completed initialization receipt differs from witnessed prepared intent');
   validateReceipt(rawSchema, receipt);
@@ -1061,6 +1202,7 @@ async function resumePendingInitialization(
     'initialization receipt',
   );
   await archivePendingIntent(access, pendingBytes, intent, assertActive);
+
   return {
     status: 'resumed_initialization',
     receipt: initializationReceiptPath(),
@@ -1081,16 +1223,19 @@ function prepareExistingReconciliation(
   const present = outputs
     .map(([, output]) => output)
     .filter((output) => access.fileExists(output, 'existing project integration file'));
+
   if (productRequest?.productModel) {
     const actual = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(
       readInitializationConfig(projectRoot),
     );
+
     if (
       requireRuntimeModule(publicIngress).canonicalJsonDigest(actual ?? null) !==
       requireRuntimeModule(publicIngress).canonicalJsonDigest(productRequest.productModel)
     )
       throw new Error('Existing product model differs from initialization request');
   }
+
   if (access.fileExists(initializationReceiptPath(), 'initialization receipt')) {
     const receipt = validateExistingReceipt(
       access,
@@ -1101,8 +1246,10 @@ function prepareExistingReconciliation(
       selectedProjects,
       packageAccess,
     );
+
     return { receipt, existing: true, evidence: [] };
   }
+
   if (present.length !== outputs.length)
     throw new Error('Reconciliation requires all existing project integration files');
   const validatedConfig = readInitializationConfig(projectRoot);
@@ -1115,6 +1262,7 @@ function prepareExistingReconciliation(
   validateGeneratedReferences(access, validatedConfig, [], packageAccess);
   const evidence = existingOutputEvidence(access, packageAccess);
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
+
   const receipt = buildReceipt(
     rawSchema,
     bundle,
@@ -1124,7 +1272,9 @@ function prepareExistingReconciliation(
     evidence,
     'adopted_existing',
   );
+
   validateReceipt(rawSchema, receipt);
+
   return { receipt, existing: false, evidence };
 }
 
@@ -1140,6 +1290,7 @@ async function reconcileExistingInitialization(
   productRequest?: InitializationRequest,
 ): Promise<{ status: string; receipt: string; config_digest: string }> {
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+
   if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
     return resumePendingInitialization(
       access,
@@ -1153,6 +1304,7 @@ async function reconcileExistingInitialization(
       undefined,
       productRequest,
     );
+
   const { receipt, existing, evidence } = prepareExistingReconciliation(
     { ...observation, assertDirectory: access.assertDirectory },
     projectRoot,
@@ -1163,6 +1315,7 @@ async function reconcileExistingInitialization(
     packageAccess,
     productRequest,
   );
+
   if (existing)
     return { status: 'existing', receipt: initializationReceiptPath(), config_digest: receipt.config_digest };
   assertActive();
@@ -1176,6 +1329,7 @@ async function reconcileExistingInitialization(
     JSON.stringify(receipt, null, 2) + '\n',
     'initialization receipt',
   );
+
   return { status: 'reconciled_existing', receipt: initializationReceiptPath(), config_digest: receipt.config_digest };
 }
 
@@ -1211,14 +1365,17 @@ async function publishInitialization(
   await creator.writeExclusive(pendingReceiptPath, intent, 'pending initialization intent');
   reportCleanInitializationPhase('publish-pending-receipt', startedAt);
   const preservedPaths = new Set(preserved.map((entry) => entry.path));
+
   for (const entry of rendered) {
     if (preservedPaths.has(entry.output)) continue;
+
     if (entry.output === requireEntry(outputs, 3, 'Documentation policy output')[1]) {
       assertActive();
       await creator.ensureDirectory('docs', 'documentation directory');
       assertActive();
       await creator.ensureDirectory('docs/agent-instructions', 'documentation policy directory');
     }
+
     assertActive();
     reportCleanInitializationPhase('publish-output-write-start', startedAt, {
       output: entry.output,
@@ -1227,21 +1384,25 @@ async function publishInitialization(
     await creator.writeExclusive(entry.output, entry.content, 'project integration file');
     reportCleanInitializationPhase('publish-output-write-complete', startedAt, { output: entry.output });
   }
+
   reportCleanInitializationPhase('publish-rendered-files', startedAt, {
     output_count: rendered.length,
     output_bytes: rendered.reduce((total, entry) => total + Buffer.byteLength(entry.content, 'utf8'), 0),
   });
   assertActive();
   const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
+
   const installed = requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(
     access.readBytes(configPath, 'newly initialized runtime configuration'),
     projectRoot,
   );
+
   if (requireRuntimeModule(runtimeConfig).runtimeConfigDigest(installed) !== receipt.config_digest)
     throw new Error('Project configuration changed during initialization');
   reportCleanInitializationPhase('publish-config-readback', startedAt);
   assertActive();
   const pendingBytes = Buffer.from(intent);
+
   if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
     throw new Error('Pending initialization intent changed before receipt publication');
   assertActive();
@@ -1249,6 +1410,7 @@ async function publishInitialization(
   reportCleanInitializationPhase('publish-terminal-receipt', startedAt);
   await archivePendingIntent(access, pendingBytes, receipt, assertActive);
   reportCleanInitializationPhase('publish-archive-pending', startedAt);
+
   return {
     status: 'initialized',
     receipt: initializationReceiptPath(),
@@ -1266,6 +1428,7 @@ function prepareNewInitialization(
 } {
   const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+
   if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
     preparePendingInitialization(
       { ...observation, assertDirectory: access.assertDirectory },
@@ -1278,7 +1441,9 @@ function prepareNewInitialization(
       request,
     );
   const existing = existingInitialization(observation);
+
   if (existing) return { existing };
+
   return { existing: null, ...renderFreshInitialization(request, context, new Date().toISOString()) };
 }
 
@@ -1296,6 +1461,7 @@ function renderFreshInitialization(
   const rendered = renderTemplates(packageAccess, bundle, request.repository, selectedProjects, createdAt);
   reportCleanInitializationPhase('render-templates', startedAt, { output_count: rendered.length });
   applyPreservedOutputs(access, rendered, preserved);
+
   const { config, validatedConfig } = configureRenderedTemplates(
     rendered,
     selectedProjects,
@@ -1303,6 +1469,7 @@ function renderFreshInitialization(
     executorModel,
     archivedConfig,
   );
+
   reportCleanInitializationPhase('render-configure', startedAt);
   validateGeneratedBindings(validatedConfig, bundle, request.repository, selectedProjects);
   reportCleanInitializationPhase('render-bindings', startedAt);
@@ -1320,6 +1487,7 @@ function renderFreshInitialization(
   );
   reportCleanInitializationPhase('render-references', startedAt);
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
+
   const receipt = buildReceipt(
     rawSchema,
     bundle,
@@ -1330,8 +1498,10 @@ function renderFreshInitialization(
     preserved.length === 0 ? 'generated' : 'adopted_existing',
     createdAt,
   );
+
   validateReceipt(rawSchema, receipt);
   reportCleanInitializationPhase('render-receipt', startedAt);
+
   return { rendered, receipt, validatedConfig };
 }
 
@@ -1342,6 +1512,7 @@ async function initializeProjectUnderAdmission(
 ): Promise<{ status: string; receipt?: string; config_digest?: string; existing?: string[]; next_action?: string }> {
   const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
   assertActive();
+
   if (request.reconcileExisting)
     return reconcileExistingInitialization(
       access,
@@ -1355,12 +1526,16 @@ async function initializeProjectUnderAdmission(
       request,
     );
   const prepared = prepareNewInitialization(request, context);
+
   if (prepared.existing) return prepared.existing;
+
   if (!prepared.rendered || !prepared.receipt) throw new Error('Initialization preparation is incomplete');
+
   return publishInitialization(access, request.projectRoot, prepared.rendered, prepared.receipt, assertActive);
 }
 
 type InitConfigAdmissionProof = import('../src/config/storage-read-admission.ts').InitConfigAdmissionProof;
+
 export type PreparedInitialization = Readonly<{
   intent: string;
   rootIdentity: string;
@@ -1379,14 +1554,18 @@ type ExactPreparedResumeContext = Readonly<{
 
 function snapshotInitializationRequest(input: InitializationRequest): InitializationRequest {
   const { projectRoot, repository, projectMappings: mappings, reconcileExisting } = input;
+
   const model =
     input.productModel === undefined
       ? undefined
       : requireRuntimeModule(productModel).productModelSchema.parse(input.productModel);
+
   if (input.legacyProjectIdMap !== undefined && model === undefined)
     throw new Error('Legacy project identity mapping requires a complete product model');
+
   if (model) {
     const rootsById = new Map(projectMappings(mappings).map(({ id, root }) => [id, root]));
+
     if (
       model.repository.repository_id !== repository ||
       model.projects.length !== rootsById.size ||
@@ -1394,6 +1573,7 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
     )
       throw new Error('Initialization product model differs from explicit project mappings');
   }
+
   return Object.freeze({
     projectRoot,
     repository,
@@ -1408,14 +1588,18 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
 
 function snapshotCleanInitializationRequest(input: CleanInitializationRequest): CleanInitializationRequest {
   const snapshot = snapshotInitializationRequest(input);
+
   if (input.executorModel === undefined) return snapshot;
+
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(input.executorModel))
     throw new Error('Executor model is not a supported scalar');
+
   return Object.freeze({ ...snapshot, executorModel: input.executorModel });
 }
 
 function snapshotPreparedInitialization(input: PreparedInitialization): PreparedInitialization {
   const { intent, rootIdentity, bundleIdentity, projectIdentities, resourceDigest, preserved = [] } = input;
+
   return Object.freeze({
     intent,
     rootIdentity,
@@ -1448,6 +1632,7 @@ export function captureInitializationRuntimeBinding(): Readonly<{
   const packageAccess = packageReader.runtimePackageAccess();
   const livePackage = requireRuntimeModule(repositoryAccess).requireSafeRepositoryAccess(executingPackageRoot);
   const liveObservation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(livePackage);
+
   const resources = [
     'package.json',
     'schemas/runtime-initialization.v1.schema.json',
@@ -1455,23 +1640,30 @@ export function captureInitializationRuntimeBinding(): Readonly<{
     ...outputs.map(([template]) => `templates/${template}`),
     ...requiredInstructions.map((instruction) => `instructions/${instruction}`),
   ];
+
   let manifestBytes: Buffer | undefined;
+
   const resourceDigest = hash(
     JSON.stringify(
       resources.map((name) => {
         const fresh = liveObservation.readBytes(name, 'live initialization resource');
         const digest = hash(fresh);
+
         if (
           digest !== hash(packageReader.readRuntimePackageResourceBytes(packageAccess, name, 'initialization resource'))
         )
           throw new Error('Executing initialization resource changed');
+
         if (name === 'package.json') manifestBytes = fresh;
+
         return [name, digest];
       }),
     ),
   );
+
   if (!manifestBytes) throw new Error('Executing initialization manifest is missing');
   const manifest: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
+
   if (
     !isPackageManifest(manifest) ||
     manifest.name !== 'vida-agent' ||
@@ -1480,6 +1672,7 @@ export function captureInitializationRuntimeBinding(): Readonly<{
     !manifest.version
   )
     throw new Error('Executing initialization package version is invalid');
+
   return Object.freeze({
     version: manifest.version,
     bundle_identity: livePackage.directoryIdentity('.', 'runtime package'),
@@ -1495,12 +1688,14 @@ function preparedInputs(
   archivedConfig?: AgentRuntimeConfig | null,
 ): PreparedInitialization {
   if (request.reconcileExisting) throw new Error('Prepared initialization requires a fresh request');
+
   const context = initializationContext({
     projectRoot: request.projectRoot,
     repository: request.repository,
     mappings: request.projectMappings,
     bundleRoot: executingPackageRoot,
   });
+
   const { receipt } = renderFreshInitialization(
     request,
     context,
@@ -1509,7 +1704,9 @@ function preparedInputs(
     request.executorModel,
     archivedConfig ?? undefined,
   );
+
   const bindings = preparedInitializationBindings(context, preserved);
+
   return Object.freeze({ intent: JSON.stringify(receipt, null, 2) + '\n', ...bindings });
 }
 
@@ -1518,14 +1715,19 @@ function preparedInitializationBindings(
   preserved: readonly CleanInitializationPreservedFile[],
 ): Omit<PreparedInitialization, 'intent'> {
   const runtime = captureInitializationRuntimeBinding();
+
   const projectIdentities = context.selectedProjects.map(({ id, root }) =>
     JSON.stringify([id, root, context.access.directoryIdentity(root, 'configured project root')]),
   );
+
   const rootIdentity = context.access.directoryIdentity('.', 'project root');
+
   const bundleIdentity = requireRuntimeModule(repositoryAccess)
     .requireSafeRepositoryAccess(executingPackageRoot)
     .directoryIdentity('.', 'runtime package');
+
   if (bundleIdentity !== runtime.bundle_identity) throw new Error('Executing initialization package changed');
+
   return Object.freeze({
     rootIdentity,
     bundleIdentity,
@@ -1554,17 +1756,23 @@ function assertCleanWitness(
 ): CleanInitializationWitness {
   if (!/^[a-f0-9]{64}$/u.test(expectedHash)) throw new Error('Invalid clean pending witness');
   const pendingPath = requireRuntimeModule(projectPaths).CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH;
+
   const readPending = (current: SafeRepositoryObservation) =>
     current.readBytes(pendingPath, 'clean initialization intent');
+
   const bytes = readPending(access);
+
   const assertPendingUnchanged = (current: SafeRepositoryObservation) => {
     if (!readPending(current).equals(bytes)) throw new Error('Clean initialization pending witness differs');
   };
+
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+
   if (hash(bytes) !== expectedHash || typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Clean initialization pending witness differs');
   const record = value as Record<string, unknown>;
   const workspace = requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(request.repository, request.projectRoot);
+
   if (
     record.schema === 'ConsumerCleanInitializationOperation/v1' &&
     record.version === 1 &&
@@ -1577,6 +1785,7 @@ function assertCleanWitness(
   )
     return { archivedConfig: null, preserved: [], assertUnchanged: assertPendingUnchanged };
   const operationRequest = record.request;
+
   if (
     record.schema === 'ConsumerCleanInitializationOperation/v2' &&
     record.version === 2 &&
@@ -1596,30 +1805,38 @@ function assertCleanWitness(
     const preserved = record.preserved as readonly CleanInitializationPreservedFile[];
     const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
     const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
+
     const readArchive = (current: SafeRepositoryObservation): Buffer | undefined => {
       if (original === undefined || move === undefined || move.state !== 'completed') return undefined;
       const bytes = current.readBytes(move.target, 'archived initialization configuration witness');
+
       if (bytes.length !== original.size || hash(bytes) !== original.sha256)
         throw new Error('Archived initialization configuration witness changed');
+
       return bytes;
     };
+
     const archived = readArchive(access);
+
     const archivedConfig =
       archived === undefined
         ? null
         : requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(
             new TextDecoder('utf-8', { fatal: true }).decode(archived),
           );
+
     if (request.productModel !== undefined) {
       if (archivedConfig === null)
         throw new Error('Product initialization requires the completed original configuration archive');
       const model = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(archivedConfig);
+
       if (
         requireRuntimeModule(publicIngress).canonicalJsonDigest(model ?? null) !==
         requireRuntimeModule(publicIngress).canonicalJsonDigest(request.productModel)
       )
         throw new Error('Product initialization differs from the clean operation configuration');
     }
+
     const witness: CleanInitializationWitness = {
       archivedConfig,
       preserved,
@@ -1628,8 +1845,10 @@ function assertCleanWitness(
         readArchive(current);
       },
     };
+
     if (!expectedPrepared && operation.phase === 'archive_complete') return witness;
     const stored = operation.prepared;
+
     if (
       expectedPrepared &&
       (operation.phase === 'complete' ||
@@ -1644,6 +1863,7 @@ function assertCleanWitness(
     )
       return witness;
   }
+
   throw new Error('Clean initialization pending witness differs');
 }
 
@@ -1655,23 +1875,30 @@ export function prepareInitializationUnderAdmission(
 ): PreparedInitialization {
   const request = snapshotCleanInitializationRequest(inputRequest);
   assertPreparedAdmission(proof, request);
+
   const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(
     requireRuntimeModule(repositoryAccess).requireSafeRepositoryAccess(request.projectRoot),
   );
+
   const { archivedConfig, preserved, assertUnchanged } = assertCleanWitness(access, cleanPendingHash, request);
+
   if (access.fileExists(pendingReceiptPath, 'pending initialization intent'))
     throw new Error('Legacy initialization intent already exists');
   const preservedPaths = new Set(preserved.map((entry) => entry.path));
+
   for (const [, output] of outputs)
     if (access.fileExists(output, 'initialization output') && !preservedPaths.has(output))
       throw new Error('Fresh initialization output already exists');
+
   if (access.fileExists(initializationReceiptPath(), 'initialization receipt'))
     throw new Error('Fresh initialization receipt already exists');
   const prepared = preparedInputs(request, new Date().toISOString(), preserved, archivedConfig);
   assertPreparedAdmission(proof, request);
   assertUnchanged(access);
+
   if (access.fileExists(pendingReceiptPath, 'pending initialization intent'))
     throw new Error('Clean initialization pending witness changed');
+
   return prepared;
 }
 
@@ -1685,9 +1912,11 @@ export async function finishPreparedInitializationUnderAdmission(
   const phaseStartedAt = performance.now();
   const request = snapshotCleanInitializationRequest(inputRequest);
   assertPreparedAdmission(proof, request);
+
   if (request.reconcileExisting) throw new Error('Prepared initialization requires a fresh request');
   const prepared = snapshotPreparedInitialization(inputPrepared);
   const parsed: unknown = JSON.parse(prepared.intent);
+
   if (
     typeof parsed !== 'object' ||
     parsed === null ||
@@ -1696,23 +1925,28 @@ export async function finishPreparedInitializationUnderAdmission(
   )
     throw new Error('Invalid prepared initialization intent');
   const createdAt = parsed.created_at;
+
   const context = initializationContext({
     projectRoot: request.projectRoot,
     repository: request.repository,
     mappings: request.projectMappings,
     bundleRoot: executingPackageRoot,
   });
+
   const beforeRendering = {
     ...preparedInitializationBindings(context, prepared.preserved ?? []),
     intent: prepared.intent,
   };
+
   if (!samePreparedInitialization(beforeRendering, prepared)) throw new Error('Prepared initialization inputs changed');
+
   const witness = assertCleanWitness(
     requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(context.access),
     cleanPendingHash,
     request,
     prepared,
   );
+
   const regenerated = renderFreshInitialization(
     request,
     context,
@@ -1721,24 +1955,31 @@ export async function finishPreparedInitializationUnderAdmission(
     request.executorModel,
     witness.archivedConfig ?? undefined,
   );
+
   const expectedIntent = JSON.stringify(regenerated.receipt, null, 2) + '\n';
+
   if (expectedIntent !== prepared.intent) throw new Error('Prepared initialization inputs changed');
   const intentBytes = Buffer.from(expectedIntent);
+
   const assertCurrent = () => {
     assertPreparedAdmission(proof, request);
+
     const currentContext = initializationContext({
       projectRoot: request.projectRoot,
       repository: request.repository,
       mappings: request.projectMappings,
       bundleRoot: executingPackageRoot,
     });
+
     const current = {
       ...preparedInitializationBindings(currentContext, prepared.preserved ?? []),
       intent: expectedIntent,
     };
+
     if (!samePreparedInitialization(current, prepared)) throw new Error('Prepared initialization inputs changed');
     const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(currentContext.access);
     witness.assertUnchanged(access);
+
     for (const entry of prepared.preserved ?? []) assertPreservedOutput(currentContext.access, entry);
     validateGeneratedReferences(
       { ...access, assertDirectory: currentContext.access.assertDirectory },
@@ -1746,26 +1987,31 @@ export async function finishPreparedInitializationUnderAdmission(
       regenerated.rendered,
       currentContext.packageAccess,
     );
+
     for (const entry of regenerated.receipt.templates)
       if (
         access.fileExists(entry.output, 'initialization output') &&
         hash(access.readBytes(entry.output, 'initialization output')) !== entry.output_sha256
       )
         throw new Error('Prepared initialization output differs');
+
     if (
       access.fileExists(initializationReceiptPath(), 'initialization receipt') &&
       !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(intentBytes)
     )
       throw new Error('Prepared initialization receipt differs');
   };
+
   assertCurrent();
   reportCleanInitializationPhase('finish-initial-current', phaseStartedAt);
   reportCleanInitializationPhase('finish-context', phaseStartedAt);
   const access = context.access;
+
   if (!access.fileExists(pendingReceiptPath, 'pending initialization intent')) {
     const archive = `.agent/initialization-provenance/${parsed.created_at.replace(/[^0-9]/g, '')}.v1.json`;
     const hasArchive = access.fileExists(archive, 'archived initialization intent');
     const hasReceipt = access.fileExists(initializationReceiptPath(), 'initialization receipt');
+
     if (hasArchive || hasReceipt) {
       if (
         !hasArchive ||
@@ -1775,6 +2021,7 @@ export async function finishPreparedInitializationUnderAdmission(
       )
         throw new Error('Prepared initialization completion is unknown');
       const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+
       const receipt = validateExistingReceipt(
         { ...observation, assertDirectory: access.assertDirectory },
         request.projectRoot,
@@ -1785,7 +2032,9 @@ export async function finishPreparedInitializationUnderAdmission(
         context.packageAccess,
         prepared.intent,
       );
+
       assertCurrent();
+
       return {
         status: 'already_completed',
         receipt: initializationReceiptPath(),
@@ -1795,10 +2044,12 @@ export async function finishPreparedInitializationUnderAdmission(
 
     reportCleanInitializationPhase('finish-render', phaseStartedAt, { output_count: regenerated.rendered.length });
     const preservedPaths = new Set((prepared.preserved ?? []).map((entry) => entry.path));
+
     for (const entry of regenerated.rendered)
       if (access.fileExists(entry.output, 'initialization output') && !preservedPaths.has(entry.output))
         throw new Error('Unjournaled initialization output appeared before prepared publication');
     assertCurrent();
+
     const result = await publishInitialization(
       access,
       request.projectRoot,
@@ -1807,15 +2058,20 @@ export async function finishPreparedInitializationUnderAdmission(
       assertCurrent,
       prepared.preserved ?? [],
     );
+
     reportCleanInitializationPhase('finish-publish', phaseStartedAt);
+
     return result;
   }
+
   if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(intentBytes))
     throw new Error('Pending initialization intent differs from prepared bytes');
   const preparedResume: ExactPreparedResumeContext = Object.freeze({ intent: expectedIntent, ...regenerated });
   const archive = `.agent/initialization-provenance/${parsed.created_at.replace(/[^0-9]/g, '')}.v1.json`;
+
   if (access.fileExists(archive, 'archived initialization intent'))
     throw new Error('Pending and archived initialization intents conflict');
+
   const result = await resumePendingInitialization(
     access,
     request.projectRoot,
@@ -1827,7 +2083,9 @@ export async function finishPreparedInitializationUnderAdmission(
     assertCurrent,
     preparedResume,
   );
+
   assertCurrent();
+
   return result;
 }
 
@@ -1838,17 +2096,21 @@ export async function initializeProjectFromBundle(
 ): Promise<{ status: string; receipt?: string; config_digest?: string; existing?: string[]; next_action?: string }> {
   if ('executorModel' in inputRequest) throw new Error('Executor model requires a witnessed clean initialization');
   const request = snapshotInitializationRequest(inputRequest);
+
   const initial = initializationContext({
     projectRoot: request.projectRoot,
     repository: request.repository,
     mappings: request.projectMappings,
     bundleRoot,
   });
+
   requireRuntimeModule(projectPaths).assertConsumerCleanInitializationInactive(
     requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access),
   );
+
   if (request.reconcileExisting) {
     const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access);
+
     if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
       preparePendingInitialization(
         { ...observation, assertDirectory: initial.access.assertDirectory },
@@ -1871,6 +2133,7 @@ export async function initializeProjectFromBundle(
         initial.packageAccess,
         request,
       );
+
       if (prepared.existing)
         return {
           status: 'existing',
@@ -1880,14 +2143,18 @@ export async function initializeProjectFromBundle(
     }
   } else {
     const prepared = prepareNewInitialization(request, initial);
+
     if (prepared.existing) return prepared.existing;
   }
+
   const rootIdentity = initial.access.directoryIdentity('.', 'project root');
   const bundleIdentity = initial.packageAccess.directoryIdentity('.', 'runtime package');
+
   const workspaceId = requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(
     request.repository,
     initial.canonicalRoot,
   );
+
   return requireRuntimeModule(storageAdmission).withExclusiveInitConfigAdmission(
     initial.canonicalRoot,
     workspaceId,
@@ -1896,12 +2163,14 @@ export async function initializeProjectFromBundle(
       requireRuntimeModule(projectPaths).assertConsumerCleanInitializationInactive(
         requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access),
       );
+
       const current = initializationContext({
         projectRoot: request.projectRoot,
         repository: request.repository,
         mappings: request.projectMappings,
         bundleRoot,
       });
+
       if (
         current.canonicalRoot !== initial.canonicalRoot ||
         current.access.directoryIdentity('.', 'project root') !== rootIdentity ||
@@ -1910,6 +2179,7 @@ export async function initializeProjectFromBundle(
         throw new Error('Initialization root or executing bundle changed before admission');
       const result = await initializeProjectUnderAdmission(request, current, assertActive);
       assertActive();
+
       return result;
     },
   );
@@ -1927,33 +2197,43 @@ export async function derivePendingConfigurationReceipt(
   readonly targetReceipt: string;
 }> {
   assertActive();
+
   const {
     captureConsumerConfiguration,
     captureConsumerConfigurationForRecovery,
     consumerConfigurationProjectMappings,
   } = await import('./init-configuration.ts');
+
   assertActive();
+
   if (!capture.receipt) throw new Error('A pending initialization receipt is required');
+
   const context = initializationContext({
     projectRoot: request.projectRoot,
     repository: request.repository,
     mappings: consumerConfigurationProjectMappings(request),
     bundleRoot: executingPackageRoot,
   });
+
   const currentBytes = capture.before[2];
   const policyBytes = capture.before[3];
+
   if (!currentBytes || !policyBytes) throw new Error('Existing initialization outputs are incomplete');
   const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+
   const rawSchema = context.packageAccess.readText(
     'schemas/runtime-initialization.v1.schema.json',
     'initialization schema',
   );
+
   const oldReceipt = validateReceipt(rawSchema, JSON.parse(decode(capture.receipt)));
+
   if (oldReceipt.workspace_binding_status !== 'pending') throw new Error('Initialization receipt workspace is bound');
   const target = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(capture.targetConfig);
   validateExistingBindings(target, context.bundle, request.repository, context.selectedProjects);
   validateProjectDocumentationPolicy(context.packageAccess, target, capture.targetPolicy);
   // The final capture rechecks the receipt-bound hashes against the executing templates.
+
   const evidence = oldReceipt.templates.map(({ template, template_sha256, output }, index) => ({
     template,
     template_sha256,
@@ -1965,6 +2245,7 @@ export async function derivePendingConfigurationReceipt(
           ? hash(capture.targetPolicy)
           : hash(capture.before[index]!),
   }));
+
   const built = buildReceipt(
     rawSchema,
     context.bundle,
@@ -1975,15 +2256,19 @@ export async function derivePendingConfigurationReceipt(
     oldReceipt.provenance,
     oldReceipt.created_at,
   );
+
   const receipt =
     oldReceipt.provenance === undefined
       ? Object.fromEntries(Object.entries(built).filter(([key]) => key !== 'provenance'))
       : built;
+
   validateReceipt(rawSchema, receipt);
   assertActive();
+
   const checked = recovery
     ? captureConsumerConfigurationForRecovery(request, recovery, executorModel)
     : captureConsumerConfiguration(request, executorModel);
+
   if (
     checked.plan.binding !== capture.plan.binding ||
     !checked.receipt?.equals(capture.receipt) ||
@@ -1993,5 +2278,6 @@ export async function derivePendingConfigurationReceipt(
     checked.before.some((bytes, index) => !capture.before[index]?.equals(bytes))
   )
     throw new Error('Receipt inputs changed during derivation');
+
   return { beforeReceipt: capture.receipt, targetReceipt: JSON.stringify(receipt, null, 2) + '\n' };
 }

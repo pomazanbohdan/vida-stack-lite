@@ -19,8 +19,11 @@ import {
 } from './crap-gate.ts';
 
 type Digest = { path: string; sha256: string };
+
 type Counter = { covered: number; total: number };
+
 type Coverage = Record<'functions' | 'lines' | 'statements' | 'branches', Counter>;
+
 type Attempt = {
   contour: string;
   lane:
@@ -74,8 +77,11 @@ type Attempt = {
     context_artifact: { file: string; bytes: number; sha256: string };
   };
 };
+
 type Snapshot = { schema: 'VidaContourProgress/v1'; attempts: Attempt[] };
+
 type Receipt = Pick<Attempt, 'recorded_at' | 'commit' | 'artifact'>;
+
 const digestSchema = {
   type: 'array',
   items: {
@@ -85,14 +91,17 @@ const digestSchema = {
     properties: { path: { type: 'string', minLength: 1 }, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } },
   },
 };
+
 const counterSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['covered', 'total'],
   properties: { covered: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 0 } },
 };
+
 const metrics = ['functions', 'lines', 'statements', 'branches'] as const;
 const fuzzCounters = ['properties', 'trials', 'skips', 'shrinks', 'failures', 'interrupted', 'replays', 'incomplete'];
+
 const nativeArtifactRefSchema = {
   type: 'object',
   additionalProperties: false,
@@ -103,6 +112,7 @@ const nativeArtifactRefSchema = {
     sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
   },
 };
+
 const validateSnapshot = new Ajv().compile<Snapshot>({
   type: 'object',
   additionalProperties: false,
@@ -260,7 +270,9 @@ const validateSnapshot = new Ajv().compile<Snapshot>({
 });
 
 const digestFields = ['sources', 'tests', 'tools', 'closure', 'selected_tests'] as const;
+
 type DigestField = (typeof digestFields)[number];
+
 export type CompactSnapshot = {
   schema: 'VidaContourProgress/v3';
   digest_entries: Digest[];
@@ -280,29 +292,37 @@ export function serializeContourProgress(snapshot: Snapshot): CompactSnapshot {
   const digest_entries: Digest[] = [];
   const entryIndices = new Map<string, number>();
   const digest_catalog: Record<string, number[]> = {};
+
   const entryIndex = (entry: Digest): number => {
     const key = JSON.stringify([entry.path, entry.sha256]);
     let index = entryIndices.get(key);
+
     if (index === undefined) {
       index = digest_entries.length;
       entryIndices.set(key, index);
       digest_entries.push(entry);
     }
+
     return index;
   };
+
   const attempts = snapshot.attempts.map((attempt) => {
     const { sources, tests, tools, closure, selected_tests, ...rest } = attempt;
     const lists: Record<DigestField, Digest[]> = { sources, tests, tools, closure, selected_tests };
+
     const digest_refs = Object.fromEntries(
       digestFields.map((field) => {
         const list = lists[field];
         const id = digestCatalogKey(canonicalJson(list));
         digest_catalog[id] ??= list.map(entryIndex);
+
         return [field, id];
       }),
     ) as Record<DigestField, string>;
+
     return { ...rest, digest_refs };
   });
+
   return { schema: 'VidaContourProgress/v3', digest_entries, digest_catalog, attempts };
 }
 
@@ -328,26 +348,33 @@ function expandPackedSnapshot(value: unknown): Snapshot {
   if (!validatePackedSnapshot(value)) throw new Error('Invalid packed contour snapshot.');
   const entries = value.digest_entries;
   const pairs = entries.map((entry) => JSON.stringify([entry.path, entry.sha256]));
+
   if (new Set(pairs).size !== entries.length) throw new Error('Packed contour digest entries are duplicated.');
   const referenced = new Set<number>();
+
   const digest_catalog = Object.fromEntries(
     Object.entries(value.digest_catalog).map(([id, indices]) => [
       id,
       indices.map((index) => {
         const entry = entries[index];
+
         if (entry === undefined) throw new Error('Packed contour digest index is out of range.');
         referenced.add(index);
+
         return entry;
       }),
     ]),
   );
+
   if (referenced.size !== entries.length) throw new Error('Packed contour snapshot has unreferenced entries.');
+
   return expandCompactSnapshot({ schema: 'VidaContourProgress/v2', digest_catalog, attempts: value.attempts });
 }
 
 function expandCompactSnapshot(value: unknown): Snapshot {
   if (!isRecord(value) || value.schema !== 'VidaContourProgress/v2')
     throw new Error('Invalid compact contour snapshot.');
+
   if (
     Object.keys(value).length !== 3 ||
     Object.keys(value).some((key) => !['schema', 'digest_catalog', 'attempts'].includes(key)) ||
@@ -356,35 +383,45 @@ function expandCompactSnapshot(value: unknown): Snapshot {
   )
     throw new Error('Invalid compact contour snapshot.');
   const catalog: Record<string, Digest[]> = {};
+
   for (const [id, raw] of Object.entries(value.digest_catalog)) {
     if (!/^[a-f0-9]{64}$/u.test(id) || !Array.isArray(raw)) throw new Error('Invalid contour digest catalog entry.');
     const list = digests(raw);
     const encoded = canonicalJson(list);
+
     if (digestCatalogKey(encoded) !== id || encoded !== canonicalJson(raw))
       throw new Error('Contour digest catalog content does not match its identity.');
     catalog[id] = list;
   }
+
   const referenced = new Set<string>();
+
   const attempts = value.attempts.map((raw) => {
     if (!isRecord(raw) || !isRecord(raw.digest_refs)) throw new Error('Invalid compact contour attempt.');
     const refs = raw.digest_refs;
+
     if (
       Object.keys(refs).length !== digestFields.length ||
       digestFields.some((field) => typeof refs[field] !== 'string' || !catalog[refs[field] as string])
     )
       throw new Error('Compact contour attempt has unresolved digest references.');
     const { digest_refs: _refs, ...attempt } = raw;
+
     for (const field of digestFields) referenced.add(refs[field] as string);
+
     return Object.assign(
       attempt,
       Object.fromEntries(digestFields.map((field) => [field, catalog[refs[field] as string]])),
     );
   });
+
   if (referenced.size !== Object.keys(catalog).length)
     throw new Error('Compact contour snapshot has unreferenced evidence.');
   const snapshot = { schema: 'VidaContourProgress/v1', attempts };
+
   if (!validateSnapshot(snapshot))
     throw new Error('Invalid expanded contour snapshot: ' + JSON.stringify(validateSnapshot.errors));
+
   return snapshot;
 }
 
@@ -395,101 +432,135 @@ const compactSnapshotReaders = new Map([
 
 function expandContourSnapshot(value: unknown): unknown {
   if (!isRecord(value) || typeof value.schema !== 'string') return value;
+
   return compactSnapshotReaders.get(value.schema)?.(value) ?? value;
 }
 
 function object(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('Contour report requires an object.');
+
   return value;
 }
+
 function rows(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error('Contour report requires an array.');
+
   return value.map(object);
 }
+
 function text(value: unknown): string {
   if (typeof value !== 'string' || !value) throw new Error('Contour report requires nonempty text.');
+
   return value;
 }
+
 function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error('Contour report requires an explicit text array.');
+
   return value.map(text);
 }
+
 function number(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid contour number.');
+
   return value;
 }
+
 function positiveInteger(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
     throw new Error('Scoped CRAP proof rows are malformed.');
+
   return value;
 }
+
 function positiveFinite(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
     throw new Error('Scoped CRAP measurements must be positive finite numbers.');
+
   return value;
 }
+
 function exactKeys(row: Record<string, unknown>, expected: readonly string[]): void {
   if (Object.keys(row).length !== expected.length || Object.keys(row).some((key) => !expected.includes(key)))
     throw new Error('Scoped CRAP v2 function row has fields outside its declared kind.');
 }
+
 function digests(value: unknown): Digest[] {
   const result = rows(value)
     .map((row) => ({ path: text(row.path), sha256: text(row.sha256) }))
     .sort((a, b) => a.path.localeCompare(b.path));
+
   if (new Set(result.map((row) => row.path)).size !== result.length) throw new Error('Duplicate contour input.');
+
   return result;
 }
+
 function inputClosure(...groups: Digest[][]): Digest[] {
   const merged = new Map<string, Digest>();
+
   for (const row of groups.flat()) {
     if (merged.has(row.path) && merged.get(row.path)!.sha256 !== row.sha256)
       throw new Error('Conflicting input closure digest.');
     merged.set(row.path, row);
   }
+
   return [...merged.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
+
 type ContourScope = { partition: MutationPartition; sources: Set<string> };
 
 const contourRegistry = mutationPartitions({ includeRetired: true });
 const fuzzScopes = new Map(maintainedFuzzSelections().map((selection) => [selection.contour, selection.tests]));
 const reportScopes = new Map<string, ContourScope>();
 const archivedScopes = new Map<string, Map<string, ContourScope>>();
+
 for (const partition of contourRegistry) {
   const scope = { partition, sources: new Set(mutationPartitionSources(partition)) };
   const archived = partition.archivedSelection;
+
   if (!archived) {
     reportScopes.set(partition.name, scope);
     continue;
   }
+
   const hashes = archivedScopes.get(archived.reportContour) ?? new Map<string, ContourScope>();
+
   for (const hash of archived.registrySha256) hashes.set(hash, scope);
   archivedScopes.set(archived.reportContour, hashes);
 }
 
 function reportScope(contour: string): ContourScope {
   const scope = reportScopes.get(contour);
+
   if (!scope || scope.partition.environment === 'static')
     throw new Error('Unknown or static executable contour: ' + contour);
+
   return scope;
 }
 
 function snapshotScope(attempt: Attempt): ContourScope {
   const archived = archivedScopes.get(attempt.contour);
+
   if (archived) {
     const registry = attempt.tools.find((tool) => tool.path === 'tooling/mutation-partitions.ts');
     const scope = registry && archived.get(registry.sha256);
+
     if (scope) return scope;
   }
+
   return reportScope(attempt.contour);
 }
 
 function checkedSources(contour: string, value: unknown, complete = true, scope?: ContourScope): Digest[] {
   const result = digests(value);
   const declared = (scope ?? reportScope(contour)).sources;
+
   if ((complete && result.length !== declared.size) || result.some(({ path }) => !declared.has(path)))
     throw new Error('Contour Source selection differs from its registry: ' + contour);
+
   return result;
 }
+
 function empty(value: unknown): boolean {
   return Array.isArray(value) && value.length === 0;
 }
@@ -505,8 +576,10 @@ export type NativeMutationProjection = {
   descriptor: Record<string, unknown>;
   context: { source_inputs: unknown };
 };
+
 export function nativeMutationAttempt(read: NativeMutationProjection, receipt: Receipt): Attempt {
   const { report, proof, validation_context, descriptor, context } = read;
+
   if (
     report.schema !== 'CandidateNativeMutationReport/v1' ||
     report.producer_kind !== 'native-instrumenter-batches/v1' ||
@@ -525,10 +598,12 @@ export function nativeMutationAttempt(read: NativeMutationProjection, receipt: R
     throw new Error('Native mutation projection does not preserve the reader-validated partition pilot contract.');
   const contour = report.binding.partition;
   const partition = mutationPartitions().find((row) => row.name === contour);
+
   if (!partition || partition.environment === 'static' || partition.environment === 'retired')
     throw new Error('Native mutation report is not bound to an active executable contour.');
   const sources = digests(report.binding.partition_sources);
   const expectedSources = mutationPartitionSources(partition).sort();
+
   if (
     canonicalJson(sources.map((row) => row.path)) !== canonicalJson(expectedSources) ||
     canonicalJson(sources) !== canonicalJson(digests(descriptor.partition_source_inputs))
@@ -538,11 +613,14 @@ export function nativeMutationAttempt(read: NativeMutationProjection, receipt: R
   const tools = digests(descriptor.tool_inputs);
   const globalSources = digests(context.source_inputs);
   const selected = selectedTests(contour, report.tests, tests);
+
   if (!selected.selection_complete)
     throw new Error('Native mutation test selection differs from its registered partition.');
   const proofCount = proof.mutants.length;
+
   if (proofCount < 1 || report.killed !== proofCount || report.mutants !== proofCount || report.effective_score !== 1)
     throw new Error('Native mutation report counts differ from its reader-validated proof.');
+
   return {
     ...receipt,
     contour,
@@ -585,15 +663,21 @@ function selectedTests(
   if (!Array.isArray(value) || !value.every((item) => typeof item === 'string'))
     return { selected_tests: [], selection_complete: false };
   const selected = value as string[];
+
   if (new Set(selected).size !== selected.length) throw new Error('Duplicate selected test.');
+
   const selected_tests = selected
     .map((file) => {
       const input = inputs.find((row) => row.path === file);
+
       if (!input) throw new Error('Selected test has no captured digest: ' + file);
+
       return input;
     })
     .sort((a, b) => a.path.localeCompare(b.path));
+
   const expected = reportScopes.get(contour)?.partition.tests ?? [];
+
   return {
     selected_tests,
     selection_complete:
@@ -608,6 +692,7 @@ export function fuzzContourAttempt(observed: ReturnType<typeof readRetainedFuzzR
   const tools = digests(manifest.tool_inputs);
   const expected = fuzzScopes.get(report.contour);
   const selected_tests = tests.filter(({ path: file }) => expected?.some((candidate) => candidate === file));
+
   return {
     ...receipt,
     contour: report.contour,
@@ -688,15 +773,19 @@ function prelaunchRefusalAttempts(report: Record<string, unknown>, receipt: Rece
     (report.available_bytes !== null && BigInt(text(report.available_bytes)) >= BigInt(text(report.minimum_free_bytes)))
   )
     throw new Error('Prelaunch resource refusal is malformed or admitted.');
+
   return stageOutcomeAttempt(report, receipt, text(report.contour), `${text(report.lane)}/prelaunch-resource-refused`);
 }
 
 export function contourStageInputOutcome(diagnostic: Record<string, unknown>): boolean {
   if (diagnostic.schema === 'VidaContourStageOutcome/v1')
     return typeof diagnostic.commit_unchanged === 'boolean' && typeof diagnostic.clean_inputs === 'boolean';
+
   if (diagnostic.schema !== 'VidaContourStageOutcome/v2' || typeof diagnostic.image_inputs_unchanged !== 'boolean')
     return false;
+
   if (Object.hasOwn(diagnostic, 'commit_unchanged') || Object.hasOwn(diagnostic, 'clean_inputs')) return false;
+
   return contourStageImageBinding(diagnostic.execution_image, diagnostic.source_commit);
 }
 
@@ -716,6 +805,7 @@ function stageOutcomeAttempts(report: Record<string, unknown>, receipt: Receipt)
   const contour = text(diagnostic.contour);
   const stageLane = text(diagnostic.lane);
   const process = text(diagnostic.process);
+
   if (
     [
       !['unknown-or-partial', 'published-receipt-failed'].includes(status),
@@ -731,6 +821,7 @@ function stageOutcomeAttempts(report: Record<string, unknown>, receipt: Receipt)
     ].some(Boolean)
   )
     throw new Error('Stage publication outcome is malformed or successful.');
+
   return stageOutcomeAttempt(report, receipt, contour, `${stageLane}/${process}/${status}`);
 }
 
@@ -741,6 +832,7 @@ function stageOutcomeAttempt(
   status: string,
 ): Attempt[] {
   reportScope(contour);
+
   return [
     {
       ...receipt,
@@ -772,6 +864,7 @@ function assertStageOutcomeObservation(attempt: Attempt): void {
     attempt.producer_schema === 'VidaContourStagePrelaunchResourceRefusal/v1'
       ? /^(?:coverage|frozen-crap|crap-applicability|mutation)\/prelaunch-resource-refused$/u
       : /^(?:coverage|frozen-crap|crap-applicability|mutation)\/(?:completed|failed|timeout|unknown|resource)\/(?:unknown-or-partial|published-receipt-failed)$/u;
+
   if (
     [
       attempt.lane !== 'stage-outcome',
@@ -806,8 +899,10 @@ function assertStageOutcomeObservation(attempt: Attempt): void {
 function scopedCoverageBinding(report: Record<string, unknown>): NonNullable<Attempt['coverage_binding']> {
   const reportSha256 = text(report.coverage_report_sha256);
   const manifestSha256 = text(report.manifest_sha256);
+
   if (![reportSha256, manifestSha256].every((digest) => /^[a-f0-9]{64}$/u.test(digest)))
     throw new Error('Scoped CRAP coverage report or manifest digest is malformed.');
+
   return { report_sha256: reportSha256, manifest_sha256: manifestSha256 };
 }
 
@@ -815,10 +910,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
   if (artifactSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(artifactSha256))
     throw new Error('Invalid observed contour artifact digest.');
   const report = object(value);
+
   if (report.schema === 'VidaContourStagePrelaunchResourceRefusal/v1') return prelaunchRefusalAttempts(report, receipt);
+
   if (report.schema === 'CandidateNativeMutationReport/v1')
     throw new Error('Native mutation reports require the validated --native-report route.');
+
   if (report.schema === 'VidaContourStagePublicationError/v1') return stageOutcomeAttempts(report, receipt);
+
   if (report.schema === 'VidaScopedCrapApplicabilityNA/v1') {
     assertFsSafeCrapApplicabilityReceipt(report);
     const contour = text(report.contour);
@@ -827,6 +926,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     const tools = digests(report.tool_inputs);
     const modules = digests(report.module_inputs);
     const selection = object(report.test_selection);
+
     if (
       !tests.length ||
       !tools.length ||
@@ -837,7 +937,9 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     )
       throw new Error('CRAP applicability requires complete captured contour inputs.');
     const selected = selectedTests(contour, selection.tests, tests);
+
     if (!selected.selection_complete) throw new Error('CRAP applicability test selection is incomplete.');
+
     return [
       {
         ...receipt,
@@ -864,11 +966,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       },
     ];
   }
+
   if (report.schema === 'VidaBunCoverageOperationOutcome/v1') {
     const contour = text(object(report.selection).contour);
     reportScope(contour);
+
     if (!['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'].includes(text(report.status)))
       throw new Error('Invalid coverage operation outcome.');
+
     return [
       {
         ...receipt,
@@ -894,6 +999,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       },
     ];
   }
+
   const common = {
     ...receipt,
     run_id: text(report.run_id),
@@ -908,18 +1014,22 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         : text(report.tool_fingerprint),
     producer_schema: text(report.schema),
   };
+
   if (report.schema === 'VidaBunFocusedCoverageDiagnostic/v1') {
     const contour = text(object(report.test_selection).contour);
     const sources = checkedSources(contour, report.sources);
     const measurements = rows(report.metrics);
+
     if (
       canonicalJson(measurements.map((row) => text(row.file)).sort()) !==
       canonicalJson(sources.map((row) => row.path).sort())
     )
       throw new Error('Coverage metrics differ from declared Sources.');
+
     const coverage = Object.fromEntries(
       metrics.map((name) => {
         const counters = measurements.map((row) => object(object(row.coverage)[name]));
+
         return [
           name,
           {
@@ -929,10 +1039,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         ];
       }),
     ) as Coverage;
+
     const functions = measurements.flatMap((row) => rows(row.functions));
+
     if (new Set(functions.map((row) => text(row.identity))).size !== functions.length)
       throw new Error('Duplicate coverage function identity.');
+
     if (functions.length !== coverage.functions.total) throw new Error('Coverage function inventory differs.');
+
     const accepted =
       report.qualification_scope === 'focused-diagnostic' &&
       report.full_qualification === false &&
@@ -941,6 +1055,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       rows(report.shards).every(
         (row) => row.status === 0 && row.signal === null && row.error === null && row.unknown === false,
       );
+
     return [
       {
         ...common,
@@ -965,6 +1080,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       },
     ];
   }
+
   if (report.schema === 'VidaScopedCrapBudgetReport/v1') {
     const allowed = [
       'schema',
@@ -993,12 +1109,15 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       'functions',
       'limits',
     ];
+
     if (allowed.some((key) => !(key in report)))
       throw new Error('Scoped CRAP report is missing owner-issued proof fields.');
+
     if (Object.keys(report).some((key) => !allowed.includes(key)))
       throw new Error('Scoped CRAP report contains unrecognized claims.');
     const contour = text(report.contour);
     const runId = text(report.run_id);
+
     if (
       report.status !== 'scoped-proof-pass' ||
       report.qualification_scope !== 'declared-contour-original-source-lower-bound' ||
@@ -1013,9 +1132,11 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     const tools = digests(report.tool_inputs);
     const moduleInputs = digests(report.module_inputs);
     text(report.limits);
+
     if (!tests.length || !tools.length || !moduleInputs.length)
       throw new Error('Scoped CRAP proof requires complete captured test, tool and module inputs.');
     const selection = object(report.test_selection);
+
     if (
       selection.mode !== 'focused-diagnostic' ||
       text(selection.contour) !== contour ||
@@ -1024,16 +1145,22 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     )
       throw new Error('Scoped CRAP test contour or selected Sources differ.');
     const selected = selectedTests(contour, selection.tests, tests);
+
     if (!selected.selection_complete) throw new Error('Scoped CRAP test selection is incomplete.');
     const functions = rows(report.functions);
+
     if (!functions.length) throw new Error('Scoped CRAP report has no function measurements.');
     const identities = functions.map((row) => text(row.identity));
+
     if (new Set(identities).size !== identities.length) throw new Error('Duplicate scoped CRAP function identity.');
     const currentIdentities = functions.map((row) => text(row.current_identity));
+
     if (new Set(currentIdentities).size !== currentIdentities.length)
       throw new Error('Duplicate scoped CRAP current function identity.');
+
     for (const row of functions) {
       if (!text(row.rationale).trim()) throw new Error('Scoped CRAP v1 rationale is empty.');
+
       for (const key of [
         'original_source_complexity',
         'maximum_complexity',
@@ -1041,21 +1168,27 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         'conservative_crap_ceiling',
       ]) {
         const value = row[key];
+
         if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
           throw new Error('Scoped CRAP proof rows are malformed.');
       }
+
       if (row.coverage !== 1) throw new Error('Scoped CRAP function measurement is incomplete.');
+
       for (const key of ['complexity', 'crap']) {
         const measured = row[key];
+
         if (typeof measured !== 'number' || !Number.isFinite(measured) || measured <= 0)
           throw new Error('Scoped CRAP measurements must be positive finite numbers.');
       }
+
       const original = number(row.original_source_complexity);
       const maximum = number(row.maximum_complexity);
       const maximumCrap = number(row.maximum_crap);
       const conservative = number(row.conservative_crap_ceiling);
       const complexity = number(row.complexity);
       const crap = number(row.crap);
+
       if (
         ![original, maximum, maximumCrap, conservative, complexity, crap].every(Number.isSafeInteger) ||
         maximum !== original ||
@@ -1066,6 +1199,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       )
         throw new Error('Scoped CRAP v1 measurements exceed their original Source ceilings.');
     }
+
     return [
       {
         ...receipt,
@@ -1093,6 +1227,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       },
     ];
   }
+
   if (
     report.schema === 'VidaScopedCrapBudgetReport/v2' ||
     report.schema === 'VidaScopedCrapBudgetReport/v3' ||
@@ -1100,6 +1235,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
   ) {
     const crossRoleProof = report.schema === 'VidaScopedCrapBudgetReport/v4';
     const reviewedPairs = crossRoleProof || report.schema === 'VidaScopedCrapBudgetReport/v3';
+
     const allowed = [
       'schema',
       'status',
@@ -1130,14 +1266,18 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       'functions',
       'limits',
     ];
+
     if (allowed.some((key) => !(key in report)))
       throw new Error(`Scoped CRAP ${reviewedPairs ? 'v3' : 'v2'} report is missing owner-issued proof fields.`);
+
     if (Object.keys(report).some((key) => !allowed.includes(key)))
       throw new Error(`Scoped CRAP ${reviewedPairs ? 'v3' : 'v2'} report contains unrecognized claims.`);
+
     if (reviewedPairs && report.source_mapping_kind !== 'reviewed-pairs')
       throw new Error('Scoped CRAP v3 source mapping kind is unsupported.');
     const contour = text(report.contour);
     const runId = text(report.run_id);
+
     if (
       report.status !== 'scoped-proof-pass' ||
       report.qualification_scope !== 'declared-contour-reviewed-function-budgets' ||
@@ -1154,8 +1294,10 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     const tools = digests(report.tool_inputs);
     const moduleInputs = digests(report.module_inputs);
     text(report.limits);
+
     if (!tests.length || !tools.length || !moduleInputs.length)
       throw new Error('Scoped CRAP v2 proof requires complete captured test, tool and module inputs.');
+
     if (
       [...originalSources, ...sources, ...tests, ...tools, ...moduleInputs].some(
         (row) => !/^[a-f0-9]{64}$/.test(row.sha256),
@@ -1168,11 +1310,13 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     const currentPaths = new Set(sources.map((row) => row.path));
     const sourceMap = new Map<string, Set<string>>();
     const mappedCurrent = new Set<string>();
+
     for (const row of mappingRows) {
       exactKeys(row, ['original_path', 'current_path', 'rationale']);
       const originalPath = text(row.original_path);
       const currentPath = text(row.current_path);
       const rationale = text(row.rationale);
+
       if (
         originalPath.trim() !== originalPath ||
         currentPath.trim() !== currentPath ||
@@ -1181,12 +1325,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         !currentPaths.has(currentPath)
       )
         throw new Error('Scoped CRAP v2 source mapping is malformed.');
+
       if (sourceMap.get(originalPath)?.has(currentPath))
         throw new Error(
           reviewedPairs
             ? 'Scoped CRAP v3 source mappings contain a duplicate pair.'
             : 'Scoped CRAP v2 source mappings must be one-to-one.',
         );
+
       if (!reviewedPairs && (sourceMap.has(originalPath) || mappedCurrent.has(currentPath)))
         throw new Error('Scoped CRAP v2 source mappings must be one-to-one.');
       const destinations = sourceMap.get(originalPath) ?? new Set<string>();
@@ -1194,14 +1340,18 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       sourceMap.set(originalPath, destinations);
       mappedCurrent.add(currentPath);
     }
+
     const removedPaths = reviewedPairs
       ? stringArray(report.removed_source_paths)
       : [...originalPaths].filter((file) => !sourceMap.has(file));
+
     const addedPaths = reviewedPairs
       ? stringArray(report.new_source_paths)
       : [...currentPaths].filter((file) => !mappedCurrent.has(file));
+
     const removedSourcePaths = new Set(removedPaths);
     const newSourcePaths = new Set(addedPaths);
+
     if (
       removedSourcePaths.size !== removedPaths.length ||
       newSourcePaths.size !== addedPaths.length ||
@@ -1211,6 +1361,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       throw new Error('Scoped CRAP v2 source mappings and additions/removals differ from exact Source paths.');
 
     const selection = object(report.test_selection);
+
     if (
       selection.mode !== 'focused-diagnostic' ||
       text(selection.contour) !== contour ||
@@ -1219,25 +1370,33 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     )
       throw new Error('Scoped CRAP v2 test contour or selected Sources differ.');
     const selected = selectedTests(contour, selection.tests, tests);
+
     if (!selected.selection_complete) throw new Error('Scoped CRAP v2 test selection is incomplete.');
 
     const functions = rows(report.functions);
+
     if (!functions.length) throw new Error('Scoped CRAP v2 report has no function dispositions.');
     const originalIds = new Set<string>();
     const retainedSuccessors = new Map<string, string>();
     const currentIds = new Set<string>();
     const newIds = new Set<string>();
     const currentRows: { complexity: number; crap: number }[] = [];
+
     const sourceOfIdentity = (value: unknown): string => {
       const identity = text(value);
       const delimiter = identity.indexOf('#');
+
       if (identity.trim() !== identity || delimiter <= 0 || delimiter === identity.length - 1)
         throw new Error('Scoped CRAP v2 function identity is malformed.');
+
       return identity.slice(0, delimiter);
     };
+
     for (const row of functions) {
       const kind = text(row.kind);
+
       if (text(row.rationale).trim().length < 8) throw new Error('Scoped CRAP v2 function rationale is missing.');
+
       if (kind === 'retained') {
         exactKeys(row, [
           'kind',
@@ -1255,6 +1414,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         const currentIdentity = text(row.current_identity);
         const originalPath = sourceOfIdentity(identity);
         const currentPath = sourceOfIdentity(currentIdentity);
+
         if (
           !sourceMap.get(originalPath)?.has(currentPath) ||
           originalIds.has(identity) ||
@@ -1269,6 +1429,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         const maximumCrap = positiveInteger(row.maximum_crap);
         const complexity = positiveInteger(row.complexity);
         const crap = positiveFinite(row.crap);
+
         if (
           maximumComplexity !== originalComplexity ||
           maximumCrap < originalComplexity ||
@@ -1277,6 +1438,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
           crap !== complexity
         )
           throw new Error('Scoped CRAP v2 measurements exceed their reviewed budgets.');
+
         if (row.coverage !== 1) throw new Error('Scoped CRAP v2 current function measurement is incomplete.');
         currentRows.push({ complexity, crap });
       } else if (kind === 'new') {
@@ -1294,6 +1456,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         const identity = text(row.identity);
         const currentIdentity = text(row.current_identity);
         const currentPath = sourceOfIdentity(currentIdentity);
+
         if (
           identity !== currentIdentity ||
           !currentPaths.has(currentPath) ||
@@ -1307,6 +1470,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         const maximumCrap = positiveInteger(row.maximum_crap);
         const complexity = positiveInteger(row.complexity);
         const crap = positiveFinite(row.crap);
+
         if (
           maximumComplexity > 10 ||
           maximumCrap > 10 ||
@@ -1315,12 +1479,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
           crap !== complexity
         )
           throw new Error('Scoped CRAP v2 measurements exceed their reviewed budgets.');
+
         if (row.coverage !== 1) throw new Error('Scoped CRAP v2 current function measurement is incomplete.');
         currentRows.push({ complexity, crap });
       } else if (kind === 'removed') {
         exactKeys(row, ['kind', 'identity', 'file', 'rationale']);
         const identity = text(row.identity);
         const file = text(row.file);
+
         if (
           file.trim() !== file ||
           sourceOfIdentity(identity) !== file ||
@@ -1333,12 +1499,16 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         throw new Error('Scoped CRAP v2 function kind is invalid.');
       }
     }
+
     const allowedReuses = new Set<string>();
+
     if (reviewedPairs) {
       for (const row of rows(report.identity_reuses)) {
         exactKeys(row, ['original_identity', 'successor_identity', 'rationale']);
+
         const identity = text(row.original_identity),
           successor = text(row.successor_identity);
+
         if (
           text(row.rationale).trim().length < 8 ||
           identity === successor ||
@@ -1352,11 +1522,15 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         allowedReuses.add(identity);
       }
     }
+
     if ([...newIds].some((identity) => originalIds.has(identity) && !allowedReuses.has(identity)))
       throw new Error('Scoped CRAP v2 new function overlaps a reviewed original identity.');
+
     if (crossRoleProof)
       scopedCrossRoleIdentityReuses(report.cross_role_identity_reuses, originalIds, retainedSuccessors);
+
     if (!currentRows.length) throw new Error('Scoped CRAP v2 report has no current function measurements.');
+
     return [
       {
         ...receipt,
@@ -1384,11 +1558,14 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       },
     ];
   }
+
   if (report.schema !== 'CandidateMutationPilotReport/v2' && report.schema !== 'CandidateMutationReport/v4')
     throw new Error('Unsupported contour producer schema.');
+
   if (!Array.isArray(report.selected_partitions) || !report.selected_partitions.length)
     throw new Error('Mutation report has no selected partitions.');
   const soleSelectedPartition: unknown = report.selected_partitions.length === 1 ? report.selected_partitions[0] : null;
+
   const ownerAccepted =
     ['pass', 'pilot-pass'].includes(text(report.status)) &&
     report.effective_score === 1 &&
@@ -1406,6 +1583,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       'extra_sources',
       'non_killed',
     ].every((key) => empty(report[key]));
+
   return report.selected_partitions
     .filter(
       (name) => mutationPartitions({ includeRetired: true }).find((row) => row.name === name)?.environment !== 'static',
@@ -1414,22 +1592,27 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       const contour = text(name);
       const binding = rows(report.partition_source_bindings).filter((row) => row.partition === contour);
       const processes = rows(report.runner_processes).filter((row) => row.partition === contour);
+
       if (binding.length !== 1 || processes.length > 1)
         throw new Error('Missing or ambiguous mutation partition binding.');
       const sources = checkedSources(contour, binding[0]!.source_inputs, ownerAccepted);
       const statuses = object(report.partition_statuses)[contour];
+
       const mutants = isRecord(statuses)
         ? Object.values(statuses).reduce<number>((sum, count) => sum + number(count), 0)
         : null;
+
       const killed = isRecord(statuses) ? number(statuses.Killed ?? 0) : null;
       // Producer totals apply to one contour only when it is the sole selected partition.
       let confirmedKilled: number | undefined;
+
       if (
         soleSelectedPartition === contour &&
         mutants !== null &&
         (Object.hasOwn(report, 'killed') || Object.hasOwn(report, 'mutants'))
       ) {
         const confirmed = report.killed;
+
         if (
           typeof confirmed !== 'number' ||
           !Number.isSafeInteger(confirmed) ||
@@ -1441,8 +1624,10 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
           throw new Error('Mutation producer counts differ from the sole partition.');
         confirmedKilled = confirmed;
       }
+
       const process = processes[0] ?? {};
       const custody = isRecord(process.process_custody) ? process.process_custody : {};
+
       const accepted =
         ownerAccepted &&
         mutants !== null &&
@@ -1455,8 +1640,10 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         process.output_complete === true &&
         custody.terminationObserved === true &&
         custody.processGroupTerminationObserved === true;
+
       if (accepted && confirmedKilled !== undefined && confirmedKilled !== killed)
         throw new Error('Accepted mutation count differs from raw runner count.');
+
       return {
         ...common,
         contour,
@@ -1485,6 +1672,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
 function key(attempt: Attempt): string {
   return [attempt.contour, attempt.lane, attempt.run_id].join(':');
 }
+
 function evidence(attempt: Attempt): string {
   const {
     recorded_at: _time,
@@ -1497,18 +1685,22 @@ function evidence(attempt: Attempt): string {
     coverage_binding: _coverageBinding,
     ...data
   } = attempt;
+
   return canonicalJson(data);
 }
 
 /** Merge immutable observations; preserve historical closures rather than inventing a union of maxima. */
 export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Snapshot {
   previous = expandContourSnapshot(previous);
+
   if (!validateSnapshot(previous))
     throw new Error('Invalid contour snapshot: ' + JSON.stringify(validateSnapshot.errors));
   const candidate = { schema: 'VidaContourProgress/v1', attempts: incoming };
+
   if (!validateSnapshot(candidate))
     throw new Error('Invalid contour attempts: ' + JSON.stringify(validateSnapshot.errors));
   const merged = new Map<string, Attempt>();
+
   for (const attempt of [...previous.attempts, ...candidate.attempts]) {
     const scope = snapshotScope(attempt);
     checkedSources(attempt.contour, attempt.sources, attempt.accepted, scope);
@@ -1516,16 +1708,20 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     digests(attempt.tools);
     digests(attempt.closure);
     digests(attempt.selected_tests);
+
     if (attempt.selection_complete && !attempt.selected_tests.length)
       throw new Error('Complete selection requires captured executed tests.');
+
     if (scope.partition.archivedSelection && attempt.selection_complete) {
       const expected = scope.partition.tests ?? [];
+
       if (
         expected.length !== attempt.selected_tests.length ||
         attempt.selected_tests.some(({ path }) => !expected.includes(path))
       )
         throw new Error('Archived contour executed tests differ from its registry: ' + attempt.contour);
     }
+
     if (
       (attempt.lane === 'coverage') !== (attempt.coverage !== null) ||
       (attempt.lane === 'coverage' &&
@@ -1567,6 +1763,7 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
           attempt.max_entry_crap <= 0))
     )
       throw new Error('Contour lane metrics differ.');
+
     if (
       (attempt.coverage_binding !== undefined &&
         !['coverage', 'frozen-crap', 'crap-applicability'].includes(attempt.lane)) ||
@@ -1594,6 +1791,7 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
             ])))
     )
       throw new Error('Invalid distinct CRAP applicability observation.');
+
     if (
       attempt.confirmed_killed !== undefined &&
       (attempt.lane !== 'mutation' ||
@@ -1603,8 +1801,10 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         attempt.confirmed_killed > attempt.killed)
     )
       throw new Error('Invalid confirmed mutation count.');
+
     if (attempt.accepted && attempt.confirmed_killed !== undefined && attempt.confirmed_killed !== attempt.killed)
       throw new Error('Accepted mutation count differs from raw runner count.');
+
     if (
       attempt.lane === 'coverage-outcome' &&
       (attempt.accepted ||
@@ -1615,9 +1815,11 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         attempt.max_entry_crap !== null)
     )
       throw new Error('Parent outcome is not metric evidence.');
+
     if (attempt.lane === 'fuzz' || attempt.fuzz || attempt.producer_schema === 'VidaFuzzRun/v1') {
       const { fuzz } = attempt;
       const expected = fuzzScopes.get(attempt.contour);
+
       if (
         attempt.lane !== 'fuzz' ||
         attempt.producer_schema !== 'VidaFuzzRun/v1' ||
@@ -1634,10 +1836,12 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         attempt.accepted !== (attempt.status === 'PASS')
       )
         throw new Error('Invalid fuzz attempt binding.');
+
       const cases = readCoverageTestCases(fuzz.cases, attempt.run_id, {
         manifest_sha256: fuzz.manifest_sha256,
         tests: attempt.selected_tests,
       });
+
       if (
         attempt.selection_complete !== Boolean(cases?.cases.length) ||
         (attempt.accepted &&
@@ -1654,6 +1858,7 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
       )
         throw new Error('Invalid fuzz attempt outcome.');
     }
+
     if (
       attempt.lane === 'stage-outcome' ||
       ['VidaContourStagePublicationError/v1', 'VidaContourStagePrelaunchResourceRefusal/v1'].includes(
@@ -1661,9 +1866,12 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
       )
     )
       assertStageOutcomeObservation(attempt);
+
     if (!Number.isFinite(Date.parse(attempt.recorded_at))) throw new Error('Invalid contour receipt time.');
+
     for (const metric of Object.values(attempt.coverage ?? {}))
       if (metric.covered > metric.total) throw new Error('Coverage exceeds denominator.');
+
     if (
       attempt.killed !== null &&
       (!Number.isSafeInteger(attempt.killed) ||
@@ -1672,13 +1880,16 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     )
       throw new Error('Invalid mutation denominator.');
     const before = merged.get(key(attempt));
+
     if (
       before?.coverage_binding &&
       attempt.coverage_binding &&
       canonicalJson(before.coverage_binding) !== canonicalJson(attempt.coverage_binding)
     )
       throw new Error('Conflicting coverage report/manifest binding: ' + key(attempt));
+
     if (before && evidence(before) !== evidence(attempt)) throw new Error('Conflicting contour run: ' + key(attempt));
+
     if (
       before &&
       before.commit !== 'not-captured' &&
@@ -1686,16 +1897,19 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
       before.commit !== attempt.commit
     )
       throw new Error('Conflicting contour commit: ' + key(attempt));
+
     if (!before) {
       merged.set(key(attempt), attempt);
       continue;
     }
+
     if (
       before.selected_tests.length &&
       attempt.selected_tests.length &&
       canonicalJson(before.selected_tests) !== canonicalJson(attempt.selected_tests)
     )
       throw new Error('Conflicting executed test selection: ' + key(attempt));
+
     if (
       before.confirmed_killed !== undefined &&
       attempt.confirmed_killed !== undefined &&
@@ -1704,6 +1918,7 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
       throw new Error('Conflicting confirmed mutation count: ' + key(attempt));
     // Missing selection metadata may be enriched by the same run's verified descriptor.
     // An explicit, contradictory selected list never overwrites another list.
+
     const preferred =
       before.commit === 'not-captured' && attempt.commit !== 'not-captured'
         ? attempt
@@ -1713,11 +1928,14 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
               (before.recorded_at === attempt.recorded_at && before.artifact <= attempt.artifact)
             ? before
             : attempt;
+
     const other = preferred === before ? attempt : before;
+
     const selected =
       !preferred.selected_tests.length || (!preferred.selection_complete && other.selection_complete)
         ? other
         : preferred;
+
     merged.set(key(attempt), {
       ...preferred,
       recorded_at: before.recorded_at < attempt.recorded_at ? before.recorded_at : attempt.recorded_at,
@@ -1732,6 +1950,7 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         : {}),
     });
   }
+
   return {
     schema: 'VidaContourProgress/v1',
     attempts: [...merged.values()].sort(
@@ -1739,10 +1958,13 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     ),
   };
 }
+
 function contains(inputs: Digest[], subset: Digest[]): boolean {
   const byPath = new Map(inputs.map((row) => [row.path, row.sha256]));
+
   return subset.length > 0 && subset.every((row) => byPath.get(row.path) === row.sha256);
 }
+
 function compatible(coverage: Attempt, mutation: Attempt): boolean {
   return (
     coverage.selection_complete &&
@@ -1753,9 +1975,11 @@ function compatible(coverage: Attempt, mutation: Attempt): boolean {
     contains(mutation.closure, coverage.closure)
   );
 }
+
 function compatibleScopedMeasurement(coverage: Attempt, crap: Attempt): boolean {
   const measured = coverage.coverage_binding;
   const scoped = crap.coverage_binding;
+
   return (
     measured !== undefined &&
     scoped !== undefined &&
@@ -1771,6 +1995,7 @@ function compatibleScopedMeasurement(coverage: Attempt, crap: Attempt): boolean 
     canonicalJson(coverage.closure) === canonicalJson(crap.closure)
   );
 }
+
 export function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
   return (
     crap.lane === 'frozen-crap' &&
@@ -1781,9 +2006,11 @@ export function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean 
 
 export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
   const scope = coverage.accepted ? snapshotScope(coverage) : undefined;
+
   const attempts = scope
     ? snapshot.attempts.filter((attempt) => attempt.contour === coverage.contour && snapshotScope(attempt) === scope)
     : [];
+
   const frozen_crap = attempts
     .filter((attempt) => compatibleFrozenCrap(coverage, attempt))
     .map((attempt) => ({
@@ -1793,6 +2020,7 @@ export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
       accepted: attempt.accepted,
       max_entry_crap: attempt.max_entry_crap,
     }));
+
   const mutation = attempts
     .filter(
       (attempt) => (attempt.lane === 'native-mutation' || attempt.lane === 'mutation') && compatible(coverage, attempt),
@@ -1805,7 +2033,9 @@ export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
       confirmed_killed: attempt.lane === 'native-mutation' ? attempt.killed : (attempt.confirmed_killed ?? null),
       mutants: attempt.mutants,
     }));
+
   const coverageInputs = new Map(coverage.closure.map(({ path, sha256 }) => [path, sha256]));
+
   const fuzz = attempts
     .filter((attempt) => attempt.lane === 'fuzz' && attempt.fuzz)
     .map((attempt) => ({
@@ -1818,6 +2048,7 @@ export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
         attempt.closure.every(({ path, sha256 }) => !coverageInputs.has(path) || coverageInputs.get(path) === sha256),
       ...attempt.fuzz!,
     }));
+
   return { frozen_crap, mutation, fuzz };
 }
 
@@ -1833,6 +2064,7 @@ function maximum(attempt: Attempt): boolean {
           Object.values(attempt.coverage).every((row) => row.total > 0 && row.covered === row.total))
   );
 }
+
 export { maximum as contourAttemptMaximum };
 
 /**
@@ -1842,8 +2074,10 @@ export { maximum as contourAttemptMaximum };
  */
 export function contourCoverageSatisfied(attempt: Attempt): boolean {
   if (attempt.lane !== 'coverage') return false;
+
   if (maximum(attempt)) return true;
   const counters = attempt.coverage;
+
   return (
     attempt.contour === fsSafeApplicabilityReview.contour &&
     attempt.accepted &&
@@ -1868,41 +2102,55 @@ export function contourCoverageSatisfied(attempt: Attempt): boolean {
     [counters.lines, counters.statements].every(({ total, covered }) => total > 0 && covered === total)
   );
 }
+
 function cell(value: string): string {
   return value.replaceAll('|', '\\|').replaceAll('\n', ' ');
 }
+
 function counts(attempt: Attempt | undefined): string {
   if (!attempt) return 'unknown';
+
   if (attempt.lane === 'coverage-outcome' || attempt.lane === 'stage-outcome') return 'no metric evidence';
+
   if ((attempt.lane === 'mutation' || attempt.lane === 'native-mutation') && attempt.mutants === null)
     return 'unknown (' + attempt.status + ')';
+
   if (attempt.lane === 'native-mutation')
     return `${attempt.killed}/${attempt.mutants} (${attempt.status}; reader-validated native assertion-confirmed partition proof; local only)`;
+
   if (attempt.lane === 'mutation') {
     const qualification = attempt.accepted
       ? 'assertion-confirmed'
       : attempt.confirmed_killed !== undefined
         ? `assertion-confirmed count; raw runner Killed ${attempt.killed}; unqualified`
         : 'raw runner Killed; unqualified';
+
     return `${attempt.confirmed_killed ?? attempt.killed}/${attempt.mutants} (${attempt.status}; ${qualification})`;
   }
+
   if (attempt.lane === 'fuzz')
     return attempt.fuzz
       ? attempt.fuzz.measured.trials + ' trials across ' + attempt.fuzz.measured.properties + ' properties'
       : 'unknown';
+
   if (attempt.lane === 'frozen-crap')
     return `${attempt.max_cc} / ${attempt.max_entry_crap} (scoped proof; owner measured)`;
+
   if (attempt.lane === 'crap-applicability') return 'N/A (reviewed data-only applicability; no numeric score)';
+
   return metrics.map((name) => `${attempt.coverage![name].covered}/${attempt.coverage![name].total}`).join(' · ');
 }
 
 function lastCompleteClosure(coverage: Attempt[], mutation: Attempt[]): readonly [Attempt, Attempt] | undefined {
   const candidates = mutation.filter(maximum).toReversed();
+
   for (const current of coverage.toReversed()) {
     if (!maximum(current)) continue;
     const matched = candidates.find((row) => compatible(current, row));
+
     if (matched) return [current, matched];
   }
+
   return undefined;
 }
 
@@ -1914,10 +2162,13 @@ function lastCompleteTripleClosure(
   for (const current of coverage.toReversed()) {
     if (!maximum(current)) continue;
     const frozen = crap.find((row) => maximum(row) && compatibleFrozenCrap(current, row));
+
     if (!frozen) continue;
     const killed = mutation.find((row) => maximum(row) && compatible(current, row));
+
     if (killed) return [current, killed, frozen];
   }
+
   return undefined;
 }
 
@@ -1925,6 +2176,7 @@ function lastCompleteTripleClosure(
 export function reviewedDataOnlyClosure(coverage: Attempt[], mutation: Attempt[], applicability: Attempt[]) {
   for (const current of coverage.toReversed()) {
     const counters = current.coverage;
+
     if (
       current.contour !== fsSafeApplicabilityReview.contour ||
       !current.accepted ||
@@ -1946,6 +2198,7 @@ export function reviewedDataOnlyClosure(coverage: Attempt[], mutation: Attempt[]
       ![counters.lines, counters.statements].every(({ total, covered }) => total > 0 && covered === total)
     )
       continue;
+
     const reviewed = applicability.find(
       (row) =>
         row.lane === 'crap-applicability' &&
@@ -1957,7 +2210,9 @@ export function reviewedDataOnlyClosure(coverage: Attempt[], mutation: Attempt[]
         row.max_entry_crap === null &&
         compatibleScopedMeasurement(current, row),
     );
+
     if (!reviewed) continue;
+
     const killed = mutation.find(
       (row) =>
         row.lane === 'native-mutation' &&
@@ -1968,8 +2223,10 @@ export function reviewedDataOnlyClosure(coverage: Attempt[], mutation: Attempt[]
         maximum(row) &&
         compatible(current, row),
     );
+
     if (killed) return [current, killed, reviewed] as const;
   }
+
   return undefined;
 }
 
@@ -1987,24 +2244,32 @@ export function selectContourCampaign(
           (row) => snapshotScope(row).partition.name,
         )
       : undefined;
+
   return mutationPartitions().filter((partition) => {
     if (partition.environment === 'static') return false;
+
     if (mode === 'all') return true;
     const expectedTests = new Set(partition.tests ?? []);
+
     const current = (currentByContour?.get(partition.name) ?? []).filter(
       (row) =>
         row.selection_complete &&
         row.selected_tests.length === expectedTests.size &&
         row.selected_tests.every(({ path: file }) => expectedTests.has(file)),
     );
+
     const coverage = current.filter((row) => row.lane === 'coverage');
+
     if (phase === 'coverage-only') {
       const exactCoverage = coverage.some(
         (row) => contourCoverageSatisfied(row) && row.selection_complete && row.coverage_binding !== undefined,
       );
+
       return !exactCoverage;
     }
+
     const mutation = current.filter((row) => row.lane === 'mutation' || row.lane === 'native-mutation');
+
     return (
       !lastCompleteTripleClosure(
         coverage,
@@ -2036,6 +2301,7 @@ export function renderContourProgress(snapshot: Snapshot): string {
   const body: string[] = [];
   const details: string[] = [];
   const attemptsByContour = Map.groupBy(snapshot.attempts, (row) => snapshotScope(row).partition.name);
+
   for (const partition of partitions) {
     const attempts = attemptsByContour.get(partition.name) ?? [];
     const coverage = attempts.filter((row) => row.lane === 'coverage');
@@ -2043,28 +2309,36 @@ export function renderContourProgress(snapshot: Snapshot): string {
     const crap = attempts.filter((row) => row.lane === 'frozen-crap');
     const applicability = attempts.filter((row) => row.lane === 'crap-applicability');
     const dataOnly = reviewedDataOnlyClosure(coverage, mutation, applicability);
+
     if (dataOnly) reviewedDataOnlyCompleted++;
     const staticOnly = partition.environment === 'static';
     const best = lastCompleteClosure(coverage, mutation);
     const triple = lastCompleteTripleClosure(coverage, mutation, crap);
     const completeCoverage = coverage.filter(maximum);
+
     if (!staticOnly && completeCoverage.length > 0) coverageCompleted++;
+
     if (
       !staticOnly &&
       completeCoverage.some((current) => crap.some((row) => maximum(row) && compatibleFrozenCrap(current, row)))
     )
       coverageFrozenCompleted++;
+
     if (best) completed++;
+
     if (triple) tripleCompleted++;
     const lastCoverage = coverage.at(-1);
     const lastMutation = mutation.at(-1);
     const lastCrap = crap.at(-1);
+
     const lastOutcome = attempts
       .filter((row) => row.lane === 'coverage-outcome' || row.lane === 'stage-outcome')
       .at(-1);
+
     body.push(
       `| ${partition.name} | ${cell(counts(lastCoverage))} | ${lastCoverage ? (lastCoverage.coverage?.functions.total === 0 ? 'N/A: no callable functions (coverage inventory)' : `${lastCoverage.max_cc} / ${lastCoverage.max_entry_crap}`) : 'unknown'} | ${cell(counts(lastMutation))} | ${lastOutcome?.status ?? 'not imported'} | ${staticOnly ? 'N/A: static exports' : best ? 'local maximum recorded' : 'open / unknown'} | ${lastCrap ? `${lastCrap.max_cc} / ${lastCrap.max_entry_crap}` : 'unknown'} | ${triple ? 'local triple recorded' : 'open / unknown'} |`,
     );
+
     if (!attempts.length) continue;
     details.push(
       `### ${partition.name}\n`,
@@ -2087,6 +2361,7 @@ export function renderContourProgress(snapshot: Snapshot): string {
       '',
     );
   }
+
   for (const partition of retiredPartitions) {
     const attempts = attemptsByContour.get(partition.name) ?? [];
     const lastCoverage = attempts.filter((row) => row.lane === 'coverage').at(-1);
@@ -2095,6 +2370,7 @@ export function renderContourProgress(snapshot: Snapshot): string {
     body.push(
       `| ${partition.name} (retired) | ${cell(counts(lastCoverage))} | ${lastCoverage ? `${lastCoverage.max_cc} / ${lastCoverage.max_entry_crap}` : 'unknown'} | ${cell(counts(lastMutation))} | historical only | retired; excluded | ${lastCrap ? `${lastCrap.max_cc} / ${lastCrap.max_entry_crap}` : 'unknown'} | retired; excluded |`,
     );
+
     if (!attempts.length) continue;
     details.push(
       `### ${partition.name} (retired historical contour)\n`,
@@ -2115,6 +2391,7 @@ export function renderContourProgress(snapshot: Snapshot): string {
       '',
     );
   }
+
   return (
     [
       '# Contour quality progress',

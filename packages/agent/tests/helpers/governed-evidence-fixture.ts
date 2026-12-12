@@ -27,6 +27,7 @@ export function createGovernedEvidenceFixture(
   expectReturned: <T>(operation: () => T) => T,
 ): GovernedEvidenceFixture {
   const binding = project.project_bindings[0];
+
   if (!binding) throw new Error('Expected a configured project binding.');
 
   const authorizationRequest = (operationHash?: string): ProjectAuthorizationRequest => ({
@@ -40,8 +41,10 @@ export function createGovernedEvidenceFixture(
     registryHash: project.registry_hash,
     ...(operationHash ? { operationHash } : {}),
   });
+
   const payload = { path: 'agent-runtime-new/example.txt', value: 'updated' };
   const operation = 'repository.write';
+
   const operationHash = expectReturned(() =>
     computeWriteOperationHash({
       operation,
@@ -55,8 +58,10 @@ export function createGovernedEvidenceFixture(
       registryHash: project.registry_hash,
     }),
   );
+
   const approvedAt = new Date(nowMs - 1_000).toISOString();
   const expiresAt = new Date(nowMs + 60_000).toISOString();
+
   const intent: GovernedWriteIntent = {
     operation,
     payload,
@@ -72,9 +77,11 @@ export function createGovernedEvidenceFixture(
       expires_at: expiresAt,
     },
   };
+
   const receipt = expectReturned(() =>
     toAuthorizationReceipt(authorizationRequest(operationHash), 'decision-1', approvedAt),
   );
+
   const approval: VerifiedApprovalEvidence = {
     ...intent.approval,
     verified: true,
@@ -82,5 +89,6 @@ export function createGovernedEvidenceFixture(
     verification_id: 'verification-1',
     verified_at: approvedAt,
   };
+
   return { approval, intent, operationHash, receipt, authorizationRequest };
 }

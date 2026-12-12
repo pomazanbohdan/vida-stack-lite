@@ -50,6 +50,7 @@ export interface ConsumerConfigurationRequestV2 {
 
 /** Existing CLI callers remain v1 until their separately owned integration. */
 export type ConsumerConfigurationRequest = ConsumerConfigurationRequestV1;
+
 export type VersionedConsumerConfigurationRequest = ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2;
 
 const productRequestSchema = z.strictObject({
@@ -71,12 +72,16 @@ export function consumerConfigurationProjectMappings(
 ): readonly string[] {
   if (request.schema === 'ConsumerConfigurationRequest/v2') {
     const checked = productRequestSchema.parse(request);
+
     if (checked.repository !== checked.productModel.repository.repository_id)
       throw new Error('Product model repository differs from request');
+
     return checked.productModel.projects.map((project) => `${project.project_id}=${project.project_root}`);
   }
+
   if (request.schema !== undefined || 'productModel' in request || 'legacyProjectIdMap' in request)
     throw new Error('Invalid consumer configuration request version');
+
   return request.projectMappings;
 }
 
@@ -123,6 +128,7 @@ const outputs = [
   ['templates/agent-runtime.config.template.v1.yaml', 'agent-runtime.config.v1.yaml'],
   ['templates/documentation-policy.template.v1.json', 'docs/agent-instructions/documentation-policy.v1.json'],
 ] as const;
+
 const digest = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const text = (data: Uint8Array): string => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
 
@@ -170,18 +176,24 @@ function capture(
   readonly receipt: Buffer | null;
 } {
   const projectMappings = consumerConfigurationProjectMappings(request);
+
   const productRequest =
     request.schema === 'ConsumerConfigurationRequest/v2' ? productRequestSchema.parse(request) : undefined;
+
   const ctx = initializationObservationContext({ ...request, projectMappings });
   const physical = ctx.observation;
   const pendingPath = '.agent/runtime-initialization.pending.v1.json';
+
   const assertRecovery = () => {
     if (!recovery) return;
     const journalBytes = recovery.archived ? recovery.archive : recovery.pending;
     const journal = validateConsumerConfigurationOperation(JSON.parse(text(journalBytes)));
+
     if (recovery.before.length !== 4) throw new Error('Recovery before images differ');
+
     if (recovery.archived) {
       const archivePath = `.agent/consumer-configuration-operation.${journal.operation_id}.v${journal.version}.json`;
+
       if (
         journal.operation_id !== `config-${journal.binding}` ||
         journal.progress !== 'complete' ||
@@ -203,6 +215,7 @@ function capture(
     )
       throw new Error('Recovery pending ownership changed');
     const frozen = journal;
+
     if (
       JSON.stringify(frozen.request) !== JSON.stringify(request) ||
       frozen.before.length !== 4 ||
@@ -218,12 +231,15 @@ function capture(
     const targetPolicy = policy ? Buffer.from(policy.target.base64, 'base64') : null;
     let configAtTarget = false;
     let policyAtTarget = false;
+
     for (const [i, [, output]] of outputs.entries()) {
       const actual = physical.readBytes(output, 'existing integration output');
       const atConfigTarget = i === 2 && actual.equals(recovery.target);
       const atPolicyTarget = i === 3 && targetPolicy !== null && actual.equals(targetPolicy);
+
       if (!actual.equals(recovery.before[i] ?? Buffer.alloc(0)) && !atConfigTarget && !atPolicyTarget)
         throw new Error('Recovery outputs differ');
+
       if (
         i === 3 &&
         policy &&
@@ -234,8 +250,10 @@ function capture(
       configAtTarget ||= atConfigTarget;
       policyAtTarget ||= atPolicyTarget;
     }
+
     if (journal.relocation && !recovery.before[2]!.equals(recovery.target) && configAtTarget && !policyAtTarget)
       throw new Error('Recovery configuration precedes policy');
+
     if (
       journal.relocation &&
       (journal.progress !== 'intent' || configAtTarget) &&
@@ -244,14 +262,19 @@ function capture(
       throw new Error('Recovery configuration precedes relocation');
     const receiptExists = physical.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
     const { beforeReceipt, targetReceipt } = recovery;
+
     if (receiptExists !== (beforeReceipt !== null) || (receiptExists && targetReceipt === null))
       throw new Error('Recovery receipt differs');
+
     const actualReceipt = receiptExists
       ? physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')
       : null;
+
     const receiptAtBefore = beforeReceipt !== null && actualReceipt?.equals(beforeReceipt) === true;
     const receiptAtTarget = targetReceipt !== null && actualReceipt?.equals(targetReceipt) === true;
+
     if (receiptExists && !receiptAtBefore && !receiptAtTarget) throw new Error('Recovery receipt differs');
+
     if (
       receiptAtTarget &&
       beforeReceipt !== null &&
@@ -260,18 +283,24 @@ function capture(
       !configAtTarget
     )
       throw new Error('Recovery receipt precedes configuration');
+
     if (journal.progress !== 'intent' && !configAtTarget) throw new Error('Recovery configuration progress differs');
+
     if (journal.progress === 'intent' && beforeReceipt !== null && !receiptAtBefore)
       throw new Error('Recovery receipt progress differs');
+
     if (
       (journal.progress === 'receipt_applied' || journal.progress === 'complete') &&
       targetReceipt !== null &&
       !receiptAtTarget
     )
       throw new Error('Recovery receipt progress differs');
+
     return journal;
   };
+
   const recoveryJournal = assertRecovery();
+
   const view = recovery
     ? {
         ...physical,
@@ -281,36 +310,45 @@ function capture(
           if (target === RUNTIME_INITIALIZATION_PATH && recovery.beforeReceipt)
             return Buffer.from(recovery.beforeReceipt);
           const index = outputs.findIndex(([, output]) => output === target);
+
           return index < 0 ? physical.readBytes(target, label) : Buffer.from(recovery.before[index] ?? Buffer.alloc(0));
         },
       }
     : physical;
+
   if (view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization'))
     throw new Error('Pending initialization or configuration requires recovery');
   const before = outputs.map(([, output]) => view.readBytes(output, 'existing integration output'));
+
   if (before.some((entry) => entry.length === 0)) throw new Error('Existing integration output is empty');
   const configBytes = before[2];
   const policyBytes = before[3];
+
   if (!configBytes || !policyBytes) throw new Error('Existing integration outputs are incomplete');
   let config: ReturnType<typeof parseRuntimeConfigYaml>;
+
   try {
     config = parseRuntimeConfigYaml(text(configBytes));
   } catch {
     throw new Error('Existing configuration is invalid');
   }
+
   if (
     config.repository.repository_id !== request.repository ||
     config.repository.policy !== 'AGENTS.md' ||
     config.repository.sidecar !== 'AGENT.sidecar.md'
   )
     throw new Error('Existing repository binding differs');
+
   try {
     ctx.validatePolicy(config, text(policyBytes));
   } catch {
     throw new Error('Existing documentation policy is invalid');
   }
+
   const current = new Map(config.projects.map((project) => [project.project_id, project.project_root]));
   const mappedId = (id: string) => productRequest?.legacyProjectIdMap?.[id] ?? id;
+
   if (
     (request.projectMoves ?? []).length &&
     productRequest &&
@@ -319,22 +357,28 @@ function capture(
     throw new Error('Project identity adoption and physical relocation require separate operations');
   const moveProjects = productRequest ? new Map([...current].map(([id, root]) => [mappedId(id), root])) : current;
   const moves = parseConsumerProjectMoves(request.projectMoves, moveProjects, ctx.selectedProjects);
+
   const inventory = recoveryJournal?.relocation
     ? recoveryJournal.relocation.inventory.map((item) => observeFrozenProjectMove(ctx.canonicalRoot, item))
     : moves.map((move) => captureConsumerProjectMoveInventory(ctx.canonicalRoot, move));
+
   if (request.teamProjectGrants !== undefined && !Array.isArray(request.teamProjectGrants))
     throw new Error('Team grants must be an array of TEAM=PROJECT mappings');
   const grants: string[] = [];
+
   for (const grant of request.teamProjectGrants ?? []) {
     if (typeof grant !== 'string') throw new Error('Team grants must be unique TEAM=PROJECT mappings');
     grants.push(grant);
   }
+
   if (new Set(grants).size !== grants.length) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
   grants.sort();
+
   const parsedGrants = grants.map((grant) => {
     const parts = grant.split('=');
     const team = parts[0];
     const project = parts[1];
+
     if (
       parts.length !== 2 ||
       !team ||
@@ -344,43 +388,55 @@ function capture(
     )
       throw new Error('Team grant must name an existing team and desired project');
     const existingTeam = config.teams[team];
+
     if (!existingTeam || existingTeam.allowed_projects.some((id) => mappedId(id) === project))
       throw new Error('Team grant already exists');
+
     return { team, project };
   });
+
   for (const [id, root] of current) {
     const requested = ctx.selectedProjects.find((project) => project.id === mappedId(id));
+
     if (!requested) throw new Error('Removing or renaming a project is unsupported');
+
     if (requested.root !== root && !moves.some((move) => move.id === id))
       throw new Error('Project relocation requires an explicit move');
   }
+
   const directories = ctx.selectedProjects.map((project) => [project.id, ctx.projectDirectoryIdentity(project.root)]);
+
   if (
     view.fileExists(config.control.coordination_ledger, 'coordination ledger') ||
     (view.fileExists(config.control.work_root, 'work state') &&
       view.listFiles(config.control.work_root, 'work state').length > 0)
   )
     throw new Error('Existing work or coordination state is not eligible');
+
   const databasePaths = [
     sessionHandoffDatabaseRelativePath(config),
     sessionBridgeDatabaseRelativePath(config),
     PROJECT_WORKSPACE_DATABASE_PATH,
   ];
+
   for (const database of databasePaths)
     for (const suffix of ['', '-wal', '-shm', '-journal'])
       if (view.fileExists(database + suffix, 'Host database observation'))
         throw new Error('Host database state is not eligible');
   const rawSchema = text(ctx.readPackageBytes('schemas/runtime-initialization.v1.schema.json'));
   let receiptBytes: Buffer | null = null;
+
   if (view.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')) {
     receiptBytes = view.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
     const receipt = validateRuntimeInitializationReceipt(JSON.parse(text(receiptBytes)), rawSchema);
+
     const evidence = outputs.map(([template, output], i) => ({
       template,
       template_sha256: digest(ctx.readPackageBytes(template)),
       output,
       output_sha256: digest(before[i] ?? new Uint8Array()),
     }));
+
     if (
       receipt.templates.some(
         (entry, i) =>
@@ -388,6 +444,7 @@ function capture(
       )
     )
       throw new Error('Executing templates differ from the receipt; older bundle validation is unsupported');
+
     if (
       receipt.workspace_binding_status !== 'pending' ||
       receipt.repository_id !== request.repository ||
@@ -400,26 +457,34 @@ function capture(
     )
       throw new Error('Initialization receipt differs or workspace is bound');
   }
+
   const defaults = executorModel === undefined ? ctx.defaultConfig() : null;
   const mappedCurrent = new Set([...current.keys()].map(mappedId));
   const added = ctx.selectedProjects.filter((project) => !mappedCurrent.has(project.id));
   const configSource = text(configBytes);
   const document = parseDocument(configSource);
+
   if (document.errors.length) throw new Error('Existing configuration is invalid');
   const projects = document.get('projects');
   const providers = document.getIn(['integrations', 'providers']);
+
   if (!isSeq(projects) || !isSeq(providers)) throw new Error('Configuration collections are invalid');
   let executorModelSplice: { readonly start: number; readonly end: number; readonly replacement: string } | undefined;
+
   if (executorModel !== undefined) {
     if (productRequest || moves.length || parsedGrants.length || added.length)
       throw new Error('Executor model change excludes product, grant and relocation inputs');
+
     if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(executorModel))
       throw new Error('Executor model is not a supported scalar');
     const modelNode = document.getIn(['agents', 'profiles', 'executor', 'model'], true);
+
     if (!isScalar(modelNode) || typeof modelNode.value !== 'string' || modelNode.anchor || modelNode.tag)
       throw new Error('Executor model is not a plain configuration scalar');
+
     if (modelNode.value === executorModel) throw new Error('Executor model is unchanged');
     const range = modelNode.range;
+
     const validRange =
       Array.isArray(range) &&
       range.length === 3 &&
@@ -427,9 +492,11 @@ function capture(
       range[0]! >= 0 &&
       range[1]! > range[0]! &&
       range[1]! <= configSource.length;
+
     const raw = validRange ? configSource.slice(range![0]!, range![1]!) : '';
     const scalar = raw && !/[\r\n]/.test(raw) ? parseDocument(raw) : undefined;
     const scalarNode = scalar?.contents;
+
     if (
       !validRange ||
       !raw ||
@@ -445,11 +512,14 @@ function capture(
       replacement: JSON.stringify(executorModel),
     };
   }
+
   for (const move of moves) {
     const index = config.projects.findIndex((project) => project.project_id === move.id);
+
     if (index < 0) throw new Error('Relocation project is missing');
     const project = config.projects[index]!;
     document.setIn(['projects', index, 'project_root'], move.newRoot);
+
     const productPaths: [readonly (string | number)[], string][] = [
       [['documents', 'root'], project.documents.root],
       [['documents', 'index'], project.documents.index],
@@ -464,37 +534,49 @@ function capture(
       [['documents', 'decisions'], project.documents.decisions],
       [['work_items', 'storage_root'], project.work_items.storage_root],
     ];
+
     for (const [field, value] of productPaths) {
       if (typeof value !== 'string') throw new Error('Project path is invalid');
       document.setIn(['projects', index, ...field], rebaseProjectPath(value, [move]));
     }
+
     const selectors = project.code_selectors;
+
     if (!selectors) throw new Error('Project selectors are invalid');
+
     for (let i = 0; i < selectors.length; i++)
       document.setIn(['projects', index, 'code_selectors', i], rebaseProjectPath(selectors[i]!, [move]));
     const overrides = config.projects[index]?.path_overrides;
+
     if (overrides)
       for (const [key, value] of Object.entries(overrides)) {
         if (typeof value !== 'string') throw new Error('Project path override is invalid');
         document.setIn(['projects', index, 'path_overrides', key], rebaseProjectPath(value, [move]));
       }
   }
+
   for (const project of added) {
     const defaultProject = defaults?.projects.find((entry) => entry.project_id === project.id);
     const defaultProvider = defaults?.integrations.providers.find((entry) => entry.project_id === project.id);
+
     if (!defaultProject || !defaultProvider) throw new Error('Executing template lacks project defaults');
+
     if (config.integrations.providers.some((entry) => entry.id === defaultProvider.id))
       throw new Error('Default integration conflicts with an existing provider');
     projects.add(document.createNode(defaultProject));
     providers.add(document.createNode(defaultProvider));
   }
+
   for (const { team, project } of parsedGrants) {
     const allowed = document.getIn(['teams', team, 'allowed_projects']);
+
     if (!isSeq(allowed)) throw new Error('Team project allowlist is invalid');
     allowed.add(project);
   }
+
   if (defaults) {
     const oldBundlePrefix = config.runtime.bundle + '/';
+
     if (config.runtime.bundle !== defaults.runtime.bundle) {
       for (const [index, source] of config.knowledge.sources.entries()) {
         if (source.kind === 'local' && source.location.startsWith(oldBundlePrefix))
@@ -504,9 +586,11 @@ function capture(
           );
       }
     }
+
     for (const key of ['bundle', 'schema_root', 'instruction_root', 'tooling_root'] as const)
       document.setIn(['runtime', key], defaults.runtime[key]);
   }
+
   const target = productRequest
     ? stringify(
         applyProductModelToRuntimeConfig(
@@ -522,33 +606,42 @@ function capture(
         executorModelSplice.replacement +
         configSource.slice(executorModelSplice.end)
       : String(document);
+
   const targetPolicy = rebaseDocumentationPolicy(text(policyBytes), moves);
   let targetConfig: ReturnType<typeof parseRuntimeConfigYaml>;
+
   try {
     targetConfig = parseRuntimeConfigYaml(target);
   } catch {
     throw new Error('Derived target configuration is invalid');
   }
+
   ctx.validatePolicy(targetConfig, targetPolicy);
   ctx.validateReferences(
     targetConfig,
     inventory.map((entry) => ({ ...entry.move, directories: entry.directories, files: entry.files })),
   );
+
   if (executorModel !== undefined) {
     const withoutExecutorModel = (value: unknown): unknown => {
       const copy = JSON.parse(JSON.stringify(value)) as {
         agents?: { profiles?: Record<string, { model?: unknown }> };
       };
+
       const executor = copy.agents?.profiles?.executor;
+
       if (executor !== null && typeof executor === 'object') executor.model = null;
+
       return copy;
     };
+
     if (
       targetConfig.agents.profiles['executor']?.model !== executorModel ||
       canonicalJsonDigest(withoutExecutorModel(config)) !== canonicalJsonDigest(withoutExecutorModel(targetConfig))
     )
       throw new Error('Executor model change altered other configuration');
   }
+
   const packagePaths = [
     ...new Set([
       ...ctx.packageCodePaths(),
@@ -564,7 +657,9 @@ function capture(
         : []),
     ]),
   ].sort();
+
   const packageBinding = ctx.readPackageBinding(packagePaths);
+
   if (
     view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization') ||
     outputs.some(
@@ -584,13 +679,17 @@ function capture(
     ctx.selectedProjects.some((project, i) => ctx.projectDirectoryIdentity(project.root) !== directories[i]?.[1])
   )
     throw new Error('Configuration observations changed during planning');
+
   for (const item of inventory) {
     const frozen = recoveryJournal?.relocation?.inventory.find((entry) => entry.move.id === item.move.id);
+
     const fresh = frozen
       ? observeFrozenProjectMove(ctx.canonicalRoot, frozen)
       : captureConsumerProjectMoveInventory(ctx.canonicalRoot, item.move);
+
     if (JSON.stringify(fresh) !== JSON.stringify(item)) throw new Error('Relocation inventory changed during planning');
   }
+
   const canonicalRequest = {
     repository: request.repository,
     projects: ctx.selectedProjects,
@@ -600,6 +699,7 @@ function capture(
       ? { product_model: productRequest.productModel, legacy_project_id_map: productRequest.legacyProjectIdMap ?? {} }
       : {}),
   };
+
   const relocationBinding = moves.length
     ? {
         targetPolicy: digest(targetPolicy),
@@ -617,6 +717,7 @@ function capture(
         })),
       }
     : {};
+
   const binding = digest(
     JSON.stringify({
       canonicalRequest,
@@ -630,6 +731,7 @@ function capture(
       ...relocationBinding,
     }),
   );
+
   const details: ConsumerConfigurationPlanBase = {
     operation_id: `config-${binding}`,
     binding,
@@ -650,6 +752,7 @@ function capture(
         : 'none',
     },
   };
+
   const plan: ConsumerConfigurationPlan = productRequest
     ? {
         ...details,
@@ -661,7 +764,9 @@ function capture(
         },
       }
     : { ...details, schema: 'ConsumerConfigurationPlan/v1', request: canonicalRequest };
+
   assertRecovery();
+
   if (
     recovery &&
     (!recoveryJournal ||
@@ -672,6 +777,7 @@ function capture(
         !Buffer.from(targetPolicy).equals(Buffer.from(recoveryJournal.relocation.policy.target.base64, 'base64'))))
   )
     throw new Error('Recovery target or receipt differs');
+
   return { plan, targetConfig: target, targetPolicy, relocationInventory: inventory, before, receipt: receiptBytes };
 }
 
@@ -687,6 +793,7 @@ export function consumerConfigurationExecutorModelRequest(projectRoot: string): 
   const config = parseRuntimeConfigYaml(
     text(requireSafeRepositoryAccess(projectRoot).readBytes('agent-runtime.config.v1.yaml', 'runtime configuration')),
   );
+
   return {
     projectRoot,
     repository: config.repository.repository_id,

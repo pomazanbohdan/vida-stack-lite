@@ -49,14 +49,18 @@ export function captureTerminalAssurancePreparation(root: string, preparationPat
   const preparation = finalAssurancePreparationSchema.parse(JSON.parse(bytes.toString('utf8')));
   const paths = [preparation.documentation_precheck_path, ...preparation.prerequisites.map(({ path }) => path)];
   const files = new Map([[preparationPath, bytes]]);
+
   const inputs = paths.map((path) => {
     let captured = files.get(path);
+
     if (!captured) {
       captured = access.readCapturedBytes(path, 'terminal assurance prerequisite', 65536);
       files.set(path, captured);
     }
+
     return { path, sha256: createHash('sha256').update(captured).digest('hex') };
   });
+
   return {
     files,
     digest: canonicalJsonDigest({
@@ -78,6 +82,7 @@ export function requireTerminalAssuranceAuthorization(
     'terminal assurance owner authorization',
     32768,
   );
+
   const received = terminalAssuranceAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
   requireTerminalEvidence(
     received.owner_session_handle === ownerSessionHandle &&
@@ -85,6 +90,7 @@ export function requireTerminalAssuranceAuthorization(
       Date.parse(received.expires_at) > Date.now(),
     'owner authorization differs or expired',
   );
+
   return {
     decisionRef: received.owner_decision_ref,
     authorizationDigest: createHash('sha256').update(bytes).digest('hex'),
@@ -125,6 +131,7 @@ function verifyTerminalWorkEvidence(
     identity,
     current: { host, journal },
   } = input;
+
   const work = host.work;
   const runId = work?.execution.run_id;
   requireTerminalEvidence(
@@ -162,9 +169,11 @@ function verifyTerminalWorkEvidence(
       project.integrations_digest === identity.integrations_digest,
     'current project, configuration or workflow differs',
   );
+
   const terminalStages = workflow.stages.filter(
     (stage) => stage.kind === 'deliver' && workflow.terminal_stages.includes(stage.id),
   );
+
   requireTerminalEvidence(
     terminalStages.length === 1 &&
       observed.filter((item) => item.request.stage_id === terminalStages[0]?.id).length === 1,
@@ -174,8 +183,10 @@ function verifyTerminalWorkEvidence(
   const intake = readAdmittedSessionIntakeForWork(repositoryRoot, work);
   const packageAccess = runtimePackageAccess();
   const runtimePaths = parent?.codePaths ?? runtimePackageCodePaths(config.runtime.bundle, packageAccess);
+
   const runtimeDigest =
     parent?.codeDigest ?? snapshotRuntimePackageSources(packageAccess, config.runtime.bundle, runtimePaths).digest;
+
   const schemaDigest = createHash('sha256')
     .update(
       readRuntimePackageResourceBytes(
@@ -185,9 +196,11 @@ function verifyTerminalWorkEvidence(
       ),
     )
     .digest('hex');
+
   const history = host.runtimeCodeContinuations;
   const firstAdoption = history?.[0]?.request;
   const adoption = history?.at(-1)?.request;
+
   if (adoption) projectQualifiedRuntimeCodeAncestor(work, history);
   requireTerminalEvidence(
     canonicalJson(intake.runtime_code_paths) === canonicalJson(firstAdoption?.oldRuntimeCodePaths ?? runtimePaths) &&
@@ -209,6 +222,7 @@ function verifyTerminalWorkEvidence(
       work.binding.project_ids[0] === workItem.project_id,
     'admitted work item or owner differs',
   );
+
   const selection = {
     team: work.binding.team_id,
     kind: workItem.canonical_kind,
@@ -217,22 +231,26 @@ function verifyTerminalWorkEvidence(
     risk_flags: [...workItem.risk_flags],
     labels: [...workItem.labels],
   };
+
   const context = {
     work_id: identity.work_id,
     attempt: journal.attempt,
     scope_digest: work.binding.work_source_revision,
   };
+
   const actionProjector = createSessionActionProjector(
     config,
     selection,
     work.binding.workflow_id,
     work.lifecycle.risk,
   );
+
   const expectedWaves = actionProjector.executableWaveIndices();
   requireTerminalEvidence(
     state.completed.length === expectedWaves.length,
     'completed wave count differs from configured workflow',
   );
+
   for (const [position, waveIndex] of expectedWaves.entries()) {
     const persisted = state.completed[position];
     const expected = actionProjector.actionsForWave(context, waveIndex, []);
@@ -240,6 +258,7 @@ function verifyTerminalWorkEvidence(
       persisted?.step_id === 'wave-' + waveIndex && persisted.items.length === expected.length,
       'completed wave differs from configured workflow',
     );
+
     for (const { request } of persisted.items) {
       const action = expected.find((entry) => entry.action_id === request.action_id);
       requireTerminalEvidence(
@@ -267,6 +286,7 @@ function verifyTerminalWorkEvidence(
     runId,
     lifecycleRisk: work.lifecycle.risk,
   });
+
   requireTerminalEvidence(
     engine?.status === 'success' &&
       engine.run_id === runId &&
@@ -279,12 +299,14 @@ function verifyTerminalWorkEvidence(
   const writers = new Set<string>();
   let validationReports = 0;
   let testReports = 0;
+
   for (const item of observed) {
     const { request, observation } = item;
     const stage = workflow.stages.find(({ id }) => id === request.stage_id);
     const assignment = stage?.assignments[request.assignment_index];
     const profile = assignment && config.agents.profiles[assignment.profile];
     requireTerminalEvidence(stage && profile && assignment.role === request.role && observation, 'assignment differs');
+
     if (profile.mutation_scope === 'repository_source' || item.host_reservation) {
       const writerId = item.host_reservation?.receipt.attempt.attempt_id;
       requireTerminalEvidence(
@@ -293,6 +315,7 @@ function verifyTerminalWorkEvidence(
       );
       writers.add(writerId);
     }
+
     if (stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')) {
       requireTerminalEvidence(
         parseObservedValidatorVerdict(observation).verdict === 'pass',
@@ -300,11 +323,13 @@ function verifyTerminalWorkEvidence(
       );
       validationReports++;
     }
+
     if (stage.kind === 'test') {
       requireTerminalEvidence(parseObservedTesterVerdict(observation).status === 'pass', 'focused tester failed');
       testReports++;
     }
   }
+
   requireTerminalEvidence(
     writers.size > 0 &&
       writers.size === work.execution.assignment_attempts.length &&
@@ -319,6 +344,7 @@ function verifyTerminalWorkEvidence(
     runtimeConfigDigest(loadRuntimeConfig(repositoryRoot)) === configDigest,
     'configuration changed during inspection',
   );
+
   return Object.freeze({
     runId,
     journal: journal.version,

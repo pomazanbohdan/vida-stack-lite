@@ -45,16 +45,19 @@ const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(label + ' is malformed');
+
   return value as Record<string, unknown>;
 }
 
 function requireSnapshot(value: MastraSessionLedgerSnapshot | null): MastraSessionLedgerSnapshot {
   if (!value) throw new Error('Failed-final fixture journal is unavailable');
+
   return value;
 }
 
 function requireWork(snapshot: HostStateSnapshot): WorkState {
   if (!snapshot.work) throw new Error('Failed-final fixture Work is unavailable');
+
   return snapshot.work;
 }
 
@@ -114,6 +117,7 @@ export async function writeFailedFinalPreparationInputs(input: {
     id = work.binding.lifecycle_work_id,
     projectId = work.binding.project_ids[0],
     policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
+
   if (!projectId) throw new Error('Failed-final fixture has no bound project');
   writeFileSync(
     path.join(root, policyPath),
@@ -133,6 +137,7 @@ export async function writeFailedFinalPreparationInputs(input: {
       updated_at: new Date().toISOString(),
     }),
   );
+
   const doc = {
     repository_root: root,
     repository_id: work.binding.repository_id,
@@ -141,8 +146,10 @@ export async function writeFailedFinalPreparationInputs(input: {
     source_revision: work.binding.work_source_revision,
     scope_paths: [...work.lifecycle.scope.allowed_paths],
   };
+
   await executeDocumentationClearOperation(doc, 'baseline');
   const clear = await executeDocumentationClearOperation(doc, 'closeout');
+
   const mechanics: Record<string, string[]> = {
     source_plan: ['scope_acceptance_trace', 'verification_rollback'],
     platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
@@ -150,6 +157,7 @@ export async function writeFailedFinalPreparationInputs(input: {
     change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
     documentation_validation: ['current_inventory', 'current_clear'],
   };
+
   const prerequisites = Object.entries(mechanics).map(([kind, labels]) => {
     const recordPath = `.agent/work/${id}/${kind}.json`;
     writeFileSync(
@@ -176,8 +184,10 @@ export async function writeFailedFinalPreparationInputs(input: {
         gaps: [],
       }),
     );
+
     return { kind, path: recordPath };
   });
+
   const preparationPath = `.agent/work/${id}/preparation.json`;
   writeFileSync(
     path.join(root, preparationPath),
@@ -191,11 +201,13 @@ export async function writeFailedFinalPreparationInputs(input: {
       delivery_manifest_path: `.agent/work/${id}/delivery.json`,
     }),
   );
+
   return { preparationPath, clearPath: clear.path };
 }
 
 /** Persist the configured two-validator outcome through the caller's existing Journal report boundary. */
 type FinalCorrectionOutcome = 'failed' | 'failed-tester' | 'passing';
+
 export async function reportFailedFinalValidatorWave(input: {
   readonly journal: MastraSessionLedgerSnapshot;
   readonly outcome?: FinalCorrectionOutcome;
@@ -207,24 +219,30 @@ export async function reportFailedFinalValidatorWave(input: {
   ) => Promise<MastraSessionLedgerSnapshot>;
 }): Promise<MastraSessionLedgerSnapshot> {
   let journal = input.journal;
+
   if (
     journal.state.items.length !== 2 ||
     journal.state.items.some((item) => item.request.stage_id !== 'validate_focused')
   )
     throw new Error('Expected the configured two-validator final assurance wave');
+
   for (const item of [...journal.state.items]) {
     const passing = input.outcome === 'passing' || input.outcome === 'failed-tester';
+
     const evidenceRef =
       input.evidenceRef ??
       `local://fixture/${passing ? 'synthetic-validator-caller-report' : 'failed-final-validator'}`;
+
     const summary = JSON.stringify({
       schema: 'VidaValidatorVerdict/v1',
       verdict: passing ? 'pass' : 'fail',
       findings: passing ? [] : ['Synthetic fixture correctness finding'],
       evidence_refs: [evidenceRef],
     });
+
     journal = await input.report(item, summary, passing ? 'reported_complete' : 'reported_failed');
   }
+
   return journal;
 }
 
@@ -258,18 +276,23 @@ export async function createFailedFinalCorrectionFixture(
   options?: FailedFinalCorrectionFixtureOptions,
 ): Promise<Omit<FailedFinalCorrectionFixture, 'preparationPath'> | FailedFinalCorrectionFixture | void> {
   const fixture = createAutomaticWorkAdmissionFixture(true, true);
+
   const validatorsPass = outcome !== 'failed',
     testerPasses = outcome === 'passing';
+
   let bridge: MastraSessionBridge | undefined;
   let fixtureClosed = false;
+
   const close = (completed: boolean | (() => boolean)) => {
     if (fixtureClosed) return;
     fixture.close({ retainRoot: typeof completed === 'function' ? () => !completed() : !completed });
     fixtureClosed = true;
   };
+
   try {
     const id = 'final-assurance-failed-' + randomUUID(),
       input = fixture.prepare(id, 'user:failed-final-correction');
+
     input.selection = { ...input.selection, kind: 'task', intent: 'task_execution' };
     input.workItem = { ...input.workItem, canonical_kind: 'task', intent: 'task_execution', provider_type: 'Task' };
     input.sourceAuthorizationPath = `.agent/work/${id}/authorization.json`;
@@ -306,6 +329,7 @@ export async function createFailedFinalCorrectionFixture(
       }),
     );
     markInitialSourceTimingPhase('fixture.admission.started');
+
     const admitted = admitLocalSessionWork(input),
       work = requireWork(admitted.host),
       identity: WorkIdentity = {
@@ -314,8 +338,10 @@ export async function createFailedFinalCorrectionFixture(
         integrations_digest: work.binding.integrations_digest,
         work_id: id,
       };
+
     if (!admitted.host.workVersion || !admitted.host.ledgerVersion)
       throw new Error('Admitted fixture has no persisted Work and Ledger versions');
+
     const initialization = {
       schema: 'RuntimeInitialization/v1',
       version: 1,
@@ -332,6 +358,7 @@ export async function createFailedFinalCorrectionFixture(
       templates: fixtureInitializationTemplates(fixture.root, bundle),
       created_at: new Date().toISOString(),
     } satisfies RuntimeInitializationReceipt;
+
     writeFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'), JSON.stringify(initialization));
     acquireLocalSourceWriterLease({
       repositoryRoot: fixture.root,
@@ -344,6 +371,7 @@ export async function createFailedFinalCorrectionFixture(
       expectedWork: admitted.host.workVersion,
       expectedLedger: admitted.host.ledgerVersion,
     });
+
     const args = [
       '--project-root',
       fixture.root,
@@ -368,6 +396,7 @@ export async function createFailedFinalCorrectionFixture(
       '--workflow',
       'task_execution',
     ];
+
     const source = snapshotDeclaredSources(
         requireSafeRepositoryAccess(fixture.root),
         work.lifecycle.scope.allowed_paths,
@@ -392,17 +421,22 @@ export async function createFailedFinalCorrectionFixture(
         const canonicalArgs = runArgs.map((argument, index) =>
           runArgs[index - 1] === '--report' ? path.resolve(fixture.root, argument) : argument,
         );
+
         const result: unknown = await runWithInitialSourceTiming(runArgs, () => run(canonicalArgs));
         const record = requireRecord(result, 'In-process configured run result');
+
         if (record.status === 'blocked') throw new Error('Configured fixture run was blocked');
+
         return result;
       };
+
     const producerInput = {
       projectIds: [input.selection.project],
       selection: input.selection,
       context: input.context,
       workflowId: 'task_execution',
     };
+
     markInitialSourceTimingPhase('fixture.engine.started');
     bridge = await MastraSessionBridge.open({
       ...producerInput,
@@ -414,6 +448,7 @@ export async function createFailedFinalCorrectionFixture(
     await bridge.start(source);
     let journal = sync();
     const verifyReport = options?.verifyNoEffectReport;
+
     const finishAtReport = verifyReport
       ? async (observation: SessionBridgeObservation, currentSource: ScopedSourceSnapshot) => {
           const completed = verifyReport({
@@ -429,13 +464,16 @@ export async function createFailedFinalCorrectionFixture(
               store: host,
             }),
           });
+
           await bridge?.close();
           bridge = undefined;
           close(completed ?? true);
         }
       : undefined;
+
     let completeNoEffectRetry: ((observation: SessionBridgeObservation) => Promise<void>) | undefined;
     let noEffectProofSequence = 0;
+
     const reconcileCurrentUnissuedItem = async (retryCount: number, reserveLastRetry: boolean) => {
       if (
         journal.state.items.length !== 1 ||
@@ -444,16 +482,20 @@ export async function createFailedFinalCorrectionFixture(
       )
         throw new Error('No-effect fixture requires the current unissued initial synthesis item');
       const item = journal.state.items[0]!;
+
       const reserveCurrentItem = async () => {
         const execution = await openAdmittedSessionExecution(fixture.root, host, 'sample', id);
         const capability = execution.composition.workflowExecutionCapability;
+
         if (!capability) throw new Error('No-effect fixture workflow capability is unavailable');
+
         const prepared = await prepareWorkflowExecution(capability, {
           repositoryRoot: fixture.root,
           configDigest: runtimeConfigDigest(fixture.config),
           teamId: 'default-development',
           workItemId: id,
         });
+
         const reservation = await reserveWorkflowAssignmentForSession(capability, {
           repositoryRoot: fixture.root,
           configDigest: runtimeConfigDigest(fixture.config),
@@ -466,23 +508,29 @@ export async function createFailedFinalCorrectionFixture(
           workContextDigest: prepared.workContextDigest,
           input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
         });
+
         if (reservation.approvalAction !== null || reservation.authorization !== null)
           throw new Error('No-effect fixture action unexpectedly entered an approval effect');
+
         return reservation;
       };
+
       if (!Number.isSafeInteger(retryCount) || retryCount < 1 || retryCount > 3)
         throw new Error('No-effect fixture retry count must be between one and three');
       let reservation = await reserveCurrentItem();
+
       for (let retryIndex = 0; retryIndex < retryCount; retryIndex += 1) {
         const noEffectAttempt = reservation.receipt.attempt;
         const hostBeforeProof = host.readHostStateSnapshot(identity);
         const boundWork = requireWork(hostBeforeProof);
+
         if (!boundWork.lease || !journal.state.source_scope)
           throw new Error('No-effect fixture has no current lease or Journal source binding');
         const inspectedAt = new Date().toISOString();
         const proofSuffix = String(++noEffectProofSequence);
         const decisionPath = `.agent/work/${id}/local-no-effect-decision-${proofSuffix}.json`;
         const proofPath = `.agent/work/${id}/local-no-effect-evidence-${proofSuffix}.json`;
+
         const proof = {
           schema: 'LocalSessionNoEffectEvidence/v1',
           work_id: id,
@@ -504,12 +552,15 @@ export async function createFailedFinalCorrectionFixture(
           inspected_at: inspectedAt,
           finding: 'confirmed_not_invoked_and_quiescent',
         };
+
         const proofBytes = Buffer.from(JSON.stringify(proof));
+
         const providerEvidence = {
           schema: proof.schema,
           path: proofPath,
           sha256: createHash('sha256').update(proofBytes).digest('hex'),
         };
+
         const decision = {
           schema: 'WorkflowAttemptRecoveryDecision/v1',
           work_id: id,
@@ -530,6 +581,7 @@ export async function createFailedFinalCorrectionFixture(
           decided_at: inspectedAt,
           reason: 'This fixture made no provider call after the approval-free local reservation.',
         };
+
         writeFileSync(path.join(fixture.root, proofPath), proofBytes, { flag: 'wx' });
         writeFileSync(path.join(fixture.root, decisionPath), JSON.stringify(decision), { flag: 'wx' });
         await reconcileUnissuedLocalSessionAction({
@@ -540,8 +592,10 @@ export async function createFailedFinalCorrectionFixture(
           journal,
           configDigest: runtimeConfigDigest(fixture.config),
         });
+
         if (!reserveLastRetry && retryIndex + 1 === retryCount) break;
         const retryReservation = await reserveCurrentItem();
+
         if (
           retryReservation.receipt.attempt.previous_attempt_id !== noEffectAttempt.attempt_id ||
           retryReservation.receipt.attempt.request_digest !== noEffectAttempt.request_digest ||
@@ -550,32 +604,40 @@ export async function createFailedFinalCorrectionFixture(
           throw new Error('No-effect fixture retry differs from the exact current-action fence');
         reservation = retryReservation;
       }
+
       return { item, reservation };
     };
+
     if (options?.noEffectRetry) {
       const { item, reservation } = await reconcileCurrentUnissuedItem(
         options.noEffectRetries ?? 1,
         options.noEffectRetry === 'same-slot',
       );
+
       if (options.noEffectRetry === 'same-slot') {
         const finalRetryReservation = reservation;
         completeNoEffectRetry = async (observation) => {
           const execution = await openAdmittedSessionExecution(fixture.root, host, 'sample', id);
           const capability = execution.composition.workflowExecutionCapability;
+
           if (!capability) throw new Error('No-effect fixture retry completion capability is unavailable');
           await completeWorkflowAssignmentForSession(capability, finalRetryReservation, observation);
         };
+
         journal = requireSnapshot(
           ledger.issueWave(id, 1, journal.version, { [item.request.action_id]: finalRetryReservation }),
         );
       } else journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
     } else journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
     const suspendedStepId = journal.state.step_id;
+
     if (suspendedStepId === null) throw new Error('Initial fixture workflow has no suspended synthesis step');
     const suspendedObservations: SessionBridgeObservation[] = [];
+
     for (const item of journal.state.items) {
       if (!item.issue_id) throw new Error('Initial fixture synthesis issue ID is absent');
       const summary = 'Accepted isolated task synthesis prerequisite';
+
       const observation: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: item.request.action_id,
@@ -593,24 +655,31 @@ export async function createFailedFinalCorrectionFixture(
             }
           : {}),
       };
+
       if (
         item.host_reservation &&
         completeNoEffectRetry &&
         item.request.action_id === journal.state.items[0]?.request.action_id
       )
         await completeNoEffectRetry(observation);
+
       if (finishAtReport && options?.noEffectRetry === 'same-slot') {
         await finishAtReport(observation, source);
+
         return;
       }
+
       journal = requireSnapshot(ledger.report(id, 1, journal.version, observation, source));
       suspendedObservations.push(observation);
     }
+
     await bridge.resume(suspendedStepId, suspendedObservations, source);
     journal = sync();
     let tracedHost: HostStateSnapshot | null = null;
+
     if (!testerPasses) {
       const intake = host.readHostStateSnapshot(identity);
+
       if (!intake.ledger) throw new Error('Failed-final fixture has no admitted ledger');
       // Persist a real intermediate phase through the same transition/CAS owners,
       // before the public prewriter reports attach the plan references.
@@ -627,16 +696,21 @@ export async function createFailedFinalCorrectionFixture(
         nextLedger: { ...intake.ledger, revision: intake.ledger.revision + 1 },
       });
     }
+
     if (options?.noEffectRetry === 'two-slots') await reconcileCurrentUnissuedItem(1, false);
     let tracedPlanHost: HostStateSnapshot | null = null;
     const projectPlanning = host.projectLifecycleTransition.bind(host);
+
     const planningObserver = options?.capturePlanningTrace
       ? spyOn(host, 'projectLifecycleTransition').mockImplementation((...args) => {
           if (args[1] === 'PLAN') tracedPlanHost = host.readHostStateSnapshot(identity);
+
           return projectPlanning(...args);
         })
       : undefined;
+
     let planningFailure: { readonly error: unknown } | undefined;
+
     try {
       journal = await runPrewriterFixtureInProcess(
         {
@@ -658,13 +732,16 @@ export async function createFailedFinalCorrectionFixture(
         [
           () => {
             planningObserver?.mockRestore();
+
             return undefined;
           },
         ],
         planningFailure,
       );
     }
+
     const plannedHost = !testerPasses ? host.readHostStateSnapshot(identity) : null;
+
     const sourceRoot = options?.bindWriterSource
       ? await options.bindWriterSource({
           root: fixture.root,
@@ -688,14 +765,18 @@ export async function createFailedFinalCorrectionFixture(
       ]),
       'Issued writer result',
     );
+
     const issuedActions = issuedWriter.issued_actions;
+
     if (!Array.isArray(issuedActions) || issuedActions.length !== 1)
       throw new Error('Expected one configured writer issue');
     journal = sync();
     const writer = journal.state.items[0];
+
     if (!writer?.host_reservation || !writer.issue_id)
       throw new Error('Writer issue has no persisted Host reservation');
     const attemptId = writer.host_reservation.receipt.attempt.attempt_id;
+
     if (validatorsPass) {
       const sourcePath = path.join(sourceRoot, 'AGENT.sidecar.md');
       writeFileSync(
@@ -703,9 +784,11 @@ export async function createFailedFinalCorrectionFixture(
         Buffer.concat([readFileSync(sourcePath), Buffer.from('\nSynthetic final-assurance fixture implementation.\n')]),
       );
     }
+
     const writerSummary = validatorsPass
       ? 'The admitted fixture writer updated its owned AGENT.sidecar.md.'
       : 'The admitted writer completed with no Source byte changes.';
+
     const writerObservation: SessionBridgeObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: writer.request.action_id,
@@ -719,21 +802,28 @@ export async function createFailedFinalCorrectionFixture(
       host_attempt_id: attemptId,
       changed_paths: validatorsPass ? ['AGENT.sidecar.md'] : [],
     };
+
     const writerReport = `.agent/work/${id}/failed-final-writer.json`;
+
     if (finishAtReport && options?.noEffectRetry !== 'same-slot') {
       const execution = await openAdmittedSessionExecution(fixture.root, host, 'sample', id);
       const capability = execution.composition.workflowExecutionCapability;
+
       if (!capability) throw new Error('No-effect writer completion capability is unavailable');
       await completeWorkflowAssignmentForSession(capability, writer.host_reservation, writerObservation);
       await finishAtReport(
         writerObservation,
         snapshotDeclaredSources(requireSafeRepositoryAccess(fixture.root), work.lifecycle.scope.allowed_paths),
       );
+
       return;
     }
+
     const expectedWriterVersion = journal.version;
+
     const submitWriterReport = (candidate = writerObservation) => {
       writeFileSync(path.join(fixture.root, writerReport), JSON.stringify(candidate));
+
       return publicRun([
         ...args,
         '--report',
@@ -744,11 +834,13 @@ export async function createFailedFinalCorrectionFixture(
         expectedWriterVersion.digest,
       ]);
     };
+
     if (options?.exerciseWriterReport)
       await options.exerciseWriterReport({ observation: writerObservation, submit: submitWriterReport });
     else await submitWriterReport();
     journal = sync();
     journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
+
     const reportFocused = async (
       item: MastraSessionLedgerState['items'][number],
       summary: string,
@@ -757,6 +849,7 @@ export async function createFailedFinalCorrectionFixture(
       actor: string,
     ) => {
       if (!item.issue_id) throw new Error('Focused fixture issue ID is absent');
+
       const observation: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: item.request.action_id,
@@ -770,27 +863,34 @@ export async function createFailedFinalCorrectionFixture(
       };
       // These readonly unit reports use the existing native Journal/engine boundary.
       // Writer completion and delivery preparation retain their public CLI effects.
+
       if (item.request.stage_id === 'validate_focused' || item.request.stage_id === 'test_task') {
         if (item.host_reservation) throw new Error('Focused readonly report unexpectedly owns a Host assignment');
+
         const currentSource = snapshotDeclaredSources(
           requireSafeRepositoryAccess(sourceRoot),
           work.lifecycle.scope.allowed_paths,
         );
+
         journal = ledger.report(id, 1, journal.version, observation, currentSource);
+
         if (journal.resume_status === 'ready_to_resume') {
           if (!bridge || !journal.state.step_id) throw new Error('Focused report has no suspended native engine');
           await bridge.resume(
             journal.state.step_id,
             journal.state.items.map((entry) => {
               if (!entry.observation) throw new Error('Ready focused wave has an unreported action');
+
               return entry.observation;
             }),
             currentSource,
           );
           journal = sync();
         }
+
         return journal;
       }
+
       const reportPath = `.agent/work/${id}/focused-${item.request.action_id}.json`;
       writeFileSync(path.join(fixture.root, reportPath), JSON.stringify(observation));
       await publicRun([
@@ -803,8 +903,10 @@ export async function createFailedFinalCorrectionFixture(
         journal.version.digest,
       ]);
       journal = sync();
+
       return journal;
     };
+
     journal = await reportFailedFinalValidatorWave({
       journal,
       outcome,
@@ -819,18 +921,22 @@ export async function createFailedFinalCorrectionFixture(
           `fixture:${outcome}-final-validator-${item.request.assignment_index}`,
         ),
     });
+
     if (validatorsPass) {
       journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
+
       if (journal.state.items.length !== 1 || journal.state.items[0]?.request.stage_id !== 'test_task')
         throw new Error('Expected the configured single tester wave after validator completion');
       const tester = journal.state.items[0];
       const reportLabel = testerPasses ? 'synthetic-tester-caller-report' : 'failed-tester-caller-report';
       const evidenceRef = 'local://fixture/' + reportLabel;
+
       const summary = JSON.stringify({
         schema: 'VidaTesterVerdict/v1',
         status: testerPasses ? 'pass' : 'fail',
         evidence_refs: [evidenceRef],
       });
+
       await reportFocused(
         tester,
         summary,
@@ -838,12 +944,16 @@ export async function createFailedFinalCorrectionFixture(
         evidenceRef,
         'fixture:' + reportLabel,
       );
+
       if (testerPasses) {
         journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
+
         if (journal.state.items.length !== 1 || journal.state.items[0]?.request.stage_id !== 'prepare_delivery')
           throw new Error('Expected the configured single delivery proposal wave after tester completion');
+
         const delivery = journal.state.items[0],
           deliveryEvidence = 'local://fixture/synthetic-delivery-proposal';
+
         if (!options?.stopAfterDeliveryIssue)
           await reportFocused(
             delivery,
@@ -864,6 +974,7 @@ export async function createFailedFinalCorrectionFixture(
           );
       }
     }
+
     await bridge.close();
     bridge = undefined;
 
@@ -882,25 +993,33 @@ export async function createFailedFinalCorrectionFixture(
       plannedHost,
       close,
     };
+
     markInitialSourceTimingPhase('fixture.engine.complete');
+
     if (options?.preparationInputs === false) return result;
     const { preparationPath } = await writeFailedFinalPreparationInputs({ root: fixture.root, work, attempt: 1 });
     markInitialSourceTimingPhase('fixture.ready');
+
     return { ...result, preparationPath };
   } catch (error) {
     const cleanupErrors: unknown[] = [];
+
     try {
       await bridge?.close();
     } catch (failure) {
       cleanupErrors.push(failure);
     }
+
     try {
       close(false);
     } catch (failure) {
       cleanupErrors.push(failure);
     }
+
     if (cleanupErrors.length)
-      throw new AggregateError([error, ...cleanupErrors], 'Failed-final fixture setup and cleanup failed');
+      throw new AggregateError([error, ...cleanupErrors], 'Failed-final fixture setup and cleanup failed', {
+        cause: error,
+      });
     throw error;
   }
 }

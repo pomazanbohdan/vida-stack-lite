@@ -17,6 +17,7 @@ type Identity = { readonly dev: number; readonly ino: number };
 
 function identity(filePath: string): Identity {
   const stats = lstatSync(filePath);
+
   return { dev: stats.dev, ino: stats.ino };
 }
 
@@ -36,6 +37,7 @@ function deadGuardOwner(acquiredAt = staleTime.toISOString()): string {
 function exerciseNativeReclaimGuard(rootParent: string, prefix: string): void {
   const root = mkdtempSync(path.join(rootParent, prefix));
   let completed = false;
+
   try {
     const access = requireSafeRepositoryAccess(root);
     access.ensureDirectory('data', 'reclaim guard fixture data');
@@ -51,6 +53,7 @@ function exerciseNativeReclaimGuard(rootParent: string, prefix: string): void {
     writeFileSync(owner, deadGuardOwner());
     age(owner);
     age(guard);
+
     for (const entry of [lock, guard, owner]) expect(lstatSync(entry).mtimeMs).toBeLessThan(Date.now() - 30_000);
     expect(access.withExclusiveLock('data/probe.lock', 'stale lock fixture', () => 'reclaimed')).toBe('reclaimed');
     expect(lstatSync(lock, { throwIfNoEntry: false })).toBeUndefined();
@@ -63,8 +66,10 @@ function exerciseNativeReclaimGuard(rootParent: string, prefix: string): void {
       writeFileSync(targetLock, lockBytes);
       age(targetLock);
       mkdirSync(targetGuard);
+
       if (guardOwner !== undefined) writeFileSync(targetOwner, guardOwner);
       age(targetGuard, guardAge);
+
       if (guardOwner !== undefined) age(targetOwner, guardAge);
 
       const beforeLockBytes = readFileSync(targetLock);
@@ -78,6 +83,7 @@ function exerciseNativeReclaimGuard(rootParent: string, prefix: string): void {
       expect(readFileSync(targetLock)).toEqual(beforeLockBytes);
       expect(identity(targetLock)).toEqual(beforeLockIdentity);
       expect(identity(targetGuard)).toEqual(beforeGuardIdentity);
+
       if (beforeOwnerBytes !== undefined) {
         if (beforeOwnerIdentity === undefined) throw new Error('owner identity snapshot is missing');
         expect(readFileSync(targetOwner)).toEqual(beforeOwnerBytes);
@@ -117,12 +123,14 @@ function exerciseNativeReleaseGuardCollision(rootParent: string, prefix: string)
   const guard = lock + '.reclaim';
   const owner = path.join(guard, 'owner.json');
   const token = '3'.repeat(36);
+
   const liveOwnerBytes = JSON.stringify({
     schema: 'SafeRepositoryAccessReclaimGuard/v1',
     owner_pid: process.pid,
     owner_token: token,
     acquired_at: staleTime.toISOString(),
   });
+
   let callbackCalls = 0;
   let lockBytes: Buffer<ArrayBuffer> | undefined;
   let lockIdentity: Identity | undefined;
@@ -133,6 +141,7 @@ function exerciseNativeReleaseGuardCollision(rootParent: string, prefix: string)
 
   try {
     let result: string | undefined;
+
     try {
       result = access.withExclusiveLock('data/release-collision', 'release guard collision fixture', () => {
         callbackCalls += 1;
@@ -144,6 +153,7 @@ function exerciseNativeReleaseGuardCollision(rootParent: string, prefix: string)
         age(owner);
         guardIdentity = identity(guard);
         ownerIdentity = identity(owner);
+
         return 'must not be returned';
       });
       returned = true;
@@ -157,6 +167,7 @@ function exerciseNativeReleaseGuardCollision(rootParent: string, prefix: string)
     expect(releaseError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
     expect(releaseError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_RELEASE_INCOMPLETE' });
     expect(result).toBeUndefined();
+
     if (
       lockBytes === undefined ||
       lockIdentity === undefined ||

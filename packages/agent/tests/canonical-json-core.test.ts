@@ -26,14 +26,17 @@ function withRestoredOwnProperty<T>(target: object, key: PropertyKey, operation:
   let result!: T;
   let operationError: unknown;
   let operationFailed = false;
+
   try {
     result = operation();
   } catch (error) {
     operationFailed = true;
     operationError = error;
   }
+
   let restorationError: unknown;
   let restorationFailed = false;
+
   try {
     if (original === undefined) {
       if (!Reflect.deleteProperty(target, key)) throw new Error(`could not restore absent ${String(key)} property`);
@@ -44,11 +47,15 @@ function withRestoredOwnProperty<T>(target: object, key: PropertyKey, operation:
     restorationFailed = true;
     restorationError = error;
   }
+
   if (operationFailed && restorationFailed) {
     throw new AggregateError([operationError, restorationError], 'operation and intrinsic restoration both failed');
   }
+
   if (operationFailed) throw operationError;
+
   if (restorationFailed) throw restorationError;
+
   return result;
 }
 
@@ -67,6 +74,7 @@ describe('canonical JSON core contract', () => {
     expect(canonicalJson(17)).toBe('17');
     const originalStringify = JSON.stringify;
     let injectedCalls = 0;
+
     const failure = withRestoredOwnProperty(JSON, 'stringify', () => {
       Object.defineProperty(JSON, 'stringify', {
         configurable: true,
@@ -74,16 +82,20 @@ describe('canonical JSON core contract', () => {
         value(value: unknown) {
           if (value === 17) {
             injectedCalls += 1;
+
             return undefined;
           }
+
           return originalStringify(value);
         },
       });
+
       try {
         canonicalJson(17);
       } catch (error: unknown) {
         return error;
       }
+
       return undefined;
     });
 
@@ -96,37 +108,47 @@ describe('canonical JSON core contract', () => {
   test('serializes the descriptor image of Proxies without invoking proxy get or toJSON traps', () => {
     let valueGets = 0;
     let hookCalls = 0;
+
     const input = new Proxy(
       { value: 1 },
       {
         get(target, key, receiver) {
           if (key === 'value') {
             valueGets += 1;
+
             return 2;
           }
+
           if (key === 'toJSON')
             return () => {
               hookCalls += 1;
+
               return {};
             };
+
           const observed: unknown = Reflect.get(target, key, receiver);
+
           return observed;
         },
       },
     );
+
     expect(expectReturned(() => canonicalJson(input))).toBe('{"value":1}');
     expect(valueGets).toBe(0);
     expect(hookCalls).toBe(0);
+
     const nullRecord = Object.assign(Object.create(null) as Record<string, unknown>, {
       ['__proto__']: { safe: true },
       constructor: 7,
       toJSON: { data: true },
     });
+
     const nullRecordJson = '{"__proto__":{"safe":true},"constructor":7,"toJSON":{"data":true}}';
     expect(expectReturned(() => canonicalJson(nullRecord))).toBe(nullRecordJson);
     const capturedRecord = canonicalJsonImageWithNodeLimit(nullRecord, 0, MAX_CANONICAL_NODES);
     expect(capturedRecord.json).toBe(nullRecordJson);
     expect(Object.getPrototypeOf(capturedRecord.image)).toBeNull();
+
     for (const [key, value] of Object.entries(nullRecord))
       expect(Object.getOwnPropertyDescriptor(capturedRecord.image, key)).toEqual({
         value,
@@ -146,20 +168,25 @@ describe('canonical JSON core contract', () => {
   test('captures dense Proxy arrays and preserves ordinary toJSON data fields', () => {
     let liveReads = 0;
     let hooks = 0;
+
     const input = new Proxy([1, { toJSON: 7 }], {
       ownKeys(target) {
         return Reflect.ownKeys(target).reverse();
       },
       get(_target, key) {
         liveReads++;
+
         if (key === 'toJSON')
           return () => {
             hooks++;
+
             return [];
           };
+
         return 'unvalidated live value';
       },
     });
+
     const encoded = expectReturned(() => canonicalJson(input));
     expect(encoded).toBe('[1,{"toJSON":7}]');
     expect(liveReads).toBe(0);
@@ -170,18 +197,23 @@ describe('canonical JSON core contract', () => {
 
   test('rejects a borrowed array length descriptor without coercing it', () => {
     let coercions = 0;
+
     const length = {
       [Symbol.toPrimitive]() {
         coercions++;
+
         return 1;
       },
     };
+
     const input = new Proxy([1], {
       getOwnPropertyDescriptor(target, key) {
         const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+
         return key === 'length' && descriptor ? { ...descriptor, value: length } : descriptor;
       },
     });
+
     expect(() => canonicalJson(input)).toThrow('non-canonical array length');
     expect(coercions).toBe(0);
   });
@@ -189,15 +221,18 @@ describe('canonical JSON core contract', () => {
   test('captured images do not inherit alternating Proxy prototypes', () => {
     let prototypeReads = 0;
     const alternate = { inheritedOnly: true };
+
     const input = new Proxy(
       { value: 1 },
       {
         getPrototypeOf() {
           prototypeReads += 1;
+
           return prototypeReads === 1 ? (Object.prototype as object) : alternate;
         },
       },
     );
+
     const captured = expectReturned(() => canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES));
     expect(captured).toBeInstanceOf(Object);
     expect(captured.json).toBe('{"value":1}');
@@ -217,21 +252,27 @@ describe('canonical JSON core contract', () => {
             writable: true,
             value() {
               arrayHookCalls += 1;
+
               return ['forged'];
             },
           });
+
           return Reflect.ownKeys(target);
         },
       },
     );
+
     let arrayHookCalls = 0;
+
     const arrayResult = withRestoredOwnProperty(Array.prototype, 'toJSON', () =>
       expectReturned(() => canonicalJson([input])),
     );
+
     expect(arrayResult).toBe('[{"value":1}]');
     expect(arrayHookCalls).toBe(0);
 
     let inheritedHookCalls = 0;
+
     const objectTrap = new Proxy(
       { value: 1 },
       {
@@ -241,21 +282,26 @@ describe('canonical JSON core contract', () => {
             writable: true,
             value() {
               inheritedHookCalls += 1;
+
               return { forged: true };
             },
           });
+
           return Reflect.ownKeys(target);
         },
       },
     );
+
     const inheritedResult = withRestoredOwnProperty(Object.prototype, 'toJSON', () =>
       expectReturned(() => canonicalJson([objectTrap])),
     );
+
     expect(inheritedResult).toBe('[{"value":1}]');
     expect(inheritedHookCalls).toBe(0);
 
     let unrelatedHookCalls = 0;
     let recordResult = '';
+
     const recordTrap = new Proxy(
       { value: 1 },
       {
@@ -265,13 +311,16 @@ describe('canonical JSON core contract', () => {
             writable: true,
             value() {
               unrelatedHookCalls += 1;
+
               return {};
             },
           });
+
           return Reflect.ownKeys(target);
         },
       },
     );
+
     recordResult = withRestoredOwnProperty(Object.prototype, 'toJSON', () =>
       expectReturned(() => canonicalJson(recordTrap)),
     );
@@ -284,10 +333,12 @@ describe('canonical JSON core contract', () => {
       expect(isCanonicalJsonNumber(value)).toBe(true);
       expect(() => assertCanonicalJsonValue(value)).not.toThrow();
     }
+
     for (const value of [-0, Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, NaN, Infinity, -Infinity]) {
       expect(isCanonicalJsonNumber(value)).toBe(false);
       expectCanonicalFailure(() => canonicalJson(value));
     }
+
     for (const value of [undefined, 1n, Symbol('value'), () => 1]) expectCanonicalFailure(() => canonicalJson(value));
   });
 
@@ -295,20 +346,24 @@ describe('canonical JSON core contract', () => {
     for (const absent of [null, undefined, false, 0, -0, 0n, NaN, '']) {
       expect(optionalCanonicalJsonDigest(absent)).toBeNull();
     }
+
     expect(optionalCanonicalJsonDigest({ b: 2, a: 1 })).toBe(
       createHash('sha256').update('{"a":1,"b":2}').digest('hex'),
     );
     expect(optionalCanonicalJsonDigest([])).toBe(createHash('sha256').update('[]').digest('hex'));
     expect(optionalCanonicalJsonDigest(true)).toBe(createHash('sha256').update('true').digest('hex'));
+
     for (const invalid of [Infinity, 1n, Symbol('value'), new Date(0)]) {
       expectCanonicalFailure(() => optionalCanonicalJsonDigest(invalid));
     }
+
     let getterCalls = 0;
     const accessor = {};
     Object.defineProperty(accessor, 'value', {
       enumerable: true,
       get() {
         getterCalls += 1;
+
         return 1;
       },
     });
@@ -336,6 +391,7 @@ describe('canonical JSON core contract', () => {
       enumerable: true,
       get() {
         getterCalls += 1;
+
         return 1;
       },
     });
@@ -357,21 +413,26 @@ describe('canonical JSON core contract', () => {
     Object.defineProperty(hookedAccessor, 'toJSON', {
       get() {
         toJSONCalls += 1;
+
         return () => ({});
       },
     });
     expectCanonicalFailure(() => canonicalJson(hookedAccessor));
+
     const method = {
       toJSON() {
         toJSONCalls += 1;
+
         return {};
       },
     };
+
     expectCanonicalFailure(() => canonicalJson(method));
     const hookedArray = [1];
     Object.defineProperty(hookedArray, 'toJSON', {
       value() {
         toJSONCalls += 1;
+
         return [];
       },
     });
@@ -380,6 +441,7 @@ describe('canonical JSON core contract', () => {
     Object.defineProperty(hookedComponentArray, 'toJSON', {
       value() {
         toJSONCalls += 1;
+
         return [];
       },
     });
@@ -389,6 +451,7 @@ describe('canonical JSON core contract', () => {
       enumerable: true,
       get() {
         getterCalls += 1;
+
         return 1;
       },
     });
@@ -427,9 +490,11 @@ describe('canonical JSON core contract', () => {
   test('enforces safe root depths, depth limits, node limits, and byte bounds', () => {
     expect(canonicalJsonAtDepth(null, 0)).toBe('null');
     expect(canonicalJsonAtDepth(null, MAX_CANONICAL_DEPTH)).toBe('null');
+
     for (const depth of [-1, MAX_CANONICAL_DEPTH + 1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
       expectCanonicalFailure(() => canonicalJsonAtDepth(null, depth));
     }
+
     expect(canonicalJsonWithNodeLimit([1], 0, 2)).toBe('[1]');
     expectCanonicalFailure(() => canonicalJsonWithNodeLimit([1], 0, 1));
     expectCanonicalFailure(() => canonicalJsonWithNodeLimit(null, 0, 0));
@@ -450,8 +515,10 @@ describe('canonical JSON core contract', () => {
     const encode = (child: unknown, depth: number, key: string): string => {
       expect(depth).toBe(4);
       expect(typeof key).toBe('string');
+
       return canonicalJson(child);
     };
+
     expect(canonicalJsonComponents({ z: 2, a: 1 }, 3, encode)).toBe('{"a":1,"z":2}');
     expect(canonicalJsonComponents([1, 2], 3, encode)).toBe('[1,2]');
     expect(canonicalJsonComponents({}, 0, () => '')).toBe('{}');
@@ -480,11 +547,13 @@ describe('canonical JSON core contract', () => {
     const sparse: unknown[] = [];
     sparse.length = 1;
     expectCanonicalFailure(() => canonicalJsonComponents(sparse, 0, () => '1'));
+
     const hooked = {
       toJSON() {
         throw new Error('toJSON ran');
       },
     };
+
     expectCanonicalFailure(() => canonicalJsonComponents(hooked, 0, () => '1'));
   });
 

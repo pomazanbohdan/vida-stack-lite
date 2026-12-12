@@ -12,6 +12,7 @@ import {
 } from './project-initialization-record.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+
 const activationSchema = z.strictObject({
   schema: z.literal('VidaProjectActivation/v1'),
   revision: z.literal(1),
@@ -32,7 +33,9 @@ const activationSchema = z.strictObject({
   }),
   outputs_digest: hash,
 });
+
 export type ProjectActivation = z.infer<typeof activationSchema>;
+
 export interface ProjectActivationOutput {
   readonly path: string;
   readonly after: string;
@@ -48,12 +51,14 @@ export function projectInitializationIdentityDigest(value: ProjectInitialization
     configuration_rebind_id: _configurationRebindId,
     ...identity
   } = validateProjectInitializationReceipt(value);
+
   return canonicalJsonDigest(identity);
 }
 
 /** Activation is data. It does not grant a fence, admitted work, execution or Runtime acceptance. */
 export function validateProjectActivation(value: unknown): ProjectActivation {
   const snapshot: unknown = JSON.parse(canonicalJson(value));
+
   return freezeJsonValue(activationSchema.parse(snapshot));
 }
 
@@ -65,8 +70,10 @@ export function assertCompletedProjectActivationHistory(
   repositoryRoot: string,
 ): readonly ProjectActivationOutput[] {
   const history: unknown = JSON.parse(historyBytes);
+
   if (!isPlainRecord(history)) throw new Error('Project upgrade history is invalid.');
   const plan = assertHistoryPlan(history.plan, activation, repositoryRoot);
+
   if (
     history.schema !== 'VidaProjectUpgradeOperation/v1' ||
     history.phase !== 'completed' ||
@@ -79,6 +86,7 @@ export function assertCompletedProjectActivationHistory(
     throw new Error('Project activation retirement is incomplete or belongs to another operation.');
   const outputs = historyOutputs(plan.files, activation);
   assertHistoryInitialization(outputs, activation);
+
   return outputs;
 }
 
@@ -88,6 +96,7 @@ function assertHistoryPlan(
   repositoryRoot: string,
 ): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new Error('Project upgrade history plan is invalid.');
+
   if (
     value.schema !== 'VidaProjectUpgradePlan/v1' ||
     value.operation_id !== activation.operation_id ||
@@ -98,32 +107,39 @@ function assertHistoryPlan(
     canonicalJsonDigest(value) !== activation.plan_digest
   )
     throw new Error('Project activation history plan identity differs.');
+
   return value;
 }
 
 function historyOutputs(value: unknown, activation: ProjectActivation): readonly ProjectActivationOutput[] {
   if (!Array.isArray(value) || value.length < 1) throw new Error('Project activation output history is invalid.');
+
   const outputs = value.map((entry): ProjectActivationOutput => {
     if (!isPlainRecord(entry) || typeof entry.path !== 'string' || typeof entry.after !== 'string')
       throw new Error('Project activation output history is invalid.');
+
     return {
       path: entry.path,
       after: entry.after,
       sha256: new Bun.CryptoHasher('sha256').update(entry.after).digest('hex'),
     };
   });
+
   if (
     new Set(outputs.map((entry) => entry.path)).size !== outputs.length ||
     canonicalJsonDigest(outputs.map(({ path, sha256 }) => ({ path, sha256 }))) !== activation.outputs_digest
   )
     throw new Error('Project activation output history differs from its digest.');
+
   return outputs;
 }
 
 function assertHistoryInitialization(outputs: readonly ProjectActivationOutput[], activation: ProjectActivation): void {
   const entries = outputs.filter((entry) => entry.path === PROJECT_INITIALIZATION_PATH);
+
   if (entries.length !== 1) throw new Error('Project activation initialization history is missing or duplicated.');
   const receipt = validateProjectInitializationReceipt(JSON.parse(entries[0]!.after) as unknown);
+
   if (
     receipt.operation_id !== activation.operation_id ||
     receipt.bundle_digest !== activation.bundle_digest ||
@@ -140,9 +156,11 @@ export function prepareProjectUpgradeActivation(
   maintenanceGeneration: number,
 ): string {
   const file = operation.plan.files.find((entry) => entry.path === PROJECT_INITIALIZATION_PATH);
+
   if (file === undefined) throw new Error('Upgrade initialization output is missing.');
   const value: unknown = JSON.parse(file.after);
   const receipt = validateProjectInitializationReceipt(value);
+
   const activation = validateProjectActivation({
     schema: 'VidaProjectActivation/v1',
     revision: 1,
@@ -164,5 +182,6 @@ export function prepareProjectUpgradeActivation(
       })),
     ),
   });
+
   return JSON.stringify(activation, null, 2) + '\n';
 }

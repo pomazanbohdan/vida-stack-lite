@@ -8,6 +8,7 @@ import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.
 
 test('source beforeimage fixture reuses one stable read with canonical ordering and receiver', () => {
   const calls: string[] = [];
+
   const reader: Parameters<typeof captureSourceBeforeimages>[0] = {
     fileExists: () => {
       throw Error('stable capture must not use the fallback existence probe');
@@ -18,9 +19,11 @@ test('source beforeimage fixture reuses one stable read with canonical ordering 
     readStableBytes(target, label) {
       expect(this).toBe(reader);
       calls.push(`${target}:${label}`);
+
       return Buffer.from(target);
     },
   };
+
   const capture = captureSourceBeforeimages(reader, ['b.ts', 'a.ts']);
   expect(calls).toEqual(['a.ts:scoped source stable read', 'b.ts:scoped source stable read']);
   expect(capture.beforeimages).toEqual(
@@ -32,18 +35,22 @@ test('source beforeimage fixture reuses one stable read with canonical ordering 
 test('source beforeimage fixture preserves both fallback reads without a serialization reread', () => {
   let reads = 0;
   let probes = 0;
+
   const reader: Parameters<typeof captureSourceBeforeimages>[0] = {
     fileExists() {
       expect(this).toBe(reader);
       probes++;
+
       return true;
     },
     readBytes() {
       expect(this).toBe(reader);
       reads++;
+
       return Buffer.from('same');
     },
   };
+
   const capture = captureSourceBeforeimages(reader, ['a.ts']);
   expect(reads).toBe(2);
   expect(probes).toBe(2);
@@ -67,9 +74,11 @@ test('source beforeimage fixture rejects changed fallback bytes before publicati
 
 test('source beforeimage fixture rejects absent stable and fallback entries', () => {
   let probes = 0;
+
   const readBytes = () => {
     throw Error('absent source must not be read');
   };
+
   expect(() =>
     captureSourceBeforeimages({ fileExists: () => false, readBytes, readStableBytes: () => null }, ['a.ts']),
   ).toThrow('Source beforeimage capture requires every file.');
@@ -78,6 +87,7 @@ test('source beforeimage fixture rejects absent stable and fallback entries', ()
       {
         fileExists: () => {
           probes++;
+
           return false;
         },
         readBytes,
@@ -91,6 +101,7 @@ test('source beforeimage fixture rejects absent stable and fallback entries', ()
 test('source beforeimage fixture makes independent captures of changed bytes and membership', () => {
   const files = new Map([['a.ts', Buffer.from('before')]]);
   let reads = 0;
+
   const reader = {
     fileExists: () => true,
     readBytes: () => {
@@ -98,9 +109,11 @@ test('source beforeimage fixture makes independent captures of changed bytes and
     },
     readStableBytes: (target: string) => {
       reads++;
+
       return files.get(target) ?? null;
     },
   };
+
   const first = captureSourceBeforeimages(reader, [...files.keys()]);
   files.set('a.ts', Buffer.from('after'));
   files.set('b.ts', Buffer.from('added'));
@@ -118,6 +131,7 @@ test('source beforeimage fixture makes independent captures of changed bytes and
 
 test('source beforeimage fixture preserves each file when the reader reuses its buffer', () => {
   const shared = Buffer.alloc(6);
+
   const capture = captureSourceBeforeimages(
     {
       fileExists: () => true,
@@ -126,11 +140,13 @@ test('source beforeimage fixture preserves each file when the reader reuses its 
       },
       readStableBytes(target) {
         shared.write(target === 'a.ts' ? 'first!' : 'second');
+
         return shared;
       },
     },
     ['a.ts', 'b.ts'],
   );
+
   expect(capture.source.entries[0]?.sha256).toBe(new Bun.CryptoHasher('sha256').update('first!').digest('hex'));
   expect(capture.beforeimages).toEqual([
     { path: 'a.ts', bytes_base64: Buffer.from('first!').toString('base64') },
@@ -147,6 +163,7 @@ test('source beforeimage fixture preserves canonical path denial before reads', 
       throw Error('invalid path reached a reader');
     },
   };
+
   expect(() => captureSourceBeforeimages(reader, ['../a.ts'])).toThrow('scoped source path is not canonical');
   expect(() => captureSourceBeforeimages(reader, ['a.ts', 'a.ts'])).toThrow('scoped source paths contain duplicates');
 });
@@ -159,6 +176,7 @@ async function runActualFixtureChild(label: string, source: string) {
   const root = mkdtempSync(path.join(tmpdir(), `vida-runtime-config-rebind-${label}-`));
   writeFileSync(path.join(root, 'fixture.test.ts'), source);
   const packageRoot = path.resolve(import.meta.dirname, '..');
+
   const child = await runBoundedSubprocess(
     process.execPath,
     ['test', '--timeout', '5000', '--parallel=1', '--no-isolate', './fixture.test.ts'],
@@ -170,11 +188,13 @@ async function runActualFixtureChild(label: string, source: string) {
       stderrLimitBytes: 16 * 1024,
     },
   );
+
   return { root, child };
 }
 
 function actualFixturePrelude(resultPath: string): string {
   const helperUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/runtime-config-rebind-fixture.ts')).href;
+
   return `
     import { afterAll, expect, spyOn, test } from 'bun:test';
     import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -191,9 +211,11 @@ function actualFixturePrelude(resultPath: string): string {
 
 test('continuation helper import defers repository configuration loading until its seed is requested', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-continuation-import-'));
+
   const helperUrl = pathToFileURL(
     path.resolve(import.meta.dirname, 'helpers/delivered-work-continuation-fixture.ts'),
   ).href;
+
   const configUrl = pathToFileURL(path.resolve(import.meta.dirname, '../src/config/runtime-config.ts')).href;
   const historicalUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/historical-research-fixture.ts')).href;
   const frontierUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/configured-frontier-fixture.ts')).href;
@@ -247,6 +269,7 @@ test('continuation helper import defers repository configuration loading until i
     `,
   );
   let retain = true;
+
   try {
     const child = await runBoundedSubprocess(process.execPath, ['test', '--timeout', '5000', './import.test.ts'], {
       cwd: root,
@@ -254,6 +277,7 @@ test('continuation helper import defers repository configuration loading until i
       stdoutLimitBytes: 16 * 1024,
       stderrLimitBytes: 16 * 1024,
     });
+
     expect(child.closeObserved).toBe(true);
     expect(child.timedOut).toBe(false);
     expect(child.childError).toBeNull();
@@ -348,6 +372,7 @@ test('fixture case custody retains elapsed and failed bodies while allowing time
   `,
   );
   let retain = true;
+
   try {
     const child = await runBoundedSubprocess(process.execPath, ['test', '--timeout', '5000', './custody.test.ts'], {
       cwd: controlRoot,
@@ -355,6 +380,7 @@ test('fixture case custody retains elapsed and failed bodies while allowing time
       stdoutLimitBytes: 16 * 1024,
       stderrLimitBytes: 16 * 1024,
     });
+
     expect(child.closeObserved).toBe(true);
     expect(child.timedOut).toBe(false);
     expect(child.childError).toBeNull();
@@ -362,12 +388,16 @@ test('fixture case custody retains elapsed and failed bodies while allowing time
     expect(child.signal).toBeNull();
     expect(child.stderr.toString()).toContain('6 pass');
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
+
     if (!Array.isArray(capture) || capture.length !== 5) throw Error('Fixture custody control is incomplete');
+
     for (const row of capture) {
       if (!isRecord(row) || typeof row.root !== 'string') throw Error('Fixture custody control row is invalid');
       expect(row.retained).toBe(row.mode !== 'timely');
+
       if (row.retained) console.warn(`Retained deadline/failure custody control: ${row.root}`);
     }
+
     retain = false;
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -403,6 +433,7 @@ test('native timed-out fixture body retains its root before asynchronous settlem
   `,
   );
   let retain = true;
+
   try {
     const child = await runBoundedSubprocess(process.execPath, ['test', '--timeout', '5000', './timeout.test.ts'], {
       cwd: controlRoot,
@@ -410,6 +441,7 @@ test('native timed-out fixture body retains its root before asynchronous settlem
       stdoutLimitBytes: 16 * 1024,
       stderrLimitBytes: 16 * 1024,
     });
+
     expect(child.closeObserved).toBe(true);
     expect(child.timedOut).toBe(false);
     expect(child.childError).toBeNull();
@@ -418,6 +450,7 @@ test('native timed-out fixture body retains its root before asynchronous settlem
     expect(child.stderr.toString()).toContain('timed out after 300ms');
     expect(child.stderr.toString()).toContain('1 fail');
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
+
     if (!isRecord(capture) || typeof capture.root !== 'string')
       throw Error('Native timeout custody control is incomplete');
     expect(capture.rootExists).toBe(true);
@@ -435,6 +468,7 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
   const testDir = path.join(root, 'tests');
   const captureDir = path.join(root, 'captures');
   const helper = path.join(root, 'fixture.ts');
+
   const makeTest = (id: string): string => `
     import { registerCleanup, state } from '../fixture.ts';
     registerCleanup();
@@ -443,6 +477,7 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
     afterAll(() => writeFileSync(new URL('../captures/${id}.json', import.meta.url), JSON.stringify(state)));
     test(${JSON.stringify(`fixture ${id}`)}, () => { state.pending.push(${JSON.stringify(id)}); });
   `;
+
   const helperSource = `
     import { afterEach } from 'bun:test';
     type SharedState = { pending: string[]; cleaned: string[] };
@@ -454,6 +489,7 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
     }
     process.on('beforeExit', () => process.stdout.write(JSON.stringify(state)));
   `;
+
   mkdirSync(testDir, { recursive: true });
   mkdirSync(captureDir, { recursive: true });
   writeFileSync(helper, helperSource);
@@ -461,21 +497,25 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
   writeFileSync(path.join(testDir, 'b.test.ts'), makeTest('b'));
 
   let retain = true;
+
   try {
     const child = await runBoundedSubprocess(
       process.execPath,
       ['test', '--timeout', '5000', '--parallel=1', '--no-isolate', './tests/a.test.ts', './tests/b.test.ts'],
       { cwd: root, timeoutMs: 15_000, stdoutLimitBytes: 16 * 1024, stderrLimitBytes: 16 * 1024 },
     );
+
     expect(child.closeObserved).toBe(true);
     expect(child.timedOut).toBe(false);
     const statePath = path.join(captureDir, 'b.json');
     const stateText = readFileSync(statePath, 'utf8');
     const state: unknown = JSON.parse(stateText);
     expect(isRecord(state)).toBe(true);
+
     if (!isRecord(state)) throw Error('Lifecycle child produced an invalid state record');
     expect(Array.isArray(state.pending)).toBe(true);
     expect(Array.isArray(state.cleaned)).toBe(true);
+
     if (!Array.isArray(state.pending) || !Array.isArray(state.cleaned))
       throw Error('Lifecycle child produced invalid pending or cleaned arrays');
     expect(state.pending).toEqual([]);
@@ -490,6 +530,7 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
 test('an unresolved fixture call retains its root and shared native state', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-pending-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const source = `${actualFixturePrelude(resultPath)}
     let blockedCaseRan = false;
     test('leave one owned fixture call pending', () => {
@@ -509,7 +550,9 @@ test('an unresolved fixture call retains its root and shared native state', asyn
       blockedCaseRan,
     })));
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('pending-control', source);
     expect(child.closeObserved).toBe(true);
@@ -518,6 +561,7 @@ test('an unresolved fixture call retains its root and shared native state', asyn
     expect(child.stderr.toString('utf8')).toContain('prior fixture call is unresolved');
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Pending-call child produced an invalid capture record');
     expect(capture.rootExists).toBe(true);
     expect(capture.runtimeValue).toEqual({ root: 'controlled-root', executable: 'controlled-executable' });
@@ -535,6 +579,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
   async (status) => {
     const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-unknown-control-'));
     const resultPath = path.join(controlRoot, 'result.json');
+
     const source = `${actualFixturePrelude(resultPath)}
     import { HostStateStore } from ${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, '../src/host-state.ts')).href)};
     import path from 'node:path';
@@ -576,8 +621,10 @@ test.each(['reserved', 'commit_unknown'] as const)(
       actualOperationBytes: readOperationBytes(),
     })));
   `;
+
     let retain = true;
     let fixtureRoot: string | undefined;
+
     try {
       const { child } = await runActualFixtureChild('unknown-control', source);
       expect(child.closeObserved).toBe(true);
@@ -585,6 +632,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
       expect(isRecord(capture)).toBe(true);
+
       if (!isRecord(capture)) throw Error('UNKNOWN-operation child produced an invalid capture record');
       fixtureRoot = typeof capture.root === 'string' ? capture.root : undefined;
       expect(capture.rootExists).toBe(true);
@@ -592,6 +640,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
       expect(capture.actualOperationBytes).toBe(capture.expectedOperationBytes);
       const operation: unknown = JSON.parse(String(capture.actualOperationBytes));
       expect(isRecord(operation)).toBe(true);
+
       if (!isRecord(operation)) throw Error('Retained UNKNOWN operation payload is invalid');
       expect(operation.status).toBe(status);
       retain = false;
@@ -608,6 +657,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
 test('a settled fixture call preserves its result and performs normal cleanup', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-settled-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const source = `${actualFixturePrelude(resultPath)}
     import { HostStateStore } from ${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, '../src/host-state.ts')).href)};
     test('settle one owned fixture call', async () => {
@@ -637,7 +687,9 @@ test('a settled fixture call preserves its result and performs normal cleanup', 
       baselinePath,
     })));
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('settled-control', source);
     expect(child.closeObserved).toBe(true);
@@ -645,6 +697,7 @@ test('a settled fixture call preserves its result and performs normal cleanup', 
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Settled-call child produced an invalid capture record');
     expect(capture.rootExists).toBe(false);
     expect(capture.runtimeValue).toBeNull();
@@ -659,6 +712,7 @@ test('a settled fixture call preserves its result and performs normal cleanup', 
 test('native PATH setup restores an originally absent PATH in an isolated fixture child', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-absent-path-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const source = `${actualFixturePrelude(resultPath)}
     import path from 'node:path';
     const originalPath = process.env.PATH;
@@ -683,7 +737,9 @@ test('native PATH setup restores an originally absent PATH in an isolated fixtur
       };
     });
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('absent-path', source);
     expect(child.closeObserved).toBe(true);
@@ -691,6 +747,7 @@ test('native PATH setup restores an originally absent PATH in an isolated fixtur
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Absent-PATH control produced an invalid capture');
     expect(capture.capturedPreviousPath).toBeNull();
     expect(capture.tempPath).toBe(capture.expectedTempPath);
@@ -705,6 +762,7 @@ test('native PATH setup restores an originally absent PATH in an isolated fixtur
 test('a fixture callback and native close failure preserve both errors and retain its root', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-db-close-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const source = `${actualFixturePrelude(resultPath)}
     test('retain failed database fixture custody with both errors', () => {
       const callbackError = new Error('fixture callback failed');
@@ -740,7 +798,9 @@ test('a fixture callback and native close failure preserve both errors and retai
     });
     afterAll(() => writeFileSync(resultPath, JSON.stringify({ root: f.root, rootExists: existsSync(f.root) })));
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('db-close-control', source);
     expect(child.closeObserved).toBe(true);
@@ -748,6 +808,7 @@ test('a fixture callback and native close failure preserve both errors and retai
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Database-close control produced an invalid capture record');
     expect(capture.rootExists).toBe(true);
     retain = false;
@@ -759,6 +820,7 @@ test('a fixture callback and native close failure preserve both errors and retai
 test('a missing fixture-call tracker explicitly retains its root', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-missing-tracker-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const source = `${actualFixturePrelude(resultPath)}
     test('mark a root retained when its fixture-call tracker disappears', async () => {
       const rootKey = f.root;
@@ -788,7 +850,9 @@ test('a missing fixture-call tracker explicitly retains its root', async () => {
     });
     afterAll(() => writeFileSync(resultPath, JSON.stringify({ root: f.root, rootExists: existsSync(f.root) })));
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('missing-tracker-control', source);
     expect(child.closeObserved).toBe(true);
@@ -796,6 +860,7 @@ test('a missing fixture-call tracker explicitly retains its root', async () => {
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Missing-tracker control produced an invalid capture record');
     expect(capture.rootExists).toBe(true);
     retain = false;
@@ -808,6 +873,7 @@ for (const failedIndex of [0, 1, 2])
   test(`rebind fixture cleanup keeps custody and reaches roots after close failure at position ${failedIndex}`, async () => {
     const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-root-close-control-'));
     const resultPath = path.join(controlRoot, 'result.json');
+
     const source = `${actualFixturePrelude(resultPath)}
     import path from 'node:path';
     let captured;
@@ -840,7 +906,9 @@ for (const failedIndex of [0, 1, 2])
       };
     });
   `;
+
     let retain = true;
+
     try {
       const { child } = await runActualFixtureChild(`root-close-${failedIndex}`, source);
       expect(child.closeObserved).toBe(true);
@@ -848,16 +916,21 @@ for (const failedIndex of [0, 1, 2])
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
       expect(isRecord(capture)).toBe(true);
+
       if (!isRecord(capture)) throw Error('Fixture-root close control produced an invalid capture');
       expect(capture.closeFaultInjected).toBe(true);
       expect(capture.aggregate).toBe(true);
       expect(Array.isArray(capture.roots)).toBe(true);
+
       if (!Array.isArray(capture.roots)) throw Error('Fixture-root close control omitted root states');
+
       for (const [index, state] of capture.roots.entries()) {
         expect(isRecord(state)).toBe(true);
+
         if (!isRecord(state)) throw Error('Fixture-root state is malformed');
         expect(state.exists).toBe(index === failedIndex);
       }
+
       retain = false;
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -868,6 +941,7 @@ for (const failedIndex of [0, 1, 2])
   test(`rebind fixture cleanup retains failed rmSync root and continues at position ${failedIndex}`, async () => {
     const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-rm-control-'));
     const resultPath = path.join(controlRoot, 'result.json');
+
     const source = `${actualFixturePrelude(resultPath)}
     import path from 'node:path';
     let captured;
@@ -907,7 +981,9 @@ for (const failedIndex of [0, 1, 2])
       };
     });
   `;
+
     let retain = true;
+
     try {
       const { child } = await runActualFixtureChild(`rm-root-${failedIndex}`, source);
       expect(child.closeObserved).toBe(true);
@@ -915,21 +991,26 @@ for (const failedIndex of [0, 1, 2])
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
       expect(isRecord(capture)).toBe(true);
+
       if (!isRecord(capture)) throw Error('Fixture rmSync control produced an invalid capture');
       expect(capture.aggregate).toBe(true);
       expect(capture.runtimeValue).toBeNull();
       expect(capture.previousPath).toBeUndefined();
       expect(capture.path).toBe(capture.baselinePath);
       expect(Array.isArray(capture.roots)).toBe(true);
+
       if (!Array.isArray(capture.roots)) throw Error('Fixture rmSync control omitted root states');
+
       for (const [index, state] of capture.roots.entries()) {
         expect(isRecord(state)).toBe(true);
+
         if (!isRecord(state)) throw Error('Fixture rmSync root state is malformed');
         expect(state.exists).toBe(index === failedIndex);
         expect(state.evidence).toBe(
           index === failedIndex ? Buffer.from('retain these bytes after cleanup failure').toString('base64') : null,
         );
       }
+
       retain = false;
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -941,6 +1022,7 @@ for (const failedIndex of [0, 1, 2])
     const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-tracked-fixture-root-cleanup-'));
     const resultPath = path.join(controlRoot, 'result.json');
     const helperUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/tracked-fixture-root-cleanup.ts')).href;
+
     const source = `
       import { afterAll, expect, test } from 'bun:test';
       import { existsSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
@@ -981,7 +1063,9 @@ for (const failedIndex of [0, 1, 2])
       });
       afterAll(() => writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({ roots, failedRoot })));
     `;
+
     let retain = true;
+
     try {
       const { child } = await runActualFixtureChild(`tracked-native-rm-${failedIndex}`, source);
       expect(child.closeObserved).toBe(true);
@@ -989,13 +1073,17 @@ for (const failedIndex of [0, 1, 2])
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
       expect(isRecord(capture)).toBe(true);
+
       if (!isRecord(capture)) throw Error('Tracked-root native-fault control produced an invalid capture');
       expect(Array.isArray(capture.roots)).toBe(true);
+
       if (!Array.isArray(capture.roots)) throw Error('Tracked-root native-fault control omitted roots');
+
       for (const root of capture.roots) {
         if (typeof root !== 'string') throw Error('Tracked-root native-fault control captured a malformed root');
         rmSync(root, { recursive: true, force: true });
       }
+
       retain = false;
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -1006,6 +1094,7 @@ test('tracked filesystem-root cleanup preserves a thrown undefined without retry
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-tracked-fixture-root-undefined-'));
   const resultPath = path.join(controlRoot, 'result.json');
   const helperUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/tracked-fixture-root-cleanup.ts')).href;
+
   const source = `
     import { afterAll, expect, test } from 'bun:test';
     import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -1053,7 +1142,9 @@ test('tracked filesystem-root cleanup preserves a thrown undefined without retry
     });
     afterAll(() => writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({ roots })));
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('tracked-undefined', source);
     expect(child.closeObserved).toBe(true);
@@ -1061,13 +1152,17 @@ test('tracked filesystem-root cleanup preserves a thrown undefined without retry
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Tracked-root undefined-fault control produced an invalid capture');
     expect(Array.isArray(capture.roots)).toBe(true);
+
     if (!Array.isArray(capture.roots)) throw Error('Tracked-root undefined-fault control omitted roots');
+
     for (const root of capture.roots) {
       if (typeof root !== 'string') throw Error('Tracked-root undefined-fault control captured a malformed root');
       rmSync(root, { recursive: true, force: true });
     }
+
     retain = false;
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -1079,9 +1174,11 @@ test.each([0, 1, 2])(
   async (failedIndex) => {
     const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-continuation-root-cleanup-control-'));
     const resultPath = path.join(controlRoot, 'result.json');
+
     const helperUrl = pathToFileURL(
       path.resolve(import.meta.dirname, 'helpers/delivered-work-continuation-fixture.ts'),
     ).href;
+
     const source = `
     import { afterAll, expect, test } from 'bun:test';
     import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -1111,7 +1208,9 @@ test.each([0, 1, 2])(
       };
     });
   `;
+
     let retain = true;
+
     try {
       const { child } = await runActualFixtureChild(`continuation-root-${failedIndex}`, source);
       expect(child.closeObserved).toBe(true);
@@ -1119,15 +1218,20 @@ test.each([0, 1, 2])(
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
       expect(isRecord(capture)).toBe(true);
+
       if (!isRecord(capture)) throw Error('Continuation-root cleanup control produced an invalid capture');
       expect(capture.destinationExists).toBe(true);
       expect(Array.isArray(capture.roots)).toBe(true);
+
       if (!Array.isArray(capture.roots)) throw Error('Continuation-root cleanup control omitted root states');
+
       for (const [index, state] of capture.roots.entries()) {
         expect(isRecord(state)).toBe(true);
+
         if (!isRecord(state)) throw Error('Continuation-root state is malformed');
         expect(state.exists).toBe(index === failedIndex);
       }
+
       retain = false;
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
@@ -1139,9 +1243,11 @@ test.each([0, 1, 2])(
 test('continuation fixture close remains retryable until the native close succeeds', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-continuation-db-close-control-'));
   const resultPath = path.join(controlRoot, 'result.json');
+
   const helperUrl = pathToFileURL(
     path.resolve(import.meta.dirname, 'helpers/delivered-work-continuation-fixture.ts'),
   ).href;
+
   const source = `
     import { afterAll, expect, spyOn, test } from 'bun:test';
     import { existsSync, writeFileSync } from 'node:fs';
@@ -1170,7 +1276,9 @@ test('continuation fixture close remains retryable until the native close succee
       captured = { closeFaultInjected, rootExists: existsSync(fixture.root) };
     });
   `;
+
   let retain = true;
+
   try {
     const { child } = await runActualFixtureChild('continuation-db-close', source);
     expect(child.closeObserved).toBe(true);
@@ -1178,6 +1286,7 @@ test('continuation fixture close remains retryable until the native close succee
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
     expect(isRecord(capture)).toBe(true);
+
     if (!isRecord(capture)) throw Error('Continuation database-close control produced an invalid capture');
     expect(capture.closeFaultInjected).toBe(true);
     expect(capture.rootExists).toBe(false);

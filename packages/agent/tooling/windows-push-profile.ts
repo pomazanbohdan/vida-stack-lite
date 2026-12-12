@@ -30,19 +30,23 @@ export type WindowsPushProfileSummary = {
 
 export function validateWindowsPushProfileJUnit(xml: string): CaseCounts {
   const countsByFile = new Map<string, CaseCounts>();
+
   const outcome = junitOutcome(xml, selectedTests, [], [], (testcase) => {
     const counts = countsByFile.get(testcase.test_file) ?? { passed: 0, skipped: 0, failed: 0, error: 0 };
     counts[testcase.outcome === 'passed' ? 'passed' : testcase.outcome === 'skipped' ? 'skipped' : testcase.outcome] +=
       1;
     countsByFile.set(testcase.test_file, counts);
   });
+
   if (outcome.outcome !== 'passed')
     throw new Error(`Selected Windows push-profile tests did not pass: ${outcome.outcome}`);
+
   if (
     countsByFile.size !== selectedTests.length ||
     selectedTests.some((file) => (countsByFile.get(file)?.passed ?? 0) === 0)
   )
     throw new Error('Every selected Windows push-profile file must contain at least one passed test.');
+
   const total = [...countsByFile.values()].reduce(
     (sum, counts) => ({
       passed: sum.passed + counts.passed,
@@ -52,13 +56,16 @@ export function validateWindowsPushProfileJUnit(xml: string): CaseCounts {
     }),
     { passed: 0, skipped: 0, failed: 0, error: 0 },
   );
+
   if (total.error > 0 || total.failed > 0)
     throw new Error('Selected Windows push-profile JUnit contains errors or failures.');
+
   return total;
 }
 
 function assertSuccessfulOwnedCompletion(result: MutationProcessResult, phase: string, windows = true): void {
   const custody = result.processCustody;
+
   if (
     result.exitCode !== 0 ||
     result.signal !== null ||
@@ -88,6 +95,7 @@ export async function runWindowsPushProfile(input: {
 }): Promise<WindowsPushProfileSummary> {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw new Error('Windows push profile requires native win32 x64.');
+
   if (!path.isAbsolute(input.packageRoot) || !input.bunExecutable.trim())
     throw new Error('Windows push profile requires an absolute package root and Bun executable.');
   input.assertStableInputs();
@@ -97,9 +105,11 @@ export async function runWindowsPushProfile(input: {
   const outputRoot = await mkdtemp(path.join(scratchParent, `windows-push-${randomUUID()}-`));
   const budget = executionBudget(300_000, 30_000);
   const environment = isolatedToolEnvironment(input.environment);
+
   const runPhase = async (name: string, args: string[]) => {
     // Check before the next child. Between phases the profile writes only its owned receipts.
     input.assertStableInputs();
+
     const result = await executeMutationCommand([input.bunExecutable, ...args], input.packageRoot, budget.remaining(), {
       ownedProcessGroup: true,
       env: environment,
@@ -109,6 +119,7 @@ export async function runWindowsPushProfile(input: {
       terminationGraceMs: 5_000,
       forceWaitMs: budget.cleanupTimeout(),
     });
+
     await writeFile(path.join(outputRoot, `${name}.result.json`), JSON.stringify(result, null, 2) + '\n', {
       flag: 'wx',
     });
@@ -149,6 +160,7 @@ const assuranceExtraTests = [
   'tests/mutation-async-assertion.test.ts',
   'tests/bun/runtime-initialization.test.ts',
 ];
+
 const assuranceHash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 
 export function releaseSourceProfileFiles(platform: 'win32-x64' | 'linux-x64'): string[] {
@@ -161,6 +173,7 @@ export function releaseSourceProfileFiles(platform: 'win32-x64' | 'linux-x64'): 
 
 export function releaseSourceProfileHash(platform: 'win32-x64' | 'linux-x64', files: string[]): string {
   const staticArgs = ['bin/bun.ts', 'run', 'quality:static:pinned'];
+
   const testArgs = [
     'test',
     '--timeout',
@@ -170,6 +183,7 @@ export function releaseSourceProfileHash(platform: 'win32-x64' | 'linux-x64', fi
     '--reporter-outfile=<owned-junit>',
     ...files,
   ];
+
   return assuranceHash(
     JSON.stringify({
       profile_id: 'release-source-assurance/v1',
@@ -188,11 +202,13 @@ export function validateReleaseSourceJUnit(
   files: string[],
 ): { totals: CaseCounts; files: Array<{ file: string; counts: CaseCounts }> } {
   const counts = new Map<string, CaseCounts>();
+
   const outcome = junitOutcome(xml, files, [], [], (testcase) => {
     const row = counts.get(testcase.test_file) ?? { passed: 0, skipped: 0, failed: 0, error: 0 };
     row[testcase.outcome] += 1;
     counts.set(testcase.test_file, row);
   });
+
   if (
     !files.length ||
     outcome.outcome !== 'passed' ||
@@ -202,6 +218,7 @@ export function validateReleaseSourceJUnit(
     files.some((file) => !counts.get(file)?.passed)
   )
     throw new Error('Release source assurance JUnit is incomplete or unsuccessful.');
+
   return {
     totals: {
       passed: outcome.tests - outcome.skipped - outcome.failures - outcome.errors,
@@ -242,6 +259,7 @@ export async function runReleaseSourceAssurance(input: {
 }): Promise<ReleaseSourceAssuranceSummary> {
   if (process.arch !== 'x64' || (process.platform !== 'win32' && process.platform !== 'linux'))
     throw new Error('Release source assurance requires native win32-x64 or linux-x64.');
+
   if (!path.isAbsolute(input.packageRoot) || !path.isAbsolute(input.bunExecutable))
     throw new Error('Release source assurance requires absolute package and Bun paths.');
   const platform = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
@@ -250,11 +268,14 @@ export async function runReleaseSourceAssurance(input: {
   const { releaseAssuranceEnvironment } = await import('./git-quality-hooks.ts');
   const env = releaseAssuranceEnvironment(input.packageRoot, input.bunExecutable);
   input.assertStableInputs();
+
   const inputs = async () =>
     Promise.all(files.map(async (file) => [file, assuranceHash(await readFile(path.join(input.packageRoot, file)))]));
+
   const inputHashes = await inputs();
   const inputsHash = assuranceHash(JSON.stringify(inputHashes));
   const staticArgs = ['bin/bun.ts', 'run', 'quality:static:pinned'];
+
   const testArgs = [
     'test',
     '--timeout',
@@ -264,6 +285,7 @@ export async function runReleaseSourceAssurance(input: {
     '--reporter-outfile=<owned-junit>',
     ...files,
   ];
+
   const profileId = 'release-source-assurance/v1' as const;
   const profileHash = releaseSourceProfileHash(platform, files);
   input.assertStableInputs();
@@ -285,12 +307,17 @@ export async function runReleaseSourceAssurance(input: {
   );
   const budget = executionBudget(300_000, 30_000);
   const executions: ReleaseSourceAssuranceSummary['executions'] = [];
+
   const runPhase = async (phase: string, args: string[]) => {
     input.assertStableInputs();
+
     if (assuranceHash(JSON.stringify(await inputs())) !== inputsHash) throw new Error('Selected test inputs changed.');
+
     const stdout = path.join(root, `${phase}.stdout.bin`),
       stderr = path.join(root, `${phase}.stderr.bin`);
+
     input.assertStableInputs();
+
     const result = await executeMutationCommand([input.bunExecutable, ...args], input.packageRoot, budget.remaining(), {
       ownedProcessGroup: true,
       env,
@@ -300,13 +327,17 @@ export async function runReleaseSourceAssurance(input: {
       terminationGraceMs: 5_000,
       forceWaitMs: budget.cleanupTimeout(),
     });
+
     input.assertStableInputs();
     const resultPath = path.join(root, `${phase}.result.json`);
+
     const resultBytes =
       JSON.stringify({ ...result, invocation: [input.bunExecutable, ...args], cwd: input.packageRoot }, null, 2) + '\n';
+
     await writeFile(resultPath, resultBytes, { flag: 'wx' });
     assertSuccessfulOwnedCompletion(result, phase, platform === 'win32-x64');
     input.assertStableInputs();
+
     if (assuranceHash(JSON.stringify(await inputs())) !== inputsHash) throw new Error('Selected test inputs changed.');
     executions.push({
       phase,
@@ -318,6 +349,7 @@ export async function runReleaseSourceAssurance(input: {
       stderr_sha256: assuranceHash(await readFile(stderr)),
     });
   };
+
   await runPhase('static', staticArgs);
   const junitPath = path.join(root, 'release-source-assurance.junit.xml');
   input.assertStableInputs();
@@ -326,12 +358,16 @@ export async function runReleaseSourceAssurance(input: {
     'tests',
     testArgs.map((arg) => (arg === '--reporter-outfile=<owned-junit>' ? `--reporter-outfile=${junitPath}` : arg)),
   );
+
   if ((await stat(junitPath)).size > 32 * 1024 * 1024) throw new Error('JUnit exceeds the output size bound.');
   const xmlBytes = await readFile(junitPath);
+
   if (xmlBytes.length > 32 * 1024 * 1024) throw new Error('JUnit exceeds the output size bound.');
   const validated = validateReleaseSourceJUnit(xmlBytes.toString('utf8'), files);
   input.assertStableInputs();
+
   if (assuranceHash(JSON.stringify(await inputs())) !== inputsHash) throw new Error('Selected test inputs changed.');
+
   return {
     schema: 'VidaReleaseSourceAssurance/v1',
     profile_id: profileId,

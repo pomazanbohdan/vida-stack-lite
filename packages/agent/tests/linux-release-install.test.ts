@@ -18,10 +18,12 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
   const tools = join(root, 'tools');
   const temp = join(root, 'tmp');
   const cache = join(root, 'cache');
+
   for (const path of [home, output, tools, temp, cache]) mkdirSync(path);
   mkdirSync(join(home, '.vida'));
   writeFileSync(join(home, '.vida', 'state'), 'untouched');
   const binary = join(output, executableName);
+
   const identity = JSON.stringify({
     schema: 'VidaStandaloneIdentity/v1',
     version,
@@ -30,6 +32,7 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
     payloadId: payload,
     resourceIndexDigest: payload,
   });
+
   const publicVersion = JSON.stringify({ schema: 'VidaAgentPackage/v1', name: 'vida-agent', version });
   const body = `#!/bin/sh\ncase "$1" in\n--vida-internal-native-identity-v1) printf '%s\\n' '${identity}' ;;\nversion) ${failVersion ? 'exit 1' : `printf '%s\\n' '${publicVersion}'`} ;;\n*) exit 1 ;;\nesac\n`;
   writeFileSync(binary, body);
@@ -46,6 +49,7 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
   );
   const command = join(home, '.local/bin/vida-agent');
   const receipt = join(home, '.local/bin/.vida-agent-installation');
+
   const env = {
     HOME: home,
     TMPDIR: temp,
@@ -57,14 +61,18 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
     TAG: `v${version}`,
     MODE: 'success',
   };
+
   const raw = (args: string[] = [], extra: Record<string, string> = {}) =>
     spawnSync('bash', [script, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 30000 });
+
   function run(args: string[] = [], extra: Record<string, string> = {}) {
     const result = raw(args, extra);
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
+
     return result;
   }
+
   return { root, home, output, tools, binary, body, manifestPath, command, receipt, env, raw, run };
 }
 
@@ -72,11 +80,17 @@ function releaseMock(f: ReturnType<typeof fixture>, mode = 'success', target = f
   const manifestHash = digest(readFileSync(f.manifestPath, 'utf8'));
   const binaryHash = digest(readFileSync(f.binary, 'utf8'));
   let sums = `${manifestHash}  ${manifestName}\n${binaryHash}  ${executableName}\n`;
+
   if (mode === 'trailing') sums += 'unexpected';
+
   if (mode === 'missing-entry') sums = `${manifestHash}  ${manifestName}\n`;
+
   if (mode === 'duplicate-entry') sums = `${manifestHash}  ${manifestName}\n${manifestHash}  ${manifestName}\n`;
+
   if (mode === 'traversal') sums = `${manifestHash}  ../${manifestName}\n${binaryHash}  ${executableName}\n`;
+
   if (mode === 'checksum-mismatch') sums = `${manifestHash}  ${manifestName}\n${'b'.repeat(64)}  ${executableName}\n`;
+
   if (mode === 'manifest-mismatch') sums = `${'b'.repeat(64)}  ${manifestName}\n${binaryHash}  ${executableName}\n`;
   writeFileSync(join(f.output, sumsName), sums);
   const curl = join(target.tools, 'curl');
@@ -117,6 +131,7 @@ esac
 `,
   );
   chmodSync(curl, 0o755);
+
   return { ...target.env, FIXTURE: f.output, TAG: f.env.TAG, MODE: mode };
 }
 
@@ -124,6 +139,7 @@ function staged(f: ReturnType<typeof fixture>) {
   const bin = join(f.home, '.local/bin');
   const entry = readdirSync(bin).find((name) => name.startsWith('.vida-agent-install-'));
   expect(entry).toBeDefined();
+
   return join(bin, entry!);
 }
 
@@ -267,6 +283,7 @@ test('detects executable and receipt drift during backup without replacing them'
     const update = releaseMock(fixture('2.0.0'), 'success', f);
     expect(f.run([], { ...update, TARGET: target }).status).not.toBe(0);
     expect(readFileSync(target, 'utf8')).toBe('user-drift');
+
     if (part === 'receipt') expect(readFileSync(f.command, 'utf8')).toBe(f.body);
     staged(f);
   }
@@ -286,6 +303,7 @@ test('uncertain publish or receipt effects retain state and block retry', () => 
   for (const target of ['first-publish', 'update-publish', 'receipt']) {
     const f = fixture();
     const env = releaseMock(f);
+
     if (target !== 'first-publish') expect(f.run([], env).status).toBe(0);
     const operation = target === 'first-publish' ? 'ln' : 'mv';
     const command = join(f.tools, operation);

@@ -22,7 +22,9 @@ import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
 
 type HistoricalFixture = ReturnType<typeof createHistoricalResearchFixture>;
+
 type HistoricalInput = Parameters<typeof resumeHistoricalObservedResearchResult>[0];
+
 type HistoricalOverrides = Partial<Pick<HistoricalInput, 'result' | 'observation' | 'binding' | 'plan'>>;
 
 interface HostMutationFixture {
@@ -57,6 +59,7 @@ function input(f: HistoricalFixture, host: HostMutationFixture, overrides: Histo
 
 function requireVersion(version: StateVersion | null): StateVersion {
   if (version === null) throw new Error('historical mutation fixture did not publish an initial Host version');
+
   return version;
 }
 
@@ -67,12 +70,14 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     integrations_digest: 'e'.repeat(64),
     work_id: f.binding.work_id,
   };
+
   const workspaceId = deriveWorkspaceId(identity.repository_id, f.root);
   const databaseRelativePath = 'host-state.sqlite';
   const databasePath = path.join(f.root, ...databaseRelativePath.split('/'));
   mkdirSync(path.dirname(databasePath), { recursive: true });
   const database = openHostStateDatabase(f.root, databaseRelativePath, workspaceId);
   const store = new HostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, f.root);
+
   const binding = {
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
@@ -94,7 +99,9 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     schema_digest: 'f'.repeat(64),
     runtime_code_digest: '0'.repeat(64),
   };
+
   const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
+
   const claim: CoordinationClaim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-' + identity.work_id,
@@ -108,6 +115,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     created_at: new Date().toISOString(),
     renewed_at: new Date().toISOString(),
   };
+
   const ticket: CoordinationTicket = {
     schema: 'CoordinationTicket/v1',
     ticket_id: f.binding.lease_ticket_id,
@@ -128,6 +136,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     blocked_resources: [],
     created_at: new Date().toISOString(),
   };
+
   const work: WorkState = {
     schema: 'WorkState/v1',
     workspace_id: workspaceId,
@@ -183,6 +192,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     },
     artifacts: [],
   };
+
   const ledger: CoordinationLedger = {
     schema: 'CoordinationLedger/v1',
     workspace_id: workspaceId,
@@ -199,12 +209,14 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     operations: [],
     retirements: [],
   };
+
   const state = store.compareAndSwapHostState({
     expectedWork: null,
     expectedLedger: null,
     nextWork: work,
     nextLedger: ledger,
   });
+
   const journal: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: workspaceId,
@@ -215,6 +227,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     items: [],
     completed: [],
   };
+
   database.exec(
     'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
   );
@@ -222,6 +235,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
   database
     .query('INSERT INTO agent_host_mastra_session_ledger VALUES (?,?,?,?,?,?)')
     .run(workspaceId, identity.work_id, 1, 1, canonicalJson(journal), journalDigest);
+
   return {
     identity,
     store,
@@ -239,6 +253,7 @@ test('same Host connection rejects a reentrant writer until the historical mutat
   const entered = new Promise<void>((resolve) => (enterAction = resolve));
   let releaseAction: (() => void) | undefined;
   const actionGate = new Promise<void>((resolve) => (releaseAction = resolve));
+
   try {
     const publication = host.store.withHistoricalNormalizationMutation({
       repositoryRoot: f.root,
@@ -254,6 +269,7 @@ test('same Host connection rejects a reentrant writer until the historical mutat
       },
       rollback: () => undefined,
     });
+
     await entered;
     assert.throws(
       () => host.store.recordAdmissionAttempt('blocked-during-historical-publication', 1, { fixture: true }),
@@ -282,6 +298,7 @@ test('same Host connection rejects a reentrant writer until the historical mutat
 function removePublication(f: HistoricalFixture): void {
   for (const relative of [f.recordPath, f.changelogPath]) {
     const target = path.join(f.root, ...relative.split('/'));
+
     if (existsSync(target)) rmSync(target);
   }
 }
@@ -289,12 +306,14 @@ function removePublication(f: HistoricalFixture): void {
 function pathFor(f: HistoricalFixture, relative: string): string {
   const target = path.join(f.root, ...relative.split('/'));
   mkdirSync(path.dirname(target), { recursive: true });
+
   return target;
 }
 
 test('historical normalization publishes and exactly replays the reserved pair', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
+
   try {
     removePublication(f);
     const published = await resumeHistoricalObservedResearchResult(input(f, host));
@@ -314,6 +333,7 @@ test('historical normalization publishes and exactly replays the reserved pair',
 test('historical normalization resumes an exact record-first partial publication', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
+
   try {
     removePublication(f);
     writeFileSync(pathFor(f, f.recordPath), f.recordBytes);
@@ -331,6 +351,7 @@ test('historical normalization restores the exact record and changelog pair afte
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
   const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+
   try {
     removePublication(f);
     host.store.withHistoricalNormalizationMutation = (mutation) =>
@@ -361,13 +382,16 @@ test('historical normalization restores an existing changelog beforeimage after 
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
   const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+
   try {
     removePublication(f);
     writeFileSync(pathFor(f, f.changelogPath), '');
+
     const { digest: _previousDigest, ...unsignedPlan } = {
       ...f.plan,
       changelog_pre_sha256: createHash('sha256').update('').digest('hex'),
     };
+
     const plan = { ...unsignedPlan, digest: canonicalJsonDigest(unsignedPlan) };
     const before = host.store.readHostStateSnapshot(host.identity);
     host.store.withHistoricalNormalizationMutation = (mutation) =>
@@ -398,10 +422,12 @@ test('historical normalization restores both existing beforeimages after an obse
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
   const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+
   try {
     const recordBefore = readFileSync(pathFor(f, f.recordPath));
     const changelogBefore = readFileSync(pathFor(f, f.changelogPath));
     const summaryValue: unknown = JSON.parse(f.observation.summary);
+
     if (
       summaryValue === null ||
       typeof summaryValue !== 'object' ||
@@ -415,6 +441,7 @@ test('historical normalization restores both existing beforeimages after an obse
     summaryValue.recommendation.rationale = 'The second independently verified observation changes this rationale.';
     const summary = JSON.stringify(summaryValue);
     const observation = { ...f.observation, summary, output_digest: canonicalJsonDigest(summary) };
+
     const result = buildObservedResearchResult({
       config: f.config,
       observation,
@@ -426,6 +453,7 @@ test('historical normalization restores both existing beforeimages after an obse
       acceptanceBytes: f.acceptanceBytes,
       workItem: f.workItem,
     });
+
     const candidate = { ...input(f, host, { result, observation }), readCurrent: () => f.binding };
     const plan = await prepareObservedResearchRecord(candidate);
     assert.notEqual(plan.record_pre_sha256, null);
@@ -459,6 +487,7 @@ test('historical normalization rejects invalid UTF-8 changelog bytes without rew
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
   const invalidBytes = Buffer.from([0xff, 0xfe, 0x7b]);
+
   try {
     removePublication(f);
     writeFileSync(pathFor(f, f.changelogPath), invalidBytes);
@@ -474,14 +503,17 @@ test('historical normalization rejects invalid UTF-8 changelog bytes without rew
 test('historical normalization denies an existing-record and absent-changelog preimage before effects', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
+
   try {
     removePublication(f);
     const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
+
     const mixedPlanBody = {
       ...unsignedPlan,
       record_pre_sha256: '1'.repeat(64),
       before_digest: '2'.repeat(64),
     };
+
     const mixedPlan = { ...mixedPlanBody, digest: canonicalJsonDigest(mixedPlanBody) };
     const before = host.store.readHostStateSnapshot(host.identity);
     await assert.rejects(
@@ -502,6 +534,7 @@ test('historical normalization denies an existing-record and absent-changelog pr
 test('historical normalization keeps its original scope binding when current source code has changed', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
+
   try {
     removePublication(f);
     const changedCurrentCode = pathFor(f, 'packages/agent/bin/scope.ts');
@@ -519,6 +552,7 @@ test('historical normalization keeps its original scope binding when current sou
 test('historical normalization preserves foreign bytes and denies stale, foreign and event-only state', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
+
   try {
     removePublication(f);
     const record = pathFor(f, f.recordPath);

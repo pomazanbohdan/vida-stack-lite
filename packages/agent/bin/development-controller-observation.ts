@@ -19,7 +19,9 @@ import { Buffer } from 'node:buffer';
 const OBSERVATION_SCHEMA = 'DevelopmentControllerChildObservation/v1';
 const RESERVATION_SCHEMA = 'DevelopmentControllerObservationReservation/v1';
 const INTERNAL_PREFIX = 'VIDA_CONTROLLER_OBSERVATION_';
+
 type NestedRole = 'qualifier-repair-inspect' | 'qualifier-repair-plan' | 'qualifier-repair-apply';
+
 const NESTED_ROLES = new Set<string>(['qualifier-repair-inspect', 'qualifier-repair-plan', 'qualifier-repair-apply']);
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
@@ -213,26 +215,33 @@ function physicalDirectory(value: string): string {
   if (!path.isAbsolute(value) || path.resolve(value) !== value || realpathSync(value) !== value)
     fail('path is not a canonical physical directory');
   let current = value;
+
   for (;;) {
     const info = lstatSync(current);
+
     if (!info.isDirectory() || info.isSymbolicLink()) fail('path contains a linked directory');
     const parent = path.dirname(current);
+
     if (parent === current) break;
     current = parent;
   }
+
   return value;
 }
 
 function observationRoot(controllerRoot: string): string {
   physicalDirectory(controllerRoot);
   const root = path.join(controllerRoot, 'observations');
+
   if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
   physicalDirectory(root);
+
   return root;
 }
 
 function durableExclusive(file: string, value: unknown): void {
   const descriptor = openSync(file, 'wx', 0o600);
+
   try {
     writeFileSync(descriptor, JSON.stringify(value) + '\n');
     fsyncSync(descriptor);
@@ -251,8 +260,10 @@ function readReservation(
   physicalDirectory(active);
   const file = path.join(active, 'reservation.json');
   const info = lstatSync(file);
+
   if (!info.isFile() || info.isSymbolicLink()) fail('active reservation is not a regular file');
   const parsedReservation: unknown = JSON.parse(readFileSync(file, 'utf8'));
+
   if (
     !isObservationReservation(parsedReservation) ||
     parsedReservation.run_id !== runId ||
@@ -260,6 +271,7 @@ function readReservation(
     parsedReservation.observations_root !== observations
   )
     fail('active reservation identity differs');
+
   return { active, reservation: parsedReservation };
 }
 
@@ -275,11 +287,13 @@ function runtimeContext(): RuntimeContext {
 
 function errorRecord(error: unknown): SerializedChildError | null {
   if (!error) return null;
+
   return normalizedErrorRecord(error);
 }
 
 function normalizedErrorRecord(error: unknown): SerializedChildError {
   if (!isChildError(error)) return unrecognizedErrorRecord(error);
+
   return {
     name: error.name ?? null,
     message: error.message ?? String(error),
@@ -292,18 +306,23 @@ function normalizedErrorRecord(error: unknown): SerializedChildError {
 
 function unrecognizedErrorRecord(error: unknown): SerializedChildError {
   let message = 'Unrecognized child error';
+
   try {
     message = typeof error === 'string' ? error : (JSON.stringify(error) ?? message);
   } catch {
     // Preserve a bounded fallback if an unknown error value cannot be serialized.
   }
+
   return { name: 'Error', message, code: null, errno: null, syscall: null, path: null };
 }
 
 function capturedBytes(value: Buffer | Uint8Array | string | null | undefined): Buffer {
   if (Buffer.isBuffer(value)) return value;
+
   if (value instanceof Uint8Array) return Buffer.from(value);
+
   if (typeof value === 'string') return Buffer.from(value);
+
   return Buffer.alloc(0);
 }
 
@@ -322,9 +341,12 @@ function childReceipt({
   result,
 }: ChildReceiptInput): ChildObservation {
   const endedClock = performance.now();
+
   const stdout = capturedBytes(result.stdout),
     stderr = capturedBytes(result.stderr);
+
   const terminal = Number.isInteger(result.status) && result.signal == null && result.error == null;
+
   return {
     schema: OBSERVATION_SCHEMA,
     observation_id: observationId,
@@ -354,17 +376,23 @@ function childReceipt({
 
 function runChild({ executable, args, cwd, env, timeout, maxBuffer }: ChildInvocation): ChildExecution {
   const runtime = Object.freeze(runtimeContext());
+
   const startedClock = performance.now(),
     startedAt = new Date().toISOString();
+
   let result: ChildResult;
+
   try {
     const options: SpawnSyncOptionsWithBufferEncoding = { cwd, env, encoding: null, windowsHide: true };
+
     if (timeout !== undefined) options.timeout = timeout;
+
     if (maxBuffer !== undefined) options.maxBuffer = maxBuffer;
     result = spawnSync(executable, args, options);
   } catch (error: unknown) {
     result = { error, status: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
   }
+
   return {
     result,
     receipt: childReceipt({
@@ -386,18 +414,21 @@ function runChild({ executable, args, cwd, env, timeout, maxBuffer }: ChildInvoc
 function validateNestedChildren(nestedChildren: unknown): NestedRole[] {
   if (!isStringArray(nestedChildren)) fail('nested child declaration is malformed');
   const sorted = [...nestedChildren].sort();
+
   if (
     new Set(sorted).size !== sorted.length ||
     sorted.some((role) => !isNestedRole(role)) ||
     (sorted.length !== 0 && sorted.join('|') !== [...NESTED_ROLES].sort().join('|'))
   )
     fail('nested child declaration differs');
+
   return sorted.filter(isNestedRole);
 }
 
 function removeReservation(active: string, expectedBytes: Buffer): void {
   physicalDirectory(active);
   const file = path.join(active, 'reservation.json');
+
   if (!readFileSync(file).equals(expectedBytes)) fail('active reservation changed');
   unlinkSync(file);
   rmdirSync(active);
@@ -419,6 +450,7 @@ export function invokeObservedControllerChild({
     active = path.join(observations, 'active'),
     runId = randomUUID(),
     token = randomBytes(32).toString('hex');
+
   try {
     mkdirSync(active, { mode: 0o700 });
   } catch (error: unknown) {
@@ -426,7 +458,9 @@ export function invokeObservedControllerChild({
       fail('another or unresolved compound invocation owns the observation reservation');
     throw error;
   }
+
   const runRoot = path.join(observations, runId);
+
   const reservation: ObservationReservation = {
     schema: RESERVATION_SCHEMA,
     run_id: runId,
@@ -436,6 +470,7 @@ export function invokeObservedControllerChild({
     expected_nested: expectedNested,
     created_at: new Date().toISOString(),
   };
+
   const reservationBytes = Buffer.from(JSON.stringify(reservation) + '\n');
   durableExclusive(path.join(active, 'reservation.json'), reservation);
   mkdirSync(runRoot, { mode: 0o700 });
@@ -448,32 +483,42 @@ export function invokeObservedControllerChild({
   });
 
   const childEnv: NodeJS.ProcessEnv = { ...env };
+
   for (const key of Object.keys(childEnv)) if (key.startsWith(INTERNAL_PREFIX)) delete childEnv[key];
+
   if (expectedNested.length) {
     childEnv[`${INTERNAL_PREFIX}ROOT`] = observations;
     childEnv[`${INTERNAL_PREFIX}RUN_ID`] = runId;
     childEnv[`${INTERNAL_PREFIX}TOKEN`] = token;
     childEnv[`${INTERNAL_PREFIX}RUN_ROOT`] = runRoot;
   }
+
   const { result, receipt } = runChild({ executable, args, cwd, env: childEnv, timeout, maxBuffer });
   const rootReceipt: ChildObservation = { ...receipt, role: 'controller-child' };
   durableExclusive(path.join(runRoot, 'controller-child.json'), rootReceipt);
 
   let nestedComplete = true;
   const nestedSummary: NestedObservationSummary[] = [];
+
   for (const role of expectedNested) {
     const file = path.join(runRoot, 'nested', `${role}.json`);
+
     if (!existsSync(file)) {
       nestedComplete = false;
       nestedSummary.push({ role, capture_status: 'UNKNOWN' });
       continue;
     }
+
     const parsedNested: unknown = JSON.parse(readFileSync(file, 'utf8'));
+
     if (!isNestedReceipt(parsedNested)) fail('nested observation receipt is malformed');
+
     if (parsedNested.role !== role || parsedNested.capture_status !== 'complete') nestedComplete = false;
     nestedSummary.push({ role, capture_status: parsedNested.capture_status ?? 'UNKNOWN' });
   }
+
   const complete = receipt.capture_status === 'complete' && nestedComplete;
+
   if (complete) {
     durableExclusive(path.join(runRoot, 'parent-complete.json'), {
       schema: 'DevelopmentControllerObservationCompletion/v1',
@@ -495,6 +540,7 @@ export function invokeObservedControllerChild({
     });
     // Keep the active reservation. No implicit resume or reissue is allowed.
   }
+
   return { ...result, observation_complete: complete };
 }
 
@@ -512,8 +558,10 @@ function internalContext(): InternalContext {
     runId = process.env[`${INTERNAL_PREFIX}RUN_ID`],
     token = process.env[`${INTERNAL_PREFIX}TOKEN`],
     runRoot = process.env[`${INTERNAL_PREFIX}RUN_ROOT`];
+
   if (!observations || !runId || !token || !runRoot) fail('nested invocation lacks its active compound context');
   physicalDirectory(observations);
+
   if (
     path.basename(observations) !== 'observations' ||
     path.dirname(runRoot) !== observations ||
@@ -522,7 +570,9 @@ function internalContext(): InternalContext {
     fail('nested observation location differs');
   physicalDirectory(runRoot);
   const { active, reservation } = readReservation(observations, runId, token);
+
   if (reservation.expected_nested.length !== NESTED_ROLES.size) fail('nested reservation is incomplete');
+
   return { observations, runId, token, runRoot, active, reservation };
 }
 
@@ -537,10 +587,13 @@ export function invokeNestedObservedControllerChild({
 }: NestedObservedControllerChildInvocation): ChildResult {
   if (!isNestedRole(role)) fail('nested role is undeclared');
   const context = internalContext();
+
   if (!context.reservation.expected_nested.includes(role)) fail('nested role is not declared by the active parent');
+
   const nestedRoot = path.join(context.runRoot, 'nested'),
     pending = path.join(nestedRoot, `${role}.pending.json`),
     receiptFile = path.join(nestedRoot, `${role}.json`);
+
   if (existsSync(pending) || existsSync(receiptFile)) fail('nested child was already issued');
   durableExclusive(pending, {
     schema: 'DevelopmentControllerObservationNestedPending/v1',
@@ -549,10 +602,13 @@ export function invokeNestedObservedControllerChild({
     started_at: new Date().toISOString(),
   });
   const env: NodeJS.ProcessEnv = { ...process.env };
+
   for (const key of Object.keys(env)) if (key.startsWith(INTERNAL_PREFIX)) delete env[key];
   const { result, receipt } = runChild({ executable, args, cwd, env, timeout, maxBuffer });
   const nestedReceipt: ChildObservation = { ...receipt, role, parent_id: context.runId };
   durableExclusive(receiptFile, nestedReceipt);
+
   if (receipt.capture_status === 'complete') unlinkSync(pending);
+
   return result;
 }

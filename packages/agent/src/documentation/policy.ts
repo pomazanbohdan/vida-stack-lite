@@ -24,7 +24,9 @@ export interface DocumentationPolicy {
 type Constructor = new (options: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
+
 const PolicyValidator = Ajv2020 as unknown as Constructor;
+
 const validator = new PolicyValidator({
   strict: true,
   allErrors: false,
@@ -42,19 +44,26 @@ export function documentationRelativePath(value: string): string {
     /^[A-Za-z]:/u.test(value)
   )
     throw new Error('documentation path is not safe and repository-relative');
+
   return value;
 }
 
 /** Current policy contract only; project admission and selected-project binding remain with the caller. */
 export function validateDocumentationPolicy(value: unknown, expectedPath: string): DocumentationPolicy {
   const policy = snapshotRuntimeConfig(value);
+
   if (!validator(policy)) throw new Error('documentation policy schema invalid');
+
   if (policy.source_path !== documentationRelativePath(expectedPath))
     throw new Error('documentation policy source path differs from config');
+
   if (rfc3339TimestampMilliseconds(policy.updated_at) === null)
     throw new Error('documentation policy timestamp invalid');
+
   for (const key of ['canonical_roots', 'map_paths', 'excluded_roots'] as const)
     policy[key].forEach(documentationRelativePath);
+
   if (typeof policy.changelog_path === 'string') documentationRelativePath(policy.changelog_path);
+
   return freezeJsonValue(policy);
 }

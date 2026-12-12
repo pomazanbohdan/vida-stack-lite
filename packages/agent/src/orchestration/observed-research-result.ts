@@ -38,6 +38,7 @@ const substantiveKeys = [
   'completeness',
   'readiness',
 ] as const;
+
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 /** Include this structured output contract in the issued research next_action. */
@@ -58,12 +59,15 @@ function sorted(values: readonly string[]): readonly string[] {
 
 function parsedObject(bytes: Buffer, valid: (value: unknown) => boolean, label: string): Record<string, unknown> {
   let value: unknown;
+
   try {
     value = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new Error(`observed research result: ${label} is not JSON`);
   }
+
   requireResearch(valid(value) && isPlainRecord(value), `${label} schema is invalid`);
+
   return value;
 }
 
@@ -87,6 +91,7 @@ interface AcceptedScope {
   readonly ac_ids: readonly string[];
   readonly attribution: { readonly thread_id: string };
 }
+
 interface AcceptedManifest {
   readonly schema: 'AcceptanceManifest/v1';
   readonly scope: string;
@@ -100,11 +105,13 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
   const scope = parsedObject(input.scopeBytes, validScope, 'accepted scope') as unknown as AcceptedScope;
+
   const acceptance = parsedObject(
     input.acceptanceBytes,
     validAcceptance,
     'accepted acceptance',
   ) as unknown as AcceptedManifest;
+
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
   const assignment = stage?.assignments[request.assignment_index];
@@ -145,11 +152,13 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     'native report is outside the admitted research action',
   );
   let content: unknown;
+
   try {
     content = JSON.parse(observation.summary);
   } catch {
     throw new Error('observed research result: research summary is not structured JSON');
   }
+
   requireResearch(
     isPlainRecord(content) &&
       Object.keys(content).length === substantiveKeys.length &&
@@ -173,6 +182,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
       acIds.every((id) => sourceRefs.some((source) => source.claim?.includes(id))),
     'research AC IDs must exactly match accepted scope and be source-backed',
   );
+
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
     const ids = output[key];
     requireResearch(
@@ -181,11 +191,13 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
       `research ${key} lack source claim support`,
     );
   }
+
   const pointer = sessionHandoffDatabaseRelativePath(config);
   requireResearch(
     !path.posix.isAbsolute(pointer) && !pointer.includes('..') && !pointer.includes('\\') && !pointer.includes(':'),
     'persisted observation pointer is unsafe',
   );
+
   const body = {
     schema: 'ResearchResult/v1' as const,
     result_id: `research-${request.action_id.slice(0, 40)}`,
@@ -225,5 +237,6 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     created_at: activation.timestamp,
     updated_at: activation.timestamp,
   };
+
   return validateResearchResult({ ...body, digest: canonicalJsonDigest(body) });
 }

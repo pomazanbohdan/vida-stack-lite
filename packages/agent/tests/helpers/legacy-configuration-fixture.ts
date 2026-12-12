@@ -10,6 +10,7 @@ export function writeLegacyConfigurationFixture(input: Parameters<typeof initial
   const configPath = path.join(input.projectRoot, 'agent-runtime.config.v1.yaml');
   const configText = JSON.stringify(config) + '\n';
   const policyPath = path.join(input.projectRoot, config.paths.defaults.documentation_policy_path);
+
   const policy = initialization
     .readPackageBytes('templates/documentation-policy.template.v1.json')
     .toString('utf8')
@@ -21,5 +22,6 @@ export function writeLegacyConfigurationFixture(input: Parameters<typeof initial
   writeFileSync(path.join(input.projectRoot, config.repository.sidecar), '# Fixture source map\n');
   writeFileSync(configPath, configText);
   writeFileSync(policyPath, policy);
+
   return { config, configPath, configText };
 }

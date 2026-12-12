@@ -22,6 +22,7 @@ const requireEnvelopes = createRequire(import.meta.url);
 function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
   const file = requireEnvelopes.resolve('../src/contracts/envelopes.ts');
   delete requireEnvelopes.cache[file];
+
   return requireEnvelopes(file) as typeof import('../src/contracts/envelopes.js');
 }
 
@@ -45,8 +46,10 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
   assert.equal(typeof issue.message, 'string');
   assert.ok(issue.message.trim().length > 0);
   assert.equal(issue.message, issue.message.trim());
+
   if (code === 'RELEASE_TICKET_BINDING_INVALID')
     assert.equal(issue.message, 'release operation identity differs from its ticket');
+
   if (code.endsWith('DUPLICATE')) {
     const labels: Readonly<Record<string, string>> = {
       TICKET_ID_DUPLICATE: 'ticket identifiers',
@@ -62,6 +65,7 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
       BATCH_OPERATION_ORDER_DUPLICATE: 'release batch operation orders',
       POST_DEPLOYMENT_CHECK_DUPLICATE: 'post-deployment check identifiers',
     };
+
     const label = code === 'HISTORY_ID_DUPLICATE' ? pointer.slice(2) + ' identifiers' : labels[code];
     assert.equal(typeof label, 'string');
     assert.equal(issue.message, label + ' contains aliases or duplicate identifiers');
@@ -72,6 +76,7 @@ function assertLedgerAccepted(result: CoordinationLedgerValidationResult, expect
   assert.ok(result !== null && typeof result === 'object');
   assert.equal(result.ok, true, JSON.stringify(result.issues));
   assert.deepEqual(result.issues, []);
+
   if (!result.ok) assert.fail('ledger image should validate');
   assert.notEqual(result.ledger, expected);
   assert.deepEqual(JSON.parse(JSON.stringify(result.ledger)), expected);
@@ -80,6 +85,7 @@ function assertLedgerAccepted(result: CoordinationLedgerValidationResult, expect
 function coordinationLedgerFixture(): CoordinationLedger {
   const leaseExpiresAt = '2099-09-18T00:00:00.000Z';
   const resource = 'file:src/task.ts';
+
   const ticket: CoordinationTicket = {
     schema: 'CoordinationTicket/v1',
     ticket_id: 'ticket-owner',
@@ -100,6 +106,7 @@ function coordinationLedgerFixture(): CoordinationLedger {
     blocked_resources: [],
     created_at: '2026-09-18T00:00:00.000Z',
   };
+
   const claim: CoordinationClaim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-owner',
@@ -113,6 +120,7 @@ function coordinationLedgerFixture(): CoordinationLedger {
     created_at: '2026-09-18T00:00:00.000Z',
     renewed_at: '2026-09-18T00:00:00.000Z',
   };
+
   return {
     schema: 'CoordinationLedger/v1',
     workspace_id: 'a'.repeat(64),
@@ -142,21 +150,26 @@ describe('runtime envelope canonicalization boundary', () => {
         throw new Error('unsafe message read');
       },
     });
+
     const input = new Proxy(
       { payload: null },
       {
         getOwnPropertyDescriptor(target, key) {
           if (key === 'payload') throw primary;
+
           return Reflect.getOwnPropertyDescriptor(target, key);
         },
       },
     );
+
     let caught: unknown;
+
     try {
       validateRuntimeEnvelope(input);
     } catch (error) {
       caught = error;
     }
+
     assert.ok(caught instanceof Error);
     assert.equal(caught.message, 'runtime envelope rejected: [unprintable thrown value]');
     assert.ok(caught.cause === primary, 'the exact raw canonicalization cause must be retained');
@@ -192,9 +205,11 @@ describe('runtime envelope canonicalization boundary', () => {
 
   test('owned paths preserve Unicode, device and historical wildcard boundaries', () => {
     const { safeWorkflowOwnedPath, safeHistoricalWorkflowOwnedPath } = loadFreshEnvelopes();
+
     const controls = Array.from({ length: 32 }, (_, index) => String.fromCodePoint(index)).concat(
       Array.from({ length: 33 }, (_, index) => String.fromCodePoint(0x7f + index)),
     );
+
     for (const segment of [
       '',
       '.',
@@ -230,6 +245,7 @@ describe('runtime envelope canonicalization boundary', () => {
         false,
         segment,
       );
+
     for (const value of [
       'docs/ї🚀.txt',
       'docs/clocK$.txt',
@@ -251,6 +267,7 @@ describe('runtime envelope canonicalization boundary', () => {
         true,
         value,
       );
+
     for (const value of [null, undefined, 1, {}, []]) {
       assert.equal(
         expectReturned((): unknown => Reflect.apply(safeWorkflowOwnedPath, undefined, [value])),
@@ -261,15 +278,18 @@ describe('runtime envelope canonicalization boundary', () => {
         false,
       );
     }
+
     const ordinarySegment = fc
       .array(fc.constantFrom('a', 'Z', '0', '_', '-', 'ї', 'α', 'K', 'ſ'), {
         minLength: 1,
         maxLength: 16,
       })
       .map((characters) => `part-${characters.join('')}`);
+
     const ordinaryPath = fc
       .array(ordinarySegment, { minLength: 1, maxLength: 5 })
       .map((segments) => segments.join('/'));
+
     assertProperty(
       fc.property(ordinaryPath, fc.constantFrom(...controls), (value, control) => {
         assert.equal(
@@ -284,12 +304,15 @@ describe('runtime envelope canonicalization boundary', () => {
       { seed: 20261011, numRuns: 256 },
     );
     const probeCharacters = new Set(['*', '?', '[', ']', '{', '}']);
+
     const arbitraryPath = fc
       .array(fc.integer({ min: 0, max: 0x10ffff }), { maxLength: 48 })
       .map((points) => String.fromCodePoint(...points));
+
     assertProperty(
       fc.property(arbitraryPath, (value) => {
         const accepted = expectReturned(() => safeWorkflowOwnedPath(value));
+
         if (accepted) assert.equal(path.posix.normalize(value), value);
       }),
       { seed: 20261013, numRuns: 256 },
@@ -310,6 +333,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
   test('consumes only the exact current revision binding and rejects unsafe workflow paths', async () => {
     const { consumeRuntimeEnvelope, safeWorkflowOwnedPath } = loadFreshEnvelopes();
+
     const envelope: RuntimeEnvelope<{ readonly checks: readonly string[] }> = {
       schema: 'RuntimeEnvelope/v1',
       kind: 'quality-check',
@@ -325,6 +349,7 @@ describe('runtime envelope canonicalization boundary', () => {
         currentRevision: 3,
       }),
     );
+
     expect(consumed).not.toBeNull();
     expect(typeof consumed).toBe('object');
     expect(consumed).toEqual(envelope);
@@ -333,10 +358,12 @@ describe('runtime envelope canonicalization boundary', () => {
     const staleRevision: RuntimeEnvelopeRevisionBinding = { sourceRevision: 'source-1', currentRevision: 4 };
     const missingSource: RuntimeEnvelopeRevisionBinding = { sourceRevision: '', currentRevision: 3 };
     const zeroRevision: RuntimeEnvelopeRevisionBinding = { sourceRevision: 'source-1', currentRevision: 0 };
+
     const unsafeRevision: RuntimeEnvelopeRevisionBinding = {
       sourceRevision: 'source-1',
       currentRevision: Number.MAX_SAFE_INTEGER + 1,
     };
+
     const invalidBindings: ReadonlyArray<readonly [RuntimeEnvelopeRevisionBinding, RegExp]> = [
       [staleSource, /source revision is stale/],
       [staleRevision, /expected revision is stale/],
@@ -344,6 +371,7 @@ describe('runtime envelope canonicalization boundary', () => {
       [zeroRevision, /current revision binding is invalid/],
       [unsafeRevision, /current revision binding is invalid/],
     ];
+
     for (const [binding, message] of invalidBindings)
       expect(() => consumeRuntimeEnvelope(envelope, binding)).toThrow(message);
 
@@ -369,6 +397,7 @@ describe('runtime envelope canonicalization boundary', () => {
         false,
         unsafe,
       );
+
     for (const safe of ['WORK.md', '.agent/work/run/WORK.md', 'folder name/file.json'])
       assert.equal(
         expectReturned(() => safeWorkflowOwnedPath(safe)),
@@ -381,6 +410,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const created = '2026-09-18T00:00:00.000Z';
     const expires = '2099-09-18T00:00:00.000Z';
+
     const ticket = {
       schema: 'CoordinationTicket/v1',
       ticket_id: 'ticket-owner',
@@ -401,6 +431,7 @@ describe('runtime envelope canonicalization boundary', () => {
       blocked_resources: [],
       created_at: created,
     } satisfies Record<string, unknown>;
+
     const claim = {
       schema: 'WorkstreamClaim/v1',
       claim_id: 'claim-owner',
@@ -414,6 +445,7 @@ describe('runtime envelope canonicalization boundary', () => {
       created_at: created,
       renewed_at: created,
     } satisfies Record<string, unknown>;
+
     const ledger = {
       schema: 'CoordinationLedger/v1',
       workspace_id: 'a'.repeat(64),
@@ -430,11 +462,13 @@ describe('runtime envelope canonicalization boundary', () => {
       operations: [],
       retirements: [],
     } satisfies Record<string, unknown>;
+
     const validLedger = expectReturned(() => validateCoordinationLedgerV1(ledger));
     expect(validLedger).not.toBeNull();
     expect(typeof validLedger).toBe('object');
     expect(Array.isArray(validLedger.issues)).toBe(true);
     expect(validLedger.ok).toBe(true);
+
     const foreign = {
       ...ticket,
       ticket_id: 'ticket-foreign',
@@ -447,11 +481,14 @@ describe('runtime envelope canonicalization boundary', () => {
       claim_ids: ['claim-owner'],
       expires_at: null,
     };
+
     const foreignClaimResult = expectReturned(() =>
       validateCoordinationLedgerV1({ ...ledger, tickets: [ticket, foreign] }),
     );
+
     assertLedgerRejection(foreignClaimResult, 'TICKET_CLAIM_BINDING_INVALID', '$.tickets.1.claim_ids');
     assert.equal(foreignClaimResult.issues[0]!.message, 'ticket references a claim owned by another ticket');
+
     const ownClaim = {
       ...claim,
       claim_id: 'claim-foreign-own',
@@ -461,22 +498,26 @@ describe('runtime envelope canonicalization boundary', () => {
       status: 'released',
       resources: [],
     };
+
     const bothClaims = {
       ...ledger,
       tickets: [ticket, { ...foreign, claim_ids: [ownClaim.claim_id] }],
       claims: [claim, ownClaim],
     };
+
     const bothClaimsResult = expectReturned(() => validateCoordinationLedgerV1(bothClaims));
     expect(bothClaimsResult).not.toBeNull();
     expect(typeof bothClaimsResult).toBe('object');
     expect(Array.isArray(bothClaimsResult.issues)).toBe(true);
     expect(bothClaimsResult.ok).toBe(true);
+
     const duplicateClaimResult = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...bothClaims,
         tickets: [ticket, { ...foreign, claim_ids: [ownClaim.claim_id, claim.claim_id] }],
       }),
     );
+
     assertLedgerRejection(duplicateClaimResult, 'TICKET_CLAIM_BINDING_INVALID', '$.tickets.1.claim_ids');
     assert.equal(duplicateClaimResult.issues[0]!.message, 'ticket references a claim owned by another ticket');
   });
@@ -499,12 +540,14 @@ describe('runtime envelope canonicalization boundary', () => {
         { code: 'SCHEMA_INVALID', path: '$.revision' },
       ],
     );
+
     for (const issue of result.issues) {
       assert.ok(issue !== null && typeof issue === 'object');
       assert.equal(typeof issue.message, 'string');
       assert.match(issue.message, /^ledger record must match current CoordinationLedger\/v1: must /);
       assert.doesNotMatch(issue.message, /undefined|invalid value/);
     }
+
     expect(invalid).toEqual(before);
     assert.throws(() => coordinationLedgerJson(invalid), {
       message: 'coordination ledger rejected: ' + result.issues.map((issue) => issue.message).join('; '),
@@ -519,6 +562,7 @@ describe('runtime envelope canonicalization boundary', () => {
     expect(typeof repeated).toBe('object');
     expect(Array.isArray(repeated.issues)).toBe(true);
     expect(repeated).toEqual(result);
+
     const emptyActiveClaim = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...ledger,
@@ -526,6 +570,7 @@ describe('runtime envelope canonicalization boundary', () => {
         claims: [{ ...ledger.claims[0]!, resources: [] }],
       }),
     );
+
     assert.equal(emptyActiveClaim.ok, false);
     assert.equal(emptyActiveClaim.ledger, null);
     assert.equal(emptyActiveClaim.issues[0]?.code, 'SCHEMA_INVALID');
@@ -543,28 +588,36 @@ describe('runtime envelope canonicalization boundary', () => {
     let liveReads = 0;
     let clockReads = 0;
     let descriptorProbes = 0;
+
     const value = new Proxy(ledger, {
       get(target, key, receiver) {
         liveReads++;
+
         if (key === 'next_sequence') return 2;
+
         return Reflect.get(target, key, receiver) as unknown;
       },
       getOwnPropertyDescriptor(target, key) {
         if (key === 'next_sequence') {
           descriptorProbes++;
+
           return { configurable: true, enumerable: true, writable: true, value: 0 };
         }
+
         return Reflect.getOwnPropertyDescriptor(target, key);
       },
     });
+
     const result = expectReturned(() =>
       validateCoordinationLedgerV1(value, {
         get currentTimeMs() {
           clockReads++;
+
           return Date.parse('2026-10-16T00:00:00.000Z');
         },
       }),
     );
+
     assertLedgerRejection(result, 'SCHEMA_INVALID', '$.next_sequence');
     assert.equal(liveReads, 0);
     assert.equal(descriptorProbes, 1);
@@ -577,23 +630,30 @@ describe('runtime envelope canonicalization boundary', () => {
     const expected = JSON.parse(JSON.stringify(ledger)) as unknown;
     let liveReads = 0;
     let clockReads = 0;
+
     const value = new Proxy(ledger, {
       get(target, key, receiver) {
         liveReads++;
+
         if (key === 'workspace_id') return 'not-a-workspace-digest';
+
         return Reflect.get(target, key, receiver) as unknown;
       },
     });
+
     const result = expectReturned(() =>
       validateCoordinationLedgerV1(value, {
         get currentTimeMs() {
           clockReads++;
+
           return Date.parse('2026-10-16T00:00:00.000Z');
         },
       }),
     );
+
     assert.ok(result !== null && typeof result === 'object');
     assert.equal(result.ok, true);
+
     if (!result.ok) throw new Error('descriptor image should validate');
     const owned = result.ledger;
     assert.notEqual(owned, value);
@@ -616,15 +676,18 @@ describe('runtime envelope canonicalization boundary', () => {
   test('ledger capture failures reject without converting arbitrary thrown values', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     let conversions = 0;
+
     const hostile = {
       [Symbol.toPrimitive]() {
         conversions++;
         throw new Error('capture failure must not be converted');
       },
     };
+
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     const failures: unknown[] = [cyclic, undefined, 1n];
+
     for (const failure of [null, undefined, hostile]) {
       failures.push(
         new Proxy(
@@ -640,9 +703,12 @@ describe('runtime envelope canonicalization boundary', () => {
         ),
       );
     }
+
     let nested: unknown = null;
+
     for (let depth = 0; depth < 66; depth++) nested = { child: nested };
     failures.push(nested);
+
     for (const input of failures) {
       const result = expectReturned(() => validateCoordinationLedgerV1(input));
       assertLedgerRejection(result, 'SCHEMA_INVALID', '$');
@@ -651,6 +717,7 @@ describe('runtime envelope canonicalization boundary', () => {
         'ledger record must match current CoordinationLedger/v1: canonical JSON input is invalid',
       );
     }
+
     assert.equal(conversions, 0);
   });
 
@@ -661,6 +728,7 @@ describe('runtime envelope canonicalization boundary', () => {
       coordinationLedgerJson,
       validateCoordinationLedgerV1,
     } = loadFreshEnvelopes();
+
     const ledger = coordinationLedgerFixture();
     const before = structuredClone(ledger);
 
@@ -672,9 +740,11 @@ describe('runtime envelope canonicalization boundary', () => {
     const encoded = expectReturned(() => coordinationLedgerJson(ledger));
     expect(typeof encoded).toBe('string');
     expect(JSON.parse(encoded)).toEqual(ledger);
+
     const ticketBytes = expectReturned(() =>
       coordinationComponentJson({ ticket: ledger.tickets[0], claims: ledger.claims }),
     );
+
     expect(typeof ticketBytes).toBe('string');
     expect(JSON.parse(ticketBytes)).toEqual({ ticket: ledger.tickets[0], claims: ledger.claims });
 
@@ -682,9 +752,11 @@ describe('runtime envelope canonicalization boundary', () => {
     expect(typeof digest).toBe('string');
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
     expect(digest).toBe(createHash('sha256').update(encoded).digest('hex'));
+
     const reorderedDigest = expectReturned(() =>
       coordinationLedgerDigest(Object.fromEntries(Object.entries(ledger).reverse())),
     );
+
     expect(typeof reorderedDigest).toBe('string');
     expect(reorderedDigest).toBe(digest);
     const changedDigest = expectReturned(() => coordinationLedgerDigest({ ...ledger, revision: 2 }));
@@ -707,6 +779,7 @@ describe('runtime envelope canonicalization boundary', () => {
     expect(ledger).toEqual(before);
 
     const executionResource = 'execution:work-owner';
+
     const executionLedger = {
       ...ledger,
       tickets: ledger.tickets.map((ticket) => ({
@@ -716,6 +789,7 @@ describe('runtime envelope canonicalization boundary', () => {
       })),
       claims: ledger.claims.map((claim) => ({ ...claim, resources: [executionResource] })),
     };
+
     const executionValidation = expectReturned(() => validateCoordinationLedgerV1(executionLedger));
     expect(executionValidation).not.toBeNull();
     expect(typeof executionValidation).toBe('object');
@@ -732,21 +806,28 @@ describe('runtime envelope canonicalization boundary', () => {
     const ledger = coordinationLedgerFixture();
     let liveReads = 0;
     let hookCalls = 0;
+
     const changing = new Proxy(ledger, {
       get(target, key, receiver) {
         if (key === 'revision') {
           liveReads += 1;
+
           return 999;
         }
+
         if (key === 'toJSON')
           return () => {
             hookCalls += 1;
+
             return {};
           };
+
         const observed: unknown = Reflect.get(target, key, receiver);
+
         return observed;
       },
     });
+
     const encoded = expectReturned(() => coordinationLedgerJson(changing));
     expect(typeof encoded).toBe('string');
     expect(JSON.parse(encoded)).toEqual(ledger);
@@ -758,18 +839,23 @@ describe('runtime envelope canonicalization boundary', () => {
     const { coordinationLedgerJson } = loadFreshEnvelopes();
     const ledger = coordinationLedgerFixture();
     let liveReads = 0;
+
     const input = new Proxy(ledger, {
       getOwnPropertyDescriptor(target, key) {
         const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+
         if (key === 'next_sequence' && descriptor) return { ...descriptor, value: 0 };
+
         return descriptor;
       },
       get(target, key, receiver) {
         if (key === 'next_sequence') liveReads++;
         const observed: unknown = Reflect.get(target, key, receiver);
+
         return observed;
       },
     });
+
     expect(() => coordinationLedgerJson(input)).toThrow('coordination ledger rejected:');
     expect(liveReads).toBe(0);
     expect(ledger.next_sequence).toBe(2);
@@ -781,6 +867,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const ledgerBefore = structuredClone(ledger);
     const owner = ledger.tickets[0]!;
     const claim = ledger.claims[0]!;
+
     const earlierQueued = {
       ...owner,
       ticket_id: 'ticket-waiting',
@@ -793,7 +880,9 @@ describe('runtime envelope canonicalization boundary', () => {
       active_resources: [],
       blocked_resources: [...owner.exclusive_resources],
     };
+
     const activeAfterWaiter = { ...owner, sequence: 2 };
+
     const contender = {
       ...earlierQueued,
       ticket_id: 'ticket-contender',
@@ -801,6 +890,7 @@ describe('runtime envelope canonicalization boundary', () => {
       thread_id: 'thread-contender',
       sequence: 2,
     };
+
     const notice = {
       schema: 'ConflictNotice/v1',
       notice_id: 'notice-1',
@@ -815,6 +905,7 @@ describe('runtime envelope canonicalization boundary', () => {
       acknowledgements: [{ actor: 'operator-1', at: '2026-09-18T00:00:01.000Z' }],
       created_at: '2026-09-18T00:00:00.000Z',
     };
+
     const disposition = {
       schema: 'ConflictDisposition/v1',
       disposition_id: 'disposition-1',
@@ -825,6 +916,7 @@ describe('runtime envelope canonicalization boundary', () => {
       decision_pointer: 'decision:serialize',
       created_at: '2026-09-18T00:00:02.000Z',
     };
+
     const historicalLedger = {
       ...ledger,
       tickets: [owner, contender],
@@ -832,31 +924,38 @@ describe('runtime envelope canonicalization boundary', () => {
       dispositions: [disposition],
       next_sequence: 3,
     };
+
     const historicalResult = expectReturned(() => validateCoordinationLedgerV1(historicalLedger));
     expect(historicalResult).not.toBeNull();
     expect(typeof historicalResult).toBe('object');
     expect(Array.isArray(historicalResult.issues)).toBe(true);
     expect(historicalResult.ok).toBe(true);
+
     const openNoticeLedger = {
       ...historicalLedger,
       notices: [{ ...notice, status: 'open', acknowledgements: [] }],
       dispositions: [],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(openNoticeLedger)),
       openNoticeLedger,
     );
+
     const partialOwnership = {
       ...ledger,
       tickets: [{ ...owner, exclusive_resources: [...owner.exclusive_resources, 'resource:unowned'] }],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(partialOwnership)),
       partialOwnership,
     );
+
     const acknowledgedResult = expectReturned(() =>
       validateCoordinationLedgerV1({ ...historicalLedger, notices: [{ ...notice, status: 'acknowledged' }] }),
     );
+
     expect(acknowledgedResult).not.toBeNull();
     expect(typeof acknowledgedResult).toBe('object');
     expect(Array.isArray(acknowledgedResult.issues)).toBe(true);
@@ -867,16 +966,19 @@ describe('runtime envelope canonicalization boundary', () => {
       resources: [...notice.resources, 'file:docs/guide.md'],
       acknowledgements: [...notice.acknowledgements, { actor: 'operator-2', at: '2026-09-18T00:00:02.000Z' }],
     };
+
     const multiNotice = {
       ...historicalLedger,
       notices: [expandedNotice, { ...expandedNotice, notice_id: 'notice-2' }],
       dispositions: [disposition, { ...disposition, disposition_id: 'disposition-2', subject_id: 'notice-2' }],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(multiNotice)),
       multiNotice,
     );
     const collidingClaim = { ...claim, claim_id: notice.notice_id };
+
     const noticeWithClaimCollision = {
       ...historicalLedger,
       tickets: [{ ...owner, claim_ids: [collidingClaim.claim_id] }, contender],
@@ -885,6 +987,7 @@ describe('runtime envelope canonicalization boundary', () => {
         { ...disposition, subject_kind: 'claim', subject_id: collidingClaim.claim_id, kind: 'recover_expired' },
       ],
     };
+
     assertLedgerRejection(
       expectReturned(() => validateCoordinationLedgerV1(noticeWithClaimCollision)),
       'NOTICE_DISPOSITION_MISSING',
@@ -903,6 +1006,7 @@ describe('runtime envelope canonicalization boundary', () => {
     }> = [
       ...(['active', 'ready_for_handoff'] as const).map((status) => {
         const resources = [...owner.exclusive_resources, 'file:src/other.ts'];
+
         const earlier = {
           ...owner,
           ticket_id: 'ticket-earlier',
@@ -914,6 +1018,7 @@ describe('runtime envelope canonicalization boundary', () => {
           exclusive_resources: resources,
           active_resources: resources,
         };
+
         const earlierClaim = {
           ...claim,
           claim_id: 'claim-earlier',
@@ -922,6 +1027,7 @@ describe('runtime envelope canonicalization boundary', () => {
           thread_id: earlier.thread_id,
           resources,
         };
+
         return {
           value: { ...ledger, tickets: [earlier, activeAfterWaiter], claims: [earlierClaim, claim], next_sequence: 3 },
           code: 'FIFO_VIOLATION',
@@ -1171,22 +1277,27 @@ describe('runtime envelope canonicalization boundary', () => {
         path: '$.notices.0',
       },
     ];
+
     for (const row of cases) {
       const before = structuredClone(row.value);
       const result = expectReturned(() => validateCoordinationLedgerV1(row.value));
       assertLedgerRejection(result, row.code, row.path);
       expect(row.value).toEqual(before);
     }
+
     const partiallyOutOfScopeClaimLedger = {
       ...ledger,
       tickets: [{ ...owner, active_resources: [...claim.resources, 'file:src/other.ts'] }],
       claims: [{ ...claim, resources: [...claim.resources, 'file:src/other.ts'] }],
     };
+
     const partiallyOutOfScopeClaimResult = expectReturned(() =>
       validateCoordinationLedgerV1(partiallyOutOfScopeClaimLedger),
     );
+
     assertLedgerRejection(partiallyOutOfScopeClaimResult, 'ACTIVE_CLAIM_SCOPE_INVALID', '$.claims.0.resources');
     assert.equal(partiallyOutOfScopeClaimResult.issues[0]!.message, 'active claim exceeds ticket resource scope');
+
     const malformedHistoricalClaim = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...ledger,
@@ -1194,7 +1305,9 @@ describe('runtime envelope canonicalization boundary', () => {
         claims: [{ ...claim, status: 'released', resources: ['file:../private.ts'] }],
       }),
     );
+
     assertLedgerRejection(malformedHistoricalClaim, 'RESOURCE_PATH_UNSAFE', '$.claims.0.resources.0');
+
     const historicalClaimLedger = {
       ...ledger,
       tickets: [
@@ -1207,6 +1320,7 @@ describe('runtime envelope canonicalization boundary', () => {
       ],
       claims: [{ ...claim, resources: ['file:docs/a*.md'], status: 'released' as const }],
     };
+
     const historicalClaimResult = expectReturned(() => validateCoordinationLedgerV1(historicalClaimLedger));
     expect(historicalClaimResult).not.toBeNull();
     expect(typeof historicalClaimResult).toBe('object');
@@ -1219,27 +1333,33 @@ describe('runtime envelope canonicalization boundary', () => {
     expect(Array.isArray(readyResult.issues)).toBe(true);
     expect(readyResult.ok).toBe(true);
     const pastLease = '1969-12-31T00:00:00.000Z';
+
     const noObservedClock = {
       ...readyLedger,
       tickets: readyLedger.tickets.map((ticket) => ({ ...ticket, expires_at: pastLease })),
       claims: readyLedger.claims.map((entry) => ({ ...entry, lease_expires_at: pastLease })),
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(noObservedClock)),
       noObservedClock,
     );
+
     const currentReadyResult = expectReturned(() =>
       validateCoordinationLedgerV1(readyLedger, { currentTimeMs: Date.parse('2098-09-18T00:00:00.000Z') }),
     );
+
     expect(currentReadyResult).not.toBeNull();
     expect(typeof currentReadyResult).toBe('object');
     expect(Array.isArray(currentReadyResult.issues)).toBe(true);
     expect(currentReadyResult.ok).toBe(true);
+
     const expired = expectReturned(() =>
       validateCoordinationLedgerV1(readyLedger, {
         currentTimeMs: Date.parse('2100-09-18T00:00:00.000Z'),
       }),
     );
+
     expect(expired).not.toBeNull();
     expect(typeof expired).toBe('object');
     expect(Array.isArray(expired.issues)).toBe(true);
@@ -1255,21 +1375,25 @@ describe('runtime envelope canonicalization boundary', () => {
     const ticket = ledger.tickets[0]!;
     const claim = ledger.claims[0]!;
     const overlappingClaim: CoordinationClaim = { ...claim, claim_id: 'claim-overlap' };
+
     const overlapping = {
       ...ledger,
       tickets: [{ ...ticket, claim_ids: [...ticket.claim_ids, overlappingClaim.claim_id] }],
       claims: [...ledger.claims, overlappingClaim],
     } satisfies CoordinationLedger;
+
     const before = structuredClone(overlapping);
     const result = expectReturned(() => validateCoordinationLedgerV1(overlapping));
     assertLedgerRejection(result, 'ACTIVE_CLAIM_RESOURCE_DUPLICATE', '$.tickets.0.active_resources');
     expect(overlapping).toEqual(before);
 
     const releasedClaim: CoordinationClaim = { ...overlappingClaim, status: 'released' };
+
     const caseAlias = {
       ...overlapping,
       claims: [claim, { ...overlappingClaim, resources: ['file:SRC/TASK.TS'] }],
     } satisfies CoordinationLedger;
+
     const aliasResult = expectReturned(() => validateCoordinationLedgerV1(caseAlias));
     assert.equal(aliasResult.ok, false);
     assert.deepEqual(
@@ -1285,6 +1409,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const otherResource = 'file:src/other.ts';
     const laterLeaseExpiresAt = '2099-09-19T00:00:00.000Z';
+
     const disjoint = {
       ...overlapping,
       tickets: [
@@ -1296,6 +1421,7 @@ describe('runtime envelope canonicalization boundary', () => {
       ],
       claims: [claim, { ...overlappingClaim, resources: [otherResource], lease_expires_at: laterLeaseExpiresAt }],
     } satisfies CoordinationLedger;
+
     assertLedgerAccepted(
       expectReturned(() =>
         validateCoordinationLedgerV1(disjoint, {
@@ -1304,6 +1430,7 @@ describe('runtime envelope canonicalization boundary', () => {
       ),
       disjoint,
     );
+
     const laterExpiryResult = expectReturned(() =>
       validateCoordinationLedgerV1(
         {
@@ -1313,21 +1440,25 @@ describe('runtime envelope canonicalization boundary', () => {
         { currentTimeMs: Date.parse('2099-09-17T00:00:00.000Z') },
       ),
     );
+
     const reverseClaimOrder = { ...disjoint, claims: [...disjoint.claims].reverse() };
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(reverseClaimOrder)),
       reverseClaimOrder,
     );
+
     const readyWithTwoClaims = {
       ...disjoint,
       tickets: [{ ...disjoint.tickets[0]!, status: 'ready_for_handoff' as const }],
     } satisfies CoordinationLedger;
+
     assertLedgerAccepted(
       expectReturned(() =>
         validateCoordinationLedgerV1(readyWithTwoClaims, { currentTimeMs: Date.parse('2099-09-17T00:00:00.000Z') }),
       ),
       readyWithTwoClaims,
     );
+
     for (const currentTime of ['2099-09-18T00:00:00.000Z', '2099-09-18T12:00:00.000Z']) {
       assertLedgerRejection(
         expectReturned(() =>
@@ -1339,6 +1470,7 @@ describe('runtime envelope canonicalization boundary', () => {
         '$.tickets.0',
       );
     }
+
     assert.equal(laterExpiryResult.ok, false);
     assert.equal(laterExpiryResult.ledger, null);
     assert.deepEqual(
@@ -1362,6 +1494,7 @@ describe('runtime envelope canonicalization boundary', () => {
       const ticket = ledger.tickets[0]!;
       const claim = ledger.claims[0]!;
       const secondResource = 'file:src/other.ts';
+
       const secondClaim: CoordinationClaim = {
         ...claim,
         claim_id: 'claim-second',
@@ -1370,6 +1503,7 @@ describe('runtime envelope canonicalization boundary', () => {
         created_at: '2026-10-16T00:00:00Z',
         renewed_at: '2026-10-16T00:00:00Z',
       };
+
       const twoClaims = {
         ...ledger,
         tickets: [
@@ -1392,6 +1526,7 @@ describe('runtime envelope canonicalization boundary', () => {
           secondClaim,
         ],
       } satisfies CoordinationLedger;
+
       const before = structuredClone(twoClaims);
 
       const accepted = expectReturned(() => validateCoordinationLedgerV1(twoClaims));
@@ -1410,6 +1545,7 @@ describe('runtime envelope canonicalization boundary', () => {
         ...twoClaims,
         tickets: [{ ...twoClaims.tickets[0]!, expires_at: laterInstantWireExpiry }],
       };
+
       const rejected = expectReturned(() => validateCoordinationLedgerV1(lexicalMinimumProjection));
       assertLedgerRejection(rejected, 'TICKET_EXPIRY_PROJECTION_INVALID', '$.tickets.0.expires_at');
       assert.deepEqual(twoClaims, before);
@@ -1424,6 +1560,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const lexicalMinimum = '2026-10-17T07:00:00Z';
     const lexicalMaximum = '2026-10-17T10:00:00+03:00';
     const secondResource = 'file:src/other.ts';
+
     const secondClaim: CoordinationClaim = {
       ...claim,
       claim_id: 'claim-second',
@@ -1432,6 +1569,7 @@ describe('runtime envelope canonicalization boundary', () => {
       created_at: '2026-10-16T00:00:00Z',
       renewed_at: '2026-10-16T00:00:00Z',
     };
+
     const tiedClaims = {
       ...ledger,
       tickets: [
@@ -1454,6 +1592,7 @@ describe('runtime envelope canonicalization boundary', () => {
         secondClaim,
       ],
     } satisfies CoordinationLedger;
+
     const before = structuredClone(tiedClaims);
 
     const comparatorObservations: Array<{
@@ -1461,25 +1600,33 @@ describe('runtime envelope canonicalization boundary', () => {
       readonly left: unknown;
       readonly right: unknown;
     }> = [];
+
     const nativeToSorted = Array.prototype.toSorted;
+
     const sortSpy = spyOn(Array.prototype, 'toSorted').mockImplementation(function <T>(
       this: T[],
       compareFn?: (left: T, right: T) => number,
     ): T[] {
       if (!compareFn) return nativeToSorted.call(this);
       const compare = compareFn as (left: unknown, right: unknown) => number;
+
       return nativeToSorted.call(this, (left: T, right: T) => {
         comparatorObservations.push({ compare, left, right });
+
         return compareFn(left, right);
       });
     });
+
     let accepted: CoordinationLedgerValidationResult;
+
     try {
       accepted = expectReturned(() => validateCoordinationLedgerV1(tiedClaims));
     } finally {
       sortSpy.mockRestore();
     }
+
     assert.ok(comparatorObservations.length > 0, 'public validation must pass its lease comparator to native toSorted');
+
     for (const { compare, left, right } of comparatorObservations) {
       assert.equal(compare(left, left), 0, 'native sort comparator must return zero for the same row');
       assert.equal(compare(right, right), 0, 'native sort comparator must return zero for the same row');
@@ -1489,6 +1636,7 @@ describe('runtime envelope canonicalization boundary', () => {
         'native sort comparator must be antisymmetric for rows it compares',
       );
     }
+
     assertLedgerAccepted(accepted, tiedClaims);
     assert.equal(accepted.ledger!.tickets[0]!.expires_at, lexicalMinimum);
 
@@ -1504,10 +1652,12 @@ describe('runtime envelope canonicalization boundary', () => {
   test('reports case aliases in ticket exclusive resources', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const ledger = coordinationLedgerFixture();
+
     const value: CoordinationLedger = {
       ...ledger,
       tickets: [{ ...ledger.tickets[0]!, exclusive_resources: ['file:src/task.ts', 'file:SRC/TASK.TS'] }],
     };
+
     const before = structuredClone(value);
     const result = expectReturned(() => validateCoordinationLedgerV1(value));
     assertLedgerRejection(result, 'TICKET_RESOURCE_DUPLICATE', '$.tickets.0.exclusive_resources');
@@ -1519,6 +1669,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const ledger = coordinationLedgerFixture();
     const ticket = ledger.tickets[0]!;
     const claim = ledger.claims[0]!;
+
     const cases = [
       {
         value: { ...ledger, tickets: [ticket, { ...ticket, sequence: 2 }], next_sequence: 3 },
@@ -1537,6 +1688,7 @@ describe('runtime envelope canonicalization boundary', () => {
         path: '$.tickets.0.claim_ids',
       },
     ];
+
     for (const row of cases) {
       const result = expectReturned(() => validateCoordinationLedgerV1(row.value));
       assertLedgerRejection(result, row.code, row.path);
@@ -1548,15 +1700,18 @@ describe('runtime envelope canonicalization boundary', () => {
     const base = coordinationLedgerFixture();
     const ticket = base.tickets[0]!;
     const claim = base.claims[0]!;
+
     for (const value of [' file:src/task.ts', 'file:src/task.ts ', 'file:src/\u0001task.ts']) {
       const result = expectReturned(() =>
         validateCoordinationLedgerV1({ ...base, claims: [{ ...claim, resources: [value] }] }),
       );
+
       assert.deepEqual(result.issues, [
         { code: 'RESOURCE_KEY_INVALID', path: '$.claims.0.resources.0', message: 'resource key is invalid' },
       ]);
       assert.equal(result.ok, false);
       assert.equal(result.ledger, null);
+
       const historical = expectReturned(() =>
         validateCoordinationLedgerV1({
           ...base,
@@ -1573,25 +1728,30 @@ describe('runtime envelope canonicalization boundary', () => {
           ],
         }),
       );
+
       assert.deepEqual(historical.issues, [
         { code: 'RESOURCE_KEY_INVALID', path: '$.tickets.0.exclusive_resources.0', message: 'resource key is invalid' },
       ]);
       assert.equal(historical.ok, false);
       assert.equal(historical.ledger, null);
     }
+
     for (const field of ['lease_expires_at', 'created_at', 'renewed_at']) {
       const invalidTime = expectReturned(() =>
         validateCoordinationLedgerV1({ ...base, claims: [{ ...claim, [field]: '2099-02-29T00:00:00Z' }] }),
       );
+
       assert.deepEqual(invalidTime.issues, [
         { code: 'TIMESTAMP_INVALID', path: '$.claims.0.' + field, message: 'lease expiry is invalid' },
       ]);
       assert.equal(invalidTime.ok, false);
       assert.equal(invalidTime.ledger, null);
     }
+
     const invalidTicketTime = expectReturned(() =>
       validateCoordinationLedgerV1({ ...base, tickets: [{ ...ticket, created_at: '2099-02-29T00:00:00Z' }] }),
     );
+
     assertLedgerRejection(invalidTicketTime, 'TIMESTAMP_INVALID', '$.tickets.0.created_at');
     assert.equal(invalidTicketTime.issues[0]!.message, 'lease expiry is invalid');
   });
@@ -1602,6 +1762,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const ticket = base.tickets[0]!;
     const claim = base.claims[0]!;
     const aliases = ['file:src/task.ts', 'file:SRC/TASK.TS'];
+
     for (const row of [
       {
         value: {
@@ -1640,6 +1801,7 @@ describe('runtime envelope canonicalization boundary', () => {
     ]) {
       const result = expectReturned(() => validateCoordinationLedgerV1(row.value));
       assertLedgerRejection(result, row.code, row.pointer);
+
       if (row.code === 'TICKET_RESOURCE_SCOPE_INVALID')
         assert.equal(result.issues[0]!.message, 'ticket resources exceed exclusive scope');
     }
@@ -1649,11 +1811,13 @@ describe('runtime envelope canonicalization boundary', () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
     const resources = ['file:src/ß.ts', 'file:src/ss.ts'];
+
     const ledger = {
       ...base,
       tickets: [{ ...base.tickets[0]!, exclusive_resources: resources, active_resources: resources }],
       claims: [{ ...base.claims[0]!, resources }],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(ledger)),
       ledger,
@@ -1663,16 +1827,19 @@ describe('runtime envelope canonicalization boundary', () => {
   test('accepts a released claim from an earlier ticket generation', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
+
     const historical = {
       ...base,
       open_generation: 2,
       tickets: [{ ...base.tickets[0]!, generation: 2, status: 'released', active_resources: [], expires_at: null }],
       claims: [{ ...base.claims[0]!, generation: 1, status: 'released' }],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(historical)),
       historical,
     );
+
     const historicalOutsideCurrentScope = {
       ...historical,
       claims: [
@@ -1683,6 +1850,7 @@ describe('runtime envelope canonicalization boundary', () => {
         },
       ],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(historicalOutsideCurrentScope)),
       historicalOutsideCurrentScope,
@@ -1693,6 +1861,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
     const wildcard = 'file:src/*.ts';
+
     const result = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...base,
@@ -1700,6 +1869,7 @@ describe('runtime envelope canonicalization boundary', () => {
         claims: [{ ...base.claims[0]!, resources: [wildcard] }],
       }),
     );
+
     assertLedgerRejection(result, 'RESOURCE_PATH_UNSAFE', '$.claims.0.resources.0');
     assert.equal(result.issues[0]!.message, 'resource file path is unsafe');
   });
@@ -1707,6 +1877,7 @@ describe('runtime envelope canonicalization boundary', () => {
   test('rejects a ticket sequence equal to the next sequence', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
+
     const result = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...base,
@@ -1714,6 +1885,7 @@ describe('runtime envelope canonicalization boundary', () => {
         next_sequence: 2,
       }),
     );
+
     assertLedgerRejection(result, 'TICKET_SEQUENCE_INVALID', '$.tickets.0.sequence');
     assert.equal(result.issues[0]!.message, 'ticket sequence is outside ledger order');
   });
@@ -1721,6 +1893,7 @@ describe('runtime envelope canonicalization boundary', () => {
   test('enforces aggregate coordination ledger record and resource budgets', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
+
     const notice = {
       schema: 'ConflictNotice/v1',
       notice_id: 'notice-duplicate',
@@ -1735,6 +1908,7 @@ describe('runtime envelope canonicalization boundary', () => {
       acknowledgements: [],
       created_at: '2026-09-18T00:00:00.000Z',
     };
+
     for (const [count, code, pointer, message] of [
       [4094, 'HISTORY_ID_DUPLICATE', '$.notices', 'notices identifiers contains aliases or duplicate identifiers'],
       [4095, 'AGGREGATE_RECORD_LIMIT', '$', 'coordination ledger aggregate record limit exceeded'],
@@ -1745,12 +1919,15 @@ describe('runtime envelope canonicalization boundary', () => {
           notices: Array.from({ length: count }, () => notice),
         }),
       );
+
       assertLedgerRejection(result, code, pointer);
       assert.equal(result.issues[0]!.message, message);
     }
+
     const resourceList = (prefix: string, length: number) => Array.from({ length }, (_, index) => `${prefix}:${index}`);
     const contourKeys = resourceList('contour', 128);
     const exclusiveResources = resourceList('resource', 128);
+
     const ticket = (sequence: number): CoordinationTicket => ({
       ...base.tickets[0]!,
       ticket_id: 'ticket-duplicate',
@@ -1763,13 +1940,16 @@ describe('runtime envelope canonicalization boundary', () => {
       contour_keys: contourKeys,
       exclusive_resources: exclusiveResources,
     });
+
     const tickets = Array.from({ length: 256 }, (_, index) => ticket(index + 1));
+
     const extra: CoordinationTicket = {
       ...tickets[0]!,
       sequence: 257,
       contour_keys: ['contour-3:0'],
       exclusive_resources: [],
     };
+
     for (const [selected, code, pointer, message] of [
       [tickets, 'TICKET_ID_DUPLICATE', '$.tickets', 'ticket identifiers contains aliases or duplicate identifiers'],
       [[...tickets, extra], 'AGGREGATE_RESOURCE_LIMIT', '$', 'coordination ledger aggregate resource limit exceeded'],
@@ -1777,6 +1957,7 @@ describe('runtime envelope canonicalization boundary', () => {
       const result = expectReturned(() =>
         validateCoordinationLedgerV1({ ...base, tickets: selected, claims: [], next_sequence: 258 }),
       );
+
       assertLedgerRejection(result, code, pointer);
       assert.equal(result.issues[0]!.message, message);
     }
@@ -1785,8 +1966,10 @@ describe('runtime envelope canonicalization boundary', () => {
   test('counts every resource field in a mixed aggregate overflow before later semantic errors', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();
+
     const resources = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => `${prefix}:${index}`);
+
     const ticket: CoordinationTicket = {
       ...base.tickets[0]!,
       contour_keys: resources('contour', 64),
@@ -1795,6 +1978,7 @@ describe('runtime envelope canonicalization boundary', () => {
       blocked_resources: resources('blocked', 63),
       claim_ids: ['claim-owner'],
     };
+
     assert.deepEqual(
       [
         ticket.contour_keys.length,
@@ -1821,6 +2005,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const owner = base.tickets[0]!;
     const ownerClaim = base.claims[0]!;
     const resource = owner.exclusive_resources[0]!;
+
     const oldTicket = {
       ...owner,
       ticket_id: 'ticket-old',
@@ -1834,6 +2019,7 @@ describe('runtime envelope canonicalization boundary', () => {
       active_resources: [],
       blocked_resources: [],
     };
+
     const supersedingTicket = {
       ...owner,
       ticket_id: 'ticket-next',
@@ -1847,6 +2033,7 @@ describe('runtime envelope canonicalization boundary', () => {
       active_resources: [],
       blocked_resources: [resource],
     };
+
     const oldClaim = {
       ...ownerClaim,
       claim_id: 'claim-old',
@@ -1856,6 +2043,7 @@ describe('runtime envelope canonicalization boundary', () => {
       status: 'released' as const,
       resources: [],
     };
+
     const contourIdentity = {
       schema: 'ReleaseContour/v1',
       contour_id: 'contour-1',
@@ -1865,10 +2053,12 @@ describe('runtime envelope canonicalization boundary', () => {
       frozen: true,
       created_at: '2026-09-18T00:00:00.000Z',
     };
+
     const contourDigest = expectReturned(() => canonicalJsonDigest(contourIdentity));
     expect(typeof contourDigest).toBe('string');
     expect(contourDigest).toMatch(/^[a-f0-9]{64}$/);
     const contour = { ...contourIdentity, contour_digest: contourDigest };
+
     const assurance = {
       schema: 'CoordinationOperation/v1',
       operation_id: 'operation-assurance-1',
@@ -1883,6 +2073,7 @@ describe('runtime envelope canonicalization boundary', () => {
       to_ledger_revision: 3,
       created_at: '2026-09-18T00:00:03.000Z',
     };
+
     const release = {
       schema: 'CoordinationOperation/v1',
       operation_id: 'operation-release-1',
@@ -1898,6 +2089,7 @@ describe('runtime envelope canonicalization boundary', () => {
       decision_pointer: 'decision:release',
       created_at: '2026-09-18T00:00:02.000Z',
     };
+
     const rebind = {
       schema: 'CoordinationScopeRebind/v1',
       rebind_id: 'rebind-1',
@@ -1917,6 +2109,7 @@ describe('runtime envelope canonicalization boundary', () => {
       to_ledger_revision: 3,
       created_at: '2026-09-18T00:00:03.000Z',
     };
+
     const retirement = {
       schema: 'CoordinationTicketRetirement/v1',
       retirement_id: 'retirement-1',
@@ -1940,9 +2133,11 @@ describe('runtime envelope canonicalization boundary', () => {
       to_ledger_revision: 3,
       timestamp: '2026-09-18T00:00:03.000Z',
     };
+
     const makeLedger = (status: 'ready_for_user_testing' | 'accepted' | 'feedback' | 'rejected') => {
       const released = status === 'accepted';
       const returned = status === 'feedback' || status === 'rejected';
+
       const ticket = {
         ...owner,
         status: released ? ('released' as const) : returned ? ('queued' as const) : ('active' as const),
@@ -1950,7 +2145,9 @@ describe('runtime envelope canonicalization boundary', () => {
         active_resources: released || returned ? [] : [...owner.active_resources],
         blocked_resources: returned ? [resource] : [],
       };
+
       const claim = released || returned ? { ...ownerClaim, status: 'released' as const } : ownerClaim;
+
       const batch = {
         schema: 'ReleaseBatch/v1',
         batch_id: 'batch-1',
@@ -1973,6 +2170,7 @@ describe('runtime envelope canonicalization boundary', () => {
         ...(status === 'ready_for_user_testing' ? {} : { decision_pointer: `decision:${status}` }),
         created_at: '2026-09-18T00:00:04.000Z',
       };
+
       return {
         ...base,
         revision: 3,
@@ -1989,23 +2187,28 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const ready = makeLedger('ready_for_user_testing');
     const otherContourIdentity = { ...contourIdentity, contour_id: 'contour-other' };
+
     const otherContour = {
       ...otherContourIdentity,
       contour_digest: expectReturned(() => canonicalJsonDigest(otherContourIdentity)),
     };
+
     const accepted = makeLedger('accepted');
     const feedback = makeLedger('feedback');
     const rejected = makeLedger('rejected');
     const releaseHistoryBefore = [ready, accepted, feedback, rejected].map((ledger) => structuredClone(ledger));
     const readyBatch = ready.batches[0]!;
     const acceptedBatch = accepted.batches[0]!;
+
     const withContourMembers = (input: typeof ready, members: readonly { ticket_id: string; work_id: string }[]) => {
       const identity = {
         ...contourIdentity,
         ticket_ids: members.map((ticket) => ticket.ticket_id),
         work_ids: members.map((ticket) => ticket.work_id),
       };
+
       const digest = expectReturned(() => canonicalJsonDigest(identity));
+
       return {
         ...input,
         contours: [{ ...identity, contour_digest: digest }],
@@ -2015,6 +2218,7 @@ describe('runtime envelope canonicalization boundary', () => {
         ),
       };
     };
+
     const multiEntry = {
       ...ready,
       batches: [
@@ -2031,10 +2235,12 @@ describe('runtime envelope canonicalization boundary', () => {
         },
       ],
     };
+
     assertLedgerAccepted(
       expectReturned(() => validateCoordinationLedgerV1(multiEntry)),
       multiEntry,
     );
+
     const laterGenerationTicket = {
       ...supersedingTicket,
       ticket_id: 'ticket-generation-2',
@@ -2043,10 +2249,12 @@ describe('runtime envelope canonicalization boundary', () => {
       sequence: 4,
       blocked_resources: [],
     };
+
     const mixedGeneration = withContourMembers(
       { ...ready, open_generation: 2, next_sequence: 5, tickets: [...ready.tickets, laterGenerationTicket] },
       [owner, laterGenerationTicket],
     );
+
     for (const ledger of [ready, accepted, feedback, rejected]) {
       const result = expectReturned(() => validateCoordinationLedgerV1(ledger));
       expect(result).not.toBeNull();
@@ -2054,15 +2262,19 @@ describe('runtime envelope canonicalization boundary', () => {
       expect(Array.isArray(result.issues)).toBe(true);
       expect(result.ok).toBe(true);
     }
+
     assert.deepEqual([ready, accepted, feedback, rejected], releaseHistoryBefore);
     const { claimed_resources: _claimedResources, ...historicalRebind } = rebind;
+
     const historicalRebindResult = expectReturned(() =>
       validateCoordinationLedgerV1({ ...ready, rebinds: [historicalRebind] }),
     );
+
     expect(historicalRebindResult).not.toBeNull();
     expect(typeof historicalRebindResult).toBe('object');
     expect(Array.isArray(historicalRebindResult.issues)).toBe(true);
     expect(historicalRebindResult.ok).toBe(true);
+
     const releasedResult = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...accepted,
@@ -2072,11 +2284,13 @@ describe('runtime envelope canonicalization boundary', () => {
         claims: [oldClaim],
       }),
     );
+
     expect(releasedResult).not.toBeNull();
     expect(typeof releasedResult).toBe('object');
     expect(Array.isArray(releasedResult.issues)).toBe(true);
     expect(releasedResult.ok).toBe(true);
     const recoveredClaim = { ...oldClaim, status: 'recovered' };
+
     const recoveryDisposition = {
       schema: 'ConflictDisposition/v1',
       disposition_id: 'recovery-1',
@@ -2087,6 +2301,7 @@ describe('runtime envelope canonicalization boundary', () => {
       decision_pointer: 'decision:recovery',
       created_at: '2026-09-18T00:00:03.000Z',
     };
+
     const recoveredResult = expectReturned(() =>
       validateCoordinationLedgerV1({
         ...ready,
@@ -2094,6 +2309,7 @@ describe('runtime envelope canonicalization boundary', () => {
         dispositions: [recoveryDisposition],
       }),
     );
+
     expect(recoveredResult).not.toBeNull();
     expect(typeof recoveredResult).toBe('object');
     expect(Array.isArray(recoveredResult.issues)).toBe(true);
@@ -2113,11 +2329,13 @@ describe('runtime envelope canonicalization boundary', () => {
       acknowledgements: [],
       created_at: '2026-09-18T00:00:00.000Z',
     };
+
     const allRecordFields = {
       ...ready,
       dispositions: [recoveryDisposition],
       notices: Array.from({ length: 4085 }, () => repeatedNotice),
     };
+
     assert.deepEqual(
       [
         allRecordFields.tickets.length,
@@ -2139,6 +2357,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const clockFailure = new Error('injected current-time observation failure');
     let observedFailure: unknown;
+
     try {
       validateCoordinationLedgerV1(ready, {
         get currentTimeMs(): number {
@@ -2148,6 +2367,7 @@ describe('runtime envelope canonicalization boundary', () => {
     } catch (error) {
       observedFailure = error;
     }
+
     expect(observedFailure).toBe(clockFailure);
 
     const cases: ReadonlyArray<{ readonly value: unknown; readonly code: string; readonly path: string }> = [
@@ -2443,6 +2663,7 @@ describe('runtime envelope canonicalization boundary', () => {
         path: '$.retirements.0.resources.0',
       },
     ];
+
     for (const row of cases) {
       const before = structuredClone(row.value);
       const result = expectReturned(() => validateCoordinationLedgerV1(row.value));
@@ -2453,6 +2674,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
   test('normalizes a non-Error canonicalizer failure before rejecting', async () => {
     const envelopes = loadFreshEnvelopes();
+
     const envelope: RuntimeEnvelope = {
       schema: 'RuntimeEnvelope/v1',
       kind: 'quality-check',
@@ -2461,13 +2683,16 @@ describe('runtime envelope canonicalization boundary', () => {
       expectedRevision: 1,
       payload: {},
     };
+
     let descriptorReads = 0;
+
     const rejected = new Proxy(envelope, {
       ownKeys() {
         descriptorReads++;
         throw 'string canonical failure';
       },
     });
+
     expect(() => envelopes.validateRuntimeEnvelope(rejected)).toThrow(
       'runtime envelope rejected: string canonical failure',
     );
@@ -2481,6 +2706,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const { validateRuntimeEnvelope } = loadFreshEnvelopes();
     let messageReads = 0;
     let errorStringConversions = 0;
+
     const nonError = {
       get message() {
         messageReads++;
@@ -2490,12 +2716,14 @@ describe('runtime envelope canonicalization boundary', () => {
         return 'non-Error canonical failure';
       },
     };
+
     const nativeError = Object.assign(new Error('native canonical failure'), {
       toString() {
         errorStringConversions++;
         throw new Error('Error must not be stringified');
       },
     });
+
     for (const [failure, message] of [
       [null, 'null'],
       [undefined, 'undefined'],
@@ -2503,6 +2731,7 @@ describe('runtime envelope canonicalization boundary', () => {
       [nativeError, 'native canonical failure'],
     ] as const) {
       let ownKeyReads = 0;
+
       const input = new Proxy(
         {},
         {
@@ -2512,15 +2741,18 @@ describe('runtime envelope canonicalization boundary', () => {
           },
         },
       );
+
       assert.throws(() => validateRuntimeEnvelope(input), { message: `runtime envelope rejected: ${message}` });
       assert.equal(ownKeyReads, 1);
     }
+
     assert.equal(messageReads, 0);
     assert.equal(errorStringConversions, 0);
   });
 
   test('normalizes a non-Error authorization failure before denying', async () => {
     let descriptorReads = 0;
+
     const input = new Proxy(
       {},
       {
@@ -2530,6 +2762,7 @@ describe('runtime envelope canonicalization boundary', () => {
         },
       },
     );
+
     const cedar = await import('../src/authorization/cedar-boundary.js');
 
     expect(cedar.authorizeProject(input, undefined, undefined, 'ignored-root', '', '')).toEqual({
@@ -2543,6 +2776,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const cedar = (await import(
       String('../src/authorization/cedar-boundary.js?config-authenticity-error')
     )) as typeof import('../src/authorization/cedar-boundary.js');
+
     const { config } = configuredTestContext();
 
     expect(() => cedar.createConfiguredProjectAuthorizer(process.cwd(), { ...config })).toThrow(
@@ -2555,7 +2789,9 @@ describe('runtime envelope canonicalization boundary', () => {
     const cedar = await import('../src/authorization/cedar-boundary.js');
     const { repositoryRoot: root, config, context: project } = configuredTestContext();
     const projectId = project.project_ids[0];
+
     if (!projectId) throw new Error('Test configuration requires a project');
+
     const request: ProjectAuthorizationRequest = {
       principal: 'principal-1',
       role: 'developer-orchestrator',
@@ -2567,6 +2803,7 @@ describe('runtime envelope canonicalization boundary', () => {
       registryHash: project.registry_hash,
       operationHash: 'a'.repeat(64),
     };
+
     const trustedIdentity: TrustedProjectIdentity = {
       schema: 'TrustedProjectIdentity/v1',
       source: 'authenticated-context',
@@ -2580,12 +2817,14 @@ describe('runtime envelope canonicalization boundary', () => {
     // All awaits precede the spy; synchronous invocation and finally restoration cannot leak it to another body.
     const authorization = spyOn(actualCedar, 'isAuthorized').mockImplementation((value) => {
       if (!hasValidateRequest(value)) throw new Error('validateRequest flag missing');
+
       return {
         type: 'failure',
         errors: [{ message: 'cedar execution failure', help: null, code: null, url: null, severity: null }],
         warnings: [],
       };
     });
+
     try {
       expect(
         cedar.authorizeProject(
@@ -2601,6 +2840,7 @@ describe('runtime envelope canonicalization boundary', () => {
     } finally {
       authorization.mockRestore();
     }
+
     expect(
       cedar.authorizeProject(
         request,
@@ -2613,8 +2853,10 @@ describe('runtime envelope canonicalization boundary', () => {
     ).toMatchObject({ decision: 'allow', diagnostics: ['policy1'] });
   });
 });
+
 test('envelopes validate JSON data, revision bindings, and local tool inputs', () => {
   const { consumeRuntimeEnvelope, localToolEnvelope, validateRuntimeEnvelope } = loadFreshEnvelopes();
+
   const envelope: RuntimeEnvelope = {
     schema: 'RuntimeEnvelope/v1',
     kind: 'quality-check',
@@ -2623,23 +2865,29 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
     expectedRevision: 1,
     payload: { value: true },
   };
+
   const validated = expectReturned(() => validateRuntimeEnvelope(envelope));
   expect(validated).toEqual(envelope);
   expect(validated).not.toBe(envelope);
+
   const consumed = expectReturned(() =>
     consumeRuntimeEnvelope(envelope, { sourceRevision: 'source-1', currentRevision: 1 }),
   );
+
   expect(consumed).toEqual(envelope);
   expect(consumed).not.toBe(envelope);
   expect(() => validateRuntimeEnvelope({ ...envelope, payload: 1n })).toThrow(/non-canonical/);
+
   const schemaMessage =
     'runtime envelope rejected: must NOT have fewer than 1 characters; must match pattern "^[A-Za-z][A-Za-z0-9._/-]*$"; must NOT have fewer than 1 characters; must match pattern "^[A-Za-z][A-Za-z0-9._:/-]*$"';
+
   assert.throws(
     () => validateRuntimeEnvelope({ ...envelope, kind: '', operation: '' }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.equal(error.message, schemaMessage);
       assert.equal(error.cause, schemaMessage.slice('runtime envelope rejected: '.length));
+
       return true;
     },
   );
@@ -2671,10 +2919,13 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
     project: 'project',
     input: {},
   });
+
   const invalidTool = expectReturned(() =>
     localToolEnvelope.safeParse({ tool: '', tenant: 'tenant', project: 'project', input: {} }),
   );
+
   expect(invalidTool).toMatchObject({ success: false });
+
   for (const invalidInput of [
     { tool: 'source.read', tenant: '', project: 'project', input: {} },
     { tool: 'source.read', tenant: 'tenant', project: '', input: {} },
@@ -2685,6 +2936,7 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
     assert.ok(result !== null && typeof result === 'object');
     assert.equal(result.success, false);
   }
+
   const extraToolField = expectReturned(() =>
     localToolEnvelope.safeParse({
       tool: 'source.read',
@@ -2694,6 +2946,7 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
       extra: true,
     }),
   );
+
   expect(extraToolField).toMatchObject({ success: false });
 });
 
@@ -2702,11 +2955,13 @@ function invokeUntrusted(
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
+
   return Reflect.apply(target, receiver, args);
 }
 
 test('runtime envelopes validate and consume one captured Proxy descriptor image', async () => {
   const { consumeRuntimeEnvelope, validateRuntimeEnvelope } = loadFreshEnvelopes();
+
   const descriptorImage: RuntimeEnvelope = {
     schema: 'RuntimeEnvelope/v1',
     kind: 'quality-check',
@@ -2715,23 +2970,29 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
     expectedRevision: 1,
     payload: { value: true },
   };
+
   const liveGets = new Map<PropertyKey, number>();
+
   const withLiveValues = (target: object, overrides: Partial<RuntimeEnvelope> = {}) =>
     new Proxy(target, {
       get(object, key, receiver) {
         liveGets.set(key, (liveGets.get(key) ?? 0) + 1);
+
         const result: unknown = Object.hasOwn(overrides, key)
           ? overrides[key as keyof RuntimeEnvelope]
           : Reflect.get(object, key, receiver);
+
         return result;
       },
     });
+
   const getCount = () => [...liveGets.values()].reduce((sum, count) => sum + count, 0);
 
   const invalidCapturedSchema = withLiveValues(
     { ...descriptorImage, schema: 'NotRuntimeEnvelope/v1' },
     { schema: 'RuntimeEnvelope/v1' },
   );
+
   expect(() => validateRuntimeEnvelope(invalidCapturedSchema)).toThrow(/runtime envelope rejected/);
   expect(getCount()).toBe(0);
 
@@ -2741,10 +3002,12 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
   expect(getCount()).toBe(0);
 
   liveGets.clear();
+
   const staleCapturedRevision = withLiveValues(
     { ...descriptorImage, sourceRevision: 'source-2' },
     { sourceRevision: 'source-1' },
   );
+
   expect(() =>
     consumeRuntimeEnvelope(staleCapturedRevision, { sourceRevision: 'source-1', currentRevision: 1 }),
   ).toThrow('runtime envelope source revision is stale');
@@ -2759,9 +3022,11 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
   expect(Object.getPrototypeOf(benignResult.payload as object)).toBeNull();
   expect(getCount()).toBe(0);
   liveGets.clear();
+
   const benignConsumed = expectReturned(() =>
     consumeRuntimeEnvelope(benign, { sourceRevision: 'source-1', currentRevision: 1 }),
   );
+
   expect(benignConsumed).toEqual(descriptorImage);
   expect(benignConsumed).not.toBe(benign);
   expect(Object.getPrototypeOf(benignConsumed)).toBeNull();

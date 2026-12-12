@@ -20,11 +20,13 @@ import {
 import { createLocalWorkItemFixture, localWorkItemTest } from './helpers/local-work-item-fixture.js';
 
 const frontmatterSchema = z.record(z.string(), z.unknown());
+
 const counterSchema = z.strictObject({
   schema: z.literal('LocalWorkItemCounter/v1'),
   owner_digest: z.string().regex(/^[a-f0-9]{64}$/),
   next_number: z.number().int().positive().safe(),
 });
+
 const strictRecordKeys = [
   'type',
   'schema',
@@ -45,13 +47,16 @@ const strictRecordKeys = [
 
 function requireApplied(outcome: LocalWorkItemOutcome): LocalWorkItemRecord {
   if (outcome.status !== 'applied') throw new Error(`expected applied, received ${outcome.status}`);
+
   return outcome.item;
 }
 
 function markdownRecord(text: string): { frontmatter: Record<string, unknown>; body: string } {
   if (!text.startsWith('---\n')) throw new Error('record frontmatter must start with YAML delimiter');
   const separator = text.indexOf('\n---\n', 4);
+
   if (separator < 0) throw new Error('record frontmatter must end before its Markdown body');
+
   return {
     frontmatter: frontmatterSchema.parse(parseYaml(text.slice(4, separator))),
     body: text.slice(separator + 5),
@@ -64,6 +69,7 @@ function storeSnapshot(
   operationIds: readonly string[],
 ): Record<string, string | null> {
   const root = binding.product.work_items.storage_root;
+
   const paths = [
     `${root}/.local-work-item-owner.v1.json`,
     `${root}/.local-work-item-counter.v1.json`,
@@ -71,6 +77,7 @@ function storeSnapshot(
     ...internalIds.map((id) => `${root}/items/${id}.md`),
     ...operationIds.map((id) => `${root}/.local-work-item-operations/${encodeURIComponent(id)}.json`),
   ];
+
   return Object.fromEntries(
     paths.map((target) => [
       target,
@@ -114,6 +121,7 @@ localWorkItemTest(
   async () => {
     const firstFixture = await createLocalWorkItemFixture(undefined, { instrument: true });
     const secondFixture = await createLocalWorkItemFixture(undefined, { instrument: true });
+
     const secondBinding = {
       ...secondFixture.binding,
       product: {
@@ -123,6 +131,7 @@ localWorkItemTest(
         prefix: 'ALT',
       },
     };
+
     const firstItem = requireApplied(
       await createLocalWorkItem(firstFixture.binding, {
         operation_id: 'c1-first-product',
@@ -132,6 +141,7 @@ localWorkItemTest(
         provider_refs: { tracker: 'TASK-101' },
       }),
     );
+
     const secondItem = requireApplied(
       await createLocalWorkItem(secondBinding, {
         operation_id: 'c1-second-product',
@@ -174,6 +184,7 @@ localWorkItemTest(
     const firstByUuid = await resolveLocalWorkItem(firstFixture.binding, { uuid: firstItem.internal_id });
     const firstByKey = await resolveLocalWorkItem(firstFixture.binding, { key: firstItem.key });
     const firstInspection = await inspectLocalWorkItemStore(firstFixture.binding);
+
     if (firstInspection.status !== 'ready') throw new Error(`first store is ${firstInspection.status}`);
     expect(firstByUuid).toEqual(firstItem);
     expect(firstByKey).toEqual(firstItem);
@@ -183,6 +194,7 @@ localWorkItemTest(
     const secondByUuid = await resolveLocalWorkItem(secondBinding, { uuid: secondItem.internal_id });
     const secondByKey = await resolveLocalWorkItem(secondBinding, { key: secondItem.key });
     const secondInspection = await inspectLocalWorkItemStore(secondBinding);
+
     if (secondInspection.status !== 'ready') throw new Error(`second store is ${secondInspection.status}`);
     expect(secondByUuid).toEqual(secondItem);
     expect(secondByKey).toEqual(secondItem);
@@ -193,6 +205,7 @@ localWorkItemTest(
       `work/items/${firstItem.internal_id}.md`,
       'LocalWorkItem C1 record snapshot',
     );
+
     const firstRecord = markdownRecord(firstRecordText);
     expect(Object.keys(firstRecord.frontmatter).sort()).toEqual(strictRecordKeys);
     expect(firstRecord.frontmatter).toEqual({
@@ -222,6 +235,7 @@ localWorkItemTest(
       `work/items/${secondItem.internal_id}.md`,
       'LocalWorkItem C1 record snapshot',
     );
+
     const secondRecord = markdownRecord(secondRecordText);
     expect(Object.keys(secondRecord.frontmatter).sort()).toEqual(strictRecordKeys);
     expect(secondRecord.frontmatter).toEqual({
@@ -246,6 +260,7 @@ localWorkItemTest(
     const secondIndex = secondBinding.access.readText('work/index.md', 'LocalWorkItem C1 index snapshot');
     expect(secondIndex.startsWith('---\n')).toBe(false);
     expect(secondIndex).toContain(`- [${secondItem.key}](items/${secondItem.internal_id}.md)`);
+
     const firstCounter = counterSchema.parse(
       JSON.parse(
         firstFixture.binding.access.readText(
@@ -254,11 +269,13 @@ localWorkItemTest(
         ),
       ),
     );
+
     const secondCounter = counterSchema.parse(
       JSON.parse(
         secondBinding.access.readText('work/.local-work-item-counter.v1.json', 'LocalWorkItem C1 counter snapshot'),
       ),
     );
+
     expect(firstCounter.next_number).toBe(2);
     expect(secondCounter.next_number).toBe(2);
     expect(firstCounter.owner_digest).not.toBe(secondCounter.owner_digest);
@@ -270,6 +287,7 @@ localWorkItemTest(
   'native shares numbering and preserves reclassification aliases',
   async () => {
     const fixture = await createLocalWorkItemFixture();
+
     const pbi = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c2-create-pbi',
@@ -279,6 +297,7 @@ localWorkItemTest(
         provider_refs: { tracker: 'PBI-301' },
       }),
     );
+
     const bug = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c2-create-bug',
@@ -286,6 +305,7 @@ localWorkItemTest(
         title: 'Work item bug',
       }),
     );
+
     const task = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c2-create-task',
@@ -307,6 +327,7 @@ localWorkItemTest(
         type_code: 'BUG',
       }),
     );
+
     const pbiRecordAsBug = fixture.binding.access.readText(pbiRecordPath, 'LocalWorkItem C2 reclassified snapshot');
     const oldPbiKey = await resolveLocalWorkItem(fixture.binding, { alias: pbi.key });
     expect(reclassified).toMatchObject({
@@ -336,11 +357,13 @@ localWorkItemTest(
         type_code: 'PBI',
       }),
     );
+
     const pbiRecordRestored = fixture.binding.access.readText(pbiRecordPath, 'LocalWorkItem C2 restored snapshot');
     const oldBugKey = await resolveLocalWorkItem(fixture.binding, { alias: reclassified.key });
     const currentKey = await resolveLocalWorkItem(fixture.binding, { key: pbi.key });
     const stableUuid = await resolveLocalWorkItem(fixture.binding, { uuid: pbi.internal_id });
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     if (inspection.status !== 'ready') throw new Error(`store is ${inspection.status}`);
     expect(restored).toMatchObject({
       internal_id: pbi.internal_id,
@@ -368,6 +391,7 @@ localWorkItemTest(
   'native applies arbitrary and equal-type hierarchy without fixed leaves',
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
+
     const task = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c3-task-root',
@@ -375,6 +399,7 @@ localWorkItemTest(
         title: 'Task root',
       }),
     );
+
     const pbi = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c3-task-pbi',
@@ -383,6 +408,7 @@ localWorkItemTest(
         parent_id: task.internal_id,
       }),
     );
+
     const bugParent = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c3-bug-root',
@@ -390,6 +416,7 @@ localWorkItemTest(
         title: 'Bug root',
       }),
     );
+
     const bugChild = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c3-bug-child',
@@ -398,6 +425,7 @@ localWorkItemTest(
         parent_id: bugParent.internal_id,
       }),
     );
+
     expect(pbi.parent_id).toBe(task.internal_id);
     expect(bugChild.parent_id).toBe(bugParent.internal_id);
     expect(bugChild.type_code).toBe(bugParent.type_code);
@@ -415,7 +443,9 @@ localWorkItemTest(
         },
       },
     };
+
     const internalIds = [task.internal_id, pbi.internal_id, bugParent.internal_id, bugChild.internal_id];
+
     const operationIds = [
       'c3-task-root',
       'c3-task-pbi',
@@ -424,6 +454,7 @@ localWorkItemTest(
       'c3-deny-incoming-edge',
       'c3-deny-outgoing-edge',
     ];
+
     const before = storeSnapshot(governed, internalIds, operationIds);
     requireRejected(
       await reclassifyLocalWorkItem(governed, {
@@ -446,6 +477,7 @@ localWorkItemTest(
     );
     expect(storeSnapshot(governed, internalIds, operationIds)).toEqual(before);
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     if (inspection.status !== 'ready') throw new Error(`store is ${inspection.status}`);
     expect(Object.fromEntries(inspection.items.map(({ internal_id, parent_id }) => [internal_id, parent_id]))).toEqual({
       [task.internal_id]: null,
@@ -462,6 +494,7 @@ localWorkItemTest(
   'native rejects invalid topology and stale revision without effects',
   async () => {
     const first = await createLocalWorkItemFixture({ mode: 'any' });
+
     const root = requireApplied(
       await createLocalWorkItem(first.binding, {
         operation_id: 'c4-root',
@@ -469,6 +502,7 @@ localWorkItemTest(
         title: 'Topology root',
       }),
     );
+
     const child = requireApplied(
       await createLocalWorkItem(first.binding, {
         operation_id: 'c4-child',
@@ -477,6 +511,7 @@ localWorkItemTest(
         parent_id: root.internal_id,
       }),
     );
+
     const firstOps = ['c4-root', 'c4-child', 'c4-self-parent', 'c4-cycle'];
     const firstIds = [root.internal_id, child.internal_id];
     const firstBefore = storeSnapshot(first.binding, firstIds, firstOps);
@@ -503,10 +538,12 @@ localWorkItemTest(
 
     const second = await createLocalWorkItemFixture({ mode: 'any' });
     const foreign = await createLocalWorkItemFixture({ mode: 'any' });
+
     const foreignBinding: LocalWorkItemBinding = {
       ...foreign.binding,
       product: { ...foreign.binding.product, project_id: 'foreign', prefix: 'FRGN' },
     };
+
     const localItem = requireApplied(
       await createLocalWorkItem(second.binding, {
         operation_id: 'c4-local',
@@ -514,6 +551,7 @@ localWorkItemTest(
         title: 'Local product item',
       }),
     );
+
     const foreignItem = requireApplied(
       await createLocalWorkItem(foreignBinding, {
         operation_id: 'c4-foreign',
@@ -521,6 +559,7 @@ localWorkItemTest(
         title: 'Foreign product parent',
       }),
     );
+
     const secondOps = ['c4-local', 'c4-foreign-parent', 'c4-stale-revision'];
     const secondBefore = storeSnapshot(second.binding, [localItem.internal_id], secondOps);
     requireRejected(
@@ -547,6 +586,7 @@ localWorkItemTest(
     const secondInspection = await inspectLocalWorkItemStore(second.binding);
     expect(firstInspection.status).toBe('ready');
     expect(secondInspection.status).toBe('ready');
+
     if (firstInspection.status !== 'ready' || secondInspection.status !== 'ready')
       throw new Error('refusal fixture is not ready');
     expect(
@@ -564,6 +604,7 @@ localWorkItemTest(
   'native refuses unsafe and no-follow store paths',
   async () => {
     const unsafe = await createLocalWorkItemFixture();
+
     const unsafeBinding: LocalWorkItemBinding = {
       ...unsafe.binding,
       product: {
@@ -571,6 +612,7 @@ localWorkItemTest(
         work_items: { ...unsafe.binding.product.work_items, storage_root: '../outside' },
       },
     };
+
     requireRejected(
       await createLocalWorkItem(unsafeBinding, {
         operation_id: 'c5-unsafe-storage',
@@ -587,6 +629,7 @@ localWorkItemTest(
     await symlink(targetFixture.root, linkPath, 'junction');
     const { readdir } = await import('node:fs/promises');
     const targetBefore = await readdir(targetFixture.root);
+
     const linkedBinding: LocalWorkItemBinding = {
       ...linkFixture.binding,
       product: {
@@ -594,11 +637,13 @@ localWorkItemTest(
         work_items: { ...linkFixture.binding.product.work_items, storage_root: 'work' },
       },
     };
+
     const noFollow = await createLocalWorkItem(linkedBinding, {
       operation_id: 'c5-no-follow',
       type_code: 'TASK',
       title: 'Reparse target must remain untouched',
     });
+
     if (noFollow.status !== 'rejected') throw new Error(`no-follow result was ${noFollow.status}`);
     // The Linux no-follow directory open can refuse a symlink with ENOTDIR.
     expect(noFollow.reason).toMatch(/symlink|symbolic link|reparse|^ENOTDIR:/i);
@@ -612,6 +657,7 @@ localWorkItemTest(
   'native serializes concurrent allocation without number reuse',
   async () => {
     const fixture = await createLocalWorkItemFixture();
+
     const requests = [
       {
         operation_id: 'c6-concurrent-a',
@@ -624,41 +670,56 @@ localWorkItemTest(
         title: 'Concurrent allocation B',
       },
     ] satisfies CreateLocalWorkItemRequest[];
+
     const outcomes = await Promise.all(requests.map((request) => createLocalWorkItem(fixture.binding, request)));
+
     const statuses = outcomes.map((outcome) => {
       if (outcome.status === 'applied' || outcome.status === 'already_applied')
         return { status: outcome.status, internal_id: outcome.item.internal_id, number: outcome.item.number };
+
       if (outcome.status === 'rejected') return { status: outcome.status, reason: outcome.reason };
+
       if (outcome.status === 'needs_reconciliation')
         return { status: outcome.status, operation_id: outcome.operation_id, reason: outcome.reason };
+
       if (outcome.status === 'busy') return { status: outcome.status, operation_id: outcome.operation_id };
+
       return { status: outcome.status };
     });
+
     if (!outcomes.every((outcome) => outcome.status === 'applied' || outcome.status === 'busy'))
       throw new Error(`concurrent calls returned unexpected terminal outcomes: ${JSON.stringify(statuses)}`);
     process.stderr.write(`[C6 initial outcomes] ${JSON.stringify(statuses)}\n`);
     const busyIndex = outcomes.findIndex((outcome) => outcome.status === 'busy');
+
     if (busyIndex >= 0) {
       const retry = await createLocalWorkItem(fixture.binding, requests[busyIndex]!);
+
       if (retry.status !== 'applied') throw new Error(`bounded busy retry returned ${retry.status}`);
       process.stderr.write(
         `[C6 bounded retry] ${JSON.stringify({ status: retry.status, internal_id: retry.item.internal_id, number: retry.item.number })}\n`,
       );
       outcomes[busyIndex] = retry;
     }
+
     const applied = outcomes.map((outcome) => {
       if (outcome.status !== 'applied') throw new Error(`concurrent call remained ${outcome.status}`);
+
       return outcome.item;
     });
+
     expect(new Set(applied.map((item) => item.internal_id)).size).toBe(applied.length);
     expect(applied.map((item) => item.number).sort((left, right) => left - right)).toEqual(
       Array.from({ length: applied.length }, (_, index) => index + 1),
     );
+
     const counter = counterSchema.parse(
       JSON.parse(fixture.binding.access.readText('work/.local-work-item-counter.v1.json', 'C6 counter sequence')),
     );
+
     expect(counter.next_number).toBe(applied.length + 1);
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     if (inspection.status !== 'ready') throw new Error(`store is ${inspection.status}`);
     expect(Object.fromEntries(inspection.items.map((item) => [item.internal_id, item.number]))).toEqual(
       Object.fromEntries(applied.map((item) => [item.internal_id, item.number])),
@@ -672,6 +733,7 @@ localWorkItemTest(
   'native preserves disabled records and explicit root storage',
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
+
     const item = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c7-initial-task',
@@ -679,6 +741,7 @@ localWorkItemTest(
         title: 'Record becomes disabled',
       }),
     );
+
     const disabledBinding: LocalWorkItemBinding = {
       ...fixture.binding,
       product: {
@@ -690,6 +753,7 @@ localWorkItemTest(
         },
       },
     };
+
     expect(await resolveLocalWorkItem(disabledBinding, { uuid: item.internal_id })).toEqual(item);
     requireRejected(
       await createLocalWorkItem(disabledBinding, {
@@ -709,10 +773,12 @@ localWorkItemTest(
       'disabled',
     );
     const disabledInspection = await inspectLocalWorkItemStore(disabledBinding);
+
     if (disabledInspection.status !== 'ready') throw new Error(`disabled store is ${disabledInspection.status}`);
     expect(disabledInspection.items).toEqual([item]);
 
     const rootFixture = await createLocalWorkItemFixture({ mode: 'any' });
+
     const rootBinding: LocalWorkItemBinding = {
       ...rootFixture.binding,
       product: {
@@ -720,6 +786,7 @@ localWorkItemTest(
         work_items: { ...rootFixture.binding.product.work_items, storage_root: '.' },
       },
     };
+
     const rootItem = requireApplied(
       await createLocalWorkItem(rootBinding, {
         operation_id: 'c7-explicit-root-storage',
@@ -727,10 +794,12 @@ localWorkItemTest(
         title: 'Explicit root storage',
       }),
     );
+
     expect(rootBinding.access.fileExists('items/index.md', 'C7 alternate index absent')).toBe(false);
     expect(rootBinding.access.fileExists('index.md', 'C7 root storage index')).toBe(true);
     expect(rootBinding.access.fileExists('.local-work-item-owner.v1.json', 'C7 root storage owner')).toBe(true);
     const rootInspection = await inspectLocalWorkItemStore(rootBinding);
+
     if (rootInspection.status !== 'ready') throw new Error(`root store is ${rootInspection.status}`);
     expect(rootInspection.items).toEqual([rootItem]);
   },
@@ -741,6 +810,7 @@ localWorkItemTest(
   'native rejects exhaustion and alias collision without effects',
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
+
     const first = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c8-first',
@@ -748,6 +818,7 @@ localWorkItemTest(
         title: 'Alias owner',
       }),
     );
+
     const second = requireApplied(
       await createLocalWorkItem(fixture.binding, {
         operation_id: 'c8-second',
@@ -755,6 +826,7 @@ localWorkItemTest(
         title: 'Counter successor',
       }),
     );
+
     const recordPath = path.join(fixture.root, 'work', 'items', `${first.internal_id}.md`);
     const recordBefore = await readFile(recordPath, 'utf8');
     const parsed = markdownRecord(recordBefore);
@@ -778,10 +850,12 @@ localWorkItemTest(
     const counterText = fixture.binding.access.readText('work/.local-work-item-counter.v1.json', 'C8 counter preimage');
     const counter = counterSchema.parse(JSON.parse(counterText));
     await writeFile(counterPath, `${JSON.stringify({ ...counter, next_number: Number.MAX_SAFE_INTEGER })}\n`, 'utf8');
+
     const exhaustedCounter = fixture.binding.access.readText(
       'work/.local-work-item-counter.v1.json',
       'C8 exhausted counter',
     );
+
     const exhaustionBefore = storeSnapshot(fixture.binding, ids, operations);
     requireRejected(
       await createLocalWorkItem(fixture.binding, {
@@ -805,6 +879,7 @@ localWorkItemTest(
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
     const { binding } = fixture;
+
     const task = requireApplied(
       await createLocalWorkItem(binding, {
         operation_id: 'number-task',
@@ -812,6 +887,7 @@ localWorkItemTest(
         title: 'Task allocation',
       }),
     );
+
     const bug = requireApplied(
       await createLocalWorkItem(binding, {
         operation_id: 'number-bug',
@@ -819,21 +895,27 @@ localWorkItemTest(
         title: 'Bug allocation',
       }),
     );
+
     expect(bug.number).toBe(task.number + 1);
     const recordPath = path.join(fixture.root, 'work', 'items', `${bug.internal_id}.md`);
     const parsed = markdownRecord(await readFile(recordPath, 'utf8'));
+
     const conflictingKey = formatWorkItemKey({
       repository_prefix: binding.repository.prefix,
       project_prefix: binding.product.prefix,
       type_code: bug.type_code,
       number: task.number,
     });
+
     Object.assign(parsed.frontmatter, { number: task.number, key: conflictingKey });
     await writeFile(recordPath, `---\n${stringifyYaml(parsed.frontmatter).trimEnd()}\n---\n${parsed.body}`, 'utf8');
+
     const rows = binding.access.listFiles('work/items', 'duplicate number fixture').map((name) => {
       const item = name === `${task.internal_id}.md` ? task : { ...bug, key: conflictingKey };
+
       return `- [${item.key}](items/${name}) — ${item.title}`;
     });
+
     await writeFile(path.join(fixture.root, 'work', 'index.md'), `# Local work items\n\n${rows.join('\n')}\n`, 'utf8');
 
     const ids = [task.internal_id, bug.internal_id];
@@ -869,9 +951,11 @@ localWorkItemTest(
     const { binding } = fixture;
     const firstOperation = 'history-first';
     const nextOperation = 'history-next';
+
     const first = requireApplied(
       await createLocalWorkItem(binding, { operation_id: firstOperation, type_code: 'TASK', title: 'Original' }),
     );
+
     const original = storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation]);
     const store = path.join(fixture.root, 'work');
     const counterPath = path.join(store, '.local-work-item-counter.v1.json');
@@ -886,11 +970,13 @@ localWorkItemTest(
     await writeFile(indexPath, '# Local work items\n\n_No work items._\n', 'utf8');
 
     const before = storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation]);
+
     const refused = {
       status: 'needs_reconciliation',
       operation_id: firstOperation,
       reason: 'completed work item record is missing',
     } as const;
+
     const request = { operation_id: nextOperation, type_code: 'BUG', title: 'Next allocation' };
     expect(await inspectLocalWorkItemStore(binding)).toEqual(refused);
     expect(await createLocalWorkItem(binding, request)).toEqual(refused);
@@ -912,17 +998,22 @@ localWorkItemTest(
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
     const rejectedSchema = z.strictObject({ status: z.literal('rejected'), reason: z.string() });
+
     const invoke = async (binding: LocalWorkItemBinding, request: unknown) => {
       const outcome: unknown = await Reflect.apply(createLocalWorkItem, undefined, [binding, request]);
+
       return rejectedSchema.parse(outcome);
     };
+
     expect(
       (await invoke(fixture.binding, { operation_id: '', type_code: 'TASK', title: 'Invalid operation' })).reason,
     ).toContain('operation_id');
+
     const invalidCode: unknown = await Reflect.apply(createLocalWorkItem, undefined, [
       fixture.binding,
       { operation_id: 'c20-unsupported-code', type_code: 'NOPE', title: 'Unsupported code' },
     ]);
+
     expect(rejectedSchema.parse(invalidCode).reason).toContain('type_code');
     expect(
       (
@@ -934,10 +1025,12 @@ localWorkItemTest(
         })
       ).reason,
     ).toContain('parent');
+
     const invalidPrefix: LocalWorkItemBinding = {
       ...fixture.binding,
       product: { ...fixture.binding.product, prefix: 'demo' },
     };
+
     expect(
       (
         await invoke(invalidPrefix, {
@@ -947,6 +1040,7 @@ localWorkItemTest(
         })
       ).reason,
     ).toContain('prefix');
+
     const unsafeStorage: LocalWorkItemBinding = {
       ...fixture.binding,
       product: {
@@ -954,6 +1048,7 @@ localWorkItemTest(
         work_items: { ...fixture.binding.product.work_items, storage_root: '../unsafe' },
       },
     };
+
     expect(
       (
         await invoke(unsafeStorage, {
@@ -966,6 +1061,7 @@ localWorkItemTest(
     expect(
       (await invoke(fixture.binding, { operation_id: 'c20-empty-title', type_code: 'TASK', title: '  ' })).reason,
     ).toContain('title');
+
     for (const [field, value, operationId] of [
       ['internal_id', '00000000-0000-4000-8000-000000000020', 'c20-internal-id'],
       ['key', 'REPO-DEMO-TASK-1', 'c20-key'],
@@ -977,8 +1073,10 @@ localWorkItemTest(
         title: `Caller injected ${field}`,
         [field]: value,
       };
+
       expect((await invoke(fixture.binding, payload)).reason).toContain(field);
     }
+
     expect(await inspectLocalWorkItemStore(fixture.binding)).toEqual({ status: 'absent' });
     expect(fixture.binding.access.fileExists('work/.local-work-item-owner.v1.json', 'C20 absent owner')).toBe(false);
     expect(fixture.binding.access.fileExists('work/.local-work-item-counter.v1.json', 'C20 absent counter')).toBe(
@@ -998,11 +1096,13 @@ localWorkItemTest(
     await mkdir(path.join(fixture.root, 'work', 'items'), { recursive: true });
     await writeFile(path.join(fixture.root, 'work', 'items', 'legacy.json'), legacy, 'utf8');
     await writeFile(path.join(fixture.root, 'work', 'index.md'), index, 'utf8');
+
     const creation = await createLocalWorkItem(fixture.binding, {
       operation_id: 'c22-refuse-adoption',
       type_code: 'TASK',
       title: 'Do not adopt foreign records',
     });
+
     if (creation.status !== 'needs_reconciliation')
       throw new Error(`expected needs_reconciliation, received ${creation.status}`);
     expect(creation.operation_id).toBe('c22-refuse-adoption');
@@ -1010,15 +1110,18 @@ localWorkItemTest(
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
     expect(inspection).toMatchObject({ status: 'needs_reconciliation', reason: 'unowned work item data is present' });
     let lookupError: unknown;
+
     try {
       await resolveLocalWorkItem(fixture.binding, { key: 'REPO-DEMO-TASK-1' });
     } catch (error) {
       lookupError = error;
     }
+
     expect(lookupError).toBeInstanceOf(TypeError);
     expect(lookupError).toHaveProperty('message', 'unowned work item data is present');
     expect(await readFile(path.join(fixture.root, 'work', 'items', 'legacy.json'), 'utf8')).toBe(legacy);
     expect(await readFile(path.join(fixture.root, 'work', 'index.md'), 'utf8')).toBe(index);
+
     for (const target of [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',
@@ -1035,6 +1138,7 @@ localWorkItemTest(
   'native exact retry is idempotent and changed payload conflicts',
   async () => {
     const fixture = await createLocalWorkItemFixture();
+
     const request = {
       operation_id: 'c21-exact-retry',
       type_code: 'TASK',
@@ -1042,33 +1146,42 @@ localWorkItemTest(
       description: 'The original **body**.',
       provider_refs: { tracker: 'TASK-401' },
     } satisfies LocalWorkItemRequest;
+
     const created = requireApplied(await createLocalWorkItem(fixture.binding, request));
     const retry = await createLocalWorkItem(fixture.binding, request);
+
     if (retry.status !== 'already_applied') throw new Error(`exact retry returned ${retry.status}`);
     expect(retry.item).toEqual(created);
 
     const recordPath = `work/items/${created.internal_id}.md`;
+
     const recordBeforeConflict = fixture.binding.access.readText(
       recordPath,
       'LocalWorkItem C21 record before conflict',
     );
+
     const counterBeforeConflict = fixture.binding.access.readText(
       'work/.local-work-item-counter.v1.json',
       'LocalWorkItem C21 counter before conflict',
     );
+
     const conflict = await createLocalWorkItem(fixture.binding, {
       ...request,
       title: 'Changed input under the original operation ID',
     });
+
     if (conflict.status !== 'rejected') throw new Error(`changed-input retry returned ${conflict.status}`);
     expect(conflict.reason).toBe('operation_id was reused with different input');
     const recordAfterConflict = fixture.binding.access.readText(recordPath, 'LocalWorkItem C21 record after conflict');
+
     const counterAfterConflict = fixture.binding.access.readText(
       'work/.local-work-item-counter.v1.json',
       'LocalWorkItem C21 counter after conflict',
     );
+
     const resolved = await resolveLocalWorkItem(fixture.binding, { uuid: created.internal_id });
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
+
     if (inspection.status !== 'ready') throw new Error(`store is ${inspection.status}`);
 
     expect(created.number).toBe(1);

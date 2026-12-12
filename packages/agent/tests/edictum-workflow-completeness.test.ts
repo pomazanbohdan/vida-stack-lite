@@ -31,6 +31,7 @@ import {
 } from '../src/governance/edictum-boundary.js';
 import { nativeNoFollowAvailable } from '../src/config/host-capability.js';
 import * as repositoryAccess from '../src/config/safe-repository-access.js';
+
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
 const repositoryRoot = await createInitializedFixture();
 let sessionSequence = 0;
@@ -38,13 +39,16 @@ let sessionSequence = 0;
 function workflow(root = repositoryRoot, principal = 'human:workflow-reviewer'): ConfiguredEdictumWorkflow {
   sessionSequence += 1;
   const host = createTestWorkflowHostCapability(root, principal);
+
   return createConfiguredEdictumWorkflow(root, `quality-${sessionSequence}`, host);
 }
 
 function operationFor(root: string): Readonly<{ operation_hash: string; tenant: string; project: string }> {
   const config = loadRuntimeConfig(root);
   const provider = config.integrations.providers[0];
+
   if (provider === undefined) throw new Error('initialized workflow fixture requires a configured provider');
+
   return Object.freeze({ operation_hash: 'a'.repeat(64), tenant: provider.tenant_id, project: provider.project_id });
 }
 
@@ -65,9 +69,11 @@ function emittedWorkflowMarker(
   for (const name of readdirSync(storeRoot).filter((candidate) => candidate.endsWith('.json'))) {
     const markerPath = path.join(storeRoot, name);
     const value: unknown = JSON.parse(readFileSync(markerPath, 'utf8'));
+
     if (isRecord(value) && JSON.stringify(value.binding) === JSON.stringify(binding))
       return { path: markerPath, record: value };
   }
+
   throw new Error('expected workflow approval marker emitted for the requested binding');
 }
 
@@ -100,6 +106,7 @@ function receipt(
     expires_at: new Date(Date.now() + 60_000).toISOString(),
     ...overrides,
   };
+
   return {
     ...unsigned,
     evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned),
@@ -109,6 +116,7 @@ function receipt(
 async function pendingWriteWorkflow(root = repositoryRoot): Promise<ConfiguredEdictumWorkflow> {
   const candidate = workflow(root);
   expect((await candidate.evaluate('runtime.write', operationFor(root))).action).toBe('pending_approval');
+
   return candidate;
 }
 
@@ -118,15 +126,19 @@ function invokeUnknown(target: (...args: never[]) => unknown, receiver: unknown,
 
 async function createInitializedFixture(onCreated?: (root: string) => void): Promise<string> {
   const root = mkdtempSync(path.join(tmpdir(), 'edictum-workflow-'));
+
   try {
     onCreated?.(root);
     mkdirSync(path.join(root, '.git'));
     await initializeProject({ projectRoot: root, repository: 'workflow-fixture', projectMappings: ['workflow=.'] });
     const config: AgentRuntimeConfig = loadRuntimeConfig(root);
+
     if (config.projects.length !== 1 || config.projects[0]?.project_id !== 'workflow')
       throw new Error('initialized workflow fixture did not retain its selected project');
+
     if (runtimeConfigurationSourceFor(config) !== 'agent-runtime.config.v1.yaml')
       throw new Error('initialized workflow fixture did not use its current loaded configuration source');
+
     return root;
   } catch (error: unknown) {
     if (onCreated === undefined) rmSync(root, { recursive: true, force: true });
@@ -156,11 +168,14 @@ describe('configured Edictum workflow completeness', () => {
       [],
       [{ condition: "result.accepted === 'true'", message: 'A successful result is required' }],
     );
+
     const candidate = new PolicyWorkflowRuntime(definition, 'exit-only-policy');
     const session = new PolicySession('exit-only-policy');
+
     const evaluation = await expectAsyncReturned(() =>
       candidate.evaluate(session, { toolName: 'runtime.any', args: {} }),
     );
+
     expect(evaluation).toMatchObject({
       action: 'block',
       reason: 'A successful result is required',
@@ -233,6 +248,7 @@ describe('configured Edictum workflow completeness', () => {
       ['runtime.commit'],
       [{ condition: "result.accepted === 'true'", message: 'A successful commit result is required' }],
     );
+
     const sessionId = `completion-recovery-${randomUUID()}`;
     const candidate = new PolicyWorkflowRuntime(definition, sessionId);
     const session = new PolicySession(sessionId);
@@ -240,16 +256,20 @@ describe('configured Edictum workflow completeness', () => {
     await expectAsyncReturned(() => candidate.evaluate(session, call));
 
     const originalLoadDescriptor = Object.getOwnPropertyDescriptor(WorkflowsInMemory.prototype, 'loadWorkflowSnapshot');
+
     if (typeof originalLoadDescriptor?.value !== 'function') throw new Error('the SDK snapshot loader is unavailable');
     const originalLoad = originalLoadDescriptor.value as WorkflowsInMemory['loadWorkflowSnapshot'];
     let injectedLoads = 0;
+
     const snapshotRead = spyOn(WorkflowsInMemory.prototype, 'loadWorkflowSnapshot').mockImplementation(async function (
       this: WorkflowsInMemory,
       input,
     ) {
       const snapshot = await originalLoad.call(this, input);
+
       if (input.runId !== sessionId || injectedLoads !== 0) return snapshot;
       const state: unknown = snapshot?.value;
+
       if (
         !isRecord(state) ||
         state.activeStage !== 'final' ||
@@ -259,22 +279,29 @@ describe('configured Edictum workflow completeness', () => {
         throw new Error('expected the real suspended SDK policy state before completion');
       state.completedStages = ['final'];
       injectedLoads += 1;
+
       return snapshot;
     });
+
     let restored = false;
+
     const restore = () => {
       if (!restored) {
         snapshotRead.mockRestore();
         restored = true;
       }
+
       return undefined;
     };
+
     onTestFinished(restore);
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       const events = await expectAsyncReturned(() =>
         candidate.recordResult(session, 'final', call, { accepted: 'true' }),
       );
+
       expect(injectedLoads).toBe(1);
       expect(events).toMatchObject([
         { action: 'workflow_completed', workflow: { activeStage: '', completedStages: ['final'] } },
@@ -289,6 +316,7 @@ describe('configured Edictum workflow completeness', () => {
     } finally {
       completeOwnedCleanup([restore], primaryFailure);
     }
+
     const healthy = await expectAsyncReturned(() => candidate.evaluate(session, { toolName: 'runtime.any', args: {} }));
     expect(healthy.action).toBe('allow');
     expect((await candidate.state(session)).completedStages).toEqual(['final']);
@@ -302,12 +330,15 @@ describe('configured Edictum workflow completeness', () => {
     await expectAsyncReturned(() => candidate.evaluate(session, call));
     const before = await candidate.state(session);
     const descriptor = Object.getOwnPropertyDescriptor(Run.prototype, 'resume');
+
     if (typeof descriptor?.value !== 'function') throw new Error('the public SDK resume method is unavailable');
     const originalResume = descriptor.value as Run['resume'];
     let injectedResumes = 0;
     let observedStatus: string | undefined;
+
     const resume = spyOn(Run.prototype, 'resume').mockImplementation(async function (this: Run, params) {
       if (this.runId !== sessionId) return Reflect.apply(originalResume, this, [params]) as ReturnType<Run['resume']>;
+
       if (
         !isRecord(params.resumeData) ||
         !isRecord(params.resumeData.command) ||
@@ -315,22 +346,30 @@ describe('configured Edictum workflow completeness', () => {
       )
         throw new Error('expected the real public evaluation command at the SDK boundary');
       injectedResumes += 1;
+
       const result = await (Reflect.apply(originalResume, this, [
         { ...params, resumeData: { command: { kind: 'seek', stageId: 'final' } } },
       ]) as ReturnType<Run['resume']>);
+
       observedStatus = result.status;
+
       return result;
     });
+
     let restored = false;
+
     const restore = () => {
       if (!restored) {
         resume.mockRestore();
         restored = true;
       }
+
       return undefined;
     };
+
     onTestFinished(restore);
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       await expectRejection(candidate.evaluate(session, call), 'governance evaluation is unavailable');
       expect(injectedResumes).toBe(1);
@@ -342,6 +381,7 @@ describe('configured Edictum workflow completeness', () => {
     } finally {
       completeOwnedCleanup([restore], primaryFailure);
     }
+
     const healthy = await expectAsyncReturned(() => candidate.evaluate(session, call));
     expect(healthy.action).toBe('allow');
     expect(healthy.stageId).toBe('final');
@@ -365,6 +405,7 @@ describe('configured Edictum workflow completeness', () => {
         },
       ],
     };
+
     const candidate = new PolicyWorkflowRuntime(definition, 'terminal-policy-session');
     const session = new PolicySession('terminal-policy-session');
     const unrelatedCall = { toolName: 'runtime.deploy', args: {} };
@@ -420,6 +461,7 @@ describe('configured Edictum workflow completeness', () => {
     const candidate = workflow();
     const writeStage = candidate.definition.stages.find((stage) => stage.id === 'governed-write');
     const readStage = candidate.definition.stages.find((stage) => stage.id === 'read-evidence');
+
     if (!writeStage || !readStage) throw new Error('configured workflow omitted a required evidence stage');
     const writeCall = { toolName: 'runtime.write', args: operation };
 
@@ -512,13 +554,16 @@ describe('configured Edictum workflow completeness', () => {
     await incomplete.recordResult('governed-write', 'runtime.write', operation, { accepted: true });
     expect((await incomplete.evaluate('delivery.execute')).action).toBe('pending_approval');
     await incomplete.approve(receipt('delivery-approval', { approval_id: 'missing-stage-delivery' }));
+
     const failure: unknown = await incomplete
       .recordResult('delivery', 'delivery.execute', {}, { delivered: true })
       .then(
         () => undefined,
         (error: unknown) => error,
       );
+
     expect(failure).toBeInstanceOf(Error);
+
     if (!(failure instanceof Error)) throw new Error('missing-stage completion did not reject with an Error');
     expect(failure.message).toMatch(/GAP-RTNEW-EDICTUM-EVIDENCE-001.*read-evidence/);
 
@@ -537,6 +582,7 @@ describe('configured Edictum workflow completeness', () => {
 
   test('the configured required stage list changes terminal acceptance behavior', async () => {
     const root = await createInitializedFixture();
+
     try {
       const configPath = configurationPath(root);
       writeFileSync(
@@ -547,11 +593,13 @@ describe('configured Edictum workflow completeness', () => {
         ),
         'utf8',
       );
+
       const candidate = createConfiguredEdictumWorkflow(
         root,
         'configured-required-stages',
         createTestWorkflowHostCapability(root),
       );
+
       await candidate.evaluate('runtime.write', operationFor(root));
       await candidate.approve(receipt('governed-write-approval', { approval_id: 'configured-write-approval' }, root));
       await candidate.recordResult('governed-write', 'runtime.write', operationFor(root), { accepted: true });
@@ -574,12 +622,14 @@ describe('configured Edictum workflow completeness', () => {
       () => void Reflect.apply(createConfiguredEdictumWorkflow, undefined, [repositoryRoot, 'untrusted', {}]),
     ).toThrow(/trusted/);
     const otherRoot = await createInitializedFixture();
+
     try {
       const otherHost = createTestWorkflowHostCapability(otherRoot);
       expect(() => createConfiguredEdictumWorkflow(repositoryRoot, 'wrong-root', otherHost)).toThrow(/root mismatch/);
     } finally {
       rmSync(otherRoot, { recursive: true, force: true });
     }
+
     const forgedHost: WorkflowHostCapability = {
       schema: 'WorkflowHostCapability/v1',
       authenticatedPrincipal: 'human:forged',
@@ -587,15 +637,19 @@ describe('configured Edictum workflow completeness', () => {
       storeId: 'forged-store',
       consumeApproval: async (_binding: WorkflowApprovalBinding, apply: () => Promise<void>) => apply(),
     };
+
     expect(() => createConfiguredEdictumWorkflow(repositoryRoot, 'forged', forgedHost)).toThrow(/host-issued|opaque/);
+
     for (const storeId of ['.', '..', '../escape']) {
       expect(() =>
         createWorkflowHostAuthenticationProofForCompositionRoot(repositoryRoot, 'human:workflow-reviewer', storeId),
       ).toThrow(/store id/);
     }
+
     const registryKey = Symbol.for('agent-runtime-new.edictum.workflow-host-capability-registry.v1');
     const previousRegistry: unknown = Reflect.get(globalThis, registryKey);
     Reflect.set(globalThis, registryKey, { issued: new WeakSet(), bindings: new WeakMap() });
+
     try {
       expect(() => createConfiguredEdictumWorkflow(repositoryRoot, 'global-poison', forgedHost)).toThrow(
         /host-issued|opaque/,
@@ -604,6 +658,7 @@ describe('configured Edictum workflow completeness', () => {
       if (previousRegistry === undefined) Reflect.deleteProperty(globalThis, registryKey);
       else Reflect.set(globalThis, registryKey, previousRegistry);
     }
+
     for (const args of [
       { ...operation, operation_hash: '' },
       { ...operation, tenant: '' },
@@ -611,6 +666,7 @@ describe('configured Edictum workflow completeness', () => {
     ]) {
       expect(() => workflow().evaluate('runtime.write', args)).toThrow(/required/);
     }
+
     const bound = workflow();
     await bound.evaluate('runtime.write', operation);
     expect(() => bound.evaluate('runtime.write', { ...operation, project: 'other' })).toThrow(/binding changed/);
@@ -623,6 +679,7 @@ describe('configured Edictum workflow completeness', () => {
       let bodyFailed = false;
       let bodyError: unknown;
       let bodyPassed = false;
+
       try {
         fixtureRoot = mkdtempSync(path.join(tmpdir(), 'edictum-workflow-configless-'));
         expect(readdirSync(fixtureRoot)).toEqual([]);
@@ -641,6 +698,7 @@ describe('configured Edictum workflow completeness', () => {
           tenant: 'test-tenant',
           project: 'test-project',
         };
+
         let callbackCalls = 0;
         await host.consumeApproval(binding, async () => {
           callbackCalls += 1;
@@ -667,9 +725,12 @@ describe('configured Edictum workflow completeness', () => {
               if (!bodyPassed || fixtureRoot === undefined || performance.now() >= caseDeadline) {
                 if (fixtureRoot !== undefined)
                   console.error('Retained failed or expired configless workflow fixture root: ' + fixtureRoot);
+
                 return undefined;
               }
+
               rmSync(fixtureRoot, { recursive: true, force: true });
+
               return undefined;
             },
           ],
@@ -680,11 +741,13 @@ describe('configured Edictum workflow completeness', () => {
           console.error('Retained configless workflow fixture after cleanup failure: ' + fixtureRoot);
         throw cleanupError;
       }
+
       if (bodyFailed) throw bodyError;
     },
   );
   test('workflow rejects configuration drift after composition', async () => {
     const root = await createInitializedFixture();
+
     try {
       const host = createTestWorkflowHostCapability(root);
       const candidate = createConfiguredEdictumWorkflow(root, 'configuration-drift', host);
@@ -709,9 +772,11 @@ describe('configured Edictum workflow completeness', () => {
 
   test('workflow fences awaited runtime operations and rolls back stale approval', async () => {
     const root = await createInitializedFixture();
+
     try {
       const configPath = configurationPath(root);
       const originalConfig = readFileSync(configPath, 'utf8');
+
       const mutateConfig = () =>
         writeFileSync(
           configPath,
@@ -721,6 +786,7 @@ describe('configured Edictum workflow completeness', () => {
           ),
           'utf8',
         );
+
       const restoreConfig = () => writeFileSync(configPath, originalConfig, 'utf8');
       const host = createTestWorkflowHostCapability(root);
       const candidate = createConfiguredEdictumWorkflow(root, 'async-evaluate-drift', host);
@@ -728,8 +794,10 @@ describe('configured Edictum workflow completeness', () => {
       candidate.runtime.evaluate = async (...args) => {
         const result = await originalEvaluate(...args);
         mutateConfig();
+
         return result;
       };
+
       await Promise.resolve(
         expect(candidate.evaluate('runtime.read')).rejects.toThrow(/configuration changed after composition/),
       );
@@ -745,8 +813,10 @@ describe('configured Edictum workflow completeness', () => {
       approvalCandidate.runtime.recordApproval = async (...args) => {
         const result = await originalRecordApproval(...args);
         mutateConfig();
+
         return result;
       };
+
       await Promise.resolve(
         expect(
           approvalCandidate.approve(receipt('governed-write-approval', { approval_id: 'async-approval' }, root)),
@@ -793,16 +863,20 @@ describe('configured Edictum workflow completeness', () => {
       [{ evidence_digest: '' }, /digest format/],
       [{ evidence_digest: 'b'.repeat(64) }, /digest is invalid/],
     ];
+
     for (const [overrides, pattern] of cases) {
       const candidate = await pendingWriteWorkflow();
       const valid = receipt('governed-write-approval');
       const malformed: Record<string, unknown> = Object.assign({}, valid, overrides);
+
       if (!Object.hasOwn(overrides, 'evidence_digest')) {
         const unsigned: Record<string, unknown> = { ...malformed };
         delete unsigned.evidence_digest;
+
         if (isApprovalInput(unsigned))
           malformed.evidence_digest = computeEdictumWorkflowApprovalEvidenceDigest(unsigned);
       }
+
       await Promise.resolve(expect(candidate.approve(malformed)).rejects.toThrow(pattern));
     }
   });
@@ -853,19 +927,23 @@ describe('configured Edictum workflow completeness', () => {
       const corruptStoreId = 'corrupt-' + randomUUID();
       const storeRoot = path.join(repositoryRoot, '.agent', 'work', 'runtime-workflow-approvals', storeId);
       const corruptRoot = path.join(repositoryRoot, '.agent', 'work', 'runtime-workflow-approvals', corruptStoreId);
+
       try {
         const raceStoreId = 'race-' + randomUUID();
         const raceRoot = path.join(repositoryRoot, '.agent', 'work', 'runtime-workflow-approvals', raceStoreId);
+
         try {
           const [first, second] = await Promise.all([
             createFileWorkflowHostCapability(repositoryRoot, 'human:workflow-reviewer', raceStoreId),
             createFileWorkflowHostCapability(repositoryRoot, 'human:workflow-reviewer', raceStoreId),
           ]);
+
           expect(first).toBeDefined();
           expect(second).toBeDefined();
         } finally {
           rmSync(raceRoot, { recursive: true, force: true });
         }
+
         sessionSequence += 1;
         const approvalId = 'durable-' + sessionSequence;
         const approval = receipt('governed-write-approval', { approval_id: approvalId });
@@ -878,11 +956,13 @@ describe('configured Edictum workflow completeness', () => {
         await candidate.approve(approval);
 
         const reloadedHost = await createFileWorkflowHostCapability(repositoryRoot, 'human:workflow-reviewer', storeId);
+
         const reloaded = createConfiguredEdictumWorkflow(
           repositoryRoot,
           'durable-reload-' + sessionSequence,
           reloadedHost,
         );
+
         expect((await reloaded.evaluate('runtime.write', operation)).action).toBe('pending_approval');
         await Promise.resolve(expect(reloaded.approve(approval)).rejects.toThrow(/replay/));
         await Promise.resolve(
@@ -907,6 +987,7 @@ describe('configured Edictum workflow completeness', () => {
       }
     },
   );
+
   for (const identityState of ['matching', 'foreign'] as const)
     test.skipIf(!nativeNoFollowAvailable)(
       `file workflow host checks a ${identityState} store identity after a real peer exclusive write`,
@@ -918,12 +999,14 @@ describe('configured Edictum workflow completeness', () => {
         let restoreFailed = false;
         let restoreError: unknown;
         const safeAccessSpecifier = '../src/config/safe-repository-access.ts';
+
         try {
           fixtureRoot = await createInitializedFixture((created) => {
             fixtureRoot = created;
           });
           const storeId = 'identity-peer-' + randomUUID();
           const principal = 'human:identity-peer-reviewer';
+
           const identityPath = path.join(
             fixtureRoot,
             '.agent',
@@ -932,6 +1015,7 @@ describe('configured Edictum workflow completeness', () => {
             storeId,
             '.identity.json',
           );
+
           let armed = true;
           let intercepted = 0;
           let peerCapability: WorkflowHostCapability | undefined;
@@ -943,19 +1027,24 @@ describe('configured Edictum workflow completeness', () => {
             ...originalRepositoryAccess,
             requireSafeRepositoryAccess: (...args: Parameters<typeof repositoryAccess.requireSafeRepositoryAccess>) => {
               const access = originalRepositoryAccess.requireSafeRepositoryAccess(...args);
+
               if (path.resolve(args[0]) !== path.resolve(fixtureRoot!)) return access;
               const originalWrite = access.writeExclusiveAsync;
+
               return {
                 ...access,
                 writeExclusiveAsync: async (...writeArgs: Parameters<typeof access.writeExclusiveAsync>) => {
                   if (!armed || path.resolve(writeArgs[0]) !== identityPath) return originalWrite(...writeArgs);
                   armed = false;
                   intercepted += 1;
+
                   if (createPeer === undefined) throw new Error('peer workflow host factory was not prepared');
                   peerCapability = await createPeer();
                   peerIdentityBytes = readFileSync(identityPath, 'utf8');
+
                   if (identityState === 'foreign') {
                     const foreign: unknown = JSON.parse(peerIdentityBytes);
+
                     if (!isRecord(foreign)) throw new Error('peer identity is not a record');
                     foreign.store_id = 'foreign-store';
                     // Simulate an actor replacing the identity in the observed create gap.
@@ -967,6 +1056,7 @@ describe('configured Edictum workflow completeness', () => {
                     );
                     peerIdentityBytes = readFileSync(identityPath, 'utf8');
                   }
+
                   try {
                     return await originalWrite(...writeArgs);
                   } catch (error: unknown) {
@@ -981,6 +1071,7 @@ describe('configured Edictum workflow completeness', () => {
           createPeer = () => createFileWorkflowHostCapability(fixtureRoot!, principal, storeId);
           let subjectCapability: WorkflowHostCapability | undefined;
           let subjectFailure: unknown;
+
           try {
             subjectCapability = await createFileWorkflowHostCapability(fixtureRoot, principal, storeId);
           } catch (error) {
@@ -992,6 +1083,7 @@ describe('configured Edictum workflow completeness', () => {
           expect(peerCapability).toBeDefined();
           expect(nativeCollision).toMatchObject({ code: 'EEXIST' });
           expect(peerIdentityBytes).toBeDefined();
+
           if (peerCapability === undefined || peerIdentityBytes === undefined)
             throw new Error('peer identity collision control did not capture its actual identity');
           const identityAfterSubject = readFileSync(identityPath, 'utf8');
@@ -1002,15 +1094,20 @@ describe('configured Edictum workflow completeness', () => {
             repository_root: path.resolve(fixtureRoot),
             store_id: identityState === 'foreign' ? 'foreign-store' : storeId,
           });
+
           if (identityState === 'foreign') {
             expect(subjectCapability).toBeUndefined();
             expect(subjectFailure).toBe(nativeCollision);
             expect(subjectFailure).toBeInstanceOf(Error);
             bodyPassed = true;
+
             return;
           }
+
           expect(subjectFailure).toBeUndefined();
+
           if (subjectCapability === undefined) throw new Error('matching peer identity was not adopted');
+
           const binding: WorkflowApprovalBinding = {
             stage_id: 'identity-peer-stage',
             approval_id: 'identity-peer-' + randomUUID(),
@@ -1018,12 +1115,14 @@ describe('configured Edictum workflow completeness', () => {
             tenant: 'identity-peer-tenant',
             project: 'identity-peer-project',
           };
+
           let peerApplyCalls = 0;
           await peerCapability.consumeApproval(binding, async () => {
             peerApplyCalls += 1;
           });
           expect(peerApplyCalls).toBe(1);
           let subjectReplayApplyCalls = 0;
+
           const replayFailure: unknown = await subjectCapability
             .consumeApproval(binding, async () => {
               subjectReplayApplyCalls += 1;
@@ -1032,7 +1131,9 @@ describe('configured Edictum workflow completeness', () => {
               () => undefined,
               (error: unknown) => error,
             );
+
           expect(replayFailure).toBeInstanceOf(Error);
+
           if (!(replayFailure instanceof Error)) throw new Error('shared identity generation did not reject replay');
           expect(replayFailure.message).toMatch(/replay/);
           expect(subjectReplayApplyCalls).toBe(0);
@@ -1043,33 +1144,41 @@ describe('configured Edictum workflow completeness', () => {
         } finally {
           try {
             await mock.module(safeAccessSpecifier, () => originalRepositoryAccess);
+
             const restored = (await import(
               safeAccessSpecifier
             )) as typeof import('../src/config/safe-repository-access.ts');
+
             expect(restored.requireSafeRepositoryAccess).toBe(originalRepositoryAccess.requireSafeRepositoryAccess);
           } catch (error: unknown) {
             restoreFailed = true;
             restoreError = error;
           }
+
           completeOwnedCleanup(
             [
               () => {
                 if (restoreFailed) throw restoreError;
+
                 return undefined;
               },
               () => {
                 if (!bodyPassed || restoreFailed || fixtureRoot === undefined) {
                   if (fixtureRoot !== undefined)
                     process.stderr.write(`Retained failed identity-peer workflow fixture root: ${fixtureRoot}\n`);
+
                   return undefined;
                 }
+
                 rmSync(fixtureRoot, { recursive: true, force: true });
+
                 return undefined;
               },
             ],
             bodyFailed ? { error: bodyError } : undefined,
           );
         }
+
         if (bodyFailed) throw bodyError;
       },
     );
@@ -1081,6 +1190,7 @@ describe('configured Edictum workflow completeness', () => {
       let bodyFailed = false;
       let bodyError: unknown;
       let bodyPassed = false;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
@@ -1091,16 +1201,19 @@ describe('configured Edictum workflow completeness', () => {
         sessionSequence += 1;
         const candidate = createConfiguredEdictumWorkflow(fixtureRoot, 'abort-retry-' + sessionSequence, host);
         const operationBinding = operationFor(fixtureRoot);
+
         const approval = receipt(
           'governed-write-approval',
           { approval_id: 'abort-retry-' + sessionSequence },
           fixtureRoot,
         );
+
         const binding: WorkflowApprovalBinding = {
           stage_id: approval.stage_id,
           approval_id: approval.approval_id,
           ...operationBinding,
         };
+
         expect((await candidate.evaluate('runtime.write', operationBinding)).action).toBe('pending_approval');
 
         const originalRecordApproval = candidate.runtime.recordApproval.bind(candidate.runtime);
@@ -1108,14 +1221,18 @@ describe('configured Edictum workflow completeness', () => {
         let applicationCalls = 0;
         candidate.runtime.recordApproval = async (...args) => {
           applicationCalls += 1;
+
           if (applicationCalls === 1) throw applicationError;
+
           return originalRecordApproval(...args);
         };
+
         try {
           await Promise.resolve(expect(candidate.approve(approval)).rejects.toBe(applicationError));
         } finally {
           candidate.runtime.recordApproval = originalRecordApproval;
         }
+
         const aborted = emittedWorkflowMarker(storeRoot, binding);
         expect(aborted.record.status).toBe('aborted');
         expect(applicationCalls).toBe(1);
@@ -1145,9 +1262,12 @@ describe('configured Edictum workflow completeness', () => {
               if (!bodyPassed || fixtureRoot === undefined || performance.now() >= caseDeadline) {
                 if (fixtureRoot !== undefined)
                   console.error('Retained failed or expired workflow fixture root: ' + fixtureRoot);
+
                 return undefined;
               }
+
               rmSync(fixtureRoot, { recursive: true, force: true });
+
               return undefined;
             },
           ],
@@ -1157,6 +1277,7 @@ describe('configured Edictum workflow completeness', () => {
         if (fixtureRoot !== undefined) console.error('Retained workflow fixture after cleanup failure: ' + fixtureRoot);
         throw cleanupError;
       }
+
       if (bodyFailed) throw bodyError;
     },
   );
@@ -1166,6 +1287,7 @@ describe('configured Edictum workflow completeness', () => {
       let fixtureRoot: string | undefined;
       let bodyFailed = false;
       let bodyError: unknown;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
@@ -1173,11 +1295,13 @@ describe('configured Edictum workflow completeness', () => {
         const storeId = 'malformed-marker-' + randomUUID();
         const storeRoot = path.join(fixtureRoot, '.agent', 'work', 'runtime-workflow-approvals', storeId);
         const host = await createTestFileWorkflowHostCapability(fixtureRoot, 'human:workflow-reviewer', storeId);
+
         const binding: WorkflowApprovalBinding = {
           stage_id: 'governed-write-approval',
           approval_id: 'malformed-marker-' + randomUUID(),
           ...operationFor(fixtureRoot),
         };
+
         let callbackCalls = 0;
         await host.consumeApproval(binding, async () => {
           callbackCalls += 1;
@@ -1201,8 +1325,10 @@ describe('configured Edictum workflow completeness', () => {
       }
       // Keep the intentionally corrupted marker as negative-test evidence, including on success.
       // This root has no deferred remover and must not be reused as a valid approval store.
+
       if (fixtureRoot !== undefined)
         process.stderr.write(`Retained malformed-marker workflow fixture root: ${fixtureRoot}\n`);
+
       if (bodyFailed) throw bodyError;
     },
   );
@@ -1214,6 +1340,7 @@ describe('configured Edictum workflow completeness', () => {
       let bodyFailed = false;
       let bodyError: unknown;
       let bodyPassed = false;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
@@ -1224,11 +1351,13 @@ describe('configured Edictum workflow completeness', () => {
         expect(host.repositoryRoot).toBe(fixtureRoot);
         const candidate = createConfiguredEdictumWorkflow(fixtureRoot, undefined, host);
         expect((await candidate.evaluate('runtime.read')).action).toBe('allow');
+
         const binding: WorkflowApprovalBinding = {
           stage_id: 'governed-write-approval',
           approval_id: 'default-issuer-' + randomUUID(),
           ...operationFor(fixtureRoot),
         };
+
         let callbackCalls = 0;
         await host.consumeApproval(binding, async () => {
           callbackCalls += 1;
@@ -1241,6 +1370,7 @@ describe('configured Edictum workflow completeness', () => {
         bodyFailed = true;
         bodyError = error;
       }
+
       try {
         completeOwnedCleanup(
           [
@@ -1248,9 +1378,12 @@ describe('configured Edictum workflow completeness', () => {
               if (!bodyPassed || fixtureRoot === undefined || performance.now() >= caseDeadline) {
                 if (fixtureRoot !== undefined)
                   console.error('Retained failed or expired default workflow fixture root: ' + fixtureRoot);
+
                 return undefined;
               }
+
               rmSync(fixtureRoot, { recursive: true, force: true });
+
               return undefined;
             },
           ],
@@ -1261,6 +1394,7 @@ describe('configured Edictum workflow completeness', () => {
           console.error('Retained default workflow fixture after cleanup failure: ' + fixtureRoot);
         throw cleanupError;
       }
+
       if (bodyFailed) throw bodyError;
     },
   );
@@ -1272,6 +1406,7 @@ describe('configured Edictum workflow completeness', () => {
       let beforeCommitCalls = 0;
       let reservationPath: string | undefined;
       let alteredReservationBytes: string | undefined;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
@@ -1280,11 +1415,13 @@ describe('configured Edictum workflow completeness', () => {
         const operationBinding = operationFor(fixtureRoot);
         sessionSequence += 1;
         const approvalId = 'fallback-replay-' + sessionSequence;
+
         const binding: WorkflowApprovalBinding = {
           stage_id: 'governed-write-approval',
           approval_id: approvalId,
           ...operationBinding,
         };
+
         const host = await createTestFileWorkflowHostCapability(fixtureRoot, 'human:workflow-reviewer', storeId, () => {
           beforeCommitCalls += 1;
           const emitted = emittedWorkflowMarker(storeRoot, binding);
@@ -1292,25 +1429,31 @@ describe('configured Edictum workflow completeness', () => {
           alteredReservationBytes = readFileSync(emitted.path, 'utf8') + '\n';
           writeFileSync(emitted.path, alteredReservationBytes, 'utf8');
         });
+
         const candidate = createConfiguredEdictumWorkflow(
           fixtureRoot,
           'commit-unknown-fallback-' + sessionSequence,
           host,
         );
+
         const approval = receipt('governed-write-approval', { approval_id: approvalId }, fixtureRoot);
         expect((await candidate.evaluate('runtime.write', operationBinding)).action).toBe('pending_approval');
+
         const failure: unknown = await candidate.approve(approval).then(
           () => undefined,
           (error: unknown) => error,
         );
+
         expect(failure).toBeInstanceOf(Error);
         expect(failure).toMatchObject({ code: 'GAP-RTNEW-EDICTUM-COMMIT-UNKNOWN-001' });
+
         if (!(failure instanceof Error)) throw new Error('commit-unknown fallback did not return an Error');
         expect(failure.message).toBe(
           'Edictum workflow approval commit state is unknown; recovery marker recorded; recovery is required before replay',
         );
         expect(beforeCommitCalls).toBe(1);
         expect(reservationPath).toBeDefined();
+
         if (reservationPath === undefined || alteredReservationBytes === undefined)
           throw new Error('commit-unknown fallback did not retain the reserved marker');
         expect(readFileSync(reservationPath, 'utf8')).toBe(alteredReservationBytes);
@@ -1321,9 +1464,11 @@ describe('configured Edictum workflow completeness', () => {
         const unknownBytes = readFileSync(unknownPath, 'utf8');
         const unknown: unknown = JSON.parse(unknownBytes);
         expect(isRecord(unknown)).toBe(true);
+
         if (!isRecord(unknown)) throw new Error('commit-unknown fallback sidecar is not a record');
         expect(unknown).toMatchObject({ status: 'commit_unknown', binding });
         let replayApplyCalls = 0;
+
         const replayFailure: unknown = await host
           .consumeApproval(binding, async () => {
             replayApplyCalls += 1;
@@ -1332,6 +1477,7 @@ describe('configured Edictum workflow completeness', () => {
             () => undefined,
             (error: unknown) => error,
           );
+
         expect(replayFailure).toMatchObject({ code: 'GAP-RTNEW-EDICTUM-COMMIT-UNKNOWN-001' });
         expect(replayApplyCalls).toBe(0);
         expect(readFileSync(unknownPath, 'utf8')).toBe(unknownBytes);
@@ -1351,6 +1497,7 @@ describe('configured Edictum workflow completeness', () => {
       let reservationPath: string | undefined;
       let alteredReservationBytes: string | undefined;
       let sidecarPath: string | undefined;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
@@ -1359,11 +1506,13 @@ describe('configured Edictum workflow completeness', () => {
         const operationBinding = operationFor(fixtureRoot);
         sessionSequence += 1;
         const approvalId = 'unrecorded-' + sessionSequence;
+
         const binding: WorkflowApprovalBinding = {
           stage_id: 'governed-write-approval',
           approval_id: approvalId,
           ...operationBinding,
         };
+
         const host = await createTestFileWorkflowHostCapability(fixtureRoot, 'human:workflow-reviewer', storeId, () => {
           beforeCommitCalls += 1;
           const emitted = emittedWorkflowMarker(storeRoot, binding);
@@ -1373,24 +1522,31 @@ describe('configured Edictum workflow completeness', () => {
           sidecarPath = emitted.path + '.commit-unknown';
           mkdirSync(sidecarPath);
         });
+
         const candidate = createConfiguredEdictumWorkflow(
           fixtureRoot,
           'commit-unknown-unrecorded-' + sessionSequence,
           host,
         );
+
         const originalRecordApproval = candidate.runtime.recordApproval.bind(candidate.runtime);
         candidate.runtime.recordApproval = async (...args) => {
           applicationCalls += 1;
+
           return originalRecordApproval(...args);
         };
+
         const approval = receipt('governed-write-approval', { approval_id: approvalId }, fixtureRoot);
         expect((await candidate.evaluate('runtime.write', operationBinding)).action).toBe('pending_approval');
+
         const failure: unknown = await candidate.approve(approval).then(
           () => undefined,
           (error: unknown) => error,
         );
+
         expect(failure).toBeInstanceOf(Error);
         expect(failure).toMatchObject({ code: 'GAP-RTNEW-EDICTUM-COMMIT-UNKNOWN-001' });
+
         if (!(failure instanceof Error)) throw new Error('unrecorded commit-unknown did not return an Error');
         expect(failure.message).toBe(
           'Edictum workflow approval commit state is unknown; durable recovery marker unavailable; recovery is required before replay',
@@ -1398,6 +1554,7 @@ describe('configured Edictum workflow completeness', () => {
         expect(beforeCommitCalls).toBe(1);
         expect(applicationCalls).toBe(1);
         expect(reservationPath).toBeDefined();
+
         if (reservationPath === undefined || alteredReservationBytes === undefined)
           throw new Error('unrecorded commit-unknown did not retain the reserved marker');
         expect(readFileSync(reservationPath, 'utf8')).toBe(alteredReservationBytes);
@@ -1417,22 +1574,28 @@ describe('configured Edictum workflow completeness', () => {
       let fixtureRoot: string | undefined;
       const storeId = 'commit-unknown-' + randomUUID();
       let beforeCommitCalls = 0;
+
       try {
         fixtureRoot = await createInitializedFixture((created) => {
           fixtureRoot = created;
         });
         const storeRoot = path.join(fixtureRoot, '.agent', 'work', 'runtime-workflow-approvals', storeId);
+
         const host = await createTestFileWorkflowHostCapability(fixtureRoot, 'human:workflow-reviewer', storeId, () => {
           beforeCommitCalls += 1;
+
           if (beforeCommitCalls === 1) throw new Error('injected final commit failure');
         });
+
         const candidate = createConfiguredEdictumWorkflow(fixtureRoot, 'commit-unknown-' + sessionSequence, host);
         sessionSequence += 1;
+
         const approval = receipt(
           'governed-write-approval',
           { approval_id: 'commit-unknown-' + sessionSequence },
           fixtureRoot,
         );
+
         expect((await candidate.evaluate('runtime.write', operationFor(fixtureRoot))).action).toBe('pending_approval');
         await Promise.resolve(
           expect(candidate.approve(approval)).rejects.toMatchObject({
@@ -1440,17 +1603,21 @@ describe('configured Edictum workflow completeness', () => {
           }),
         );
         expect(beforeCommitCalls).toBe(1);
+
         const markerRecords = readdirSync(storeRoot)
           .filter((name) => name.endsWith('.json') || name.endsWith('.commit-unknown'))
           .map((name): unknown => JSON.parse(readFileSync(path.join(storeRoot, name), 'utf8')))
           .filter(isRecord);
+
         expect(markerRecords.some((record) => record.status === 'commit_unknown')).toBe(true);
         let replayApplyCalls = 0;
+
         const binding: WorkflowApprovalBinding = {
           stage_id: approval.stage_id,
           approval_id: approval.approval_id,
           ...operationFor(fixtureRoot),
         };
+
         await Promise.resolve(
           expect(
             host.consumeApproval(binding, async () => {
@@ -1473,11 +1640,13 @@ describe('configured Edictum workflow completeness', () => {
   test('workflow proof composition is failure-atomic and single-use after success', async () => {
     const storeId = 'proof-once-' + randomUUID();
     const storeRoot = path.join(repositoryRoot, '.agent', 'work', 'runtime-workflow-approvals', storeId);
+
     const proof = createWorkflowHostAuthenticationProofForCompositionRoot(
       repositoryRoot,
       'human:workflow-reviewer',
       storeId,
     );
+
     try {
       mkdirSync(storeRoot, { recursive: true });
       const identityPath = path.join(storeRoot, '.identity.json');
@@ -1504,6 +1673,7 @@ describe('configured Edictum workflow completeness', () => {
       let bodyFailed = false;
       let bodyError: unknown;
       let bodyPassed = false;
+
       try {
         root = await createInitializedFixture((created) => {
           root = created;
@@ -1532,6 +1702,7 @@ describe('configured Edictum workflow completeness', () => {
           approval_id: 'native-host-' + randomUUID(),
           ...operationFor(root),
         };
+
         const inspect = () => inspectHostWorkspaceDatabase(root!, databaseRelativePath, workspaceId).governance;
         const before = inspect();
         let callbackCalls = 0;
@@ -1585,13 +1756,17 @@ describe('configured Edictum workflow completeness', () => {
                 closeWorkspaceDatabaseWithAdmission(database);
                 database = undefined;
               }
+
               if (!bodyPassed || root === undefined || performance.now() >= caseDeadline) {
                 if (root !== undefined) {
                   console.error('Retained failed or expired native workflow fixture root: ' + root);
                 }
+
                 return undefined;
               }
+
               rmSync(root, { recursive: true, force: true });
+
               return undefined;
             },
           ],
@@ -1601,6 +1776,7 @@ describe('configured Edictum workflow completeness', () => {
         if (root !== undefined) console.error('Retained native workflow fixture after cleanup failure: ' + root);
         throw cleanupError;
       }
+
       if (bodyFailed) throw bodyError;
     },
   );
@@ -1609,6 +1785,7 @@ describe('configured Edictum workflow completeness', () => {
       terminalPolicyDefinition(['runtime.commit'], []),
       'failed-policy-session',
     );
+
     const session = new PolicySession('failed-policy-session');
     expect(await runtime.evaluate(session, { toolName: 'runtime.commit', args: {} })).toMatchObject({
       action: 'allow',
@@ -1616,17 +1793,20 @@ describe('configured Edictum workflow completeness', () => {
     });
 
     const originalDescriptor = Object.getOwnPropertyDescriptor(Date.prototype, 'toISOString');
+
     if (typeof originalDescriptor?.value !== 'function')
       throw new Error('Date.prototype.toISOString is unavailable for the SDK failure control');
     const originalToISOString = originalDescriptor.value as (this: Date) => string;
     const injectedFailure = new Error('injected policy-step timestamp failure');
     let restored = false;
+
     const restore = () => {
       if (!restored) {
         Object.defineProperty(Date.prototype, 'toISOString', originalDescriptor);
         restored = true;
       }
     };
+
     onTestFinished(restore);
     let armed = true;
     let injectedCalls = 0;
@@ -1639,9 +1819,11 @@ describe('configured Edictum workflow completeness', () => {
           injectedCalls += 1;
           throw injectedFailure;
         }
+
         return originalToISOString.call(this);
       },
     });
+
     try {
       evaluationFailure = await runtime.evaluate(session, { toolName: 'runtime.foreign', args: {} }).then(
         () => undefined,
@@ -1654,20 +1836,26 @@ describe('configured Edictum workflow completeness', () => {
     expect(new Date(0).toISOString()).toBe('1970-01-01T00:00:00.000Z');
     expect(injectedCalls).toBe(1);
     expect(evaluationFailure).toBeInstanceOf(Error);
+
     const stateFailure: unknown = await runtime.state(session).then(
       () => undefined,
       (error: unknown) => error,
     );
+
     expect(stateFailure).toMatchObject({ message: 'governance policy snapshot is unavailable' });
+
     const recordedStagesFailure: unknown = await runtime.recordedStages(session).then(
       () => undefined,
       (error: unknown) => error,
     );
+
     expect(recordedStagesFailure).toMatchObject({ message: 'governance policy snapshot is unavailable' });
+
     const retryFailure: unknown = await runtime.evaluate(session, { toolName: 'runtime.commit', args: {} }).then(
       () => undefined,
       (error: unknown) => error,
     );
+
     expect(retryFailure).toMatchObject({ message: 'governance policy snapshot failed; session is unavailable' });
     expect(injectedCalls).toBe(1);
   });
@@ -1677,13 +1865,16 @@ describe('configured Edictum workflow completeness', () => {
       terminalPolicyDefinition(['runtime.commit'], []),
       'result-capacity-session',
     );
+
     const session = new PolicySession('result-capacity-session');
     const call = { toolName: 'runtime.commit', args: {} };
 
     expect(await runtime.recordResult(session, 'final', call, { sequence: 0 })).toEqual([]);
+
     for (let sequence = 1; sequence < 1000; sequence += 1) {
       await runtime.recordResult(session, 'final', call, { sequence });
     }
+
     const snapshot = await runtime.state(session);
     const results = snapshot.evidence.mcpResults['runtime.commit'];
     expect(Object.isFrozen(snapshot)).toBe(true);

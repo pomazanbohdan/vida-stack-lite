@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 type RecordValue = Record<string, unknown>;
+
 const maxOperations = 4096;
 const maxSerializedBytes = 4 * 1024 * 1024;
+
 const methods = new Set([
   'Database.query',
   'Database.prepare',
@@ -14,20 +16,27 @@ const methods = new Set([
   'Statement.all',
   'Statement.run',
 ]);
+
 const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
+
 const record = (value: unknown): value is RecordValue =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const text = (value: unknown): value is string => typeof value === 'string';
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
 const jsonRecord = (value: unknown, label: string): RecordValue => {
   assert(record(value), `${label} must be an object`);
+
   return value;
 };
 
 function parseArgs(argv: readonly string[]): Map<string, string> {
   const values = new Map<string, string>();
+
   for (let index = 0; index < argv.length; index++) {
     const key = argv[index];
+
     if (typeof key !== 'string' || !key.startsWith('--')) continue;
     const value = argv[index + 1];
     assert(text(value) && !value.startsWith('--'), `missing value for ${key}`);
@@ -35,12 +44,14 @@ function parseArgs(argv: readonly string[]): Map<string, string> {
     values.set(key, value);
     index++;
   }
+
   return values;
 }
 
 function payloadsById(raw: RecordValue): Map<number, Uint8Array> {
   assert(Array.isArray(raw.payloads), 'payloads must be an array');
   const payloads = new Map<number, Uint8Array>();
+
   for (const entryValue of raw.payloads) {
     const entry = jsonRecord(entryValue, 'payload');
     assert(Number.isSafeInteger(entry.payload_id) && Number(entry.payload_id) > 0, 'payload id invalid');
@@ -60,20 +71,26 @@ function payloadsById(raw: RecordValue): Map<number, Uint8Array> {
     assert(!payloads.has(Number(entry.payload_id)), 'duplicate payload id');
     payloads.set(Number(entry.payload_id), bytes);
   }
+
   assert(
     [...payloads.keys()].every((id, index) => id === index + 1),
     'payload ids are not contiguous',
   );
+
   return payloads;
 }
 
 function checkBlobRefs(value: unknown, payloads: Map<number, Uint8Array>, depth = 0): void {
   assert(depth <= 16, 'captured value nesting exceeds limit');
+
   if (Array.isArray(value)) {
     for (const entry of value) checkBlobRefs(entry, payloads, depth + 1);
+
     return;
   }
+
   if (!record(value)) return;
+
   if (value.type === 'blob') {
     assert(Number.isSafeInteger(value.ref) && typeof value.ref === 'number', 'blob reference id invalid');
     const bytes = payloads.get(value.ref as number);
@@ -82,8 +99,10 @@ function checkBlobRefs(value: unknown, payloads: Map<number, Uint8Array>, depth 
       'blob reference is missing or has wrong length',
     );
     assert(Object.keys(value).length === 3, 'blob reference has unexpected fields');
+
     return;
   }
+
   for (const child of Object.values(value)) checkBlobRefs(child, payloads, depth + 1);
 }
 
@@ -92,6 +111,7 @@ function blobBytes(value: unknown, payloads: Map<number, Uint8Array>): Uint8Arra
   assert(ref.type === 'blob' && typeof ref.ref === 'number', 'raw payload bytes must be a blob reference');
   const bytes = payloads.get(ref.ref);
   assert(bytes && ref.byte_length === bytes.byteLength, 'raw payload blob is unavailable');
+
   return bytes;
 }
 
@@ -103,16 +123,19 @@ function exactRow(value: unknown, payloads: Map<number, Uint8Array>, label: stri
   assert(sha256(row.payload) === row.digest, `${label} digest differs from raw payload`);
   const decoded: unknown = JSON.parse(row.payload);
   assert(record(decoded), `${label} payload is not an object`);
+
   return { ...row, decoded };
 }
 
 function resultRows(operation: RecordValue): unknown[] {
   if (operation.method === 'Statement.get') return operation.result === null ? [] : [operation.result];
+
   return Array.isArray(operation.result) ? operation.result : [];
 }
 
 function whereRead(operation: RecordValue, table: string, keys: readonly string[]): boolean {
   const sql = String(operation.sql).replace(/\s+/gu, ' ').trim().toLowerCase();
+
   return (
     /^select\b/u.test(sql) &&
     sql.includes(` from ${table} `) &&
@@ -131,6 +154,7 @@ function readRows(
   label: string,
 ): RecordValue[] {
   const found: RecordValue[] = [];
+
   for (const op of operations) {
     if (
       !['Statement.get', 'Statement.all'].includes(String(op.method)) ||
@@ -141,6 +165,7 @@ function readRows(
     const connectionId = String(op.connection_id);
     const connection = connections.get(connectionId);
     const identity = connection?.file_identity;
+
     if (
       !hostConnectionIds.has(connectionId) ||
       !record(identity) ||
@@ -149,6 +174,7 @@ function readRows(
       `${identity.dev}:${identity.ino}` !== hostPhysical
     )
       continue;
+
     for (const value of resultRows(op))
       found.push({
         ...exactRow(value, payloads, label),
@@ -157,16 +183,20 @@ function readRows(
         __connection_id: connectionId,
       });
   }
+
   return found;
 }
 
 function storedRowsFor(rows: RecordValue[], key: (row: RecordValue) => boolean, label: string): RecordValue {
   const matches = rows.filter(key);
   assert(matches.length > 0, `no exact ${label} read row observed`);
+
   const fingerprints = new Set(
     matches.map((row) => `${String(row.revision)}:${String(row.digest)}:${String(row.payload)}`),
   );
+
   assert(fingerprints.size === 1, `${label} read rows disagree within the child`);
+
   return matches[matches.length - 1]!;
 }
 
@@ -179,6 +209,7 @@ function assertHostIdentity(
   const identities = new Set<string>();
   const connectionIds = new Set<string>();
   let physical = '';
+
   for (const value of raw.host_opens) {
     const host = jsonRecord(value, 'Host open');
     assert(text(host.database_path) && path.isAbsolute(host.database_path), 'Host database path invalid');
@@ -202,12 +233,14 @@ function assertHostIdentity(
       'Host device/inode identity missing',
     );
     const pair = `${identity.dev}:${identity.ino}`;
+
     if (physical) assert(physical === pair, 'Host connections do not identify one physical database');
     physical = pair;
     assert(
       Array.isArray(host.stat_observations) && host.stat_observations.length === 2,
       'Host needs two stat observations',
     );
+
     for (const statValue of host.stat_observations) {
       const stat = jsonRecord(statValue, 'Host stat');
       assert(
@@ -222,17 +255,20 @@ function assertHostIdentity(
         'Host stat is not a single-link regular file',
       );
     }
+
     const pragma = host.pragma_database_list;
     assert(Array.isArray(pragma), 'Host PRAGMA database_list missing');
     const mains = pragma.filter((row: unknown): row is RecordValue => record(row) && row.name === 'main');
     assert(mains.length === 1 && mains[0]!.file === host.database_path, 'Host PRAGMA main path differs');
   }
+
   return { physical, connectionIds };
 }
 
 function checkPreparedContracts(work: RecordValue, preparedInputs: readonly RecordValue[], root: string): void {
   const contracts = jsonRecord(work.contracts, 'Work contracts');
   const binding = jsonRecord(work.binding, 'Work binding');
+
   for (const key of ['scope', 'acceptance']) {
     const ref = jsonRecord(contracts[key], `Work ${key} contract`);
     assert(text(ref.path) && digest(ref.sha256), `Work ${key} contract reference invalid`);
@@ -246,9 +282,11 @@ function checkPreparedContracts(work: RecordValue, preparedInputs: readonly Reco
         !path.isAbsolute(relativePath),
       `Work ${key} contract path escapes the project root`,
     );
+
     const matches = preparedInputs.filter(
       (row) => row.role === key && row.path === absolutePath && row.sha256 === ref.sha256,
     );
+
     assert(matches.length === 1, `Work ${key} contract does not match one parent-preparation metadata row`);
     const bindingDigest = key === 'scope' ? binding.scope_contract_digest : binding.acceptance_manifest_digest;
     assert.equal(bindingDigest, ref.sha256, `Work ${key} binding differs from its captured contract`);
@@ -274,9 +312,11 @@ function checkCurrentIntakeArtifact(
     'Observed issue intake is not the same bounded single-link file.',
   );
   assert(Array.isArray(work.artifacts), 'Work artifact list is missing from the observed SQL row.');
+
   const intakeArtifacts = work.artifacts.filter(
     (value: unknown) => record(value) && value.artifact_id === 'local-session-intake',
   );
+
   assert(intakeArtifacts.length === 1, 'Work must contain exactly one current local-session-intake artifact.');
   const artifact = jsonRecord(intakeArtifacts[0], 'Work local-session-intake artifact');
   assert(
@@ -319,8 +359,10 @@ function checkJournalCas(
     'initial Journal payload identity differs',
   );
   assert(sha256(String(initial.payload)) === initial.digest, 'initial Journal digest differs from raw payload');
+
   const sql =
     'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?';
+
   const updates = operations.filter((op) => op.method === 'Statement.run' && op.sql === sql);
   assert(updates.length > 0, 'native Journal CAS updates missing');
   assert(
@@ -331,6 +373,7 @@ function checkJournalCas(
   let currentPayload: RecordValue | null = null;
   let previous = firstState;
   const newlyIssued = new Map<string, string>();
+
   for (const op of updates) {
     assert(
       op.outcome === 'returned' && record(op.result) && op.result.changes === 1,
@@ -338,8 +381,10 @@ function checkJournalCas(
     );
     const bindings = op.arguments;
     assert(Array.isArray(bindings) && bindings.length === 8, 'Journal CAS bindings invalid');
+
     const [nextRevision, payload, nextDigest, boundWorkspace, boundWork, boundAttempt, priorRevision, priorDigest] =
       bindings as unknown[];
+
     assert(
       nextRevision === revision + 1 && priorRevision === revision && priorDigest === expectedDigest,
       'Journal CAS chain is discontinuous',
@@ -371,6 +416,7 @@ function checkJournalCas(
     );
     const oldItems = previous.items as unknown[];
     const newItems = decoded.items as unknown[];
+
     for (let index = 0; index < oldItems.length; index++) {
       const before = jsonRecord(oldItems[index], 'prior Journal item');
       const after = jsonRecord(newItems[index], 'next Journal item');
@@ -381,6 +427,7 @@ function checkJournalCas(
         'Journal issue id invalid',
       );
       const request = jsonRecord(after.request, 'Journal action request');
+
       if (before.issue_id === null && after.issue_id !== null) {
         assert(
           text(request.action_id) && readyActionIds.has(request.action_id),
@@ -393,11 +440,13 @@ function checkJournalCas(
         newlyIssued.set(request.action_id, after.issue_id);
       }
     }
+
     previous = decoded;
     currentPayload = decoded;
     revision = Number(nextRevision);
     expectedDigest = String(nextDigest);
   }
+
   const version = jsonRecord(output.state_version, 'output state_version');
   assert(
     version.revision === revision && version.digest === expectedDigest,
@@ -409,12 +458,15 @@ function checkJournalCas(
     newlyIssued.size === readyActionIds.size && [...readyActionIds].every((actionId) => newlyIssued.has(actionId)),
     'Journal CAS did not issue exactly the prepared ready wave',
   );
+
   const issued = currentPayload.items
     .map((entry) => jsonRecord(entry, 'final Journal item'))
     .filter((entry) => entry.issue_id !== null);
+
   const finalActionIds = new Set(
     issued.map((entry) => String(jsonRecord(entry.request, 'final issued request').action_id)),
   );
+
   assert(
     [...readyActionIds].every((actionId) => finalActionIds.has(actionId)),
     'Final Journal omits a newly issued ready-wave action',
@@ -425,6 +477,7 @@ function checkJournalCas(
     'CLI issued actions differ from final Journal issues',
   );
   const finalByAction = new Map<string, string>();
+
   for (const entry of issued) {
     const request = jsonRecord(entry.request, 'final issued request');
     assert(
@@ -433,6 +486,7 @@ function checkJournalCas(
     );
     finalByAction.set(request.action_id, entry.issue_id);
   }
+
   for (const value of outputIssued) {
     const action = jsonRecord(value, 'CLI issued action');
     const request = jsonRecord(action.request, 'CLI issued request');
@@ -442,7 +496,9 @@ function checkJournalCas(
     );
     finalByAction.delete(request.action_id);
   }
+
   assert(finalByAction.size === 0, 'final Journal has issues absent from CLI output');
+
   return currentPayload;
 }
 
@@ -476,11 +532,13 @@ export function validateIssueSqlConsumption(
     'SQLite operation count outside bound',
   );
   let serialized: string;
+
   try {
     serialized = JSON.stringify(raw);
   } catch {
     assert.fail('SQLite capture cannot be serialized');
   }
+
   assert(
     Buffer.byteLength(serialized!) <= maxSerializedBytes,
     'SQLite capture exceeds the shared serialized-byte bound',
@@ -494,15 +552,19 @@ export function validateIssueSqlConsumption(
       'SQLite operation envelope invalid',
     );
     assert(Array.isArray(op.arguments), 'SQLite operation arguments invalid');
+
     if (op.outcome === 'returned')
       assert(Object.hasOwn(op, 'result') && !Object.hasOwn(op, 'error'), 'returned operation lacks exclusive result');
     else assert(Object.hasOwn(op, 'error') && !Object.hasOwn(op, 'result'), 'thrown operation lacks exclusive error');
     checkBlobRefs(op.arguments, payloads);
+
     if (Object.hasOwn(op, 'result')) checkBlobRefs(op.result, payloads);
+
     if (Object.hasOwn(op, 'error')) checkBlobRefs(op.error, payloads);
   });
   assert(Array.isArray(raw.connections), 'connection list missing');
   const connections = new Map<string, RecordValue>();
+
   for (const value of raw.connections) {
     const connection = jsonRecord(value, 'connection');
     assert(
@@ -515,6 +577,7 @@ export function validateIssueSqlConsumption(
     );
     connections.set(connection.connection_id, connection);
   }
+
   assert(
     operations.every((op) => connections.has(String(op.connection_id))),
     'operation refers to an unknown connection',
@@ -542,6 +605,7 @@ export function validateIssueSqlConsumption(
     ['workspace_id', 'kind', 'id'],
     'Work',
   );
+
   const ledgerRows = readRows(
     operations,
     payloads,
@@ -552,6 +616,7 @@ export function validateIssueSqlConsumption(
     ['workspace_id', 'kind', 'id'],
     'CoordinationLedger',
   );
+
   const journalRows = readRows(
     operations,
     payloads,
@@ -562,11 +627,14 @@ export function validateIssueSqlConsumption(
     ['workspace_id', 'work_id', 'attempt'],
     'Journal',
   );
+
   const stateRows = [...workRows, ...ledgerRows];
+
   const matchingWork = storedRowsFor(
     stateRows,
     (row) => {
       const decoded = row.decoded as RecordValue;
+
       return (
         decoded.schema === 'WorkState/v1' &&
         decoded.binding !== null &&
@@ -576,6 +644,7 @@ export function validateIssueSqlConsumption(
     },
     'Work',
   );
+
   const workspaceId = String(matchingWork.workspace_id);
   const workArgs = matchingWork.__query_args;
   assert(
@@ -606,10 +675,12 @@ export function validateIssueSqlConsumption(
     stateRows,
     (row) => {
       const decoded = row.decoded as RecordValue;
+
       return decoded.schema === 'CoordinationLedger/v1' && decoded.workspace_id === workspaceId;
     },
     'CoordinationLedger',
   );
+
   const ledgerArgs = matchingLedger.__query_args;
   assert(
     Array.isArray(ledgerArgs) &&
@@ -644,6 +715,7 @@ export function validateIssueSqlConsumption(
     'current ticket claim ids are missing or repeated',
   );
   const ledgerClaims: unknown[] = coordination.claims;
+
   for (const claimId of claimIds) {
     const matches = ledgerClaims.filter((claim: unknown) => record(claim) && claim.claim_id === claimId);
     assert(matches.length === 1, 'current ticket claim does not join exactly one active ledger row');
@@ -660,6 +732,7 @@ export function validateIssueSqlConsumption(
 
   const initialRevision = Number(args.get('--expected-revision'));
   const initialDigest = args.get('--expected-digest');
+
   const initialMatches = journalRows.filter(
     (row) =>
       row.workspace_id === workspaceId &&
@@ -668,6 +741,7 @@ export function validateIssueSqlConsumption(
       row.revision === initialRevision &&
       row.digest === initialDigest,
   );
+
   assert(initialMatches.length > 0, 'no exact initial Journal version was read');
   const initialJournal = initialMatches[0]!;
   const initial = initialJournal.decoded as RecordValue;
@@ -706,6 +780,7 @@ export function validateIssueSqlConsumption(
     'prepared CLI output has no ready-wave actions',
   );
   const readyActionIds = new Set<string>();
+
   for (const value of preparedOutput.next_actions) {
     const action = jsonRecord(value, 'prepared ready-wave action');
     const request = jsonRecord(action.request, 'prepared ready-wave request');
@@ -715,8 +790,10 @@ export function validateIssueSqlConsumption(
     );
     readyActionIds.add(request.action_id);
   }
+
   assert(Array.isArray(initial.items), 'initial Journal item set missing');
   const initialReadyActionIds = new Set<string>();
+
   for (const value of initial.items) {
     const item = jsonRecord(value, 'initial ready-wave Journal item');
     const request = jsonRecord(item.request, 'initial ready-wave Journal request');
@@ -724,15 +801,18 @@ export function validateIssueSqlConsumption(
       text(request.action_id) && !initialReadyActionIds.has(request.action_id),
       'initial Journal action id missing or repeated',
     );
+
     if (item.issue_id === null) initialReadyActionIds.add(request.action_id);
     else assert(!readyActionIds.has(request.action_id), 'prepared ready wave already contains a persisted issue id');
   }
+
   assert(
     initialReadyActionIds.size === readyActionIds.size &&
       [...readyActionIds].every((actionId) => initialReadyActionIds.has(actionId)),
     'initial Journal unissued action set differs from the prepared ready wave',
   );
   assert(text(initialJournal.__connection_id), 'initial Journal Host connection id missing');
+
   const finalJournal = checkJournalCas(
     operations,
     payloads,
@@ -745,6 +825,7 @@ export function validateIssueSqlConsumption(
     initialJournal.__connection_id,
     readyActionIds,
   );
+
   assert(
     record(work.execution) && finalJournal.run_id === work.execution.run_id,
     'final Journal run does not join current Work',
