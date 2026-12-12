@@ -625,6 +625,7 @@ export function runContourProgress(
   };
 
   if (coverageRuns.length) Object.assign(summary, { coverage_runs: coverageRuns });
+
   if (testRuns.length) Object.assign(summary, { test_runs: testRuns });
 
   return JSON.stringify(summary) + '\n';

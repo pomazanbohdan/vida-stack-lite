@@ -36,22 +36,26 @@ export function sdkArtifactFixture(
     writeFileSync(destination, output.bytes);
   }
 
-  const receipt = () => ({
-    schema: identity.schema,
-    ...(identity.purpose === undefined ? {} : { purpose: identity.purpose }),
-    version: '1.2.3',
-    declared_node_engine: '24.x',
-    declaration_runtime: 'bun',
-    bun_version: Bun.version,
-    production_entrypoints: ['dist/src/index.js', 'dist/src/trusted-host.js'],
-    test_issuers_shipped: false,
-    schemas: 1,
-    inputs: [...selectedInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
-    outputs: outputs.map(({ path: file, bytes }) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
-    virtual_runtime_entry: { path: 'src/runtime.ts', sha256: 'a'.repeat(64) },
-    dependency_custody:
-      'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
-  });
+  const receipt = () => {
+    const baseReceipt: { schema: string; purpose?: string } = { schema: identity.schema };
+
+    if (identity.purpose !== undefined) Object.assign(baseReceipt, { purpose: identity.purpose });
+
+    return Object.assign(baseReceipt, {
+      version: '1.2.3',
+      declared_node_engine: '24.x',
+      declaration_runtime: 'bun',
+      bun_version: Bun.version,
+      production_entrypoints: ['dist/src/index.js', 'dist/src/trusted-host.js'],
+      test_issuers_shipped: false,
+      schemas: 1,
+      inputs: [...selectedInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
+      outputs: outputs.map(({ path: file, bytes }) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
+      virtual_runtime_entry: { path: 'src/runtime.ts', sha256: 'a'.repeat(64) },
+      dependency_custody:
+        'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
+    });
+  };
 
   const writeReceipt = (value = receipt()) => {
     mkdirSync(path.join(root, 'dist'), { recursive: true });

@@ -214,13 +214,17 @@ export function parseRuntimeCodeRebindRequest(value: unknown): RuntimeCodeRebind
 
   const variant = validateVariant(value);
 
-  return Object.freeze({
+  const result = {
     identity: parseWorkIdentity(value.identity),
     ...core,
     expectedWork: parseStateVersion(value.expectedWork),
     expectedLedger: parseStateVersion(value.expectedLedger),
     expectedJournal: parseStateVersion(value.expectedJournal),
-    ...(maintenance === undefined ? {} : { expectedMaintenanceGeneration: maintenance }),
-    ...variant,
-  });
+  };
+
+  if (maintenance !== undefined) Object.assign(result, { expectedMaintenanceGeneration: maintenance });
+
+  Object.assign(result, variant);
+
+  return Object.freeze(result);
 }

@@ -762,19 +762,22 @@ test('read-only terminal synthesis verification preserves pending and UNKNOWN pr
   for (const status of statuses) {
     const f = fixture(),
       input = captureInput(f),
-      receipt = f.store.captureHistoricalTerminalSynthesisAndRelease(input).receipt,
-      marker = {
-        schema: 'OperationReservation/v1',
-        store_id: 'vida-session-producers',
-        operation_key: 'b'.repeat(64),
-        request_digest: 'c'.repeat(64),
-        revision: 1,
-        fencing_token: randomUUID(),
-        status,
-        created_at: new Date().toISOString(),
-        ...(status === 'commit_unknown' ? { terminal_revision: 2 } : {}),
-      },
-      generation = randomUUID(),
+      receipt = f.store.captureHistoricalTerminalSynthesisAndRelease(input).receipt;
+
+    const marker = {
+      schema: 'OperationReservation/v1',
+      store_id: 'vida-session-producers',
+      operation_key: 'b'.repeat(64),
+      request_digest: 'c'.repeat(64),
+      revision: 1,
+      fencing_token: randomUUID(),
+      status,
+      created_at: new Date().toISOString(),
+    };
+
+    if (status === 'commit_unknown') Object.assign(marker, { terminal_revision: 2 });
+
+    const generation = randomUUID(),
       revision = status === 'reserved' ? 1 : 2;
 
     f.db.query('INSERT INTO agent_host_governance_stores VALUES(?,?,?,?)').run(

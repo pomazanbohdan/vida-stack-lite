@@ -898,12 +898,17 @@ for (const scenario of [
         runtimeReference = path.relative(root, path.dirname(retainedRuntimePath));
       }
 
-      const plan = {
+      const planWithRuntimeReference = {
         schema: 'VidaCrapBudgetPlan/v1',
         baseline_ref: 'b549951',
         baseline_coverage_report_ref: path.relative(root, baselinePath),
         baseline_coverage_report_sha256: sha256(baselineBytes),
-        ...(runtimeScenario ? { baseline_runtime_executable_ref: runtimeReference } : {}),
+      };
+
+      if (runtimeScenario)
+        Object.assign(planWithRuntimeReference, { baseline_runtime_executable_ref: runtimeReference });
+
+      const plan = Object.assign(planWithRuntimeReference, {
         baseline_functions:
           scenario === 'removal'
             ? []
@@ -927,7 +932,7 @@ for (const scenario of [
           scenario === 'removal' ? [{ identity: oldRow.identity, rationale: 'reviewed unit removal' }] : [],
         new_sources: file === oldFile ? [] : [{ path: file, rationale: 'reviewed unit source addition' }],
         removed_sources: file === oldFile ? [] : [{ path: oldFile, rationale: 'reviewed unit source removal' }],
-      };
+      });
 
       const planPath = path.join(root, 'unit-plan.json');
       const planBytes = JSON.stringify(plan);

@@ -996,11 +996,15 @@ describe('project context path boundary', () => {
 
     const partialConfig = loadConfigFixture({
       ...structuredClone(config),
-      projects: config.projects.map(({ path_overrides, ...entry }) =>
-        entry.project_id === projectId
-          ? entry
-          : { ...entry, ...(path_overrides === undefined ? {} : { path_overrides }) },
-      ),
+      projects: config.projects.map(({ path_overrides, ...entry }) => {
+        if (entry.project_id === projectId) return entry;
+
+        const restoredEntry: (typeof config.projects)[number] = { ...entry };
+
+        if (path_overrides !== undefined) Object.assign(restoredEntry, { path_overrides });
+
+        return restoredEntry;
+      }),
     });
 
     activeConfig = partialConfig;

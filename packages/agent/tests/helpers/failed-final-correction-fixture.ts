@@ -648,13 +648,13 @@ export async function createFailedFinalCorrectionFixture(
         summary,
         output_digest: canonicalJsonDigest(summary),
         evidence_refs: [],
-        ...(item.host_reservation
-          ? {
-              host_attempt_id: item.host_reservation.receipt.attempt.attempt_id,
-              changed_paths: [],
-            }
-          : {}),
       };
+
+      if (item.host_reservation)
+        Object.assign(observation, {
+          host_attempt_id: item.host_reservation.receipt.attempt.attempt_id,
+          changed_paths: [],
+        });
 
       if (
         item.host_reservation &&

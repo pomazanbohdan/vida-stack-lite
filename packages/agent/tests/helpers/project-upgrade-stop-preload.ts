@@ -182,29 +182,28 @@ function recordChildTiming(terminal = false): void {
   if (!terminal && now - lastTimingAt < (filesystemTimingEnabled ? 4_000 : 2_000)) return;
 
   try {
-    const line = Buffer.from(
-      JSON.stringify({
-        schema: 'ProjectUpgradeChildTiming/v1',
-        operation_id: operationId,
-        diagnostic_preload: true,
-        phase: terminal ? 'process-exit' : 'progress',
-        process_elapsed_ms: now,
-        records_before: timingRecords,
-        bytes_before: timingBytes,
-        preparations,
-        reads: childReads,
-        package_access_calls: packageAccessCalls,
-        last_package_caller: lastPackageCaller,
-        last_consumer_access: lastConsumerAccess,
-        ...(filesystemTimingEnabled
-          ? {
-              filesystem_api_scope:
-                'inclusive JS fs calls within package byte reads; native helper syscalls unobserved',
-              filesystem_api: filesystemTiming,
-            }
-          : {}),
-      }) + '\n',
-    );
+    const timingRecord = {
+      schema: 'ProjectUpgradeChildTiming/v1',
+      operation_id: operationId,
+      diagnostic_preload: true,
+      phase: terminal ? 'process-exit' : 'progress',
+      process_elapsed_ms: now,
+      records_before: timingRecords,
+      bytes_before: timingBytes,
+      preparations,
+      reads: childReads,
+      package_access_calls: packageAccessCalls,
+      last_package_caller: lastPackageCaller,
+      last_consumer_access: lastConsumerAccess,
+    };
+
+    if (filesystemTimingEnabled)
+      Object.assign(timingRecord, {
+        filesystem_api_scope: 'inclusive JS fs calls within package byte reads; native helper syscalls unobserved',
+        filesystem_api: filesystemTiming,
+      });
+
+    const line = Buffer.from(JSON.stringify(timingRecord) + '\n');
 
     if (timingBytes + line.byteLength > 40 * 1024 || timingBytes + accessEventBytes + line.byteLength > 48 * 1024 - 64)
       return;
@@ -638,12 +637,9 @@ await mock.module(fileURLToPath(new URL('../../src/config/safe-repository-access
     const context = {
       sequence,
       root: repositoryRoot === root ? 'consumer' : 'package-or-other',
-      ...(repositoryRoot === packageRoot
-        ? {
-            caller: lastPackageCaller,
-          }
-        : {}),
     };
+
+    if (repositoryRoot === packageRoot) Object.assign(context, { caller: lastPackageCaller });
 
     recordAccess({
       ...context,

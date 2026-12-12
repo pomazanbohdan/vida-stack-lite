@@ -14,24 +14,23 @@ export function captureSourceBeforeimages(reader: SourceReader, paths: readonly 
 
   const stableRead = reader.readStableBytes;
 
-  const source = snapshotDeclaredSources(
-    {
-      ...reader,
-      fileExists: (target, label) => reader.fileExists(target, label),
-      readBytes: (target, label) => {
-        const bytes = reader.readBytes(target, label);
-        retain(target, bytes);
+  const sourceReaderOptions: SourceReader = {
+    ...reader,
+    fileExists: (target, label) => reader.fileExists(target, label),
+    readBytes: (target, label) => {
+      const bytes = reader.readBytes(target, label);
+      retain(target, bytes);
 
-        return bytes;
-      },
-      ...(stableRead === undefined
-        ? {}
-        : {
-            readStableBytes: (target: string, label: string) => retain(target, stableRead.call(reader, target, label)),
-          }),
+      return bytes;
     },
-    paths,
-  );
+  };
+
+  if (stableRead !== undefined)
+    Object.assign(sourceReaderOptions, {
+      readStableBytes: (target: string, label: string) => retain(target, stableRead.call(reader, target, label)),
+    });
+
+  const source = snapshotDeclaredSources(sourceReaderOptions, paths);
 
   const beforeimages = source.entries.map((entry) => {
     const bytes = captured.get(entry.path);

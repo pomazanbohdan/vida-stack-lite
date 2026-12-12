@@ -182,7 +182,7 @@ export function mutableFrontierFixture(fixture: PrewriterConfiguredFrontierFixtu
   if (fixture.receipt.prior_ledger.operations === fixture.receipt.successor_ledger.operations)
     successorLedger.operations = priorLedger.operations;
 
-  return {
+  const mutableFixture = {
     ...fixture,
     receipt: {
       ...fixture.receipt,
@@ -190,8 +190,11 @@ export function mutableFrontierFixture(fixture: PrewriterConfiguredFrontierFixtu
       successor_ledger: successorLedger,
     },
     current: { ...fixture.current },
-    ...(fixture.prewriterBinding ? { prewriterBinding: fixture.prewriterBinding } : {}),
   };
+
+  if (fixture.prewriterBinding) Object.assign(mutableFixture, { prewriterBinding: fixture.prewriterBinding });
+
+  return mutableFixture;
 }
 
 export function normalConfigEndpointProof(request: DeliveredWorkContinuationRequest): ClosedConfigRebindProof {

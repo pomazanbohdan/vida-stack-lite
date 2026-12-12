@@ -784,24 +784,33 @@ async function compose(
   consumeWorkflowApproval: ApprovalConsumer | null = (_invocation, _action, _requestDigest, apply) => apply(),
   authenticationIntegrationsDigest: string = fixtureIntegrationsDigest(),
 ) {
-  const services = {
-    ...(attempts ? { governanceCapability: attempts.governanceCapability } : {}),
-    ...(attempts
-      ? {
-          workflowAttempts:
-            consumeWorkflowApproval === null
-              ? withoutWorkflowApproval(attempts)
-              : Object.assign(attempts, { approvalPolicy: consumeWorkflowApproval }),
-        }
-      : {}),
-    ...(migrationRebindVerifier ? { migrationRebindVerifier } : {}),
+  const unfinishedServices = {};
+
+  if (attempts) Object.assign(unfinishedServices, { governanceCapability: attempts.governanceCapability });
+
+  if (attempts)
+    Object.assign(unfinishedServices, {
+      workflowAttempts:
+        consumeWorkflowApproval === null
+          ? withoutWorkflowApproval(attempts)
+          : Object.assign(attempts, { approvalPolicy: consumeWorkflowApproval }),
+    });
+
+  if (migrationRebindVerifier) Object.assign(unfinishedServices, { migrationRebindVerifier });
+
+  Object.assign(unfinishedServices, {
     resolveWorkflowWorkItem: () => {
       resolverCalls += 1;
 
       return workItem;
     },
-    ...(validateResult ? { validateWorkflowAssignmentResult: validateResult } : {}),
-    ...(resolveContext ? { resolveWorkExecutionContext: resolveContext } : {}),
+  });
+
+  if (validateResult) Object.assign(unfinishedServices, { validateWorkflowAssignmentResult: validateResult });
+
+  if (resolveContext) Object.assign(unfinishedServices, { resolveWorkExecutionContext: resolveContext });
+
+  const services: TrustedHostServices = Object.assign(unfinishedServices, {
     resolveIdentity: () => null,
     verifyApproval: () => null,
     runtimeRevision: () => ({ sourceRevision: 'fixture-source', currentRevision: contextState.runtimeRevision }),
@@ -809,8 +818,9 @@ async function compose(
     casWriter: () => {
       throw new Error('Unit dispatch must not write source');
     },
-    ...(service ? { dispatchWorkflowAssignment: service } : {}),
-  };
+  });
+
+  if (service) Object.assign(services, { dispatchWorkflowAssignment: service });
 
   return createWorkflowUnitComposition({
     authentication: {

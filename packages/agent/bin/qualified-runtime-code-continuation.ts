@@ -382,25 +382,35 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
     ) => {
       requireStableQualifiedRequest(candidate, request, planBytes, access, relative);
 
-      const work = validateQualifiedRuntimeCodeContinuationState(candidate, host, journal),
-        initial = lineage
-          ? lineage.initial
-            ? {
-                receipt: lineage.initial,
-                frontierCodeRebind: lineage.frontier,
-                completedSourceReportRecovery: lineage.completed,
-                ...(host.runtimeCodeContinuations ? { runtimeCodeContinuations: host.runtimeCodeContinuations } : {}),
-              }
-            : null
-          : cachedInitial,
-        configured = lineage
-          ? lineage.configured
-            ? {
-                ...lineage.configured,
-                ...(host.runtimeCodeContinuations ? { runtimeCodeContinuations: host.runtimeCodeContinuations } : {}),
-              }
-            : null
-          : cachedConfigured;
+      const work = validateQualifiedRuntimeCodeContinuationState(candidate, host, journal);
+
+      let initial: InitialLineage | null;
+
+      if (lineage && lineage.initial) {
+        const initialLineage = {
+          receipt: lineage.initial,
+          frontierCodeRebind: lineage.frontier,
+          completedSourceReportRecovery: lineage.completed,
+        };
+
+        if (host.runtimeCodeContinuations)
+          Object.assign(initialLineage, { runtimeCodeContinuations: host.runtimeCodeContinuations });
+
+        initial = initialLineage;
+      } else if (lineage) initial = null;
+      else initial = cachedInitial;
+
+      let configured: ConfiguredLineage | null;
+
+      if (lineage && lineage.configured) {
+        const configuredLineage = { ...lineage.configured };
+
+        if (host.runtimeCodeContinuations)
+          Object.assign(configuredLineage, { runtimeCodeContinuations: host.runtimeCodeContinuations });
+
+        configured = configuredLineage;
+      } else if (lineage) configured = null;
+      else configured = cachedConfigured;
 
       requireContinuation(!initial || !configured, 'exact historical continuation unavailable');
       const ordinary = !initial && !configured;

@@ -644,10 +644,11 @@ test('catalog-t01-resolve-all-five-route-tiers', () => {
 
     const catalog = parsed(input);
 
-    const result = resolveExecutionRoute({
-      ...routeInput(catalog, productId),
-      ...(tier === 'explicit' ? { requested_route_id: routeId } : {}),
-    });
+    const routingInput: ValidatedRoutingInput = { ...routeInput(catalog, productId) };
+
+    if (tier === 'explicit') Object.assign(routingInput, { requested_route_id: routeId });
+
+    const result = resolveExecutionRoute(routingInput);
 
     expect([result.tier, result.route_id]).toEqual([tier, routeId]);
   }

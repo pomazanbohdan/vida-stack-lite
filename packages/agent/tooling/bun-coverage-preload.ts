@@ -426,7 +426,9 @@ if (fixtureObserver || cliObserver || preparedReadCapture) {
 
   if (fixtureObserver || cliObserver) {
     const actual = await import('node:child_process');
-    const observed = { ...fixtureObserver?.apis, ...(cliObserver ? { spawnSync: cliObserver.spawnSync } : {}) };
+    const observed = { ...fixtureObserver?.apis };
+
+    if (cliObserver) Object.assign(observed, { spawnSync: cliObserver.spawnSync });
     await mock.module('node:child_process', () => ({
       ...actual,
       ...observed,
@@ -717,33 +719,32 @@ let finalized = false;
 
 if (cliLaunch) {
   process.once('exit', (code) => {
-    writeCliCoverageReceipt(
-      cliContext,
-      cliLaunch,
-      {
-        loaded_inputs: loadedInputReceipt(),
-        ...(preparedReadCapture ? { consumed_inputs: preparedReadCapture.finish() } : {}),
-        ...(sqlCapture
-          ? {
-              consumed_sql: sqlCapture.finish(),
-              consumption_limits: {
-                max_bytes: 4 * 1024 * 1024,
-                max_operations: 4096,
-                operations: consumptionOperations,
-                bytes: consumptionBytes,
-                issues: consumptionIssues,
-              },
-            }
-          : {}),
-        external_module_inputs: [...externalModules].map(([file, sha256]) => ({ path: file, sha256 })),
-        coverage: Object.fromEntries(
-          cliCoverageFiles(cliContext, cliLaunch)
-            .filter((file) => loadedFiles.has(file))
-            .map((file) => [file, coverage[file]]),
-        ),
-      },
-      code,
-    );
+    const cliReceipt = { loaded_inputs: loadedInputReceipt() };
+
+    if (preparedReadCapture) Object.assign(cliReceipt, { consumed_inputs: preparedReadCapture.finish() });
+
+    if (sqlCapture)
+      Object.assign(cliReceipt, {
+        consumed_sql: sqlCapture.finish(),
+        consumption_limits: {
+          max_bytes: 4 * 1024 * 1024,
+          max_operations: 4096,
+          operations: consumptionOperations,
+          bytes: consumptionBytes,
+          issues: consumptionIssues,
+        },
+      });
+
+    const completedCliReceipt: Parameters<typeof writeCliCoverageReceipt>[2] = Object.assign(cliReceipt, {
+      external_module_inputs: [...externalModules].map(([file, sha256]) => ({ path: file, sha256 })),
+      coverage: Object.fromEntries(
+        cliCoverageFiles(cliContext, cliLaunch)
+          .filter((file) => loadedFiles.has(file))
+          .map((file) => [file, coverage[file]]),
+      ),
+    });
+
+    writeCliCoverageReceipt(cliContext, cliLaunch, completedCliReceipt, code);
   });
 } else if (!rejectedCliLaunch) {
   // Bun test skips process exit listeners; a preload hook runs after all files.
@@ -779,17 +780,22 @@ if (cliLaunch) {
         test_selection: manifest.test_selection,
         tool_fingerprint: manifest.tool_fingerprint,
         module_inputs: manifest.module_inputs,
-        ...(cliObserver ? { cli_children: cliObserver.finish() } : {}),
-        loaded_inputs: loadedInputReceipt(),
-        ...(fixture
-          ? {
-              published_fixture: fixture,
-              fixture_children: fixtureObserver?.finish(),
-              loaded_fixture_inputs: [...loadedFixtureInputs]
-                .map(([file, sha256]) => ({ root_id: 'published_fixture', path: file, sha256 }))
-                .sort((left, right) => left.path.localeCompare(right.path)),
-            }
-          : {}),
+      };
+
+      if (cliObserver) Object.assign(report, { cli_children: cliObserver.finish() });
+
+      Object.assign(report, { loaded_inputs: loadedInputReceipt() });
+
+      if (fixture)
+        Object.assign(report, {
+          published_fixture: fixture,
+          fixture_children: fixtureObserver?.finish(),
+          loaded_fixture_inputs: [...loadedFixtureInputs]
+            .map(([file, sha256]) => ({ root_id: 'published_fixture', path: file, sha256 }))
+            .sort((left, right) => left.path.localeCompare(right.path)),
+        });
+
+      Object.assign(report, {
         external_module_inputs: [...externalModules]
           .map(([file, sha256]) => ({ path: file, sha256, classification: 'live-generated-local-module' }))
           .sort((left, right) => left.path.localeCompare(right.path)),
@@ -797,23 +803,28 @@ if (cliLaunch) {
         active_argv: invocation?.argv ?? manifest.active_argv,
         execution_scope: manifest.execution_scope,
         runtime_executable_sha256: manifest.runtime_executable_sha256,
-        ...(observedSerialEnvironment === undefined ? {} : { environment_sha256: observedSerialEnvironment }),
-        ...(manifest.schema === 'VidaBunCoverageRun/v3'
-          ? {
-              assignment_plan_sha256: manifest.assignment_plan_sha256,
-              assigned_tests: assignedTests,
-              shard_selection_sha256: process.env.VIDA_BUN_COVERAGE_SHARD_SELECTION_SHA256,
-              cwd: process.cwd(),
-              environment_sha256: invocation?.environment_sha256,
-              output_paths_sha256:
-                invocation && coverageOutputPathsSha256ForReceipt
-                  ? coverageOutputPathsSha256ForReceipt(invocation.output_paths)
-                  : undefined,
-            }
-          : {}),
+      });
+
+      if (observedSerialEnvironment !== undefined)
+        Object.assign(report, { environment_sha256: observedSerialEnvironment });
+
+      if (manifest.schema === 'VidaBunCoverageRun/v3')
+        Object.assign(report, {
+          assignment_plan_sha256: manifest.assignment_plan_sha256,
+          assigned_tests: assignedTests,
+          shard_selection_sha256: process.env.VIDA_BUN_COVERAGE_SHARD_SELECTION_SHA256,
+          cwd: process.cwd(),
+          environment_sha256: invocation?.environment_sha256,
+          output_paths_sha256:
+            invocation && coverageOutputPathsSha256ForReceipt
+              ? coverageOutputPathsSha256ForReceipt(invocation.output_paths)
+              : undefined,
+        });
+
+      Object.assign(report, {
         sources: manifest.sources,
         coverage: Object.fromEntries([...loadedFiles].sort().map((file) => [file, coverage[file]])),
-      };
+      });
 
       writeFileSync(temporary, JSON.stringify(report) + '\n', { flag: 'wx', mode: 0o600 });
       renameSync(temporary, target);

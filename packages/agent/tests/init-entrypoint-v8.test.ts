@@ -904,27 +904,27 @@ test('public initializer reads executing-package resources through the maintaine
 
         return nativeAccess.readText.call(nativeAccess, target, label);
       },
-      ...(nativeStableRead
-        ? {
-            readStableBytes(target: string, label: string): Buffer | null {
-              expect(this === wrapped).toBe(true);
-              stableTargets.push(target);
-
-              return nativeStableRead.call(nativeAccess, target, label);
-            },
-          }
-        : {}),
-      ...(nativeVerifiedRead
-        ? {
-            readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
-              expect(this === wrapped).toBe(true);
-              verifiedTargets.push(target);
-
-              return nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
-            },
-          }
-        : {}),
     };
+
+    if (nativeStableRead)
+      Object.assign(wrapped, {
+        readStableBytes(target: string, label: string): Buffer | null {
+          expect(this === wrapped).toBe(true);
+          stableTargets.push(target);
+
+          return nativeStableRead.call(nativeAccess, target, label);
+        },
+      });
+
+    if (nativeVerifiedRead)
+      Object.assign(wrapped, {
+        readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
+          expect(this === wrapped).toBe(true);
+          verifiedTargets.push(target);
+
+          return nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
+        },
+      });
 
     return wrapped;
   });
@@ -987,15 +987,18 @@ test('public initializer does not fall back or publish when a verified package r
 
         return nativeAccess.readText.call(nativeAccess, target, label);
       },
-      ...(nativeStableRead
-        ? {
-            readStableBytes(target: string, label: string): Buffer | null {
-              stableTargets.push(target);
+    };
 
-              return nativeStableRead.call(nativeAccess, target, label);
-            },
-          }
-        : {}),
+    if (nativeStableRead)
+      Object.assign(wrapped, {
+        readStableBytes(target: string, label: string): Buffer | null {
+          stableTargets.push(target);
+
+          return nativeStableRead.call(nativeAccess, target, label);
+        },
+      });
+
+    Object.assign(wrapped, {
       readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
         expect(this === wrapped).toBe(true);
         verifiedTargets.push(target);
@@ -1014,7 +1017,7 @@ test('public initializer does not fall back or publish when a verified package r
 
         return wrapped.readBytes(target, label);
       },
-    };
+    });
 
     return wrapped;
   });

@@ -129,11 +129,15 @@ describe('AgentRuntimeConfig/v1 product model', () => {
 
       if (previous === undefined) throw new Error('Template project is missing: ' + legacyId);
 
-      return {
+      const expectedProject = {
         ...project,
         delivery_group: previous.delivery_group,
-        ...(previous.path_overrides === undefined ? {} : { path_overrides: previous.path_overrides }),
       };
+
+      if (previous.path_overrides !== undefined)
+        Object.assign(expectedProject, { path_overrides: previous.path_overrides });
+
+      return expectedProject;
     });
 
     expect(config.projects).toEqual(expectedProjects);

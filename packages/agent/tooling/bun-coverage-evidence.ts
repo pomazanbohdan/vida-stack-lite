@@ -1725,7 +1725,7 @@ async function captureQualityInputBase(
   const sourceInputs = qualityInputDigests(sources, inputBytes, inputDigests);
   const testInputs = qualityInputDigests(capturedTestInputs, inputBytes, inputDigests);
 
-  return {
+  const qualityInputCapture: QualityInputCapture = {
     sources: sourceInputs,
     testInputs,
     testInputsAll,
@@ -1734,16 +1734,23 @@ async function captureQualityInputBase(
     inputBytes,
     inputDigests,
     runtimeToolPaths: [...new Set([...capturedRuntimeTools, ...repositoryToolInputs])].sort(),
-    ...(sdkBuilderToolPaths ? { sdkBuilderToolPaths } : {}),
-    ...(sdkFormationSourcePaths ? { sdkFormationSourcePaths } : {}),
-    ...(sdkFormationSelectedInputs ? { sdkFormationSelectedInputs } : {}),
-    ...(executionImage
-      ? { executionImageToolPaths: [...maintainedSources, ...executionImageConfigInputs, ...semanticToolInputs] }
-      : {}),
-    ...(selectionMode === 'published-baseline-bun-native'
-      ? { publishedContract: capturePublishedBaselineContract(root) }
-      : {}),
   };
+
+  if (sdkBuilderToolPaths) Object.assign(qualityInputCapture, { sdkBuilderToolPaths });
+
+  if (sdkFormationSourcePaths) Object.assign(qualityInputCapture, { sdkFormationSourcePaths });
+
+  if (sdkFormationSelectedInputs) Object.assign(qualityInputCapture, { sdkFormationSelectedInputs });
+
+  if (executionImage)
+    Object.assign(qualityInputCapture, {
+      executionImageToolPaths: [...maintainedSources, ...executionImageConfigInputs, ...semanticToolInputs],
+    });
+
+  if (selectionMode === 'published-baseline-bun-native')
+    Object.assign(qualityInputCapture, { publishedContract: capturePublishedBaselineContract(root) });
+
+  return qualityInputCapture;
 }
 
 function qualityInputDigests(
@@ -2126,8 +2133,9 @@ export function qualityFingerprint(
     sources: inputs.source_fingerprint,
     tests: inputs.test_fingerprint,
     tooling: inputs.tool_fingerprint,
-    ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
   };
+
+  if (perTestCapture !== undefined) Object.assign(fingerprintPayload, { per_test_capture: perTestCapture });
 
   const fingerprintJson = canonicalJson(fingerprintPayload);
 

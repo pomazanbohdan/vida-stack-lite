@@ -1413,24 +1413,28 @@ function correctiveSettledFixture(
           output_digest: canonicalJsonDigest(summary),
           evidence_refs:
             action.stage_kind === 'develop' ? originalSource.observation!.evidence_refs : body.evidence_refs,
-          ...(action.stage_kind === 'develop' ? { host_attempt_id: reboundSourceAttemptId, changed_paths } : {}),
         };
 
-        if (action.stage_kind === 'develop') sourceObservation = observation;
+        if (action.stage_kind === 'develop') {
+          Object.assign(observation, { host_attempt_id: reboundSourceAttemptId, changed_paths });
+          sourceObservation = observation;
+        }
 
-        return {
+        const ledgerItem = {
           request,
           issue_id,
           observation,
-          ...(action.stage_kind === 'develop'
-            ? {
-                host_reservation: rebindReservation(
-                  originalSource.host_reservation,
-                  reboundSourceAttemptId,
-                ) as typeof originalSource.host_reservation,
-              }
-            : {}),
         };
+
+        if (action.stage_kind === 'develop')
+          Object.assign(ledgerItem, {
+            host_reservation: rebindReservation(
+              originalSource.host_reservation,
+              reboundSourceAttemptId,
+            ) as typeof originalSource.host_reservation,
+          });
+
+        return ledgerItem;
       });
 
       const id = 'wave-' + wave;

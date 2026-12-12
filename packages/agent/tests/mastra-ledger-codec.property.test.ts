@@ -38,7 +38,7 @@ const model = fc.record({
 type Model = typeof model extends Arbitrary<infer Value> ? Value : never;
 
 function inputFor(value: Model) {
-  return {
+  const result = {
     schema: 'MastraSessionLedger/v1' as const,
     workspace_id: value.workspace,
     work_id: value.work,
@@ -47,14 +47,19 @@ function inputFor(value: Model) {
     step_id: value.step,
     items: [] as unknown[],
     completed: value.waves.map((step) => ({ step_id: step, items: [] as unknown[] })),
-    ...(value.correctivePresent ? { corrective_execution: null } : {}),
-    ...(value.sourcePresent ? { source_scope: null } : {}),
-    ...(value.exposure === undefined ? {} : { research_wave_exposure: value.exposure }),
   };
+
+  if (value.correctivePresent) Object.assign(result, { corrective_execution: null });
+
+  if (value.sourcePresent) Object.assign(result, { source_scope: null });
+
+  if (value.exposure !== undefined) Object.assign(result, { research_wave_exposure: value.exposure });
+
+  return result;
 }
 
 function expectedFor(value: Model): MastraSessionLedgerState {
-  return {
+  const result: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: value.workspace,
     work_id: value.work,
@@ -63,10 +68,15 @@ function expectedFor(value: Model): MastraSessionLedgerState {
     step_id: value.step,
     items: [],
     completed: value.waves.map((step_id) => ({ step_id, items: [] })),
-    ...(value.correctivePresent ? { corrective_execution: null } : {}),
-    ...(value.sourcePresent ? { source_scope: null } : {}),
-    ...(value.exposure === undefined ? {} : { research_wave_exposure: value.exposure }),
   };
+
+  if (value.correctivePresent) Object.assign(result, { corrective_execution: null });
+
+  if (value.sourcePresent) Object.assign(result, { source_scope: null });
+
+  if (value.exposure !== undefined) Object.assign(result, { research_wave_exposure: value.exposure });
+
+  return result;
 }
 
 function parameters(scenario: string, seed: number) {
@@ -80,11 +90,11 @@ function parameters(scenario: string, seed: number) {
   if (replayScenario !== undefined && !['roundtrip', 'shape', 'attempt'].includes(replayScenario))
     throw new Error('Unknown codec property replay scenario.');
 
-  return {
-    seed,
-    numRuns: 128,
-    ...(replayScenario === scenario && replayPath !== undefined ? { path: replayPath } : {}),
-  };
+  const result: { seed: number; numRuns: number; path?: string } = { seed, numRuns: 128 };
+
+  if (replayScenario === scenario && replayPath !== undefined) Object.assign(result, { path: replayPath });
+
+  return result;
 }
 
 test('ledger codec property: roundtrip preserves independent projection, presence and detached frozen data', () => {

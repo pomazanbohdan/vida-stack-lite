@@ -47,12 +47,14 @@ export async function publishCampaignProgress(
   let published = false;
 
   try {
-    await runContourProgressWithNative(args, packageRoot, {
+    const nativeOptions = {
       onPublished: () => {
         published = true;
       },
-      ...(writeOutput ? { writeOutput } : {}),
-    });
+    };
+
+    if (writeOutput) Object.assign(nativeOptions, { writeOutput });
+    await runContourProgressWithNative(args, packageRoot, nativeOptions);
 
     return null;
   } catch (error) {
@@ -520,28 +522,36 @@ export function isolatedCommand(
     for (const name of ['home', 'cache', 'config']) mkdirSync(path.join(scratch, name));
   }
 
-  return {
-    temporary,
-    ...(runtimeRoot
-      ? {
-          native_status_file: `${directory}.namespace-status.jsonl`,
-          runtime_root: {
-            root: runtimeRoot.root,
-            manifest_file: runtimeRoot.manifest_file,
-            manifest_sha256: runtimeRoot.manifest_sha256,
-            dependency_root: runtimeRoot.dependency_root,
-          },
-        }
-      : {}),
-    environment: {
-      TMPDIR: '/tmp',
-      BUN_TMPDIR: '/tmp',
-      BUN_INSTALL_CACHE_DIR: '/tmp/bun-install-cache',
-      ...(runtimeRoot ? { HOME: '/tmp/home', XDG_CACHE_HOME: '/tmp/cache', XDG_CONFIG_HOME: '/tmp/config' } : {}),
-      ...(image
-        ? { VIDA_QUALITY_IMAGE_MANIFEST: image.manifest_file, VIDA_QUALITY_IMAGE_SHA256: image.manifest_sha256 }
-        : {}),
-    },
+  const isolatedResult = { temporary };
+
+  if (runtimeRoot)
+    Object.assign(isolatedResult, {
+      native_status_file: `${directory}.namespace-status.jsonl`,
+      runtime_root: {
+        root: runtimeRoot.root,
+        manifest_file: runtimeRoot.manifest_file,
+        manifest_sha256: runtimeRoot.manifest_sha256,
+        dependency_root: runtimeRoot.dependency_root,
+      },
+    });
+
+  const environment: NodeJS.ProcessEnv = {
+    TMPDIR: '/tmp',
+    BUN_TMPDIR: '/tmp',
+    BUN_INSTALL_CACHE_DIR: '/tmp/bun-install-cache',
+  };
+
+  if (runtimeRoot)
+    Object.assign(environment, { HOME: '/tmp/home', XDG_CACHE_HOME: '/tmp/cache', XDG_CONFIG_HOME: '/tmp/config' });
+
+  if (image)
+    Object.assign(environment, {
+      VIDA_QUALITY_IMAGE_MANIFEST: image.manifest_file,
+      VIDA_QUALITY_IMAGE_SHA256: image.manifest_sha256,
+    });
+
+  return Object.assign(isolatedResult, {
+    environment,
     scratch_storage: scratchStorage,
     command: [
       tools.tini,
@@ -587,7 +597,7 @@ export function isolatedCommand(
       '--no-install',
       ...args,
     ],
-  };
+  });
 }
 
 async function main(): Promise<void> {
@@ -673,8 +683,9 @@ async function main(): Promise<void> {
       : 'all executable contours, or those without a compatible same-commit local triple; no global freshness claim',
     partitions,
     coverage_deadline_ms: 330_000,
-    ...(options.coverageOnly ? {} : { mutation_deadline_ms: mutationLimits.partitionMs + 30_000 }),
   };
+
+  if (!options.coverageOnly) Object.assign(plan, { mutation_deadline_ms: mutationLimits.partitionMs + 30_000 });
 
   if (options.plan) {
     process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
@@ -855,8 +866,9 @@ async function main(): Promise<void> {
         const laneEnvironment = {
           ...isolated.environment,
           ...frozenEnvironment,
-          ...(lane === 'frozen-crap' && coverage ? { VIDA_BUN_COVERAGE_REPORT: coverage } : {}),
         };
+
+        if (lane === 'frozen-crap' && coverage) Object.assign(laneEnvironment, { VIDA_BUN_COVERAGE_REPORT: coverage });
 
         writeRecord(stageDirectory, 'launch.json', {
           source_commit: commit,
@@ -891,15 +903,17 @@ async function main(): Promise<void> {
           imageFailure = { error };
         }
 
-        writeRecord(stageDirectory, 'execution.json', {
+        const executionRecord = {
           result: child,
           elapsed_ms: performance.now() - started,
           boot,
           boot_after: bootAfter,
           execution_image: image,
           image_inputs_unchanged: imageFailure === undefined,
-          ...(imageFailure === undefined ? {} : { image_error: String(imageFailure.error) }),
-        });
+        };
+
+        if (imageFailure !== undefined) Object.assign(executionRecord, { image_error: String(imageFailure.error) });
+        writeRecord(stageDirectory, 'execution.json', executionRecord);
         assertCleanCommit(commit);
 
         if (imageFailure !== undefined)

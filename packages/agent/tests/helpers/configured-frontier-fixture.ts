@@ -244,17 +244,22 @@ export function configuredFrontierRepairFixture(
     ? prewriterProjectionFixture(runtime.config, runtime.root, runtime.workspaceId, packet)
     : null;
 
-  const base = requestFixture(
-    prewriter
-      ? {
-          targetConfigDigest: runtimeConfigDigest(runtime.config),
-          workspaceId: runtime.workspaceId,
-          ...(packet ? { priorConfigDigest: packet.host.work.binding.config_digest } : {}),
-          integrationsDigest: loadProjectSetContext(runtime.root, runtime.config, 'vida-agent', ['agent'])
-            .integrations_digest,
-        }
-      : {},
-  );
+  const prewriterRequestOptions: NonNullable<Parameters<typeof requestFixture>[0]> = {};
+
+  if (prewriter) {
+    Object.assign(prewriterRequestOptions, {
+      targetConfigDigest: runtimeConfigDigest(runtime.config),
+      workspaceId: runtime.workspaceId,
+    });
+
+    if (packet) Object.assign(prewriterRequestOptions, { priorConfigDigest: packet.host.work.binding.config_digest });
+    Object.assign(prewriterRequestOptions, {
+      integrationsDigest: loadProjectSetContext(runtime.root, runtime.config, 'vida-agent', ['agent'])
+        .integrations_digest,
+    });
+  }
+
+  const base = requestFixture(prewriterRequestOptions);
 
   const requestBase = packet
     ? {
@@ -351,8 +356,23 @@ export function configuredFrontierRepairFixture(
       work_source_revision: source.digest,
       ...packet?.host.work.binding,
       project_ids: [...(packet?.host.work.binding.project_ids ?? requestBase.identity.project_ids)],
-    } satisfies WorkState['binding'],
-    priorWork = hostWorkStateFixture({
+    } satisfies WorkState['binding'];
+
+  const priorLifecycle: WorkState['lifecycle'] = { ...lifecycleFor(priorBinding, 10) };
+
+  if (packet) Object.assign(priorLifecycle, { risk: packet.host.work.lifecycle.risk });
+
+  const priorLifecycleWithScope: WorkState['lifecycle'] = Object.assign(priorLifecycle, {
+    scope: {
+      scope_id: priorBinding.scope_id,
+      allowed_paths: source.entries.map((entry) => entry.path),
+      fingerprint_paths: source.entries.map((entry) => entry.path),
+      implementation_paths: priorBinding.implementation_paths,
+      documentation_paths: [],
+    },
+  });
+
+  const priorWork = hostWorkStateFixture({
       identity: fixtureIdentity,
       workspaceId: runtime.workspaceId,
       revision: 10,
@@ -381,17 +401,7 @@ export function configuredFrontierRepairFixture(
         phase: priorPhase,
         assignment_attempts: [],
       },
-      lifecycle: {
-        ...lifecycleFor(priorBinding, 10),
-        ...(packet ? { risk: packet.host.work.lifecycle.risk } : {}),
-        scope: {
-          scope_id: priorBinding.scope_id,
-          allowed_paths: source.entries.map((entry) => entry.path),
-          fingerprint_paths: source.entries.map((entry) => entry.path),
-          implementation_paths: priorBinding.implementation_paths,
-          documentation_paths: [],
-        },
-      },
+      lifecycle: priorLifecycleWithScope,
       artifacts: packet?.host.work.artifacts ?? [],
     }),
     resources = [

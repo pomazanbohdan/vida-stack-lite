@@ -251,10 +251,17 @@ function sourcePreflightContinuation(store: HostStateStore, identity: WorkIdenti
 }
 
 function sourcePreflightContinuationHistory(view: InitialSourceContinuationLineageView) {
-  return {
-    ...(view.runtimeCodeContinuations ? { runtimeCodeContinuations: view.runtimeCodeContinuations } : {}),
-    ...(view.bindingCheckpoint ? { bindingCheckpoint: view.bindingCheckpoint } : {}),
-  };
+  const continuationHistory: Pick<
+    InitialSourceContinuationLineageView,
+    'runtimeCodeContinuations' | 'bindingCheckpoint'
+  > = {};
+
+  if (view.runtimeCodeContinuations)
+    Object.assign(continuationHistory, { runtimeCodeContinuations: view.runtimeCodeContinuations });
+
+  if (view.bindingCheckpoint) Object.assign(continuationHistory, { bindingCheckpoint: view.bindingCheckpoint });
+
+  return continuationHistory;
 }
 
 function sourcePreflightContinuationDigest(view: ReturnType<typeof sourcePreflightContinuation>): string {
@@ -2404,18 +2411,22 @@ export class MastraSessionLedger {
       });
 
       const { research_wave_exposure: _priorExposure, ...retained } = state;
+      const nextState = { ...retained };
 
-      return {
-        ...retained,
-        ...(containsResearch ? { research_wave_exposure: 'preparing' as const } : {}),
-        items: state.items.map((item) => ({
-          ...item,
-          issue_id: randomUUID(),
-          ...(reservations[item.request.action_id] === undefined
-            ? {}
-            : { host_reservation: reservations[item.request.action_id] }),
-        })),
-      };
+      if (containsResearch) Object.assign(nextState, { research_wave_exposure: 'preparing' as const });
+
+      const updatedState: MastraSessionLedgerState = Object.assign(nextState, {
+        items: state.items.map((item) => {
+          const issuedItem: MastraLedgerItem = { ...item, issue_id: randomUUID() };
+
+          if (reservations[item.request.action_id] !== undefined)
+            Object.assign(issuedItem, { host_reservation: reservations[item.request.action_id] });
+
+          return issuedItem;
+        }),
+      });
+
+      return updatedState;
     });
   }
 
@@ -2695,13 +2706,18 @@ export class MastraSessionLedger {
         'Mastra session tool call reference was replayed outside an allowed read-only slot batch',
       );
 
-      return {
-        ...state,
-        ...(item.host_reservation && observation.status === 'reported_complete' ? { source_scope: sourceScope } : {}),
+      const nextState: MastraSessionLedgerState = { ...state };
+
+      if (item.host_reservation && observation.status === 'reported_complete')
+        Object.assign(nextState, { source_scope: sourceScope });
+
+      const updatedState: MastraSessionLedgerState = Object.assign(nextState, {
         items: state.items.map((entry) =>
           entry.request.action_id === observation.action_id ? { ...entry, observation } : entry,
         ),
-      };
+      });
+
+      return updatedState;
     };
 
     if (issued?.host_reservation && observation.status === 'reported_complete') {
@@ -2727,13 +2743,17 @@ export class MastraSessionLedger {
             this.hostState.readCurrentTaskSourceBinding(hostIdentity, hostLease.thread_id, attempt)?.source_root,
           );
 
-      this.hostState.commitCompletedSourceReport({
+      const completedSourceReportInput = {
         identity: hostIdentity,
         attempt,
         expectedJournal: expected,
         actionId: observation.action_id,
         nextJournal: next,
-        ...(splitBinding ? { taskSourceBinding: splitBinding } : {}),
+      };
+
+      if (splitBinding) Object.assign(completedSourceReportInput, { taskSourceBinding: splitBinding });
+
+      const completedSourceReportInputWithVerification = Object.assign(completedSourceReportInput, {
         verifyCurrent: () => {
           this.#assertWorkingGeneration();
           this.#assertFreshConfig();
@@ -2749,6 +2769,8 @@ export class MastraSessionLedger {
             );
         },
       });
+
+      this.hostState.commitCompletedSourceReport(completedSourceReportInputWithVerification);
 
       return this.#read(workId, attempt)!;
     }

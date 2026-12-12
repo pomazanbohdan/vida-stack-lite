@@ -138,7 +138,7 @@ function makeTimingRecord(
   const error = result.error as NodeJS.ErrnoException | undefined;
   const unknown = isUnknownSynchronousChild(result);
 
-  return {
+  const timingRecord: Record<string, unknown> = {
     schema: 'PrivatePublicCliFixtureTiming/v1',
     operation: operationFor(args),
     args_shape: args.map((argument) => (argument.startsWith('--') ? argument : '<value>')),
@@ -154,8 +154,11 @@ function makeTimingRecord(
       .slice(-4096)
       .split(/\r?\n/u)
       .filter((line) => line.startsWith('runtime call:')),
-    ...(unknown ? { retained_fixture_root: fixtureRoot } : {}),
   };
+
+  if (unknown) Object.assign(timingRecord, { retained_fixture_root: fixtureRoot });
+
+  return timingRecord;
 }
 
 /** A real pinned Bun child with private per-invocation timing evidence for this fixture only. */
@@ -237,8 +240,9 @@ export function createNativeTsPublicCliFixtureRunner(options: PublicCliFixtureRu
         signal: observed.signal,
         stdout: observed.stdout.toString('utf8'),
         stderr: observed.stderr.toString('utf8'),
-        ...(error ? { error } : {}),
       };
+
+      if (error) Object.assign(result, { error });
 
       record(args, result, startedAt, startedNs, {
         timeout_ms: timeoutMs,

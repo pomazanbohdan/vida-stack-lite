@@ -173,17 +173,18 @@ async function correctiveFixture(testerPass: boolean) {
         summary,
         output_digest: canonicalJsonDigest(summary),
         evidence_refs: action.stage_kind === 'develop' ? originalSource.observation!.evidence_refs : body.evidence_refs,
-        ...(action.stage_kind === 'develop' ? { host_attempt_id, changed_paths } : {}),
       };
+
+      if (action.stage_kind === 'develop') Object.assign(observation, { host_attempt_id, changed_paths });
 
       if (action.stage_kind === 'develop') sourceObservation = observation;
 
-      return {
-        request,
-        issue_id,
-        observation,
-        ...(action.stage_kind === 'develop' ? { host_reservation: originalSource.host_reservation } : {}),
-      };
+      const ledgerItem = { request, issue_id, observation };
+
+      if (action.stage_kind === 'develop')
+        Object.assign(ledgerItem, { host_reservation: originalSource.host_reservation });
+
+      return ledgerItem;
     });
 
     const id = 'wave-' + wave;
@@ -272,17 +273,21 @@ async function correctiveFixture(testerPass: boolean) {
   const native = new Database(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'), { strict: true });
 
   try {
-    native.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))').run(
-      work.binding.workflow_id,
-      engineId,
-      json({
-        runId: engineId,
-        status: testerPass ? 'success' : 'suspended',
-        context: engineContext,
-        ...(testerPass ? { result: prior } : {}),
-        suspendedPaths: step ? { [step]: [waves.length - 1] } : {},
-      }),
-    );
+    const workflowSnapshotPayload = {
+      runId: engineId,
+      status: testerPass ? 'success' : 'suspended',
+      context: engineContext,
+    };
+
+    if (testerPass) Object.assign(workflowSnapshotPayload, { result: prior });
+
+    Object.assign(workflowSnapshotPayload, {
+      suspendedPaths: step ? { [step]: [waves.length - 1] } : {},
+    });
+
+    native
+      .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))')
+      .run(work.binding.workflow_id, engineId, json(workflowSnapshotPayload));
   } finally {
     native.close();
   }

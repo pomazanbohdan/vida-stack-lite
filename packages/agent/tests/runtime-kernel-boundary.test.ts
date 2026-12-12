@@ -367,12 +367,16 @@ function trustedHostCapability(input: TrustedHostCompositionInput, permitReserva
         current.revision !== reservation.revision
       )
         throw new Error('test reservation fencing or revision mismatch');
-      reservations.set(reservation.operation_key, {
+
+      const updatedReservation: OperationReservation = {
         ...current,
         status,
         terminal_revision: current.revision + 1,
-        ...(resultDigest === undefined ? {} : { result_digest: resultDigest }),
-      });
+      };
+
+      if (resultDigest !== undefined) Object.assign(updatedReservation, { result_digest: resultDigest });
+
+      reservations.set(reservation.operation_key, updatedReservation);
     },
     consumeApproval: async () => undefined,
   });

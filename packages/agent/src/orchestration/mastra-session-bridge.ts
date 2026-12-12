@@ -240,11 +240,11 @@ export class MastraSessionBridge {
     this.#storage = storage;
     this.#context = structuredClone(context);
     this.#runId = runId;
-    this.#binding = {
-      ...structuredClone({ repositoryRoot, selection, context, workflowId, runId }),
-      ...(lifecycleRisk === undefined ? {} : { lifecycleRisk }),
-      config,
-    };
+    const binding = { ...structuredClone({ repositoryRoot, selection, context, workflowId, runId }) };
+
+    if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
+
+    this.#binding = Object.assign(binding, { config });
     this.#ledger = ledger;
     this.#projectIds = [...projectIds];
     this.#correctiveExecution = correctiveExecution ? structuredClone(correctiveExecution) : undefined;
@@ -410,8 +410,9 @@ export class MastraSessionBridge {
         context,
         workflowId,
         runId,
-        ...(lifecycleRisk === undefined ? {} : { lifecycleRisk }),
       };
+
+      if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
 
       const preflight = readConfiguredContinuationSessionEngineSnapshot(
         binding,
@@ -501,8 +502,8 @@ export class MastraSessionBridge {
             const actions = actionProjector.actionsForWave(context, waveIndex, [], correctiveExecution);
             requireBridge(actions.length > 0, 'Mastra wave has no executable assignments');
 
-            const requests = actions.map((action) =>
-              buildSessionBridgeRequest({
+            const requests = actions.map((action) => {
+              const requestArgs = {
                 runId,
                 workflowId,
                 configDigest,
@@ -517,9 +518,12 @@ export class MastraSessionBridge {
                   context,
                 ),
                 priorResults: inputData.observations,
-                ...(correctiveExecution ? { correctiveExecution } : {}),
-              }),
-            );
+              };
+
+              if (correctiveExecution) Object.assign(requestArgs, { correctiveExecution });
+
+              return buildSessionBridgeRequest(requestArgs);
+            });
 
             if (!resumeData) return await suspend({ requests });
             const expected = new Set(requests.map((request) => request.action_id));
@@ -577,8 +581,9 @@ export class MastraSessionBridge {
         context,
         workflowId,
         runId,
-        ...(lifecycleRisk === undefined ? {} : { lifecycleRisk }),
       };
+
+      if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
 
       requireBridge(currentIdentity, 'initial-source current ProjectContext identity is missing');
       const currentHost = ledger.hostState.readHostStateSnapshot(currentIdentity);
@@ -747,13 +752,16 @@ export class MastraSessionBridge {
 
     if (this.#initialSourceContinuation) this.#readInitialSourceContinuationView();
 
-    return this.#ledger.beginSessionProducer({
+    const producerArgs = {
       ...this.#binding,
       projectIds: this.#projectIds,
       phase,
       sourceScope,
-      ...(resumeIntent ? { resumeIntent } : {}),
-    });
+    };
+
+    if (resumeIntent) Object.assign(producerArgs, { resumeIntent });
+
+    return this.#ledger.beginSessionProducer(producerArgs);
   }
 
   #readInitialSourceContinuationView(): SessionBridgeSnapshot {

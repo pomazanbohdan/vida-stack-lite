@@ -1727,12 +1727,13 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
           return new Response(null, { status: 302, headers: { location: storageUrl } });
         storageCalls++;
 
+        const responseHeaders: Record<string, string> = { 'content-range': entry.contentRange };
+
+        if (entry.encoding !== null) Object.assign(responseHeaders, { 'content-encoding': entry.encoding });
+
         return new Response(entry.body, {
           status: 206,
-          headers: {
-            'content-range': entry.contentRange,
-            ...(entry.encoding === null ? {} : { 'content-encoding': entry.encoding }),
-          },
+          headers: responseHeaders,
         });
       });
 

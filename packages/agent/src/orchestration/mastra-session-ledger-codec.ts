@@ -99,20 +99,22 @@ function parseLedgerItem(value: unknown): MastraLedgerItem {
   const observation: SessionBridgeObservation | null =
     value.observation === null ? null : parseSessionBridgeObservation(value.observation);
 
-  return {
+  const result: MastraLedgerItem = {
     request,
     issue_id: issueId,
     observation,
-    ...(Object.hasOwn(value, 'host_reservation')
-      ? { host_reservation: parseWorkflowSessionReservationData(value.host_reservation) }
-      : {}),
-    ...(Object.hasOwn(value, 'research_activation')
-      ? { research_activation: parseResearchActivation(value.research_activation) }
-      : {}),
-    ...(Object.hasOwn(value, 'research_normalization')
-      ? { research_normalization: validateObservedResearchRecordPlan(value.research_normalization) }
-      : {}),
   };
+
+  if (Object.hasOwn(value, 'host_reservation'))
+    Object.assign(result, { host_reservation: parseWorkflowSessionReservationData(value.host_reservation) });
+
+  if (Object.hasOwn(value, 'research_activation'))
+    Object.assign(result, { research_activation: parseResearchActivation(value.research_activation) });
+
+  if (Object.hasOwn(value, 'research_normalization'))
+    Object.assign(result, { research_normalization: validateObservedResearchRecordPlan(value.research_normalization) });
+
+  return result;
 }
 
 function parseCompletedWave(value: unknown): MastraSessionLedgerState['completed'][number] {
@@ -140,7 +142,7 @@ function parseCompletedWaves(value: unknown): MastraSessionLedgerState['complete
 function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerState {
   if (value.schema !== 'MastraSessionLedger/v1') throw new Error('Mastra session ledger schema is invalid');
 
-  return {
+  const result: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: parseJsonString(value.workspace_id, 'Mastra session workspace id'),
     work_id: parseJsonString(value.work_id, 'Mastra session work id'),
@@ -149,14 +151,18 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
     step_id: parseStepId(value.step_id),
     items: parseLedgerItems(value.items),
     completed: parseCompletedWaves(value.completed),
-    ...(Object.hasOwn(value, 'corrective_execution')
-      ? { corrective_execution: parseCorrectiveExecution(value.corrective_execution) }
-      : {}),
-    ...(Object.hasOwn(value, 'source_scope') ? { source_scope: parseSourceScope(value.source_scope) } : {}),
-    ...(Object.hasOwn(value, 'research_wave_exposure')
-      ? { research_wave_exposure: parseExposure(value.research_wave_exposure) }
-      : {}),
   };
+
+  if (Object.hasOwn(value, 'corrective_execution'))
+    Object.assign(result, { corrective_execution: parseCorrectiveExecution(value.corrective_execution) });
+
+  if (Object.hasOwn(value, 'source_scope'))
+    Object.assign(result, { source_scope: parseSourceScope(value.source_scope) });
+
+  if (Object.hasOwn(value, 'research_wave_exposure'))
+    Object.assign(result, { research_wave_exposure: parseExposure(value.research_wave_exposure) });
+
+  return result;
 }
 
 function deepFreezeClone<T>(value: T): T {

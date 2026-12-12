@@ -4081,11 +4081,15 @@ async function sealedRetargetFixture(withSdkProducer = false) {
   const maintained: unknown = JSON.parse(read(sourceRoot, 'packages/agent/package.json').toString());
   const declared: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString());
   assert.ok(isFixtureRecord(maintained) && isFixtureRecord(maintained.dependencies) && isFixtureRecord(declared));
-  write(value.root, 'packages/agent/package.json', {
-    ...declared,
-    ...(withSdkProducer ? { engines: { bun: '1.4.2', npm: '10.x', node: '22.0.0' }, scripts: {} } : {}),
+  const declaredPackageJson = { ...declared };
+
+  if (withSdkProducer)
+    Object.assign(declaredPackageJson, { engines: { bun: '1.4.2', npm: '10.x', node: '22.0.0' }, scripts: {} });
+
+  Object.assign(declaredPackageJson, {
     dependencies: { '@openclaw/fs-safe': maintained.dependencies['@openclaw/fs-safe'] },
   });
+  write(value.root, 'packages/agent/package.json', declaredPackageJson);
   write(value.root, 'packages/agent/bun.lock', read(sourceRoot, 'packages/agent/bun.lock'));
   const journalBytes = read(value.root, folder + '/release.json');
   const testsBytes = read(value.root, folder + '/tests.json');
@@ -5499,12 +5503,12 @@ async function withPairProvider(
         if (suffix === '/actions/runs/123/attempts/1') {
           counts.producerRun++;
 
-          return Response.json({
-            ...baseRun,
-            run_attempt: 1,
-            conclusion: 'failure',
-            ...(variant === 'run-drift' && counts.producerRun === 2 ? { head_sha: 'e'.repeat(40) } : {}),
-          });
+          const producerRunResponse = { ...baseRun, run_attempt: 1, conclusion: 'failure' };
+
+          if (variant === 'run-drift' && counts.producerRun === 2)
+            Object.assign(producerRunResponse, { head_sha: 'e'.repeat(40) });
+
+          return Response.json(producerRunResponse);
         }
 
         if (suffix.includes('/contents/')) {
@@ -8505,13 +8509,16 @@ function captureTargetFixtureInputs(root: string) {
   const manifest = JSON.parse(readMember('package.json').toString('utf8')) as object;
   const inputs = [...buildInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha(bytes) }));
 
-  const members = {
-    'package/package.json': json(manifest),
-    ...(existsSync(path.join(root, 'packages/agent/lib.js')) ? { 'package/lib.js': readMember('lib.js') } : {}),
+  const members: Record<string, Buffer | string> = { 'package/package.json': json(manifest) };
+
+  if (existsSync(path.join(root, 'packages/agent/lib.js')))
+    Object.assign(members, { 'package/lib.js': readMember('lib.js') });
+
+  Object.assign(members, {
     'package/dist/src/index.d.ts': readMember('dist/src/index.d.ts'),
     'package/dist/src/trusted-host.d.ts': readMember('dist/src/trusted-host.d.ts'),
     ...Object.fromEntries([...buildInputs].map(([file, bytes]) => ['package/' + file, bytes])),
-  };
+  });
 
   return { inputs, members, pin: readMember('.bun-version').toString('utf8').trim() };
 }

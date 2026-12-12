@@ -1122,13 +1122,17 @@ function preparedForOperation(operation: ConsumerCleanInitializationOperationV2)
 function initializationRequest(operation: ConsumerCleanInitializationOperationV2) {
   const model = productModelForRuntimeConfig(operationConfig(operation.root, operation));
 
-  return {
+  const request: Parameters<typeof finishPreparedInitializationUnderAdmission>[1] = {
     projectRoot: operation.request.projectRoot,
     repository: operation.request.repository,
     projectMappings: operation.request.projectMappings,
     productModel: model,
-    ...(operation.request.executorModel === undefined ? {} : { executorModel: operation.request.executorModel }),
   };
+
+  if (operation.request.executorModel !== undefined)
+    Object.assign(request, { executorModel: operation.request.executorModel });
+
+  return request;
 }
 
 function assertNoPendingInitializationReceipt(root: string): void {

@@ -59,20 +59,20 @@ export function snapshotRuntimePackageSources(
     return relative.slice(prefix.length);
   };
 
-  const snapshot = (stableRead: ReturnType<typeof runtimePackageStableRead>) =>
-    snapshotDeclaredSources(
-      {
-        fileExists: (relative, purpose) => reader.fileExists(packagePath(relative), purpose),
-        readBytes: (relative, purpose) => reader.readBytes(packagePath(relative), purpose),
-        ...(stableRead === undefined
-          ? {}
-          : {
-              readStableBytes: (relative: string, purpose: string) =>
-                stableRead(packagePath(relative), purpose, MAX_RUNTIME_PACKAGE_RESOURCE_BYTES),
-            }),
-      },
-      paths,
-    );
+  const snapshot = (stableRead: ReturnType<typeof runtimePackageStableRead>) => {
+    const packageReader: SourceReader = {
+      fileExists: (relative, purpose) => reader.fileExists(packagePath(relative), purpose),
+      readBytes: (relative, purpose) => reader.readBytes(packagePath(relative), purpose),
+    };
+
+    if (stableRead !== undefined)
+      Object.assign(packageReader, {
+        readStableBytes: (relative: string, purpose: string) =>
+          stableRead(packagePath(relative), purpose, MAX_RUNTIME_PACKAGE_RESOURCE_BYTES),
+      });
+
+    return snapshotDeclaredSources(packageReader, paths);
+  };
 
   const withRoot = reader.readVerifiedCaptureBytes?.withRoot;
 

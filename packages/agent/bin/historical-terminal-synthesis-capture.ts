@@ -368,14 +368,17 @@ function parseArgs(args: readonly string[]): CliArguments {
     fail('mode or argument set invalid');
   const mode = checkedCliMode(requiredCliOption(values, '--mode'));
 
-  return {
+  const cliArguments: CliArguments = {
     mode,
     projectRoot,
     nativeSessionHandle,
     baselineConfig,
     request,
-    ...(contextHistory === undefined ? {} : { contextHistory }),
   };
+
+  if (contextHistory !== undefined) Object.assign(cliArguments, { contextHistory });
+
+  return cliArguments;
 }
 
 function parseJson(bytes: Uint8Array, label: string): unknown {

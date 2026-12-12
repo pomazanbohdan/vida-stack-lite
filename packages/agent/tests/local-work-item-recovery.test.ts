@@ -69,24 +69,26 @@ function observeFixtureRead(binding: LocalWorkItemBinding, afterRead: (target: s
   const { access } = binding;
   const stableRead = access.readStableBytes;
 
-  return withAccess(binding, {
+  const accessOverrides: Partial<SafeRepositoryAccess> = {
     readBytes(target, label) {
       const captured = access.readBytes(target, label);
       afterRead(target);
 
       return captured;
     },
-    ...(stableRead
-      ? {
-          readStableBytes(target: string, label: string) {
-            const captured = stableRead(target, label);
-            afterRead(target);
+  };
 
-            return captured;
-          },
-        }
-      : {}),
-  });
+  if (stableRead)
+    Object.assign(accessOverrides, {
+      readStableBytes(target: string, label: string) {
+        const captured = stableRead(target, label);
+        afterRead(target);
+
+        return captured;
+      },
+    });
+
+  return withAccess(binding, accessOverrides);
 }
 
 function ownerDriftedBinding(binding: LocalWorkItemBinding): LocalWorkItemBinding {
