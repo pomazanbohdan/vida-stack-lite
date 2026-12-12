@@ -163,7 +163,7 @@ import {
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.ts';
 import * as trustedHostSurface from '../../src/trusted-host.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import { MAX_CANONICAL_NODES } from '../../src/contracts/canonical-json-core.ts';
+import { MAX_CANONICAL_DEPTH, MAX_CANONICAL_NODES } from '../../src/contracts/canonical-json-core.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import { loadRuntimeConfig, runtimeConfigDigest, runtimePackageCodePaths } from '../../src/config/runtime-config.ts';
 import {
@@ -21465,6 +21465,15 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     expect(Object.isFrozen(saved.work.binding)).toBe(true);
     expect(saved.work.binding.provider_work_item_id).not.toBe(saved.work.binding.lifecycle_work_id);
     expect(() => commitHostState(input)).toThrow(/compare-and-swap/);
+    input.nextWork.binding.project_ids.push('late-project');
+    firstTicket(input.nextLedger).claim_ids.push('late-claim');
+    expect(saved.work.binding.project_ids).toEqual(['project']);
+    expect(firstTicket(saved.ledger).claim_ids).toEqual(['claim-work']);
+    expect(Object.isFrozen(saved.work.binding.project_ids)).toBe(true);
+    expect(Object.isFrozen(firstTicket(saved.ledger).claim_ids)).toBe(true);
+    expect(Reflect.set(firstTicket(saved.ledger).claim_ids, '0', 'changed')).toBe(false);
+    expect(canonicalJsonDigest(saved.work)).toBe(saved.workVersion.digest);
+    expect(canonicalJsonDigest(saved.ledger)).toBe(saved.ledgerVersion.digest);
     closeWorkspaceDatabaseWithAdmission(database);
     handles.pop();
     const reopened = new Database(databasePath, { strict: true });
@@ -21692,6 +21701,16 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const input = fixture();
     mutate(input);
     expect(() => commitHostState(input)).toThrow();
+    expect(store.readHostStateSnapshot(identity).work).toBeNull();
+    expect(store.readHostStateSnapshot(identity).ledger).toBeNull();
+  });
+
+  test('rejects a Work beyond the canonical depth budget without storing either row', () => {
+    const input = fixture();
+    let nested: unknown = 'project';
+    for (let depth = 0; depth < MAX_CANONICAL_DEPTH; depth += 1) nested = [nested];
+    setFixtureField(input.nextWork.binding, 'project_ids', nested);
+    expect(() => commitHostState(input)).toThrow(/depth budget exceeded/);
     expect(store.readHostStateSnapshot(identity).work).toBeNull();
     expect(store.readHostStateSnapshot(identity).ledger).toBeNull();
   });

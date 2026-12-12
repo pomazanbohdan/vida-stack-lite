@@ -9,10 +9,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 | Контур | Записів | Перша робота |
 | --- | ---: | --- |
-| [Agent](#agent) | 35 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
-| [Powers](#powers) | 15 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
+| [Agent](#agent) | 33 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
+| [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
 | [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
-| Разом | 50 | Кожен заголовок задачі рахується один раз |
+| Разом | 47 | Кожен заголовок задачі рахується один раз |
 
 Для Agent діє один активний цикл поставки. Чинний план ставить причинні дефекти (P0) перед оптимізаціями (P1) і роботами з каталогом (P2). Незалежні борги якості мають власні умови запуску. Підготовку доказів для інших задач можна вести окремо. [Рішення про цикл](decisions/work-items/runtime-first-development.md) · [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
 
@@ -28,7 +28,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 ### Agent
 
-[Стабільність тестів](#windows--час-підготовки-stopped-source) · [Спільні перевірки CLI](#cli-recovery--спільні-перевірки-ідентичності-та-версій) · [Host](#host--відокремити-звірку-результату-з-journal) · [Конфігурація](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі) · [Powers](#sbvf--незалежна-звірка-кількості-привязок) · [Дослідження Host](research/testing/refactoring-baseline.md)
+[Стабільність тестів](#windows--час-підготовки-stopped-source) · [Спільні перевірки CLI](#cli-recovery--спільні-перевірки-ідентичності-та-версій) · [Host](#host--відокремити-звірку-результату-з-journal) · [Конфігурація](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі) · [Powers](#powers) · [Дослідження Host](research/testing/refactoring-baseline.md)
 
 <details>
 <summary>Карта коду, порядок рефакторингу та критерії приймання</summary>
@@ -383,7 +383,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 3. Підтвердити process closure і SDK lock custody зі своїми receipts.
 4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
 5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
-6. **Збірка SDK у чистому дереві · M · B9.** У Windows залежності можуть опинитися в корені workspace. [Формування SDK](../tooling/build-package.ts) прив’язує `node_modules` пакета до тимчасового знімка і запускає `typescript/bin/tsc` з нього. Відтворити обидва розташування за [Windows CI](../../../.github/workflows/agent-native-delivery.yml), виявляти відсутній компілятор до випуску декларацій та називати відсутню передумову. Не підбирати інший TSC через PATH. Підтвердити збірку за власним lock пакета, рівність `dist/portable/bun.lock` і `bun.lock`, `sdk-formation-capture.test.ts` та `development-controller.test.ts` на свіжих виходах.
+6. **Збірка SDK у чистому дереві · M · B9.** У Windows залежності можуть опинитися в корені workspace. [Формування SDK](../tooling/build-package.ts) прив’язує `node_modules` пакета до тимчасового знімка і запускає `typescript/bin/tsc` з нього. Перевірено обидва варіанти на одному патчі. Залежності в корені workspace залишили знімок без TSC. Залежності в пакеті дали успішну збірку, побайтовий збіг обох lock-файлів і 18/18 тестів контролера й очищення. Звірити розташування за [Windows CI](../../../.github/workflows/agent-native-delivery.yml), виявляти відсутній компілятор до випуску декларацій та називати відсутню передумову. Не підбирати інший TSC через PATH. Підтвердити збірку за власним lock пакета, рівність `dist/portable/bun.lock` і `bun.lock`, `sdk-formation-capture.test.ts` та `development-controller.test.ts` на свіжих виходах.
 
 #### T3 Workflows — spike-и host adapter (L1 і одинична видача writer)
 
@@ -440,13 +440,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Перенести `parseObservedValidatorVerdict` і `parseObservedTesterVerdict` разом зі схемами в модуль без залежності від Host та final assurance. Повторно використати `validateObservedEvidenceReferences`. Зберегти окремі поля `verdict` та `status`, помилки ролей і перевірку відповідності звіту.
 2. У `observed-validation.test.ts`, `observed-testing.test.ts` і `final-assurance-public.test.ts` звірити PASS/FAIL, некоректний JSON, правильний JSON чужої ролі, змінені evidence refs та суперечливий статус. Жоден із двох циклів імпортів не лишається. Чужий висновок не закриває перевірку.
 
-#### Host — спільне створення незмінних знімків
-
-**P2 · S · окремо від зміни імпортів Host.** У [host-state.ts](../src/host-state.ts) функції `snapshot`, `snapshotLedger`, `snapshotEncoded` та `snapshotHostComponents` повторюють розбір JSON і глибоке заморожування. Під час зміни меж серіалізації легко втратити відмінності між Work та Ledger.
-
-1. Звести завершальний `JSON.parse` → `freezeJsonValue` до одного внутрішнього кроку. Зберегти `assertCanonicalJsonValue`, спеціалізовані кодувальники Ledger, вкладених компонентів та історії і їхні ліміти. Не додавати повторної серіалізації.
-2. У `bun/host-state.test.ts` звірити байти, digest і відмови на межах розміру та глибини. Мутація вкладеного оригіналу не змінює знімок, а запис у вкладений знімок неможливий. Кількість SQL-читань не збільшується. Робота з Work-read лишається закритою в Host maintenance.
-
 #### Конфігурація — відокремити читання ресурсів від складання моделі
 
 **P2 · L · у межах Runtime Task 4.** [runtime-config](../src/config/runtime-config.ts), [project-configuration](../src/config/project-configuration.ts), [project-configuration-rebind](../src/config/project-configuration-rebind.ts) та [initialization-record](../src/config/initialization-record.ts) утворюють групу з чотирьох взаємозалежних модулів. [Правила ініціалізації](system-specification.md#initialized-project-layout-and-upgrades)
@@ -481,13 +474,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 1. Залишити один предикат поруч з `operationMutex`, імпортувати його в адаптері. Власники операцій зберігають власні рішення про відмову, ліміт повторів і збереження reservation. Не розпізнавати BUSY за текстом помилки.
 2. `release-retarget-state.test.ts` перевіряє `errcode=5`, `code=SQLITE_BUSY`, сторонню помилку, фактичну конкуренцію і вичерпання спроб. Після розблокування стартує один worker. За невідомого результату резервування зберігається. Публікацію не запускати.
-
-#### Тести — спільне завантаження нативного fs-safe
-
-**P2 · S · у контурі тестування Agent.** [Відновлення guard](../tests/reclaim-guard-restoration.test.ts) і [конкуренція за карантин](../tests/reclaim-quarantine-contention.test.ts) містять однакові `nativeBinding` та `isNativeBinding`. Після оновлення залежності обидві фікстури мають виявити несумісність однаково.
-
-1. Залишити одну перевірку доступності `renameNoReplace` у `tests/helpers`. Підміну методу, життєвий цикл тимчасового каталогу і спостереження за файловою системою лишити в конкретному тесті. Не кешувати змінений binding.
-2. Запустити обидва файли окремо й разом у двох порядках на підтримуваній платформі. Після винятку оригінальний метод відновлений. Перевірки відмови, конфлікту та збереження невизначених файлів виконані. Пропущений нативний сценарій залишається відкритим.
 
 ### Powers
 
@@ -610,18 +596,15 @@ Windows v0.1.29 не повернув діагностику дубльован�
 2. Визначити scope CAT-D6 та outstanding setup approval/context рішення за їхніми SR/AC.
 3. Записати attributable рішення у відповідних документах. Mutation evidence прив’язати до окремо дозволених inputs.
 
-#### SBVF — незалежна звірка кількості прив’язок
-
-**P2 · S · перед наступною зміною обліку CSV.** [Планувальник](../../powers/scripts/sbvf-plan.ts) обчислює `bindingCounts` через `countCsvBindings`. [Перевірка](../../powers/scripts/sbvf-verify.ts) використовує таке саме тіло `countBindings`. Однакова помилка класифікації може залишитися непоміченою. [SR-103](../../powers/docs/system-specification.md) · [AC-83](../../powers/docs/acceptance.md)
-
-1. Задати малий корпус із вручну визначеними total, singleton, family та парами `instructionId/variantId`. Перевіряти фактичні пари після формування, включно з дублікатом і втратою рядка за незмінної суми. Відокремити звірку від обчислення очікуваного плану.
-2. Ділити між скриптами можна обхід структури після перевірки схеми. Очікувані числа та незалежна перевірка відповідності залишаються окремими. Зберегти чинні формати, хеші плану й квитанцій. Виконати `tests/sbvf-plan.test.ts` і `tests/sbvf-verify.test.ts` у `packages/powers` на закріпленому Bun. Для хибних пар потрібна відмова, чинний корпус не перезаписувати.
-
 ### Plugin
 
 Окремої черги або підтвердженого standalone delivery item для `packages/codex` немає. Codex identity перевіряється в Runtime Task 4. Підтримувані host targets входять до Powers delivery, а live CLI/package closure — до відповідного Agent завдання. Спільний workspace і склад релізу охоплюють Agent та Codex. У `packages/codex` є тільки маніфест пакета. Powers формує власні маніфести Codex окремо. Зберегти незалежну поставку обох продуктів. [Workspace](../../../package.json) · [Codex manifest](../../codex/package.json) · [Agent release roots](../bin/local-release-artifacts.ts) · [Powers manifest builder](../../powers/scripts/build-manifests.ts) · [Powers payload test](../../powers/tests/plugin-payload.test.ts)
 
 ### Queue reconciliation
+
+- Host створює незмінні знімки через [один розбір JSON](../src/host-state.ts). [15 тестів Host](../tests/bun/host-state.test.ts) підтвердили ізоляцію вкладених даних, байти, digest, ліміти, кількість SQL-читань і відновлення.
+- [Спільний завантажувач fs-safe](../tests/helpers/fs-safe-native-binding.ts) перевірено в Linux на незмінених копіях файлів. [Відновлення](../tests/reclaim-guard-restoration.test.ts) пройшло 4/4, [конкуренція](../tests/reclaim-quarantine-contention.test.ts) 6/6, разом 10/10 у кожному порядку. На `/mnt/c` імпорт перевищує бюджет дочірніх процесів.
+- [SBVF](../../powers/scripts/sbvf-verify.ts) звіряє прив’язки кожного рядка з попередньою картою, планом родин і новими допусками за SR-103 та AC-83. [Регресія](../../powers/tests/sbvf-verify.test.ts) виявляє втрату рядка за незмінної суми. Пройшов 71 тест, включно зі звіркою 1 434 рядків закріпленого джерела UUPM. У чинній карті 1 352 одиночні та 97 сімейних прив’язок.
 
 - Рядки підготовки і sign-off H1, а також inventory й admission UUPM зведені в один результат на кожне джерело.
 - Agent-owned AC-37/39 і `.vida` мають один запис у Agent. Powers зберігає власний acceptance ledger.

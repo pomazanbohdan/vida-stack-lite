@@ -70,23 +70,60 @@ export function variantContextVersion(framework: Dict): string | undefined {
   return /^\d+\.\d+$/u.test(padded) ? `${padded}.0` : padded;
 }
 
-function countBindings(map: Dict): { total: number; singleton: number; family: number } {
-  let total = 0; let singleton = 0; let family = 0;
-  const donors = isRecord(map.donors) ? map.donors : {};
-  for (const donor of Object.values(donors)) {
+function* csvBindings(map: Dict) {
+  if (!isRecord(map.donors)) throw new Error('CSV binding donors missing');
+  for (const [donorId, donor] of Object.entries(map.donors)) {
     if (!isRecord(donor) || !isRecord(donor.csvSources)) continue;
-    for (const source of Object.values(donor.csvSources)) {
+    for (const [file, source] of Object.entries(donor.csvSources)) {
       if (!isRecord(source) || !Array.isArray(source.rows)) continue;
       for (const row of source.rows) {
         if (!isRecord(row) || !Array.isArray(row.bindings)) continue;
-        for (const binding of row.bindings) if (isRecord(binding)) {
-          total += 1;
-          if (String(binding.instructionId).startsWith('family-')) family += 1; else singleton += 1;
+        for (const binding of row.bindings) {
+          if (!isRecord(binding) || typeof row.rowKey !== 'string' || typeof binding.instructionId !== 'string') throw new Error(`invalid CSV binding in ${file}`);
+          const variantId = map.schema === 'VPCorpusMap/v2' ? binding.instructionId : binding.variantId;
+          if (typeof variantId !== 'string' || !variantId) throw new Error(`invalid CSV binding variant in ${file}`);
+          yield { donorId, file, rowKey: row.rowKey, instructionId: binding.instructionId, variantId };
         }
       }
     }
   }
-  return { total, singleton, family };
+}
+
+export function verifyCsvBindings(before: Dict, after: Dict, families: Dict[], admissions: Dict[]) {
+  const owners = new Map<string, string>();
+  for (const { familyId, variants } of families) {
+    if (typeof familyId !== 'string' || !Array.isArray(variants)) throw new Error('invalid CSV family plan');
+    for (const id of variants) {
+      if (typeof id !== 'string' || owners.has(id)) throw new Error(`invalid or duplicate planned variant: ${String(id)}`);
+      owners.set(id, familyId);
+    }
+  }
+  // Singleton IDs can recur on distinct rows. SR-103 requires one source per family variant.
+  const pending = new Set(owners.keys());
+  const expected = new Map<string, number>();
+  function expectPair(donor: string, file: string, row: string, instruction: string, variant: string) {
+    if (owners.has(variant) && !pending.delete(variant)) throw new Error(`duplicate CSV source for planned variant: ${variant}`);
+    const key = JSON.stringify([donor, file, row, owners.get(variant) ?? instruction, variant]);
+    expected.set(key, (expected.get(key) ?? 0) + 1);
+  }
+  for (const b of csvBindings(before)) expectPair(b.donorId, b.file, b.rowKey, b.instructionId, b.variantId);
+  for (const { file, rowKey, familyId, variantId } of admissions) {
+    if (typeof file !== 'string' || typeof rowKey !== 'string' || typeof variantId !== 'string' || typeof familyId !== 'string'
+      || owners.get(variantId) !== familyId) throw new Error('invalid CSV admission binding');
+    expectPair('uupm', file, rowKey, familyId, variantId);
+  }
+  if (pending.size) throw new Error(`planned variant has no CSV source: ${pending.keys().next().value}`);
+  let total = 0; let singleton = 0;
+  for (const { donorId, file, rowKey, instructionId, variantId } of csvBindings(after)) {
+    const key = JSON.stringify([donorId, file, rowKey, instructionId, variantId]);
+    const count = expected.get(key);
+    if (count === undefined) throw new Error(`CSV binding mismatch: unexpected ${key}`);
+    if (count === 1) expected.delete(key); else expected.set(key, count - 1);
+    total += 1;
+    if (instructionId === variantId) singleton += 1;
+  }
+  if (expected.size) throw new Error(`CSV binding mismatch: missing ${expected.keys().next().value}`);
+  return { total, singleton, family: total - singleton };
 }
 
 async function verify(options: Options): Promise<Dict> {
@@ -109,13 +146,19 @@ async function verify(options: Options): Promise<Dict> {
   if (issues.length !== 0) throw new Error(`check-corpus reported issues: ${JSON.stringify(issues)}`);
   const catalogBytes = await readFile(join(options.root, 'catalog.json'));
   const catalog = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(catalogBytes)) as Dict;
-  const map = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(join(options.root, 'corpus-map.json')))) as Dict;
+  const mapBytes = await readFile(join(options.root, 'corpus-map.json'));
+  const map = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(mapBytes)) as Dict;
   const catalogTarget = targetPlan('catalog.json'); const mapTarget = targetPlan('corpus-map.json');
   if (sha(catalogBytes) !== catalogTarget.afterSha256 || sha(catalogBytes) !== plan.catalogAfterSha256) throw new Error('catalog after hash mismatch');
-  if (sha(await readFile(join(options.root, 'corpus-map.json'))) !== mapTarget.afterSha256 || map.schema !== 'VPCorpusMap/v3') throw new Error('corpus map after hash/schema mismatch');
+  if (sha(mapBytes) !== mapTarget.afterSha256 || map.schema !== 'VPCorpusMap/v3') throw new Error('corpus map after hash/schema mismatch');
   const catalogEntries = Array.isArray(catalog.instructions) ? catalog.instructions as Dict[] : [];
   const delta = plan.catalogDelta as Dict;
-  const bindings = countBindings(map);
+  const families = Array.isArray(plan.families) ? plan.families.filter(isRecord) : [];
+  const admissions = Array.isArray(plan.admissions) ? plan.admissions.filter(isRecord) : [];
+  const beforeMapTarget = targetByPath.get('corpus-map.json');
+  if (beforeMapTarget === undefined) throw new Error('corpus map before-image target missing');
+  const beforeMap = JSON.parse((await readArtifact(stageRoot, beforeMapTarget)).toString('utf8')) as Dict;
+  const bindings = verifyCsvBindings(beforeMap, map, families, admissions);
   const bindingTarget = plan.bindingCounts as Dict | undefined;
   const expectedBindings = bindingTarget === undefined ? { total: 468, singleton: 464, family: 4 } : bindingTarget;
   if (catalogEntries.length !== delta.afterCount || bindings.total !== expectedBindings.total || bindings.singleton !== expectedBindings.singleton || bindings.family !== expectedBindings.family) throw new Error(`catalog/map counts mismatch: ${JSON.stringify({ catalog: catalogEntries.length, bindings, expected: expectedBindings })}`);
@@ -124,7 +167,7 @@ async function verify(options: Options): Promise<Dict> {
   if (beforeCatalogTarget === undefined) throw new Error('catalog before-image target missing');
   const beforeCatalog = JSON.parse((await readArtifact(stageRoot, beforeCatalogTarget)).toString('utf8')) as Dict;
   const beforeEntries = Array.isArray(beforeCatalog.instructions) ? beforeCatalog.instructions as Dict[] : [];
-  const familyIds = new Set((Array.isArray(plan.families) ? plan.families : []).filter(isRecord).map(family => String(family.familyId)));
+  const familyIds = new Set(families.map(family => String(family.familyId)));
   const deletedIds = new Set((Array.isArray(plan.deleteList) ? plan.deleteList : []).map(path => String(path).replace(/^instructions\//u, '').replace(/\.md$/u, '')));
   const afterById = new Map(catalogEntries.map(entry => [String(entry.instruction_id), entry]));
   for (const entry of beforeEntries) {
@@ -137,11 +180,9 @@ async function verify(options: Options): Promise<Dict> {
   }
   for (const id of familyIds) if (!afterById.has(id)) throw new Error(`family catalog entry missing: ${id}`);
 
-  const families = Array.isArray(plan.families) ? plan.families.filter(isRecord) : [];
   const variants = Array.isArray(plan.variants) ? plan.variants.filter(isRecord) : [];
   const variantById = new Map(variants.map(variant => [String(variant.variantId), variant]));
   const admissionMode = plan.schema === 'SBVFAdmissionPlan/v1';
-  const admissions = Array.isArray(plan.admissions) ? plan.admissions.filter(isRecord) : [];
   const admitByVariant = new Map(admissions.map(item => [String(item.variantId), item]));
   const declaredFidelity = new Map<string, string>();
   if (admissionMode) for (const item of admissions) {

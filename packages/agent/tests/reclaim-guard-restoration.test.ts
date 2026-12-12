@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import {
   lstatSync,
   mkdirSync,
@@ -20,47 +19,17 @@ import {
   SafeRepositoryLockContentionError,
   safeRepositoryProviderAvailable,
 } from '../src/config/safe-repository-access.js';
-
-type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
-
-type NativeBinding = { readonly renameNoReplace: (...args: NativePathArgs) => void };
+import { nativeBinding, type NativeBinding, type NativePathArgs } from './helpers/fs-safe-native-binding.js';
 
 type Identity = { readonly dev: number; readonly ino: number };
 
 const linuxTest = test.skipIf(process.platform !== 'linux' || !safeRepositoryProviderAvailable);
 const staleTime = new Date(Date.now() - 60_000);
-const nativeRequire = createRequire(import.meta.url);
 
 function identity(filePath: string): Identity {
   const stats = lstatSync(filePath);
 
   return { dev: stats.dev, ino: stats.ino };
-}
-
-function isNativeBinding(value: unknown): value is NativeBinding {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'renameNoReplace' in value &&
-    typeof value.renameNoReplace === 'function'
-  );
-}
-
-function nativeBinding(): NativeBinding {
-  const entry = nativeRequire.resolve('@openclaw/fs-safe');
-  const packageRoot = path.resolve(path.dirname(entry), '..');
-  const nativeModule: unknown = nativeRequire(path.join(packageRoot, 'dist', 'native.js'));
-
-  if (typeof nativeModule !== 'object' || nativeModule === null || !('getNativeBinding' in nativeModule))
-    throw new TypeError('fs-safe native module has no binding accessor');
-
-  if (typeof nativeModule.getNativeBinding !== 'function')
-    throw new TypeError('fs-safe native binding accessor is invalid');
-  const binding: unknown = nativeModule.getNativeBinding.call(nativeModule);
-
-  if (!isNativeBinding(binding)) throw new TypeError('fs-safe native binding has no no-replace rename');
-
-  return binding;
 }
 
 function failRestoreFor(
@@ -473,6 +442,7 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   }
 
   expect(bindingRestored).toBe(true);
+  expect(nativeBinding().renameNoReplace).toBe(original);
   expect(lockFaults).toBe(1);
   expect(guardFaults).toBe(1);
   expect(callbackCalls).toBe(0);

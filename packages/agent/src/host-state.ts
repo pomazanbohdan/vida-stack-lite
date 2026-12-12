@@ -2098,10 +2098,14 @@ function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string 
   });
 }
 
+function frozenSnapshotFromJson(payload: string): unknown {
+  return freezeJsonValue(JSON.parse(payload));
+}
+
 function snapshot<T>(value: T): T {
   assertCanonicalJsonValue(value, '$');
 
-  return freezeJsonValue(JSON.parse(JSON.stringify(value))) as T;
+  return frozenSnapshotFromJson(JSON.stringify(value)) as T;
 }
 
 function stateRecord(kind: string, value: unknown): { payload: string; digest: string } {
@@ -2118,11 +2122,11 @@ function stateValues(kind: string, value: unknown): readonly [string, string] {
 }
 
 function snapshotLedger(value: unknown): CoordinationLedger {
-  return freezeJsonValue(JSON.parse(coordinationLedgerJson(value)) as CoordinationLedger);
+  return frozenSnapshotFromJson(coordinationLedgerJson(value)) as CoordinationLedger;
 }
 
 function snapshotEncoded<T>(value: T, encode: (value: T) => string): T {
-  return freezeJsonValue(JSON.parse(encode(value))) as T;
+  return frozenSnapshotFromJson(encode(value)) as T;
 }
 
 function unpreparedRecoveryJson(value: unknown): string {
@@ -2177,7 +2181,7 @@ function snapshotHostComponents<T>(value: T): T {
     return canonicalJsonAtDepth(child, depth);
   });
 
-  return freezeJsonValue(JSON.parse(payload)) as T;
+  return frozenSnapshotFromJson(payload) as T;
 }
 
 function unique(values: readonly string[], label: string): void {
@@ -7684,7 +7688,7 @@ export class HostStateStore {
     supplied: UnpreparedWorkRecoveryRequest,
   ): HostStateSnapshot {
     const requestJson = unpreparedRecoveryJson(supplied),
-      request = freezeJsonValue(JSON.parse(requestJson)) as UnpreparedWorkRecoveryRequest,
+      request = frozenSnapshotFromJson(requestJson) as UnpreparedWorkRecoveryRequest,
       operationId = 'unprepared-release-' + createHash('sha256').update(requestJson).digest('hex');
 
     requireState(
@@ -15918,7 +15922,7 @@ export class HostStateStore {
       'failed prewriter recovery original custody differs',
     );
 
-    return freezeJsonValue(JSON.parse(encoded.payload) as FailedPrewriterRecoveryReceipt);
+    return frozenSnapshotFromJson(encoded.payload) as FailedPrewriterRecoveryReceipt;
   }
   commitReadOnlyFrontierRuntimeCode(
     input: InitialSourceFrontierCodeRebindRequest,
@@ -16618,7 +16622,7 @@ export class HostStateStore {
       'delivered-work receipt or current binding differs',
     );
 
-    return { receipt: freezeJsonValue(JSON.parse(payload) as DeliveredWorkContinuationReceipt), recovery, current };
+    return { receipt: frozenSnapshotFromJson(payload) as DeliveredWorkContinuationReceipt, recovery, current };
   }
   /** Read the current retained review/prewriter wave for this original Work attempt. */
   readDeliveredWorkContinuation(identity: WorkIdentity, attempt: number): DeliveredWorkContinuationLookup | null {

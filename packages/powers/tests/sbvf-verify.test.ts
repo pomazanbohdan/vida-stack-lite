@@ -1,6 +1,29 @@
 import { expect, test } from 'bun:test';
-import { variantContextVersion } from '../scripts/sbvf-verify.ts';
+import { variantContextVersion, verifyCsvBindings } from '../scripts/sbvf-verify.ts';
 import { parseVersionRange, satisfiesVersion } from '../skills/vp-mode/scripts/applicability.ts';
+
+test('CSV verification preserves each source row and counts singleton and family pairs independently', () => {
+  const corpus = (schema: string, rows: [string, string, string?][]) => ({
+    schema, donors: { uupm: { csvSources: { 'file.csv': {
+      rows: rows.map(([rowKey, instructionId, variantId]) => ({ rowKey, disposition: 'admitted', bindings: [{ instructionId, variantId }] })),
+    } } } },
+  });
+  const before = corpus('VPCorpusMap/v2', [['1', 'a'], ['2', 'b'], ['3', 'solo'], ['4', 'solo']]);
+  const families = [{ familyId: 'family-f', variants: ['a', 'b'] }];
+  const verify = (rows: [string, string, string][]) => verifyCsvBindings(before, corpus('VPCorpusMap/v3', rows), families, []);
+  const rows: [string, string, string][] = [['1', 'family-f', 'a'], ['2', 'family-f', 'b'], ['3', 'solo', 'solo'], ['4', 'solo', 'solo']];
+  expect(verify([...rows].reverse())).toEqual({ total: 4, singleton: 2, family: 2 });
+  expect(() => verify(rows.with(1, ['2', 'family-f', 'a']))).toThrow(/CSV binding mismatch/);
+  expect(() => verify(rows.with(1, ['2', 'family-other', 'b']))).toThrow(/CSV binding mismatch/);
+  expect(() => verify(rows.with(3, ['3', 'solo', 'solo']))).toThrow(/CSV binding mismatch/);
+  expect(() => verify(rows.slice(1))).toThrow(/CSV binding mismatch/);
+  const migrated = corpus('VPCorpusMap/v3', rows);
+  expect(verifyCsvBindings(migrated, migrated, [], [])).toEqual({ total: 4, singleton: 2, family: 2 });
+  expect(() => verifyCsvBindings(before, migrated, [{ familyId: 'family-f', variants: ['solo'] }], []))
+    .toThrow(/duplicate CSV source for planned variant/);
+  expect(() => verifyCsvBindings(before, migrated, [{ familyId: 'family-f', variants: ['a', 'b', 'c'] }], []))
+    .toThrow(/planned variant has no CSV source/);
+});
 
 test('variant context version resolves single-component .x ranges to a satisfying concrete version', () => {
   const angular = parseVersionRange('22.x');

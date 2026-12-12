@@ -87,6 +87,7 @@ test('pilot manifest stages deterministic family, v3 map/catalog outputs and del
   for (const family of pilotManifest.families) expect(preimages.get(`instructions/${family.family_id}.md`)).toBeNull();
   expect(plan.families).toHaveLength(2); expect(plan.variants).toHaveLength(4);
   expect(plan.bindingChanges).toMatchObject({ singletonToFamily: 4 });
+  expect(plan.bindingCounts).toEqual({ total: 4, singleton: 0, family: 4 });
   expect(plan.catalogDelta).toMatchObject({ beforeCount, afterCount: beforeCount - 2, removed: expect.arrayContaining(['uupm-fixture-vue-state-a']), added: expect.arrayContaining(['family-fixture-plan-a']) });
   expect(plan.deleteList).toHaveLength(4);
   const batchDir = (await readdir(staging))[0];
@@ -111,10 +112,16 @@ test('pilot manifest stages deterministic family, v3 map/catalog outputs and del
   }
   const map = JSON.parse((await output('corpus-map.json')).toString('utf8'));
   expect(map.schema).toBe('VPCorpusMap/v3');
+  const pairs: string[] = [];
   for (const source of Object.values(map.donors.uupm.csvSources) as Array<{ rows: Array<{ bindings: Array<{ instructionId: string; variantId?: string }> }> }>) for (const row of source.rows) for (const binding of row.bindings) {
-    expect(binding.variantId).toBeDefined();
-    if (pilotVariantIds.includes(binding.variantId ?? '')) expect(binding.instructionId.startsWith('family-')).toBe(true);
+    pairs.push(`${binding.instructionId}/${binding.variantId}`);
   }
+  expect(pairs.sort()).toEqual([
+    'family-fixture-plan-a/uupm-fixture-react-state-a',
+    'family-fixture-plan-a/uupm-fixture-vue-state-a',
+    'family-fixture-plan-b/uupm-fixture-react-state-b',
+    'family-fixture-plan-b/uupm-fixture-vue-state-b',
+  ]);
   const catalog = JSON.parse((await output('catalog.json')).toString('utf8'));
   expect(catalog.instructions.some((item: { instruction_id: string }) => item.instruction_id === 'family-fixture-plan-a')).toBe(true);
   expect(catalog.instructions.some((item: { instruction_id: string }) => item.instruction_id === 'uupm-fixture-vue-state-a')).toBe(false);
