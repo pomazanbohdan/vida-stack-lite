@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { prepareTargetBatch, type PreparedBatch } from './convert.ts';
+import { optionalBytes, prepareTargetBatch, type PreparedBatch } from './convert.ts';
 import {
   batchTagForManifest, createAdmissionContext, deriveVariantApplicability, generateAdmission,
   sealFamilyAdmissions, type AdmissionContext, type GeneratedAdmission,
@@ -242,6 +241,11 @@ async function buildSbvfPlanInternal(rootInput: string, manifestPathInput: strin
   const catalogBytes = Buffer.from(stable(catalogNext)); targets.push({ path: 'catalog.json', bytes: catalogBytes });
   const admitCount = laneSealed?.admissions.length ?? 0;
   const admitIds = (laneSealed?.admissions ?? []).map(item => item.variantId).sort();
+  const targetHashes = [];
+  for (const item of targets) {
+    const before = await optionalBytes(join(root, item.path));
+    targetHashes.push({ path: item.path, beforeSha256: before === undefined ? null : sha(before), afterSha256: item.bytes === null ? null : sha(item.bytes) });
+  }
   const logical: Dict = {
     schema: admitCount > 0 ? 'SBVFAdmissionPlan/v1' : 'SBVFMigrationPlan/v1', asOf, manifestSha256: sha(await readFile(manifestPath)),
     ...(admissionManifestBytes === undefined ? {} : { admissionManifestSha256: sha(admissionManifestBytes) }),
@@ -250,7 +254,7 @@ async function buildSbvfPlanInternal(rootInput: string, manifestPathInput: strin
     bindingCounts: countCsvBindings(mapNext),
     catalogDelta: { removed: [...migratedIds].sort(), added: familyDetails.map(item => item.familyId), beforeCount: catalogEntries.length, afterCount: nextEntries.length, admittedVariants: admitIds, newReceiptCount: admitCount },
     ...(laneSealed === undefined ? {} : { admissions: laneSealed.admissions }),
-    targets: targets.map(item => ({ path: item.path, beforeSha256: exists(join(root, item.path)) ? sha(readFileSync(join(root, item.path))) : null, afterSha256: item.bytes === null ? null : sha(item.bytes) })),
+    targets: targetHashes,
     deleteList: [...migratedIds].map(id => `instructions/${id}.md`).sort(), mapBeforeSha256: sha(oldMap), mapAfterSha256: sha(mapBytes), catalogAfterSha256: sha(catalogBytes) };
   const plan: Dict = { ...logical, planSha256: sha(stable(logical)) };
   let batch: PreparedBatch | undefined;
@@ -270,8 +274,6 @@ export async function buildSbvfPlanWithBatch(rootInput: string, manifestPathInpu
   if (result.batch === undefined) throw new Error('prepared batch was not created');
   return { plan: result.plan, batch: result.batch };
 }
-
-function exists(path: string): boolean { try { readFileSync(path); return true; } catch { return false; } }
 
 function countCsvBindings(map: Dict): { total: number; singleton: number; family: number } {
   let total = 0; let singleton = 0; let family = 0;

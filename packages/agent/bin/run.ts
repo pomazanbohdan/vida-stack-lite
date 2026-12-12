@@ -3285,20 +3285,6 @@ function isTerminalOwnerReleaseRequest(
   );
 }
 
-function parseTerminalOwnerReleaseRequest(bytes: Uint8Array, mode: 'inspect' | 'apply'): TerminalOwnerReleaseRequest {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    throw Error('Terminal owner release request must be bounded strict UTF-8 JSON');
-  }
-
-  if (!isTerminalOwnerReleaseRequest(value, mode)) throw Error('Terminal owner release request shape is invalid');
-
-  return value;
-}
-
 function decodeTerminalOwnerText(bytes: Uint8Array, label: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -7071,7 +7057,9 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
   )
     throw Error('Terminal owner release arguments invalid');
 
-  const request = parseTerminalOwnerReleaseRequest(requestBytes, mode),
+  if (!isTerminalOwnerReleaseRequest(header, mode)) throw Error('Terminal owner release request shape is invalid');
+
+  const request = header,
     { inspection: suppliedInspection, ...base } = request,
     identity = base.identity,
     nativeSessionHandle = values['--native-session-handle']!,

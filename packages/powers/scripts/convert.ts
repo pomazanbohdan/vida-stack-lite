@@ -612,7 +612,7 @@ export type FacetMigration = Readonly<{ readonly kind: 'facet-migration' }>;
 type MigrationState = { root: string; binding: MigrationBinding; fenced: boolean };
 const migrations = new WeakMap<FacetMigration, MigrationState>();
 const fingerprint = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-async function optionalBytes(path: string): Promise<Buffer | undefined> {
+export async function optionalBytes(path: string): Promise<Buffer | undefined> {
   try { return await readFile(path); } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
     throw error;

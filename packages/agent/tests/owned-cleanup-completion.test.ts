@@ -1,5 +1,43 @@
 import { expect, test } from 'bun:test';
-import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.js';
+import { completeOwnedCleanup, withOwnedHandle } from '../tooling/owned-cleanup-completion.js';
+
+test('closes an owned handle once and preserves the result or both failures in order', async () => {
+  const readError = new Error('read failed');
+  const closeError = new Error('close failed');
+  let closed = 0;
+  const handle = {
+    async close() {
+      closed++;
+    },
+  };
+  const broken = {
+    async close() {
+      closed++;
+      throw closeError;
+    },
+  };
+  const read = () => Promise.reject(readError);
+
+  expect(await withOwnedHandle(handle, () => Promise.resolve(42))).toBe(42);
+  expect(closed).toBe(1);
+  await expect(withOwnedHandle(handle, read)).rejects.toBe(readError);
+  expect(closed).toBe(2);
+  await expect(withOwnedHandle(broken, () => Promise.resolve(42))).rejects.toBe(closeError);
+  expect(closed).toBe(3);
+
+  for (const failure of [readError, undefined]) {
+    const error: unknown = await withOwnedHandle(broken, () => Promise.reject(failure)).catch(
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(AggregateError);
+    if (!(error instanceof AggregateError)) throw error;
+    expect(error.cause).toBe(failure);
+    expect(error.errors).toEqual([failure, closeError]);
+  }
+
+  expect(closed).toBe(5);
+});
 
 test('preserves the primary failure and attempts every cleanup when custody is uncertain', () => {
   const primary = new Error('publication verification failed');

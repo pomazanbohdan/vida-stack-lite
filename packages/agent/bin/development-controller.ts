@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { resolvePinnedBun, runPinnedBun, readPin, assertManifestPin, writeDiagnosticSync } from './bun.ts';
 import { invokeObservedControllerChild } from './development-controller-observation.ts';
 import { readPortableLock } from './install.ts';
+import { withOwnedHandle } from '../tooling/owned-cleanup-completion.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 
 type FileEntry = { readonly path: string; readonly bytes: number; readonly sha256: string };
@@ -522,7 +523,7 @@ async function readDependencyEntry(
 ): Promise<FileEntry> {
   const handle = await open(path.join(root, relative), 'r');
 
-  try {
+  return withOwnedHandle(handle, async () => {
     const observed = await handle.stat({ bigint: true });
 
     if (!observed.isFile() || observed.dev !== identity.dev || observed.ino !== identity.ino)
@@ -540,9 +541,7 @@ async function readDependencyEntry(
     }
 
     return { path: relative.replaceAll(path.sep, '/'), bytes, sha256: hasher.digest('hex') };
-  } finally {
-    await handle.close();
-  }
+  });
 }
 
 async function dependencyEntries(root: string, links: LinkEntry[]): Promise<FileEntry[]> {

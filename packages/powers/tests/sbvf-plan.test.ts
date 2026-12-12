@@ -63,6 +63,14 @@ test('donor file references replace pilot variants and preserve unrelated IDs', 
   const previous = process.exitCode; setPlanProcessExitCode(0); expect(process.exitCode).toBe(0); process.exitCode = previous;
 });
 
+test('planning refuses an unreadable target instead of recording a missing preimage', async () => {
+  const { root, manifestPath } = await pilotFixture();
+  const path = join(root, 'instructions', 'family-fixture-plan-a.md');
+  await mkdir(path);
+  await expect(buildSbvfPlan(root, manifestPath, '2026-11-07T00:00:00Z')).rejects.toMatchObject({ code: 'EISDIR' });
+  expect(await readdir(path)).toEqual([]);
+});
+
 test('pilot manifest stages deterministic family, v3 map/catalog outputs and deletes without product writes', async () => {
   const { root, manifestPath } = await pilotFixture();
   const staging = join(root, '..', 'staging'); await mkdir(staging);
@@ -74,6 +82,9 @@ test('pilot manifest stages deterministic family, v3 map/catalog outputs and del
   const plan = await buildSbvfPlan(root, manifestPath, asOf, staging);
   const repeat = await buildSbvfPlan(root, manifestPath, asOf);
   expect(plan.planSha256).toBe(repeat.planSha256);
+  const preimages = new Map((plan.targets as Array<{ path: string; beforeSha256: string | null }>).map(target => [target.path, target.beforeSha256]));
+  for (const [path, bytes] of before) expect(preimages.get(path)).toBe(sha(bytes));
+  for (const family of pilotManifest.families) expect(preimages.get(`instructions/${family.family_id}.md`)).toBeNull();
   expect(plan.families).toHaveLength(2); expect(plan.variants).toHaveLength(4);
   expect(plan.bindingChanges).toMatchObject({ singletonToFamily: 4 });
   expect(plan.catalogDelta).toMatchObject({ beforeCount, afterCount: beforeCount - 2, removed: expect.arrayContaining(['uupm-fixture-vue-state-a']), added: expect.arrayContaining(['family-fixture-plan-a']) });
