@@ -22,7 +22,9 @@ import {
   createHistoricalCorrectiveSuccessorVerifier,
   historicalCorrectiveSuccessorBinding,
   validateHistoricalCorrectiveSuccessorRequest,
+  type HistoricalCorrectiveSuccessorReceipt,
 } from '../../src/orchestration/historical-corrective-rebind.ts';
+import { buildAdmittedDevelopmentPacket } from '../../src/orchestration/admitted-development-packet.ts';
 import {
   HostStateStore,
   type HostStateSnapshot,
@@ -2304,6 +2306,299 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
     f.close(completed);
   }
 }, 180_000);
+
+/**
+ * Packet-guard successor join (Phase E2 blocker): after a genuine
+ * `--correct` successor+authorize under B, the A-configured planning items
+ * of the verified recovery-1 prefix must pass the admitted development
+ * packet predicate — through the CLI `--issue-wave` path — with a stale
+ * (differing) intake inventory as well as an equal one. Absent, foreign
+ * (attempt/base-run/endpoint) and ambiguous successor receipts deny the
+ * same items at packet level before any wave is issued.
+ */
+async function packetJoinScenario(staleInventory: boolean): Promise<void> {
+  const label = staleInventory ? 'differing-inventory' : 'equal-inventory';
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const live = livePlanes(f.config);
+    if (staleInventory) {
+      const staleCount = mutateIntakeToStaleInventory({ root: f.root, database: f.database, identity: f.identity });
+      expect(staleCount).toBe(live.codePaths.length - 1);
+      expect(() => assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity)).toThrow(
+        /admitted runtime inventory differs/,
+      );
+    }
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const work0 = initial.host.work!;
+    const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+    if (!ticket?.expires_at) throw new Error('Packet-join fixture ticket expiry missing');
+    writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
+    const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    writeFileSync(
+      requestPath,
+      json({
+        schema: 'TerminalOwnerReleaseRequest/v1',
+        kind: 'ordinary_completed_writer_failed_test',
+        identity: f.identity,
+        attempt: 1,
+        userRequestPointer: `fixture:a2-packet-join-${label}`,
+        requestIntent: 'next_work',
+      }),
+    );
+    const releaseArgs = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
+    clockHeld = true;
+    const inspected = record(await run(releaseArgs('inspect')));
+    writeFileSync(requestPath, json(inspected.request));
+    expect(record(await run(releaseArgs('apply'))).status).toBe('terminal_owner_released');
+    const released = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const releasedWork = released.host.work!;
+    let configB = withProfileModel(f.config, 'fixture-model-b');
+    const targetConfigDigest = runtimeConfigDigest(configB);
+    writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), stringifyYaml(configB));
+    configB = loadRuntimeConfig(f.root);
+    expect(runtimeConfigDigest(configB)).toBe(targetConfigDigest);
+    const initializationPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
+    initialization.config_digest = targetConfigDigest;
+    writeFileSync(initializationPath, json(initialization));
+    const proof = historicalTransitionProof({
+      root: f.root,
+      workId: f.identity.work_id,
+      workspaceId: f.store.workspaceId,
+      projectIds: f.identity.project_ids,
+      repositoryId: work0.binding.repository_id,
+      bundle: configB.runtime.bundle,
+      integrationsDigest: canonicalJsonDigest(configB.integrations),
+      baselineConfigDigest: releasedWork.binding.config_digest,
+      targetConfigDigest,
+      baselineYaml,
+    });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    const predictedWork: WorkState = {
+      ...releasedWork,
+      binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
+        targetConfigDigest,
+        targetRuntimeCodeDigest: live.codeDigest,
+        targetSchemaDigest: live.schemaDigest,
+      }),
+      lifecycle: {
+        ...releasedWork.lifecycle,
+        config_binding: {
+          config_digest: targetConfigDigest,
+          schema_digest: live.schemaDigest,
+          runtime_code_digest: live.codeDigest,
+        },
+      },
+    };
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: f.root,
+      work: predictedWork,
+      attempt: 1,
+    });
+    const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
+    writeFileSync(
+      planPath,
+      json({
+        schema: 'CorrectiveExecutionPlan/v1',
+        work_id: f.identity.work_id,
+        attempt: 1,
+        stage_ids: ['develop_task', 'validate_focused', 'test_task'],
+        user_instruction_ref: `fixture:a2-packet-join-${label}`,
+        preparation_path: preparationPath,
+        historical_successor: {
+          native_session_handle: 'session',
+          target_runtime_code_digest: live.codeDigest,
+          target_schema_digest: live.schemaDigest,
+          source_transition: proof,
+        },
+      }),
+    );
+    const baseArgs = [
+      '--project-root',
+      f.root,
+      '--repository',
+      f.identity.repository_id,
+      '--project',
+      f.identity.project_ids[0]!,
+      '--work-path',
+      'AGENT.sidecar.md',
+      '--work-id',
+      f.identity.work_id,
+      '--attempt',
+      '1',
+      '--scope-digest',
+      releasedWork.binding.work_source_revision,
+      '--team',
+      'default-development',
+      '--kind',
+      'task',
+      '--intent',
+      'task_execution',
+      '--workflow',
+      'task_execution',
+    ];
+    const correctResult = record(
+      await run([
+        ...baseArgs,
+        '--correct',
+        planPath,
+        '--expected-revision',
+        String(released.journal!.version.revision),
+        '--expected-digest',
+        released.journal!.version.digest,
+      ]),
+    );
+    expect(correctResult.status).toBe('correction_authorized');
+    const successorWork = f.store.readHostStateSnapshot(f.identity).work!;
+    expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
+    const receipt = f.store.readHistoricalCorrectiveSuccessor(f.identity, 1);
+    if (!receipt) throw new Error('Packet-join successor receipt missing after authorize');
+    // The recovery-1 planning prerequisite carries configuration A.
+    const planningJournal = f.store.readWorkSessionJournal(f.identity)!;
+    expect(planningJournal.state.corrective_execution?.correction_generation).toBe(1);
+
+    // Packet-level predicate: the genuine Host receipt joins the A items.
+    const workItem = assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity).work_item as Parameters<
+      typeof buildAdmittedDevelopmentPacket
+    >[0]['workItem'];
+    const selection: Parameters<typeof buildAdmittedDevelopmentPacket>[0]['selection'] = {
+      team: successorWork.binding.team_id,
+      kind: workItem.canonical_kind as Parameters<typeof buildAdmittedDevelopmentPacket>[0]['selection']['kind'],
+      intent: workItem.intent as Parameters<typeof buildAdmittedDevelopmentPacket>[0]['selection']['intent'],
+      project: workItem.project_id,
+      risk_flags: workItem.risk_flags,
+      labels: workItem.labels,
+    };
+    const packetStore = (
+      successor: HistoricalCorrectiveSuccessorReceipt | null,
+      configured: unknown = null,
+    ): NonNullable<Parameters<typeof buildAdmittedDevelopmentPacket>[0]['sourceStore']> => ({
+      snapshotCurrentTaskSourceSources: (identity, threadId, paths, attempt) =>
+        f.store.snapshotCurrentTaskSourceSources(identity, threadId, paths, attempt),
+      readHistoricalCorrectiveSuccessor: () => successor,
+      readDeliveredWorkContinuationReceipt: () => configured as never,
+      readFailedPrewriterRecoveryReceipt: () => null,
+      readInitialSourceContinuationLineageView: () => null,
+      readInitialSourceContinuationReceipt: () => null,
+      readInitialSourceFrontierCodeRebindReceipt: () => null,
+      readCompletedSourceReportRecoveryReceipt: () => null,
+      readQualifiedRuntimeCodeContinuations: () => [],
+    });
+    const packetLedger = new MastraSessionLedger(
+      f.database,
+      f.store.workspaceId,
+      loadRuntimeConfig(f.root),
+      f.root,
+      f.store,
+    );
+    const packetInput = (
+      successor: HistoricalCorrectiveSuccessorReceipt | null,
+      configured?: unknown,
+    ): Parameters<typeof buildAdmittedDevelopmentPacket>[0] => ({
+      repositoryRoot: f.root,
+      config: loadRuntimeConfig(f.root),
+      host: f.store.readHostStateSnapshot(f.identity),
+      sourceStore: packetStore(successor, configured),
+      ledger: packetLedger.currentSnapshot(f.identity.work_id)!,
+      workItem,
+      selection,
+      configuredContext: null,
+    });
+    const packet = buildAdmittedDevelopmentPacket(packetInput(receipt));
+    expect(packet.implementation_constraints.some((entry) => entry.startsWith('Observed task synthesis '))).toBe(true);
+    const cloneReceipt = (): MutableFixture<HistoricalCorrectiveSuccessorReceipt> =>
+      JSON.parse(JSON.stringify(receipt)) as MutableFixture<HistoricalCorrectiveSuccessorReceipt>;
+    // Absent receipt: no join, the same A items are denied by the predicate.
+    expect(() => buildAdmittedDevelopmentPacket(packetInput(null))).toThrow(
+      /prior research or synthesis has an unobserved, failed or mismatched action/,
+    );
+    // Foreign attempt: same A items denied by the packet predicate.
+    const foreignAttempt = cloneReceipt();
+    foreignAttempt.attempt = 99;
+    expect(() => buildAdmittedDevelopmentPacket(packetInput(foreignAttempt))).toThrow(
+      /prior research or synthesis has an unobserved, failed or mismatched action/,
+    );
+    // Foreign base run.
+    const foreignRun = cloneReceipt();
+    foreignRun.prior_work.execution = { ...foreignRun.prior_work.execution, run_id: 'foreign-base-run' };
+    expect(() => buildAdmittedDevelopmentPacket(packetInput(foreignRun))).toThrow(
+      /prior research or synthesis has an unobserved, failed or mismatched action/,
+    );
+    // Foreign B endpoint (successor binding no longer equals current binding).
+    const foreignEndpoint = cloneReceipt();
+    foreignEndpoint.target_config_digest = 'f'.repeat(64);
+    foreignEndpoint.successor_binding = { ...foreignEndpoint.successor_binding, config_digest: 'f'.repeat(64) };
+    expect(() => buildAdmittedDevelopmentPacket(packetInput(foreignEndpoint))).toThrow(
+      /prior research or synthesis has an unobserved, failed or mismatched action/,
+    );
+    // Ambiguous: a configured-frontier receipt coexists with the successor.
+    expect(() =>
+      buildAdmittedDevelopmentPacket(packetInput(receipt, { request: { action: { kind: 'configured_frontier' } } })),
+    ).toThrow(/multiple Host Source continuation records are ambiguous/);
+
+    // CLI path: resume, then --issue-wave. The packet check now passes
+    // inside the CLI (the A-configured planning items join via the
+    // successor receipt, in both inventory shapes); the wave then stops
+    // downstream at the still-A-bound source-write approval verifier
+    // ('workflow approval denied'), before any writer issuance. That
+    // downstream join is a separate owner and is not claimed here.
+    const resumed = record(await run(baseArgs));
+    const resumedVersion = record(resumed.state_version);
+    let downstreamDenial = '';
+    try {
+      const issued = record(
+        await run([
+          ...baseArgs,
+          '--issue-wave',
+          'true',
+          '--expected-revision',
+          String(resumedVersion.revision),
+          '--expected-digest',
+          String(resumedVersion.digest),
+        ]),
+      );
+      downstreamDenial = `unexpectedly issued: ${String(issued.status)}`;
+    } catch (error) {
+      downstreamDenial = error instanceof Error ? error.message : String(error);
+    }
+    expect(downstreamDenial).toContain('workflow approval denied');
+    expect(downstreamDenial).not.toContain('admitted development packet');
+    const issuedJournal = f.store.readWorkSessionJournal(f.identity)!;
+    const writerItem = issuedJournal.state.items.find((item) => item.request.stage_id === 'develop_task');
+    expect(writerItem?.issue_id ?? null).toBeNull();
+    expect(writerItem?.observation ?? null).toBeNull();
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}
+
+test('A2 packet join: A planning items pass CLI packet check (differing stale inventory); downstream approval stops wave', async () => {
+  await packetJoinScenario(true);
+}, 240_000);
+
+test('A2 packet join: A planning items pass CLI packet check (equal inventory); downstream approval stops wave', async () => {
+  await packetJoinScenario(false);
+}, 240_000);
 
 test('A2 PLAN supersede: successor-joined prepare retires A-derived implementation_policy ref', async () => {
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });

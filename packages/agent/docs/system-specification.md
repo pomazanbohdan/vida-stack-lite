@@ -2603,6 +2603,13 @@ identical protected intake reference, and its target configuration,
 runtime-code and schema digests equal the current configuration and executing
 bundle, whose live snapshot digest the guard still binds. A work with no such
 receipt, or with coexisting initial/configured receipts, receives no join.
+The admitted development packet applies the same successor join to its
+completed research/synthesis prerequisites: an item of the verified
+recovery-1 journal prefix may carry the prior scope/configuration only when
+the stored successor receipt joins the exact work, attempt and base run and
+its successor binding equals the current binding on every plane. The general
+prerequisite check and the task-synthesis recheck share this one predicate;
+absent, foreign or ambiguous receipts receive no join and the packet denies.
 This Source branch requires the qualified whole repair checkpoint before its
 first active receipt; installed delivery and actual original-work restoration
 remain pending.

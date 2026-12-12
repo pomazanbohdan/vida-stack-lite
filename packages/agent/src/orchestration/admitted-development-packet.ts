@@ -917,7 +917,16 @@ export function buildAdmittedDevelopmentPacket(
       initial.completedSourceReportRecovery,
     );
   }
-  requirePacket(!(original && initial), 'multiple Host Source continuation records are ambiguous');
+  // Host-stored historical corrective successor receipt: read beside the
+  // other continuation receipts so the packet prerequisite predicate below
+  // can join prior-configuration planning items. It is a third exclusive
+  // join; coexisting initial/configured receipts make it ambiguous.
+  const successorReceipt =
+    input.sourceStore?.readHistoricalCorrectiveSuccessor?.(identity, ledger.state.attempt) ?? null;
+  requirePacket(
+    !(original && initial) && !(successorReceipt && (original || initial)),
+    'multiple Host Source continuation records are ambiguous',
+  );
   const acceptedContinuation =
     initial ??
     (original
@@ -932,13 +941,6 @@ export function buildAdmittedDevelopmentPacket(
       : null);
   const acceptedSourceRevision = acceptedContractSourceRevision(work, ledger, acceptedContinuation);
   const originalObserved = original?.prior_journal.completed.flatMap((wave) => wave.items) ?? [];
-  const currentOrOriginal = (item: (typeof ledger.state.items)[number]): boolean =>
-    (item.request.scope_digest === binding.work_source_revision &&
-      item.request.config_digest === binding.config_digest) ||
-    (original !== null &&
-      item.request.scope_digest === original.prior_work.binding.work_source_revision &&
-      item.request.config_digest === original.prior_work.binding.config_digest &&
-      originalObserved.some((prior) => canonicalJsonDigest(prior) === canonicalJsonDigest(item)));
 
   requirePacket(
     validScope(scope) &&
@@ -981,8 +983,6 @@ export function buildAdmittedDevelopmentPacket(
       (stage) => stage.kind === 'research' || stage.kind === 'synthesize',
     ).map((stage) => stage.id),
   );
-  const successorReceipt =
-    input.sourceStore?.readHistoricalCorrectiveSuccessor?.(identity, ledger.state.attempt) ?? null;
   const correctiveJournals = ledger.state.corrective_execution
     ? readCorrectivePacketJournals(
         root,
@@ -1000,6 +1000,45 @@ export function buildAdmittedDevelopmentPacket(
     : null;
   const planning = correctiveJournals?.planning ?? ledger.state;
   if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);
+  // Successor join for prior planning prerequisites: the Host-stored receipt
+  // must join the exact work, attempt and base run and its successor binding
+  // must equal the current binding on every plane (full B endpoint). The
+  // prior scope/configuration is accepted only for items of the verified
+  // recovery-1 journal prefix that readCorrectivePacketJournals validated
+  // above (archive digest, archived-work lineage A->B, run binding). This
+  // single predicate backs both the general prerequisite check below and
+  // the task-synthesis recheck; absent, foreign or ambiguous receipts join
+  // nothing and the checks deny fail-closed.
+  const successorJoin =
+    successorReceipt !== null &&
+    canonicalJsonDigest(successorReceipt.identity) === canonicalJsonDigest(identity) &&
+    successorReceipt.attempt === ledger.state.attempt &&
+    successorReceipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
+    successorReceipt.prior_work.execution.run_id === work.execution.run_id &&
+    canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(binding) &&
+    successorReceipt.target_config_digest === binding.config_digest &&
+    successorReceipt.target_runtime_code_digest === binding.runtime_code_digest &&
+    successorReceipt.target_schema_digest === binding.schema_digest &&
+    successorReceipt.prior_config_digest === successorReceipt.prior_work.binding.config_digest
+      ? successorReceipt
+      : null;
+  const successorPrefixDigests = correctiveJournals
+    ? new Set(
+        correctiveJournals.planning.completed.flatMap((wave) => wave.items).map((item) => canonicalJsonDigest(item)),
+      )
+    : null;
+  const currentOrOriginal = (item: (typeof ledger.state.items)[number]): boolean =>
+    (item.request.scope_digest === binding.work_source_revision &&
+      item.request.config_digest === binding.config_digest) ||
+    (original !== null &&
+      item.request.scope_digest === original.prior_work.binding.work_source_revision &&
+      item.request.config_digest === original.prior_work.binding.config_digest &&
+      originalObserved.some((prior) => canonicalJsonDigest(prior) === canonicalJsonDigest(item))) ||
+    (successorJoin !== null &&
+      successorPrefixDigests !== null &&
+      successorPrefixDigests.has(canonicalJsonDigest(item)) &&
+      item.request.scope_digest === successorJoin.prior_work.binding.work_source_revision &&
+      item.request.config_digest === successorJoin.prior_work.binding.config_digest);
   const observed = planning.completed
     .flatMap((wave) => wave.items)
     .filter((item) => prerequisiteStages.has(item.request.stage_id));
