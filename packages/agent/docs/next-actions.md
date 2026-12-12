@@ -9,10 +9,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 | Контур | Записів | Перша робота |
 | --- | ---: | --- |
-| [Agent](#agent) | 33 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
+| [Agent](#agent) | 30 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
 | [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
 | [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
-| Разом | 47 | Кожен заголовок задачі рахується один раз |
+| Разом | 44 | Кожен заголовок задачі рахується один раз |
 
 Для Agent діє один активний цикл поставки. Чинний план ставить причинні дефекти (P0) перед оптимізаціями (P1) і роботами з каталогом (P2). Незалежні борги якості мають власні умови запуску. Підготовку доказів для інших задач можна вести окремо. [Рішення про цикл](decisions/work-items/runtime-first-development.md) · [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
 
@@ -433,13 +433,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Відділити чисту звірку від сховища. Простежити `sessionJournalRetainedObservation`, `workIdentity` та обробку `expiredLeaseCompletedReportReason`. Перевести recovery і [final assurance](../src/orchestration/final-assurance.ts) на модуль без завантаження Host. Залишити транзакцію та перевірку актуальності в Host.
 2. Довести відсутність обох зворотних імпортів значень. У `bun/host-state.test.ts` і `final-assurance.test.ts` перевірити звичайний і прострочений звіти, чужий issue, іншу спробу, lease, stage, request digest і підмінений результат. Відмова не створює новий запис, точний повтор повертає попередній результат.
 
-#### Assurance — розірвати цикл читання вердиктів
-
-**P1 · M · узгодити зміни final-assurance з попереднім кроком Host.** [Validator](../src/orchestration/observed-validation.ts) і [tester](../src/orchestration/observed-testing.ts) імпортують `validateWorkSessionBinding`. `final-assurance.ts` імпортує з обох модулів парсери вердиктів.
-
-1. Перенести `parseObservedValidatorVerdict` і `parseObservedTesterVerdict` разом зі схемами в модуль без залежності від Host та final assurance. Повторно використати `validateObservedEvidenceReferences`. Зберегти окремі поля `verdict` та `status`, помилки ролей і перевірку відповідності звіту.
-2. У `observed-validation.test.ts`, `observed-testing.test.ts` і `final-assurance-public.test.ts` звірити PASS/FAIL, некоректний JSON, правильний JSON чужої ролі, змінені evidence refs та суперечливий статус. Жоден із двох циклів імпортів не лишається. Чужий висновок не закриває перевірку.
-
 #### Конфігурація — відокремити читання ресурсів від складання моделі
 
 **P2 · L · у межах Runtime Task 4.** [runtime-config](../src/config/runtime-config.ts), [project-configuration](../src/config/project-configuration.ts), [project-configuration-rebind](../src/config/project-configuration-rebind.ts) та [initialization-record](../src/config/initialization-record.ts) утворюють групу з чотирьох взаємозалежних модулів. [Правила ініціалізації](system-specification.md#initialized-project-layout-and-upgrades)
@@ -460,20 +453,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 1. Винести порівняння регістру префіксів і перевірку нормалізованого кореня. Умову `.` передавати тільки з дозволеного виклику. Зберегти назви помилок, перевірки перетину та сортування. Вилучений V1-планувальник не відновлювати.
 2. У `clean-initialization-cli.test.ts`, `consumer-clean-initialization-capture.test.ts` і `consumer-clean-initialization-apply.test.ts` перевірити читання старого журналу, вкладені й дубльовані шляхи, різний регістр батьків, `.` і `..` на Windows та Linux. Відмова залишає архів, журнал і токен без змін.
-
-#### CLI — відділити перевірку запиту звільнення від виконання
-
-**P2 · M · після звірки сценаріїв Runtime Task 5.** [run.ts](../bin/run.ts) має 12 850 рядків у зрізі. У `releaseTerminalOwner` уже усунуто повторний розбір JSON. Наступна межа між перевіркою даних і виконанням [звільнення власника](system-specification.md#terminal-observations-and-exact-owner-release).
-
-1. Винести `isTerminalOwnerReleaseRequest`, `isTerminalOwnerReleaseEvidence` та `isTerminalOwnerReleaseInspection` у внутрішній модуль `bin`. Аргументи, одне обмежене читання запиту, пізнє завантаження Host і фактичне звільнення залишити в команді. Не переносити історичні схеми на правила поточного запиту.
-2. `terminal-owner-release.test.ts` і `run-entrypoint.test.ts` перевіряють inspect/apply, неправильний UTF-8, 65 537 байтів, чужі ключі, застарілу версію і повтор завершеної дії. Порядок помилок, stderr та exit збігаються з контрольним прогоном. UNKNOWN не стає дозволом на повтор.
-
-#### Local release — одна класифікація помилок SQLite
-
-**P2 · S · після перевірки складу пакета.** [local-release-artifacts](../bin/local-release-artifacts.ts) і [release-local](../../../tooling/agent/release-local.ts) повторюють `isSqliteBusy`. В одному місці зайнятий mutex дає `null`, в іншому захищає від повторного запуску worker. [Правила локальної поставки](system-specification.md#local-release-workflow)
-
-1. Залишити один предикат поруч з `operationMutex`, імпортувати його в адаптері. Власники операцій зберігають власні рішення про відмову, ліміт повторів і збереження reservation. Не розпізнавати BUSY за текстом помилки.
-2. `release-retarget-state.test.ts` перевіряє `errcode=5`, `code=SQLITE_BUSY`, сторонню помилку, фактичну конкуренцію і вичерпання спроб. Після розблокування стартує один worker. За невідомого результату резервування зберігається. Публікацію не запускати.
 
 ### Powers
 
@@ -601,6 +580,10 @@ Windows v0.1.29 не повернув діагностику дубльован�
 Окремої черги або підтвердженого standalone delivery item для `packages/codex` немає. Codex identity перевіряється в Runtime Task 4. Підтримувані host targets входять до Powers delivery, а live CLI/package closure — до відповідного Agent завдання. Спільний workspace і склад релізу охоплюють Agent та Codex. У `packages/codex` є тільки маніфест пакета. Powers формує власні маніфести Codex окремо. Зберегти незалежну поставку обох продуктів. [Workspace](../../../package.json) · [Codex manifest](../../codex/package.json) · [Agent release roots](../bin/local-release-artifacts.ts) · [Powers manifest builder](../../powers/scripts/build-manifests.ts) · [Powers payload test](../../powers/tests/plugin-payload.test.ts)
 
 ### Queue reconciliation
+
+- [Розбір висновків](../src/orchestration/observed-verdicts.ts) валідатора й тестувальника відокремлено від видачі квитанцій. Перевірка імпортів підтвердила відсутність обох циклів. Пройшли [6 сценаріїв валідатора](../tests/observed-validation.test.ts), [4 сценарії тестувальника](../tests/observed-testing.test.ts) і в окремому прогоні [4 наскрізні сценарії](../tests/final-assurance-public.test.ts).
+- [Перевірка запиту звільнення власника](../bin/terminal-owner-release-request.ts) відхиляє масиви замість рядків `kind` і `requestIntent` до читання базової конфігурації. [CLI](../tests/run-entrypoint.test.ts) перевіряє окремий сигнал усіх 18 команд у звичайному прогоні. [Тести звільнення](../tests/terminal-owner-release.test.ts) входять до `test:run-entrypoint:pinned`.
+- [Контролер локального релізу](../../../tooling/agent/release-local.ts) та [mutex](../bin/local-release-artifacts.ts) використовують спільну перевірку кодів SQLite. [Три тести](../tests/release-preparation.test.ts) перевірили ліміт восьми спроб допуску, один виклик після розблокування та збереження резервування за невідомого результату. [Конкуренцію](../tests/release-retarget-state.test.ts) перевірено окремо без публікації.
 
 - Host створює незмінні знімки через [один розбір JSON](../src/host-state.ts). [15 тестів Host](../tests/bun/host-state.test.ts) підтвердили ізоляцію вкладених даних, байти, digest, ліміти, кількість SQL-читань і відновлення.
 - [Спільний завантажувач fs-safe](../tests/helpers/fs-safe-native-binding.ts) перевірено в Linux на незмінених копіях файлів. [Відновлення](../tests/reclaim-guard-restoration.test.ts) пройшло 4/4, [конкуренція](../tests/reclaim-quarantine-contention.test.ts) 6/6, разом 10/10 у кожному порядку. На `/mnt/c` імпорт перевищує бюджет дочірніх процесів.
