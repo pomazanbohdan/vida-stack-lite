@@ -27,6 +27,7 @@ import {
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 
 const arrayShape = (value: unknown): boolean => Array.isArray(value);
+
 import type { ConfiguredFrontierRecoveryView } from './failed-prewriter-transition.js';
 import {
   validateInitialSourceContinuationReceipt,
@@ -75,6 +76,7 @@ import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-
 const Ajv2020Constructor = Ajv2020 as unknown as new (options: { strict: boolean; allErrors: boolean }) => {
   compile(schema: object): (value: unknown) => boolean;
 };
+
 const validator = new Ajv2020Constructor({ strict: true, allErrors: true });
 const validScope = validator.compile(scopeSchema);
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -121,6 +123,7 @@ export interface AdmittedDevelopmentPacketInput {
         | 'readCompletedSourceReportRecoveryReceipt'
         | 'readQualifiedRuntimeCodeContinuations'
         | 'readHistoricalCorrectiveSuccessor'
+        | 'readStoppedSourceCaptureReceipt'
       >
     >;
   readonly ledger: MastraSessionLedgerSnapshot;
@@ -185,6 +188,7 @@ function initialContinuationBindingCore(binding: WorkState['binding']): Record<s
   delete result.work_source_revision;
   delete result.runtime_source_revision;
   delete result.runtime_code_digest;
+
   return result;
 }
 
@@ -192,6 +196,7 @@ function intakeReference(work: WorkState) {
   const references = work.artifacts.filter(
     (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
   );
+
   return references.length === 1 ? references[0] : null;
 }
 
@@ -233,6 +238,7 @@ function initialSourceContinuationParts(
   value: AcceptedSourceContinuation | null | undefined,
 ): InitialSourceContinuationLineageView | null {
   if (isInitialSourceContinuationLineageView(value)) return value;
+
   return isInitialSourceContinuationReceipt(value)
     ? { receipt: value, frontierCodeRebind: null, completedSourceReportRecovery: null }
     : null;
@@ -256,10 +262,13 @@ export function readInitialSourceContinuationLineageView(
   if (sourceStore.readInitialSourceContinuationLineageView)
     return sourceStore.readInitialSourceContinuationLineageView(identity, attempt);
   const readInitial = sourceStore.readInitialSourceContinuationReceipt;
+
   if (!readInitial) return null;
   const initial = readInitial.call(sourceStore, identity, attempt);
+
   if (!initial) return null;
   const receipt = validateInitialSourceContinuationReceipt(initial);
+
   const frontierCodeRebind =
     sourceStore.readInitialSourceFrontierCodeRebindReceipt?.call(
       sourceStore,
@@ -267,8 +276,10 @@ export function readInitialSourceContinuationLineageView(
       attempt,
       receipt.continuation_id,
     ) ?? null;
+
   const completedSourceReportRecovery =
     sourceStore.readCompletedSourceReportRecoveryReceipt?.call(sourceStore, identity, attempt) ?? null;
+
   return {
     receipt,
     frontierCodeRebind,
@@ -294,6 +305,7 @@ function initialFrontierCodeRebindWorkCore(work: WorkState): Record<string, unkn
   delete configBinding.runtime_code_digest;
   lifecycle.config_binding = configBinding;
   core.lifecycle = lifecycle;
+
   return core;
 }
 
@@ -358,6 +370,7 @@ function validateInitialSourceFrontierCodeRebindJoin(
       ),
     'Host code rebind does not prove the exact initial-receipt descendant or code-only Work projection',
   );
+
   return receipt;
 }
 
@@ -383,6 +396,7 @@ function initialSourceCurrentBindingMatches(
     }),
     'initial Source binding checkpoint is stale, foreign or corrupt',
   );
+
   return samePacket(
     initialContinuationBindingCore(receipt.prior_work.binding),
     initialContinuationBindingCore({
@@ -392,6 +406,7 @@ function initialSourceCurrentBindingMatches(
   );
 }
 /** Validate the receipt lineage while retaining the original contract, intake and permission bytes. */
+
 export function validateInitialSourceContinuationLineage(
   work: WorkState,
   value: unknown,
@@ -404,14 +419,17 @@ export function validateInitialSourceContinuationLineage(
   const currentWork = work;
   const receipt = validateInitialSourceContinuationReceipt(value);
   const { request, prior_work: original, successor_work: successor } = receipt;
+
   const completedSourceReportRecovery =
     completedSourceReportRecoveryValue === undefined || completedSourceReportRecoveryValue === null
       ? null
       : validateCompletedSourceReportRecoveryReceipt(completedSourceReportRecoveryValue);
+
   const retainedFrontier =
     frontierCodeRebindValue === undefined || frontierCodeRebindValue === null
       ? null
       : validateInitialSourceFrontierCodeRebindReceipt(frontierCodeRebindValue);
+
   const frontierCodeRebind = validateInitialSourceFrontierCodeRebindJoin(
     completedSourceReportRecovery?.record.prior_work ??
       projectQualifiedRuntimeCodeAncestor(
@@ -422,6 +440,7 @@ export function validateInitialSourceContinuationLineage(
     receipt,
     frontierCodeRebindValue,
   );
+
   work = projectQualifiedRuntimeCodeAncestor(
     currentWork,
     runtimeCodeContinuations,
@@ -430,10 +449,12 @@ export function validateInitialSourceContinuationLineage(
       receipt.work_version.revision,
   );
   const recoveryRequest = completedSourceReportRecovery?.record.request;
+
   const currentRuntimeCodeDigest =
     recoveryRequest?.currentRuntimeCodeDigest ??
     frontierCodeRebind?.current_runtime_code_digest ??
     request.currentRuntimeCodeDigest;
+
   const permission = request.sourceAuthorizationReference;
   const originalPermission = sourceAuthorizationReferences(original);
   const successorPermission = sourceAuthorizationReferences(successor);
@@ -441,12 +462,14 @@ export function validateInitialSourceContinuationLineage(
   const originalIntake = intakeReference(original);
   const successorIntake = intakeReference(successor);
   const currentIntake = intakeReference(work);
+
   const bindingIdentity = (candidate: WorkState) => ({
     repository_id: candidate.binding.repository_id,
     project_ids: candidate.binding.project_ids,
     integrations_digest: candidate.binding.integrations_digest,
     work_id: candidate.binding.lifecycle_work_id,
   });
+
   const identity = bindingIdentity(work);
 
   requirePacket(
@@ -571,9 +594,11 @@ export function validateInitialSourceContinuationLineage(
         journal.completed.every((wave) => wave !== null && typeof wave === 'object' && arrayShape(wave.items)),
       'current Journal no longer binds the retained run or Source snapshot',
     );
+
     const reprojected = currentItems.filter(
       (item) => item.request.action_id === request.currentInitialRequest.action_id,
     );
+
     requirePacket(
       reprojected.length === 1 &&
         samePacket(reprojected[0]!.request, request.currentInitialRequest) &&
@@ -584,9 +609,11 @@ export function validateInitialSourceContinuationLineage(
     const currentScopePaths = new Set(request.currentSourceScope.entries.map((entry) => entry.path));
     const netChangedPaths = new Set(sourceChanges.map((change) => change.path));
     const reportedPaths = new Set<string>();
+
     for (const item of currentItems) {
       const reservation = item.host_reservation,
         observation = item.observation;
+
       if (
         reservation?.approvalAction !== 'source.write' ||
         observation?.status !== 'reported_complete' ||
@@ -607,13 +634,16 @@ export function validateInitialSourceContinuationLineage(
           canonicalPaths.every((path) => currentScopePaths.has(path)),
         'evolved Journal contains a Source result without its completed Host attempt proof',
       );
+
       for (const changedPath of canonicalPaths) reportedPaths.add(changedPath);
     }
+
     requirePacket(
       sourceChanges.every((change) => reportedPaths.has(change.path)),
       'current Journal Source evolution is not covered by completed Host Source reports',
     );
   }
+
   return receipt;
 }
 
@@ -630,6 +660,7 @@ export function acceptedSourceAuthorizationRevision(
     'current scoped Source authorization reference is missing or ambiguous',
   );
   const initial = initialSourceContinuationParts(continuation);
+
   const sourceRevision = initial
     ? validateInitialSourceContinuationLineage(
         work,
@@ -643,12 +674,14 @@ export function acceptedSourceAuthorizationRevision(
     : continuation && 'original' in continuation && 'recovery' in continuation
       ? acceptedContractSourceRevision(work, { state: journalValue as MastraSessionLedgerState }, continuation)
       : work.binding.work_source_revision;
+
   requirePacket(
     reference.scope_id === work.binding.scope_id &&
       reference.source_revision === sourceRevision &&
       /^[a-f0-9]{64}$/.test(reference.sha256),
     'Source authorization reference is outside its accepted source lineage',
   );
+
   return sourceRevision;
 }
 
@@ -660,6 +693,7 @@ export function acceptedContractSourceRevision(
 ): string {
   if (!view) return work.binding.work_source_revision;
   const initial = initialSourceContinuationParts(view);
+
   if (initial) {
     const receipt = validateInitialSourceContinuationLineage(
       work,
@@ -670,11 +704,14 @@ export function acceptedContractSourceRevision(
       initial.runtimeCodeContinuations,
       initial.bindingCheckpoint,
     );
+
     return receipt.prior_work.binding.work_source_revision;
   }
+
   requirePacket('original' in view && 'recovery' in view, 'configured continuation view is missing');
   const { original, recovery } = view;
   validateConfiguredFrontierReceiptStructure({ receipt: original });
+
   if (recovery) validateFailedPrewriterRecoveryReceipt(recovery, view.runtimeCodeContinuations);
   work = projectRecoveryRuntimeCodeAncestor(
     work,
@@ -701,6 +738,7 @@ export function acceptedContractSourceRevision(
         canonicalJsonDigest(original.prior_journal.completed),
     'continued packet original admission or completed prefix differs',
   );
+
   return original.prior_work.binding.work_source_revision;
 }
 
@@ -713,6 +751,7 @@ export function citedResearchConstraints(
   result: Pick<ResearchResult, 'result_id' | 'source_refs' | 'findings'>,
 ): readonly string[] {
   const sources = new Set(result.source_refs.map((source) => source.source_id));
+
   return result.findings
     .filter((finding) => finding.status === 'confirmed')
     .map((finding) => {
@@ -720,6 +759,7 @@ export function citedResearchConstraints(
         finding.source_ids.length > 0 && finding.source_ids.every((id) => sources.has(id)),
         'confirmed research finding has no matching cited source',
       );
+
       return `Research ${result.result_id}/${finding.finding_id} [${finding.source_ids.join(', ')}]: ${finding.statement}`;
     });
 }
@@ -730,20 +770,26 @@ export function citedSynthesisConstraints(synthesis: ResearchSynthesis): readonl
     .filter((finding) => finding.status === 'confirmed')
     .map((finding) => {
       requirePacket(finding.source_refs.length > 0, 'confirmed synthesis finding has no matching cited source');
+
       return `Synthesis ${synthesis.bundle_id}/${finding.finding_id} [${finding.source_refs.join(', ')}]: ${finding.statement}`;
     });
+
   const uncertainty = synthesis.uncertainties
     .filter((entry) => entry.material)
     .map((entry) => `Synthesis uncertainty ${entry.uncertainty_id}: ${entry.statement}`);
+
   const conflicts = synthesis.conflicts
     .filter((entry) => entry.status === 'open' || entry.status === 'accepted_unknown')
     .map((entry) => `Synthesis conflict ${entry.conflict_id} (${entry.status}): ${entry.statement}`);
+
   const options = synthesis.options.map(
     (entry) => `Synthesis option ${entry.option_id}: ${entry.label} — ${entry.description}`,
   );
+
   const recommendation = synthesis.recommendation
     ? [`Synthesis recommendation ${synthesis.recommendation.option_id}: ${synthesis.recommendation.rationale}`]
     : [];
+
   const gaps = synthesis.completeness.material_gaps.map((entry) => `Synthesis completeness gap: ${entry}`);
   const projection = [...new Set([...findings, ...uncertainty, ...conflicts, ...options, ...recommendation, ...gaps])];
   requirePacket(
@@ -752,6 +798,7 @@ export function citedSynthesisConstraints(synthesis: ResearchSynthesis): readonl
       projection.reduce((total, entry) => total + Buffer.byteLength(entry, 'utf8'), 0) <= 8192,
     'synthesis consumer projection exceeds its bounded packet budget',
   );
+
   return projection;
 }
 
@@ -759,29 +806,52 @@ export function citedSynthesisConstraints(synthesis: ResearchSynthesis): readonl
 export function correctivePacketEvidence(
   journal: Parameters<typeof selectCorrectiveEvidence>[0],
   workflow: AgentRuntimeConfig['workflows'][string],
+  writerCapture?: Parameters<typeof selectCorrectiveEvidence>[2],
 ): {
   readonly diagnostics: readonly { error_class: string; log_ref: string; message: string }[];
   readonly failed_approaches: readonly string[];
   readonly security_constraints: readonly string[];
 } {
-  const { failed } = selectCorrectiveEvidence(journal, workflow);
+  const { failed } = selectCorrectiveEvidence(journal, workflow, writerCapture);
+
+  if (writerCapture)
+    requirePacket(
+      failed.some(
+        (item) =>
+          item.request.action_id === writerCapture.actionId &&
+          workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
+      ),
+      'writer capture binding has no failed writer action',
+    );
   const snapshot = { state: journal } as MastraSessionLedgerSnapshot;
   const diagnostics: { error_class: string; log_ref: string; message: string }[] = [];
   const failedApproaches: string[] = [];
   const securityConstraints: string[] = [];
+
   for (const item of failed) {
     const observation = item.observation!;
     const stage = workflow.stages.find((stage) => stage.id === item.request.stage_id);
     const kind = stage?.kind;
     const logRef = observedReceiptEvidenceReference(snapshot, item.request.action_id, observation.output_digest);
-    if (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')) {
+
+    if (kind === 'develop') {
+      diagnostics.push({
+        error_class: 'writer_failure',
+        log_ref: logRef,
+        message: 'Prior writer reported failure; inspect its bound observation evidence.',
+      });
+      failedApproaches.push(`Failed writer observation ${item.request.action_id}/${observation.output_digest}`);
+    } else if (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')) {
       const verdict = parseObservedValidatorVerdict(observation);
+
       for (const finding of verdict.findings) {
         requirePacket(Buffer.byteLength(finding, 'utf8') <= 1024, 'corrective validator finding exceeds packet budget');
         diagnostics.push({ error_class: 'validator_failure', log_ref: logRef, message: finding });
+
         if (item.request.role === 'security-data-validator')
           securityConstraints.push(`Prior validator security finding: ${finding}`);
       }
+
       failedApproaches.push(
         `Failed validator observation ${item.request.action_id}/${observation.output_digest}: ${verdict.findings.join('; ')}`,
       );
@@ -795,6 +865,7 @@ export function correctivePacketEvidence(
       failedApproaches.push(`Failed tester observation ${item.request.action_id}/${observation.output_digest}`);
     }
   }
+
   requirePacket(
     diagnostics.length <= 32 &&
       diagnostics.reduce((total, entry) => total + Buffer.byteLength(entry.message, 'utf8'), 0) <= 8192 &&
@@ -802,6 +873,7 @@ export function correctivePacketEvidence(
       failedApproaches.every((entry) => Buffer.byteLength(entry, 'utf8') <= 4096),
     'corrective evidence exceeds packet budget',
   );
+
   return { diagnostics, failed_approaches: failedApproaches, security_constraints: securityConstraints };
 }
 
@@ -835,6 +907,7 @@ function readAdmittedPacketContracts(
       sha256(acceptanceBytes) === work.binding.acceptance_manifest_digest,
     'scope or acceptance bytes differ from admission',
   );
+
   return { scopeBytes, acceptanceBytes };
 }
 
@@ -871,18 +944,21 @@ export function buildAdmittedDevelopmentPacket(
       binding.config_digest === runtimeConfigDigest(config),
     'work item, workflow or configuration differs from admission',
   );
+
   const claim = host.ledger.claims.find(
     (entry) =>
       entry.ticket_id === work.lease!.ticket_id &&
       entry.thread_id === work.lease!.thread_id &&
       entry.generation === work.lease!.generation,
   );
+
   const ticket = host.ledger.tickets.find(
     (entry) =>
       entry.ticket_id === work.lease!.ticket_id &&
       entry.thread_id === work.lease!.thread_id &&
       entry.generation === work.lease!.generation,
   );
+
   requirePacket(
     claim?.status === 'active' &&
       ticket?.status === 'active' &&
@@ -891,24 +967,31 @@ export function buildAdmittedDevelopmentPacket(
       Date.parse(ticket.expires_at) > Date.now(),
     'current active ticket and claim are required',
   );
+
   const leaseExpiresAt = new Date(
     Math.min(Date.parse(claim.lease_expires_at), Date.parse(ticket.expires_at)),
   ).toISOString();
+
   const access = requireSafeRepositoryAccess(root);
   const { scopeBytes, acceptanceBytes } = readAdmittedPacketContracts(access, work, input);
   const scope = JSON.parse(scopeBytes.toString('utf8')) as Scope;
   const acceptance = JSON.parse(acceptanceBytes.toString('utf8')) as Acceptance;
+
   const identity: WorkIdentity = {
     repository_id: binding.repository_id,
     project_ids: binding.project_ids,
     integrations_digest: binding.integrations_digest,
     work_id: binding.lifecycle_work_id,
   };
+
   const continuation = input.sourceStore?.readDeliveredWorkContinuationReceipt?.(identity, ledger.state.attempt);
+
   const original =
     continuation?.request.action.kind === 'configured_frontier' ? (continuation as ConfiguredFrontierReceipt) : null;
+
   const recovery = original && input.sourceStore?.readFailedPrewriterRecoveryReceipt?.(identity, ledger.state.attempt);
   const initial = readInitialSourceContinuationLineageView(input.sourceStore ?? {}, identity, ledger.state.attempt);
+
   if (initial?.completedSourceReportRecovery) {
     validateCompletedSourceReportRecoveryCurrentWorkJoin(
       input.host,
@@ -922,12 +1005,15 @@ export function buildAdmittedDevelopmentPacket(
   // other continuation receipts so the packet prerequisite predicate below
   // can join prior-configuration planning items. It is a third exclusive
   // join; coexisting initial/configured receipts make it ambiguous.
+
   const successorReceipt =
     input.sourceStore?.readHistoricalCorrectiveSuccessor?.(identity, ledger.state.attempt) ?? null;
+
   requirePacket(
     !(original && initial) && !(successorReceipt && (original || initial)),
     'multiple Host Source continuation records are ambiguous',
   );
+
   const acceptedContinuation =
     initial ??
     (original
@@ -940,6 +1026,7 @@ export function buildAdmittedDevelopmentPacket(
             [],
         }
       : null);
+
   const acceptedSourceRevision = acceptedContractSourceRevision(work, ledger, acceptedContinuation);
   const originalObserved = original?.prior_journal.completed.flatMap((wave) => wave.items) ?? [];
 
@@ -957,6 +1044,7 @@ export function buildAdmittedDevelopmentPacket(
       acceptance.source_revision === acceptedSourceRevision,
     'scope, acceptance or thread binding differs from admitted work',
   );
+
   const source = input.sourceStore
     ? snapshotAdmittedTaskSources({
         store: input.sourceStore,
@@ -966,6 +1054,7 @@ export function buildAdmittedDevelopmentPacket(
         attempt: ledger.state.attempt,
       })
     : snapshotDeclaredSources(access, scope.allowed_paths);
+
   requirePacket(
     ledger.state.schema === 'MastraSessionLedger/v1' &&
       ledger.version.digest === canonicalJsonDigest(ledger.state) &&
@@ -979,11 +1068,13 @@ export function buildAdmittedDevelopmentPacket(
       canonicalJsonDigest(ledger.state.source_scope.entries) === canonicalJsonDigest(source.entries),
     'current scoped source differs from final observed snapshot',
   );
+
   const prerequisiteStages = new Set(
     config.workflows[workflowId]!.stages.filter(
       (stage) => stage.kind === 'research' || stage.kind === 'synthesize',
     ).map((stage) => stage.id),
   );
+
   const correctiveJournals = ledger.state.corrective_execution
     ? readCorrectivePacketJournals(
         root,
@@ -997,9 +1088,15 @@ export function buildAdmittedDevelopmentPacket(
               successorBinding: successorReceipt.successor_binding,
             }
           : undefined,
+        input.sourceStore?.readStoppedSourceCaptureReceipt
+          ? (captureIdentity, attempt, actionId) =>
+              input.sourceStore!.readStoppedSourceCaptureReceipt!(captureIdentity, attempt, actionId)
+          : undefined,
       )
     : null;
+
   const planning = correctiveJournals?.planning ?? ledger.state;
+
   if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);
   // Successor join for prior planning prerequisites: the Host-stored receipt
   // must join the exact work, attempt and base run and its successor binding
@@ -1013,17 +1110,20 @@ export function buildAdmittedDevelopmentPacket(
   // single predicate backs both the general prerequisite check below and
   // the task-synthesis recheck; absent, foreign or ambiguous receipts join
   // nothing and the checks deny fail-closed.
+
   const successorJoin = historicalCorrectiveFreshSuccessorJoin({
     receipt: successorReceipt,
     identity,
     attempt: ledger.state.attempt,
     work,
   });
+
   const successorPrefixDigests = correctiveJournals
     ? new Set(
         correctiveJournals.planning.completed.flatMap((wave) => wave.items).map((item) => canonicalJsonDigest(item)),
       )
     : null;
+
   const currentOrOriginal = (item: (typeof ledger.state.items)[number]): boolean =>
     (item.request.scope_digest === binding.work_source_revision &&
       item.request.config_digest === binding.config_digest) ||
@@ -1036,9 +1136,11 @@ export function buildAdmittedDevelopmentPacket(
       successorPrefixDigests.has(canonicalJsonDigest(item)) &&
       item.request.scope_digest === successorJoin.prior_work.binding.work_source_revision &&
       item.request.config_digest === successorJoin.prior_work.binding.config_digest);
+
   const observed = planning.completed
     .flatMap((wave) => wave.items)
     .filter((item) => prerequisiteStages.has(item.request.stage_id));
+
   requirePacket(
     observed.every(
       (item) =>
@@ -1051,25 +1153,30 @@ export function buildAdmittedDevelopmentPacket(
     ),
     'prior research or synthesis has an unobserved, failed or mismatched action',
   );
+
   const researchStageIds = new Set(
     config.workflows[workflowId]!.stages.filter((stage) => stage.produces.includes('ResearchResult/v1')).map(
       (stage) => stage.id,
     ),
   );
+
   const taskSynthesisStageIds = new Set(
     config.workflows[workflowId]!.stages.filter(
       (stage) => stage.kind === 'synthesize' && stage.produces.includes('DevelopmentTaskPacket/v1'),
     ).map((stage) => stage.id),
   );
+
   const synthesisStageIds = new Set(
     config.workflows[workflowId]!.stages.filter((stage) => stage.produces.includes('ResearchSynthesis/v1')).map(
       (stage) => stage.id,
     ),
   );
+
   const researchRefs: string[] = [];
   const researchConstraints: string[] = [];
   const admittedResearchResults: ResearchResult[] = [];
   const taskSynthesisConstraints: string[] = [];
+
   for (const item of observed.filter((entry) => taskSynthesisStageIds.has(entry.request.stage_id))) {
     const summary = item.observation!.summary;
     requirePacket(
@@ -1089,6 +1196,7 @@ export function buildAdmittedDevelopmentPacket(
       `Observed task synthesis ${item.request.action_id}/${item.observation!.output_digest}: ${packetSummary}`,
     );
   }
+
   for (const item of observed.filter((entry) => researchStageIds.has(entry.request.stage_id))) {
     const plan = item.research_normalization;
     requirePacket(
@@ -1101,6 +1209,7 @@ export function buildAdmittedDevelopmentPacket(
         item.research_activation.plan.use_digest === item.research_activation.use.digest,
       'research action has no completed canonical normalization reservation',
     );
+
     const artifact = work.artifacts.find(
       (entry) =>
         entry.sha256 === plan.record_sha256 &&
@@ -1110,6 +1219,7 @@ export function buildAdmittedDevelopmentPacket(
         entry.path.startsWith(config.research_decision.paths.research_records + '/') &&
         entry.path.endsWith('.research.json'),
     );
+
     requirePacket(artifact !== undefined, 'research action has no current admitted typed artifact');
     const bytes = access.readBytes(artifact.path, 'packet observed research artifact');
     const record: unknown = JSON.parse(bytes.toString('utf8'));
@@ -1133,12 +1243,14 @@ export function buildAdmittedDevelopmentPacket(
     researchConstraints.push(...citedResearchConstraints(result));
     admittedResearchResults.push(result);
   }
+
   requirePacket(
     researchStageIds.size === 0 || researchRefs.length > 0,
     'research workflow needs a completed typed research artifact',
   );
   const synthesisRefs: string[] = [];
   const synthesisConstraints: string[] = [];
+
   for (const item of observed.filter((entry) => synthesisStageIds.has(entry.request.stage_id))) {
     const plan = item.research_normalization;
     requirePacket(
@@ -1152,6 +1264,7 @@ export function buildAdmittedDevelopmentPacket(
         item.research_activation.plan.use_digest === item.research_activation.use.digest,
       'synthesis action has no completed canonical normalization reservation',
     );
+
     const artifact = work.artifacts.find(
       (entry) =>
         entry.sha256 === plan.record_sha256 &&
@@ -1161,6 +1274,7 @@ export function buildAdmittedDevelopmentPacket(
         entry.path.startsWith(config.research_decision.paths.research_records + '/') &&
         entry.path.endsWith('.synthesis.json'),
     );
+
     requirePacket(artifact !== undefined, 'synthesis action has no current admitted typed artifact');
     const bytes = access.readBytes(artifact.path, 'packet observed synthesis artifact');
     requirePacket(bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256, 'synthesis artifact bytes changed');
@@ -1182,6 +1296,7 @@ export function buildAdmittedDevelopmentPacket(
     synthesisRefs.push(`artifact://research/${synthesis.bundle_id}/${artifact.sha256}`);
     synthesisConstraints.push(...citedSynthesisConstraints(synthesis));
   }
+
   requirePacket(
     synthesisStageIds.size === 0 || synthesisRefs.length > 0,
     'synthesis workflow needs a completed typed artifact',
@@ -1190,9 +1305,15 @@ export function buildAdmittedDevelopmentPacket(
     taskSynthesisStageIds.size === 0 || taskSynthesisConstraints.length >= taskSynthesisStageIds.size,
     'task synthesis workflow needs one current observed summary per configured stage',
   );
+
   const correction = correctiveJournals
-    ? correctivePacketEvidence(correctiveJournals.predecessor, config.workflows[workflowId]!)
+    ? correctivePacketEvidence(
+        correctiveJournals.predecessor,
+        config.workflows[workflowId]!,
+        correctiveJournals.writerCapture ?? undefined,
+      )
     : { diagnostics: [], failed_approaches: [], security_constraints: [] };
+
   if (configuredContext !== null) {
     requirePacket(
       configuredContext.work_id === workItem.id &&
@@ -1209,6 +1330,7 @@ export function buildAdmittedDevelopmentPacket(
       'configured context is stale',
     );
   }
+
   const contracts = acceptance.contracts;
   requirePacket(
     contracts.length === scope.ac_ids.length &&
@@ -1216,6 +1338,7 @@ export function buildAdmittedDevelopmentPacket(
         canonicalJsonDigest(uniqueSorted(scope.ac_ids)),
     'acceptance contracts do not cover admitted ACs',
   );
+
   const packetId =
     'packet-' +
     canonicalJsonDigest({
@@ -1231,12 +1354,16 @@ export function buildAdmittedDevelopmentPacket(
         }),
       ),
     }).slice(0, 40);
+
   const codeRefs = source.entries
     .filter((entry) => entry.exists && scope.implementation_paths.includes(entry.path))
     .map((entry) => entry.path);
+
   const documentationRefs =
     configuredContext?.entries.filter((entry) => entry.kind === 'local').map((entry) => entry.location) ?? [];
+
   const packetPaths = developmentPacketPaths(work, correctiveJournals?.implementationPaths);
+
   const packet = buildDevelopmentTaskPacket(config, {
     packet_id: packetId,
     work_item_id: workItem.id,
@@ -1278,6 +1405,7 @@ export function buildAdmittedDevelopmentPacket(
     source_revision: binding.work_source_revision,
     lease_expires_at: leaseExpiresAt,
   });
+
   return output === 'capture'
     ? { packet, planningJournal: planning, retained: correctiveJournals?.retained ?? null, scopeBytes, acceptanceBytes }
     : packet;

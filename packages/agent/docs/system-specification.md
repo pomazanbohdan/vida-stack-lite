@@ -3043,8 +3043,202 @@ a changed payload conflicts. This does not deduplicate external effects.
 
 Known source-writer failure must remain distinct from unknown effects: preserve
 the durable original issue and effect identity, create no successful artifact,
-and grant no replay or no-effect proof. Public exact-ACK ordering preserves the durable exact retry; known writer-failure
-handling remains a separately tracked behavior GAP. The ordinary correction
+and grant no replay or no-effect proof. **Known source-writer failure disposition.** A writer failure is
+*known-failed* only when the exact issued action is settled by the
+stopped-source capture family in one of its two admitted shapes,
+preserving the durable original issue and effect identity, creating no
+successful artifact, and granting no replay or no-effect proof: either
+(i) an already recorded terminal `reported_failed` observation bound to
+its Host attempt settles under the zero-change rule (both writer and
+external change sets empty), or (ii) a stopped writer with no recorded
+observation has its terminal `reported_failed` observation created by
+the capture itself from separately evidenced terminal proof, including
+a proven non-empty writer postimage inside the issued paths. The
+settlement receipt is the writer failure's negative finding for
+correction purposes; correction eligibility requires the drift receipt
+(`StoppedSourceCaptureReceipt/v3`, written only for a
+`StoppedSourceDriftCandidate/v1` candidate carrying the complete
+terminal inventory, actor inventories and per-path external events) —
+a byte- or presence-only settlement receipt does not by itself admit
+correction. Public exact-ACK ordering continues to preserve the
+durable exact retry.
+
+**Recorded partial failure is not settled.** A `reported_failed`
+observation already recorded with non-empty `changed_paths` is not
+admitted by the drift candidate: the recorded-failure settlement stays
+zero-change, and a recorded partial failure — including the shape in
+which the Host attempt is already `uncertain` before the Journal CAS
+completes — remains denied, fenced to inspect-only disposition. This
+delta does not amend that settlement gate; admitting recorded partial
+failures would require a separate amendment with its own hazard proof.
+
+**Zero-effect known failure.** When the complete candidate proves the
+writer and external change sets are both empty, the settled failure
+admits the ordinary correction-generation route in the same Work and
+attempt, in this Host sequence: capture settlement; execution-only
+lease reacquisition through the writer-correction reacquisition
+transaction; then a fresh attributable
+`correction_authorization` binding the capture receipt, the exact
+observation and its empty `changed_paths`, immutable completed history,
+preserved recovery evidence and current scope/acceptance, with the
+original issued snapshot as the corrective generation's beforeimage.
+The corrective generation re-issues the configured writer at its
+original assignment index and repeats its dependent validation and test
+closure. Once that writer reports completion with changed bytes,
+downstream packet reads compare live current bytes with the accepted
+writer postimage, not with this beforeimage (the packet-read rule in the
+partial-effect paragraph below applies to both admitted shapes). One
+owner-authorized generation permits one bounded corrective
+execution. A further writer FAIL of any admitted shape — zero-effect or
+partial-effect — stops again and is fenced: a fresh authorization alone
+does not re-admit writer correction for a generation-N failure until a
+separate generation-N capture/re-arm amendment admits it. There is no
+automatic retry loop.
+
+**Partial-effect known failure (active stopped-source route, unrecorded
+shape only).** When the
+complete drift candidate proves a terminal writer postimage for a
+stopped writer whose observation the capture creates — the original
+writer's changed paths inside `binding.implementation_paths` and
+exactly matching the capture-created observation, a complete terminal
+per-path inventory taken at the end of Source I/O, current owned bytes
+equal to that terminal snapshot, and every remaining candidate diff
+exactly covered by immutable per-path events ordered after Source I/O
+ended — those readonly-path events are evidential capture-time proof
+(before/terminal equal to the original scope baseline, current equal
+to the candidate's verified current entries, `candidate_snapshot.entries`),
+never part of the writer
+postimage. The proved postimage is the corrective generation's
+beforeimage, re-verified against current bytes at authorization time
+under two distinct baselines: owned paths must still equal the
+terminal snapshot, and readonly paths must still equal the verified
+capture-time current entries (any post-capture change on either class
+denies; a proven capture-time readonly event unchanged since capture
+does not). The
+correction authorization binds the postimage digests through the Host
+capture-receipt join; the corrective writer's exact file resources are
+precisely the proved changed paths (the affected set), never broader
+than the original issued implementation paths, and the corrective
+writer may overwrite only those paths. Every corrective packet read
+for this family compares the authority fingerprint with the beforeimage
+reproduced from the capture receipt — owned entries from the terminal
+inventory mapped from the terminal presence shape
+(`StoppedSourceCandidatePresenceEntry` `{path, presence, sha256, size}`)
+into the `ScopedSourceSnapshot/v1` entry shape `{path, exists, bytes,
+sha256}` that the fingerprint digest binds to (present →
+exists:true/bytes:size/sha256:sha256; absent →
+exists:false/bytes:null/sha256:null), readonly entries from the
+verified capture-time current entries under the same
+presence-to-scoped mapping — and requires live current bytes to
+equal that beforeimage
+only at the pre-writer issue/entry boundary. After the corrective
+writer's `reported_complete` installs its accepted postimage as the
+journal source scope, downstream packet reads compare live current
+bytes with that accepted postimage under the existing Journal/Host
+gates, never again with the pre-correction beforeimage. A packet read
+for this family without the exact capture receipt bound to the failed
+action denies before issue, with no fallback to the ordinary
+fingerprint conjunct. Missing, ambiguous, out-of-scope
+or uncertain diff evidence denies correction at the defined boundary
+without writes and leaves the failure fenced to inspect-only
+disposition. Cooperative terminal-inventory observations are
+consistency evidence, not provider attestations; they prove the
+postimage the correction is authorized against, and nothing beyond it.
+Partial-effect correction is first-generation only: after a partial
+correction the journal scope identity and the work binding revision
+diverge, so a second partial failure does not re-enter capture or
+correction under this delta and remains fenced until a separate
+generation-N scope-join amendment.
+
+**Authorization exact retry.** Once authorized, an exact retry
+through `retrieveCorrectiveAuthorization` requires an explicit
+`implementation_paths` exactly equal to the existing grant
+(`authority.allowed_paths` — for F1 the full issued set equals the
+grant while the captured `changed_paths` is empty; for F3a the
+affected set). An exact match returns the **same**
+execution/grant and mints no new execution, authority or
+generation; this authorization-retry rule is distinct from the
+capture exact-ACK sentence above. Omission of the explicit paths,
+or any mismatch with the grant, denies: for an existing authority
+the absence **throws** at the retrieve site and never returns
+`null`, so the CLI cannot fall through to a fresh
+`authorizeCorrectiveExecution` (a second authorization, not a
+deny), and no default to the full `scope.allowed_paths` is
+permitted for the writer family.
+
+**Lease reacquisition and corrective writer entry.** Capture releases the
+ticket, claim and lease and suspends the Work; no correction
+authorization is valid on a suspended Work without a live ticket.
+Before authorization, the writer-correction reacquisition transaction
+re-leases the Work under full CAS and FIFO with execution-only
+ownership (`execution:<work_id>`, no file resources). Authorization
+records the corrective transition in the Work's current lifecycle phase:
+PLAN→PLAN in PLAN or EXECUTE→EXECUTE in EXECUTE. Of the assurance counters,
+the transition increments only the correction count. It consumes the
+failure feedback and retires the correction-authorization reference.
+Corrections for validator or tester failures follow the VERIFY→EXECUTE gates.
+After authorization, the Host establishes the exact file-resource set
+for the corrective grant before reserving or issuing the writer. Writer
+entry requires fresh `source.write` approval.
+
+**Crash before effect entry.** Only a committed abort counts: while the
+approval is still `reserved` and no effect entry was acknowledged, the
+Host marks the approval `aborted` and removes the attempt; that
+Host-recorded abort — not elapsed time and not a lost entry ACK — is
+the no-effect proof. No attempt, observation or reusable receipt
+survives the abort, receipt replay is forbidden, and re-issue is an
+ordinary fresh preflight, reservation and approval under a new claim;
+it consumes no correction generation and grants no broader right than
+the original issue. A failed abort after a committed entry marker
+leaves the attempt pending and UNKNOWN — either `uncertain`, or
+`started` under its `commit_unknown` approval when no cleanup recorded
+`uncertain`; both pending statuses are fenced, and neither is abort
+proof.
+
+**Unknown-effect writer failure and reconciliation first.** A writer
+attempt that started its effect and produced no terminal observation —
+by crash, loss or timeout — remains UNKNOWN: preserve its identity,
+never replay it, and never infer no-effect from expiry. Two orders
+must not be conflated. Capture-first: an issued writer still in the
+exact pending shape — Host attempt `started` under a `commit_unknown`
+approval, exact issued reservation, empty observation — is settled
+directly by exact terminal capture on separately verified terminal
+evidence, with no prior generic settlement. Generic-settlement-first:
+the Host reconciler settles only the attempt row and writes no
+terminal Journal observation, and the public reconcile surface is
+limited to unissued actions; after either terminal reconciliation
+status (`no_effect` or `completed`) the capture pending-shape guard no
+longer admits the issued action, so an issued Journal item that stays
+empty remains fenced until a separately named verified
+Journal/approval transition is authorized. Neither terminal status
+settles the Journal or opens capture or correction for such an issued
+item (`completed` resumes only ordinary continuation where existing
+gates read attempt status alone), and it never enters the zero-effect
+correction route directly. A reconciled `no_effect` predecessor in
+the unissued form that the existing claim gates admit is re-claimed
+through the same-generation retry-lease fence (retry-lease digest
+equality), which is ordinary re-issue in the same generation — not a
+correction generation, not capture-settled, and it consumes no
+generation. Until a terminal outcome is settled by capture-first
+terminal evidence or such a named transition, disposition is
+inspect-only and fenced.
+
+**Preflight denial is not a writer failure.** A source-write preflight
+denial itself creates no attempt, issue or effect and consumes no
+correction generation; after the denied evidence is corrected, the
+assignment is issued through the ordinary route. (Zero mutation is
+asserted at the pure preflight owner boundary; an earlier full-CLI
+stage may already have recorded ownership/queue state, and a previously
+authorized correction generation is not unconsumed by a later denial.)
+Correction generation remains explicit authority distinct from
+ownership lease generation; the configured `max_attempts` keeps its
+work-attempt meaning and does not limit correction generation. A2b
+writer correction is same-configuration only: a generation authorized
+under one configuration is not executed under another, the historical
+corrective successor binding does not join the writer family under this
+delta, and cross-configuration writer correction is out of scope until
+successor admission predicates are separately amended. The denial is
+raised before any successor commit, at the defined precommit boundary. The ordinary correction
 route keeps the same Work and attempt after accepted validation or tester
 failure. The configured assignment index remains its original parallel slot.
 An explicit correction generation, distinct from ownership lease generation,

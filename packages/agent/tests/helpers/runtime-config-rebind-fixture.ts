@@ -1172,19 +1172,17 @@ function jsonNodeCount(value: unknown): number {
   return 1;
 }
 
-export function expectMissingFixtureContextRead(error: unknown, label: string): void {
+export function expectMissingFixtureContextRead(error: unknown, label: string, expectedPath: string): void {
   expect(error).toBeInstanceOf(Error);
 
-  if (!(error instanceof Error)) throw Error('Expected a filesystem error');
+  if (!(error instanceof Error)) throw Error(`Expected a filesystem error while reading ${label}`);
+
+  expect(Reflect.get(error, 'code')).toBe('ENOENT');
+  const missingPath = String(Reflect.get(error, 'path') ?? '').replaceAll('\\', '/');
 
   if (process.platform === 'win32') {
-    expect(error.message).toBe(
-      `safe repository access unavailable: ${label} fs-safe boundary rejected the target (path)`,
-    );
+    expect(missingPath).toBe(expectedPath.replaceAll('\\', '/'));
   } else {
-    expect(Reflect.get(error, 'code')).toBe('ENOENT');
-    const missingPath = String(Reflect.get(error, 'path') ?? '').replaceAll('\\', '/');
-
     if (process.platform === 'linux')
       expect(missingPath).toMatch(/^\/proc\/self\/fd\/[1-9][0-9]*\/project-context\.md$/);
     else expect(missingPath.endsWith('/docs/project-context.md')).toBe(true);

@@ -1,7 +1,8 @@
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { test as bunTest, expect, afterAll, beforeAll, describe, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import * as nodeFs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { rm } from 'node:fs/promises';
@@ -25,6 +26,7 @@ import { sessionHandoffDatabaseRelativePath } from '../src/config/project-paths.
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { admitLocalSessionWork, acquireLocalSourceWriterLease } from '../src/orchestration/local-work-admission.ts';
 import { reconcileUnissuedLocalSessionAction } from '../src/orchestration/local-session-reconciliation.ts';
+import { buildAdmittedDevelopmentPacket } from '../src/orchestration/admitted-development-packet.ts';
 import { readAdmittedSessionIntake } from '../src/orchestration/admitted-session-execution.ts';
 import {
   openConfiguredMastraSessionLedger,
@@ -48,14 +50,22 @@ import { snapshotRuntimePackageSources } from '../src/orchestration/scoped-sourc
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { coordinationLedgerJson, coordinationLedgerDigest } from '../src/contracts/envelopes.ts';
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
+import { writeFailedFinalPreparationInputs } from './helpers/failed-final-correction-fixture.ts';
 
 type ExecutionBudget = ReturnType<ContainedControllerFixture['caseBudget']>;
+
 type SessionLedger = ReturnType<typeof openConfiguredMastraSessionLedger>;
+
 type SessionObservation = NonNullable<MastraSessionLedgerSnapshot['state']['items'][number]['observation']>;
+
 type StoppedCaptureRequest = Parameters<SessionLedger['hostState']['captureStoppedSourceObservation']>[0];
+
 type StoppedCaptureOperation = Mutable<Omit<StoppedCaptureRequest, 'verifyCurrent' | 'fault'>>;
+
 type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
+
 type RetiredCaptureOperation = Mutable<Omit<RetiredSourceCaptureRequest, 'verifyCurrent' | 'fault'>>;
+
 type WorkflowReservation = WorkflowSessionReservation;
 
 interface JsonRecord {
@@ -80,7 +90,9 @@ function isUnknownArray(value: unknown): value is unknown[] {
 function isRetiredTurnArtifact(value: unknown): value is RetiredTurnArtifact {
   if (!isRecord(value) || !isRecord(value.data)) return false;
   const data = value.data;
+
   if (!isUnknownArray(data.turns) || !isRecord(data.thread)) return false;
+
   return data.turns.every(
     (turn: unknown) =>
       isRecord(turn) && isUnknownArray(turn.items) && turn.items.every((item: unknown) => isRecord(item)),
@@ -89,22 +101,27 @@ function isRetiredTurnArtifact(value: unknown): value is RetiredTurnArtifact {
 
 function caseBudgetValue(): ExecutionBudget {
   if (!caseBudget) throw new Error('Contained controller case budget is unavailable.');
+
   return caseBudget;
 }
 
 function workflowReservation(value: WorkflowReservation | undefined): WorkflowReservation {
   if (!value) throw new Error('Writer fixture did not reserve its configured workflow assignment.');
+
   return value;
 }
 
 function at<T>(values: readonly T[], index: number, label: string): T {
   const value = values[index];
+
   if (value === undefined) throw new Error(`${label} is missing.`);
+
   return value;
 }
 
 function required<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`${label} is missing.`);
+
   return value;
 }
 
@@ -117,13 +134,18 @@ type CompleteHostSnapshot = HostStateSnapshot & {
 
 function completeHost(snapshot: HostStateSnapshot): CompleteHostSnapshot {
   const { work, ledger, workVersion, ledgerVersion } = snapshot;
+
   if (!work || !ledger || !workVersion || !ledgerVersion) throw new Error('Fixture Host snapshot is incomplete.');
+
   return { ...snapshot, work, ledger, workVersion, ledgerVersion };
 }
 
 type LedgerSnapshot = NonNullable<ReturnType<SessionLedger['resume']>>;
+
 type ConfigModule = { runtimePackageAccess: typeof runtimePackageAccess };
+
 type SnapshotModule = { snapshotRuntimePackageSources: typeof snapshotRuntimePackageSources };
+
 type RunModule = { run: typeof run };
 
 function isConfigModule(value: unknown): value is ConfigModule {
@@ -140,7 +162,9 @@ function isRunModule(value: unknown): value is RunModule {
 
 function currentJournal(ledger: SessionLedger, workId: string, attempt: number): LedgerSnapshot {
   const snapshot = ledger.resume(workId, attempt);
+
   if (!snapshot) throw new Error(`Session journal ${workId}/${attempt} is missing.`);
+
   return snapshot;
 }
 
@@ -153,6 +177,7 @@ function assertMalformedSiblingRefusals(
 ): void {
   const db = f.ledger.sessionProducerBinding().database;
   const journal = currentJournal(f.ledger, f.identity.work_id, 1);
+
   const readRow = () =>
     required(
       db
@@ -162,24 +187,30 @@ function assertMalformedSiblingRefusals(
         .get(f.workspace, f.identity.work_id),
       'Original capture Journal row',
     );
+
   const original = readRow();
   expect({ revision: original.revision, digest: original.digest }).toEqual(journal.version);
+
   const target = required(
     journal.state.items.find((item) => item.request.action_id === actionId),
     'Original issued capture item',
   );
+
   expect(target.issue_id).not.toBeNull();
   expect(target.observation).toBeNull();
   expect(target.host_reservation).toBeDefined();
   const research = createHistoricalResearchFixture({ onRoot: (root) => activeConsumerRoots.push(root) });
+
   const observed = required(
     journal.state.completed
       .flatMap((wave) => wave.items)
       .find((item) => item.observation !== null && item.request.action_id !== actionId),
     'Completed native capture preparation',
   );
+
   const blank = { request: target.request, issue_id: null, observation: null };
   const distinctBlank = { ...blank, request: observed.request };
+
   const variants: {
     sibling: LedgerSnapshot['state']['items'][number];
     message: string;
@@ -196,6 +227,7 @@ function assertMalformedSiblingRefusals(
     { sibling: blank, message: 'terminal writer journal transition differs from completed host outcome' },
     { sibling: distinctBlank, message: 'controlled sibling projection rollback', abortAfterProjection: true },
   ];
+
   if (kind === 'stopped') variants.push({ sibling: { ...observed, issue_id: null }, message });
   else
     variants.push({
@@ -205,13 +237,17 @@ function assertMalformedSiblingRefusals(
       moveTargetToCompleted: true,
     });
   const hostRows = () => db.query('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all();
+
   const beforeHost = hostRows(),
     beforeDdl = f.ddl();
+
   const replace = db.query(
     'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND payload=? AND digest=?',
   );
+
   for (const variant of variants) {
     const completedWave = at(journal.state.completed, 0, 'Original completed preparation wave');
+
     const state = variant.moveTargetToCompleted
       ? {
           ...journal.state,
@@ -222,13 +258,16 @@ function assertMalformedSiblingRefusals(
           ],
         }
       : { ...journal.state, items: [...journal.state.items, variant.sibling] };
+
     const corrupted = {
       revision: original.revision + 1,
       payload: canonicalJson(state),
       digest: canonicalJsonDigest(state),
     };
+
     let replaced = false;
     let primaryFailure: { error: unknown } | undefined;
+
     try {
       replaced =
         replace.run(
@@ -243,12 +282,14 @@ function assertMalformedSiblingRefusals(
         ).changes === 1;
       expect(replaced).toBe(true);
       let projectionFaultCalls = 0;
+
       const fault = variant.abortAfterProjection
         ? () => {
             projectionFaultCalls += 1;
             throw new Error('controlled sibling projection rollback');
           }
         : undefined;
+
       expect(() => capture({ revision: corrupted.revision, digest: corrupted.digest }, fault)).toThrow(variant.message);
       expect(projectionFaultCalls).toBe(variant.abortAfterProjection ? 1 : 0);
       expect(db.inTransaction).toBe(false);
@@ -282,12 +323,15 @@ function assertMalformedSiblingRefusals(
       );
     }
   }
+
   expect(currentJournal(f.ledger, f.identity.work_id, 1)).toEqual(journal);
 }
 
 async function publicRun(args: string[], runner: typeof run = run): Promise<JsonRecord> {
   const result: unknown = await runner(args);
+
   if (!isRecord(result)) throw new Error('Public run returned a non-object result.');
+
   return result;
 }
 
@@ -306,12 +350,16 @@ const successfulConsumerRoots: string[] = [];
 const retainedConsumerRoots: string[] = [];
 const phaseReceipt = process.env.VIDA_STOPPED_SOURCE_PHASE_LOG;
 const markPhase = phaseReceipt === undefined ? undefined : createPublicCliFixturePhaseMarker(phaseReceipt);
+
 function candidateBindingValue(): string {
   if (!candidateBinding) throw new Error('Contained controller binding is unavailable.');
+
   return candidateBinding;
 }
+
 function ensureContainedPackage(prepare = containedControllerFixture): ContainedControllerFixture {
   if (containedPreparationFailed) throw containedPreparationFailure;
+
   if (!containedPackage) {
     try {
       containedPackage = prepare(bundle);
@@ -322,8 +370,10 @@ function ensureContainedPackage(prepare = containedControllerFixture): Contained
       throw error;
     }
   }
+
   return containedPackage;
 }
+
 const test = (
   name: string,
   body: () => Promise<void>,
@@ -333,39 +383,51 @@ const test = (
   const ownedBody = async () => {
     if (!sourceOnly && containedPreparationFailed) throw containedPreparationFailure;
     containedCasesInFlight += 1;
+
     const priorDeferCleanup = deferFixtureCleanup,
       priorActiveRoots = activeConsumerRoots,
       caseRoots: string[] = [];
+
     deferFixtureCleanup = true;
     activeConsumerRoots = caseRoots;
+
     try {
       let primaryFailure: unknown;
       let hasPrimaryFailure = false;
+
       try {
         await body();
       } catch (error) {
         primaryFailure = error;
         hasPrimaryFailure = true;
       }
+
       let cleanupFailure: unknown;
       let hasCleanupFailure = false;
+
       try {
         if (!sourceOnly) ensureContainedPackage().assertUnchanged();
       } catch (error) {
         cleanupFailure = error;
         hasCleanupFailure = true;
       }
+
       const keep = hasPrimaryFailure || hasCleanupFailure || (!sourceOnly && ensureContainedPackage().retained);
+
       if (keep) {
         if (!sourceOnly && (hasCleanupFailure || ensureContainedPackage().retained)) ensureContainedPackage().retain();
         retainedConsumerRoots.push(...caseRoots);
+
         for (const root of caseRoots) console.warn('Failed or uncertain consumer fixture retained: ' + root);
       } else {
         successfulConsumerRoots.push(...caseRoots);
       }
+
       if (hasPrimaryFailure && hasCleanupFailure)
         throw new AggregateError([primaryFailure, cleanupFailure], 'Test body and package custody check both failed.');
+
       if (hasPrimaryFailure) throw primaryFailure;
+
       if (hasCleanupFailure) throw cleanupFailure;
     } finally {
       containedCasesInFlight -= 1;
@@ -373,10 +435,13 @@ const test = (
       activeConsumerRoots = priorActiveRoots;
     }
   };
+
   if (sourceOnly) {
     bunTest(name, ownedBody, timeout);
+
     return;
   }
+
   describe(() => {
     beforeAll(() => {
       const fixturePackage = ensureContainedPackage();
@@ -387,18 +452,25 @@ const test = (
     bunTest(name, ownedBody, timeout);
   });
 };
+
 afterAll(() => {
   if (containedCasesInFlight > 0) {
     containedPackage?.retain();
+
     for (const root of activeConsumerRoots) console.warn('Timed-out consumer fixture retained: ' + root);
+
     for (const root of successfulConsumerRoots)
       console.warn('Consumer fixture retained while a case is in flight: ' + root);
+
     return containedPackage?.close();
   }
+
   if (retainedConsumerRoots.length > 0) {
     containedPackage?.retain();
+
     for (const root of retainedConsumerRoots) console.warn('Consumer fixture retained for failure review: ' + root);
   }
+
   return (async () => {
     for (const [index, root] of successfulConsumerRoots.entries()) {
       try {
@@ -406,25 +478,34 @@ afterAll(() => {
       } catch (error) {
         containedPackage?.retain();
         console.error('Successful consumer fixture cleanup failed; retained: ' + root, error);
+
         for (const pendingRoot of successfulConsumerRoots.slice(index + 1))
           console.warn('Consumer fixture cleanup not attempted; retained: ' + pendingRoot);
         throw error;
       }
     }
+
     await containedPackage?.close();
   })();
 }, cleanupHookOptions);
+
 function copiedRun(args: string[]): JsonRecord {
   if (!containedPackage) throw new Error('Contained controller fixture is unavailable.');
   const result = containedPackage.run(args, caseBudgetValue());
+
   if (!isRecord(result.payload)) throw new Error('Contained run payload is not a JSON object.');
+
   if (result.status !== 0)
     throw new Error(typeof result.payload.message === 'string' ? result.payload.message : 'Contained run failed.');
+
   return result.payload;
 }
+
 function jsonText(value: unknown): string {
   const encoded = JSON.stringify(value);
+
   if (encoded === undefined) throw new Error('Fixture JSON value is not serializable.');
+
   return encoded;
 }
 
@@ -434,9 +515,11 @@ const writeJson = (root: string, file: string, value: unknown): void => {
 };
 
 type FixtureSetupClose = () => void | Promise<void>;
+
 type FixtureOptions = {
   writer?: boolean;
   readonlyPaths?: string[];
+  extraImplementationPaths?: string[];
   earlierDisjointPeers?: boolean;
   readonlyHostPreparation?: boolean;
   unissuedNoEffectPreparation?: boolean;
@@ -444,10 +527,12 @@ type FixtureOptions = {
 
 async function fixture(options: FixtureOptions = {}, prepare: typeof buildFixture = buildFixture) {
   const closes: FixtureSetupClose[] = [];
+
   try {
     return await prepare(options, closes);
   } catch (error) {
     const failures: unknown[] = [error];
+
     for (const close of closes.reverse()) {
       try {
         await close();
@@ -455,7 +540,9 @@ async function fixture(options: FixtureOptions = {}, prepare: typeof buildFixtur
         failures.push(failure);
       }
     }
-    if (failures.length > 1) throw new AggregateError(failures, 'Stopped-source fixture setup and cleanup failed.');
+
+    if (failures.length > 1)
+      throw new AggregateError(failures, 'Stopped-source fixture setup and cleanup failed.', { cause: error });
     throw error;
   }
 }
@@ -464,6 +551,7 @@ async function buildFixture(
   {
     writer = true,
     readonlyPaths = [],
+    extraImplementationPaths = [],
     earlierDisjointPeers = false,
     readonlyHostPreparation = false,
     unissuedNoEffectPreparation = false,
@@ -472,6 +560,7 @@ async function buildFixture(
 ) {
   markPhase?.('fixture:start');
   const root = mkdtempSync(path.join(tmpdir(), 'vida-stopped-source-'));
+
   if (deferFixtureCleanup) activeConsumerRoots.push(root);
   writeFileSync(
     path.join(root, 'agent-runtime.config.v1.yaml'),
@@ -487,6 +576,9 @@ async function buildFixture(
   );
   writeFileSync(path.join(root, 'AGENTS.md'), 'Synthetic fixture policy');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic source preimage');
+
+  for (const extraPath of extraImplementationPaths)
+    writeFileSync(path.join(root, extraPath), 'Synthetic source preimage ' + extraPath);
   writeJson(root, 'docs/agent-instructions/documentation-policy.v1.json', {
     schema: 'DocumentationPolicy/v1',
     policy_id: 'synthetic-stopped-policy',
@@ -503,20 +595,26 @@ async function buildFixture(
     updated_at: new Date().toISOString(),
   });
   mkdirSync(path.join(root, '.agent'), { recursive: true });
+
   const config = loadRuntimeConfig(root),
     workspace = deriveWorkspaceId(config.repository.repository_id, root),
     databaseRelativePath = sessionHandoffDatabaseRelativePath(config);
+
   mkdirSync(path.dirname(path.join(root, databaseRelativePath)), { recursive: true });
   const initializationDatabase = openHostStateDatabase(root, databaseRelativePath, workspace);
+
   try {
     markPhase?.('fixture:bind-runtime');
     await bindControlledRuntimeInitialization(root, config, new HostStateStore(initializationDatabase, workspace));
   } finally {
     closeWorkspaceDatabaseWithAdmission(initializationDatabase);
   }
+
   const ledger = openConfiguredMastraSessionLedger(root),
     store = ledger.hostState;
+
   setupCloses.push(() => ledger.close());
+
   const selection: WorkItemSelection = {
     team: 'default-development',
     kind: 'task',
@@ -525,22 +623,25 @@ async function buildFixture(
     risk_flags: [],
     labels: [],
   };
+
   function admission(id: string = 'stopped', file: string = 'AGENT.sidecar.md', thread: string = 'synthetic-owner') {
     markPhase?.('admission:' + id + ':setup');
-    const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), [
-        ...new Set([file, ...(id === 'stopped' ? readonlyPaths : [])]),
-      ]),
+
+    const stoppedExtra = id === 'stopped' ? [...readonlyPaths, ...extraImplementationPaths] : [];
+
+    const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), [...new Set([file, ...stoppedExtra])]),
       scopePath = `.agent/work/${id}/scope.json`,
       acceptancePath = `.agent/work/${id}/acceptance.json`,
       ac = 'AC-' + id;
+
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + id,
       work_id: id,
       source_revision: source.digest,
       ac_ids: [ac],
-      allowed_paths: [...new Set([file, ...(id === 'stopped' ? readonlyPaths : [])])],
-      implementation_paths: [file],
+      allowed_paths: [...new Set([file, ...stoppedExtra])],
+      implementation_paths: id === 'stopped' ? [file, ...extraImplementationPaths] : [file],
       documentation_paths: [],
       changed_symbols: [],
       non_goals: ['Runtime acceptance'],
@@ -552,6 +653,7 @@ async function buildFixture(
       owner: 'synthetic-fixture',
       created_at: new Date().toISOString(),
     };
+
     writeJson(root, scopePath, scope);
     writeJson(root, acceptancePath, {
       schema: 'AcceptanceManifest/v1',
@@ -581,9 +683,10 @@ async function buildFixture(
       config_digest: runtimeConfigDigest(config),
       workflow_id: 'task_execution',
       stage_ids: ['develop_task'],
-      implementation_paths: [file],
+      implementation_paths: id === 'stopped' ? [file, ...extraImplementationPaths] : [file],
       native_session_handle: thread,
     });
+
     const input = {
       repositoryRoot: root,
       config,
@@ -613,6 +716,7 @@ async function buildFixture(
       changeKind: 'feature',
       intakePath: `.agent/work/${id}/raw-intake.json`,
     } satisfies Parameters<typeof admitLocalSessionWork>[0];
+
     writeJson(root, input.intakePath, {
       schema: 'VidaLocalSessionIntake/v1',
       work_item: input.workItem,
@@ -626,6 +730,7 @@ async function buildFixture(
       change_kind: input.changeKind,
     });
     markPhase?.('admission:' + id + ':admit');
+
     const admitted = admitLocalSessionWork(input),
       work = required(admitted.host.work, 'Admitted Host work'),
       identity = {
@@ -634,14 +739,19 @@ async function buildFixture(
         integrations_digest: work.binding.integrations_digest,
         work_id: id,
       };
+
     markPhase?.('admission:' + id + ':end');
+
     return { input, source, identity, admitted };
   }
+
   const extraBridges: MastraSessionBridge[] = [];
+
   const earlierPeers = earlierDisjointPeers
     ? ['earlier-disjoint-owner', 'earlier-disjoint-waiter'].map((id, index) => {
         const peer = admission(id, 'AGENTS.md', 'synthetic-' + id);
         const before = completeHost(store.readHostStateSnapshot(peer.identity));
+
         const acquire = () =>
           acquireLocalSourceWriterLease({
             repositoryRoot: root,
@@ -654,23 +764,30 @@ async function buildFixture(
             expectedWork: before.workVersion,
             expectedLedger: before.ledgerVersion,
           });
+
         if (index === 0) acquire();
         else expect(acquire).toThrow('queued behind an earlier exclusive resource');
         const after = completeHost(store.readHostStateSnapshot(peer.identity));
+
         return { identity: peer.identity, work: after.work, version: after.workVersion };
       })
     : [];
+
   const earlierLedger = earlierPeers.length
     ? completeHost(store.readHostStateSnapshot(earlierPeers[0]!.identity)).ledger
     : undefined;
+
   const earlierTickets =
     earlierLedger?.tickets.filter((ticket) => earlierPeers.some((peer) => peer.identity.work_id === ticket.work_id)) ??
     [];
+
   const earlierClaims =
     earlierLedger?.claims.filter((claim) => earlierTickets.some((ticket) => ticket.ticket_id === claim.ticket_id)) ??
     [];
+
   const original = admission(),
     { input, identity, source } = original;
+
   const bridge = await MastraSessionBridge.open({
     ledger,
     projectIds: [selection.project],
@@ -681,21 +798,28 @@ async function buildFixture(
     workflowId: 'task_execution',
     workspaceId: workspace,
   });
+
   setupCloses.push(() => bridge.close());
   await bridge.start(source);
   const sync = () => currentJournal(ledger, 'stopped', 1);
+
   if (unissuedNoEffectPreparation) {
     const noEffectJournal = sync(),
       item = at(noEffectJournal.state.items, 0, 'Initial unissued readonly action');
+
     expect(item.issue_id).toBeNull();
     expect(item.observation).toBeNull();
+
     const stage = required(
       config.workflows[item.request.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id),
       'Configured unissued readonly stage',
     );
+
     const assignment = required(stage.assignments[item.request.assignment_index], 'Unissued readonly assignment'),
       profile = config.agents.profiles[assignment.profile];
+
     expect(profile?.mutation_scope).toBe('none');
+
     const before = completeHost(store.readHostStateSnapshot(identity)),
       sourceScope = required(noEffectJournal.state.source_scope, 'Unissued no-effect source snapshot'),
       intent = {
@@ -714,6 +838,7 @@ async function buildFixture(
         requestDigest: canonicalJsonDigest(intent),
         lease: required(before.work.lease, 'Admitted unissued readonly lease'),
       });
+
     const proofPath = `.agent/work/${identity.work_id}/reconciliation/local-no-effect.json`,
       decisionPath = `.agent/work/${identity.work_id}/reconciliation/recovery-decision.json`,
       inspectedAt = new Date().toISOString(),
@@ -765,9 +890,11 @@ async function buildFixture(
         decided_at: inspectedAt,
         reason: 'The fixture has not invoked its in-process preparation producer yet.',
       } as const;
+
     mkdirSync(path.dirname(path.join(root, proofPath)), { recursive: true });
     writeFileSync(path.join(root, proofPath), proofBytes, { flag: 'wx' });
     writeFileSync(path.join(root, decisionPath), JSON.stringify(decision), { flag: 'wx' });
+
     const reconciled = await reconcileUnissuedLocalSessionAction({
       root,
       proofPath,
@@ -776,6 +903,7 @@ async function buildFixture(
       journal: noEffectJournal,
       configDigest: runtimeConfigDigest(config),
     });
+
     expect(
       reconciled.work?.execution.assignment_attempts.find((entry) => entry.attempt_id === attempt.attempt_id),
     ).toMatchObject({
@@ -783,6 +911,7 @@ async function buildFixture(
       reconciliation: { principal: 'trusted-local-session-no-effect', retry_lease: decision.retry_lease },
     });
   }
+
   const args = [
     '--project-root',
     root,
@@ -807,6 +936,7 @@ async function buildFixture(
     '--workflow',
     'task_execution',
   ];
+
   const publicFixture = {
     args,
     publicRun,
@@ -816,37 +946,48 @@ async function buildFixture(
     attempt: input.context.attempt,
     work: required(original.admitted.host.work, 'Admitted public fixture work'),
   };
+
   markPhase?.('fixture:task-synthesis');
+
   let journal = writer
     ? await runPreparationFixtureInProcess(publicFixture, { ledger, bridge, source })
     : await runSynthesisFixtureInProcess(publicFixture, { ledger, bridge, source });
+
   const readonlyObservation = required(
     at(journal.state.completed, 0, 'Completed readonly wave').items[0]?.observation,
     'Completed readonly observation',
   );
+
   let readonlyPreparation: ReturnType<typeof store.completeWorkflowAttempt> | undefined;
+
   if (readonlyHostPreparation) {
     if (!writer) throw new Error('Readonly Host preparation requires the subsequent writer fixture');
+
     const priorItem = required(
       journal.state.completed.flatMap((wave) => wave.items).find((item) => item.observation !== null),
       'Completed readonly action before writer issue',
     );
+
     const stage = required(
       config.workflows[priorItem.request.workflow_id]?.stages.find((entry) => entry.id === priorItem.request.stage_id),
       'Configured readonly preparation stage',
     );
+
     const assignment = required(
       stage.assignments[priorItem.request.assignment_index],
       'Readonly preparation assignment',
     );
+
     expect(config.agents.profiles[assignment.profile]?.mutation_scope).toBe('none');
     const before = completeHost(store.readHostStateSnapshot(identity));
+
     const intent = {
       fixture_only: true,
       operation: 'read-current-config',
       config_digest: before.work.binding.config_digest,
       readonly_action_id: priorItem.request.action_id,
     };
+
     const preparation = store.claimWorkflowAttempt({
       identity,
       expectedWork: before.workVersion,
@@ -857,6 +998,7 @@ async function buildFixture(
       requestDigest: canonicalJsonDigest(intent),
       lease: required(before.work.lease, 'Admitted readonly preparation lease'),
     });
+
     const result = { ...intent, config_digest: runtimeConfigDigest(loadRuntimeConfig(root)) };
     expect(result.config_digest).toBe(intent.config_digest);
     readonlyPreparation = store.completeWorkflowAttempt(preparation, result);
@@ -866,7 +1008,9 @@ async function buildFixture(
       result_digest: canonicalJsonDigest(result),
     });
   }
+
   let reservation: WorkflowReservation | undefined;
+
   if (writer) {
     markPhase?.('fixture:issue-wave');
     await publicRun([
@@ -880,26 +1024,37 @@ async function buildFixture(
     ]);
     journal = sync();
     const item = at(journal.state.items, 0, 'Issued writer action');
+
     if (item.request.stage_id !== 'develop_task' || item.issue_id === null)
       throw new Error('Public fixture did not issue its configured writer');
     reservation = required(item.host_reservation, 'Kernel-produced writer reservation');
   }
+
   markPhase?.('fixture:ready');
   const databasePath = sessionHandoffDatabaseRelativePath(config);
   const inspect = () => inspectHostWorkspaceDatabase(root, databasePath, workspace);
+
   const ddl = () => {
     const db = openHostStateDatabase(root, databasePath, workspace);
+
     try {
-      return db.query('SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name').all();
+      return db
+        .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>(
+          'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name',
+        )
+        .all();
     } finally {
       closeWorkspaceDatabaseWithAdmission(db);
     }
   };
+
   async function close(): Promise<void> {
     for (const extra of extraBridges) await extra.close();
     await bridge.close();
     ledger.close();
+
     if (deferFixtureCleanup) return;
+
     try {
       await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     } catch (error) {
@@ -907,11 +1062,14 @@ async function buildFixture(
       console.warn('Fixture cleanup deferred (closed SQLite handles, OS EBUSY): ' + root);
     }
   }
+
   async function laterWriter(id: string, file: string) {
     markPhase?.('later-writer:' + id + ':start');
+
     if (file !== 'AGENT.sidecar.md') writeFileSync(path.join(root, file), 'Synthetic disjoint source');
     const next = admission(id, file, 'synthetic-' + id);
     markPhase?.('later-writer:' + id + ':bridge-open');
+
     const nextBridge = await MastraSessionBridge.open({
       ledger,
       projectIds: [selection.project],
@@ -922,8 +1080,10 @@ async function buildFixture(
       workflowId: 'task_execution',
       workspaceId: workspace,
     });
+
     extraBridges.push(nextBridge);
     await nextBridge.start(next.source);
+
     const nextSync = () => currentJournal(ledger, id, 1),
       nextPublicFixture = {
         args: [
@@ -957,6 +1117,7 @@ async function buildFixture(
         attempt: 1,
         work: required(next.admitted.host.work, 'Later public fixture work'),
       };
+
     markPhase?.('later-writer:' + id + ':task-synthesis');
     let nextJournal = await runTaskSynthesisPublicActions(nextPublicFixture);
     markPhase?.('later-writer:' + id + ':source-prewriter');
@@ -987,14 +1148,18 @@ async function buildFixture(
       expectedSessionJournal: { attempt: 1, version: nextJournal.version },
     });
     markPhase?.('later-writer:' + id + ':end');
+
     return { ...next, journal: nextJournal };
   }
+
   function completeAndReleaseOverlappingWriter(next: Awaited<ReturnType<typeof laterWriter>>) {
     const pendingJournal = currentJournal(ledger, next.identity.work_id, 1),
       pendingItem = at(pendingJournal.state.items, 0, 'Later overlapping writer action'),
       reservation = required(pendingItem.host_reservation, 'Later overlapping writer Host reservation'),
       summary = 'Completed the issued overlapping source write';
+
     writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic completed overlapping source write');
+
     const updatedScope = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md']),
       observation: SessionObservation = {
         schema: 'VidaSessionObservation/v1',
@@ -1009,9 +1174,12 @@ async function buildFixture(
         changed_paths: ['AGENT.sidecar.md'],
         evidence_refs: ['local:synthetic-later-overlap-writer'],
       };
+
     store.completeWorkflowAttempt(reservation.receipt, observation);
+
     const completedJournal = ledger.report(next.identity.work_id, 1, pendingJournal.version, observation, updatedScope),
       host = completeHost(store.readHostStateSnapshot(next.identity));
+
     suspendLocalWork({
       store,
       identity: next.identity,
@@ -1029,26 +1197,45 @@ async function buildFixture(
       },
       config,
     });
+
     return { completedJournal, host, observation, reservation, updatedScope };
   }
+
   function captureInput({
     containedReviews = true,
     drift = false,
     recordedFailure = false,
-  }: { containedReviews?: boolean; drift?: boolean; recordedFailure?: boolean } = {}) {
+    unrecordedZeroChange = false,
+    changedPathsOverride,
+  }: {
+    containedReviews?: boolean;
+    drift?: boolean;
+    recordedFailure?: boolean;
+    unrecordedZeroChange?: boolean;
+    changedPathsOverride?: readonly string[];
+  } = {}) {
     markPhase?.('capture-input:start');
+
     const current = currentJournal(ledger, 'stopped', 1),
       pending = at(current.state.items, 0, 'Pending stopped-source action'),
       writer = workflowReservation(reservation);
-    if (!recordedFailure) writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
+
+    if (!recordedFailure && !unrecordedZeroChange)
+      writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
     const candidatePaths = current.state.source_scope?.entries.map((entry) => entry.path) ?? ['AGENT.sidecar.md'];
     const terminalCandidate = snapshotDeclaredSources(requireSafeRepositoryAccess(root), candidatePaths);
+
     const terminalRef = '.agent/work/stopped/synthetic-terminal.json',
       ownerRef = '.agent/work/stopped/synthetic-owner-manifest.json',
       summary = recordedFailure
         ? 'Synthetic Source writer failed before changing files'
         : 'Synthetic partial stopped Source outcome',
-      changedPaths = recordedFailure ? [] : ['AGENT.sidecar.md'];
+      changedPaths = changedPathsOverride
+        ? [...changedPathsOverride]
+        : recordedFailure || unrecordedZeroChange
+          ? []
+          : ['AGENT.sidecar.md'];
+
     const observation: SessionObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: pending.request.action_id,
@@ -1062,12 +1249,16 @@ async function buildFixture(
       changed_paths: changedPaths,
       evidence_refs: recordedFailure ? ['local:synthetic-failed-report'] : [terminalRef],
     };
+
     let expectedJournal = current.version;
+
     if (recordedFailure) {
       store.markWorkflowAttemptUncertain(writer.receipt);
       expectedJournal = ledger.report('stopped', 1, current.version, observation).version;
     }
+
     const host = completeHost(store.readHostStateSnapshot(identity));
+
     const sourceIoEndedAt = new Date().toISOString(),
       terminalInventory = {
         schema: 'StoppedSourceTerminalActorInventory/v1' as const,
@@ -1089,6 +1280,7 @@ async function buildFixture(
           },
         ],
       };
+
     writeJson(root, terminalRef, {
       schema: 'RootObservedStoppedSource/v1',
       status: 'partial_stopped',
@@ -1105,6 +1297,7 @@ async function buildFixture(
       source_io_ended_at: sourceIoEndedAt,
       terminal_inventory: terminalInventory,
     });
+
     const oldPresence = (entry: (typeof terminalCandidate.entries)[number]) =>
       entry.exists
         ? {
@@ -1114,25 +1307,34 @@ async function buildFixture(
             size: required(entry.bytes, 'Source before size'),
           }
         : { path: entry.path, presence: 'absent' as const, sha256: null, size: null };
+
     let operationCandidate: StoppedCaptureOperation['candidateSnapshot'] | undefined;
+
     if (drift || recordedFailure) {
       if (!recordedFailure && readonlyPaths.length === 0)
         throw new Error('Drift fixture requires original readonly paths.');
+
       const externalChanges: Extract<
         StoppedCaptureOperation['candidateSnapshot'],
         { schema: 'StoppedSourceDriftCandidate/v1' }
       >['external_changes'][number][] = [];
+
       for (const [index, readonlyPath] of (recordedFailure ? [] : readonlyPaths).entries()) {
         const terminal = terminalCandidate.entries.find((entry) => entry.path === readonlyPath);
+
         if (!terminal) throw new Error('Drift fixture readonly path is outside the terminal inventory.');
         writeFileSync(path.join(root, readonlyPath), 'Synthetic later external readonly change');
+
         const currentCandidate = snapshotDeclaredSources(requireSafeRepositoryAccess(root), candidatePaths),
           currentEntry = currentCandidate.entries.find((entry) => entry.path === readonlyPath);
+
         if (!currentEntry) throw new Error('Drift fixture current readonly path is absent from the inventory.');
+
         const eventRef = '.agent/work/stopped/readonly-change-' + index + '.json',
           beforePresence = oldPresence(terminal),
           currentPresence = oldPresence(currentEntry),
           observedAt = new Date(Date.parse(sourceIoEndedAt) + 1).toISOString();
+
         const externalChange = {
           path: readonlyPath,
           actor_id: 'synthetic-external-readonly-actor',
@@ -1142,6 +1344,7 @@ async function buildFixture(
           terminal: beforePresence,
           current: currentPresence,
         };
+
         writeJson(root, eventRef, {
           schema: 'RootObservedReadonlySourceChange/v1',
           action_id: observation.action_id,
@@ -1158,6 +1361,7 @@ async function buildFixture(
         });
         externalChanges.push(externalChange);
       }
+
       operationCandidate = {
         schema: 'StoppedSourceDriftCandidate/v1',
         entries: snapshotDeclaredSources(requireSafeRepositoryAccess(root), candidatePaths).entries.map(oldPresence),
@@ -1166,6 +1370,7 @@ async function buildFixture(
         external_changes: externalChanges,
       };
     }
+
     const operation: StoppedCaptureOperation = {
       identity,
       attempt: 1,
@@ -1190,8 +1395,10 @@ async function buildFixture(
         })),
       },
     };
+
     if (containedReviews) {
       const requestDigest = canonicalJsonDigest(operation);
+
       const reviews = [0, 1, 2].map((index) => ({
         actor_id: 'synthetic-candidate-reviewer-' + index,
         history_ref: 'synthetic-history-' + index,
@@ -1200,6 +1407,7 @@ async function buildFixture(
         candidate_binding: candidateBindingValue(),
         receipt_ref: '.agent/work/stopped/synthetic-review-' + index + '.json',
       }));
+
       for (const review of reviews)
         writeJson(root, review.receipt_ref, {
           schema: 'StoppedSourceCandidateReview/v1',
@@ -1217,16 +1425,20 @@ async function buildFixture(
         reviews,
       });
     }
+
     const requestRef = '.agent/work/stopped/capture-request.json';
     writeJson(root, requestRef, { workspace_id: workspace, ...operation });
+
     const verifyCurrent = () => {
       const candidate = snapshotDeclaredSources(requireSafeRepositoryAccess(root), candidatePaths);
+
       const actual = candidate.entries.map((entry) => ({
         path: entry.path,
         exists: entry.exists,
         sha256: entry.sha256,
         bytes: entry.bytes,
       }));
+
       if (operation.candidateSnapshot.schema === 'UnverifiedSourceSnapshot/v1')
         expect(actual).toEqual(
           terminalCandidate.entries.map((entry) => ({
@@ -1249,7 +1461,9 @@ async function buildFixture(
       const terminal: unknown = JSON.parse(readFileSync(path.join(root, terminalRef), 'utf8'));
       expect(isRecord(terminal) ? terminal.actor : undefined).toBe(observation.agent_id);
     };
+
     markPhase?.('capture-input:end');
+
     return {
       operation,
       requestRef,
@@ -1267,10 +1481,12 @@ async function buildFixture(
         ]),
     };
   }
+
   function retirementRequest(): Parameters<typeof store.retireInterruptedSourceOwner>[0] {
     const host = completeHost(store.readHostStateSnapshot(identity)),
       journal = currentJournal(ledger, 'stopped', 1),
       item = at(journal.state.items, 0, 'Retired-source action');
+
     return {
       identity,
       attempt: 1,
@@ -1293,14 +1509,17 @@ async function buildFixture(
       },
     };
   }
+
   function retireOwner(request = retirementRequest()) {
     return store.retireInterruptedSourceOwner(request);
   }
+
   function retiredCaptureInput(
     retirement: ReturnType<typeof retireOwner>,
     { preserveCandidate = false }: { preserveCandidate?: boolean } = {},
   ) {
     if (!preserveCandidate) writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
+
     const candidate = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md']),
       host = completeHost(store.readHostStateSnapshot(identity)),
       journal = currentJournal(ledger, 'stopped', 1),
@@ -1357,6 +1576,7 @@ async function buildFixture(
           size: required(entry.bytes, 'Candidate source size'),
         })),
       };
+
     const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex'),
       packet = {
         schema: 'DevelopmentTaskPacket/v1',
@@ -1437,7 +1657,9 @@ async function buildFixture(
         },
       },
       artifactRef = '.tmp/retired-source-native-read.json';
+
     writeJson(root, artifactRef, artifact);
+
     const observedCommands: RetiredSourceCaptureRequest['terminalEvidence']['observed_commands'] = commands.map(
       (entry) => ({
         ref: entry.id,
@@ -1449,6 +1671,7 @@ async function buildFixture(
         output_truncated: false,
       }),
     );
+
     const attributions: RetiredSourceCaptureRequest['attributions'] = [
       {
         path: 'AGENT.sidecar.md',
@@ -1457,6 +1680,7 @@ async function buildFixture(
         evidence_sha256: digest(diff),
       },
     ];
+
     const nativeReadResult: RetiredSourceCaptureRequest['nativeReadResult'] = {
       schema: 'RetiredSourceNativeTurnEvidence/v1',
       artifact_ref: artifactRef,
@@ -1480,6 +1704,7 @@ async function buildFixture(
       file_change_refs: ['synthetic-file-change'],
       source_effects: attributions,
     };
+
     const operation: RetiredCaptureOperation = {
       schema: 'RetiredSourceCapture/v1',
       identity,
@@ -1505,12 +1730,15 @@ async function buildFixture(
       candidateSnapshot,
       attributions,
     };
+
     const verifyCurrent = () => {
       expect(snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md'])).toEqual(candidate);
       expect(loadRuntimeConfig(root)).toEqual(config);
     };
+
     return { operation, verifyCurrent };
   }
+
   return {
     root,
     config,
@@ -1557,6 +1785,7 @@ test(
     const registeredResearchRoot = required(declaredResearchRoot, 'Declared research setup root');
     expect(activeConsumerRoots).toContain(registeredResearchRoot);
     expect(readdirSync(registeredResearchRoot)).toEqual([]);
+
     for (const setupFailure of [new Error('controlled setup failure'), undefined]) {
       const first = new Database(':memory:');
       const second = new Database(':memory:');
@@ -1564,8 +1793,10 @@ test(
       const calls: string[] = [];
       let firstClosed = false;
       let secondClosed = false;
+
       try {
         let failure: unknown;
+
         try {
           await fixture({ writer: false }, async (options, closes) => {
             expect(options).toEqual({ writer: false });
@@ -1585,7 +1816,9 @@ test(
         } catch (error) {
           failure = error;
         }
+
         expect(failure).toBeInstanceOf(AggregateError);
+
         if (!(failure instanceof AggregateError)) throw new Error('Expected setup and cleanup causes.');
         expect(failure.errors).toEqual([setupFailure, cleanupFailure]);
         expect(calls).toEqual(['second', 'first']);
@@ -1593,9 +1826,11 @@ test(
         expect(() => second.query('SELECT 1').get()).toThrow(/closed|not open/u);
       } finally {
         if (!secondClosed) second.close(true);
+
         if (!firstClosed) first.close(true);
       }
     }
+
     expect(performance.now()).toBeLessThan(deadlineAt);
   },
   5000,
@@ -1610,6 +1845,7 @@ test(
     const previousPreparationFailed = containedPreparationFailed;
     const previousPreparationFailure = containedPreparationFailure;
     const deadlineAt = performance.now() + 5000;
+
     try {
       for (const failure of [new Error('controlled controller setup failure'), undefined]) {
         containedPackage = undefined;
@@ -1617,24 +1853,30 @@ test(
         containedPreparationFailed = false;
         containedPreparationFailure = undefined;
         let attempts = 0;
+
         const prepare = () => {
           attempts++;
           throw failure;
         };
+
         for (let index = 0; index < 3; index++) {
           let caught = false;
           let observed: unknown;
+
           try {
             ensureContainedPackage(prepare);
           } catch (error) {
             caught = true;
             observed = error;
           }
+
           expect(caught).toBe(true);
           expect(observed).toBe(failure);
         }
+
         expect(attempts).toBe(1);
       }
+
       expect(performance.now()).toBeLessThan(deadlineAt);
     } finally {
       containedPackage = previousPackage;
@@ -1655,16 +1897,21 @@ test(
     const packageRoot = path.join(repository, 'packages/agent');
     mkdirSync(path.join(repository, 'docs'), { recursive: true });
     mkdirSync(path.join(packageRoot, 'docs'), { recursive: true });
+
     for (const directory of ['templates', 'instructions', 'schemas'])
       mkdirSync(path.join(packageRoot, directory), { recursive: true });
+
     for (const file of ['TESTING.md', 'package.json'])
       writeFileSync(path.join(packageRoot, file), 'Inert command output control\n');
+
     for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
       writeFileSync(path.join(repository, file), 'Inert command output control\n');
+
     for (const file of ['.bun-version', 'bunfig.toml'])
       writeFileSync(path.join(packageRoot, file), readFileSync(path.join(bundle, file)));
     const stdout = 'inert stdout π\n';
     const stderr = 'inert stderr π\n';
+
     const result = bunCommands.boundedSpawnSync(
       spawnSync,
       process.execPath,
@@ -1677,24 +1924,32 @@ test(
       { cwd: root, encoding: 'utf8', timeout: 1000, maxBuffer: 2048 },
       'inert output retention control',
     );
+
     if (
       result.error ||
       result.timedOut ||
-      result.signal !== 'SIGTERM' ||
+      result.status !== (process.platform === 'win32' ? 1 : null) ||
+      result.signal !== (process.platform === 'win32' ? null : 'SIGTERM') ||
       result.stdout !== stdout ||
       result.stderr !== stderr
     )
       throw new Error('Inert native control did not reach self-termination with complete output.');
     let ownedRoot: string | undefined;
+    const uncertainResult = process.platform === 'win32' ? { ...result, status: null, signal: null } : result;
+
     const command = spyOn(bunCommands, 'boundedSpawnSync').mockImplementation((_spawn, _executable, args) => {
       const driver = args.at(-1);
+
       if (!driver?.endsWith('prepare.mjs')) throw new Error('Unexpected inert fixture command.');
       ownedRoot = path.dirname(driver);
-      return result;
+
+      return uncertainResult;
     });
+
     try {
       expect(() => containedControllerFixture(packageRoot)).toThrow('uncertain command outcome');
       expect(command).toHaveBeenCalledTimes(1);
+
       if (!ownedRoot) throw new Error('Controlled command did not enter the fixture owner.');
       expect(readFileSync(path.join(ownedRoot, 'failed-command-1.stdout.log'))).toEqual(Buffer.from(stdout));
       expect(readFileSync(path.join(ownedRoot, 'failed-command-1.stderr.log'))).toEqual(Buffer.from(stderr));
@@ -1715,7 +1970,9 @@ test(
       readonlyHostPreparation: true,
       unissuedNoEffectPreparation: true,
     });
+
     let bodyFailure: { error: unknown } | undefined;
+
     try {
       const readonlyPreparation = required(f.readonlyPreparation, 'Completed Host config read before writer issue');
       const request = f.retirementRequest();
@@ -1728,10 +1985,12 @@ test(
           (entry) => entry.attempt_id === readonlyPreparation.attempt.attempt_id,
         ),
       ).toEqual(readonlyPreparation.attempt);
+
       const noEffectAttempt = required(
         original.work.execution.assignment_attempts.find((entry) => entry.status === 'no_effect'),
         'Reconciled unissued readonly Host attempt',
       );
+
       expect(noEffectAttempt.reconciliation).toMatchObject({
         principal: 'trusted-local-session-no-effect',
         outcome: 'no_effect',
@@ -1743,20 +2002,24 @@ test(
       expect(
         original.ledger.tickets.find((entry) => entry.ticket_id === noEffectAttempt.lease.ticket_id),
       ).toMatchObject({ generation: noEffectAttempt.reconciliation?.retry_lease?.generation });
+
       const targetTicket = required(
         original.ledger.tickets.find((ticket) => ticket.ticket_id === original.work.lease?.ticket_id),
         'Original Source ticket',
       );
+
       const earlierWaiter = required(
         f.earlierTickets.find((ticket) => ticket.status === 'queued'),
         'Earlier disjoint queued Source waiter',
       );
+
       const earlierOwner = required(
         f.earlierTickets.find(
           (ticket) => ticket.status === 'active' && ticket.active_resources.includes('file:AGENTS.md'),
         ),
         'Earlier disjoint Source owner',
       );
+
       expect(earlierWaiter.sequence).toBeLessThan(targetTicket.sequence);
       expect(earlierWaiter.exclusive_resources).toContain('file:AGENTS.md');
       expect(
@@ -1766,6 +2029,7 @@ test(
         f.earlierClaims.find((claim) => claim.ticket_id === earlierOwner.ticket_id && claim.status === 'active')
           ?.resources,
       ).toEqual(earlierOwner.active_resources);
+
       for (const { denied, error } of [
         {
           denied: {
@@ -1786,17 +2050,20 @@ test(
         expect(f.inspect()).toEqual(originalHost);
         expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(originalJournal);
       }
+
       const retirement = f.retireOwner(request);
       const retiredState = f.inspect();
       const retiredJournal = currentJournal(f.ledger, 'stopped', 1);
       expect(f.retireOwner(request)).toEqual(retirement);
       expect(f.inspect()).toEqual(retiredState);
       expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(retiredJournal);
+
       for (const peer of f.earlierPeers) {
         const retainedPeer = completeHost(f.store.readHostStateSnapshot(peer.identity));
         expect(retainedPeer.work).toEqual(peer.work);
         expect(retainedPeer.workVersion).toEqual(peer.version);
       }
+
       const retainedLedger = completeHost(f.store.readHostStateSnapshot(f.identity)).ledger;
       expect(
         retainedLedger.tickets.filter((ticket) => f.earlierTickets.some((peer) => peer.ticket_id === ticket.ticket_id)),
@@ -1809,6 +2076,7 @@ test(
         result: null,
         result_digest: null,
       });
+
       const historicalRead = {
         identity: f.identity,
         threadId: f.input.nativeSessionHandle,
@@ -1816,12 +2084,15 @@ test(
         canonicalHostRoot: f.root,
         paths: f.source.entries.map((entry) => entry.path),
       };
+
       const historicalBefore = f.inspect();
       const journalBeforeRead = currentJournal(f.ledger, 'stopped', 1);
+
       const expectedSource = {
         schema: 'ScopedSourceSnapshot/v1' as const,
         entries: [...historicalRead.paths].sort().map((file) => {
           const bytes = readFileSync(path.join(f.root, file));
+
           return {
             path: file,
             exists: true,
@@ -1830,6 +2101,7 @@ test(
           };
         }),
       };
+
       expect(f.store.snapshotHistoricalTaskSourceSources(historicalRead)).toEqual({
         ...expectedSource,
         digest: canonicalJsonDigest(expectedSource),
@@ -1860,11 +2132,13 @@ test(
       ).toThrow('historical task source read context is invalid');
       expect(f.inspect()).toEqual(historicalBefore);
       expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBeforeRead);
+
       const c = f.retiredCaptureInput(retirement),
         before = f.inspect(),
         ddl = f.ddl(),
         journalBefore = currentJournal(f.ledger, 'stopped', 1),
         incomplete = { ...c.operation, attributions: [] };
+
       expect(() => f.store.captureRetiredSourceObservation({ ...incomplete, verifyCurrent: c.verifyCurrent })).toThrow(
         'attribution is incomplete',
       );
@@ -1892,12 +2166,14 @@ test(
         },
       });
       const db = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
+
       try {
         const row = db
           .query<{ payload: string }, [string, string, number, string]>(
             'SELECT payload FROM agent_host_retired_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
           )
           .get(f.workspace, c.operation.identity.work_id, c.operation.attempt, c.operation.actionId);
+
         expect(row).not.toBeNull();
         const receipt: unknown = JSON.parse(row!.payload);
         expect(receipt).toMatchObject({
@@ -1911,6 +2187,7 @@ test(
 
       const requestRef = '.agent/work/stopped/retired-source-capture.json';
       writeJson(f.root, requestRef, { workspace_id: f.workspace, ...c.operation });
+
       const args = [
         '--capture-retired-source',
         'true',
@@ -1921,6 +2198,7 @@ test(
         '--request',
         requestRef,
       ];
+
       const result = await publicRun(args);
       expect(result).toMatchObject({
         schema: 'RetiredSourceCapture/v1',
@@ -1929,8 +2207,10 @@ test(
         canonical_acceptance: false,
         runtime_acceptance: false,
       });
+
       const after = completeHost(f.store.readHostStateSnapshot(f.identity)),
         journal = currentJournal(f.ledger, 'stopped', 1);
+
       expect(after.work.lease).toBeNull();
       expect(after.work.execution.status).toBe('suspended');
       expect(
@@ -1988,11 +2268,13 @@ test(
   'retired Source capture rejects foreign retirement, stale CAS and an active overlapping writer',
   async () => {
     const f = await fixture();
+
     try {
       const retirement = f.retireOwner(),
         c = f.retiredCaptureInput(retirement),
         before = f.inspect(),
         malformedRequestRef = '.agent/work/stopped/malformed-retired-capture.json';
+
       const malformedArgs = [
         '--capture-retired-source',
         'true',
@@ -2003,6 +2285,7 @@ test(
         '--request',
         malformedRequestRef,
       ];
+
       for (const change of [
         { retirementOperationId: 'foreign-retirement-operation' },
         { expectedWork: { ...c.operation.expectedWork, revision: c.operation.expectedWork.revision + 1 } },
@@ -2014,6 +2297,7 @@ test(
             ...change,
             verifyCurrent: c.verifyCurrent,
           };
+
           expect(() => {
             Reflect.apply(f.store.captureRetiredSourceObservation.bind(f.store), undefined, [malformedRequest]);
           }).toThrow('retired-source terminal caller evidence is incomplete or mismatched');
@@ -2029,10 +2313,13 @@ test(
           ).toThrow();
         }
       }
+
       expect(f.inspect()).toEqual(before);
       const overlap = await f.laterWriter('later-overlap', 'AGENT.sidecar.md');
+
       const current = completeHost(f.store.readHostStateSnapshot(f.identity)),
         overlapping = f.retiredCaptureInput(retirement);
+
       expect(() =>
         f.store.captureRetiredSourceObservation({
           ...overlapping.operation,
@@ -2042,6 +2329,7 @@ test(
         }),
       ).toThrow('active Source ownership');
       const completed = f.completeAndReleaseOverlappingWriter(overlap);
+
       const peer = await f.laterWriter('disjoint-peer', 'disjoint.ts'),
         peerJournal = currentJournal(f.ledger, peer.identity.work_id, 1),
         peerReservation = required(
@@ -2075,6 +2363,7 @@ test(
           changed_paths: required(completed.observation.changed_paths, 'Later writer changed paths'),
           evidence_ref: at(completed.observation.evidence_refs, 0, 'Later writer evidence'),
         };
+
       expect(claim.status).toBe('released');
       expect(peerTicket.status).toBe('active');
       expect(peerClaims).toHaveLength(1);
@@ -2094,6 +2383,7 @@ test(
       expect(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), ['AGENT.sidecar.md'])).toEqual(
         completed.updatedScope,
       );
+
       const releasedBefore = f.inspect(),
         journalBefore = currentJournal(f.ledger, 'stopped', 1),
         ddlBefore = f.ddl(),
@@ -2119,6 +2409,7 @@ test(
             'later Source grant lacks its exact terminal Host and Journal evidence',
           ],
         ];
+
       for (const [laterGrants, message] of denials) {
         expect(() =>
           f.store.captureRetiredSourceObservation({
@@ -2130,7 +2421,9 @@ test(
         expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBefore);
         expect(f.ddl()).toEqual(ddlBefore);
       }
+
       const db = f.ledger.sessionProducerBinding().database;
+
       const laterJournalRow = required(
         db
           .query<{ revision: number; payload: string; digest: string }, [string, string]>(
@@ -2139,13 +2432,17 @@ test(
           .get(f.workspace, overlap.identity.work_id),
         'Later writer original Journal witness',
       );
+
       const invalidDigest = '0'.repeat(64);
       expect(laterJournalRow.digest).not.toBe(invalidDigest);
+
       const updateLaterDigest = db.query(
         'UPDATE agent_host_mastra_session_ledger SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND payload=? AND digest=?',
       );
+
       let witnessFailure: { error: unknown } | undefined;
       let witnessChanged = false;
+
       try {
         witnessChanged =
           updateLaterDigest.run(
@@ -2158,9 +2455,11 @@ test(
           ).changes === 1;
         expect(witnessChanged).toBe(true);
         const hostRows = db.query('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all();
+
         const journalRows = db
           .query('SELECT * FROM agent_host_mastra_session_ledger ORDER BY workspace_id,work_id,attempt')
           .all();
+
         expect(() => f.store.captureRetiredSourceObservation(request)).toThrow(
           'later Source grant lacks its exact terminal Host and Journal evidence',
         );
@@ -2193,8 +2492,10 @@ test(
           witnessFailure,
         );
       }
+
       expect(f.inspect()).toEqual(releasedBefore);
       expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBefore);
+
       const ledgerRow = required(
         db
           .query<{ revision: number; payload: string; digest: string }, [string]>(
@@ -2203,21 +2504,27 @@ test(
           .get(f.workspace),
         'Retired capture original Ledger row',
       );
+
       const retiredClaimIndex = released.ledger.claims.findIndex(
         (entry) => entry.claim_id === fresh.operation.retirementClaimId,
       );
+
       const laterClaimIndex = released.ledger.claims.findIndex((entry) => entry.claim_id === claim.claim_id);
       expect(retiredClaimIndex).toBeGreaterThanOrEqual(0);
       expect(laterClaimIndex).toBeGreaterThan(retiredClaimIndex);
+
       const reorderedLedger = {
         ...released.ledger,
         claims: [claim, ...released.ledger.claims.filter((entry) => entry.claim_id !== claim.claim_id)],
       };
+
       const reorderedPayload = coordinationLedgerJson(reorderedLedger);
       const reorderedDigest = coordinationLedgerDigest(reorderedLedger);
+
       const updateLedger = db.query(
         "UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND payload=? AND digest=?",
       );
+
       expect(
         updateLedger.run(
           reorderedPayload,
@@ -2229,6 +2536,7 @@ test(
         ).changes,
       ).toBe(1);
       let reorderFailure: { error: unknown } | undefined;
+
       try {
         const reordered = completeHost(f.store.readHostStateSnapshot(f.identity));
         const reorderedWorkspace = f.inspect();
@@ -2274,11 +2582,14 @@ test(
           reorderFailure,
         );
       }
+
       expect(f.inspect()).toEqual(releasedBefore);
       expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBefore);
+
       const captured = f.store.captureRetiredSourceObservation(request),
         after = completeHost(captured.snapshot),
         capturedJournal = currentJournal(f.ledger, 'stopped', 1);
+
       expect(after.work.execution.status).toBe('suspended');
       expect(after.work.lease).toBeNull();
       expect(after.ledger.tickets).toEqual(released.ledger.tickets);
@@ -2309,6 +2620,7 @@ test(
   'retired Source capture accounts command patches, exact exclusions and unresolved outcomes',
   async () => {
     const f = await fixture();
+
     try {
       const originalReceipt = workflowReservation(f.reservation).receipt;
       const originalJournal = currentJournal(f.ledger, 'stopped', 1);
@@ -2335,6 +2647,7 @@ test(
       expect(f.retireOwner(request)).toEqual(retirement);
       expect(f.inspect()).toEqual(retired);
       expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(originalJournal);
+
       const c = f.retiredCaptureInput(retirement),
         before = f.inspect(),
         artifactPath = path.join(f.root, c.operation.nativeTurnEvidenceRef),
@@ -2350,6 +2663,7 @@ test(
           '--request',
           requestRef,
         ];
+
       const event = {
         type: 'commandExecution',
         id: 'synthetic-command-patch',
@@ -2358,6 +2672,7 @@ test(
         command: "git apply '.tmp/original.patch'",
         output: { text: '', truncated: false },
       };
+
       if (!isRetiredTurnArtifact(retainedArtifactValue)) throw new Error('Retained native turn artifact is invalid.');
       const artifact = { schema: 'RetiredSourceTurnRead/v1', data: retainedArtifactValue.data };
       at(artifact.data.turns, 0, 'Retired source turn').items.push(event);
@@ -2375,6 +2690,7 @@ test(
       event.exitCode = 0;
       event.command =
         "git apply --check '.tmp/not-retained.patch'; git apply --exclude='outside-source.txt' '.tmp/original.patch'";
+
       const standalone = {
         type: 'commandExecution',
         id: 'synthetic-unscoped-write',
@@ -2383,7 +2699,9 @@ test(
         command: "Path('packages/agent/src/outside.ts').write_text('unexpected')",
         output: { text: '', truncated: false },
       };
+
       at(artifact.data.turns, 0, 'Retired source turn').items.push(standalone);
+
       for (const command of [
         standalone.command,
         "with Path('docs/outside.md').open('a') as f: f.write('unexpected')",
@@ -2393,6 +2711,7 @@ test(
         await expectRejection(publicRun(args), 'outside the original scope');
         expect(f.inspect()).toEqual(before);
       }
+
       at(artifact.data.turns, 0, 'Retired source turn').items.pop();
       writeJson(f.root, c.operation.nativeTurnEvidenceRef, artifact);
       assertMalformedSiblingRefusals(
@@ -2429,11 +2748,14 @@ test(
   'direct stopped Source capture succeeds without synthesis proposal fields',
   async () => {
     const f = await fixture();
+
     try {
       const c = f.captureInput({ containedReviews: false }),
         beforeJournal = currentJournal(f.ledger, 'stopped', 1);
+
       expect(Object.hasOwn(c.operation, 'nextWork')).toBe(false);
       expect(Object.hasOwn(c.operation, 'nextLedger')).toBe(false);
+
       const settled = completeHost(
           f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }),
         ),
@@ -2444,6 +2766,7 @@ test(
             index === 0 ? { ...item, observation: c.operation.observation } : item,
           ),
         };
+
       expect(settled.work.lease).toBeNull();
       expect(settled.work.execution.status).toBe('suspended');
       expect(at(settled.work.execution.assignment_attempts, 0, 'Settled attempt')).toMatchObject({
@@ -2471,10 +2794,12 @@ test(
 
 test('public stopped capture preserves failure, rolls back all fields and DDL, then retries without new rights', async () => {
   const f = await fixture();
+
   try {
     const c = f.captureInput(),
       before = f.inspect(),
       ddl = f.ddl();
+
     expect(() =>
       f.store.captureStoppedSourceObservation({
         ...c.operation,
@@ -2507,8 +2832,10 @@ test('public stopped capture preserves failure, rolls back all fields and DDL, t
       rights_granted: false,
       canonical_acceptance: false,
     });
+
     const settled = completeHost(f.store.readHostStateSnapshot(f.identity)),
       journal = currentJournal(f.ledger, 'stopped', 1);
+
     expect(settled.work.lease).toBeNull();
     expect(settled.work.execution.status).toBe('suspended');
     expect(settled.work.lifecycle.phase).toBe(at(before.work, 0, 'Before Host work').state.lifecycle.phase);
@@ -2519,6 +2846,7 @@ test('public stopped capture preserves failure, rolls back all fields and DDL, t
     expect(journal.state.source_scope).toEqual(f.source);
     expect(c.cli('resume').work_version).toEqual(result.work_version);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(settled);
+
     const changed = {
       ...c.operation,
       observation: {
@@ -2526,9 +2854,11 @@ test('public stopped capture preserves failure, rolls back all fields and DDL, t
         tool_call_ref: 'local:synthetic-changed',
       },
     };
+
     expect(() => f.store.captureStoppedSourceObservation({ ...changed, verifyCurrent: c.verifyCurrent })).toThrow(
       'retry differs',
     );
+
     const next = {
       ...settled.work,
       revision: settled.work.revision + 1,
@@ -2538,6 +2868,7 @@ test('public stopped capture preserves failure, rolls back all fields and DDL, t
         next_action: 'Synthetic later dependent write',
       },
     };
+
     f.store.compareAndSwapHostState({
       expectedWork: settled.workVersion,
       expectedLedger: settled.ledgerVersion,
@@ -2556,16 +2887,20 @@ test(
   'strict stopped capture releases its own rights after separately evidenced readonly drift',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md', 'later-external.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, drift: true });
       expect(c.operation.candidateSnapshot.schema).toBe('StoppedSourceDriftCandidate/v1');
       const candidate = c.operation.candidateSnapshot;
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw new Error('Strict drift fixture missing.');
       expect(candidate.external_changes).toHaveLength(2);
       expect(candidate.external_changes[1]?.terminal.presence).toBe('absent');
       expect(candidate.external_changes[1]?.current.presence).toBe('present');
+
       const before = f.inspect(),
         beforeDdl = f.ddl();
+
       expect(() =>
         f.store.captureStoppedSourceObservation({
           ...c.operation,
@@ -2581,8 +2916,10 @@ test(
       expect(f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent })).toEqual(
         result,
       );
+
       const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
         journal = currentJournal(f.ledger, 'stopped', 1);
+
       expect(result.workVersion).toEqual(host.workVersion);
       expect(host.work.lease).toBeNull();
       expect(host.work.execution.status).toBe('suspended');
@@ -2603,11 +2940,13 @@ test(
   'strict stopped capture refuses a post-I/O owned overwrite with an unchanged changed-path set',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, drift: true }),
         before = f.inspect(),
         beforeDdl = f.ddl(),
         candidate = c.operation.candidateSnapshot;
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw new Error('Strict drift fixture missing.');
       const later = Buffer.from('Post-I/O overwrite of the already observed owned output');
       writeFileSync(path.join(f.root, 'AGENT.sidecar.md'), later);
@@ -2641,16 +2980,20 @@ test(
   'strict stopped capture rejects incomplete terminal and foreign external proofs atomically',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md', 'later-external.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, drift: true }),
         candidate = c.operation.candidateSnapshot,
         before = f.inspect(),
         beforeDdl = f.ddl();
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw new Error('Strict drift fixture missing.');
+
       const terminal = candidate.terminal_inventory,
         first = required(terminal.entries[0], 'First terminal entry'),
         event = required(candidate.external_changes[0], 'First external event'),
         actor = required(terminal.actors[0], 'Original actor');
+
       const variants: (typeof candidate)[] = [
         { ...candidate, terminal_inventory: { ...terminal, entries: terminal.entries.slice(1) } },
         { ...candidate, terminal_inventory: { ...terminal, entries: terminal.entries.map(() => first) } },
@@ -2718,6 +3061,7 @@ test(
           external_changes: candidate.external_changes.map((entry, index) => (index === 0 ? changed : entry)),
         })),
       ];
+
       for (const changed of variants) {
         expect(() =>
           f.store.captureStoppedSourceObservation({
@@ -2729,6 +3073,7 @@ test(
         expect(f.inspect()).toEqual(before);
         expect(f.ddl()).toEqual(beforeDdl);
       }
+
       for (const foreign of [
         {
           ...c.operation,
@@ -2748,6 +3093,7 @@ test(
         expect(f.inspect()).toEqual(before);
         expect(f.ddl()).toEqual(beforeDdl);
       }
+
       expect(
         f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }).work?.lease,
       ).toBeNull();
@@ -2763,6 +3109,7 @@ test(
   'stopped capture settles a recorded failure and keeps its journal version on retry',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, recordedFailure: true }),
         recorded = currentJournal(f.ledger, 'stopped', 1),
@@ -2770,6 +3117,7 @@ test(
         beforeDdl = f.ddl(),
         observation = required(c.operation.observation, 'Recorded Source failure'),
         candidate = c.operation.candidateSnapshot;
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw Error('Complete terminal inventory required.');
       expect(at(recorded.state.items, 0, 'Recorded Source item').observation).toEqual(observation);
       expect(observation.evidence_refs).not.toContain(c.operation.terminalEvidence.observation_ref);
@@ -2829,13 +3177,16 @@ test(
         '--request',
         c.requestRef,
       ]);
+
       expect(plan).toMatchObject({
         status: 'planned',
         request_digest: canonicalJsonDigest(c.operation),
       });
+
       const settled = completeHost(
         f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }),
       );
+
       expect(settled.work.lease).toBeNull();
       expect(settled.work.execution.status).toBe('suspended');
       expect(at(settled.work.execution.assignment_attempts, 0, 'Settled attempt')).toMatchObject({
@@ -2860,8 +3211,10 @@ test(
   async () => {
     for (const presence of [false, true]) {
       const f = await fixture();
+
       try {
         const c = f.captureInput({ containedReviews: false });
+
         if (presence)
           c.operation.candidateSnapshot = {
             schema: 'StoppedSourceCandidatePresence/v1',
@@ -2889,11 +3242,13 @@ test(
   'strict stopped capture public Source entrypoint verifies terminal evidence before inspect and plan',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md', 'later-external.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, drift: true }),
         before = f.inspect(),
         beforeDdl = f.ddl(),
         candidate = c.operation.candidateSnapshot;
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw new Error('Strict drift fixture missing.');
       const actor = required(candidate.terminal_inventory.actors[0], 'Original actor');
       c.operation.candidateSnapshot = {
@@ -2905,18 +3260,22 @@ test(
       };
       const terminalPath = path.join(f.root, c.operation.terminalEvidence.observation_ref);
       const terminal: unknown = JSON.parse(readFileSync(terminalPath, 'utf8'));
+
       if (!isRecord(terminal)) throw new Error('Terminal fixture record missing.');
       terminal.terminal_inventory = c.operation.candidateSnapshot.terminal_inventory;
       writeJson(f.root, c.operation.terminalEvidence.observation_ref, terminal);
       writeJson(f.root, c.requestRef, { workspace_id: f.workspace, ...c.operation });
+
       const invoke = (mode: string) =>
         run(['--capture-stopped-source', 'true', '--mode', mode, '--project-root', f.root, '--request', c.requestRef]);
+
       for (const native_status of ['active', 'unknown']) {
         writeJson(f.root, c.operation.terminalEvidence.observation_ref, { ...terminal, native_status });
         await expectRejection(invoke('inspect'), 'Actual stopped SOURCE turn provenance incomplete');
         expect(f.inspect()).toEqual(before);
         expect(f.ddl()).toEqual(beforeDdl);
       }
+
       writeJson(f.root, c.operation.terminalEvidence.observation_ref, terminal);
       expect(await invoke('inspect')).toMatchObject({ status: 'inspect_current' });
       expect(await invoke('plan')).toMatchObject({ status: 'planned' });
@@ -2934,14 +3293,18 @@ test(
   'strict stopped capture refuses disguised out-of-scope writer drift without effects',
   async () => {
     const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
     try {
       const c = f.captureInput({ containedReviews: false, drift: true }),
         before = f.inspect(),
         beforeDdl = f.ddl(),
         candidate = c.operation.candidateSnapshot;
+
       if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw new Error('Strict drift fixture missing.');
+
       const actor = candidate.terminal_inventory.actors[0],
         observation = c.operation.observation;
+
       if (!actor || !observation) throw new Error('Strict drift fixture actor or observation missing.');
       c.operation.candidateSnapshot = {
         ...candidate,
@@ -2971,18 +3334,23 @@ test(
 
 test('stopped capture keeps the persisted candidate snapshot bound to the owned request after verification', async () => {
   const f = await fixture();
+
   try {
     const c = f.captureInput(),
       ownedCandidate = structuredClone(c.operation.candidateSnapshot);
+
     const observation = c.operation.observation;
+
     if (!observation) throw new Error('Stopped capture fixture observation is absent.');
     let verified = false;
+
     const result = f.store.captureStoppedSourceObservation({
       ...c.operation,
       verifyCurrent: () => {
         c.verifyCurrent();
         verified = true;
         const current = c.operation.candidateSnapshot;
+
         if (current.schema !== 'UnverifiedSourceSnapshot/v1') throw new Error('Expected legacy byte-v1 candidate.');
         c.operation.candidateSnapshot = {
           ...current,
@@ -2990,26 +3358,32 @@ test('stopped capture keeps the persisted candidate snapshot bound to the owned 
         };
       },
     });
+
     expect(verified).toBe(true);
     expect(result.work?.execution.status).toBe('suspended');
 
     const db = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
+
     try {
       const row = db
         .query<{ payload: string }, [string, string, number, string]>(
           'SELECT payload FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         )
         .get(f.workspace, c.operation.identity.work_id, c.operation.attempt, observation.action_id);
+
       expect(row).not.toBeNull();
       const receipt: unknown = JSON.parse(row!.payload);
+
       if (!isRecord(receipt) || !isRecord(receipt.request)) throw new Error('Capture receipt request is not a record.');
       expect(receipt.request.candidateSnapshot).toEqual(ownedCandidate);
       expect(receipt.candidate_snapshot).toEqual(ownedCandidate);
+
       const repeated = f.store.captureStoppedSourceObservation({
         ...c.operation,
         candidateSnapshot: ownedCandidate,
         verifyCurrent: c.verifyCurrent,
       });
+
       expect(repeated.workVersion).toEqual(result.workVersion);
       expect(repeated.work).toEqual(result.work);
     } finally {
@@ -3022,9 +3396,11 @@ test('stopped capture keeps the persisted candidate snapshot bound to the owned 
 
 test('foreign identities and stale capture versions cannot settle protected stopped Source', async () => {
   const f = await fixture();
+
   try {
     const c = f.captureInput(),
       before = f.inspect();
+
     for (const change of [
       { identity: { ...f.identity, work_id: 'synthetic-foreign' } },
       { attempt: 2 },
@@ -3044,6 +3420,7 @@ test('foreign identities and stale capture versions cannot settle protected stop
 
 test('another started or unknown Host effect blocks capture without fabricating task success', async () => {
   const f = await fixture();
+
   try {
     const c = f.captureInput(),
       host = completeHost(f.store.readHostStateSnapshot(f.identity)),
@@ -3057,10 +3434,13 @@ test('another started or unknown Host effect blocks capture without fabricating 
         requestDigest: canonicalJsonDigest({ synthetic: 'other-pending-effect' }),
         lease: activeLease,
       });
+
     for (const unknown of [false, true]) {
       if (unknown) f.store.markWorkflowAttemptUncertain(receipt);
+
       const current = completeHost(f.store.readHostStateSnapshot(f.identity)),
         before = f.inspect();
+
       expect(() =>
         f.store.captureStoppedSourceObservation({
           ...c.operation,
@@ -3078,19 +3458,23 @@ test('another started or unknown Host effect blocks capture without fabricating 
 
 test('completed configured readonly egress can release with a fully inert unissued develop wave', async () => {
   const f = await fixture({ writer: false });
+
   try {
     const host = completeHost(f.store.readHostStateSnapshot(f.identity));
     const journal = currentJournal(f.ledger, 'stopped', 1);
     const taskWorkflow = required(f.config.workflows.task_execution, 'Configured task execution workflow');
+
     const stage = taskWorkflow.stages.find(
       (entry) =>
         entry.id ===
         at(at(journal.state.completed, 0, 'Completed readonly wave').items, 0, 'Completed readonly item').request
           .stage_id,
     );
+
     if (!stage) throw new Error('Completed readonly stage is missing from the configured workflow.');
     const assignment = at(stage.assignments, 0, 'Readonly assignment');
     const profile = f.config.agents.profiles[assignment.profile];
+
     if (!profile) throw new Error('Configured readonly agent profile is missing.');
     expect(profile.mutation_scope).toBe('none');
     expect(profile.egress_policy).toBe('official_docs');
@@ -3104,6 +3488,7 @@ test('completed configured readonly egress can release with a fully inert unissu
           !item.research_normalization,
       ),
     ).toBe(true);
+
     const request = {
         schema: 'CompletedReadonlyReleaseRequest/v1',
         workspace_id: f.workspace,
@@ -3117,7 +3502,9 @@ test('completed configured readonly egress can release with a fully inert unissu
         requestIntent: 'linked_correction',
       },
       requestRef = '.agent/work/stopped/readonly-request.json';
+
     writeJson(f.root, requestRef, request);
+
     const cli = (mode: 'inspect' | 'plan' | 'apply') =>
       copiedRun([
         '--release-completed-readonly',
@@ -3129,6 +3516,7 @@ test('completed configured readonly egress can release with a fully inert unissu
         '--request',
         requestRef,
       ]);
+
     expect(cli('inspect').status).toBe('readonly_release_inspected');
     expect(cli('plan').status).toBe('readonly_release_planned');
     expect(cli('apply')).toMatchObject({
@@ -3146,36 +3534,47 @@ test('completed configured readonly egress can release with a fully inert unissu
 
 test('completed readonly release tolerates package and declared-source drift while releasing only the old owner', async () => {
   mkdirSync(path.join(bundle, '.tmp'), { recursive: true });
+
   const f = await fixture({ writer: false }),
     packageFixtureRoot = mkdtempSync(path.join(bundle, '.tmp', 'readonly-release-drift-')),
     packageRoot = path.join(packageFixtureRoot, 'vida-agent');
+
   try {
     mkdirSync(packageRoot);
     const excluded = ['node_modules', '.tmp', '.agent', 'coverage', '.pack-inspect'];
+
     for (const entry of readdirSync(bundle)) {
       if (!excluded.includes(entry))
         cpSync(path.join(bundle, entry), path.join(packageRoot, entry), { recursive: true });
     }
+
     const clonedRuntimeValue: unknown = await import(
       pathToFileURL(path.join(packageRoot, 'src/config/runtime-config.ts')).href
     );
+
     const clonedSnapshotsValue: unknown = await import(
       pathToFileURL(path.join(packageRoot, 'src/orchestration/scoped-source-snapshot.ts')).href
     );
+
     const clonedRunValue: unknown = await import(pathToFileURL(path.join(packageRoot, 'bin/run.ts')).href);
+
     if (!isConfigModule(clonedRuntimeValue)) throw new Error('Copied runtime module has no typed package accessor.');
+
     if (!isSnapshotModule(clonedSnapshotsValue)) throw new Error('Copied snapshot module has no source snapshotter.');
+
     if (!isRunModule(clonedRunValue)) throw new Error('Copied public run module has no run entrypoint.');
     const host = completeHost(f.store.readHostStateSnapshot(f.identity));
     const journal = currentJournal(f.ledger, 'stopped', 1);
     const runtimeCodePaths = readAdmittedSessionIntake(f.root, f.store, f.identity).runtime_code_paths;
     const sourceScope = required(journal.state.source_scope, 'Captured readonly source scope');
     const scopedPaths = sourceScope.entries.map((entry) => entry.path);
+
     const beforePackage = clonedSnapshotsValue.snapshotRuntimePackageSources(
       clonedRuntimeValue.runtimePackageAccess(),
       f.config.runtime.bundle,
       runtimeCodePaths,
     );
+
     const beforeProject = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), scopedPaths);
     expect(beforePackage.digest).toBe(host.work.binding.runtime_code_digest);
     expect(beforeProject.digest).toBe(sourceScope.digest);
@@ -3188,12 +3587,14 @@ test('completed readonly release tolerates package and declared-source drift whi
         Buffer.from('\n// synthetic package drift\n'),
       ]),
     );
+
     const afterPackage = clonedSnapshotsValue.snapshotRuntimePackageSources(
         clonedRuntimeValue.runtimePackageAccess(),
         f.config.runtime.bundle,
         runtimeCodePaths,
       ),
       afterProject = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), scopedPaths);
+
     expect(afterPackage.digest).not.toBe(beforePackage.digest);
     expect(afterProject.digest).not.toBe(beforeProject.digest);
 
@@ -3210,12 +3611,15 @@ test('completed readonly release tolerates package and declared-source drift whi
         requestIntent: 'linked_correction',
       },
       requestRef = '.agent/work/stopped/readonly-request.json';
+
     writeJson(f.root, requestRef, request);
+
     const cli = (mode: 'inspect' | 'plan' | 'apply') =>
       publicRun(
         ['--release-completed-readonly', 'true', '--mode', mode, '--project-root', f.root, '--request', requestRef],
         clonedRunValue.run,
       );
+
     expect((await cli('inspect')).status).toBe('readonly_release_inspected');
     expect((await cli('plan')).status).toBe('readonly_release_planned');
     expect(await cli('apply')).toMatchObject({
@@ -3235,6 +3639,7 @@ test('completed readonly release tolerates package and declared-source drift whi
 test('completed readonly release rejects absent and null engine completion evidence', async () => {
   for (const tamper of ['missing', 'null']) {
     const f = await fixture({ writer: false });
+
     try {
       const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
         journal = currentJournal(f.ledger, 'stopped', 1),
@@ -3251,6 +3656,7 @@ test('completed readonly release rejects absent and null engine completion evide
           requestIntent: 'linked_correction',
         },
         requestRef = '.agent/work/stopped/readonly-request.json';
+
       writeJson(f.root, requestRef, request);
       expect(
         (
@@ -3267,26 +3673,33 @@ test('completed readonly release rejects absent and null engine completion evide
         ).status,
       ).toBe('readonly_release_inspected');
       const engine = new Database(sessionBridgeDatabasePath(f.root, f.config), { strict: true });
+
       try {
         const row = engine
           .query<{ snapshot: string }, [string]>(
             'SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
           )
           .get(required(host.work.execution.run_id, 'Stored workflow run'));
+
         if (!row) throw new Error('Stored workflow snapshot row is missing.');
         const snapshotValue: unknown = JSON.parse(row.snapshot);
+
         const waveIndex = at(
           at(journal.state.completed, 0, 'Completed readonly wave').items,
           0,
           'Completed readonly item',
         ).request.wave_index;
+
         const snapshot = snapshotValue;
+
         if (!isRecord(snapshot) || !isRecord(snapshot.context)) throw new Error('Stored workflow snapshot is invalid.');
         const workflowContext = snapshot.context;
         const completedWaveValue = workflowContext['wave-' + waveIndex];
+
         if (!isRecord(completedWaveValue)) throw new Error('Stored completed wave is invalid.');
         const completedWave = completedWaveValue;
         expect(completedWave.status).toBe('success');
+
         if (tamper === 'missing') delete completedWave.resumePayload;
         else completedWave.resumePayload = null;
         engine
@@ -3295,6 +3708,7 @@ test('completed readonly release rejects absent and null engine completion evide
       } finally {
         engine.close();
       }
+
       const before = f.inspect(),
         cli = () =>
           publicRun([
@@ -3307,7 +3721,9 @@ test('completed readonly release rejects absent and null engine completion evide
             '--request',
             requestRef,
           ]);
+
       await expectRejection(cli(), 'Readonly release actual engine completion differs');
+
       const denied = ensureContainedPackage().run(
         [
           '--release-completed-readonly',
@@ -3321,6 +3737,7 @@ test('completed readonly release rejects absent and null engine completion evide
         ],
         caseBudgetValue(),
       );
+
       expect(denied.status).toBe(1);
       expect(denied.payload).toMatchObject({
         schema: 'VidaAgentRunResult/v1',
@@ -3336,6 +3753,7 @@ test('completed readonly release rejects absent and null engine completion evide
 
 test('exact stopped capture retry permits disjoint progress but rejects later overlapping active and released rights', async () => {
   const f = await fixture();
+
   try {
     const c = f.captureInput();
     markPhase?.('stopped-capture:plan');
@@ -3352,8 +3770,10 @@ test('exact stopped capture retry permits disjoint progress but rejects later ov
       'newer scope grant',
     );
     expect(f.inspect()).toEqual(active);
+
     const pendingJournal = currentJournal(f.ledger, 'overlap', 1),
       activeHost = completeHost(f.store.readHostStateSnapshot(overlap.identity));
+
     expect(() =>
       suspendLocalWork({
         store: f.store,
@@ -3374,8 +3794,10 @@ test('exact stopped capture retry permits disjoint progress but rejects later ov
       }),
     ).toThrow('source observation is not an authoritative completed host result');
     expect(f.inspect()).toEqual(active);
+
     const { completedJournal, host, observation, reservation, updatedScope } =
       f.completeAndReleaseOverlappingWriter(overlap);
+
     expect(completedJournal.state.items[0]?.observation).toEqual(observation);
     expect(
       host.work.execution.assignment_attempts.find(
@@ -3388,15 +3810,19 @@ test('exact stopped capture retry permits disjoint progress but rejects later ov
       result_digest: canonicalJsonDigest(observation),
     });
     const released = f.inspect();
+
     const originalCandidate = c.operation.candidateSnapshot.entries,
       liveCandidate = updatedScope.entries.map((entry) => ({
         path: entry.path,
         sha256: required(entry.sha256, 'Updated source digest'),
         size: required(entry.bytes, 'Updated source size'),
       }));
+
     expect(liveCandidate).not.toEqual(originalCandidate);
+
     let originalVerifierInvoked = false,
       originalVerifierCompleted = false;
+
     expect(() =>
       f.store.captureStoppedSourceObservation({
         ...c.operation,
@@ -3432,12 +3858,15 @@ test('exact stopped capture retry permits disjoint progress but rejects later ov
 
 test('completed readonly release denies started and uncertain writer activity', async () => {
   const f = await fixture();
+
   try {
     for (const uncertain of [false, true]) {
       if (uncertain) f.store.markWorkflowAttemptUncertain(workflowReservation(f.reservation).receipt);
+
       const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
         journal = currentJournal(f.ledger, 'stopped', 1),
         before = f.inspect();
+
       expect(() =>
         suspendCompletedReadOnlyWork({
           store: f.store,
@@ -3463,3 +3892,1794 @@ test('completed readonly release denies started and uncertain writer activity', 
     await f.close();
   }
 }, 60000);
+
+// ---------------------------------------------------------------------------
+// A2b writer-correction chains (capture -> reacquisition -> authorization ->
+// PLAN->PLAN at the pre-writer frontier -> packet reads -> corrective writer
+// -> downstream).
+// ---------------------------------------------------------------------------
+
+type A2bFixture = Awaited<ReturnType<typeof fixture>>;
+
+const writerStageIds = ['develop_task', 'validate_focused', 'test_task'];
+
+function a2bRunArgs(f: A2bFixture): string[] {
+  return [
+    '--project-root',
+    f.root,
+    '--repository',
+    f.config.repository.repository_id,
+    '--project',
+    'sample',
+    '--work-path',
+    'AGENT.sidecar.md',
+    '--work-id',
+    'stopped',
+    '--attempt',
+    '1',
+    '--scope-digest',
+    f.source.digest,
+    '--team',
+    'default-development',
+    '--kind',
+    'task',
+    '--intent',
+    'task_execution',
+    '--workflow',
+    'task_execution',
+  ];
+}
+
+function a2bGenerationFilesAbsent(f: A2bFixture, generation = 1): void {
+  for (const suffix of ['authorization', 'recovery', 'feedback'])
+    expect(existsSync(path.join(f.root, `.agent/work/stopped/correction-${generation}-${suffix}.json`))).toBe(false);
+}
+
+function a2bReacquire(f: A2bFixture) {
+  const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+  return completeHost(
+    f.store.reacquireWriterCorrectionLease({
+      identity: f.identity,
+      attempt: 1,
+      expectedWork: host.workVersion,
+      expectedLedger: host.ledgerVersion,
+      nativeSessionHandle: f.input.nativeSessionHandle,
+      config: f.config,
+    }),
+  );
+}
+
+function a2bAuthorize(f: A2bFixture, implementationPaths: readonly string[]) {
+  const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
+    journal = currentJournal(f.ledger, 'stopped', 1);
+
+  return f.store.authorizeCorrectiveExecution({
+    identity: f.identity,
+    attempt: 1,
+    expectedWork: host.workVersion,
+    expectedLedger: host.ledgerVersion,
+    expectedJournal: journal.version,
+    stageIds: writerStageIds,
+    implementationPaths,
+    userInstructionRef: 'fixture:writer-correction-owner',
+    config: f.config,
+  });
+}
+
+function journalBeforeAuthorizeVersion(f: A2bFixture) {
+  const authority: unknown = JSON.parse(
+    readFileSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'), 'utf8'),
+  );
+
+  if (!isRecord(authority) || !isRecord(authority.journal_version))
+    throw new Error('Authority journal version missing.');
+
+  return authority.journal_version as { readonly revision: number; readonly digest: string };
+}
+
+function a2bBuildPacket(f: A2bFixture, store: A2bFixture['store'] = f.store) {
+  const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+  return buildAdmittedDevelopmentPacket(
+    {
+      repositoryRoot: f.root,
+      config: f.config,
+      host,
+      sourceStore: store,
+      ledger: currentJournal(f.ledger, 'stopped', 1),
+      workItem: f.input.workItem,
+      selection: f.input.selection,
+      configuredContext: null,
+    },
+    'capture',
+  );
+}
+
+function a2bTicket(f: A2bFixture) {
+  const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+  return required(
+    host.ledger.tickets.find((ticket) => ticket.ticket_id === host.work.lease?.ticket_id),
+    'A2b current ticket',
+  );
+}
+
+async function a2bCompleteCorrectiveWriter(f: A2bFixture, bytes: string) {
+  writeFileSync(path.join(f.root, 'AGENT.sidecar.md'), bytes);
+
+  const journal = currentJournal(f.ledger, 'stopped', 1),
+    item = at(journal.state.items, 0, 'Corrective writer item'),
+    reservation = required(item.host_reservation, 'Corrective writer reservation'),
+    host = completeHost(f.store.readHostStateSnapshot(f.identity)),
+    scope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), host.work.lifecycle.scope.allowed_paths),
+    summary = 'Corrective writer completed the issued source write';
+
+  const observation: SessionObservation = {
+    schema: 'VidaSessionObservation/v1',
+    action_id: item.request.action_id,
+    issue_id: required(item.issue_id, 'Corrective writer issue'),
+    host_attempt_id: reservation.receipt.attempt.attempt_id,
+    agent_id: 'synthetic-corrective-writer',
+    tool_call_ref: 'local:synthetic-corrective-writer',
+    status: 'reported_complete',
+    summary,
+    output_digest: canonicalJsonDigest(summary),
+    changed_paths: ['AGENT.sidecar.md'],
+    evidence_refs: ['local:synthetic-corrective-writer'],
+  };
+
+  f.store.completeWorkflowAttempt(reservation.receipt, observation);
+
+  return f.ledger.report('stopped', 1, journal.version, observation, scope);
+}
+
+async function a2bIssueWave(f: A2bFixture): Promise<JsonRecord> {
+  // A plain resume prepares the corrective engine snapshot; issue-wave then issues.
+  await publicRun([...a2bRunArgs(f)]);
+  const journal = currentJournal(f.ledger, 'stopped', 1);
+
+  return publicRun([
+    ...a2bRunArgs(f),
+    '--issue-wave',
+    'true',
+    '--expected-revision',
+    String(journal.version.revision),
+    '--expected-digest',
+    journal.version.digest,
+  ]);
+}
+
+async function a2bDownstreamValidatorsPass(f: A2bFixture): Promise<void> {
+  let journal = currentJournal(f.ledger, 'stopped', 1);
+  await a2bIssueWave(f);
+  journal = currentJournal(f.ledger, 'stopped', 1);
+  expect(journal.state.items.length).toBe(2);
+  expect(journal.state.items.every((item) => item.request.stage_id === 'validate_focused')).toBe(true);
+  // Downstream packet reads compare live bytes with the accepted postimage.
+  a2bBuildPacket(f);
+
+  const scope = snapshotDeclaredSources(
+    requireSafeRepositoryAccess(f.root),
+    completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.scope.allowed_paths,
+  );
+
+  for (const item of [...journal.state.items]) {
+    const summary = JSON.stringify({
+      schema: 'VidaValidatorVerdict/v1',
+      verdict: 'pass',
+      findings: [],
+      evidence_refs: ['local://fixture/synthetic-corrective-validator-pass'],
+    });
+
+    const observation: SessionObservation = {
+      schema: 'VidaSessionObservation/v1',
+      action_id: item.request.action_id,
+      issue_id: required(item.issue_id, 'Corrective validator issue'),
+      agent_id: 'fixture:corrective-validator',
+      tool_call_ref: 'fixture:corrective-validator-' + item.request.action_id,
+      status: 'reported_complete',
+      summary,
+      output_digest: canonicalJsonDigest(summary),
+      evidence_refs: ['local://fixture/synthetic-corrective-validator-pass'],
+    };
+
+    journal = f.ledger.report('stopped', 1, journal.version, observation, scope);
+  }
+
+  expect(
+    journal.state.completed
+      .flatMap((wave) => wave.items)
+      .filter((item) => item.request.stage_id === 'validate_focused')
+      .every((item) => item.observation?.status === 'reported_complete'),
+  ).toBe(true);
+
+  await a2bIssueWave(f);
+  journal = currentJournal(f.ledger, 'stopped', 1);
+  expect(journal.state.items.length).toBeGreaterThan(0);
+  expect(journal.state.items.every((item) => item.request.stage_id === 'test_task')).toBe(true);
+  a2bBuildPacket(f);
+
+  const evidence = ['local://fixture/synthetic-corrective-tester-pass'];
+
+  for (const item of [...journal.state.items]) {
+    const summary = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'pass', evidence_refs: evidence });
+    journal = f.ledger.report(
+      'stopped',
+      1,
+      journal.version,
+      {
+        schema: 'VidaSessionObservation/v1',
+        action_id: item.request.action_id,
+        issue_id: required(item.issue_id, 'Corrective tester issue'),
+        agent_id: 'fixture:corrective-tester',
+        tool_call_ref: 'fixture:corrective-tester-' + item.request.action_id,
+        status: 'reported_complete',
+        summary,
+        output_digest: canonicalJsonDigest(summary),
+        evidence_refs: evidence,
+      },
+      scope,
+    );
+  }
+
+  const result = await publicRun(a2bRunArgs(f));
+  journal = currentJournal(f.ledger, 'stopped', 1);
+  expect(journal.state.step_id).toBeNull();
+  expect(journal.state.items).toEqual([]);
+  expect(
+    journal.state.completed
+      .flatMap((wave) => wave.items)
+      .some((item) => item.request.stage_id === 'test_task' && item.observation?.status === 'reported_complete'),
+  ).toBe(true);
+  expect(result.status).toBe('resumed');
+  expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.phase).toBe('PLAN');
+
+  mkdirSync(path.join(f.root, 'docs/agent-instructions'), { recursive: true });
+
+  const work = completeHost(f.store.readHostStateSnapshot(f.identity)).work,
+    { preparationPath } = await writeFailedFinalPreparationInputs({ root: f.root, work, attempt: 1 });
+
+  const prepared = await publicRun([
+    ...a2bRunArgs(f),
+    '--prepare-assurance',
+    path.join(f.root, preparationPath),
+    '--expected-revision',
+    String(journal.version.revision),
+    '--expected-digest',
+    journal.version.digest,
+  ]);
+
+  expect(prepared.status).toBe('assurance_resumed');
+  expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.phase).toBe('VERIFY');
+}
+
+test(
+  'A2b F1 chain: recorded zero-change capture reacquires, authorizes PLAN->PLAN, corrective writer changes bytes, downstream validators pass',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+
+      const reviewGeneration = completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance
+        .review_generation;
+
+      a2bReacquire(f);
+      expect(a2bTicket(f).exclusive_resources).toEqual(['execution:stopped']);
+      const execution = a2bAuthorize(f, ['AGENT.sidecar.md']);
+      const authorized = completeHost(f.store.readHostStateSnapshot(f.identity));
+      // The pre-writer frontier is PLAN; the typed writer transition stays in it.
+      expect(authorized.work.lifecycle.phase).toBe('PLAN');
+      expect(authorized.work.lifecycle.assurance.correction_count).toBe(1);
+      expect(authorized.work.lifecycle.assurance.review_generation).toBe(reviewGeneration);
+      expect(authorized.work.lifecycle.seal).toBeNull();
+
+      // Exact retry: equal explicit paths return the same execution; absence throws (never null).
+      const journalAfterAuthorize = currentJournal(f.ledger, 'stopped', 1),
+        journalBeforeAuthorize = journalBeforeAuthorizeVersion(f);
+
+      const retried = f.store.retrieveCorrectiveAuthorization({
+        identity: f.identity,
+        attempt: 1,
+        journal: journalBeforeAuthorize,
+        stageIds: writerStageIds,
+        implementationPaths: ['AGENT.sidecar.md'],
+        userInstructionRef: 'fixture:writer-correction-owner',
+      });
+
+      expect(retried?.engine_run_id).toBe(execution.engine_run_id);
+      expect(() =>
+        f.store.retrieveCorrectiveAuthorization({
+          identity: f.identity,
+          attempt: 1,
+          journal: journalBeforeAuthorize,
+          stageIds: writerStageIds,
+          userInstructionRef: 'fixture:writer-correction-owner',
+        }),
+      ).toThrow('explicit implementation paths');
+
+      // First packet read under the execution-only lease, before any file ticket.
+      const first = a2bBuildPacket(f);
+      expect(first.packet.diagnostics?.some((entry) => entry.error_class === 'writer_failure')).toBe(true);
+      expect(first.packet.failed_approaches?.some((entry) => entry.startsWith('Failed writer observation '))).toBe(
+        true,
+      );
+      expect(a2bTicket(f).exclusive_resources).toEqual(['execution:stopped']);
+
+      // Missing/foreign receipt denies at that first read, before the file ticket.
+      const actionId = required(c.operation.observation, 'Stopped-source observation').action_id;
+
+      const boundStore = {
+        snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
+        readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
+      } as unknown as A2bFixture['store'];
+
+      expect(() => a2bBuildPacket(f, boundStore)).toThrow('capture receipt');
+      const genuine = f.store.readStoppedSourceCaptureReceipt(f.identity, 1, actionId);
+      expect(genuine?.schema).toBe('StoppedSourceCaptureReceipt/v3');
+      const tampered = structuredClone(genuine) as { request: { observation: { agent_id: string } } };
+      tampered.request.observation.agent_id = 'foreign-writer';
+
+      const foreign = {
+        snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
+        readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
+        readStoppedSourceCaptureReceipt: () => tampered,
+      } as unknown as A2bFixture['store'];
+
+      expect(() => a2bBuildPacket(f, foreign)).toThrow();
+      expect(a2bTicket(f).exclusive_resources).toEqual(['execution:stopped']);
+
+      // Genuine foreign receipt: a real v3 record captured for another
+      // work's action (internally consistent, wrong action binding) denies
+      // at the same first read, still before any file ticket.
+      const other = await fixture();
+
+      try {
+        const oc = other.captureInput({ containedReviews: false, recordedFailure: true });
+        other.store.captureStoppedSourceObservation({ ...oc.operation, verifyCurrent: oc.verifyCurrent });
+
+        const foreignGenuine = other.store.readStoppedSourceCaptureReceipt(
+          other.identity,
+          1,
+          required(oc.operation.observation, 'Stopped-source observation').action_id,
+        );
+
+        expect(foreignGenuine?.schema).toBe('StoppedSourceCaptureReceipt/v3');
+
+        const genuineForeign = {
+          snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
+          readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
+          readStoppedSourceCaptureReceipt: () => foreignGenuine,
+        } as unknown as A2bFixture['store'];
+
+        expect(() => a2bBuildPacket(f, genuineForeign)).toThrow('capture receipt binding differs');
+      } finally {
+        await other.close();
+      }
+
+      expect(a2bTicket(f).exclusive_resources).toEqual(['execution:stopped']);
+
+      // Post-authorize file ticket on exactly the issued set, then preflight rebuilds the packet.
+      const beforeTicket = completeHost(f.store.readHostStateSnapshot(f.identity));
+      acquireLocalSourceWriterLease({
+        repositoryRoot: f.root,
+        config: f.config,
+        store: f.store,
+        identity: f.identity,
+        nativeSessionHandle: f.input.nativeSessionHandle,
+        stageId: 'develop_task',
+        assignmentIndex: 0,
+        expectedWork: beforeTicket.workVersion,
+        expectedLedger: beforeTicket.ledgerVersion,
+        expectedSessionJournal: { attempt: 1, version: journalAfterAuthorize.version },
+      });
+      expect(a2bTicket(f).active_resources.filter((resource) => resource.startsWith('file:'))).toEqual([
+        'file:AGENT.sidecar.md',
+      ]);
+      a2bBuildPacket(f);
+
+      const issued = await a2bIssueWave(f);
+      expect(issued.status).toBe('wave_issued');
+      const completed = await a2bCompleteCorrectiveWriter(f, 'Synthetic corrective writer bytes\n');
+      expect(completed.state.source_scope?.digest).not.toBe(f.source.digest);
+      expect(
+        [...completed.state.completed.flatMap((wave) => wave.items), ...completed.state.items].some(
+          (item) => item.observation?.status === 'reported_complete' && item.observation.changed_paths?.length === 1,
+        ),
+      ).toBe(true);
+
+      await a2bDownstreamValidatorsPass(f);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b F3a chain: unrecorded partial capture binds affected postimage, corrective writer overwrites only affected paths, downstream passes',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
+    try {
+      // Ack-lost fence: started + commit_unknown before capture admits no correction.
+      const preCapture = f.inspect();
+      expect(() => a2bReacquire(f)).toThrow();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(preCapture);
+      a2bGenerationFilesAbsent(f);
+
+      const c = f.captureInput({ containedReviews: false, drift: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+      const execution = a2bAuthorize(f, ['AGENT.sidecar.md']);
+
+      const authorityBytes = readFileSync(
+        path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
+        'utf8',
+      );
+
+      const authority: unknown = JSON.parse(authorityBytes);
+      expect(
+        typeof authority === 'object' && authority !== null && 'allowed_paths' in authority
+          ? authority.allowed_paths
+          : null,
+      ).toEqual(['AGENT.sidecar.md']);
+
+      // Exact retry: full scope differs from the affected grant and denies.
+      const journalAfterAuthorize = currentJournal(f.ledger, 'stopped', 1),
+        journalBeforeAuthorize = journalBeforeAuthorizeVersion(f);
+
+      expect(
+        f.store.retrieveCorrectiveAuthorization({
+          identity: f.identity,
+          attempt: 1,
+          journal: journalBeforeAuthorize,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+        })?.engine_run_id,
+      ).toBe(execution.engine_run_id);
+      expect(() =>
+        f.store.retrieveCorrectiveAuthorization({
+          identity: f.identity,
+          attempt: 1,
+          journal: journalBeforeAuthorize,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md', 'AGENTS.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+        }),
+      ).toThrow();
+
+      // First packet read under execution-only lease passes via the Host receipt join
+      // (readonly capture-time event is evidential, not a deny).
+      a2bBuildPacket(f);
+      const beforeTicket = completeHost(f.store.readHostStateSnapshot(f.identity));
+      acquireLocalSourceWriterLease({
+        repositoryRoot: f.root,
+        config: f.config,
+        store: f.store,
+        identity: f.identity,
+        nativeSessionHandle: f.input.nativeSessionHandle,
+        stageId: 'develop_task',
+        assignmentIndex: 0,
+        expectedWork: beforeTicket.workVersion,
+        expectedLedger: beforeTicket.ledgerVersion,
+        expectedSessionJournal: { attempt: 1, version: journalAfterAuthorize.version },
+      });
+      expect(a2bTicket(f).active_resources.filter((resource) => resource.startsWith('file:'))).toEqual([
+        'file:AGENT.sidecar.md',
+      ]);
+      a2bBuildPacket(f);
+
+      const issued = await a2bIssueWave(f);
+      expect(issued.status).toBe('wave_issued');
+      const completed = await a2bCompleteCorrectiveWriter(f, 'Synthetic corrective overwrite bytes\n');
+      expect(completed.state.source_scope?.digest).not.toBe(f.source.digest);
+      expect(readFileSync(path.join(f.root, 'AGENT.sidecar.md'), 'utf8')).toBe(
+        'Synthetic corrective overwrite bytes\n',
+      );
+
+      await a2bDownstreamValidatorsPass(f);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b F3b control: recorded partial failure stays denied and fenced with no correction generation files',
+  async () => {
+    const f = await fixture();
+
+    try {
+      writeFileSync(path.join(f.root, 'AGENT.sidecar.md'), 'Synthetic recorded partial bytes');
+
+      const reservation = workflowReservation(f.reservation),
+        journal = currentJournal(f.ledger, 'stopped', 1),
+        item = at(journal.state.items, 0, 'Recorded partial writer item'),
+        summary = 'Synthetic recorded partial failure';
+
+      const observation: SessionObservation = {
+        schema: 'VidaSessionObservation/v1',
+        action_id: item.request.action_id,
+        issue_id: required(item.issue_id, 'Recorded partial issue'),
+        host_attempt_id: reservation.receipt.attempt.attempt_id,
+        agent_id: 'synthetic-native-writer',
+        tool_call_ref: 'local:synthetic-recorded-partial',
+        status: 'reported_failed',
+        summary,
+        output_digest: canonicalJsonDigest(summary),
+        changed_paths: ['AGENT.sidecar.md'],
+        evidence_refs: ['local:synthetic-recorded-partial'],
+      };
+
+      f.store.markWorkflowAttemptUncertain(reservation.receipt);
+      f.ledger.report('stopped', 1, journal.version, observation);
+      const c = f.captureInput({ containedReviews: false });
+      const before = f.inspect();
+      expect(() =>
+        f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }),
+      ).toThrow();
+      expect(f.inspect()).toEqual(before);
+      expect(() => a2bReacquire(f)).toThrow();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b post-capture drift denies on both baselines before artifact writes; unchanged capture-time readonly event passes',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
+    try {
+      const c = f.captureInput({ containedReviews: false, drift: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      writeFileSync(path.join(f.root, 'AGENT.sidecar.md'), 'Synthetic post-capture owned drift');
+      let before = f.inspect();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+
+      writeFileSync(path.join(f.root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
+      writeFileSync(path.join(f.root, 'AGENTS.md'), 'Synthetic post-capture readonly drift');
+      before = f.inspect();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+
+      // Restoring the verified capture-time readonly bytes admits authorization again.
+      writeFileSync(path.join(f.root, 'AGENTS.md'), 'Synthetic later external readonly change');
+      a2bAuthorize(f, ['AGENT.sidecar.md']);
+      expect(existsSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'))).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b cross-config --correct denies precommit before successor commit at both moments, raw DB unchanged',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      const journal = currentJournal(f.ledger, 'stopped', 1);
+      writeJson(f.root, '.agent/work/stopped/correction-plan.json', {
+        schema: 'CorrectiveExecutionPlan/v1',
+        work_id: 'stopped',
+        attempt: 1,
+        stage_ids: writerStageIds,
+        implementation_paths: ['AGENT.sidecar.md'],
+        user_instruction_ref: 'fixture:writer-correction-owner',
+        preparation_path: '.agent/work/stopped/preparation.json',
+      });
+      const configB = structuredClone(f.config);
+
+      Object.defineProperty(configB.repository, 'title', { value: 'stopped-source-repository altered' });
+      expect(runtimeConfigDigest(configB)).not.toBe(runtimeConfigDigest(f.config));
+
+      // Moment (i): settled under A, authorization attempted under B -> deny at
+      // the config-equality precommit gate, before any artifact write.
+      a2bReacquire(f);
+      const beforeFirst = f.inspect();
+      const hostNow = completeHost(f.store.readHostStateSnapshot(f.identity));
+      expect(() =>
+        f.store.authorizeCorrectiveExecution({
+          identity: f.identity,
+          attempt: 1,
+          expectedWork: hostNow.workVersion,
+          expectedLedger: hostNow.ledgerVersion,
+          expectedJournal: journal.version,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+          config: configB,
+        }),
+      ).toThrow('corrective workflow configuration differs');
+      expect(f.inspect()).toEqual(beforeFirst);
+      a2bGenerationFilesAbsent(f);
+
+      // Moment (ii): generation authorized under A, authorization attempted under B.
+      a2bAuthorize(f, ['AGENT.sidecar.md']);
+
+      const authorityPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
+        authorityBytes = readFileSync(authorityPath),
+        correctiveJournal = currentJournal(f.ledger, 'stopped', 1),
+        hostAfter = completeHost(f.store.readHostStateSnapshot(f.identity)),
+        beforeSecond = f.inspect();
+
+      expect(() =>
+        f.store.authorizeCorrectiveExecution({
+          identity: f.identity,
+          attempt: 1,
+          expectedWork: hostAfter.workVersion,
+          expectedLedger: hostAfter.ledgerVersion,
+          expectedJournal: correctiveJournal.version,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+          config: configB,
+        }),
+      ).toThrow('corrective workflow configuration differs');
+      expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+      expect(f.inspect()).toEqual(beforeSecond);
+
+      // Post-authorize moment: a packet build under configuration B for the
+      // generation authorized under A denies at the packet/config binding,
+      // before any corrective issue; rows stay unchanged.
+      expect(() =>
+        buildAdmittedDevelopmentPacket(
+          {
+            repositoryRoot: f.root,
+            config: configB,
+            host: hostAfter,
+            sourceStore: f.store,
+            ledger: correctiveJournal,
+            workItem: f.input.workItem,
+            selection: f.input.selection,
+            configuredContext: null,
+          },
+          'capture',
+        ),
+      ).toThrow();
+      expect(f.inspect()).toEqual(beforeSecond);
+
+      // CLI: a B-config --correct invocation denies before any successor commit
+      // (the runtime-initialization binding rejects the stale config even
+      // earlier); no successor row is created and the DB stays unchanged.
+      const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml'),
+        originalYaml = readFileSync(configPath, 'utf8');
+
+      writeFileSync(
+        configPath,
+        originalYaml.replace('stopped-source-repository repository', 'stopped-source-repository altered'),
+      );
+      const beforeCli = f.inspect();
+      let failure: unknown;
+
+      try {
+        await publicRun([
+          ...a2bRunArgs(f),
+          '--correct',
+          path.join(f.root, '.agent/work/stopped/correction-plan.json'),
+          '--expected-revision',
+          String(journal.version.revision),
+          '--expected-digest',
+          journal.version.digest,
+        ]);
+      } catch (error) {
+        failure = error;
+      }
+
+      expect(failure).toBeInstanceOf(Error);
+      expect(f.inspect()).toEqual(beforeCli);
+      expect(readFileSync(authorityPath)).toEqual(authorityBytes);
+      expect(f.ddl().some((row) => row.name.includes('historical_corrective_successor'))).toBe(false);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b FIFO overlap denies reacquisition at the reacquisition boundary, work remains suspended without a ticket',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
+    try {
+      const c = f.captureInput({ containedReviews: false, drift: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      await f.laterWriter('overlap', 'AGENT.sidecar.md');
+      const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+      expect(host.work.execution.status).toBe('suspended');
+      expect(host.work.lease).toBeNull();
+      const before = f.inspect();
+      expect(() => a2bReacquire(f)).toThrow();
+      expect(f.inspect()).toEqual(before);
+      const after = completeHost(f.store.readHostStateSnapshot(f.identity));
+      expect(after.work.execution.status).toBe('suspended');
+      expect(after.work.lease).toBeNull();
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b generic Host CAS cannot advance writer correction at either stage; rows and files unchanged',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
+        journal = currentJournal(f.ledger, 'stopped', 1),
+        ref = (kind: string, recordId: string, decision: string) => ({
+          schema: 'LifecycleArtifactReference/v1',
+          kind,
+          artifact_schema:
+            kind === 'correction_authorization'
+              ? 'CorrectiveAssignmentAuthorization/v1'
+              : kind === 'recovery'
+                ? 'CorrectiveExecutionRecovery/v1'
+                : 'CorrectiveFeedbackConsumption/v1',
+          record_id: recordId,
+          path:
+            '.agent/work/stopped/correction-1-' +
+            (kind === 'correction_authorization' ? 'authorization' : kind === 'recovery' ? 'recovery' : 'feedback') +
+            '.json',
+          sha256: 'd'.repeat(64),
+          source_revision: host.work.binding.work_source_revision,
+          scope_id: host.work.binding.scope_id,
+          ac_ids: [...host.work.binding.ac_ids],
+          generation: null,
+          implementation_fingerprint: null,
+          delivery_cycle_id: null,
+          principal: null,
+          decision,
+          disposition: 'current',
+        });
+
+      const seeded = {
+        ...host.work,
+        revision: host.work.revision + 1,
+        lifecycle: {
+          ...host.work.lifecycle,
+          revision: host.work.lifecycle.revision + 1,
+          references: [
+            ...host.work.lifecycle.references,
+            ref('correction_authorization', 'correction_authorization-1', 'approved'),
+            ref('recovery', 'recovery-1', 'fail'),
+            ref('feedback_consumption', 'feedback_consumption-1', 'accepted'),
+          ],
+        },
+      };
+
+      // Stage 1: generic CAS must not persist the next-generation reference
+      // triple (with or without its files); admission is gated on the
+      // dedicated Host authorization path.
+      const before = f.inspect();
+
+      expect(() =>
+        f.store.compareAndSwapHostState({
+          expectedWork: host.workVersion,
+          expectedLedger: host.ledgerVersion,
+          expectedMaintenanceGeneration: host.maintenanceGeneration,
+          expectedSessionJournal: { attempt: 1, version: journal.version },
+          nextWork: seeded as typeof host.work,
+          nextLedger: { ...host.ledger, revision: host.ledger.revision + 1 },
+        }),
+      ).toThrow('dedicated Host authorization path');
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+
+      // Stage 2: the authentic projected increment (typed transition of the
+      // seeded middle, revision-adjusted to the current row) likewise
+      // denies through generic CAS; the correction count stays 0.
+      const projectedNext = f.store.projectLifecycleTransition(
+          seeded as typeof host.work,
+          host.work.lifecycle.phase,
+          'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
+        ),
+        projected = {
+          ...projectedNext,
+          revision: host.work.revision + 1,
+          lifecycle: { ...projectedNext.lifecycle, revision: host.work.lifecycle.revision + 1 },
+        };
+
+      expect(projected.lifecycle.assurance.correction_count).toBe(1);
+      expect(() =>
+        f.store.compareAndSwapHostState({
+          expectedWork: host.workVersion,
+          expectedLedger: host.ledgerVersion,
+          expectedMaintenanceGeneration: host.maintenanceGeneration,
+          expectedSessionJournal: { attempt: 1, version: journal.version },
+          nextWork: projected as typeof host.work,
+          nextLedger: { ...host.ledger, revision: host.ledger.revision + 1 },
+        }),
+      ).toThrow('dedicated Host authorization path');
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b gen-N: a second writer authorization after generation 1 is fenced',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+      a2bAuthorize(f, ['AGENT.sidecar.md']);
+      const before = f.inspect();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(() => a2bReacquire(f)).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f, 2);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b capture-created zero-change with readonly drift is fenced at correction admission; no full-set grant',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+
+    try {
+      // Third receipt shape: initially empty journal observation, zero writer
+      // changes, evidenced readonly drift. Capture settlement itself succeeds
+      // and persists a real v3 receipt (kept intact); correction admission
+      // must refuse it rather than granting the full issued set.
+      const c = f.captureInput({ containedReviews: false, drift: true, unrecordedZeroChange: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+
+      const actionId = required(c.operation.observation, 'Stopped-source observation').action_id;
+
+      expect(f.store.readStoppedSourceCaptureReceipt(f.identity, 1, actionId)?.schema).toBe(
+        'StoppedSourceCaptureReceipt/v3',
+      );
+
+      const settled = currentJournal(f.ledger, 'stopped', 1),
+        settledItem = [...settled.state.items, ...settled.state.completed.flatMap((wave) => wave.items)].find(
+          (item) => item.request.action_id === actionId,
+        );
+
+      expect(settledItem?.observation?.status).toBe('reported_failed');
+      expect(settledItem?.observation?.changed_paths).toEqual([]);
+
+      const before = f.inspect();
+
+      expect(() => a2bReacquire(f)).toThrow('foreign or inconsistent');
+      expect(f.inspect()).toEqual(before);
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+
+      const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+      expect(host.work.lifecycle.assurance.correction_count).toBe(0);
+      expect(host.work.execution.status).toBe('suspended');
+      expect(host.work.lease).toBeNull();
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b conflicting artifact bytes deny authorization without DB refs recording the projected bytes',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      // Conflicting bytes already occupy a generation artifact path when the
+      // projected artifacts are persisted. Authorization must deny, leave
+      // the conflicting bytes untouched, and record no DB refs for the
+      // projected bytes (rows unchanged, sibling artifacts absent).
+      const feedbackPath = path.join(f.root, '.agent/work/stopped/correction-1-feedback.json');
+
+      writeFileSync(feedbackPath, 'Conflicting bytes published at the artifact path');
+      const before = f.inspect();
+
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow('corrective artifact retry differs');
+      expect(f.inspect()).toEqual(before);
+      expect(readFileSync(feedbackPath, 'utf8')).toBe('Conflicting bytes published at the artifact path');
+      expect(existsSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'))).toBe(false);
+      expect(existsSync(path.join(f.root, '.agent/work/stopped/correction-1-recovery.json'))).toBe(false);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b late conflicting artifact bytes inserted during projection deny and restore this invocation files',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      // Conflicting feedback bytes appear during projection, after all three
+      // describe checks: persistence of feedback denies, the authorization
+      // and recovery files written by this invocation are restored (absent),
+      // the foreign feedback bytes stay untouched, and no DB refs record the
+      // projected bytes (rows unchanged, correction count stays zero).
+      const feedbackPath = path.join(f.root, '.agent/work/stopped/correction-1-feedback.json');
+
+      const before = f.inspect();
+      const project = f.store.projectLifecycleTransition.bind(f.store);
+
+      const probe = spyOn(f.store, 'projectLifecycleTransition').mockImplementation((...args) => {
+        const next = project(...args);
+        writeFileSync(feedbackPath, 'Conflicting bytes published at the artifact path');
+
+        return next;
+      });
+
+      try {
+        expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow('corrective artifact retry differs');
+        expect(probe).toHaveBeenCalledTimes(1);
+      } finally {
+        probe.mockRestore();
+      }
+
+      expect(f.inspect()).toEqual(before);
+      expect(readFileSync(feedbackPath, 'utf8')).toBe('Conflicting bytes published at the artifact path');
+      expect(existsSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'))).toBe(false);
+      expect(existsSync(path.join(f.root, '.agent/work/stopped/correction-1-recovery.json'))).toBe(false);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+function sameOpenedFile(fd: number, absolute: string): boolean {
+  try {
+    const opened = nodeFs.fstatSync(fd, { bigint: true }),
+      named = nodeFs.lstatSync(absolute, { bigint: true });
+
+    return opened.dev === named.dev && opened.ino === named.ino;
+  } catch {
+    return false;
+  }
+}
+
+test(
+  'A2b owned artifacts: same-bytes replacement before restore is foreign, preserved, and reported unresolved chained to the denial',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      const authPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
+        recoveryPath = path.join(f.root, '.agent/work/stopped/correction-1-recovery.json'),
+        feedbackPath = path.join(f.root, '.agent/work/stopped/correction-1-feedback.json'),
+        before = f.inspect(),
+        project = f.store.projectLifecycleTransition.bind(f.store);
+
+      const probe = spyOn(f.store, 'projectLifecycleTransition').mockImplementation((...args) => {
+        const next = project(...args);
+
+        writeFileSync(feedbackPath, 'Conflicting bytes published at the artifact path');
+
+        return next;
+      });
+
+      // When the recovery artifact is synced, this invocation's authorization
+      // file has been persisted but restore has not run: replace it with a new
+      // object carrying identical bytes. Byte equality must not authorize its
+      // removal, because ownership bound to the created object no longer holds.
+      const realFsync = nodeFs.fsyncSync;
+      const replacement: { bytes?: Buffer<ArrayBuffer> } = {};
+
+      const syncProbe = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd: number) => {
+        if (replacement.bytes === undefined && sameOpenedFile(fd, recoveryPath)) {
+          const bytes = readFileSync(authPath);
+
+          nodeFs.rmSync(authPath);
+          writeFileSync(authPath, bytes);
+          replacement.bytes = bytes;
+        }
+
+        return realFsync(fd);
+      });
+
+      let thrown: unknown;
+
+      try {
+        a2bAuthorize(f, ['AGENT.sidecar.md']);
+      } catch (error) {
+        thrown = error;
+      } finally {
+        syncProbe.mockRestore();
+        probe.mockRestore();
+      }
+
+      const replacedBytes = replacement.bytes;
+
+      if (replacedBytes === undefined) throw new Error('Expected the authorization artifact to be replaced');
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toContain('corrective artifact cleanup incomplete');
+      expect((thrown as Error).message).toContain('correction-1-authorization.json');
+      expect((thrown as Error).cause).toBeInstanceOf(Error);
+      expect(((thrown as Error).cause as Error).message).toBe('corrective artifact retry differs');
+      expect(readFileSync(authPath)).toEqual(replacedBytes);
+      expect(existsSync(recoveryPath)).toBe(false);
+      expect(readFileSync(feedbackPath, 'utf8')).toBe('Conflicting bytes published at the artifact path');
+      expect(f.inspect()).toEqual(before);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b owned artifacts: writer failure after exclusive create leaves a tracked partial file that restore removes',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      const authPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
+        before = f.inspect(),
+        realFsync = nodeFs.fsyncSync;
+      let injected = false;
+
+      // Fail the authorization writer's sync, after exclusive create and write:
+      // tracking began inside the writer at create time, so the partial artifact
+      // is restored by identity and the injected failure propagates unchanged.
+      const syncProbe = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd: number) => {
+        if (!injected && sameOpenedFile(fd, authPath)) {
+          injected = true;
+          throw new Error('injected artifact fsync failure');
+        }
+
+        return realFsync(fd);
+      });
+
+      try {
+        expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow('injected artifact fsync failure');
+      } finally {
+        syncProbe.mockRestore();
+      }
+
+      expect(injected).toBe(true);
+      a2bGenerationFilesAbsent(f);
+      expect(f.inspect()).toEqual(before);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'owned exclusive primitives bind removal to the created object, never to pathname or bytes alone',
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-owned-artifact-'));
+
+    try {
+      mkdirSync(path.join(root, '.git'));
+      mkdirSync(path.join(root, 'probe'));
+      const access = requireSafeRepositoryAccess(root),
+        relative = 'probe/owned.txt',
+        absolute = path.join(root, relative),
+        digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+      expect(access.writeExclusiveOwned).toBeInstanceOf(Function);
+      expect(access.removeOwnedFile).toBeInstanceOf(Function);
+
+      let identity = '';
+      const returned = access.writeExclusiveOwned!(relative, 'owned bytes\n', 'owned probe', (created) => {
+        identity = created;
+      });
+
+      expect(returned).toBe(identity);
+
+      const ownedBytes = readFileSync(absolute);
+
+      // Same bytes in a new object: foreign, and left byte-for-byte intact.
+      nodeFs.rmSync(absolute);
+      writeFileSync(absolute, ownedBytes);
+      expect(access.removeOwnedFile!(relative, identity, digest(ownedBytes), 'owned probe')).toBe('foreign');
+      expect(readFileSync(absolute)).toEqual(ownedBytes);
+
+      // Same object modified in place: digest mismatch is foreign too; identity
+      // alone (null digest, the partial-write case) still removes it.
+      nodeFs.rmSync(absolute);
+      const secondIdentity = access.writeExclusiveOwned!(relative, 'second\n', 'owned probe', () => undefined);
+
+      writeFileSync(absolute, 'tampered\n');
+      expect(access.removeOwnedFile!(relative, secondIdentity, digest(Buffer.from('second\n')), 'owned probe')).toBe(
+        'foreign',
+      );
+      expect(readFileSync(absolute, 'utf8')).toBe('tampered\n');
+      expect(access.removeOwnedFile!(relative, secondIdentity, null, 'owned probe')).toBe('removed');
+      expect(access.removeOwnedFile!(relative, secondIdentity, null, 'owned probe')).toBe('absent');
+
+      // Failure after exclusive create: identity was already reported inside the
+      // writer, so the partial file is tracked and removable by identity.
+      let partialIdentity = '';
+
+      expect(() =>
+        access.writeExclusiveOwned!(relative, 'partial\n', 'owned probe', (created) => {
+          partialIdentity = created;
+          throw new Error('failure after create');
+        }),
+      ).toThrow('failure after create');
+      expect(existsSync(absolute)).toBe(true);
+      expect(access.removeOwnedFile!(relative, partialIdentity, null, 'owned probe')).toBe('removed');
+      expect(existsSync(absolute)).toBe(false);
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'owned exclusive primitives: parent replacement between create and cleanup is drift, never clean absent, and the original artifact survives',
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-owned-parent-'));
+
+    try {
+      mkdirSync(path.join(root, '.git'));
+      mkdirSync(path.join(root, 'probe'));
+      const access = requireSafeRepositoryAccess(root),
+        relative = 'probe/owned.txt',
+        absolute = path.join(root, relative);
+
+      const identity = access.writeExclusiveOwned!(relative, 'owned bytes\n', 'owned probe', () => undefined);
+      const createdBytes = readFileSync(absolute);
+
+      // Replace the creation parent directory wholesale: the pathname parent
+      // now denotes a different directory that holds no entry at this name.
+      nodeFs.renameSync(path.join(root, 'probe'), path.join(root, 'probe-original'));
+      mkdirSync(path.join(root, 'probe'));
+
+      expect(() => access.removeOwnedFile!(relative, identity, null, 'owned probe')).toThrow(/parent drift/u);
+      expect(readFileSync(path.join(root, 'probe-original', 'owned.txt'))).toEqual(createdBytes);
+      expect(existsSync(absolute)).toBe(false);
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'owned exclusive primitives: initial identity observation failure after create is contained, never a silent leak',
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-owned-observation-'));
+
+    try {
+      mkdirSync(path.join(root, '.git'));
+      mkdirSync(path.join(root, 'probe'));
+      const access = requireSafeRepositoryAccess(root),
+        relative = 'probe/owned.txt',
+        absolute = path.join(root, relative),
+        realFstat = nodeFs.fstatSync;
+      let injected = false,
+        created = false;
+
+      const sameAsTarget = (fd: number): boolean => {
+        try {
+          const opened = realFstat(fd, { bigint: true }),
+            named = nodeFs.lstatSync(absolute, { bigint: true });
+
+          return opened.dev === named.dev && opened.ino === named.ino;
+        } catch {
+          return false;
+        }
+      };
+
+      // Fail only the writer's initial identity observation (the first
+      // fstatSync on the just-created fd). The writer must then contain the
+      // leak itself: re-observe and remove the created entry beneath the
+      // anchored parent, fire no creation callback, and propagate the
+      // original observation failure with no file left behind.
+      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(((fd: number, options?: { bigint?: boolean }) => {
+        if (!injected && sameAsTarget(fd)) {
+          injected = true;
+          throw new Error('injected initial identity observation failure');
+        }
+
+        return options === undefined ? realFstat(fd) : realFstat(fd, options as { bigint: true });
+      }) as typeof nodeFs.fstatSync);
+
+      try {
+        expect(() =>
+          access.writeExclusiveOwned!(relative, 'partial\n', 'owned probe', () => {
+            created = true;
+          }),
+        ).toThrow('injected initial identity observation failure');
+      } finally {
+        probe.mockRestore();
+      }
+
+      expect(injected).toBe(true);
+      expect(created).toBe(false);
+      expect(existsSync(absolute)).toBe(false);
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'owned exclusive primitives: basename moved away before contained removal is named unresolved, never a silent leak',
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-owned-unverified-'));
+
+    try {
+      mkdirSync(path.join(root, '.git'));
+      mkdirSync(path.join(root, 'probe'));
+      const access = requireSafeRepositoryAccess(root),
+        relative = 'probe/owned.txt',
+        absolute = path.join(root, relative),
+        movedAbsolute = path.join(root, 'probe', 'moved.txt'),
+        realFstat = nodeFs.fstatSync;
+      let injected = false,
+        created = false,
+        moved = false;
+      let targetDev: bigint | undefined, targetIno: bigint | undefined;
+
+      const sameAsTarget = (fd: number): boolean => {
+        try {
+          const opened = realFstat(fd, { bigint: true }),
+            named = nodeFs.lstatSync(absolute, { bigint: true });
+
+          return opened.dev === named.dev && opened.ino === named.ino;
+        } catch {
+          return false;
+        }
+      };
+
+      // The first writer-fd fstat throws the injected observation failure.
+      // Contained cleanup then re-observes the still-open writer fd; on that
+      // re-observation the created entry is moved away from its basename
+      // (it stays linked, nlink 1, under the moved name). A missing basename
+      // at that point is indistinguishable from verified removal in the old
+      // code, which returned success and propagated the observation error
+      // alone while the object survived untracked. The writer must instead
+      // surface the named unresolved effect for the target, with the
+      // observation failure as cause, and leave the moved object in place.
+      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(((fd: number, options?: { bigint?: boolean }) => {
+        if (injected && !moved && targetDev !== undefined && targetIno !== undefined) {
+          try {
+            const stats = realFstat(fd, { bigint: true });
+
+            if (stats.dev === targetDev && stats.ino === targetIno) {
+              moved = true;
+              nodeFs.renameSync(absolute, movedAbsolute);
+            }
+          } catch {
+            // Fall through to the real observation below; the assertions on
+            // `moved` and the thrown error surface any failure to move.
+          }
+        }
+
+        if (!injected && sameAsTarget(fd)) {
+          try {
+            const stats = realFstat(fd, { bigint: true });
+
+            targetDev = stats.dev;
+            targetIno = stats.ino;
+          } catch {
+            // Identity capture for the move trigger is best-effort here; the
+            // injected throw below is the load-bearing behavior.
+          }
+          injected = true;
+          throw new Error('injected initial identity observation failure');
+        }
+
+        return options === undefined ? realFstat(fd) : realFstat(fd, options as { bigint: true });
+      }) as typeof nodeFs.fstatSync);
+
+      let thrown: unknown;
+
+      try {
+        try {
+          access.writeExclusiveOwned!(relative, 'partial\n', 'owned probe', () => {
+            created = true;
+          });
+        } catch (error) {
+          thrown = error;
+        }
+      } finally {
+        probe.mockRestore();
+      }
+
+      expect(injected).toBe(true);
+      expect(moved).toBe(true);
+      expect(created).toBe(false);
+      expect(thrown).toBeInstanceOf(Error);
+
+      const message = thrown instanceof Error ? thrown.message : '';
+
+      expect(message).toContain('could not be identity-observed after exclusive create');
+      expect(message).toContain('unresolved storage effect remains at: ' + relative);
+
+      const chain: unknown[] = [thrown];
+
+      if (thrown instanceof Error) chain.push((thrown as { cause?: unknown }).cause);
+      if (thrown instanceof AggregateError) {
+        for (const entry of thrown.errors) {
+          chain.push(entry);
+          if (entry instanceof Error) chain.push((entry as { cause?: unknown }).cause);
+        }
+      }
+      const chainText = chain.map((entry) => (entry instanceof Error ? entry.message : String(entry))).join(' | ');
+
+      expect(chainText).toContain('injected initial identity observation failure');
+      expect(existsSync(absolute)).toBe(false);
+      expect(existsSync(movedAbsolute)).toBe(true);
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'owned exclusive primitives: Windows removal capability is pinned by exact identity; a mutated native export fails closed before creation',
+  async () => {
+    if (process.platform !== 'win32') {
+      expect(process.platform).not.toBe('win32');
+
+      return;
+    }
+
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-owned-qualification-'));
+
+    try {
+      mkdirSync(path.join(root, '.git'));
+      mkdirSync(path.join(root, 'probe'));
+      const access = requireSafeRepositoryAccess(root),
+        relative = 'probe/owned.txt',
+        absolute = path.join(root, relative);
+
+      expect(access.writeExclusiveOwned).toBeInstanceOf(Function);
+      expect(access.removeOwnedFile).toBeInstanceOf(Function);
+
+      const { createRequire } = await import('node:module');
+      const moduleRequire = createRequire(import.meta.url);
+      const packageRoot = path.resolve(path.dirname(moduleRequire.resolve('@openclaw/fs-safe')), '..');
+      const native = moduleRequire(path.join(packageRoot, 'dist', 'native.js')) as {
+        getNativeBinding?: () => Record<string, unknown>;
+      };
+      const binding = native.getNativeBinding?.();
+
+      expect(binding).toBeTruthy();
+      const original = binding!['rootRemovalUnlink'];
+
+      expect(typeof original).toBe('function');
+
+      let created = false;
+
+      binding!['rootRemovalUnlink'] = () => {
+        throw new Error('tampered removal export');
+      };
+
+      try {
+        expect(() =>
+          access.writeExclusiveOwned!(relative, 'owned\n', 'owned probe', () => {
+            created = true;
+          }),
+        ).toThrow(/qualified pinned native/u);
+        expect(created).toBe(false);
+        expect(existsSync(absolute)).toBe(false);
+        expect(() =>
+          access.removeOwnedFile!(
+            relative,
+            '{"birthtime_ns":"1","dev":"1","ino":"1","parent":{"birthtime_ns":"1","dev":"1","ino":"1"}}',
+            null,
+            'owned probe',
+          ),
+        ).toThrow(/qualified pinned native/u);
+      } finally {
+        binding!['rootRemovalUnlink'] = original;
+      }
+
+      const identity = access.writeExclusiveOwned!(relative, 'owned\n', 'owned probe', () => undefined);
+
+      expect(access.removeOwnedFile!(relative, identity, null, 'owned probe')).toBe('removed');
+      expect(existsSync(absolute)).toBe(false);
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b owned artifacts: parent replacement between create and cleanup surfaces unresolved drift and preserves the originals',
+  async () => {
+    if (process.platform !== 'win32') {
+      expect(process.platform).not.toBe('win32');
+
+      return;
+    }
+
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      const stoppedDir = path.join(f.root, '.agent/work/stopped'),
+        movedDir = path.join(f.root, '.agent/work/stopped-moved'),
+        authPath = path.join(stoppedDir, 'correction-1-authorization.json'),
+        recoveryPath = path.join(stoppedDir, 'correction-1-recovery.json'),
+        feedbackPath = path.join(stoppedDir, 'correction-1-feedback.json'),
+        before = f.inspect(),
+        realFsync = nodeFs.fsyncSync,
+        realLstat = nodeFs.lstatSync;
+      let armed = false,
+        swapped = false;
+
+      // Arm when the recovery artifact is synced (authorization already
+      // persisted beneath the original parent). The swap itself runs at the
+      // feedback persist existence check, when no artifact fd is open:
+      // replace the parent directory and publish foreign feedback bytes in
+      // the replacement, forcing the persistence denial that triggers
+      // cleanup of the invocation-owned authorization/recovery artifacts.
+      const syncProbe = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd: number) => {
+        if (!armed && sameOpenedFile(fd, recoveryPath)) armed = true;
+
+        return realFsync(fd);
+      });
+
+      const lstatProbe = spyOn(nodeFs, 'lstatSync').mockImplementation(((target: unknown, options?: unknown) => {
+        if (armed && !swapped && target === feedbackPath) {
+          swapped = true;
+          nodeFs.renameSync(stoppedDir, movedDir);
+          mkdirSync(stoppedDir);
+          writeFileSync(feedbackPath, 'Conflicting bytes published at the artifact path');
+        }
+
+        return (realLstat as (...args: unknown[]) => unknown)(target, options);
+      }) as typeof nodeFs.lstatSync);
+
+      let thrown: unknown;
+
+      try {
+        a2bAuthorize(f, ['AGENT.sidecar.md']);
+      } catch (error) {
+        thrown = error;
+      } finally {
+        syncProbe.mockRestore();
+        lstatProbe.mockRestore();
+      }
+
+      expect(armed).toBe(true);
+      expect(swapped).toBe(true);
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toContain('corrective artifact cleanup incomplete');
+      expect((thrown as Error).message).toContain('correction-1-authorization.json');
+      expect((thrown as Error).message).toContain('correction-1-recovery.json');
+      expect((thrown as Error).message).toContain('parent drift');
+      expect((thrown as Error).cause).toBeInstanceOf(Error);
+      expect(((thrown as Error).cause as Error).message).toBe('corrective artifact retry differs');
+      expect(existsSync(path.join(movedDir, 'correction-1-authorization.json'))).toBe(true);
+      expect(existsSync(path.join(movedDir, 'correction-1-recovery.json'))).toBe(true);
+      expect(existsSync(authPath)).toBe(false);
+      expect(existsSync(recoveryPath)).toBe(false);
+      expect(readFileSync(feedbackPath, 'utf8')).toBe('Conflicting bytes published at the artifact path');
+      expect(f.inspect()).toEqual(before);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(0);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b F3a strict narrowing: single-path postimage from a multi-path issued set grants only the affected subset',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'], extraImplementationPaths: ['WRITER-SECOND.md'] });
+
+    try {
+      const c = f.captureInput({
+        containedReviews: false,
+        drift: true,
+        changedPathsOverride: ['AGENT.sidecar.md'],
+      });
+
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+
+      // The full issued set is not the affected set: it must deny before any
+      // artifact write, leaving rows unchanged.
+      const before = f.inspect();
+
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md', 'WRITER-SECOND.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f);
+
+      const execution = a2bAuthorize(f, ['AGENT.sidecar.md']),
+        authority: unknown = JSON.parse(
+          readFileSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'), 'utf8'),
+        );
+
+      expect(
+        typeof authority === 'object' && authority !== null && 'allowed_paths' in authority
+          ? authority.allowed_paths
+          : null,
+      ).toEqual(['AGENT.sidecar.md']);
+
+      // Exact retry: affected subset returns the same execution; full set denies.
+      const journalBeforeAuthorize = journalBeforeAuthorizeVersion(f);
+
+      expect(
+        f.store.retrieveCorrectiveAuthorization({
+          identity: f.identity,
+          attempt: 1,
+          journal: journalBeforeAuthorize,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+        })?.engine_run_id,
+      ).toBe(execution.engine_run_id);
+      expect(() =>
+        f.store.retrieveCorrectiveAuthorization({
+          identity: f.identity,
+          attempt: 1,
+          journal: journalBeforeAuthorize,
+          stageIds: writerStageIds,
+          implementationPaths: ['AGENT.sidecar.md', 'WRITER-SECOND.md'],
+          userInstructionRef: 'fixture:writer-correction-owner',
+        }),
+      ).toThrow();
+
+      // First packet read passes; the file ticket is exactly the affected subset.
+      a2bBuildPacket(f);
+
+      const journalAfterAuthorize = currentJournal(f.ledger, 'stopped', 1),
+        beforeTicket = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+      acquireLocalSourceWriterLease({
+        repositoryRoot: f.root,
+        config: f.config,
+        store: f.store,
+        identity: f.identity,
+        nativeSessionHandle: f.input.nativeSessionHandle,
+        stageId: 'develop_task',
+        assignmentIndex: 0,
+        expectedWork: beforeTicket.workVersion,
+        expectedLedger: beforeTicket.ledgerVersion,
+        expectedSessionJournal: { attempt: 1, version: journalAfterAuthorize.version },
+      });
+      expect(a2bTicket(f).active_resources.filter((resource) => resource.startsWith('file:'))).toEqual([
+        'file:AGENT.sidecar.md',
+      ]);
+
+      const issued = await a2bIssueWave(f);
+      expect(issued.status).toBe('wave_issued');
+      await a2bCompleteCorrectiveWriter(f, 'Synthetic narrowing overwrite bytes\n');
+      expect(readFileSync(path.join(f.root, 'AGENT.sidecar.md'), 'utf8')).toBe('Synthetic narrowing overwrite bytes\n');
+      expect(readFileSync(path.join(f.root, 'WRITER-SECOND.md'), 'utf8')).toBe(
+        'Synthetic source preimage WRITER-SECOND.md',
+      );
+
+      await a2bDownstreamValidatorsPass(f);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'A2b gen-N retry-fail: a second writer FAIL after generation 1 is fenced at capture and admission',
+  async () => {
+    const f = await fixture();
+
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      a2bReacquire(f);
+      a2bAuthorize(f, ['AGENT.sidecar.md']);
+
+      const journalAfterAuthorize = currentJournal(f.ledger, 'stopped', 1),
+        beforeTicket = completeHost(f.store.readHostStateSnapshot(f.identity));
+
+      acquireLocalSourceWriterLease({
+        repositoryRoot: f.root,
+        config: f.config,
+        store: f.store,
+        identity: f.identity,
+        nativeSessionHandle: f.input.nativeSessionHandle,
+        stageId: 'develop_task',
+        assignmentIndex: 0,
+        expectedWork: beforeTicket.workVersion,
+        expectedLedger: beforeTicket.ledgerVersion,
+        expectedSessionJournal: { attempt: 1, version: journalAfterAuthorize.version },
+      });
+      const issued = await a2bIssueWave(f);
+      expect(issued.status).toBe('wave_issued');
+
+      // The corrective writer fails again, recorded with zero changes.
+      const journal = currentJournal(f.ledger, 'stopped', 1),
+        item = at(journal.state.items, 0, 'Corrective writer item'),
+        reservation = required(item.host_reservation, 'Corrective writer reservation'),
+        summary = 'Synthetic corrective writer failed again before changing files';
+
+      const observation: SessionObservation = {
+        schema: 'VidaSessionObservation/v1',
+        action_id: item.request.action_id,
+        issue_id: required(item.issue_id, 'Corrective writer issue'),
+        host_attempt_id: reservation.receipt.attempt.attempt_id,
+        agent_id: 'synthetic-corrective-writer',
+        tool_call_ref: 'local:synthetic-corrective-retry-fail',
+        status: 'reported_failed',
+        summary,
+        output_digest: canonicalJsonDigest(summary),
+        changed_paths: [],
+        evidence_refs: ['local:synthetic-corrective-retry-fail'],
+      };
+
+      f.store.markWorkflowAttemptUncertain(reservation.receipt);
+      f.ledger.report('stopped', 1, journal.version, observation);
+
+      // A capture operation for the second FAIL fences at the gen-N base-run
+      // join before any receipt or generation artifact is recorded.
+      const hostNow = completeHost(f.store.readHostStateSnapshot(f.identity)),
+        journalNow = currentJournal(f.ledger, 'stopped', 1),
+        candidatePaths = journalNow.state.source_scope?.entries.map((entry) => entry.path) ?? ['AGENT.sidecar.md'],
+        terminalCandidate = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), candidatePaths),
+        presence = (entry: (typeof terminalCandidate.entries)[number]) =>
+          entry.exists
+            ? {
+                path: entry.path,
+                presence: 'present' as const,
+                sha256: required(entry.sha256, 'Gen-N terminal digest'),
+                size: required(entry.bytes, 'Gen-N terminal size'),
+              }
+            : { path: entry.path, presence: 'absent' as const, sha256: null, size: null },
+        sourceIoEndedAt = new Date().toISOString(),
+        terminalInventory = {
+          schema: 'StoppedSourceTerminalActorInventory/v1' as const,
+          entries: terminalCandidate.entries.map(presence),
+          actors: [
+            {
+              actor_id: observation.agent_id,
+              in_scope_paths: [...hostNow.work.binding.implementation_paths].sort(),
+              changed_paths: [] as string[],
+            },
+          ],
+        },
+        evidenceRef = '.agent/work/stopped/synthetic-terminal-gen2.json';
+
+      writeJson(f.root, evidenceRef, {
+        schema: 'RootObservedStoppedSource/v1',
+        status: 'partial_stopped',
+        actor: observation.agent_id,
+        action_id: observation.action_id,
+        issue_id: observation.issue_id,
+        host_attempt_id: observation.host_attempt_id,
+        observation_ref: evidenceRef,
+        native_status: 'completed',
+        source_turn_id: 'synthetic-gen2-turn',
+        final_message_id: 'synthetic-gen2-final-message',
+        current_tmp_only_turn_id: 'synthetic-gen2-maintenance-turn',
+        owner_thread_id: f.input.nativeSessionHandle,
+        source_io_ended_at: sourceIoEndedAt,
+        terminal_inventory: terminalInventory,
+      });
+
+      const operation: StoppedCaptureOperation = {
+        identity: f.identity,
+        attempt: 1,
+        expectedWork: hostNow.workVersion,
+        expectedLedger: hostNow.ledgerVersion,
+        expectedJournal: journalNow.version,
+        nativeSessionHandle: f.input.nativeSessionHandle,
+        observation,
+        terminalEvidence: {
+          schema: 'StoppedSourceTerminalEvidence/v1',
+          native_actor: observation.agent_id,
+          observation_ref: evidenceRef,
+          owner_decision_ref: '.agent/work/stopped/synthetic-owner-manifest.json',
+          terminal: 'partial_stopped',
+        },
+        candidateSnapshot: {
+          schema: 'StoppedSourceDriftCandidate/v1',
+          entries: terminalCandidate.entries.map(presence),
+          source_io_ended_at: sourceIoEndedAt,
+          terminal_inventory: terminalInventory,
+          external_changes: [],
+        },
+      };
+
+      const before = f.inspect();
+
+      expect(() => f.store.captureStoppedSourceObservation({ ...operation, verifyCurrent: () => {} })).toThrow();
+      expect(f.inspect()).toEqual(before);
+      expect(() => a2bReacquire(f)).toThrow();
+      expect(() => a2bAuthorize(f, ['AGENT.sidecar.md'])).toThrow();
+      expect(f.inspect()).toEqual(before);
+      a2bGenerationFilesAbsent(f, 2);
+      expect(completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance.correction_count).toBe(1);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);

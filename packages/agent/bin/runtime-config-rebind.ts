@@ -4165,10 +4165,10 @@ function assertAppliedSourceCorrectionArtifact(
   requireRebind(value.status === 'applied' && value.report !== undefined, 'source correction is not applied');
 }
 
-function readRetainedSourceCustody(access: RebindSafeRepositoryAccess, relative: string): Buffer {
+async function readRetainedSourceCustody(access: RebindSafeRepositoryAccess, relative: string): Promise<Buffer> {
   const label = 'retained source custody';
 
-  return access.withExclusiveLock(relative, label, () =>
+  return access.withExclusiveLockAsync(relative, label, async () =>
     readRootBoundBytes(
       path.join(access.repository_root, relative),
       sourceCustodyByteLimit,
@@ -4195,7 +4195,7 @@ function readSourceCorrectionArtifact(
   return validateSourceCorrectionArtifact(value);
 }
 
-function originalSourceDeliveryOperation({
+async function originalSourceDeliveryOperation({
   access,
   operationPath,
   operation,
@@ -4205,8 +4205,8 @@ function originalSourceDeliveryOperation({
   readonly operationPath: string;
   readonly operation: SourceCorrectionOperationView;
   readonly request: SourceCorrectionRequestView;
-}): SourceCorrectionOperationView {
-  const beforeimageBytes = readRetainedSourceCustody(access, request.source_beforeimages.path);
+}): Promise<SourceCorrectionOperationView> {
+  const beforeimageBytes = await readRetainedSourceCustody(access, request.source_beforeimages.path);
   requireRebind(
     beforeimageBytes.length === request.source_beforeimages.bytes &&
       sha(beforeimageBytes) === request.source_beforeimages.sha256,
@@ -4284,7 +4284,7 @@ function originalSourceDeliveryOperation({
  * later owner state; callers must perform their own fresh owner CAS check.
  */
 
-function closedSourceDeliveryTransition({
+async function closedSourceDeliveryTransition({
   access,
   root,
   operationPath,
@@ -4292,11 +4292,11 @@ function closedSourceDeliveryTransition({
   operation,
   artifact,
   store,
-}: ClosedSourceDeliveryInput): ClosedSourceDeliveryTransition {
+}: ClosedSourceDeliveryInput): Promise<ClosedSourceDeliveryTransition> {
   assertAppliedSourceCorrectionArtifact(artifact);
 
   const request = artifact.request,
-    originalOperation = originalSourceDeliveryOperation({ access, operationPath, operation, request }),
+    originalOperation = await originalSourceDeliveryOperation({ access, operationPath, operation, request }),
     plan = operation.plan,
     expectedBinding = fenceBinding(plan, operation.plan_digest),
     heldFence = request.fence,
@@ -4405,7 +4405,7 @@ export async function readClosedSourceConfigTransition(
     requireRebind(store.workspaceId === operation.value.plan.workspace_id, 'closed source delivery workspace differs');
     const artifact = readSourceCorrectionArtifact(access, `${directory}/${sourceCorrectionName}`);
 
-    const proof = closedSourceDeliveryTransition({
+    const proof = await closedSourceDeliveryTransition({
       access,
       root,
       operationPath,

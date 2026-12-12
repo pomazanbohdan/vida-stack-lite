@@ -16095,10 +16095,11 @@ test.each([
       const actual = Reflect.apply(originalLstat, nodeFs, args);
 
       if (actual === undefined || args[0] !== f.enginePath) return actual;
-      // Keep the seed and Bun client's observations stable. Substitute at the bridge's
-      // identity check after initialization of the physical database.
       const bridgeIdentityCall = new Error().stack?.includes('workflowDatabaseIdentity') ?? false;
-      const inode = engineInitialized && bridgeIdentityCall ? observedInode : 9_007_199_254_740_992n;
+
+      if (!bridgeIdentityCall) return actual;
+      // The bridge's seed and pre-init checks share a baseline; other consumers keep physical metadata.
+      const inode = engineInitialized ? observedInode : 9_007_199_254_740_992n;
       const exact = Object.create(actual) as typeof actual;
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
       Reflect.set(exact, 'dev', bigint ? 17n : 17);

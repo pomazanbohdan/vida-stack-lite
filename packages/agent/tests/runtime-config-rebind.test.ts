@@ -813,7 +813,7 @@ test(
 
       try {
         symlinkSync(relocated, localParent, process.platform === 'win32' ? 'junction' : 'dir');
-        await expectRejection(read(), /ENOTDIR|unsafe|link|symlink/i);
+        await expectRejection(read(), /ENOTDIR|unsafe|link|symlink|^reparse points are not allowed beneath root$/i);
         expect(readFileSync(path.join(relocated, path.basename(custodyPath)))).toEqual(archivedBytes);
       } finally {
         if (existsSync(localParent)) unlinkSync(localParent);
@@ -3986,7 +3986,7 @@ test('configured context reader rejects a missing declared local source after hi
     contextReadFailure = error;
   }
 
-  expectMissingFixtureContextRead(contextReadFailure, `configured context ${fixtureContextPath}`);
+  expectMissingFixtureContextRead(contextReadFailure, `configured context ${fixtureContextPath}`, contextPath);
   expect(databaseState(f)).toEqual(before);
   expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
   expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')).equals(receiptBefore)).toBe(true);
@@ -4064,7 +4064,7 @@ test.each([
         missingReferenceFailure = error;
       }
 
-      expectMissingFixtureContextRead(missingReferenceFailure, `required reference ${fixtureContextPath}`);
+      expectMissingFixtureContextRead(missingReferenceFailure, `required reference ${fixtureContextPath}`, absolute);
     } else {
       const expected =
         drift === 'changed'

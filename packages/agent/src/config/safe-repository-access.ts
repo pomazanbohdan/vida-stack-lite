@@ -85,7 +85,31 @@ type WindowsNativeBinding = {
     signal?: AbortSignal,
     ownsPosition?: boolean,
   ) => Promise<{ readonly bytes: number; readonly digest: string }>;
+  // Optional identity-keyed removal under an anchored parent handle. These are
+  // deliberately NOT part of windowsNativeMethods qualification pinning (that
+  // list is pinned verbatim by the import-boundary tool); instead the exact
+  // functions are captured from the attested binding at load and re-verified
+  // by descriptor identity before every owned creation/removal, mirroring the
+  // windowsDirectoryRename capture below.
+  readonly rootRemovalStat?: (
+    parentFd: number,
+    name: string,
+  ) => {
+    readonly dev: bigint;
+    readonly ino: bigint;
+    readonly directory: boolean;
+    readonly symlink: boolean;
+  };
+  readonly rootRemovalUnlink?: (parentFd: number, name: string, dev: bigint, ino: bigint, directory: boolean) => void;
 };
+
+type WindowsRemovalStat = NonNullable<WindowsNativeBinding['rootRemovalStat']>;
+type WindowsRemovalUnlink = NonNullable<WindowsNativeBinding['rootRemovalUnlink']>;
+
+interface QualifiedWindowsRemoval {
+  readonly removalStat: WindowsRemovalStat;
+  readonly removalUnlink: WindowsRemovalUnlink;
+}
 
 type Thunk<T> = () => T;
 
@@ -543,6 +567,9 @@ type VerifiedCaptureFile = CaptureFile & {
   readonly withRoot?: <T>(use: (read: CaptureFile) => T) => T;
 };
 
+/** Outcome of an ownership-bound removal: only the recorded object may be removed. */
+export type OwnedFileRemoval = 'removed' | 'absent' | 'foreign';
+
 export interface SafeRepositoryAccess {
   readonly schema: 'SafeRepositoryAccess/v1';
   readonly provider: 'linux-proc-fd' | 'fs-safe-windows' | 'unavailable';
@@ -603,6 +630,44 @@ export interface SafeRepositoryAccess {
   /** No-write directory observation. Linux verifies the opened directory and stable entry listing. */
   readonly observeListFiles?: (target: string, label: string) => readonly string[];
   readonly removeFile: (target: string, label: string) => void;
+  /**
+   * Exclusive create that reports the created object's identity (file
+   * dev/ino/birthtime plus the creation parent's identity) synchronously
+   * inside the writer, immediately after exclusive create and before any
+   * write/sync, via `onCreated`; returns that identity. If the writer throws
+   * after create, the callback has already fired, so a caller tracking inside
+   * the callback owns the partial file. No callback fires when create itself
+   * fails. If identity observation fails after create but before the
+   * callback, the writer first attempts contained parent-bound removal of
+   * the just-created entry; only when that removal cannot be verified does
+   * it throw an unresolved outcome naming the affected target.
+   */
+  readonly writeExclusiveOwned?: (
+    target: string,
+    contents: string,
+    label: string,
+    onCreated: (identity: string) => void,
+  ) => string;
+  /**
+   * Remove only the object at `target` whose identity equals `identity` (and whose
+   * bytes hash to `expectedHash` when non-null), bound to the creation parent
+   * recorded in that identity under an anchored parent handle — Linux
+   * additionally under the target CAS lock with a pinned rename-to-quarantine
+   * identity recheck before unlink. Returns 'foreign' (leaving the entry
+   * untouched) when identity/bytes do not match, 'absent' only when the entry
+   * is absent beneath the recorded creation parent, and 'removed' only when
+   * the recorded object was unlinked. Byte equality alone never authorizes
+   * removal; a same-bytes replacement is foreign. If the pathname parent no
+   * longer denotes the creation parent, the removal throws a parent-drift
+   * unresolved outcome naming the target instead of reporting 'absent'.
+   * Genuine removal failures throw.
+   */
+  readonly removeOwnedFile?: (
+    target: string,
+    identity: string,
+    expectedHash: string | null,
+    label: string,
+  ) => OwnedFileRemoval;
   readonly moveNoReplaceAsync: (
     source: string,
     target: string,
@@ -733,6 +798,28 @@ const windowsDirectoryRename: WindowsDirectoryRename | undefined =
   typeof windowsDirectoryRenameValue === 'function'
     ? (windowsDirectoryRenameValue as WindowsDirectoryRename)
     : undefined;
+
+const windowsRemovalStatDescriptor =
+  windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'rootRemovalStat');
+
+const windowsRemovalUnlinkDescriptor =
+  windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'rootRemovalUnlink');
+
+const windowsRemovalStatValue: unknown = windowsRemovalStatDescriptor?.value;
+const windowsRemovalUnlinkValue: unknown = windowsRemovalUnlinkDescriptor?.value;
+
+// Exact native removal functions captured from the attested binding at load,
+// mirroring windowsDirectoryRename above. Owned writers/removers invoke only
+// these captured references after re-verifying descriptor identity against
+// them, never the mutable binding properties. On this host every native
+// export is writable/configurable, so identity pinning — not descriptor
+// writability — is the qualification, exactly as for the core pinned methods
+// in liveQualifiedWindowsBinding.
+const windowsQualifiedRemovalStat: WindowsRemovalStat | undefined =
+  typeof windowsRemovalStatValue === 'function' ? (windowsRemovalStatValue as WindowsRemovalStat) : undefined;
+
+const windowsQualifiedRemovalUnlink: WindowsRemovalUnlink | undefined =
+  typeof windowsRemovalUnlinkValue === 'function' ? (windowsRemovalUnlinkValue as WindowsRemovalUnlink) : undefined;
 
 const linuxHandleProvider = all(
   process.platform === 'linux',
@@ -2116,8 +2203,22 @@ function withLinuxCasLocks<T>(
   if (failures.length === 1) throw failures[0];
 
   if (failures.length > 1) {
+    const primary = failures[0];
     const cleanup = failures[1];
-    throw new AggregateError(failures, cleanup instanceof Error ? cleanup.message : 'Linux CAS lock cleanup failed');
+
+    // The primary failure (for owned creation, the named unresolved effect
+    // naming its target path) stays the top-level message; a CAS release
+    // failure must not silently replace it. The cleanup failure is chained
+    // as the aggregate cause and retained in the ordered errors list.
+    throw new AggregateError(
+      failures,
+      primary instanceof Error
+        ? primary.message
+        : cleanup instanceof Error
+          ? cleanup.message
+          : 'Linux CAS lock cleanup failed',
+      { cause: cleanup },
+    );
   }
 
   return result;
@@ -2295,6 +2396,379 @@ function writeExclusiveUnlocked(root: string, target: string, contents: string |
 
 function writeExclusive(root: string, target: string, contents: string | Uint8Array, label: string): void {
   withLinuxCasLocks(root, [{ target, label }], () => writeExclusiveUnlocked(root, target, contents, label));
+}
+
+function writeExclusiveOwnedUnlocked(
+  lock: LinuxCasLock,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+  onCreated: (identity: string) => void,
+): string {
+  const bytes = boundedContentBytes(contents, label);
+  // The creation parent is the lock's anchored parent: the write is bound to
+  // the same directory the CAS lock was taken in, never a freshly reopened
+  // pathname parent that could denote a replacement directory.
+  const parentIdentity = ownedParentIdentity(fstatSync(lock.parentFd, { bigint: true }), label);
+  let fd = -1;
+  let identity: string | undefined;
+  let primaryError: unknown;
+  let hasPrimaryError = false;
+
+  try {
+    fd = openSync(
+      childPath(lock.parentFd, lock.name),
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+      0o600,
+    );
+
+    let fileIdentity: string;
+
+    try {
+      // Identity is captured on the writer fd at exclusive-create time, before
+      // any byte is written, so a mid-write failure still reports the object.
+      fileIdentity = observedFileIdentity(fstatSync(fd, { bigint: true }), label);
+    } catch (observationError) {
+      linuxCleanupCreatedAfterObservationFailure(lock.parentFd, lock.name, fd, target, label, observationError);
+      throw observationError;
+    }
+
+    identity = ownedCreatedIdentity(fileIdentity, parentIdentity);
+
+    onCreated(identity);
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    fsyncSync(lock.parentFd);
+  } catch (error) {
+    primaryError = error;
+    hasPrimaryError = true;
+  }
+
+  // Descriptor closure must not replace a primary failure: for a just-created
+  // object that failure is the named unresolved effect naming its target
+  // path, with the close failure chained as cause/suppressed in the ordered
+  // aggregate instead.
+  const cleanupFailures: unknown[] = [];
+
+  if (fd >= 0) {
+    try {
+      closeQuietly(fd);
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+  }
+
+  if (hasPrimaryError) {
+    if (cleanupFailures.length === 0) throw primaryError;
+
+    throw new AggregateError(
+      [primaryError, ...cleanupFailures],
+      primaryError instanceof Error
+        ? primaryError.message
+        : label + ' descriptor close failed after created-file failure',
+      { cause: cleanupFailures[0] },
+    );
+  }
+
+  if (cleanupFailures.length === 1) throw cleanupFailures[0];
+  if (cleanupFailures.length > 1)
+    throw new AggregateError(cleanupFailures, label + ' descriptor close failed', { cause: cleanupFailures[0] });
+
+  return identity!;
+}
+
+function writeExclusiveOwned(
+  root: string,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+  onCreated: (identity: string) => void,
+): string {
+  // Fail before creation when the ownership-bound removal capability is not
+  // currently qualified; a created file must never lack its remover.
+  assertLinuxNativeProviderCurrent(label);
+
+  return withLinuxCasLocks(root, [{ target, label }], (locks) =>
+    writeExclusiveOwnedUnlocked(locks[0]!, target, contents, label, onCreated),
+  );
+}
+
+function ownedParentIdentity(stats: BigIntStats, label: string): string {
+  reject(
+    any(!stats.isDirectory(), stats.isSymbolicLink()),
+    label + ' owned-file creation parent must be a real directory',
+  );
+  reject(
+    any(
+      typeof stats.dev !== 'bigint',
+      typeof stats.ino !== 'bigint',
+      typeof stats.birthtimeNs !== 'bigint',
+      stats.ino === 0n,
+      process.platform === 'win32' && stats.dev === 0n,
+      stats.birthtimeNs <= 0n,
+    ),
+    label + ' owned-file creation parent identity is unavailable',
+  );
+
+  return JSON.stringify({ birthtime_ns: String(stats.birthtimeNs), dev: String(stats.dev), ino: String(stats.ino) });
+}
+
+function ownedCreatedIdentity(fileIdentity: string, parentIdentity: string): string {
+  const file = JSON.parse(fileIdentity) as {
+    readonly birthtime_ns: string;
+    readonly dev: string;
+    readonly ino: string;
+  };
+  const parent = JSON.parse(parentIdentity) as {
+    readonly birthtime_ns: string;
+    readonly dev: string;
+    readonly ino: string;
+  };
+
+  return JSON.stringify({
+    birthtime_ns: file.birthtime_ns,
+    dev: file.dev,
+    ino: file.ino,
+    parent: { birthtime_ns: parent.birthtime_ns, dev: parent.dev, ino: parent.ino },
+  });
+}
+
+type ParsedOwnedCreatedIdentity = {
+  readonly fileIdentity: string;
+  readonly parentIdentity: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly devText: string;
+  readonly inoText: string;
+};
+
+function parseOwnedCreatedIdentity(identity: string, label: string): ParsedOwnedCreatedIdentity {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(identity);
+  } catch {
+    fail(label + ' owned-file identity is invalid');
+  }
+
+  const record = parsed as {
+    readonly dev?: unknown;
+    readonly ino?: unknown;
+    readonly birthtime_ns?: unknown;
+    readonly parent?: unknown;
+  };
+  const parent = record.parent as
+    | { readonly dev?: unknown; readonly ino?: unknown; readonly birthtime_ns?: unknown }
+    | undefined;
+
+  reject(
+    any(
+      typeof parsed !== 'object',
+      parsed === null,
+      typeof record.dev !== 'string',
+      typeof record.ino !== 'string',
+      typeof record.birthtime_ns !== 'string',
+      !/^-?\d+$/u.test(record.dev as string),
+      !/^-?\d+$/u.test(record.ino as string),
+      typeof parent !== 'object',
+      parent === null,
+      typeof parent?.dev !== 'string',
+      typeof parent?.ino !== 'string',
+      typeof parent?.birthtime_ns !== 'string',
+      !/^-?\d+$/u.test(parent?.dev as string),
+      !/^-?\d+$/u.test(parent?.ino as string),
+    ),
+    label + ' owned-file identity is invalid',
+  );
+
+  const devText = record.dev as string;
+  const inoText = record.ino as string;
+  const parentRecord = parent as { readonly dev: string; readonly ino: string; readonly birthtime_ns: string };
+
+  return {
+    fileIdentity: JSON.stringify({ birthtime_ns: record.birthtime_ns as string, dev: devText, ino: inoText }),
+    parentIdentity: JSON.stringify({
+      birthtime_ns: parentRecord.birthtime_ns,
+      dev: parentRecord.dev,
+      ino: parentRecord.ino,
+    }),
+    dev: BigInt(devText),
+    ino: BigInt(inoText),
+    devText,
+    inoText,
+  };
+}
+
+function ownedCreatedCleanupUnresolved(
+  target: string,
+  label: string,
+  observationError: unknown,
+  cleanupError: unknown,
+): Error {
+  return new Error(
+    label +
+      ' created file at ' +
+      target +
+      ' could not be identity-observed after exclusive create and contained cleanup did not verify removal; ' +
+      'unresolved storage effect remains at: ' +
+      target +
+      '; reconcile that invocation-created path before retry; cleanup failure: ' +
+      (cleanupError instanceof Error ? cleanupError.message : String(cleanupError)),
+    { cause: observationError },
+  );
+}
+
+function linuxCleanupCreatedAfterObservationFailure(
+  parentFd: number,
+  name: string,
+  fd: number,
+  target: string,
+  label: string,
+  observationError: unknown,
+): void {
+  try {
+    const stats = fstatSync(fd, { bigint: true });
+
+    reject(
+      any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n),
+      label + ' created file is unsafe for contained cleanup',
+    );
+
+    let entry: BigIntStats;
+
+    try {
+      entry = lstatSync(childPath(parentFd, name), { bigint: true });
+    } catch (error) {
+      // A missing basename before any removal by this helper proves nothing
+      // about the bound object: the still-linked writer object may have been
+      // moved away from the basename. Only a removal actually performed on
+      // the identity-bound object below verifies cleanup, so this is
+      // unverified and surfaces as the named unresolved effect.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        fail(
+          label +
+            ' created file basename is absent under its creation parent before contained removal; bound object removal is unverified',
+        );
+      throw error;
+    }
+
+    reject(
+      any(
+        entry.dev !== stats.dev,
+        entry.ino !== stats.ino,
+        !entry.isFile(),
+        entry.isSymbolicLink(),
+        entry.nlink !== 1n,
+      ),
+      label + ' created file identity changed before contained cleanup',
+    );
+    reject(
+      !moveAndRemovePinnedLock(
+        parentFd,
+        name,
+        label,
+        stats,
+        (movedStats) => all(movedStats.isFile(), movedStats.nlink === 1n),
+        false,
+      ),
+      label + ' contained cleanup removal did not verify',
+    );
+
+    // Absence is re-verified through the creation parent after the
+    // identity-bound removal above actually performed the unlink.
+    let stillPresent = false;
+
+    try {
+      lstatSync(childPath(parentFd, name), { bigint: true });
+      stillPresent = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    reject(stillPresent, label + ' contained cleanup removal did not verify absence under the creation parent');
+  } catch (cleanupError) {
+    throw ownedCreatedCleanupUnresolved(target, label, observationError, cleanupError);
+  }
+}
+
+function assertOwnedFileHash(expectedHash: string | null, label: string): void {
+  reject(
+    expectedHash !== null && !/^[a-f0-9]{64}$/u.test(expectedHash),
+    label + ' owned-file expected hash is invalid',
+  );
+}
+
+function observedIdentityOrNull(fd: number, label: string): string | null {
+  try {
+    return observedFileIdentity(fstatSync(fd, { bigint: true }), label);
+  } catch {
+    return null;
+  }
+}
+
+function linuxRemoveOwnedFile(
+  root: string,
+  target: string,
+  identity: string,
+  expectedHash: string | null,
+  label: string,
+): OwnedFileRemoval {
+  assertOwnedFileHash(expectedHash, label);
+
+  return withLinuxCasLocks(root, [{ target, label }], (locks) => {
+    const lock = locks[0]!;
+    const parsed = parseOwnedCreatedIdentity(identity, label);
+    const currentParentIdentity = ownedParentIdentity(fstatSync(lock.parentFd, { bigint: true }), label);
+
+    // Absence is only meaningful beneath the creation parent. A replaced
+    // pathname parent is drift: surface it unresolved, never clean-absent,
+    // even when the replacement directory holds no entry at this name.
+    reject(
+      currentParentIdentity !== parsed.parentIdentity,
+      label +
+        ' owned-file parent drift at ' +
+        target +
+        ': current parent identity ' +
+        currentParentIdentity +
+        ' differs from creation parent identity ' +
+        parsed.parentIdentity +
+        '; unresolved storage effect remains at: ' +
+        target,
+    );
+    let fd = -1;
+
+    try {
+      try {
+        fd = openSync(childPath(lock.parentFd, lock.name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
+        throw error;
+      }
+      const stats = fstatSync(fd, { bigint: true });
+
+      if (any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n)) return 'foreign';
+      if (observedIdentityOrNull(fd, label) !== parsed.fileIdentity) return 'foreign';
+
+      if (expectedHash !== null && rawHash(readBoundedBuffer(fd, label)) !== expectedHash) return 'foreign';
+
+      // The pinned rename moves whatever entry currently names the file to a
+      // unique quarantine name under the same anchored parent, re-verifies the
+      // moved object's identity against `stats`, and only then unlinks it;
+      // on mismatch it renames the entry back. A foreign replacement therefore
+      // survives under its original name.
+      const removed = moveAndRemovePinnedLock(
+        lock.parentFd,
+        lock.name,
+        label,
+        stats,
+        (movedStats) => all(movedStats.isFile(), movedStats.nlink === 1n),
+        false,
+      );
+
+      return removed ? 'removed' : 'foreign';
+    } finally {
+      if (fd >= 0) closeQuietly(fd);
+    }
+  });
 }
 
 function withExclusiveLock<T>(root: string, target: string, label: string, operation: () => T): T {
@@ -3693,6 +4167,188 @@ function windowsWriteExclusive(root: string, target: string, contents: string | 
   }
 }
 
+function windowsQualifiedRemovalCapability(label: string): QualifiedWindowsRemoval {
+  assertFsSafeNativeCreateEnabled(label);
+  // Module-cache qualification is performed inside the pinned loader
+  // (loadWindowsNativeBinding); this function must not reference the retained
+  // module state directly, or forward candidate admission rejects it as an
+  // extra reference outside the pinned recipe.
+  const binding = loadWindowsNativeBinding();
+  const removalStat = windowsQualifiedRemovalStat;
+  const removalUnlink = windowsQualifiedRemovalUnlink;
+
+  // The exact functions captured from the attested binding at load must still
+  // be the binding's current exports. A mutated export fails closed here,
+  // before any creation; callers invoke only the captured references.
+  reject(
+    any(
+      !binding,
+      binding !== windowsNativeBinding,
+      !removalStat,
+      !removalUnlink,
+      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalStat')?.value !== removalStat,
+      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalUnlink')?.value !== removalUnlink,
+      getFsSafeNativeConfig().mode === 'off',
+      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalStat')?.value !== removalStat,
+      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalUnlink')?.value !== removalUnlink,
+    ),
+    label + ' requires the qualified pinned native identity-bound removal primitive',
+  );
+
+  return { removalStat: removalStat!, removalUnlink: removalUnlink! };
+}
+
+function windowsCleanupCreatedAfterObservationFailure(
+  parentFd: number,
+  basename: string,
+  fd: number,
+  target: string,
+  label: string,
+  capability: QualifiedWindowsRemoval,
+  observationError: unknown,
+): void {
+  try {
+    const stats = fstatSync(fd, { bigint: true });
+
+    reject(
+      any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n),
+      label + ' created file is unsafe for contained cleanup',
+    );
+
+    const observeEntry = (): WindowsRemovalEntry | null => {
+      try {
+        return capability.removalStat(parentFd, basename);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    };
+    const entry = observeEntry();
+
+    // A missing basename before any removal by this helper proves nothing
+    // about the bound object: the still-linked writer object may have been
+    // moved away from the basename. Only the identity-keyed unlink below,
+    // with absence re-verified under this parent, verifies cleanup, so this
+    // is unverified and surfaces as the named unresolved effect.
+    if (entry === null)
+      fail(
+        label +
+          ' created file basename is absent under its creation parent before contained removal; bound object removal is unverified',
+      );
+    reject(
+      any(
+        entry.directory,
+        entry.symlink,
+        String(entry.dev) !== String(stats.dev),
+        String(entry.ino) !== String(stats.ino),
+      ),
+      label + ' created file identity changed before contained cleanup',
+    );
+    capability.removalUnlink(parentFd, basename, stats.dev, stats.ino, false);
+    reject(observeEntry() !== null, label + ' contained cleanup removal did not take effect');
+  } catch (cleanupError) {
+    throw ownedCreatedCleanupUnresolved(target, label, observationError, cleanupError);
+  }
+}
+
+function windowsWriteExclusiveOwned(
+  root: string,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+  onCreated: (identity: string) => void,
+): string {
+  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  // Qualified removal capability is verified before creation: a file this
+  // writer creates must always have its ownership-bound remover available.
+  const capability = windowsQualifiedRemovalCapability(label);
+  const bytes = boundedContentBytes(contents, label);
+  const opened = windowsOpenParent(root, target, label);
+  let fd: number | undefined;
+  let identity: string | undefined;
+  let primaryError: unknown;
+  let hasPrimaryError = false;
+
+  try {
+    const parentIdentity = ownedParentIdentity(fstatSync(opened.parentFd, { bigint: true }), label);
+
+    fd = windowsNativeBinding!.openBeneath(
+      opened.parentFd,
+      opened.basename,
+      windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
+    ).fd;
+
+    let fileIdentity: string;
+
+    try {
+      // Identity is captured on the writer fd at exclusive-create time, before
+      // any byte is written, so a mid-write failure still reports the object.
+      fileIdentity = observedFileIdentity(fstatSync(fd, { bigint: true }), label);
+    } catch (observationError) {
+      windowsCleanupCreatedAfterObservationFailure(
+        opened.parentFd,
+        opened.basename,
+        fd,
+        target,
+        label,
+        capability,
+        observationError,
+      );
+      throw observationError;
+    }
+
+    identity = ownedCreatedIdentity(fileIdentity, parentIdentity);
+
+    onCreated(identity);
+    windowsWriteAll(fd, bytes);
+    fsyncSync(fd);
+    const stat = windowsNativeBinding!.fstatIdentity(fd);
+    reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
+    reject(observedIdentityOrNull(fd, label) !== fileIdentity, label + ' created file identity changed during write');
+  } catch (error) {
+    primaryError = error;
+    hasPrimaryError = true;
+  }
+
+  // Descriptor closure must not replace a primary failure: for a just-created
+  // object that failure is the named unresolved effect naming its target
+  // path, with any close failure chained as cause/suppressed in the ordered
+  // aggregate instead.
+  const cleanupFailures: unknown[] = [];
+
+  if (fd !== undefined) {
+    try {
+      closeQuietly(fd);
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+  }
+
+  try {
+    windowsCloseParent(opened);
+  } catch (error) {
+    cleanupFailures.push(error);
+  }
+
+  if (hasPrimaryError) {
+    if (cleanupFailures.length === 0) throw primaryError;
+
+    throw new AggregateError(
+      [primaryError, ...cleanupFailures],
+      primaryError instanceof Error
+        ? primaryError.message
+        : label + ' descriptor close failed after created-file failure',
+      { cause: cleanupFailures[0] },
+    );
+  }
+
+  if (cleanupFailures.length === 1) throw cleanupFailures[0];
+  if (cleanupFailures.length > 1)
+    throw new AggregateError(cleanupFailures, label + ' descriptor close failed', { cause: cleanupFailures[0] });
+
+  return identity!;
+}
+
 function windowsReplaceAtomicUnlocked(
   root: string,
   target: string,
@@ -3839,6 +4495,102 @@ async function windowsReplaceAtomicAsync(
 function windowsRemoveFile(root: string, target: string, label: string): void {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   fail(label + ' is unavailable on Windows: pinned native provider has no parent-handle delete primitive');
+}
+
+type WindowsRemovalEntry = {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly directory: boolean;
+  readonly symlink: boolean;
+};
+
+function windowsRemoveOwnedFile(
+  root: string,
+  target: string,
+  identity: string,
+  expectedHash: string | null,
+  label: string,
+): OwnedFileRemoval {
+  const binding = windowsNativeBinding;
+  reject(!binding, label + ' requires the pinned native provider');
+  const capability = windowsQualifiedRemovalCapability(label);
+  assertOwnedFileHash(expectedHash, label);
+  const expected = parseOwnedCreatedIdentity(identity, label);
+  const opened = windowsOpenParent(root, target, label);
+  let fd: number | undefined;
+
+  try {
+    const currentParentIdentity = ownedParentIdentity(fstatSync(opened.parentFd, { bigint: true }), label);
+
+    // Absence is only meaningful beneath the creation parent. A replaced
+    // pathname parent is drift: surface it unresolved, never clean-absent,
+    // even when the replacement directory holds no entry at this name.
+    reject(
+      currentParentIdentity !== expected.parentIdentity,
+      label +
+        ' owned-file parent drift at ' +
+        target +
+        ': current parent identity ' +
+        currentParentIdentity +
+        ' differs from creation parent identity ' +
+        expected.parentIdentity +
+        '; unresolved storage effect remains at: ' +
+        target,
+    );
+    const observeEntry = (): WindowsRemovalEntry | null => {
+      try {
+        return capability.removalStat(opened.parentFd, opened.basename);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    };
+    const entryIsOwned = (entry: WindowsRemovalEntry): boolean =>
+      all(
+        !entry.directory,
+        !entry.symlink,
+        String(entry.dev) === expected.devText,
+        String(entry.ino) === expected.inoText,
+      );
+
+    const before = observeEntry();
+
+    if (before === null) return 'absent';
+    if (!entryIsOwned(before)) return 'foreign';
+
+    fd = binding!.openBeneath(opened.parentFd, opened.basename, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
+    const stats = fstatSync(fd, { bigint: true });
+
+    if (any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n)) return 'foreign';
+    if (observedIdentityOrNull(fd, label) !== expected.fileIdentity) return 'foreign';
+
+    if (expectedHash !== null && rawHash(readBoundedBuffer(fd, label)) !== expectedHash) return 'foreign';
+
+    const rechecked = observeEntry();
+
+    if (rechecked === null) return 'absent';
+    if (!entryIsOwned(rechecked)) return 'foreign';
+
+    try {
+      // Identity-keyed unlink under the anchored parent handle: the native
+      // primitive unlinks the named entry only while it still denotes the
+      // recorded dev/ino, so a replacement between check and unlink survives.
+      capability.removalUnlink(opened.parentFd, opened.basename, expected.dev, expected.ino, false);
+    } catch (error) {
+      const after = observeEntry();
+
+      if (after === null) return 'absent';
+      if (!entryIsOwned(after)) return 'foreign';
+      throw error;
+    }
+
+    reject(observeEntry() !== null, label + ' owned-file removal did not take effect');
+
+    return 'removed';
+  } finally {
+    if (fd !== undefined) closeQuietly(fd);
+    windowsCloseParent(opened);
+  }
 }
 
 function windowsWithExclusiveLock<T>(root: string, target: string, label: string, _operation: () => T): T {
@@ -4495,6 +5247,8 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     | 'observeFileExists'
     | 'observeListFiles'
     | 'removeFile'
+    | 'writeExclusiveOwned'
+    | 'removeOwnedFile'
     | 'moveNoReplaceAsync'
     | 'assertDirectory'
     | 'directoryIdentity'
@@ -4588,7 +5342,10 @@ function windowsAccess(root: string): SafeRepositoryAccess {
         windowsMoveDirectoryNoReplace(root, source, target, expected, label),
     });
 
-  const remainingRepositoryAccess: Omit<SafeRepositoryAccess, keyof typeof repositoryAccess> = {
+  const remainingRepositoryAccess: Omit<
+    SafeRepositoryAccess,
+    keyof typeof repositoryAccess | 'writeExclusiveOwned' | 'removeOwnedFile'
+  > = {
     fileExists: (target, label) => fsSafeFileExists(root, target, label),
     listFiles: (target, label) => fsSafeListFiles(root, target, label),
     observeFileExists: (target, label) => fsSafeFileExists(root, target, label),
@@ -4646,6 +5403,19 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       };
     },
   };
+
+  // Owned primitives are exposed only when the exact native removal
+  // functions were captured from the attested binding at load; the Host
+  // capability preflight then fails closed before any creation when the
+  // removal methods are unavailable. Writers/removers re-verify the
+  // qualified capability live before creation/use.
+  if (windowsQualifiedRemovalStat && windowsQualifiedRemovalUnlink)
+    Object.assign(repositoryAccess, {
+      writeExclusiveOwned: (target: string, contents: string, label: string, onCreated: (identity: string) => void) =>
+        windowsWriteExclusiveOwned(root, target, contents, label, onCreated),
+      removeOwnedFile: (target: string, identity: string, expectedHash: string | null, label: string) =>
+        windowsRemoveOwnedFile(root, target, identity, expectedHash, label),
+    });
 
   const completedRepositoryAccess: SafeRepositoryAccess = Object.assign(repositoryAccess, remainingRepositoryAccess);
 
@@ -4735,6 +5505,10 @@ function linuxAccess(root: string): SafeRepositoryAccess {
     observeFileExists: (target, label) => linuxObserveFileExists(root, target, label),
     observeListFiles: (target, label) => linuxObserveListFiles(root, target, label),
     removeFile: (target, label) => linuxRemoveFile(root, target, label),
+    writeExclusiveOwned: (target, contents, label, onCreated) =>
+      writeExclusiveOwned(root, target, contents, label, onCreated),
+    removeOwnedFile: (target, identity, expectedHash, label) =>
+      linuxRemoveOwnedFile(root, target, identity, expectedHash, label),
     moveNoReplaceAsync: (source, target, expectedHash, label) =>
       linuxMoveNoReplaceAsync(root, source, target, expectedHash, label),
     assertDirectory: (target, label) => {

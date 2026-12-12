@@ -11,7 +11,9 @@ import {
   copyFileSync,
   writeFileSync,
   renameSync,
+  type BigIntStats,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +25,8 @@ import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tool
 type FileEntry = { readonly path: string; readonly bytes: number; readonly sha256: string };
 
 type LinkEntry = { readonly path: string; readonly target: string };
+
+type PackageFile = { readonly relative: string; readonly identity: BigIntStats };
 
 type PackageBinding = {
   readonly files: FileEntry[];
@@ -442,9 +446,9 @@ function invoke({
   return capturedOutputText(result.stdout);
 }
 
-function fileEntries(root: string, relative: string, result: FileEntry[] = [], links: LinkEntry[] = []) {
+function* packageFiles(root: string, relative: string, links: LinkEntry[]): Generator<PackageFile> {
   const absolute = path.join(root, relative),
-    info = lstatSync(absolute);
+    info = lstatSync(absolute, { bigint: true });
 
   if (info.isSymbolicLink()) {
     const actual = realpathSync(absolute);
@@ -455,26 +459,30 @@ function fileEntries(root: string, relative: string, result: FileEntry[] = [], l
       target: path.relative(root, actual).replaceAll(path.sep, '/'),
     });
 
-    return result;
+    return;
   }
 
   if (info.isDirectory())
-    for (const item of readdirSync(absolute).sort()) fileEntries(root, path.join(relative, item), result, links);
+    for (const item of readdirSync(absolute).sort()) yield* packageFiles(root, path.join(relative, item), links);
   else if (info.isFile()) {
-    if (relative.startsWith('node_modules' + path.sep) && /(?:\.map|\.d\.(?:ts|mts|cts))$/.test(relative))
-      return result;
-    const bytes = readFileSync(absolute);
-    result.push({ path: relative.replaceAll(path.sep, '/'), bytes: bytes.length, sha256: hash(bytes) });
+    if (!(relative.startsWith('node_modules' + path.sep) && /(?:\.map|\.d\.(?:ts|mts|cts))$/.test(relative)))
+      yield { relative, identity: info };
   } else throw new Error('Controller has an unsupported filesystem entry.');
-
-  return result;
 }
 
-function snapshot(root: string): PackageBinding {
+function fileEntries(root: string, relative: string, links: LinkEntry[] = []): FileEntry[] {
+  return Array.from(packageFiles(root, relative, links), ({ relative: file }) => {
+    const bytes = readFileSync(path.join(root, file));
+
+    return { path: file.replaceAll(path.sep, '/'), bytes: bytes.length, sha256: hash(bytes) };
+  });
+}
+
+function snapshotRoots(root: string): string[] {
   packageIdentity(root);
   readPortableLock(root);
 
-  const roots = [
+  return [
     'bin',
     'src',
     'dist',
@@ -489,16 +497,83 @@ function snapshot(root: string): PackageBinding {
     'bunfig.toml',
     'TESTING.md',
   ];
+}
 
-  const links: LinkEntry[] = [],
-    files = roots.flatMap((relative) => fileEntries(root, relative, [], links));
-
+function bindPackage(root: string, files: FileEntry[], links: LinkEntry[]): PackageBinding {
   return {
     files,
     links,
     digest: hash(Buffer.from(record({ files, links }))),
     runtime_paths: runtimeExecutableInventory(root),
   };
+}
+
+function snapshot(root: string): PackageBinding {
+  const links: LinkEntry[] = [];
+  const files = snapshotRoots(root).flatMap((relative) => fileEntries(root, relative, links));
+
+  return bindPackage(root, files, links);
+}
+
+async function readDependencyEntry(
+  root: string,
+  { relative, identity }: PackageFile,
+  buffer: Buffer,
+): Promise<FileEntry> {
+  const handle = await open(path.join(root, relative), 'r');
+
+  try {
+    const observed = await handle.stat({ bigint: true });
+
+    if (!observed.isFile() || observed.dev !== identity.dev || observed.ino !== identity.ino)
+      throw new Error('Controller dependency identity changed during snapshot.');
+
+    const hasher = new Bun.CryptoHasher('sha256');
+    let bytes = 0;
+
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+
+      if (bytesRead === 0) break;
+      hasher.update(buffer.subarray(0, bytesRead));
+      bytes += bytesRead;
+    }
+
+    return { path: relative.replaceAll(path.sep, '/'), bytes, sha256: hasher.digest('hex') };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function dependencyEntries(root: string, links: LinkEntry[]): Promise<FileEntry[]> {
+  const paths = packageFiles(root, 'node_modules', links);
+  const files: FileEntry[] = [];
+  let fileIndex = 0;
+
+  const readers = Array.from({ length: 128 }, async () => {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+
+    // Claim a position before reading. A failed read closes the shared iterator.
+    for (const file of paths) {
+      const index = fileIndex++;
+
+      files[index] = await readDependencyEntry(root, file, buffer);
+    }
+  });
+
+  for (const result of await Promise.allSettled(readers)) if (result.status === 'rejected') throw result.reason;
+
+  return files;
+}
+
+async function snapshotPreparedWindowsPackage(root: string): Promise<PackageBinding> {
+  const files: FileEntry[][] = [];
+  const links: LinkEntry[] = [];
+
+  for (const relative of snapshotRoots(root))
+    files.push(relative === 'node_modules' ? await dependencyEntries(root, links) : fileEntries(root, relative, links));
+
+  return bindPackage(root, files.flat(), links);
 }
 
 async function targetIdentity(root: string): Promise<{ repository_id: string; project_ids: string[]; bundle: string }> {
@@ -601,7 +676,7 @@ export async function prepareDevelopmentController({
   if (!readPortableLock(root).equals(lockBytes)) throw new Error('Frozen controller lock changed during installation.');
   const snapshotStarted = Date.now();
   stageMarker('snapshot', 'start', snapshotStarted);
-  const packageBinding = snapshot(root);
+  const packageBinding = process.platform === 'win32' ? await snapshotPreparedWindowsPackage(root) : snapshot(root);
   stageMarker('snapshot', 'end', snapshotStarted);
 
   const state: ControllerState = {
