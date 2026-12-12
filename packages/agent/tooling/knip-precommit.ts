@@ -112,7 +112,20 @@ function lockedToolVersion(name: string, manifest: PackageManifest, lock: Lockfi
 function installedPackage(root: string, name: string, manifest: PackageManifest, lock: Lockfile) {
   const expected = lockedToolVersion(name, manifest, lock);
   const packageRoot = path.join(root, 'packages/agent/node_modules', name);
-  const installed = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as InstalledToolMetadata;
+  let metadata: string;
+
+  try {
+    metadata = readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    throw new Error(
+      `Cannot find ${name}@${expected} in packages/agent/node_modules. ` +
+        'Use a standalone hoisted install from packages/agent/bun.lock as described in packages/agent/TESTING.md.',
+      { cause: error },
+    );
+  }
+
+  const installed = JSON.parse(metadata) as InstalledToolMetadata;
 
   if (installed.version !== expected) throw new Error(`Installed ${name} does not match staged version ${expected}.`);
 

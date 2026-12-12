@@ -10,6 +10,7 @@ import {
   checkPrecommitFixture as check,
   formatPrecommitFixture,
 } from './helpers/precommit-repository-fixture.js';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 
 test('accepts the locked native lint helper nested under its wrapper without a flat native package', async () => {
   const root = fixture();
@@ -158,6 +159,37 @@ test('blocks staged Knip findings and missing pins before later gates, without c
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('identifies a missing package-local parser before running staged checks', async () => {
+  const root = fixture();
+  const dependencies = mkdtempSync(path.join(tmpdir(), 'vida-missing-parser-'));
+
+  try {
+    const index = readFileSync(path.join(root, '.git/index'));
+    let guarded = false;
+
+    const failure = await rejectionReason(
+      check(
+        root,
+        () => {
+          guarded = true;
+        },
+        dependencies,
+      ),
+    );
+
+    expect(failure).toBeInstanceOf(Error);
+
+    if (!(failure instanceof Error)) throw failure;
+    expect(failure.message).toMatch(/@babel\/parser@.+packages\/agent\/node_modules.+packages\/agent\/bun\.lock/u);
+    expect(failure.cause).toHaveProperty('code', 'ENOENT');
+    expect(guarded).toBe(false);
+    expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dependencies, { recursive: true, force: true });
   }
 });
 
