@@ -1530,8 +1530,8 @@ export function inspectHistoricalOwnerContext(
       'historical engine frontier differs',
     );
     const allItems = [...state.completed.flatMap((wave) => wave.items), ...state.items];
-    let prior = input,
-      matched = 0;
+    const prior = { ...input, observations: [...input.observations] };
+    let matched = 0;
     for (const { index, value: wave } of waves) {
       requireRebind(isPlainRecord(wave) && isPlainRecord(wave.payload), 'historical engine wave shape differs');
       requireRebind(
@@ -1602,7 +1602,7 @@ export function inspectHistoricalOwnerContext(
             !Object.hasOwn(wave, 'suspendPayload'),
           'historical engine accepted observations differ',
         );
-        prior = { ...prior, observations: [...prior.observations, ...observations] };
+        for (const observation of observations) prior.observations.push(observation);
         requireRebind(
           canonicalJsonDigest(wave.output) === canonicalJsonDigest(prior),
           'historical engine output differs',

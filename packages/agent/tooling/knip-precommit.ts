@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contracts.js';
 import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
 import { createCompilerProject } from './quality-current.js';
@@ -188,6 +189,7 @@ function oxlintToolchain(
   manifest: PackageManifest,
   lock: Lockfile = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/bun.lock'), 'utf8')) as Lockfile,
 ): Pick<Toolchain, 'oxlint' | 'tsgolintNative'> {
+  installedPackage(root, '@aranlucas/oxlint-plugin-anti-slop', manifest, lock);
   const expectedCli = installedTool(root, 'oxlint', manifest, lock);
   const owner = createRequire(path.join(root, 'packages/agent/package.json')).resolve('oxlint/package.json');
   const cli = path.join(path.dirname(owner), 'bin/oxlint');
@@ -199,16 +201,19 @@ function oxlintToolchain(
   };
 }
 
+type OxlintConfigFile = 'oxlint.config.json' | 'oxlint.anti-slop.config.json';
+
 function executeOxlint(
   packageRoot: string,
   bunExecutable: string,
   env: NodeJS.ProcessEnv,
   oxlint: string,
   tsgolintNative: string,
+  config: OxlintConfigFile,
 ): void {
   execute(
     bunExecutable,
-    [oxlint, '--type-aware', '--max-warnings', '0', '--config', 'oxlint.config.json', 'bin', 'src', 'tests', 'tooling'],
+    [oxlint, '--type-aware', '--max-warnings', '0', '--config', config, 'bin', 'src', 'tests', 'tooling'],
     packageRoot,
     { ...env, OXLINT_TSGOLINT_PATH: tsgolintNative },
   );
@@ -221,6 +226,13 @@ function runStaticGates(
   tools: Toolchain,
   trackedFiles: readonly string[],
 ): void {
+  const astGrep = Bun.which('ast-grep', { PATH: env.PATH ?? '' });
+  const pin = parseCloudToolLock(readFileSync(path.join(root, '.codex/cloud-tooling.lock.json'), 'utf8')).tools.find(
+    (tool) => tool.name === 'ast-grep',
+  );
+  if (!astGrep || !pin || output(astGrep, ['--version'], root, env) !== `ast-grep ${pin.version}`)
+    throw new Error(`Pre-commit requires ast-grep ${pin?.version ?? 'from the cloud tooling lock'} on PATH.`);
+  execute(astGrep, ['scan', '--config', 'sgconfig.yml', '.'], root, env);
   const pkg = path.join(root, 'packages/agent');
   execute(
     bunExecutable,
@@ -246,10 +258,10 @@ function runStaticGates(
     mode: 0o600,
   });
   execute(bunExecutable, ['check', '--no-script', '--project', configPath, '--no-pretty'], pkg, env);
-  executeOxlint(pkg, bunExecutable, env, tools.oxlint, tools.tsgolintNative);
+  executeOxlint(pkg, bunExecutable, env, tools.oxlint, tools.tsgolintNative, 'oxlint.anti-slop.config.json');
 }
 
-function runOxlintLeaf(): void {
+function runOxlintLeaf(config: OxlintConfigFile): void {
   const repositoryRoot = realpathSync(path.resolve(import.meta.dir, '../../..'));
   const packageRoot = path.join(repositoryRoot, 'packages/agent');
   const bunExecutable = realpathSync(process.execPath);
@@ -257,7 +269,7 @@ function runOxlintLeaf(): void {
   const env = isolatedEnvironment(process.env, packageRoot);
   verifyHost(bunExecutable, repositoryRoot, env, manifest);
   const tools = oxlintToolchain(repositoryRoot, manifest);
-  executeOxlint(packageRoot, bunExecutable, env, tools.oxlint, tools.tsgolintNative);
+  executeOxlint(packageRoot, bunExecutable, env, tools.oxlint, tools.tsgolintNative, config);
 }
 
 export function rejectStagedJavaScriptSources(files: readonly string[]): void {
@@ -307,7 +319,8 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
 }
 
 if (import.meta.main) {
-  if (process.argv[2] !== '--lint-oxlint' || process.argv.length !== 3)
-    throw new Error('Usage: bun tooling/knip-precommit.ts --lint-oxlint');
-  runOxlintLeaf();
+  const mode = process.argv[2];
+  if (process.argv.length !== 3 || (mode !== '--lint-oxlint' && mode !== '--lint-anti-slop'))
+    throw new Error('Usage: bun tooling/knip-precommit.ts --lint-oxlint|--lint-anti-slop');
+  runOxlintLeaf(mode === '--lint-anti-slop' ? 'oxlint.anti-slop.config.json' : 'oxlint.config.json');
 }

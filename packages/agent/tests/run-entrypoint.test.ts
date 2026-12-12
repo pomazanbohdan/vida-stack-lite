@@ -15424,7 +15424,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--request',
           'request.json',
         ];
-        const assertRefusalPreservedFixture = (before: ReadonlyMap<string, Buffer<ArrayBufferLike>>) => {
+        const assertRefusalPreservedFixture = (before: ReadonlyMap<string, Buffer>) => {
           for (const [file, bytes] of before) expect(readFileSync(file).equals(bytes)).toBe(true);
           expect(inspectHostWorkspaceDatabase(fixture.root, databaseRelativePath, fixture.store.workspaceId)).toEqual(
             workspaceBefore,

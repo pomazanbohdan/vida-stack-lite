@@ -1,0 +1,31 @@
+{
+  "$schema": "https://oxc.rs/schema/oxlint.json",
+  "extends": ["./oxlint.config.json"],
+  "plugins": ["eslint", "import", "oxc", "typescript", "vitest"],
+  "env": { "node": true, "es2024": true },
+  "globals": { "Bun": "readonly" },
+  "options": { "reportUnusedDisableDirectives": "error" },
+  "rules": {
+    "anti-slop/no-array-filter-map": "error",
+    "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-conditional-empty-object-spread": "error",
+    "anti-slop/no-known-value-widening": "error",
+    "anti-slop/no-object-parameters": "error",
+    "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reflect-get": "error",
+    "anti-slop/no-runtime-typeof": "error",
+    "anti-slop/no-shape-in-symbol-names": "error",
+    "anti-slop/no-silent-promise-catch": "error",
+    "anti-slop/no-unknown-parameters": "error",
+    "anti-slop/no-unknown-returns": "error",
+    "anti-slop/no-unsafe-dictionary-type": "error",
+    "anti-slop/prefer-import-meta-main": "error",
+    "anti-slop/require-readable-spacing": "error",
+    "anti-slop/require-safety-comment-for-type-assertion": "error",
+    "eslint/no-unmodified-loop-condition": "error",
+    "eslint/no-unreachable-loop": "error",
+    "eslint/preserve-caught-error": "error",
+    "import/namespace": "off",
+    "import/no-cycle": ["error", { "ignoreExternal": true }]
+  }
+}

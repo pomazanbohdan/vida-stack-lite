@@ -3528,7 +3528,8 @@ export function seedHistoricalResearchLineage(
   } = {},
 ) {
   const original = inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, 1);
-  let work: WorkState = { ...original.owner.state, artifacts: [...original.owner.state.artifacts] };
+  const artifacts = [...original.owner.state.artifacts];
+  let work: WorkState = { ...original.owner.state, artifacts };
   const lineageItems = includeCompleted
     ? [...state.completed.flatMap((wave) => wave.items), ...state.items]
     : state.items;
@@ -3646,22 +3647,16 @@ export function seedHistoricalResearchLineage(
           observation: record.observation,
           research_normalization: plan,
         };
-        work = {
-          ...work,
-          artifacts: [
-            ...work.artifacts,
-            {
-              artifact_id: includeCompleted ? record.result.result_id : 'research-' + index,
-              schema: 'ResearchResult/v1',
-              path: plan.record_path,
-              sha256: plan.record_sha256,
-              stage_id: item.request.stage_id,
-              source_revision: work.binding.work_source_revision,
-              scope_id: work.binding.scope_id,
-              ac_ids: work.binding.ac_ids,
-            },
-          ],
-        };
+        artifacts.push({
+          artifact_id: includeCompleted ? record.result.result_id : 'research-' + index,
+          schema: 'ResearchResult/v1',
+          path: plan.record_path,
+          sha256: plan.record_sha256,
+          stage_id: item.request.stage_id,
+          source_revision: work.binding.work_source_revision,
+          scope_id: work.binding.scope_id,
+          ac_ids: work.binding.ac_ids,
+        });
       } else {
         const { research_normalization: _normalization, ...withoutNormalization } = updatedItem;
         updatedItem = withoutNormalization;

@@ -102,7 +102,8 @@ describe('deterministic public-ingress fuzz boundaries', () => {
             result.value !== null && typeof result.value === 'object',
             'successful validator must return an object',
           );
-          expect<unknown>(result.value).toEqual(value);
+          const wireValue: unknown = result.value;
+          expect(wireValue).toEqual(value);
           if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
         }
       }),

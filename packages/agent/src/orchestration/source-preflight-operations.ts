@@ -1446,7 +1446,6 @@ function validateTaskSourceMutationBinding(input: {
   );
   requireCurrent(
     context.repositoryRoot === repositoryRoot &&
-      repositoryRoot === context.repositoryRoot &&
       canonicalJsonDigest(context.taskSourceRequest) === canonicalJsonDigest(request),
     'task-source policy request differs from the trusted Host operation',
   );

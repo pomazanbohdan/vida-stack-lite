@@ -35,7 +35,7 @@ const comparePath = (left: string, right: string): number => (left < right ? -1 
 const reviewKeys = 'exclusive_run,review_scope_sha256,reviewer_ref,shared_resources,test_file,test_sha256';
 const canonicalResourceId = /^[a-z][a-z0-9-]{0,63}:[0-9a-f]{64}$/u;
 
-function boundedArray<T>(value: unknown, limit: number): value is readonly T[] {
+function boundedArray(value: unknown, limit: number): boolean {
   return Array.isArray(value) && value.length <= limit;
 }
 
@@ -57,8 +57,7 @@ function validDigest(value: unknown): value is string {
 }
 
 function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {
-  if (!boundedArray<InputDigest>(tests, maxSelectedTests))
-    throw new Error('Coverage shard test selection exceeds its bound.');
+  if (!boundedArray(tests, maxSelectedTests)) throw new Error('Coverage shard test selection exceeds its bound.');
   const rows = [...tests];
   const paths = new Set<string>();
   for (const row of rows) {
@@ -82,7 +81,7 @@ function validateReviews(
   tests: readonly InputDigest[],
   reviewScopeSha256: string,
 ): Map<string, ReviewedTestResource> {
-  if (!boundedArray<ReviewedTestResource>(reviews, tests.length) || !validDigest(reviewScopeSha256))
+  if (!boundedArray(reviews, tests.length) || !validDigest(reviewScopeSha256))
     throw new Error('Coverage shard resource review scope is malformed.');
   const selected = new Map(tests.map((row) => [row.path, row]));
   const result = new Map<string, ReviewedTestResource>();
@@ -102,7 +101,7 @@ function validateReviews(
       typeof review.reviewer_ref !== 'string' ||
       review.reviewer_ref.trim().length === 0 ||
       review.reviewer_ref.length > maxTextLength ||
-      !boundedArray<string>(review.shared_resources, maxResourcesPerTest)
+      !boundedArray(review.shared_resources, maxResourcesPerTest)
     )
       throw new Error('Coverage shard resource review is stale, foreign, or malformed.');
     const resources = new Set<string>();

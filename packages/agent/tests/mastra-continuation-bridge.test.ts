@@ -255,12 +255,12 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       priorResults,
     });
   const completed: MastraSessionLedgerState['completed'][number][] = [];
-  let oldState = input;
+  const originalObservations = [...input.observations];
   for (let waveIndex = 0; waveIndex < boundaryWave; waveIndex++) {
     const actions = sessionActionsForWave(config, selection, oldContext, workflowId, waveIndex, [], undefined, 'high');
     expect(actions.length).toBeGreaterThan(0);
     const items = actions.map((action) => {
-      const request = requestFor(waveIndex, action, oldContext, priorConfigDigest, oldState.observations),
+      const request = requestFor(waveIndex, action, oldContext, priorConfigDigest, originalObservations),
         summary = `Original completed wave ${waveIndex}`,
         observation: SessionBridgeObservation = {
           schema: 'VidaSessionObservation/v1',
@@ -276,7 +276,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       return { request, issue_id: observation.issue_id, observation };
     });
     completed.push({ step_id: `wave-${waveIndex}`, items });
-    oldState = { ...oldState, observations: [...oldState.observations, ...items.map((item) => item.observation)] };
+    for (const item of items) originalObservations.push(item.observation);
   }
   const developerAction = sessionActionsForWave(
     config,
@@ -294,7 +294,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       developerAction,
       oldContext,
       priorConfigDigest,
-      oldState.observations,
+      originalObservations,
     ),
     journal: MastraSessionLedgerState = {
       schema: 'MastraSessionLedger/v1',
@@ -312,7 +312,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
       status: 'suspended',
       step_id: journal.step_id,
       requests: [oldDeveloperRequest],
-      observations: oldState.observations,
+      observations: originalObservations,
     },
     identity = {
       repository_id: config.repository.repository_id,
@@ -610,7 +610,7 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
     currentRequests,
     boundaryWave,
     developerWave,
-    originalObservations: oldState.observations,
+    originalObservations,
     currentObservations,
   };
 }

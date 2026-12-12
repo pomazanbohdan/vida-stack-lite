@@ -29,7 +29,8 @@ describe('deterministic envelope fuzz boundaries', () => {
           assert.equal(typeof returned.sourceRevision, 'string');
           assert.equal(typeof returned.expectedRevision, 'number');
           assert.ok(Object.hasOwn(returned, 'payload'));
-          expect<unknown>(result.value).toEqual(value);
+          const wireValue: unknown = result.value;
+          expect(wireValue).toEqual(value);
           if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
         }
       }),

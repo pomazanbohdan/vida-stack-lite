@@ -403,6 +403,8 @@
     "format:check:pinned": "bun fmt --no-script --config .oxfmtrc.json --check bin src tests tooling",
     "lint:oxlint": "bun bin/bun.ts run lint:oxlint:pinned",
     "lint:oxlint:pinned": "bun tooling/knip-precommit.ts --lint-oxlint",
+    "lint:anti-slop": "bun bin/bun.ts run lint:anti-slop:pinned",
+    "lint:anti-slop:pinned": "bun tooling/knip-precommit.ts --lint-anti-slop",
     "lint": "bun bin/bun.ts run lint:pinned",
     "lint:pinned": "bun run lint:oxlint:pinned",
     "verify": "bun bin/bun.ts run verify:pinned",
@@ -468,6 +470,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@aranlucas/oxlint-plugin-anti-slop": "0.1.2",
     "@babel/core": "8.1.5",
     "@babel/types": "8.1.5",
     "@stryker-mutator/api": "10.1.1",

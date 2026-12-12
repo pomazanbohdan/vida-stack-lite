@@ -94,7 +94,7 @@ test('accepts a clean staged fixture while preserving a broken unstaged version'
 });
 
 test.skipIf(process.platform === 'win32')(
-  'runs all staged gates with Bun and Git available when Node is absent from PATH',
+  'runs all staged gates with Bun, Git and ast-grep available when Node is absent from PATH',
   async () => {
     const root = fixture();
     const commandDirectory = mkdtempSync(path.join(tmpdir(), 'vida-bun-only-path-'));
@@ -102,7 +102,10 @@ test.skipIf(process.platform === 'win32')(
     try {
       const git = Bun.which('git');
       if (git === null) throw new Error('git is required by the staged fixture');
+      const astGrep = Bun.which('ast-grep');
+      if (astGrep === null) throw new Error('ast-grep is required by the staged fixture');
       symlinkSync(git, path.join(commandDirectory, 'git'));
+      symlinkSync(astGrep, path.join(commandDirectory, 'ast-grep'));
       process.env.PATH = commandDirectory;
       let guarded = false;
       await check(root, () => {

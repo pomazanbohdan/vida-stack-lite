@@ -2615,7 +2615,7 @@ describe('runtime envelope canonicalization boundary', () => {
 });
 test('envelopes validate JSON data, revision bindings, and local tool inputs', () => {
   const { consumeRuntimeEnvelope, localToolEnvelope, validateRuntimeEnvelope } = loadFreshEnvelopes();
-  const envelope: RuntimeEnvelope<unknown> = {
+  const envelope: RuntimeEnvelope = {
     schema: 'RuntimeEnvelope/v1',
     kind: 'quality-check',
     operation: 'runtime.read',

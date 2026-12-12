@@ -26,12 +26,14 @@ function installedHookFixture(entries?: readonly string[]): string {
   chmodSync(path.join(root, '.githooks/pre-commit'), 0o755);
   writeFileSync(path.join(pkg, 'bunfig.toml'), '');
   copyFileSync(path.join(packageRoot, 'oxlint.config.json'), path.join(pkg, 'oxlint.config.json'));
+  copyFileSync(path.join(packageRoot, 'oxlint.anti-slop.config.json'), path.join(pkg, 'oxlint.anti-slop.config.json'));
   fixtureGit(root, [
     'add',
     '--',
     '.githooks/pre-commit',
     'packages/agent/bunfig.toml',
     'packages/agent/oxlint.config.json',
+    'packages/agent/oxlint.anti-slop.config.json',
   ]);
   fixtureGit(root, ['config', 'user.email', 'fixture@example.invalid']);
   fixtureGit(root, ['config', 'user.name', 'Fixture']);
@@ -68,6 +70,31 @@ const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
     "import { test as check } from 'bun:test';\ncheck.only('fixture', () => {});\n",
     /Focused test is forbidden/u,
   ],
+  [
+    'silently discarded promise rejection',
+    'src/index.ts',
+    "import { parse } from '@babel/parser';\n\nexport const value = parse('true');\n\nvoid Promise.reject(new Error('fixture')).catch(() => undefined);\n",
+    /anti-slop\(no-silent-promise-catch\)/u,
+  ],
+  [
+    'loop whose condition never changes',
+    'src/index.ts',
+    "import { parse } from '@babel/parser';\n\nexport const value = parse('true');\n\nexport function retry(pending: boolean) {\n  while (pending) parse('true');\n}\n",
+    /no-unmodified-loop-condition/u,
+  ],
+  [
+    'loop that cannot reach a second iteration',
+    'src/index.ts',
+    "import { parse } from '@babel/parser';\n\nexport function firstValue() {\n  for (const value of ['true', 'false']) return parse(value);\n}\n",
+    /no-unreachable-loop/u,
+  ],
+  ['external Node invocation', 'bin/external-runtime.ts', "Bun.spawn(['node', '--version']);\n", /no-external-node/u],
+  [
+    'catch wrapper that loses the original error',
+    'src/index.ts',
+    "import { parse } from '@babel/parser';\n\nexport function parseFixture() {\n  try {\n    return parse('true');\n  } catch (error) {\n    throw new Error(String(error));\n  }\n}\n",
+    /preserve-caught-error/u,
+  ],
 ];
 
 test('checked-in pre-commit accepts valid staged bytes while retaining broken unstaged bytes and unrelated data', () => {
@@ -75,7 +102,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
   try {
     const relative = 'packages/agent/src/index.ts';
     const file = path.join(root, relative);
-    writeFileSync(file, 'import { parse } from "@babel/parser";\nexport const value = parse("false");\n');
+    writeFileSync(file, 'import { parse } from "@babel/parser";\n\nexport const value = parse("false");\n');
     formatPrecommitFixture(root, ['src/index.ts']);
     const staged = readFileSync(file, 'utf8');
     fixtureGit(root, ['add', '--', relative]);
@@ -110,7 +137,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
 
 for (const [name, relative, body, diagnostic] of cases)
   test(`checked-in pre-commit rejects ${name} without changing staged or worktree bytes`, () => {
-    const root = installedHookFixture(relative.startsWith('tests/') ? ['src/index.ts', relative] : undefined);
+    const root = installedHookFixture(relative === 'src/index.ts' ? undefined : ['src/index.ts', relative]);
     try {
       const file = path.join(root, 'packages/agent', relative);
       writeFileSync(file, body);

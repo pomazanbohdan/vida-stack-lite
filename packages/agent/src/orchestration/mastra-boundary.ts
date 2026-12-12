@@ -1864,7 +1864,7 @@ export function createConfiguredMastra(
       (tool) => policy.tool_allowlist.includes(tool) && (!externalToolNames.has(tool) || egressAllowlist.length > 0),
     ),
   );
-  const hooks: ToolHooks<unknown, unknown, unknown> = Object.freeze({
+  const hooks: ToolHooks = Object.freeze({
     beforeToolCall: ({ toolName, input }: ToolHookContext) =>
       allowedToolDecision(allowedTools, toolName, input, egressAllowlistSet),
     afterToolCall: async (_context: ToolHookContext) => {},

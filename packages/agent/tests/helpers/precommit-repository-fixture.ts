@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runPreCommit } from '../../tooling/knip-precommit.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
-const tools = ['knip', 'oxlint', 'oxlint-tsgolint', 'typescript'] as const;
+const repositoryRoot = path.resolve(packageRoot, '../..');
+const tools = ['@aranlucas/oxlint-plugin-anti-slop', 'knip', 'oxlint', 'oxlint-tsgolint', 'typescript'] as const;
 
 export function fixtureGit(root: string, args: readonly string[]): string {
   const result = spawnSync('git', [...args], { cwd: root, encoding: 'utf8' });
@@ -45,6 +46,15 @@ export function createPrecommitFixture(
   }
   mkdirSync(path.join(root, 'tooling/agent'), { recursive: true });
   writeFileSync(path.join(root, 'tooling/agent/.keep'), '');
+  for (const file of [
+    'sgconfig.yml',
+    '.codex/cloud-tooling.lock.json',
+    '.agents/ast-grep/rules/no-external-node.yml',
+  ]) {
+    const target = path.join(root, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(repositoryRoot, file), target);
+  }
   writeFileSync(path.join(root, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/agent'] }));
   writeFileSync(
     path.join(pkg, 'package.json'),
@@ -77,7 +87,11 @@ export function createPrecommitFixture(
     "import { parse } from '@babel/parser';\nexport const value = parse('true');\n",
   );
   writeFileSync(path.join(pkg, '.oxfmtrc.json'), '{}\n');
-  writeFileSync(path.join(pkg, 'oxlint.config.json'), '{}\n');
+  writeFileSync(
+    path.join(pkg, 'oxlint.config.json'),
+    JSON.stringify({ jsPlugins: ['@aranlucas/oxlint-plugin-anti-slop'] }) + '\n',
+  );
+  writeFileSync(path.join(pkg, 'oxlint.anti-slop.config.json'), '{"extends":["./oxlint.config.json"]}\n');
   const config = {
     compilerOptions: { strict: true, target: 'ES2024', module: 'NodeNext', types: [] },
     include: ['src/**/*.ts'],
@@ -89,7 +103,11 @@ export function createPrecommitFixture(
     `export default {
   workspaces: {
     '.': { entry: [], project: [] },
-    'packages/agent': { entry: ${JSON.stringify(entries)}, project: ['src/**/*.ts'] },
+    'packages/agent': {
+      oxlint: { config: ['oxlint.config.json', 'oxlint.anti-slop.config.json'] },
+      entry: ${JSON.stringify(entries)},
+      project: ['src/**/*.ts'],
+    },
   },
 };
 `,

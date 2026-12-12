@@ -209,7 +209,8 @@ test('contract-owned run state parser retains v1 unknown-key behavior and denies
     extra: 'not persisted',
   };
   const { extra: _extra, ...expected } = state;
-  expect<unknown>(contracts.parseSessionBridgeRunState(state)).toEqual(expected);
+  const parsed: unknown = contracts.parseSessionBridgeRunState(state);
+  expect(parsed).toEqual(expected);
   expect(bridge.parseSessionBridgeRunState).toBe(contracts.parseSessionBridgeRunState);
   for (const attempt of [0, -1, 0.5, NaN, Infinity]) {
     expect(() => contracts.parseSessionBridgeRunState({ ...state, attempt })).toThrow();

@@ -313,9 +313,7 @@ function observationList<Item extends { observation: unknown }>(item: Item): unk
   return item.observation ? [item.observation] : [];
 }
 
-export function isPacketOnlyDevelopmentStage<Stage extends { consumes: readonly string[] }>(
-  stage: Stage | undefined,
-): boolean {
+export function isPacketOnlyDevelopmentStage(stage: { consumes: readonly string[] } | undefined): boolean {
   return Boolean(
     stage?.consumes.includes('DevelopmentTaskPacket/v1') && !stage.consumes.includes('ImplementationResult/v1'),
   );
@@ -376,15 +374,13 @@ function isUnissuedKind<Entry extends { issue_id: unknown; kind: string }>(entry
   return !entry.issue_id && entry.kind === kind;
 }
 
-export function describeIssuedAction<
-  Item extends {
+export function describeIssuedAction(
+  item: {
     request: import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeRequest;
     issue_id: string | null;
     host_reservation?: { receipt: { attempt: { attempt_id: string } } } | null;
     research_activation?: { use: unknown } | null;
   },
->(
-  item: Item,
   researchBindings: Map<string, unknown>,
   stages: readonly { id: string; kind: string }[],
 ): RunIssuedAction {

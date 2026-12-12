@@ -8,7 +8,12 @@ files:
   - packages/agent/bin/**/*.ts
 rule:
   any:
-    - pattern: Bun.spawn(['node', $$$ARGS])
-    - pattern: Bun.spawn(['node', $$$ARGS], $$$OPTIONS)
-    - pattern: Bun.spawnSync(['node', $$$ARGS])
-    - pattern: Bun.spawnSync(['node', $$$ARGS], $$$OPTIONS)
+    - pattern: Bun.spawn([$RUNTIME, $$$ARGS])
+    - pattern: Bun.spawn([$RUNTIME, $$$ARGS], $$$OPTIONS)
+    - pattern: Bun.spawnSync([$RUNTIME, $$$ARGS])
+    - pattern: Bun.spawnSync([$RUNTIME, $$$ARGS], $$$OPTIONS)
+constraints:
+  RUNTIME:
+    kind: string
+    regex: >-
+      ^(?:'node'|"node")$

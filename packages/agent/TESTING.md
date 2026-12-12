@@ -1096,6 +1096,12 @@ execution, coverage, assertions, reviewed applicability or mutation outcomes.
 
 Fix every lint error and warning. Do not disable rules, lower severity, add suppression comments or accept a baseline to hide a defect. Use `--max-warnings 0` for the final lint gate and the approved precommit checks.
 
+Precommit runs the full Oxlint profile on the staged snapshot. All rules exported by the locked anti-slop plugin are errors, as are unmodified loop conditions and loops that cannot reach a second iteration. Existing violations block commits. In `packages/agent`, `bun run lint:anti-slop` runs the same lint profile against the working tree. `quality:static:pinned` selects the base Oxlint profile.
+
+Precommit also runs `ast-grep scan` from the staged repository root using the staged `sgconfig.yml` and rules. Put the version pinned in `.codex/cloud-tooling.lock.json` on `PATH`. The full Oxlint profile checks internal import cycles and requires caught errors to be preserved when wrapping them.
+
+Install the lint dependencies from `packages/agent/bun.lock` into a package-local `node_modules` for precommit. On Windows, a workspace install can create links into the repository-level Bun cache that fail to resolve inside the staged snapshot. A standalone hoisted install from the package lock keeps the plugin and its dependencies inside the mounted directory.
+
 Oxlint type-aware analysis needs a declared TypeScript project for each file. Source uses the package `tsconfig.json`; maintained TypeScript tests and tooling use their standard nested projects. An import-resolution flag does not place an excluded file in a typed project. Keep the Bun/Node declarations and exact pins current. Runtime and declaration packages have independent published versions: read `.bun-version` for execution and the manifest/lock for declarations; do not require artificial version parity.
 
 Type shared fixture state and helpers with the existing production contracts. Give SQLite results the exact selected row type and check missing rows. Preserve deliberately invalid test inputs with separate malformed values; do not present them as valid production data.

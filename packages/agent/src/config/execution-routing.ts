@@ -55,7 +55,7 @@ type RecordValue = Record<string, unknown>;
 type Selection = { route_id: string; tier: RouteTier; rule_key: string; route: RecordValue };
 type CatalogComponent = { entry: RecordValue; ref: string };
 type SchemaValidator = (value: unknown) => boolean;
-type AjvConstructor = new (options: Record<string, unknown>) => { compile(schema: object): ValidateFunction<unknown> };
+type AjvConstructor = new (options: Record<string, unknown>) => { compile(schema: object): ValidateFunction };
 const Ajv = Ajv2020 as unknown as AjvConstructor;
 const INTENTS = new Set([
   'information_research',

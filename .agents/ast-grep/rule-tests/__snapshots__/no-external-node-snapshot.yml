@@ -1,5 +1,11 @@
 id: no-external-node
 snapshots:
+  Bun.spawn(["node", "script.ts"]);:
+    labels:
+    - source: Bun.spawn(["node", "script.ts"])
+      style: primary
+      start: 0
+      end: 32
   Bun.spawn(['node', 'script.ts']);:
     labels:
     - source: Bun.spawn(['node', 'script.ts'])

@@ -99,12 +99,12 @@ export async function resolveSetupInput(
   draft: SetupInputDraft,
   port?: SetupPromptPort,
 ): Promise<ResolveSetupInputResult> {
-  let current = draft;
-  let validation = validateSetupInput(current);
+  let validation = validateSetupInput(draft);
   if (validation.status === 'ready') return validation;
   if (validation.status === 'refused') return validation;
   if (!port?.interactive) return { status: 'input_required', missing: validation.pointers };
 
+  const current = { ...draft };
   for (const field of ['projectRoot', 'model', 'reconcile'] as const) {
     validation = validateSetupInput(current);
     if (validation.status === 'ready') return validation;
@@ -144,12 +144,7 @@ export async function resolveSetupInput(
         issues: [{ pointer: '/model', message: 'prompt completion changed an explicit model value' }],
       };
     }
-    current = {
-      ...current,
-      ...(field === 'projectRoot' ? { projectRoot: response.value } : {}),
-      ...(field === 'model' ? { model: response.value } : {}),
-      ...(field === 'reconcile' ? { reconcile: response.value } : {}),
-    };
+    current[field] = response.value;
   }
 
   validation = validateSetupInput(current);
