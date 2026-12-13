@@ -71,7 +71,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
     expect(file.size).toBe(Buffer.byteLength('sentinel'));
     expect('bytes' in file).toBe(false);
 
-    const changedFile = (change: RelocationFileChange): unknown => ({
+    const changedFile = (change: RelocationFileChange) => ({
       ...record(),
       relocation: { ...relocation, inventory: [{ ...inventory, files: [{ ...file, ...change }] }] },
     });

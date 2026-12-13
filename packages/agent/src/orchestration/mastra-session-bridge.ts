@@ -141,7 +141,7 @@ async function prepareWorkflowStorageSeed(): Promise<Buffer> {
 async function initializeWorkflowStorage(
   repositoryRoot: string,
   config: AgentRuntimeConfig,
-  assertProducer: () => unknown,
+  assertProducer: () => void,
 ): Promise<LibSQLStore> {
   assertProducer();
   const access = requireSafeRepositoryAccess(repositoryRoot);

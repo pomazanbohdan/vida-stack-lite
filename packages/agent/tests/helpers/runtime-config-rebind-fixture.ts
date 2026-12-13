@@ -231,7 +231,9 @@ type RecoveryFixtureResult = {
 
 type ConfiguredContextFixture = HistoricalFixtureResult | RecoveryFixtureResult;
 
-export function invokeConfiguredContextFixture(subject: ConfiguredContextFixture): Promise<unknown> {
+export function invokeConfiguredContextFixture(
+  subject: ConfiguredContextFixture,
+): Promise<CliObject | RecoveryCliResult> {
   return 'args' in subject ? run(subject.args('inspect')) : subject.call('prepare');
 }
 
@@ -413,7 +415,7 @@ type SyntheticStateMutation = (
   state: FixtureJournal,
   snapshot: SyntheticWorkflowSnapshot,
   reservation?: WorkflowSessionReservation,
-) => unknown;
+) => void | CliObject;
 
 type StandaloneRuntime = NonNullable<ReturnType<typeof import('../../bin/bun.ts').standaloneRuntime>>;
 
@@ -1328,7 +1330,7 @@ function fixtureJournalWithInvalidItemField(
   state: FixtureJournal,
   actionId: string,
   field: 'research_activation' | 'research_normalization',
-): unknown {
+): CliObject {
   const value = checkedRecord(parseFixtureJson(json(state)), 'serialized synthetic journal'),
     items = value.items;
 
@@ -3729,12 +3731,12 @@ export function seedKnownTerminalSynthesisCustody<TResult>(
   receiptMutation: (input: ReceiptMutationInput) => TResult,
 ): TResult;
 
-export function seedKnownTerminalSynthesisCustody(
+export function seedKnownTerminalSynthesisCustody<TResult>(
   f: RuntimeFixture,
   request: HistoricalFixture['request'],
   state: FixtureJournal,
-  receiptMutation?: (input: ReceiptMutationInput) => unknown,
-): unknown {
+  receiptMutation?: (input: ReceiptMutationInput) => TResult,
+): TResult | ReturnType<HostStateStore['captureHistoricalTerminalSynthesisAndRelease']> {
   return withDatabase(f, (db) => {
     const selected: unknown = db
       .query(

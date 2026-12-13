@@ -43,7 +43,7 @@ afterEach(() => {
   for (const root of ownedRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function expectRejected(action: () => Promise<unknown>, expected: RegExp): Promise<void> {
+async function expectRejected<T>(action: () => Promise<T>, expected: RegExp): Promise<void> {
   await expectRejection(Promise.resolve().then(action), expected);
 }
 

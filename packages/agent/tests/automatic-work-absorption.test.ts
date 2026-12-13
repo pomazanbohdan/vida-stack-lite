@@ -3659,7 +3659,7 @@ test.each(['started', 'completed'] as const)('explicit correction-generation rep
   const f = fixture(false, true);
   let complete = false;
 
-  const repair = (mode: 'inspect' | 'plan' | 'apply' | 'resume' | 'restore', actor?: string): unknown =>
+  const repair = (mode: 'inspect' | 'plan' | 'apply' | 'resume' | 'restore', actor?: string) =>
     runWorkStateRepair([
       '--kind',
       'work-state',
@@ -4199,7 +4199,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
 
         if (!isPlainRecord(result)) throw new Error('in-process fixture run result is malformed');
 
-        return result;
+        return parseJsonRecord(JSON.stringify(result));
       };
 
       const runRecoverySetup = scenario === 'success' ? runFixture : publicRun;

@@ -329,11 +329,11 @@ describe('runtime envelope canonicalization boundary', () => {
 
     for (const value of [null, undefined, 1, {}, []]) {
       assert.equal(
-        expectReturned((): unknown => invokeUntrusted(safeWorkflowOwnedPath, [value])),
+        expectReturned(() => invokeUntrusted(safeWorkflowOwnedPath, [value])),
         false,
       );
       assert.equal(
-        expectReturned((): unknown => invokeUntrusted(safeHistoricalWorkflowOwnedPath, [value])),
+        expectReturned(() => invokeUntrusted(safeHistoricalWorkflowOwnedPath, [value])),
         false,
       );
     }
@@ -3014,17 +3014,17 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
   expect(extraToolField).toMatchObject({ success: false });
 });
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 
-function invokeUntrusted(
-  target: (...args: never[]) => unknown,
+function invokeUntrusted<T>(
+  target: (...args: never[]) => T,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
-): unknown {
+): T {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+  if (!isUnknownFunction<T>(target)) throw new TypeError('untrusted call target is not a function');
 
   return target.call(receiver, ...args);
 }

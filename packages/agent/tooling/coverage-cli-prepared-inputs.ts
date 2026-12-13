@@ -17,14 +17,20 @@ const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isOpenFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => number {
   return typeof value === 'function';
 }
 
-function requireUnknownFunction(value: unknown, label: string): (this: unknown, ...args: unknown[]) => unknown {
-  if (!isUnknownFunction(value)) throw new Error(label);
+function isReadFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => number {
+  return typeof value === 'function';
+}
 
-  return value;
+function isCloseFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
+  return typeof value === 'function';
+}
+
+function isReadFileFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => string | Buffer {
+  return typeof value === 'function';
 }
 
 export function createPreparedReadCapture(
@@ -68,10 +74,26 @@ export function createPreparedReadCapture(
   const originalClose = closeSync;
   const originalReadFile = readFileSync;
   const originalFstat = fstatSync;
-  const openCall = requireUnknownFunction(originalOpen, 'Prepared native open is unavailable.');
-  const readCall = requireUnknownFunction(originalRead, 'Prepared native read is unavailable.');
-  const closeCall = requireUnknownFunction(originalClose, 'Prepared native close is unavailable.');
-  const readFileCall = requireUnknownFunction(originalReadFile, 'Prepared native readFileSync is unavailable.');
+  const rawOpen: unknown = originalOpen;
+
+  if (!isOpenFunction(rawOpen)) throw new Error('Prepared native open is unavailable.');
+
+  const openCall = rawOpen;
+  const rawRead: unknown = originalRead;
+
+  if (!isReadFunction(rawRead)) throw new Error('Prepared native read is unavailable.');
+
+  const readCall = rawRead;
+  const rawClose: unknown = originalClose;
+
+  if (!isCloseFunction(rawClose)) throw new Error('Prepared native close is unavailable.');
+
+  const closeCall = rawClose;
+  const rawReadFile: unknown = originalReadFile;
+
+  if (!isReadFileFunction(rawReadFile)) throw new Error('Prepared native readFileSync is unavailable.');
+
+  const readFileCall = rawReadFile;
 
   const identityOf = (stat: BigIntStats) => {
     if (!stat.isFile() || stat.nlink !== 1n) throw new Error('Prepared input is not a regular single-link file.');
@@ -361,18 +383,16 @@ export function createPreparedReadCapture(
     return count;
   };
 
-  const wrappedClose = function (this: unknown, ...call: unknown[]): unknown {
+  const wrappedClose = function (this: unknown, ...call: unknown[]): void {
     const stream = streams.get(Number(call[0]));
 
     if (stream && stream.reads > 0 && (!stream.eof || !stream.complete))
       issues.push('Prepared consumed input closed without a complete stream.');
-    const result: unknown = closeCall.call(this, ...call);
+    closeCall.call(this, ...call);
 
     if (stream?.reads === 0)
       unreadOpens.push({ id: stream.id, fd: stream.fd, role: stream.role, path: stream.path, closed: true });
     streams.delete(Number(call[0]));
-
-    return result;
   };
 
   const readFileOptions = (value: unknown): { supported: boolean; encoding?: 'utf8' } => {
@@ -519,7 +539,7 @@ export function createPreparedReadCapture(
       }
     };
 
-  const wrappedReadFile = function (this: unknown, ...call: unknown[]): unknown {
+  const wrappedReadFile = function (this: unknown, ...call: unknown[]): string | Buffer {
     let file = '';
     let role: string | undefined;
     let stream = typeof call[0] === 'number' ? streams.get(call[0]) : undefined;
@@ -585,7 +605,7 @@ export function createPreparedReadCapture(
       issues.push('Prepared readFileSync options are unsupported.');
     }
 
-    let result: unknown;
+    let result: string | Buffer;
 
     try {
       result = capturedStream ? readFileCall.call(this, capturedStream.fd) : readFileCall.call(this, ...call);

@@ -1143,12 +1143,12 @@ export function withExclusiveStorageInitConfigAdmission<T, TFence>(
 }
 
 /** Existing Host maintenance retains its Host-fence contract and capability shape. */
-export function withExclusiveStorageAdmission<T>(
+export function withExclusiveStorageAdmission<T, TFence>(
   root: string,
   workspaceId: string,
-  verifyHeldHostFence: (this: void, sourceOwner: ExclusiveStorageSourceOwner) => unknown,
+  verifyHeldHostFence: (this: void, sourceOwner: ExclusiveStorageSourceOwner) => TFence,
   operation: (
-    proof: ExclusiveStorageSourceOwner & { readonly fence: unknown; assertActive(this: void): void },
+    proof: ExclusiveStorageSourceOwner & { readonly fence: TFence; assertActive(this: void): void },
   ) => Promise<T>,
 ): Promise<T> {
   return withExclusiveStorageAdmissionOwner(root, workspaceId, verifyHeldHostFence, ({ owner, ...proof }) =>

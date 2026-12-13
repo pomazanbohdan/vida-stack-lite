@@ -178,9 +178,9 @@ function flattenErrors(value: unknown, seen = new Set<unknown>()): unknown[] {
   return value.errors.flatMap((error) => flattenErrors(error, seen));
 }
 
-function thrownBy(work: () => unknown): {
+function thrownBy<T>(work: () => T): {
   readonly threw: boolean;
-  readonly value?: unknown;
+  readonly value?: T;
   readonly error?: unknown;
 } {
   try {
@@ -190,9 +190,9 @@ function thrownBy(work: () => unknown): {
   }
 }
 
-async function thrownByAsync(work: () => Promise<unknown>): Promise<{
+async function thrownByAsync<T>(work: () => Promise<T>): Promise<{
   readonly threw: boolean;
-  readonly value?: unknown;
+  readonly value?: T;
   readonly error?: unknown;
 }> {
   try {

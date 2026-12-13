@@ -196,17 +196,17 @@ function identityWithChanges(changes: Readonly<Record<string, unknown>>): unknow
   return value;
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 
-function invokeUntrusted(
-  target: (...args: never[]) => unknown,
+function invokeUntrusted<T>(
+  target: (...args: never[]) => T,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
-): unknown {
+): T {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+  if (!isUnknownFunction<T>(target)) throw new TypeError('untrusted call target is not a function');
 
   return target.call(receiver, ...args);
 }

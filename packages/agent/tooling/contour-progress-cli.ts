@@ -14,7 +14,7 @@ import {
   serializeContourProgress,
 } from './contour-progress.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
+import { canonicalJson, structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { readBoundedMutationArtifact, mutationArtifactByteLimit } from './mutation-artifact-reader.ts';
 import { mutationPartitions } from './mutation-partitions.ts';
@@ -50,11 +50,12 @@ export function readContourArtifact(file: string, byteLimit = maximumBytes): Buf
   }
 }
 
-function load(file: string): unknown;
-function load(file: string, withDigest: true): { value: unknown; sha256: string };
-function load(file: string, withDigest = false): unknown {
+function load(file: string): CanonicalJsonValue;
+function load(file: string, withDigest: true): { value: CanonicalJsonValue; sha256: string };
+function load(file: string, withDigest = false): CanonicalJsonValue {
   const bytes = readContourArtifact(file);
-  const value: unknown = JSON.parse(bytes.toString('utf8'));
+  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+  const value = structuredJsonValue(parsed);
 
   return withDigest ? { value, sha256: createHash('sha256').update(bytes).digest('hex') } : value;
 }

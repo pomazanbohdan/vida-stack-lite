@@ -48,6 +48,7 @@ import {
   type VerifiedApprovalEvidence,
 } from '../contracts/public-ingress.js';
 import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../contracts/envelopes.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
@@ -64,10 +65,10 @@ const deferPick = <T>(condition: boolean, whenTrue: () => T, whenFalse: () => T)
 const stringValue = (value: unknown): string => (typeof value === 'string' ? value : '');
 const numberValue = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
 
-function parseJsonValue(raw: string): unknown {
+function parseJsonValue(raw: string): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(raw);
 
-  return parsed;
+  return structuredJsonValue(parsed);
 }
 
 function plainRecordOrEmpty(value: unknown): Record<string, unknown> {

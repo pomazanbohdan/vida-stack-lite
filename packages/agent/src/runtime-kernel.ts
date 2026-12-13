@@ -64,6 +64,7 @@ import {
   type VerifiedApprovalEvidence,
 } from './contracts/public-ingress.js';
 import { safeWorkflowOwnedPath, type RuntimeEnvelopeRevisionBinding } from './contracts/envelopes.js';
+import { structuredJsonValue, type CanonicalJsonValue } from './contracts/canonical-json-core.js';
 
 export { safeWorkflowOwnedPath } from './contracts/envelopes.js';
 
@@ -89,7 +90,7 @@ const trustedHostLauncherCapabilities = new WeakSet<object>();
 const trustedHostLauncherBindings = new WeakMap<object, TrustedHostCompositionInput>();
 const composingTrustedHostLauncherCapabilities = new WeakSet<object>();
 const workflowExecutionBrand: unique symbol = Symbol('host-workflow-execution');
-const workflowExecutors = new WeakMap<object, (request: WorkflowAssignmentRequest) => Promise<unknown>>();
+const workflowExecutors = new WeakMap<object, (request: WorkflowAssignmentRequest) => Promise<CanonicalJsonValue>>();
 
 const workflowSessionRetirers = new WeakMap<
   object,
@@ -234,7 +235,7 @@ export type WorkflowApprovalAction = 'source.write' | 'delivery.execute';
 export async function dispatchWorkflowAssignment(
   capability: WorkflowExecutionCapability,
   request: WorkflowAssignmentRequest,
-): Promise<unknown> {
+): Promise<CanonicalJsonValue> {
   const executor =
     capability !== null && typeof capability === 'object' ? workflowExecutors.get(capability) : undefined;
 
@@ -325,7 +326,7 @@ export interface RuntimeKernel {
   readonly readConfig: () => Promise<AgentRuntimeConfig>;
   readonly readProjectContext: () => Promise<ProjectContext>;
   readonly evaluateGovernance: (tool: 'runtime.read' | 'runtime.write', args: unknown) => Promise<EvaluationResult>;
-  readonly runGovernedWrite: (input: unknown) => Promise<unknown>;
+  readonly runGovernedWrite: (input: unknown) => Promise<CanonicalJsonValue>;
 }
 
 function requireCondition(condition: boolean, message: string): asserts condition {
@@ -335,7 +336,7 @@ function requireCondition(condition: boolean, message: string): asserts conditio
 
 async function withWorkflowFailureCleanup<T>(
   validate: () => Promise<T>,
-  cleanup: () => Promise<unknown>,
+  cleanup: () => Promise<void>,
   message: string,
 ): Promise<T> {
   try {
@@ -711,7 +712,7 @@ export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeK
                 'Runtime',
               );
 
-              return runGovernedWrite(guard, input);
+              return structuredJsonValue(await runGovernedWrite(guard, input));
             },
             timing,
           ),
@@ -2082,7 +2083,9 @@ function issueWorkflowExecutionCapability(
 
           return attempts.beginWorkflowAttemptEffect!(reserved.authorization!);
         }),
-      () => serializeState(async () => attempts.abortUnstartedWorkflowAttempt!(reserved.authorization!)),
+      async () => {
+        await serializeState(async () => attempts.abortUnstartedWorkflowAttempt!(reserved.authorization!));
+      },
       'Workflow effect entry and unstarted abort failed',
     );
 
@@ -2263,7 +2266,7 @@ function issueWorkflowExecutionCapability(
       pinContext(after.workContext);
     });
 
-    return snapshot;
+    return structuredJsonValue(snapshot);
   });
 
   return capability;

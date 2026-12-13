@@ -1,5 +1,6 @@
 import z from 'zod';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import type { SessionBridgeObservation } from './mastra-session-bridge.js';
 import { validateObservedEvidenceReferences } from './observed-evidence-references.js';
 
@@ -24,9 +25,11 @@ const testVerdictSchema = z
   })
   .strict();
 
-function parseSummary(summary: string, message: string): unknown {
+function parseSummary(summary: string, message: string): CanonicalJsonValue {
   try {
-    return JSON.parse(summary);
+    const parsed: unknown = JSON.parse(summary);
+
+    return structuredJsonValue(parsed);
   } catch {
     throw new Error(message);
   }
@@ -44,6 +47,7 @@ function verifyReport(
         ? 'observed validation: validator evidence references differ from the observed report'
         : 'observed testing: tester evidence references differ from observed report',
     );
+
   if (passed !== (observation.status === 'reported_complete'))
     throw new Error(
       role === 'validator'
@@ -58,6 +62,7 @@ export function parseObservedValidatorVerdict(observation: SessionBridgeObservat
   const verdict = verdictSchema.parse(
     parseSummary(observation.summary, 'observed validation: validator summary is not structured JSON'),
   );
+
   verifyReport(observation, verdict.evidence_refs, verdict.verdict === 'pass', 'validator');
 
   return verdict;
@@ -67,6 +72,7 @@ export function parseObservedTesterVerdict(observation: SessionBridgeObservation
   const verdict = testVerdictSchema.parse(
     parseSummary(observation.summary, 'observed testing: tester summary is not structured JSON'),
   );
+
   verifyReport(observation, verdict.evidence_refs, verdict.status === 'pass', 'tester');
 
   return verdict;

@@ -45,7 +45,7 @@ function isAstNode(value: unknown): value is AstNode {
   );
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isParserCandidate(value: unknown): value is Parser {
   return typeof value === 'function';
 }
 
@@ -476,7 +476,7 @@ function resolveParser(pkg: string): Parser {
   const parseCandidate: unknown =
     loaded !== null && typeof loaded === 'object' && 'parse' in loaded ? loaded.parse : undefined;
 
-  if (!isUnknownFunction(parseCandidate)) throw new Error('Babel parser is unavailable in the target package.');
+  if (!isParserCandidate(parseCandidate)) throw new Error('Babel parser is unavailable in the target package.');
 
   return (source: string, options: ParserOptions): AstNode => {
     const parsed: unknown = parseCandidate.call(undefined, source, options);

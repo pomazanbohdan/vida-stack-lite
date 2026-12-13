@@ -20,7 +20,9 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import type { ActivationUse, ObservedActivationUseWritePlan } from '../src/research-decision.ts';
 import { configuredTestContext } from './configured-context.ts';
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+type RepairPlanner = (this: unknown, ...args: unknown[]) => ReturnType<typeof buildReadOnlyDispatchRepairPlan>;
+
+function isRepairPlanner(value: unknown): value is RepairPlanner {
   return typeof value === 'function';
 }
 
@@ -39,7 +41,7 @@ const syntaxRequest = {
 test('read-only repair rejects invalid opaque dispatch identities before the project-set guard', () => {
   const buildPlan: unknown = buildReadOnlyDispatchRepairPlan;
 
-  if (!isUnknownFunction(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
+  if (!isRepairPlanner(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
 
   for (const field of ['issueId', 'nativeHandle']) {
     for (const value of [undefined, null, false, 1, {}, [], '', 'x'.repeat(257), '😀'.repeat(128) + 'x']) {
@@ -53,7 +55,7 @@ test('read-only repair rejects invalid opaque dispatch identities before the pro
 test('read-only repair accepts bounded opaque identity syntax before the project-set guard', () => {
   const buildPlan: unknown = buildReadOnlyDispatchRepairPlan;
 
-  if (!isUnknownFunction(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
+  if (!isRepairPlanner(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
 
   for (const field of ['issueId', 'nativeHandle']) {
     for (const value of ['x', 'x'.repeat(256), '😀'.repeat(128), ' ', '\u0000']) {

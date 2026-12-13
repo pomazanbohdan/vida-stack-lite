@@ -18,6 +18,7 @@ import { withWorkspaceDatabaseClose as withOwnedClose } from '../src/config/work
 import { validateResearchResult, validateResearchSynthesis } from '../src/research-decision.ts';
 import type { ResearchResult, ResearchSynthesis } from '../src/research-decision.ts';
 import type { AnySchema } from 'ajv';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 interface ResearchRepairChange {
   path: string;
@@ -69,7 +70,7 @@ type Ajv2020Constructor = typeof import('ajv/dist/2020.js').default;
 
 type ResearchSchema = 'ResearchResult/v1' | 'ResearchSynthesis/v1';
 
-const parseUnknown = (source: string): unknown => JSON.parse(source);
+const parseJsonValue = (source: string): CanonicalJsonValue => structuredJsonValue(JSON.parse(source));
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
@@ -160,7 +161,7 @@ function parseRecord(raw: Buffer, schema: string): Record<string, unknown> {
   let value: unknown;
 
   try {
-    value = parseUnknown(raw.toString('utf8'));
+    value = parseJsonValue(raw.toString('utf8'));
   } catch {
     fail('invalid JSON record');
   }
@@ -274,7 +275,7 @@ function ajv2020Constructor(value: unknown): Ajv2020Constructor {
 }
 
 function readAjvSchema(file: string): AnySchema {
-  const definition = parseUnknown(bytes(file).toString('utf8'));
+  const definition = parseJsonValue(bytes(file).toString('utf8'));
 
   if (!isAjvSchema(definition)) fail('current schema definition is invalid');
 
@@ -608,7 +609,7 @@ function journal(file: string, repairId: string, phase: RepairPhase): void {
         .trimEnd()
         .split('\n')
         .map((line) => {
-          return parseUnknown(line);
+          return parseJsonValue(line);
         })
     : [];
 

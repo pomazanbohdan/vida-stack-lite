@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, statfsSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   contourAttemptMaximum,
   contourCoverageSatisfied,
@@ -286,10 +287,11 @@ export function campaignReportPublicationAdmitted(
   );
 }
 
-function jsonFile(file: string): unknown {
+function jsonFile(file: string): CanonicalJsonValue {
   const bytes = readContourArtifact(file, maximumOutputBytes);
+  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
 
-  return JSON.parse(bytes.toString('utf8'));
+  return structuredJsonValue(parsed);
 }
 
 function git(args: string[]): string {

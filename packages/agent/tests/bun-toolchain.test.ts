@@ -68,7 +68,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 
@@ -112,8 +112,8 @@ function isStatsValue(value: unknown): value is fs.Stats {
   );
 }
 
-function invokeRuntimeArguments(target: (...args: never[]) => unknown, args: readonly unknown[]): unknown {
-  if (!isUnknownFunction(target)) throw new TypeError('runtime call target is not a function');
+function invokeRuntimeArguments<T>(target: (...args: never[]) => T, args: readonly unknown[]): T {
+  if (!isUnknownFunction<T>(target)) throw new TypeError('runtime call target is not a function');
 
   return target.call(undefined, ...args);
 }

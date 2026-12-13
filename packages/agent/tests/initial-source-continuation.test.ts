@@ -1948,14 +1948,19 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
       currentHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
       currentLease = workLease(afterExpiredRecovery.work);
 
-      const verifiers: readonly (() => unknown)[] = [
+      const verifiers: readonly (() => Promise<void> | boolean)[] = [
         () => Promise.resolve(),
         () => Promise.reject(new Error('fixture asynchronous verifier denial')),
         () => true,
       ];
 
       for (const verifier of verifiers) {
-        const malformedInput = {
+        const malformedInput: Omit<
+          Parameters<ReturnType<typeof hostStore>['renewActiveLocalLease']>[0],
+          'verifyCurrent'
+        > & {
+          verifyCurrent: () => Promise<void> | boolean;
+        } = {
           identity: f.identity,
           attempt: 1,
           nativeSessionHandle: currentLease.thread_id,
@@ -1964,10 +1969,9 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
           expectedLedger: afterExpiredRecovery.ledgerVersion,
           expectedJournal: afterExpiredRecovery.journalVersion,
           expectedMaintenanceGeneration: afterExpiredRecovery.maintenanceGeneration,
-          verifyCurrent: () => {},
+          verifyCurrent: verifier,
         };
 
-        Reflect.set(malformedInput, 'verifyCurrent', verifier);
         expect(() => hostStore(f).renewActiveLocalLease(malformedInput)).toThrow(/synchronously/);
         expect(continuationState(f)).toEqual(afterExpiredRecovery);
       }

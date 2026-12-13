@@ -17,6 +17,7 @@ import { HostStateStore } from '../src/host-state.ts';
 import { MastraSessionLedger } from '../src/orchestration/persistent-session-handoff.ts';
 import { parseSessionBridgeRequest } from '../src/orchestration/mastra-session-bridge.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   createPrewriterPreparationObservation,
   runSourcePrewriterPublicActions,
@@ -135,7 +136,10 @@ function readWork(value: unknown): WorkProjection {
   };
 }
 
-function rowValue(rows: readonly { readonly kind: string; readonly value: unknown }[], kind: string): unknown {
+function rowValue(
+  rows: readonly { readonly kind: string; readonly value: CanonicalJsonValue }[],
+  kind: string,
+): CanonicalJsonValue {
   const row = rows.find((candidate) => candidate.kind === kind);
 
   if (row === undefined) throw new Error(`Host state row ${kind} is missing`);
@@ -437,7 +441,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
     expect(prepared.status, prepared.stderr).toBe(0);
     const dbPath = path.join(root, '.agent', 'work', 'session-handoff.v1.sqlite');
 
-    const rows = (): Array<{ readonly kind: string; readonly value: unknown }> => {
+    const rows = (): Array<{ readonly kind: string; readonly value: CanonicalJsonValue }> => {
       const db = new Database(dbPath, { readonly: true });
 
       try {
@@ -445,7 +449,8 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
           .query<HostStateRow, []>('SELECT kind,payload FROM agent_host_state')
           .all()
           .map((row) => {
-            const value: unknown = JSON.parse(row.payload);
+            const parsed: unknown = JSON.parse(row.payload);
+            const value = structuredJsonValue(parsed);
 
             return { kind: row.kind, value };
           });

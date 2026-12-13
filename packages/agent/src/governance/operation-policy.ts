@@ -1,4 +1,5 @@
 import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 
 interface PolicyRuleResult {
   readonly ruleId: string;
@@ -33,10 +34,10 @@ export interface OperationPolicy {
 
 type OperationToolPolicy = OperationPolicy['tools'][string];
 
-function parseJsonValue(raw: string): unknown {
+function parseJsonValue(raw: string): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(raw);
 
-  return parsed;
+  return structuredJsonValue(parsed);
 }
 
 function parseJsonRecord(value: unknown): Record<string, unknown> {

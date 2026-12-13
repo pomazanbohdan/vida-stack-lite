@@ -1,7 +1,8 @@
 import { spyOn } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ValidateFunction } from 'ajv';
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isAjvCompileFunction(value: unknown): value is (...args: unknown[]) => ValidateFunction {
   return typeof value === 'function';
 }
 
@@ -21,7 +22,7 @@ export function observeAjvCompiles(select: (schema: unknown) => boolean) {
 
         if (select(schema)) schemas.push(schema);
 
-        if (!isUnknownFunction(target)) throw Error('Ajv compile method is unavailable');
+        if (!isAjvCompileFunction(target)) throw Error('Ajv compile method is unavailable');
 
         if (!isUnknownArray(args)) throw Error('Ajv compile arguments are unavailable');
         const compiled: unknown = target.call(receiver, ...args);
