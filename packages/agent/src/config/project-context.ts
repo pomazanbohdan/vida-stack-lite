@@ -112,11 +112,11 @@ export interface PathProfileResolutionOptions {
   readonly processing_scope?: ProcessingScope;
   readonly repository_id?: string;
   readonly project_id?: string;
-  readonly trusted_override?: TrustedPathProfileOverride | undefined;
+  readonly trusted_override?: TrustedPathProfileOverrideInput | undefined;
 }
 
 export interface ProjectSetContextOptions {
-  readonly trusted_overrides?: Readonly<Record<string, TrustedPathProfileOverride | undefined>>;
+  readonly trusted_overrides?: Readonly<Record<string, TrustedPathProfileOverrideInput | undefined>>;
 }
 
 /**
@@ -148,11 +148,24 @@ export interface ProjectPathMembership {
   readonly specificity: number;
 }
 
-const PATH_KEYS = PATH_PROFILE_KEYS;
+const PATH_KEYS: readonly PathProfileKey[] = Object.freeze([...PATH_PROFILE_KEYS]);
 const HARD_LINK_CHECK_KINDS = new Set(['file', 'file-parent']);
 const TRUSTED_PROJECT_CONTEXTS = new WeakSet<object>();
-const TRUSTED_PATH_PROFILE_OVERRIDES = new WeakSet<object>();
+const TRUSTED_PATH_PROFILE_OVERRIDES = new WeakMap<object, PathProfileOverridePayload>();
 const TRUSTED_PATH_PROFILES = new WeakSet<object>();
+const testTrustedPathProfileOverride = Symbol('testTrustedPathProfileOverride');
+
+interface TestTrustedPathProfileOverride {
+  readonly [testTrustedPathProfileOverride]: true;
+}
+
+interface PathProfileOverridePayload {
+  readonly schema?: unknown;
+  readonly scope_id?: unknown;
+  readonly paths?: unknown;
+}
+
+type TrustedPathProfileOverrideInput = TrustedPathProfileOverride | TestTrustedPathProfileOverride;
 
 type AncestorState = { readonly current: string };
 
@@ -166,6 +179,21 @@ function all(...conditions: readonly boolean[]): boolean {
 
 function any(...conditions: readonly boolean[]): boolean {
   return conditions.some(Boolean);
+}
+
+function mapPathProfileKeys<T>(create: (key: PathProfileKey) => T): Record<PathProfileKey, T> {
+  const record: Partial<Record<PathProfileKey, T>> = {};
+  PATH_KEYS.forEach((key) => {
+    record[key] = create(key);
+  });
+
+  if (!hasEveryPathProfileKey(record)) failPath('path profile record is incomplete');
+
+  return record;
+}
+
+function hasEveryPathProfileKey<T>(value: Partial<Record<PathProfileKey, T>>): value is Record<PathProfileKey, T> {
+  return PATH_KEYS.every((key) => Object.hasOwn(value, key));
 }
 
 function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T {
@@ -432,25 +460,40 @@ function enforce(condition: boolean, message: string): void {
 }
 
 function issueTrustedPathProfileOverride(input: TrustedPathProfileOverride): TrustedPathProfileOverride {
-  const issuedOverride = freezeJsonValue(input) as TrustedPathProfileOverride;
-  TRUSTED_PATH_PROFILE_OVERRIDES.add(issuedOverride as object);
+  const issuedOverride = freezeJsonValue(input);
+  TRUSTED_PATH_PROFILE_OVERRIDES.set(issuedOverride, issuedOverride);
 
   return issuedOverride;
 }
 
 /** @internal Test-only capability issuer; never re-export from the package root. */
-export function issueTestTrustedPathProfileOverride(input: unknown): TrustedPathProfileOverride {
-  enforce(objectLike(input), 'trusted path override must be an object');
+export function issueTestTrustedPathProfileOverride(input: unknown): TestTrustedPathProfileOverride {
+  if (!objectLike(input)) failPath('trusted path override must be an object');
 
-  return issueTrustedPathProfileOverride(input as TrustedPathProfileOverride);
+  const issuedOverride = Object.freeze<TestTrustedPathProfileOverride>({ [testTrustedPathProfileOverride]: true });
+  TRUSTED_PATH_PROFILE_OVERRIDES.set(issuedOverride, freezeJsonValue(input));
+
+  return issuedOverride;
 }
 
-function objectLike(value: unknown): value is object {
+function objectLike(value: unknown): value is PathProfileOverridePayload {
   return all(typeof value === 'object', value !== null, !Array.isArray(value));
 }
 
+function isPathProfileKey(value: string): value is PathProfileKey {
+  return PATH_KEYS.some((key) => key === value);
+}
+
 function issued(value: unknown, registry: WeakSet<object>): boolean {
-  return registry.has(value as object);
+  return objectLike(value) && registry.has(value);
+}
+
+function isIssuedPathProfile(value: unknown): value is ResolvedPathProfile {
+  return issued(value, TRUSTED_PATH_PROFILES);
+}
+
+function isIssuedProjectContext(value: unknown): value is ProjectContext {
+  return issued(value, TRUSTED_PROJECT_CONTEXTS);
 }
 
 export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
@@ -463,8 +506,8 @@ export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
 }
 
 function normalizeRelativePath(value: unknown, label: string): string {
-  enforce(typeof value === 'string' && value.length > 0, label + ' must be a non-empty relative path');
-  const relative = value as string;
+  if (typeof value !== 'string' || value.length === 0) failPath(label + ' must be a non-empty relative path');
+  const relative = value;
   enforce(
     !any(/\p{Cc}/u.test(relative), /[<>"|?*]/.test(relative), path.isAbsolute(relative), relative.includes('\\')),
     label + ' is not a safe repository-relative path',
@@ -537,7 +580,7 @@ function validatePresentTarget(
   kind: 'directory' | 'file' | 'file-parent',
   label: string,
   stat: BigIntStats,
-): { readonly resolved: string; readonly identity: string } {
+) {
   enforce(
     choose(
       kind === 'directory',
@@ -600,9 +643,9 @@ function pathConfigurationHash(config: AgentRuntimeConfig): string {
 }
 
 function identity(value: unknown, label: string): string {
-  enforce(all(typeof value === 'string', /^[a-z0-9][a-z0-9-]{0,63}$/.test(value as string)), label + ' is invalid');
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) failPath(label + ' is invalid');
 
-  return value as string;
+  return value;
 }
 
 function assignPath(
@@ -624,37 +667,33 @@ function applyOverrides(
   layer: PathProfileLayer,
   pointer: string,
 ): void {
-  enforce(any(override === undefined, objectLike(override)), pointer + ' must be an object');
-  Object.entries(
-    choose(
-      override === undefined,
-      () => ({}),
-      () => override,
-    ) as Record<string, unknown>,
-  ).forEach(([key, value]) => {
-    enforce(
-      all(key !== 'repository_root', PATH_KEYS.includes(key as PathProfileKey)),
-      pointer + ' contains an unknown path key: ' + key,
-    );
-    assignPath(values, provenance, key as PathProfileKey, value, layer, pointer + '.' + key);
+  if (override === undefined) return;
+
+  if (!objectLike(override)) failPath(pointer + ' must be an object');
+  Object.entries(override).forEach(([key, value]) => {
+    if (key === 'repository_root' || !isPathProfileKey(key))
+      failPath(pointer + ' contains an unknown path key: ' + key);
+    assignPath(values, provenance, key, value, layer, pointer + '.' + key);
   });
 }
 
 function applyTrustedOverride(
   values: Record<PathProfileKey, string>,
   provenance: Record<PathProfileKey, PathProfileProvenance>,
-  override: TrustedPathProfileOverride | undefined,
+  override: TrustedPathProfileOverrideInput | undefined,
   scope: string,
 ): void {
-  choose(override === undefined, noop, () => {
-    const trusted = override as TrustedPathProfileOverride;
-    enforce(TRUSTED_PATH_PROFILE_OVERRIDES.has(trusted as object), 'trusted path override capability is invalid');
-    enforce(
-      all(trusted.schema === 'TrustedPathProfileOverride/v1', trusted.scope_id === scope),
-      'trusted path override is not bound to the selected scope',
-    );
-    applyOverrides(values, provenance, trusted.paths, 'trusted-override', '$trusted_override.paths');
-  });
+  if (override === undefined) return;
+
+  const payload = TRUSTED_PATH_PROFILE_OVERRIDES.get(override);
+
+  if (payload === undefined) failPath('trusted path override capability is invalid');
+
+  enforce(
+    all(payload.schema === 'TrustedPathProfileOverride/v1', payload.scope_id === scope),
+    'trusted path override is not bound to the selected scope',
+  );
+  applyOverrides(values, provenance, payload.paths, 'trusted-override', '$trusted_override.paths');
 }
 
 function applyProjectFields(
@@ -804,11 +843,8 @@ function resolvePathProfileFromCurrentConfig(
   config: AgentRuntimeConfig,
   options: PathProfileResolutionOptions,
 ): ResolvedPathProfile {
-  const processingScope = choose(
-    options.processing_scope === undefined,
-    () => config.paths.processing_scope,
-    () => options.processing_scope!,
-  );
+  const processingScope =
+    options.processing_scope === undefined ? config.paths.processing_scope : options.processing_scope;
 
   enforce(['whole_repository', 'selected_project'].includes(processingScope), 'processing_scope is invalid');
   enforce(
@@ -818,27 +854,32 @@ function resolvePathProfileFromCurrentConfig(
     ),
     'whole_repository scope cannot include project identity',
   );
-  const values = {} as Record<PathProfileKey, string>;
-  const provenance = {} as Record<PathProfileKey, PathProfileProvenance>;
-  PATH_KEYS.forEach((key) =>
-    assignPath(values, provenance, key, config.paths.defaults[key], 'root-config', '$.paths.defaults.' + key),
+
+  const values = mapPathProfileKeys((key) =>
+    normalizeRelativePath(config.paths.defaults[key], '$.paths.defaults.' + key),
   );
+
+  const provenance = mapPathProfileKeys<PathProfileProvenance>((key) => ({
+    layer: 'root-config',
+    pointer: '$.paths.defaults.' + key,
+  }));
+
   const selected = selectProject(config, processingScope, options, values, provenance);
   const scope = scopeId(config, processingScope, selected.repositoryId, selected.projectId);
   applyTrustedOverride(values, provenance, options.trusted_override, scope);
-  const resolved = {} as Record<PathProfileKey, string>;
-  const identities = {} as Record<PathProfileKey, string | null>;
-  PATH_KEYS.forEach((key) => {
+
+  const checkedPaths = mapPathProfileKeys((key) => {
     const required = any(
       key === 'documentation_policy_path',
       key === 'documentation_map_path',
       key === 'documentation_index_path',
     );
 
-    const checked = validatePathTarget(root, values[key], expectedType(key), required, 'path ' + key);
-    resolved[key] = checked.resolved;
-    identities[key] = checked.identity;
+    return validatePathTarget(root, values[key], expectedType(key), required, 'path ' + key);
   });
+
+  const resolved = mapPathProfileKeys((key) => checkedPaths[key].resolved);
+  const identities = mapPathProfileKeys((key) => checkedPaths[key].identity);
   const registryHash = [null, projectCatalogDigest(config)][Number(config.paths.repository_mode === 'monorepo')]!;
   const pathConfigHash = pathConfigurationHash(config);
 
@@ -878,7 +919,11 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
   const base = choose<PathProfileResolutionOptions>(
     profile.processing_scope === 'selected_project',
     () => {
-      const [repositoryPart, projectId] = profile.scope_id.split('/project:') as [string, string];
+      const [repositoryPart, projectId] = profile.scope_id.split('/project:');
+
+      if (repositoryPart === undefined) failPath('repository id is invalid');
+
+      if (projectId === undefined) failPath('project id is invalid');
 
       return {
         processing_scope: profile.processing_scope,
@@ -889,7 +934,7 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
     () => ({ processing_scope: 'whole_repository' as const }),
   );
 
-  const trustedPaths = {} as PathProfileOverride;
+  const trustedPaths: PathProfileOverride = {};
   PATH_KEYS.filter(
     (key): key is Exclude<PathProfileKey, 'repository_root'> =>
       key !== 'repository_root' && profile.provenance[key].layer === 'trusted-override',
@@ -912,8 +957,8 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
 }
 
 export function validateResolvedPathProfile(input: unknown, trustedRepositoryRoot: string): ResolvedPathProfile {
-  enforce(issued(input, TRUSTED_PATH_PROFILES), 'resolved path profile must be issued by resolvePathProfile');
-  const profile = input as ResolvedPathProfile;
+  if (!isIssuedPathProfile(input)) failPath('resolved path profile must be issued by resolvePathProfile');
+  const profile = input;
   const root = requireAbsoluteRepositoryRoot(trustedRepositoryRoot);
   enforce(profile.repository_root === root, 'resolved path profile identity is invalid');
   const config = loadRuntimeConfig(root);
@@ -928,8 +973,8 @@ function validateResolvedPathProfileAgainstConfig(
   root: string,
   config: AgentRuntimeConfig,
 ): ResolvedPathProfile {
-  enforce(issued(input, TRUSTED_PATH_PROFILES), 'resolved path profile must be issued by resolvePathProfile');
-  const profile = input as ResolvedPathProfile;
+  if (!isIssuedPathProfile(input)) failPath('resolved path profile must be issued by resolvePathProfile');
+  const profile = input;
   enforce(profile.repository_root === root, 'resolved path profile identity is invalid');
   enforce(profile.path_config_hash === pathConfigurationHash(config), 'resolved path profile config is stale');
   const expected = resolvePathProfileFromCurrentConfig(root, config, selectedProfileOptions(profile));
@@ -1149,9 +1194,9 @@ export function validateProjectContextBinding(value: unknown, trustedRepositoryR
 }
 
 function issuedProjectContext(value: unknown): ProjectContext {
-  enforce(issued(value, TRUSTED_PROJECT_CONTEXTS), 'project context must be issued by loadProjectSetContext');
+  if (!isIssuedProjectContext(value)) failPath('project context must be issued by loadProjectSetContext');
 
-  return value as ProjectContext;
+  return value;
 }
 
 function validateProjectContextBindingAgainstConfig(

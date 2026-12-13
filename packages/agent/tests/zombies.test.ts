@@ -431,7 +431,7 @@ describe('machine-checked public export ZOMBIES matrix', () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
     expect(() => runtime.assertCanonicalJsonValue(cycle)).toThrow();
-    const untrustedHost: unknown = {};
+    const untrustedHost = {};
 
     const createKernel: unknown = runtime.createRuntimeKernel;
 

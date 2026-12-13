@@ -550,7 +550,7 @@ describe('project context path boundary', () => {
   test('rejects unissued caller path overrides', () => {
     ensureBoundaryFixture();
 
-    const forged: unknown = {
+    const forged = {
       schema: 'TrustedPathProfileOverride/v1',
       scope_id: binding(project, projectId).path_profile.scope_id,
       paths: { work_root: 'agent-runtime-new' },

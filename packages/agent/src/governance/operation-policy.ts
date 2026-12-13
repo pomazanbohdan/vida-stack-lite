@@ -131,7 +131,7 @@ export class PolicySession {
     this.#failures = success ? 0 : this.#failures + 1;
   }
   async batchGetCounters(options?: { readonly includeTool?: string }): Promise<Record<string, number>> {
-    const result: Record<string, number> = {
+    const result = {
       attempts: this.#attempts,
       execs: this.#executions,
       consec_fail: this.#failures,

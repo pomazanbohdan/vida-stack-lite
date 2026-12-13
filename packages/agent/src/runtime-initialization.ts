@@ -60,10 +60,7 @@ export function readRuntimeInitializationAuthority(
 }
 
 /** Retain the exact receipt bytes used to validate initialization authority. */
-export function captureRuntimeInitializationAuthority(
-  repositoryRoot: string,
-  config: AgentRuntimeConfig,
-): { readonly authority: RuntimeInitializationAuthority; readonly bytes: Buffer } {
+export function captureRuntimeInitializationAuthority(repositoryRoot: string, config: AgentRuntimeConfig) {
   const root = canonicalRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
   assertLoadedRuntimeConfig(config, root);
@@ -75,37 +72,35 @@ export function captureRuntimeInitializationAuthority(
   if (selected === LEGACY_RUNTIME_CONFIGURATION_PATH) {
     const { receipt, bytes } = readRuntimeInitializationReceipt(access);
 
-    return {
-      bytes,
-      authority: {
-        format: 'RuntimeInitialization/v1',
-        receipt,
-        binding: {
-          repository_id: receipt.repository_id,
-          project_ids: receipt.project_ids,
-          workspace_id: receipt.workspace_id,
-          config_digest: receipt.config_digest,
-          integrations_digest: receipt.integrations_digest,
-        },
-      },
-    };
-  }
-
-  const { receipt, bytes } = readProjectInitializationReceipt(access);
-
-  return {
-    bytes,
-    authority: {
-      format: 'RuntimeInitialization/v2',
+    const authority: RuntimeInitializationAuthority = {
+      format: 'RuntimeInitialization/v1',
       receipt,
       binding: {
         repository_id: receipt.repository_id,
         project_ids: receipt.project_ids,
         workspace_id: receipt.workspace_id,
-        config_digest: receipt.current_config_digest,
+        config_digest: receipt.config_digest,
+        integrations_digest: receipt.integrations_digest,
       },
+    };
+
+    return { bytes, authority };
+  }
+
+  const { receipt, bytes } = readProjectInitializationReceipt(access);
+
+  const authority: RuntimeInitializationAuthority = {
+    format: 'RuntimeInitialization/v2',
+    receipt,
+    binding: {
+      repository_id: receipt.repository_id,
+      project_ids: receipt.project_ids,
+      workspace_id: receipt.workspace_id,
+      config_digest: receipt.current_config_digest,
     },
   };
+
+  return { bytes, authority };
 }
 
 export class RuntimeInitializationBindingError extends Error {

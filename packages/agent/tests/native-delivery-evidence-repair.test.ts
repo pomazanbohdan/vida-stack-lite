@@ -186,7 +186,7 @@ async function inspectRepair(root: string): Promise<RepairInspection> {
   return { status: result.status, blockers };
 }
 
-function treeSnapshot(directory: string): { files: Array<[string, string]>; directories: string[] } {
+function treeSnapshot(directory: string) {
   const files: Array<[string, string]> = [];
   const directories: string[] = [];
 

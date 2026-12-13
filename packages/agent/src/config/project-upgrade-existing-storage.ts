@@ -135,7 +135,7 @@ type SchemaObject = { type: string; name: string; table_name: string; sql: strin
 
 type SqlValue = null | string | number | bigint | Uint8Array;
 
-function requireMerge(ok: unknown, message: string): asserts ok {
+function requireMerge(ok: boolean, message: string): asserts ok {
   if (!ok) throw new Error('Existing storage merge: ' + message);
 }
 
@@ -143,7 +143,7 @@ function quoteSqlIdentifier(value: string): string {
   return '"' + value.replaceAll('"', '""') + '"';
 }
 
-function canonicalIntegerValue(value: number | bigint): { integer_decimal: string } {
+function canonicalIntegerValue(value: number | bigint) {
   requireMerge(typeof value === 'bigint' || Number.isSafeInteger(value), 'SQLite integer is not safely representable');
 
   return { integer_decimal: BigInt(value).toString() };

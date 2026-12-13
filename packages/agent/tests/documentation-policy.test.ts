@@ -78,8 +78,8 @@ test('enforces the exact v1 schema, field types and source binding', () => {
   expect(() => validateDocumentationPolicy({ ...valid, canonical_roots: ['docs', 'docs'] }, valid.source_path)).toThrow(
     'schema invalid',
   );
-  const missing: Record<string, unknown> = { ...valid };
-  delete missing.owner;
+  const missing = { ...valid };
+  Reflect.deleteProperty(missing, 'owner');
   expect(() => validateDocumentationPolicy(missing, valid.source_path)).toThrow('schema invalid');
   expect(() => validateDocumentationPolicy(valid, 'docs/OTHER.md')).toThrow('source path differs');
   expect(() => validateDocumentationPolicy(valid, '../docs/SPEC.md')).toThrow('documentation path is not safe');

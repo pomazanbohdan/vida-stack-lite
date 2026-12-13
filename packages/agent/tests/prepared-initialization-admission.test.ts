@@ -39,10 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function preparedIntentReceipt(intent: string): {
-  provenance: string;
-  templates: Array<{ output: string; output_sha256: string }>;
-} {
+function preparedIntentReceipt(intent: string) {
   const parsed: unknown = JSON.parse(intent);
 
   if (!isRecord(parsed) || typeof parsed.provenance !== 'string' || !Array.isArray(parsed.templates))

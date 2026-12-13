@@ -216,7 +216,7 @@ export function validateRuntimeAssuranceContext(value: unknown): RuntimeAssuranc
 }
 
 /** A bounded status projection; validation keeps its digest and authority tied to the full context. */
-export function compactRuntimeAssuranceContext(value: unknown): JsonObject {
+export function compactRuntimeAssuranceContext(value: unknown) {
   const context = validateRuntimeAssuranceContext(value);
 
   return {

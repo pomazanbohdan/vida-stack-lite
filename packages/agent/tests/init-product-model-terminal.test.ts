@@ -128,7 +128,7 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
     });
 
     try {
-      let draft: unknown;
+      let draft;
 
       if (kind === 'invalid catalog') {
         const current = model();
@@ -143,7 +143,7 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
         draft = { ...model(), projects: [] };
       }
 
-      const setupInput: { model?: unknown; projectRoot?: string; reconcile?: boolean } = {};
+      const setupInput = {};
 
       if (draft !== undefined) Object.assign(setupInput, { model: draft });
 
@@ -241,7 +241,7 @@ test.each(['allowed_children', 'mode', 'both'] as const)(
 
     if (hierarchy?.mode !== 'custom') throw Error('Fixture must supply a custom hierarchy');
 
-    const initial: { mode?: typeof hierarchy.mode; allowed_children?: typeof hierarchy.allowed_children } = {};
+    const initial = {};
 
     if (missingField === 'allowed_children') Object.assign(initial, { mode: hierarchy.mode });
 

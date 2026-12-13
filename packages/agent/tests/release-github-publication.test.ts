@@ -1742,7 +1742,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
           return new Response(null, { status: 302, headers: { location: storageUrl } });
         storageCalls++;
 
-        const responseHeaders: Record<string, string> = { 'content-range': entry.contentRange };
+        const responseHeaders = { 'content-range': entry.contentRange };
 
         if (entry.encoding !== null) Object.assign(responseHeaders, { 'content-encoding': entry.encoding });
 

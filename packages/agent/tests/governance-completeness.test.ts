@@ -189,7 +189,7 @@ async function expectGovernanceDenied(promise: Promise<unknown>): Promise<void> 
   expect(isGovernanceDenied(error)).toBe(true);
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 
@@ -294,7 +294,7 @@ describe('governed write completeness', () => {
       'tool:never-executed': 0,
     });
 
-    const validationFailure: unknown = 'write arguments are malformed';
+    const validationFailure = 'write arguments are malformed';
 
     const writeValidation = new OperationPolicyGuard(
       {

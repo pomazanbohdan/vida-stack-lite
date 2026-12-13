@@ -68,7 +68,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
+function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 
@@ -129,7 +129,7 @@ afterEach(() => {
   temporaryRoots.clear();
 });
 
-function fixture(): { root: string; pin: string } {
+function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'runtime-bun-pin-'));
   temporaryRoots.add(root);
   const pin = expectReturned(() => readPin());

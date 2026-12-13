@@ -145,7 +145,7 @@ function requiredOption(values: Record<string, string>, key: string): string {
 
 const planFile = (repairId: string): string => `.agent/work/${repairId}/read-only-dispatch-plan.v1.json`;
 
-function argsObject(args: string[]): Record<string, string> {
+function argsObject(args: string[]) {
   requireCommand(args.length % 2 === 0, 'read-only dispatch arguments must be paired');
   const values: Record<string, string> = {};
 
@@ -218,13 +218,7 @@ function writePlan(root: string, repairId: string, plan: ReadOnlyDispatchPlan): 
 }
 
 /** Sole public reconcile-artifacts CLI branch; this prepares provenance, not native dispatch. */
-export function runReadOnlyDispatchRepair(args: string[]): {
-  status: 'planned' | 'repairable_current_v1' | 'prepared';
-  repair_id: string;
-  plan_digest: string;
-  old_issue_outcome: 'unknown';
-  new_dispatch_generation: 1;
-} {
+export function runReadOnlyDispatchRepair(args: string[]) {
   const values = argsObject(args);
   const root = requiredOption(values, '--project-root');
   const mode = requiredOption(values, '--mode');

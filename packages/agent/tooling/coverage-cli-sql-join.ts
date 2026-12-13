@@ -204,11 +204,7 @@ function storedRowsFor(rows: DecodedRow[], key: (row: DecodedRow) => boolean, la
   return latest;
 }
 
-function assertHostIdentity(
-  raw: RecordValue,
-  root: string,
-  connections: Map<string, RecordValue>,
-): { physical: string; connectionIds: Set<string> } {
+function assertHostIdentity(raw: RecordValue, root: string, connections: Map<string, RecordValue>) {
   assert(Array.isArray(raw.host_opens) && raw.host_opens.length === 2, 'exactly two Host open witnesses required');
   const identities = new Set<string>();
   const connectionIds = new Set<string>();

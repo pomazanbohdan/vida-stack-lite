@@ -3,7 +3,11 @@ import { lstatSync } from 'node:fs';
 import type { Database } from 'bun:sqlite';
 import path from 'node:path';
 import { canonicalJsonDigest, freezeJsonValue } from '../src/contracts/public-ingress.js';
-import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../src/contracts/canonical-json-core.js';
+import {
+  canonicalJsonImageWithNodeLimit,
+  isPlainRecord,
+  MAX_CANONICAL_NODES,
+} from '../src/contracts/canonical-json-core.js';
 import {
   HostStateStore,
   type MaintenanceFenceBinding,
@@ -100,29 +104,46 @@ export interface ConsumerCleanInitializationInspection {
   readonly expectedState: ConsumerCleanInitializationExpectedState;
 }
 
-function requireOperation(condition: unknown, message: string): asserts condition {
+function requireOperation(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(label + ': ' + message);
 }
 
+function isOperationIdTemplate(value: string): value is `${string}-${string}-${string}-${string}-${string}` {
+  return operationIdPattern.test(value);
+}
+
 function captureRequest(value: unknown): CleanInitializationRequest {
-  const image = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image as Record<string, unknown>;
+  const image: unknown = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image;
+  const projectRootValue: unknown = isPlainRecord(image) ? image.projectRoot : undefined;
+  const repositoryValue: unknown = isPlainRecord(image) ? image.repository : undefined;
+  const projectMappingsValue: unknown = isPlainRecord(image) ? image.projectMappings : undefined;
+  const executorModelValue: unknown = isPlainRecord(image) ? image.executorModel : undefined;
+
   requireOperation(
-    image !== null &&
-      typeof image === 'object' &&
-      !Array.isArray(image) &&
+    isPlainRecord(image) &&
       Object.keys(image).every((key) =>
         ['projectRoot', 'repository', 'projectMappings', 'executorModel'].includes(key),
       ) &&
-      typeof image.projectRoot === 'string' &&
-      typeof image.repository === 'string' &&
-      Array.isArray(image.projectMappings) &&
-      image.projectMappings.every((mapping) => typeof mapping === 'string') &&
-      (image.executorModel === undefined ||
-        (typeof image.executorModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(image.executorModel))),
+      typeof projectRootValue === 'string' &&
+      typeof repositoryValue === 'string' &&
+      Array.isArray(projectMappingsValue) &&
+      projectMappingsValue.every((mapping) => typeof mapping === 'string') &&
+      (executorModelValue === undefined ||
+        (typeof executorModelValue === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModelValue))),
     'request shape is invalid',
   );
 
-  return freezeJsonValue(image) as CleanInitializationRequest;
+  const request: CleanInitializationRequest = {
+    projectRoot: typeof projectRootValue === 'string' ? projectRootValue : '',
+    repository: typeof repositoryValue === 'string' ? repositoryValue : '',
+    projectMappings: Array.isArray(projectMappingsValue)
+      ? projectMappingsValue.filter((mapping): mapping is string => typeof mapping === 'string')
+      : [],
+  };
+
+  return freezeJsonValue(
+    typeof executorModelValue === 'string' ? { ...request, executorModel: executorModelValue } : request,
+  );
 }
 
 function canonicalBytes(operation: ConsumerCleanInitializationOperationV2): Buffer {
@@ -323,7 +344,7 @@ function assertCurrentOperation(
   root: string,
   operation: ConsumerCleanInitializationOperationV2,
   expectedBytes?: Uint8Array,
-): { readonly config: AgentRuntimeConfig; readonly mappings: readonly { id: string; root: string }[] } {
+) {
   requireOperation(path.isAbsolute(root) && path.resolve(root) === root, 'repository root must be canonical');
   requireOperation(canonicalRepositoryRoot(root) === root, 'repository root is not the captured physical root');
   const access = requireSafeRepositoryAccess(root);
@@ -381,7 +402,7 @@ function projectMappingTuples(
   config: AgentRuntimeConfig,
   mappings: readonly { id: string; root: string }[],
   operation: ConsumerCleanInitializationOperationV2,
-): { readonly projectIds: string[]; readonly tuples: readonly (readonly [string, string, string])[] } {
+) {
   const access = requireSafeRepositoryAccess(root);
   const mappingById = new Map(mappings.map((entry) => [entry.id, entry.root]));
 
@@ -415,8 +436,8 @@ function maintenanceBinding(
 ): MaintenanceFenceBinding {
   const { projectIds, tuples } = projectMappingTuples(root, config, mappings, operation);
 
-  const binding = {
-    schema: 'MaintenanceFenceBinding/v1' as const,
+  const binding: MaintenanceFenceBinding = {
+    schema: 'MaintenanceFenceBinding/v1',
     project_ids: projectIds,
     operation_id: operation.operation_id,
     manifest_digest: operation.binding,
@@ -443,7 +464,7 @@ function maintenanceBinding(
     bundle_digest: canonicalJsonDigest(operation.runtime),
   };
 
-  return freezeJsonValue(binding) as MaintenanceFenceBinding;
+  return freezeJsonValue(binding);
 }
 
 /** Cooperative recovery material only; native Host state remains the authorization boundary. */
@@ -522,12 +543,7 @@ function acquireFence(
   pendingBytes: Uint8Array,
   config: AgentRuntimeConfig,
   mappings: readonly { id: string; root: string }[],
-): {
-  readonly receipt: MaintenanceFenceReceipt;
-  readonly host: Database;
-  readonly hostRelative: string;
-  readonly workflowRelative: string;
-} {
+) {
   const binding = maintenanceBinding(root, operation, config, mappings);
   const token = recoveryToken(operation);
   const hostRelative = sessionHandoffDatabaseRelativePath(config);
@@ -677,24 +693,26 @@ export async function publishReviewedConsumerCleanInitialization(input: {
   readonly expectedState: ConsumerCleanInitializationExpectedState;
   readonly authorization: ConsumerCleanInitializationAuthorization;
 }): Promise<ConsumerCleanInitializationInspection> {
-  const request = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image as typeof input;
+  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
+  const operationValue: unknown = isPlainRecord(image) ? image.operation : undefined;
+  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
+  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
+
   requireOperation(
-    request !== null &&
-      typeof request === 'object' &&
-      Object.keys(request).length === 3 &&
-      request.expectedState !== null &&
-      typeof request.expectedState === 'object' &&
-      Object.keys(request.expectedState).length === 1 &&
-      request.expectedState.pending_sha256 === null &&
-      request.authorization !== null &&
-      typeof request.authorization === 'object' &&
-      Object.keys(request.authorization).length === 3 &&
-      request.authorization.action === 'apply' &&
-      request.operation?.operation_id === request.authorization.operation_id &&
-      request.operation?.binding === request.authorization.plan_binding,
+    isPlainRecord(image) &&
+      Object.keys(image).length === 3 &&
+      isPlainRecord(expectedStateValue) &&
+      Object.keys(expectedStateValue).length === 1 &&
+      expectedStateValue.pending_sha256 === null &&
+      isPlainRecord(authorizationValue) &&
+      Object.keys(authorizationValue).length === 3 &&
+      authorizationValue.action === 'apply' &&
+      isPlainRecord(operationValue) &&
+      operationValue.operation_id === authorizationValue.operation_id &&
+      operationValue.binding === authorizationValue.plan_binding,
     'reviewed plan authorization or expected state is invalid',
   );
-  const operation = validateCleanInitializationOperationV2(request.operation);
+  const operation = validateCleanInitializationOperationV2(operationValue);
   requireOperation(
     operationIdPattern.test(operation.operation_id) &&
       operation.phase === 'intent' &&
@@ -708,10 +726,8 @@ export async function publishReviewedConsumerCleanInitialization(input: {
     await withCleanInitializationPublicationLocks(proof, root, operation.workspace_id, async () => {
       requireOperation(readPending(root) === null, 'pending initialization state is not absent');
 
-      const current = captureConsumerCleanInitializationV2(
-        operation.request,
-        operation.operation_id as `${string}-${string}-${string}-${string}-${string}`,
-      );
+      if (!isOperationIdTemplate(operation.operation_id)) throw new Error(label + ': operation identity is invalid');
+      const current = captureConsumerCleanInitializationV2(operation.request, operation.operation_id);
 
       requireOperation(
         canonicalBytes(current).equals(canonicalBytes(operation)),
@@ -745,18 +761,26 @@ export async function withAcquiredConsumerCleanInitialization<T>(
   ) => Promise<T>,
 ): Promise<T> {
   const startedAt = performance.now();
-  const request = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image as AcquiredOperationInput;
+  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
+  const repositoryRootValue: unknown = isPlainRecord(image) ? image.repositoryRoot : undefined;
+  const operationIdValue: unknown = isPlainRecord(image) ? image.operationId : undefined;
+
   requireOperation(
-    request !== null &&
-      typeof request === 'object' &&
-      Object.keys(request).length === 2 &&
-      typeof request.repositoryRoot === 'string' &&
-      path.isAbsolute(request.repositoryRoot) &&
-      path.resolve(request.repositoryRoot) === request.repositoryRoot &&
-      typeof request.operationId === 'string' &&
-      operationIdPattern.test(request.operationId),
+    isPlainRecord(image) &&
+      Object.keys(image).length === 2 &&
+      typeof repositoryRootValue === 'string' &&
+      path.isAbsolute(repositoryRootValue) &&
+      path.resolve(repositoryRootValue) === repositoryRootValue &&
+      typeof operationIdValue === 'string' &&
+      operationIdPattern.test(operationIdValue),
     'acquisition request is invalid',
   );
+
+  const request: AcquiredOperationInput = {
+    repositoryRoot: typeof repositoryRootValue === 'string' ? repositoryRootValue : '',
+    operationId: typeof operationIdValue === 'string' ? operationIdValue : '',
+  };
+
   requireOperation(typeof operationCallback === 'function', 'callback is required');
   const pending = readPending(request.repositoryRoot);
   reportCleanInitializationPhase('acquire-pending-read', startedAt);
@@ -985,10 +1009,7 @@ function exactMoveObservation(
   root: string,
   operation: ConsumerCleanInitializationOperationV2,
   move: ConsumerCleanInitializationOperationV2['moves'][number],
-): {
-  readonly source: boolean;
-  readonly target: boolean;
-} {
+) {
   const source = pathEntryExists(root, move.source);
   const target = pathEntryExists(root, move.target);
 
@@ -1335,32 +1356,51 @@ function strictMutationRequest(
   value: unknown,
   action: ConsumerCleanInitializationAuthorization['action'],
 ): MutationInput {
-  const image = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image as MutationInput;
+  const image: unknown = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image;
+  const repositoryRootValue: unknown = isPlainRecord(image) ? image.repositoryRoot : undefined;
+  const operationIdValue: unknown = isPlainRecord(image) ? image.operationId : undefined;
+  const planBindingValue: unknown = isPlainRecord(image) ? image.planBinding : undefined;
+  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
+  const pendingSha256Value: unknown = isPlainRecord(expectedStateValue) ? expectedStateValue.pending_sha256 : undefined;
+  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
+
   requireOperation(
-    image !== null &&
-      typeof image === 'object' &&
+    isPlainRecord(image) &&
       Object.keys(image).length === 5 &&
-      typeof image.repositoryRoot === 'string' &&
-      path.isAbsolute(image.repositoryRoot) &&
-      path.resolve(image.repositoryRoot) === image.repositoryRoot &&
-      typeof image.operationId === 'string' &&
-      typeof image.planBinding === 'string' &&
-      /^[a-f0-9]{64}$/u.test(image.planBinding) &&
-      image.expectedState !== null &&
-      typeof image.expectedState === 'object' &&
-      Object.keys(image.expectedState).length === 1 &&
-      (image.expectedState.pending_sha256 === null || /^[a-f0-9]{64}$/u.test(image.expectedState.pending_sha256)) &&
-      ((action !== 'resume' && action !== 'retire') || image.expectedState.pending_sha256 !== null) &&
-      image.authorization !== null &&
-      typeof image.authorization === 'object' &&
-      Object.keys(image.authorization).length === 3 &&
-      image.authorization.action === action &&
-      image.authorization.operation_id === image.operationId &&
-      image.authorization.plan_binding === image.planBinding,
+      typeof repositoryRootValue === 'string' &&
+      path.isAbsolute(repositoryRootValue) &&
+      path.resolve(repositoryRootValue) === repositoryRootValue &&
+      typeof operationIdValue === 'string' &&
+      typeof planBindingValue === 'string' &&
+      /^[a-f0-9]{64}$/u.test(planBindingValue) &&
+      isPlainRecord(expectedStateValue) &&
+      Object.keys(expectedStateValue).length === 1 &&
+      (pendingSha256Value === null ||
+        (typeof pendingSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(pendingSha256Value))) &&
+      ((action !== 'resume' && action !== 'retire') || pendingSha256Value !== null) &&
+      isPlainRecord(authorizationValue) &&
+      Object.keys(authorizationValue).length === 3 &&
+      authorizationValue.action === action &&
+      authorizationValue.operation_id === operationIdValue &&
+      authorizationValue.plan_binding === planBindingValue,
     'mutation request, exact pending-byte token, or local consent is invalid',
   );
 
-  return image;
+  const mutationInput: MutationInput = {
+    repositoryRoot: typeof repositoryRootValue === 'string' ? repositoryRootValue : '',
+    operationId: typeof operationIdValue === 'string' ? operationIdValue : '',
+    planBinding: typeof planBindingValue === 'string' ? planBindingValue : '',
+    expectedState: {
+      pending_sha256: typeof pendingSha256Value === 'string' ? pendingSha256Value : null,
+    },
+    authorization: {
+      action,
+      operation_id: typeof operationIdValue === 'string' ? operationIdValue : '',
+      plan_binding: typeof planBindingValue === 'string' ? planBindingValue : '',
+    },
+  };
+
+  return mutationInput;
 }
 
 async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitializationInspection> {
@@ -1477,30 +1517,50 @@ export async function applyConsumerCleanInitialization(input: {
   readonly expectedState: ConsumerCleanInitializationExpectedState;
   readonly authorization: ConsumerCleanInitializationAuthorization;
 }): Promise<ConsumerCleanInitializationInspection> {
-  const image = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image as typeof input;
+  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
+  const operationValue: unknown = isPlainRecord(image) ? image.operation : undefined;
+  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
+  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
+
   requireOperation(
-    image !== null &&
-      typeof image === 'object' &&
+    isPlainRecord(image) &&
       Object.keys(image).length === 3 &&
-      image.expectedState !== null &&
-      typeof image.expectedState === 'object' &&
-      Object.keys(image.expectedState).length === 1 &&
-      image.expectedState.pending_sha256 === null &&
-      image.authorization !== null &&
-      typeof image.authorization === 'object' &&
-      Object.keys(image.authorization).length === 3 &&
-      image.authorization.action === 'apply' &&
-      image.authorization.operation_id === image.operation?.operation_id &&
-      image.authorization.plan_binding === image.operation?.binding,
+      isPlainRecord(expectedStateValue) &&
+      Object.keys(expectedStateValue).length === 1 &&
+      expectedStateValue.pending_sha256 === null &&
+      isPlainRecord(authorizationValue) &&
+      Object.keys(authorizationValue).length === 3 &&
+      authorizationValue.action === 'apply' &&
+      authorizationValue.operation_id === (isPlainRecord(operationValue) ? operationValue.operation_id : undefined) &&
+      authorizationValue.plan_binding === (isPlainRecord(operationValue) ? operationValue.binding : undefined),
     'apply authorization or expected state is invalid',
   );
-  const operation = validateCleanInitializationOperationV2(image.operation);
+  const operation = validateCleanInitializationOperationV2(operationValue);
+
+  const authorizationOperationIdValue: unknown = isPlainRecord(authorizationValue)
+    ? authorizationValue.operation_id
+    : undefined;
+
+  const authorizationPlanBindingValue: unknown = isPlainRecord(authorizationValue)
+    ? authorizationValue.plan_binding
+    : undefined;
+
+  const authorization: ConsumerCleanInitializationAuthorization = {
+    action: 'apply',
+    operation_id: typeof authorizationOperationIdValue === 'string' ? authorizationOperationIdValue : '',
+    plan_binding: typeof authorizationPlanBindingValue === 'string' ? authorizationPlanBindingValue : '',
+  };
+
   const repositoryRoot = operation.root;
   let inspection: ConsumerCleanInitializationInspection;
   const current = readPending(repositoryRoot);
 
   if (current === null) {
-    inspection = await publishReviewedConsumerCleanInitialization(image);
+    inspection = await publishReviewedConsumerCleanInitialization({
+      operation,
+      expectedState: { pending_sha256: null },
+      authorization,
+    });
   } else {
     requireOperation(
       current.bytes.equals(canonicalBytes(operation)),
@@ -1516,7 +1576,7 @@ export async function applyConsumerCleanInitialization(input: {
     operationId: operation.operation_id,
     planBinding: operation.binding,
     expectedState: inspection.expectedState,
-    authorization: image.authorization,
+    authorization,
   });
 }
 

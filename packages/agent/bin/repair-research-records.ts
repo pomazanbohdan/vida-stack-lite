@@ -311,7 +311,7 @@ function validateSourceRecord(
   return schema === 'ResearchResult/v1' ? validateResearchResult(value) : validateResearchSynthesis(value);
 }
 
-function configuredPaths(project: string, runtimeRoot: string): { research_records: string; changelog: string } {
+function configuredPaths(project: string, runtimeRoot: string) {
   const require = createRequire(path.join(path.resolve(runtimeRoot), 'package.json'));
   const yamlModule: unknown = require('yaml');
 
@@ -677,12 +677,7 @@ export function applyResearchSourceIdentityRepair({
   runtimeRoot?: string;
   resume?: boolean;
   onPhase?: (phase: string) => void;
-}): {
-  schema: 'VidaResearchSourceIdentityRepairResult/v1';
-  repair_id: string;
-  status: 'complete';
-  plan_digest: string;
-} {
+}) {
   const project = projectRoot(root);
   const workRoot = at(project, `.agent/work/${repairId}`);
   const plan = readResearchRepairPlan(path.join(workRoot, 'repair-plan.v1.json'));

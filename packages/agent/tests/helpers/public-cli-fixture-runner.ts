@@ -134,12 +134,12 @@ function makeTimingRecord(
   startedAt: string,
   elapsedMs: number,
   fixtureRoot: string,
-): Record<string, unknown> {
+) {
   const error = result.error;
   const spawnErrorCode = error !== undefined && 'code' in error && typeof error.code === 'string' ? error.code : null;
   const unknown = isUnknownSynchronousChild(result);
 
-  const timingRecord: Record<string, unknown> = {
+  const timingRecord = {
     schema: 'PrivatePublicCliFixtureTiming/v1',
     operation: operationFor(args),
     redacted_args: args.map((argument) => (argument.startsWith('--') ? argument : '<value>')),

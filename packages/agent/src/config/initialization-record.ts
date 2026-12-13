@@ -70,10 +70,7 @@ export function validateRuntimeInitializationReceipt(value: unknown, rawSchema: 
 }
 
 /** Read through the same containment boundary as configuration and retain exact CAS bytes. */
-export function readRuntimeInitializationReceipt(access: SafeRepositoryAccess): {
-  readonly receipt: RuntimeInitializationReceipt;
-  readonly bytes: Buffer;
-} {
+export function readRuntimeInitializationReceipt(access: SafeRepositoryAccess) {
   const bytes = access.readBytes(RUNTIME_INITIALIZATION_PATH, 'runtime initialization receipt');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(text);

@@ -86,7 +86,7 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
     return parsed;
   };
 
-  const markerIdentity = (value: unknown, label: string): { dev: string; ino: string } => {
+  const markerIdentity = (value: unknown, label: string) => {
     if (!isRecord(value) || typeof value.dev !== 'string' || typeof value.ino !== 'string')
       throw new Error('lock protocol marker identity is malformed: ' + label);
 
@@ -569,7 +569,7 @@ function interleaveAfterRealRename(
   target: RenameTarget,
   beforeRename: (quarantineName: string) => void,
   afterRename: (quarantineName: string) => void,
-): { readonly restore: () => void; readonly quarantineNames: () => readonly string[] } {
+) {
   const original = binding.renameNoReplace;
   const quarantineNames: string[] = [];
   let interleaved = false;

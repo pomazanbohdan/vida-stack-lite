@@ -178,7 +178,7 @@ const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const pathPattern = /^[^\\\0\r\n]+$/;
 
-function requireContinuation(condition: unknown, message: string): asserts condition {
+function requireContinuation(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`delivered work continuation: ${message}`);
 }
 
@@ -214,8 +214,8 @@ export function validateConfiguredFrontierOwnerRelease(input: {
 
   const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
   requireContinuation(
-    ticket &&
-      release &&
+    ticket !== undefined &&
+      release !== undefined &&
       candidates.filter((entry) => entry.sequence === ticket.sequence).length === 1 &&
       resources.length === new Set(resources).size &&
       resources.every((resource) => work.binding.allowed_resources.includes(resource)) &&

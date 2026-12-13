@@ -67,10 +67,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function emittedWorkflowMarker(
-  storeRoot: string,
-  binding: WorkflowApprovalBinding,
-): Readonly<{ path: string; record: Record<string, unknown> }> {
+function emittedWorkflowMarker(storeRoot: string, binding: WorkflowApprovalBinding) {
   for (const name of readdirSync(storeRoot).filter((candidate) => candidate.endsWith('.json'))) {
     const markerPath = path.join(storeRoot, name);
     const value: unknown = JSON.parse(readFileSync(markerPath, 'utf8'));
@@ -904,7 +901,7 @@ describe('configured Edictum workflow completeness', () => {
       const malformed: Record<string, unknown> = Object.assign({}, valid, overrides);
 
       if (!Object.hasOwn(overrides, 'evidence_digest')) {
-        const unsigned: Record<string, unknown> = { ...malformed };
+        const unsigned = { ...malformed };
         delete unsigned.evidence_digest;
 
         if (isApprovalInput(unsigned))

@@ -333,9 +333,7 @@ function assertCoverageIdentity(
   if (!matches.every(Boolean)) throw new Error('Fresh coverage report does not match captured current inputs.');
 }
 
-function captureFourCoverageMetrics(
-  totals: Record<string, unknown>,
-): Record<string, { total: number; covered: number; pct: number }> {
+function captureFourCoverageMetrics(totals: Record<string, unknown>) {
   if (typeof totals !== 'object' || totals === null || Array.isArray(totals))
     throw new Error('Coverage validator returned no aggregate metric totals.');
   const metrics = totals;
@@ -354,7 +352,7 @@ function positiveSafeMetricTotal(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function exactCoverageMetric(value: unknown, name: string): { total: number; covered: number; pct: number } {
+function exactCoverageMetric(value: unknown, name: string) {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
   const total: unknown = 'total' in value ? value.total : undefined;

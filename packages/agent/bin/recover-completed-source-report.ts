@@ -212,7 +212,7 @@ function readStrictJson(
   label: string,
   limit: number = 1024 * 1024,
   kind: 'object' | 'array' = 'object',
-): { readonly bytes: Buffer; readonly value: unknown } {
+) {
   requireRecovery(typeof reference === 'string', `${label} reference must be text`);
   requireRecovery(reference.length > 0 && reference.length <= 2048, `${label} reference length invalid`);
   const bytes = access.readBytes(reference, label);
@@ -544,12 +544,7 @@ function validateNativeManifestFields(
   };
 }
 
-function readNativeManifest(
-  access: SafeRepositoryAccess,
-  ref: string,
-  expectedDigest: string,
-  label: string,
-): { readonly bytes: Buffer; readonly value: NativeManifest } {
+function readNativeManifest(access: SafeRepositoryAccess, ref: string, expectedDigest: string, label: string) {
   const { bytes, value } = readStrictJson(access, ref, label, 32 * 1024 * 1024);
   requireRecovery(sha256(bytes) === expectedDigest, `${label} digest differs`);
   requireRecord(value, label);
