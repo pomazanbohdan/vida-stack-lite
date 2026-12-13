@@ -15,6 +15,10 @@ const hostCapabilityModulePath = hostCapabilityRequire.resolve('../src/config/ho
 const providerAccess = (provider: SafeRepositoryAccess['provider']) =>
   ({ provider }) satisfies Pick<SafeRepositoryAccess, 'provider'>;
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function isHostCapabilityModule(value: unknown): value is typeof import('../src/config/host-capability.ts') {
   return (
     typeof value === 'object' &&
@@ -53,8 +57,11 @@ function expectCapabilityCall(
 describe('host capability native boundary', () => {
   test('rejects non-string, relative and noncanonical repository roots', () => {
     const host = loadHostCapability();
+    const detect: unknown = host.detectNativeNoFollowCapability;
+
+    if (!isUnknownFunction(detect)) throw new Error('Host capability detector is unavailable');
     expect(() => {
-      Reflect.apply(host.detectNativeNoFollowCapability, undefined, [null]);
+      detect.call(undefined, null);
     }).toThrow(/absolute/);
     expect(() => host.detectNativeNoFollowCapability('relative')).toThrow(/absolute/);
     expect(() => host.detectNativeNoFollowCapability(process.cwd() + path.sep + '.')).toThrow(/canonical/);

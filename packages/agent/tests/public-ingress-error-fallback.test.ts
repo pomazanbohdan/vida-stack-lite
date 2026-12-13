@@ -7,6 +7,31 @@ function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
   return typeof value === 'function';
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 type PublicIngressModule = typeof import('../src/contracts/public-ingress.ts');
 
 function isPublicIngressModule(value: unknown): value is PublicIngressModule {
@@ -37,7 +62,7 @@ const formatterSchemaIds = new Set([
 ]);
 
 test('public ingress retains diagnostic fallbacks after a real Ajv rejection', async () => {
-  const original: unknown = Reflect.get(Ajv2020.prototype, 'compile');
+  const original: unknown = Ajv2020.prototype.compile;
 
   if (!isAjvCompile(original)) throw new Error('Ajv compile method is unavailable');
   const originalCompile = original;
@@ -46,9 +71,12 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
   const compileSpy = spyOn(Ajv2020.prototype, 'compile');
   compileSpy.mockImplementation(
     new Proxy(originalCompile, {
-      apply(target, receiver, args) {
+      apply(target, receiver, args: unknown[]) {
         const schema: unknown = args[0];
-        const compiled: unknown = Reflect.apply(target, receiver, args);
+        const rawTarget: unknown = target;
+
+        if (!isUnknownFunction(rawTarget)) throw new Error('Ajv compile target is unavailable');
+        const compiled: unknown = rawTarget.call(receiver, ...args);
 
         if (
           typeof schema !== 'object' ||
@@ -65,14 +93,17 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
         let rejected = false;
 
         return new Proxy(compiled, {
-          apply(validator, validatorReceiver, validatorArgs) {
-            const valid: unknown = Reflect.apply(validator, validatorReceiver, validatorArgs);
+          apply(validator, validatorReceiver, validatorArgs: unknown[]) {
+            const rawValidator: unknown = validator;
+
+            if (!isUnknownFunction(rawValidator)) throw new Error('Ajv validator target is unavailable');
+            const valid: unknown = rawValidator.call(validatorReceiver, ...validatorArgs);
 
             if (typeof valid !== 'boolean') throw new Error('Expected synchronous schema validation');
             rejected = valid === false;
 
             if (rejected) {
-              const errors: unknown = Reflect.get(validator, 'errors');
+              const errors: unknown = readPropertyValue(validator, 'errors', validator);
 
               if (!Array.isArray(errors) || errors.length === 0)
                 throw new Error('Real schema rejection had no diagnostics');
@@ -85,7 +116,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
             // Dependency-fault data, not a claimed valid ErrorObject: instancePath
             // is required by Ajv; message is optional. Keep real errors untouched.
             if (key === 'errors' && rejected) return [{ keyword: 'fault', schemaPath: '#', params: {} }];
-            const value: unknown = Reflect.get(validator, key, validatorReceiver);
+            const value: unknown = readPropertyValue(validator, key, validatorReceiver);
 
             return value;
           },
@@ -115,7 +146,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
     compileSpy.mockRestore();
   }
 
-  const restoredCompile: unknown = Reflect.get(Ajv2020.prototype, 'compile');
+  const restoredCompile: unknown = Ajv2020.prototype.compile;
   assert.equal(restoredCompile, originalCompile);
   assert.ok(faultIngress);
 

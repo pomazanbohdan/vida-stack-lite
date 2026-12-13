@@ -150,6 +150,16 @@ import type {
   SessionLedgerPayloadRow,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonly unknown[]): unknown {
+  if (!isUnknownFunction(target)) throw new Error('Filesystem delegation target is not callable');
+
+  return target.call(receiver, ...args);
+}
+
 registerRuntimeConfigFixtureCleanup();
 
 test('profile rebind delta permits architect reasoning and the three profile models and reasoning', () => {
@@ -549,7 +559,7 @@ async function runWithReadAndCloseErrors(
           throw bodyError;
         }
 
-        const rawCount: unknown = Reflect.apply(originalFsExports.readSync, originalFsExports, args);
+        const rawCount: unknown = invokeUnknownFunction(originalFsExports.readSync, originalFsExports, args);
 
         if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
 
@@ -561,13 +571,13 @@ async function runWithReadAndCloseErrors(
 
         if (fd === targetFd) {
           targetFd = undefined;
-          Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
+          invokeUnknownFunction(originalFsExports.closeSync, originalFsExports, args);
           events.push('real-close-completed');
           events.push('injected-close-error');
           throw closeError;
         }
 
-        Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
+        invokeUnknownFunction(originalFsExports.closeSync, originalFsExports, args);
       };
 
       const isReadSync = (value: unknown): value is typeof fs.readSync => typeof value === 'function';
@@ -1451,7 +1461,7 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
       else seedState(f, change === 'queued ownership' ? { ticketStatus: 'queued' } : { native: change === 'journal' });
       injected = databaseState(f);
 
-      return Reflect.apply(original, this, [binding, token]);
+      return original.call(this, binding, token);
     };
 
     try {
@@ -1522,7 +1532,7 @@ testProfile('profile configure preserves a foreign maintenance fence acquired af
     });
     before = databaseState(f);
 
-    return Reflect.apply(original, this, [binding, token]);
+    return original.call(this, binding, token);
   };
 
   try {

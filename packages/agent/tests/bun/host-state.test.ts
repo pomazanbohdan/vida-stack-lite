@@ -334,6 +334,54 @@ function isJournalRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonly unknown[]): unknown {
+  if (!isUnknownFunction(target)) throw new Error('Host-state delegation target is not callable');
+
+  return target.call(receiver, ...args);
+}
+
+function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
+function isDatabaseClose(value: unknown): value is Database['close'] {
+  return typeof value === 'function';
+}
+
+function isHostStateRelease(value: unknown): value is HostStateStore['releaseMaintenanceFence'] {
+  return typeof value === 'function';
+}
+
+function isLstatResult(value: unknown): value is { nlink: number | bigint } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'nlink' in value &&
+    (typeof value.nlink === 'number' || typeof value.nlink === 'bigint')
+  );
+}
+
 type GovernanceSqlRow = {
   readonly workspace_id: string;
   readonly store_id: string;
@@ -958,7 +1006,7 @@ function setFixtureField<Target extends object>(target: Target, key: PropertyKey
 }
 
 function invokeMalformedTrustedHostInput(input: unknown): unknown {
-  return Reflect.apply(createTestTrustedHostLauncherCapability, undefined, [input]);
+  return invokeUnknownFunction(createTestTrustedHostLauncherCapability, undefined, [input]);
 }
 
 type SnapshotMutation = (snapshot: Record<string, unknown>) => void;
@@ -998,9 +1046,10 @@ test.each(['error', 'undefined', 'return'] as const)(
     };
 
     const target = path.join(root, input.databaseRelativePath);
-    const nativeClose: unknown = Reflect.get(Database.prototype, 'close');
+    const capturedClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-    if (typeof nativeClose !== 'function') throw new Error('Native SQLite close method is missing.');
+    if (!isDatabaseClose(capturedClose)) throw new Error('Native SQLite close method is missing.');
+    const nativeClose = capturedClose;
     const closeFailure = new Error('controlled exclusive native close failure');
     let closeCalls = 0;
     let restore = () => {};
@@ -1019,7 +1068,7 @@ test.each(['error', 'undefined', 'return'] as const)(
                 throw closeFailure;
               }
 
-              Reflect.apply(nativeClose, this, args);
+              nativeClose.call(this, ...args);
             });
 
             restore = () => closeSpy.mockRestore();
@@ -1117,7 +1166,7 @@ test('absent Work exposes no continuation or corrective authority and leaves sto
     },
   ]) {
     expect(() => {
-      Reflect.apply(variant.invoke, undefined, [malformedLeaseRequest]);
+      invokeUnknownFunction(variant.invoke, undefined, [malformedLeaseRequest]);
     }).toThrow(variant.message);
     expect(leaseVerifications).toBe(0);
     expect(hostRows.all()).toEqual(absentRows);
@@ -2909,7 +2958,7 @@ test('Host artifact mutation preserves primary and rollback failures with native
       expect(denied).toBeInstanceOf(Error);
 
       if (!(denied instanceof Error)) throw new Error('Native readonly denial must retain its SQLite error');
-      expect(Reflect.get(denied, 'code')).toBe('SQLITE_READONLY');
+      expect(Object.getOwnPropertyDescriptor(denied, 'code')?.value).toBe('SQLITE_READONLY');
       expect(f.database.inTransaction).toBe(false);
       expect(entered).toBe(0);
       expect(restored).toBe(0);
@@ -7047,7 +7096,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
 
     for (const invalid of invalidVerifiers) {
       expect(() => {
-        Reflect.apply(f.store.recoverFailedPrewriterOwner.bind(f.store), undefined, [
+        invokeUnknownFunction(f.store.recoverFailedPrewriterOwner.bind(f.store), undefined, [
           { ...request, verifyCurrent: invalid.verifyCurrent },
         ]);
       }).toThrow(invalid.message);
@@ -7268,7 +7317,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
 
     for (const { verifyCurrent, message } of invalidVerifiers) {
       expect(() => {
-        Reflect.apply(f.store.transitionFailedPrewriter.bind(f.store), undefined, [{ request, verifyCurrent }]);
+        invokeUnknownFunction(f.store.transitionFailedPrewriter.bind(f.store), undefined, [{ request, verifyCurrent }]);
       }).toThrow(message);
       expect(readFixtureHostRows(f.db)).toEqual(rows);
     }
@@ -12067,7 +12116,7 @@ test('successor admission atomically releases predecessor rights and rejects cha
     predecessors: [{ ...firstPredecessor, expectedJournal: { revision: 2, digest: canonicalJsonDigest(journal) } }],
   };
 
-  expect(() => Reflect.apply(store.admitSuccessorWork.bind(store), undefined, [bad])).toThrow(/journal CAS/);
+  expect(() => invokeUnknownFunction(store.admitSuccessorWork.bind(store), undefined, [bad])).toThrow(/journal CAS/);
   expect(store.readHostStateSnapshot(identity)).toEqual(first);
   expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();
   database.exec(
@@ -14899,15 +14948,15 @@ function invokeMalformedReconciliationResponse(
   request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
   response: unknown,
 ): Promise<unknown> {
-  const target: unknown = Reflect.apply(verifyingStore, undefined, [handle, () => response]);
+  const target: unknown = invokeUnknownFunction(verifyingStore, undefined, [handle, () => response]);
 
   if (!(target instanceof HostStateStore)) throw new Error('malformed verifier fixture did not create a Host store');
 
-  return Promise.resolve(Reflect.apply(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
+  return Promise.resolve(target.reconcileWorkflowAttempt(request));
 }
 
 function invokeMalformedReconciliationRequest(target: HostStateStore, request: unknown): Promise<unknown> {
-  return Promise.resolve(Reflect.apply(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
+  return Promise.resolve(invokeUnknownFunction(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
 }
 
 function reconciliationAuthorization(
@@ -15178,7 +15227,7 @@ test('session producer requires the actual configured ledger before any engine e
     for (const ledger of [undefined, {}, malformedPrototypeLedger]) {
       await Promise.resolve(
         expect(
-          Reflect.apply(MastraSessionBridge.open.bind(MastraSessionBridge), undefined, [{ ...f.args, ledger }]),
+          invokeUnknownFunction(MastraSessionBridge.open.bind(MastraSessionBridge), undefined, [{ ...f.args, ledger }]),
         ).rejects.toThrow(),
       );
       expect(existsSync(f.enginePath)).toBe(false);
@@ -16057,8 +16106,10 @@ test.each([
   await mock.module('node:fs', () => ({
     ...originalFsExports,
     lstatSync: (...args: Parameters<typeof nodeFs.lstatSync>) => {
-      const actual = Reflect.apply(originalFsExports.lstatSync, originalFsExports, args);
-      const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
+      const actual: unknown = invokeUnknownFunction(originalFsExports.lstatSync, originalFsExports, args);
+
+      const bigint =
+        args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
 
       if (actual === undefined || args[0] !== target || !bigint) return actual;
       // The opener's two bigint identity observations are the only such reads for
@@ -16127,13 +16178,18 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
 
   // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
   const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
-    const actual = Reflect.apply(originalLstat, nodeFs, args);
+    const actual: unknown = invokeUnknownFunction(originalLstat, nodeFs, args);
 
     if (actual === undefined || args[0] !== databasePath) return actual;
+
+    if (!isLstatResult(actual)) return actual;
     // Keep this real fixture's file shape and synthesize adjacent inode values only at lstat.
     const exact: Record<string, unknown> = {};
     Object.setPrototypeOf(exact, actual);
-    const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
+
+    const bigint =
+      args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
+
     Reflect.set(exact, 'dev', bigint ? 17n : 17);
     Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
     Reflect.set(exact, 'nlink', bigint ? BigInt(actual.nlink) : Number(actual.nlink));
@@ -16164,7 +16220,7 @@ test.each([
     const isLibSQLInit = (value: unknown): value is InstanceType<typeof LibSQLStore>['init'] =>
       typeof value === 'function';
 
-    const rawInitialize: unknown = Reflect.get(LibSQLStore.prototype, 'init');
+    const rawInitialize: unknown = LibSQLStore.prototype.init;
 
     if (!isLibSQLInit(rawInitialize)) throw new Error('LibSQLStore.prototype.init is unavailable');
 
@@ -16181,17 +16237,22 @@ test.each([
 
     // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
     const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
-      const actual = Reflect.apply(originalLstat, nodeFs, args);
+      const actual: unknown = invokeUnknownFunction(originalLstat, nodeFs, args);
 
       if (actual === undefined || args[0] !== f.enginePath) return actual;
       const bridgeIdentityCall = new Error().stack?.includes('workflowDatabaseIdentity') ?? false;
 
       if (!bridgeIdentityCall) return actual;
+
+      if (!isLstatResult(actual)) return actual;
       // The bridge's seed and pre-init checks share a baseline; other consumers keep physical metadata.
       const inode = engineInitialized ? observedInode : 9_007_199_254_740_992n;
       const exact: Record<string, unknown> = {};
       Object.setPrototypeOf(exact, actual);
-      const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
+
+      const bigint =
+        args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
+
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
       Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
       Reflect.set(exact, 'nlink', bigint ? BigInt(actual.nlink) : Number(actual.nlink));
@@ -16842,9 +16903,10 @@ test.each([
         if (mode === 'close-error' || mode === 'close-undefined' || mode === 'close-return') {
           const primary = mode === 'close-error' ? new Error('fixture migration body failure') : undefined;
           const closeFailure = new Error('fixture migration native close failure');
-          const nativeClose: unknown = Reflect.get(Database.prototype, 'close');
+          const capturedClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-          if (typeof nativeClose !== 'function') throw new Error('Native SQLite close method is missing.');
+          if (!isDatabaseClose(capturedClose)) throw new Error('Native SQLite close method is missing.');
+          const nativeClose = capturedClose;
           const target = path.join(root, config.control.work_root, 'session-handoff.v1.sqlite');
 
           const tripletBefore = ['', '-wal', '-shm'].map((suffix) =>
@@ -16872,7 +16934,7 @@ test.each([
                     throw closeFailure;
                   }
 
-                  Reflect.apply(nativeClose, this, args);
+                  nativeClose.call(this, ...args);
                 });
 
                 restore = () => closeSpy.mockRestore();
@@ -16947,16 +17009,20 @@ test.each([
             existsSync(workflowPath + suffix) ? readFileSync(workflowPath + suffix) : null,
           );
 
-          const nativeRelease: unknown = Reflect.get(HostStateStore.prototype, 'releaseMaintenanceFence');
+          const capturedRelease: unknown = Object.getOwnPropertyDescriptor(
+            HostStateStore.prototype,
+            'releaseMaintenanceFence',
+          )?.value;
 
-          if (typeof nativeRelease !== 'function') throw new Error('Native maintenance release method is missing');
+          if (!isHostStateRelease(capturedRelease)) throw new Error('Native maintenance release method is missing');
+          const nativeRelease = capturedRelease;
           let releaseCalls = 0;
           let releaseFailure: unknown;
 
           const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementation(
             async function (this: HostStateStore, receipt) {
               if (this.workspaceId !== workspaceId || receipt.fence.binding.operation_id !== input.operationId)
-                return checkedMaintenanceFence(await Reflect.apply(nativeRelease, this, [receipt]));
+                return checkedMaintenanceFence(await nativeRelease.call(this, receipt));
               releaseCalls++;
               expect(releaseCalls).toBe(1);
               const held = this.readMaintenanceFence();
@@ -17035,7 +17101,7 @@ test.each([
                 expect(rows.get(workspaceId, input.operationId)).toEqual(
                   mode === 'release-missing' ? null : { ...original, payload: changedPayload, digest: changedDigest },
                 );
-                releaseFailure = await rejectionReason(Reflect.apply(nativeRelease, this, [receipt]));
+                releaseFailure = await rejectionReason(nativeRelease.call(this, receipt));
                 expect(() => {
                   throw releaseFailure;
                 }).toThrow('trusted maintenance closure verification failed');
@@ -17525,7 +17591,7 @@ test('consumer migration archives individually bounded governance rows beyond th
     new Proxy(originalDecodeRow, {
       apply(target, receiver: unknown, args: unknown[]) {
         if (args[0] === 'agent_host_governance' && args[2] === workspace && args[3] === database) governanceDecodes++;
-        const result: unknown = Reflect.apply(target, receiver, args);
+        const result: unknown = invokeUnknownFunction(target, receiver, args);
 
         return result;
       },
@@ -18497,7 +18563,7 @@ describe('host-owned durable maintenance fence', () => {
       /held maintenance receipt required/,
     );
     expect(() => {
-      Reflect.apply(store.importReconciledHostState.bind(store), undefined, [
+      invokeUnknownFunction(store.importReconciledHostState.bind(store), undefined, [
         [seed.nextWork],
         seed.nextLedger,
         binding,
@@ -18664,7 +18730,7 @@ describe('host-owned durable maintenance fence', () => {
     const binding = reconciliationBinding({ workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) } });
     expect(() => store.openReconciliationGate(binding)).toThrow(/maintenance receipt required/);
     expect(() => {
-      Reflect.apply(store.openReconciliationGate.bind(store), undefined, [binding, null]);
+      invokeUnknownFunction(store.openReconciliationGate.bind(store), undefined, [binding, null]);
     }).toThrow(/maintenance receipt required/);
     expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
       /maintenance receipt required/,
@@ -19142,7 +19208,7 @@ describe('host SQLite governance persistence', () => {
   test('rejects malformed namespaces and approval records before any persistent state exists', async () => {
     for (const storeId of ['', '../other', 'a'.repeat(129), 123])
       expect(() => {
-        Reflect.apply(store.reserveOperation.bind(store), undefined, [storeId, operationKey, requestDigest]);
+        invokeUnknownFunction(store.reserveOperation.bind(store), undefined, [storeId, operationKey, requestDigest]);
       }).toThrow(/namespace/);
     expect(() => store.reserveOperation('operations', 'invalid', requestDigest)).toThrow(/namespace/);
     expect(() => store.reserveOperation('operations', operationKey, 'invalid')).toThrow(/digest/);
@@ -19433,7 +19499,7 @@ describe('host SQLite governance persistence', () => {
   });
   test('opaque governance capability is pinned and cannot be fabricated or paired with a different attempt store', async () => {
     expect(() => {
-      Reflect.apply(createHostOperationReservationStore, undefined, [{}]);
+      invokeUnknownFunction(createHostOperationReservationStore, undefined, [{}]);
     }).toThrow(/opaque/);
     const capability = store.governanceCapability;
     expect(() => {
@@ -20695,7 +20761,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     const first = store.claimWorkflowAttempt(attemptRequest());
     expect(() => store.claimWorkflowAttempt(attemptRequest())).toThrow(/reconciliation/);
     const second = store.claimWorkflowAttempt(attemptRequest(undefined, 1));
-    Reflect.apply(store.completeWorkflowAttempt.bind(store), undefined, [second, null]);
+    invokeUnknownFunction(store.completeWorkflowAttempt.bind(store), undefined, [second, null]);
     store.markWorkflowAttemptUncertain(first);
     expect(() => store.claimWorkflowAttempt(attemptRequest())).toThrow(/reconciliation/);
     expect(() => store.completeWorkflowAttempt(first, {})).toThrow(/completion binding/);
@@ -22837,7 +22903,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
     }
 
     if (!(rejected instanceof Error)) throw new Error('memory-backed host database was not rejected with an Error');
-    expect(Reflect.get(rejected, 'code')).toBe('GAP-HOST-STATE-001');
+    expect(Object.getOwnPropertyDescriptor(rejected, 'code')?.value).toBe('GAP-HOST-STATE-001');
     expect(rejected.message).toMatch(/file-backed/);
     const beforeWorkspace = store.readWorkspaceSnapshot();
     expect(beforeWorkspace.work).toEqual([]);
@@ -23835,7 +23901,7 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
   const suspended = suspendPresent(request);
   const fakeLedger = { resume: () => journal };
 
-  const resumed: unknown = await Reflect.apply(resumePausedLocalWork, undefined, [
+  const resumed: unknown = await invokeUnknownFunction(resumePausedLocalWork, undefined, [
     {
       store,
       ledger: fakeLedger,
@@ -23883,7 +23949,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   );
 
   Reflect.set(docsStage, 'id', 'research_docs');
-  Reflect.apply(Array.prototype.push, requiredRuntimeWorkflow(config, 'bug_fix').stages, [docsStage]);
+  invokeUnknownFunction(Array.prototype.push, requiredRuntimeWorkflow(config, 'bug_fix').stages, [docsStage]);
   const { initial, journal, request } = await unknownReadonlyFixture(false, config);
   const prior = clone(firstJournalItem(journal));
   prior.issue_id = 'actual-completed-docs-issue';
@@ -24082,7 +24148,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
     ).toThrow('expired recovery current bundle binding invalid');
     unchanged();
     expect(() => {
-      Reflect.apply(store.recoverExpiredLocalLease.bind(store), undefined, [
+      invokeUnknownFunction(store.recoverExpiredLocalLease.bind(store), undefined, [
         {
           ...request,
           verifyCurrent: () =>

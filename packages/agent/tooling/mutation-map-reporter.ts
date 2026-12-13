@@ -37,7 +37,7 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
 
   if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor))
     throw new Error('Mutation map descriptor is invalid.');
-  const read = (key: string): unknown => Reflect.get(descriptor, key);
+  const read = (key: string): unknown => Object.getOwnPropertyDescriptor(descriptor, key)?.value;
 
   const partitionSourcesValue = read('partition_sources');
   const partitionSourceInputsValue = read('partition_source_inputs');

@@ -1177,8 +1177,8 @@ export function expectMissingFixtureContextRead(error: unknown, label: string, e
 
   if (!(error instanceof Error)) throw Error(`Expected a filesystem error while reading ${label}`);
 
-  expect(Reflect.get(error, 'code')).toBe('ENOENT');
-  const missingPath = String(Reflect.get(error, 'path') ?? '').replaceAll('\\', '/');
+  expect(Object.getOwnPropertyDescriptor(error, 'code')?.value).toBe('ENOENT');
+  const missingPath = String(Object.getOwnPropertyDescriptor(error, 'path')?.value ?? '').replaceAll('\\', '/');
 
   if (process.platform === 'win32') {
     expect(missingPath).toBe(expectedPath.replaceAll('\\', '/'));

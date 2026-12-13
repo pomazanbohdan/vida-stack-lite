@@ -20,6 +20,10 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import type { ActivationUse, ObservedActivationUseWritePlan } from '../src/research-decision.ts';
 import { configuredTestContext } from './configured-context.ts';
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 const syntaxRequest = {
   repairId: 'syntax-fixture',
   workId: 'repair-fixture',
@@ -33,20 +37,28 @@ const syntaxRequest = {
 };
 
 test('read-only repair rejects invalid opaque dispatch identities before the project-set guard', () => {
+  const buildPlan: unknown = buildReadOnlyDispatchRepairPlan;
+
+  if (!isUnknownFunction(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
+
   for (const field of ['issueId', 'nativeHandle']) {
     for (const value of [undefined, null, false, 1, {}, [], '', 'x'.repeat(257), '😀'.repeat(128) + 'x']) {
       expect(() => {
-        Reflect.apply(buildReadOnlyDispatchRepairPlan, undefined, [{ ...syntaxRequest, [field]: value }]);
+        buildPlan.call(undefined, { ...syntaxRequest, [field]: value });
       }).toThrow('vida read-only dispatch repair: repair request invalid');
     }
   }
 });
 
 test('read-only repair accepts bounded opaque identity syntax before the project-set guard', () => {
+  const buildPlan: unknown = buildReadOnlyDispatchRepairPlan;
+
+  if (!isUnknownFunction(buildPlan)) throw new Error('Read-only dispatch repair planner is unavailable');
+
   for (const field of ['issueId', 'nativeHandle']) {
     for (const value of ['x', 'x'.repeat(256), '😀'.repeat(128), ' ', '\u0000']) {
       expect(() => {
-        Reflect.apply(buildReadOnlyDispatchRepairPlan, undefined, [{ ...syntaxRequest, [field]: value }]);
+        buildPlan.call(undefined, { ...syntaxRequest, [field]: value });
       }).toThrow('vida read-only dispatch repair: project set must be exact sorted unique IDs');
     }
   }

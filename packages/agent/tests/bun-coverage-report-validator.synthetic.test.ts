@@ -688,7 +688,7 @@ test('accepts a coherent UNTRUSTED synthetic report with full coverage disabled'
     // The downstream gate receives Source-generated maps, never a decoded
     // report-owned object. This is map custody, not executed coverage evidence.
     expect(result).toHaveProperty('canonical_source_maps', expect.any(Object));
-    const canonicalMaps = record(Reflect.get(result, 'canonical_source_maps'), 'canonical Source maps');
+    const canonicalMaps = record(result.canonical_source_maps, 'canonical Source maps');
     expect(canonicalMaps).toEqual(record(fixture.report.source_maps, 'serialized Source maps'));
     expect(canonicalMaps).not.toBe(result.report.source_maps);
     expect(canonicalMaps).not.toBe(result.manifest.source_maps);

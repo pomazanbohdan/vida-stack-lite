@@ -866,13 +866,17 @@ function withObservationSummary(state: MastraSessionLedgerState, summary: string
   };
 }
 
-function expectPublicPacketDenial(value: unknown, denial: RegExp): void {
-  const boundary: unknown = Reflect.get({ buildAdmittedDevelopmentPacket }, 'buildAdmittedDevelopmentPacket');
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
 
-  if (typeof boundary !== 'function') throw new Error('packet public boundary is unavailable');
+function expectPublicPacketDenial(value: unknown, denial: RegExp): void {
+  const boundary: unknown = buildAdmittedDevelopmentPacket;
+
+  if (!isUnknownFunction(boundary)) throw new Error('packet public boundary is unavailable');
 
   const invoke = (): void => {
-    Reflect.apply(boundary, undefined, [value]);
+    boundary.call(undefined, value);
   };
 
   expect(invoke).toThrow(denial);

@@ -10,6 +10,10 @@ import {
   type RuntimeTimingOptions,
 } from '../src/runtime-timing.ts';
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function clock(...values: (bigint | Error)[]): RuntimeClock {
   return {
     monotonicNs: () => {
@@ -63,19 +67,19 @@ async function timedWithUntrustedClock(values: readonly unknown[]): Promise<{
   const events: RuntimeTimingEvent[] = [];
   const clockBinding = { monotonicNs: (): unknown => values[index++] };
 
+  const invoke: unknown = invokeTimed;
+
+  if (!isUnknownFunction(invoke)) throw new Error('Timed invocation is unavailable');
+
   const result = await expectTimingResult(async () => {
-    const value: unknown = await Reflect.apply(invokeTimed, undefined, [
-      'readConfig',
-      () => 'untrusted-clock',
-      {
-        clock: clockBinding,
-        sink: {
-          record: (event: RuntimeTimingEvent) => {
-            events.push(event);
-          },
+    const value: unknown = await invoke.call(undefined, 'readConfig', () => 'untrusted-clock', {
+      clock: clockBinding,
+      sink: {
+        record: (event: RuntimeTimingEvent) => {
+          events.push(event);
         },
       },
-    ]);
+    });
 
     return value;
   });
@@ -162,14 +166,19 @@ describe('direct maintained-source completeness', () => {
       },
     };
 
+    const invoke: unknown = invokeTimed;
+
+    if (!isUnknownFunction(invoke)) throw new Error('Timed invocation is unavailable');
+
     for (const invalidThreshold of [threshold, null]) {
-      const operation: unknown = Reflect.apply(invokeTimed, undefined, [
+      const operation: unknown = invoke.call(
+        undefined,
         'readConfig',
         () => {
           calls += 1;
         },
         { thresholdMs: invalidThreshold },
-      ]);
+      );
 
       const failure = await rejectionReason(operation);
       expect(failure).toBeInstanceOf(Error);

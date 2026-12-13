@@ -14,21 +14,52 @@ let activeFstat = realFstat;
 let activeLstat = realLstat;
 let activeRead = realRead;
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
+function invokeUnknownFunction(target: unknown, receiver: unknown, args: unknown[]): unknown {
+  if (!isUnknownFunction(target)) throw new Error('Routed filesystem target is not callable');
+
+  return target.call(receiver, ...args);
+}
+
 const routedFstat = new Proxy(realFstat, {
-  apply(_target, receiver, args): unknown {
-    return Reflect.apply(activeFstat, receiver, args);
+  apply(_target, receiver, args: unknown[]): unknown {
+    return invokeUnknownFunction(activeFstat, receiver, args);
   },
 });
 
 const routedLstat = new Proxy(realLstat, {
-  apply(_target, receiver, args): unknown {
-    return Reflect.apply(activeLstat, receiver, args);
+  apply(_target, receiver, args: unknown[]): unknown {
+    return invokeUnknownFunction(activeLstat, receiver, args);
   },
 });
 
 const routedRead = new Proxy(realRead, {
-  apply(_target, receiver, args): unknown {
-    return Reflect.apply(activeRead, receiver, args);
+  apply(_target, receiver, args: unknown[]): unknown {
+    return invokeUnknownFunction(activeRead, receiver, args);
   },
 });
 
@@ -90,7 +121,10 @@ function isNativeModule(value: unknown): value is NativeModule {
     typeof value.getNativeBinding !== 'function'
   )
     return false;
-  const binding: unknown = Reflect.apply(value.getNativeBinding, value, []);
+  const getNativeBinding: unknown = value.getNativeBinding;
+
+  if (!isUnknownFunction(getNativeBinding)) return false;
+  const binding: unknown = getNativeBinding.call(value);
 
   return isBinding(binding);
 }
@@ -496,13 +530,13 @@ function instrumentAttestation(
           return target[key] + (fault === 'truncation' ? -1n : 1n);
         }
 
-        return Reflect.get(target, property, receiver);
+        return readPropertyValue(target, property, receiver);
       },
     });
 
   const probeFstat = new Proxy(realFstat, {
-    apply(target, receiver, args): unknown {
-      const value: unknown = Reflect.apply(target, receiver, args);
+    apply(target, receiver, args: unknown[]): unknown {
+      const value: unknown = invokeUnknownFunction(target, receiver, args);
 
       if (
         isBigStats(value) &&
@@ -536,8 +570,8 @@ function instrumentAttestation(
   });
 
   const probeLstat = new Proxy(realLstat, {
-    apply(target, receiver, args): unknown {
-      const value: unknown = Reflect.apply(target, receiver, args);
+    apply(target, receiver, args: unknown[]): unknown {
+      const value: unknown = invokeUnknownFunction(target, receiver, args);
 
       if (leafFd === undefined || !isBigStats(value) || typeof args[0] !== 'string') return value;
 
@@ -556,7 +590,7 @@ function instrumentAttestation(
   });
 
   const probeRead = new Proxy(realRead, {
-    apply(target, receiver, args): unknown {
+    apply(target, receiver, args: unknown[]): unknown {
       if (leafFd !== undefined && args[0] === leafFd) {
         reads++;
 
@@ -566,7 +600,7 @@ function instrumentAttestation(
           return 0;
         }
 
-        const result: unknown = Reflect.apply(target, receiver, args);
+        const result: unknown = invokeUnknownFunction(target, receiver, args);
         onLeafRead?.();
 
         if (
@@ -584,7 +618,7 @@ function instrumentAttestation(
         return result;
       }
 
-      return Reflect.apply(target, receiver, args);
+      return invokeUnknownFunction(target, receiver, args);
     },
   });
 

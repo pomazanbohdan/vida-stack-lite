@@ -51,8 +51,7 @@ function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
     const message =
       warning instanceof Error ? warning.message : typeof warning === 'string' ? warning : String(warning);
 
-    const optionCode =
-      typeof options === 'object' && options !== null && 'code' in options ? Reflect.get(options, 'code') : undefined;
+    const optionCode = typeof options === 'object' && options !== null && 'code' in options ? options.code : undefined;
 
     const code = typeof optionCode === 'string' ? optionCode : typeof third === 'string' ? third : undefined;
     const warningRecord: WarningRecord = { message };

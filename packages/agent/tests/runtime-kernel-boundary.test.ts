@@ -79,12 +79,19 @@ test('workflow capability APIs reject non-object capabilities before reading req
       await assert.rejects(async () => invokeUntrusted(target, [capability, null, null]), /opaque host capability/);
 });
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUntrusted(
   target: (...args: never[]) => unknown,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
-  const result: unknown = Reflect.apply(target, receiver, args);
+  const rawTarget: unknown = target;
+
+  if (!isUnknownFunction(rawTarget)) throw new Error('untrusted invocation target is not callable');
+  const result: unknown = rawTarget.call(receiver, ...args);
 
   return result;
 }

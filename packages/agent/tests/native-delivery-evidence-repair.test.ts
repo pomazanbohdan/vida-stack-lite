@@ -909,6 +909,10 @@ test('missing assurance stays absent and foreign current seals are reported as G
   );
 });
 
+function isDatabaseClose(value: unknown): value is Database['close'] {
+  return typeof value === 'function';
+}
+
 test('public planning preserves UNKNOWN and both paired-lock close failures without reserving', async () => {
   const f = fixture();
   retainRoot(f.root, 'Expected UNKNOWN cleanup regression fixture retained');
@@ -922,9 +926,10 @@ test('public planning preserves UNKNOWN and both paired-lock close failures with
   const workerCloseError = new Error('injected worker close failure');
   const admissionCloseError = new Error('injected admission close failure');
   const attempts: string[] = [];
-  const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+  const capturedClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('Bun SQLite close method unavailable');
+  if (!isDatabaseClose(capturedClose)) throw new Error('Bun SQLite close method unavailable');
+  const originalClose = capturedClose;
 
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
     this: Database,
@@ -932,7 +937,7 @@ test('public planning preserves UNKNOWN and both paired-lock close failures with
   ): void {
     const filename = path.resolve(this.filename);
     const owner = filename === workerPath ? 'worker' : filename === admissionPath ? 'admission' : null;
-    Reflect.apply(originalClose, this, [force]);
+    originalClose.call(this, force);
 
     if (owner) {
       attempts.push(owner);
@@ -971,9 +976,10 @@ test('paired repair locks attempt both closes after undefined work failure and p
   const admissionPath = path.resolve(f.root, '.agent/work/agent-local-release/admission.sqlite');
   const attempts: string[] = [];
   const workerCloseError = new Error('injected worker close failure');
-  const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+  const capturedClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('Bun SQLite close method unavailable');
+  if (!isDatabaseClose(capturedClose)) throw new Error('Bun SQLite close method unavailable');
+  const originalClose = capturedClose;
   let completed = false;
   let closeSpy: { mockRestore(): void } | undefined;
 
@@ -981,7 +987,7 @@ test('paired repair locks attempt both closes after undefined work failure and p
     closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean): void {
       const filename = path.resolve(this.filename);
       const owner = filename === workerPath ? 'worker' : filename === admissionPath ? 'admission' : null;
-      Reflect.apply(originalClose, this, [force]);
+      originalClose.call(this, force);
 
       if (owner) attempts.push(owner);
 

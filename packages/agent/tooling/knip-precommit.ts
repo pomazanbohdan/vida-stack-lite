@@ -285,15 +285,12 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
   const name = `@oxlint-tsgolint/${target}`;
   const wrapperMetadata = lock.packages?.['oxlint-tsgolint']?.[2];
 
-  if (
-    typeof wrapperMetadata !== 'object' ||
-    wrapperMetadata === null ||
-    !('optionalDependencies' in wrapperMetadata) ||
-    typeof wrapperMetadata.optionalDependencies !== 'object' ||
-    wrapperMetadata.optionalDependencies === null ||
-    !(name in wrapperMetadata.optionalDependencies) ||
-    Reflect.get(wrapperMetadata.optionalDependencies, name) !== expected
-  )
+  const optionalDependencies: unknown =
+    typeof wrapperMetadata === 'object' && wrapperMetadata !== null && 'optionalDependencies' in wrapperMetadata
+      ? wrapperMetadata.optionalDependencies
+      : undefined;
+
+  if (!isRecord(optionalDependencies) || !(name in optionalDependencies) || optionalDependencies[name] !== expected)
     throw new Error(`Staged Bun lock does not bind oxlint-tsgolint to ${name}@${expected}.`);
 
   if (lock.packages?.[name]?.[0] !== `${name}@${expected}`)

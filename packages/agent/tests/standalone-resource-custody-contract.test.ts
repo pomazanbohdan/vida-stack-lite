@@ -20,6 +20,31 @@ import type { ResourceIndexEntry } from '../bin/standalone-resources.ts';
 // Keep these references before mock.module updates Bun's live ESM bindings.
 const originalFsExports = Object.freeze({ ...fs });
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-custody-'));
   const bytes = Buffer.from('captured resource bytes');
@@ -423,7 +448,7 @@ test('embedded inventory is prepared once per cold or warm materialization', asy
     get(target, key, receiver): unknown {
       if (key === Symbol.iterator) traversals++;
 
-      return Reflect.get(target, key, receiver);
+      return readPropertyValue(target, key, receiver);
     },
   });
 
