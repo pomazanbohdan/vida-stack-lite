@@ -44,7 +44,15 @@ type OwnerSnapshot = ReturnType<SessionLedger['hostState']['readHostStateSnapsho
 
 type JournalSnapshot = NonNullable<ReturnType<SessionLedger['resume']>>;
 
-type Launcher = (args: string[]) => Promise<unknown>;
+type LauncherResult =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly LauncherResult[]
+  | { readonly [key: string]: LauncherResult };
+
+type Launcher = (args: string[]) => Promise<LauncherResult>;
 
 function isLauncher(value: unknown): value is Launcher {
   return typeof value === 'function';

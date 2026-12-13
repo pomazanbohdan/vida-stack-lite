@@ -627,7 +627,7 @@ function capture(
   );
 
   if (executorModel !== undefined) {
-    const withoutExecutorModel = (value: unknown): unknown => {
+    const executorModelDigest = (value: ReturnType<typeof parseRuntimeConfigYaml>): string => {
       const copy: unknown = JSON.parse(JSON.stringify(value));
 
       if (isRecord(copy)) {
@@ -644,12 +644,12 @@ function capture(
         }
       }
 
-      return copy;
+      return canonicalJsonDigest(copy);
     };
 
     if (
       targetConfig.agents.profiles['executor']?.model !== executorModel ||
-      canonicalJsonDigest(withoutExecutorModel(config)) !== canonicalJsonDigest(withoutExecutorModel(targetConfig))
+      executorModelDigest(config) !== executorModelDigest(targetConfig)
     )
       throw new Error('Executor model change altered other configuration');
   }

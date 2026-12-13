@@ -15,7 +15,7 @@ import path from 'node:path';
 import { parse as parseYaml, stringify } from 'yaml';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
-import { initializeProject, main as initMain } from '../bin/init.ts';
+import { initializeProject, main as initMain, type InitMainOptions } from '../bin/init.ts';
 import {
   productModelForRuntimeConfig,
   readRuntimeConfigurationForObservation,
@@ -62,7 +62,7 @@ test('complete canonical product-model CLI forwards exact approved choices witho
       initialize: (request) => {
         requests.push(request);
 
-        return { initialized: true };
+        return { status: 'completed' };
       },
     });
     expect(errors).toEqual([]);
@@ -76,7 +76,7 @@ test('complete canonical product-model CLI forwards exact approved choices witho
         reconcileExisting: false,
       },
     ]);
-    expect(JSON.parse(output[0] ?? 'null')).toEqual({ initialized: true });
+    expect(JSON.parse(output[0] ?? 'null')).toEqual({ status: 'completed' });
     expect(exit.exitCode).toBeUndefined();
     expect(existsSync(projectRoot)).toBe(false);
     completed = true;
@@ -103,7 +103,7 @@ test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed
       initialize: () => {
         calls++;
 
-        return {};
+        return { status: 'completed' };
       },
     });
     expect(calls).toBe(0);
@@ -287,7 +287,7 @@ test('init refuses conflicting explicit model mappings before writing', async ()
   });
 }, 30_000);
 
-function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMain>[0]>['setupPort']) {
+function initHarness(args: string[], port?: NonNullable<InitMainOptions['setupPort']>) {
   const out: string[] = [],
     err: unknown[] = [],
     requests: unknown[] = [];
@@ -300,7 +300,7 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
     requests,
     exit,
     run: () => {
-      const initOptions: Parameters<typeof initMain>[0] = {
+      const initOptions: InitMainOptions = {
         isMain: true,
         bunRuntime: true,
         args,
@@ -309,7 +309,7 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
         initialize: (request) => {
           requests.push(request);
 
-          return { initialized: true };
+          return { status: 'completed' };
         },
       };
 

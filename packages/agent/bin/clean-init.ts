@@ -134,7 +134,15 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
   return applyResult;
 }
 
-export async function cleanInitializationResult(args: readonly string[]): Promise<unknown> {
+type CleanInitializationOperation = typeof import('./consumer-clean-initialization-operation.ts');
+
+export async function cleanInitializationResult(
+  args: readonly string[],
+): Promise<
+  | Awaited<ReturnType<CleanInitializationOperation['inspectConsumerCleanInitialization']>>
+  | ReturnType<CleanInitializationOperation['planConsumerCleanInitialization']>
+  | Awaited<ReturnType<CleanInitializationOperation['retireConsumerCleanInitialization']>>
+> {
   const parsed = cleanInitializationArguments(args);
 
   const {

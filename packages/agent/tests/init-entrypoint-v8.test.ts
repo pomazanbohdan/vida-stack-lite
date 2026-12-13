@@ -29,6 +29,10 @@ type InitMainOptions = NonNullable<Parameters<typeof main>[0]>;
 
 type InitializationRequest = Parameters<typeof initializeProject>[0];
 
+function hasInitializeProject(value: unknown): value is { initializeProject: typeof initializeProject } {
+  return isRecord(value) && typeof value.initializeProject === 'function';
+}
+
 type InitMessages = { out: string[]; err: string[] };
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -591,6 +595,8 @@ test.each([
   const cli = cliHarness({
     initialize: async () => {
       invoked = true;
+
+      return { status: 'completed' };
     },
   });
 
@@ -1370,14 +1376,8 @@ test('copied public initializer preserves project-owned integration values on a 
     );
     const copiedModule: unknown = await import(pathToFileURL(path.join(bundle, 'bin', 'init.ts')).href);
 
-    if (
-      copiedModule === null ||
-      typeof copiedModule !== 'object' ||
-      !('initializeProject' in copiedModule) ||
-      typeof copiedModule.initializeProject !== 'function'
-    )
-      throw new Error('Copied public initializer export is missing');
-    const initializeCopy = copiedModule.initializeProject as typeof initializeProject;
+    if (!hasInitializeProject(copiedModule)) throw new Error('Copied public initializer export is missing');
+    const initializeCopy = copiedModule.initializeProject;
     const options = validRequest(projectRoot, ['outside-project=.']);
     await Promise.resolve(expect(initializeCopy(options)).resolves.toMatchObject({ status: 'initialized' }));
     const sidecar = path.join(projectRoot, 'AGENT.sidecar.md');

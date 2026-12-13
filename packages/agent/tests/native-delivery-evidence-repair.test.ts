@@ -426,9 +426,7 @@ function retainRoot(root: string, label: string): void {
   console.error(`${label}; retained root: ${root}`);
 }
 
-async function outcomeOf(
-  action: () => Promise<unknown>,
-): Promise<{ threw: boolean; error?: unknown; value?: unknown }> {
+async function outcomeOf<T>(action: () => Promise<T>): Promise<{ threw: boolean; error?: unknown; value?: T }> {
   try {
     return { threw: false, value: await action() };
   } catch (error) {
@@ -1089,7 +1087,7 @@ test('proof writers deny active and incomplete UNKNOWN resets before writing', a
     await plan(f.root);
 
     if (incomplete) rmSync(path.join(f.root, base + '/native-delivery-evidence/custody/seal.json'));
-    const expectDenied = (action: () => unknown): void => assert.throws(action, /active|UNKNOWN|custody|missing/i);
+    const expectDenied = (action: () => void): void => assert.throws(action, /active|UNKNOWN|custody|missing/i);
     expectDenied(() => recordLocalTestEvidence({ ...input(f.root), tests: [] }));
     expectDenied(() => writeLocalSourceSeal(input(f.root)));
     expectDenied(() =>

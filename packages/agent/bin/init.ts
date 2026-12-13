@@ -16,15 +16,17 @@ import type { SetupPromptPort } from './init-prompt.ts';
 type InitializationRequest = Parameters<typeof initializeProjectFromBundle>[0];
 
 interface InitIo {
-  log(message: string): unknown;
-  error(message: unknown): unknown;
+  log(message: string): void;
+  error(message: unknown): void;
 }
 
 type InitExit = Pick<NodeJS.Process, 'exitCode'>;
 
 type InitDelegate = (args: string[]) => number;
 
-type InitInitializer = (request: InitializationRequest) => unknown;
+type InitializationResult = Awaited<ReturnType<typeof initializeProjectFromBundle>>;
+
+type InitInitializer = (request: InitializationRequest) => InitializationResult | Promise<InitializationResult>;
 
 const isBunRuntime = typeof Bun !== 'undefined';
 const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

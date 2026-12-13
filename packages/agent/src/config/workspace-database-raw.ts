@@ -194,8 +194,12 @@ export function queryWorkspaceRowUnknown(
   database: Database,
   sql: string,
   params: readonly SQLQueryBindings[],
-): unknown {
-  return database.query<unknown, SQLQueryBindings[]>(sql).get(...params);
+): object | null {
+  const row: unknown = database.query<unknown, SQLQueryBindings[]>(sql).get(...params);
+
+  if (row !== null && typeof row !== 'object') throw new Error('Workspace database: row result is not an object');
+
+  return row;
 }
 
 function regularDatabase(file: string): WorkspaceDatabaseFileIdentity {

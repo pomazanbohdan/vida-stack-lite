@@ -33,7 +33,7 @@ import {
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+type UnknownCallable = (this: unknown, ...args: unknown[]) => Promise<void>;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';

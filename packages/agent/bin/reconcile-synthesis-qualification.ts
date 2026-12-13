@@ -266,11 +266,28 @@ function isNonemptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-function parseJsonValue(text: string): unknown {
-  return JSON.parse(text);
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return true;
+
+  if (Array.isArray(value)) return value.every((item) => isJsonValue(item));
+
+  if (isPlainRecord(value)) return Object.values(value).every((item) => isJsonValue(item));
+
+  return false;
 }
 
-function parseJsonUnknown(text: string, label: string): unknown {
+function parseJsonValue(text: string): JsonValue {
+  const value: unknown = JSON.parse(text);
+
+  if (!isJsonValue(value)) throw new Error('vida synthesis qualification repair: JSON value invalid');
+
+  return value;
+}
+
+function parseJsonUnknown(text: string, label: string): JsonValue {
   const value = parseJsonValue(text);
   assertCanonicalJsonValue(value, label);
 

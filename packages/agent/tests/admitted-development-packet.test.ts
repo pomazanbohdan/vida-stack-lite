@@ -866,7 +866,7 @@ function withObservationSummary(state: MastraSessionLedgerState, summary: string
   };
 }
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 

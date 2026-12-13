@@ -139,8 +139,25 @@ function keys(value: unknown, expected: readonly string[]): asserts value is Jso
     Object.keys(value).sort().join() === expected.slice().sort().join(), 'native evidence repair fields differ');
 }
 
-function object(root: string, relative: string): unknown {
-  return JSON.parse(read(root, relative).toString('utf8'));
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return true;
+
+  if (Array.isArray(value)) return value.every((item) => isJsonValue(item));
+
+  if (isRecord(value)) return Object.values(value).every((item) => isJsonValue(item));
+
+  return false;
+}
+
+function object(root: string, relative: string): JsonValue {
+  const value: unknown = JSON.parse(read(root, relative).toString('utf8'));
+
+  if (!isJsonValue(value)) throw new Error('native evidence repair JSON value invalid');
+
+  return value;
 }
 
 function retainJsonImage(images: Map<string, Buffer> | undefined, relative: string, bytes: Buffer) {
@@ -1389,7 +1406,7 @@ async function finishPlan(
   root: string,
   operation: string,
   plan: RepairPlan,
-  options: { onPhase?: ((phase: string) => unknown) | undefined } = {},
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined } = {},
 ): Promise<JsonRecord> {
   const api = await access(root),
     custodyDir = repair(operation) + '/custody',
@@ -1435,7 +1452,7 @@ async function finishPlan(
 
 export async function planNativeDeliveryEvidenceRepair(
   { root, operation, actor }: { root: string; operation: string; actor: unknown },
-  options: { onPhase?: ((phase: string) => unknown) | undefined } = {},
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined } = {},
 ): Promise<JsonRecord> {
   require(typeof actor === 'string' && actor.trim() && actor.length <= 256, 'repair actor missing');
   const existing = releasePath(root, planFile(operation), true);
@@ -1495,7 +1512,7 @@ export async function planNativeDeliveryEvidenceRepair(
 async function apply(
   root: string,
   operation: string,
-  options: { onPhase?: ((phase: string) => unknown) | undefined } = {},
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined } = {},
 ): Promise<JsonRecord> {
   const plan = loadPlan(root, operation),
     initial = phase(root, operation, plan);
@@ -1580,7 +1597,7 @@ async function apply(
 
 export async function applyNativeDeliveryEvidenceRepair(
   { root, operation }: { root: string; operation: string },
-  options: { onPhase?: ((phase: string) => unknown) | undefined } = {},
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined } = {},
 ): Promise<JsonRecord> {
   return apply(root, operation, options);
 }
@@ -1647,7 +1664,7 @@ function nativeEvidenceCommand(values: Record<string, string>): {
 
 export async function runNativeDeliveryEvidenceRepair(
   args: readonly string[],
-  options: { onPhase?: ((phase: string) => unknown) | undefined },
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined },
 ): Promise<JsonRecord> {
   const { root, operation, mode, actor } = nativeEvidenceCommand(parseRepairArguments(args));
   const input = { root, operation, actor };

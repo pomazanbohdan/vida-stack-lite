@@ -77,8 +77,17 @@ type Binding = {
   renameNoReplace: (...args: [number, string, number, string]) => void;
   renameReplace: (...args: [number, string, number, string]) => void;
   mkdirBeneath: (fd: number, relative: string, mode: number) => void;
-  fstatIdentity: (fd: number) => unknown;
-  sha256File: (fd: number) => Promise<unknown>;
+  fstatIdentity: (fd: number) => {
+    readonly dev: number;
+    readonly ino: number;
+    readonly mode: number;
+    readonly nlink: number;
+    readonly size: number;
+    readonly isFile: boolean;
+    readonly isDirectory: boolean;
+    readonly isSymbolicLink: boolean;
+  };
+  sha256File: (fd: number) => Promise<{ readonly bytes: number; readonly digest: string }>;
 };
 
 function isBinding(value: unknown): value is Binding {
@@ -114,7 +123,7 @@ function nativeModule() {
   return { require, key, native: value, binding };
 }
 
-function isNativeModule(value: unknown): value is { getNativeBinding: () => unknown } {
+function isNativeModule(value: unknown): value is { getNativeBinding: () => Binding | undefined } {
   return (
     typeof value === 'object' &&
     value !== null &&

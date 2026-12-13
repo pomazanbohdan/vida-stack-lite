@@ -286,7 +286,10 @@ function errorCode(error: unknown): string {
     : 'runner-error';
 }
 
-async function readInputDescriptor(reportDirectory: string, partition: string): Promise<unknown> {
+async function readInputDescriptor(
+  reportDirectory: string,
+  partition: string,
+): Promise<MutationInputDescriptor | null> {
   const file = path.join(reportDirectory, `${partition}.inputs.json`);
   const info = await lstat(file);
 
@@ -297,7 +300,7 @@ async function readInputDescriptor(reportDirectory: string, partition: string): 
   if (bytes.length !== info.size) throw new Error('Mutation input descriptor changed while reading.');
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  return parsed;
+  return mutationInputDescriptor(parsed) ? parsed : null;
 }
 
 function record(value: unknown): value is Record<string, unknown> {

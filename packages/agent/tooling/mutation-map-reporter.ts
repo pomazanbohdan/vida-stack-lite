@@ -13,6 +13,25 @@ import {
   type MutationMapBinding,
 } from './mutation-map.ts';
 
+type DescriptorJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly DescriptorJsonValue[]
+  | { readonly [key: string]: DescriptorJsonValue };
+
+function isDescriptorJsonValue(value: unknown): value is DescriptorJsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return true;
+
+  if (Array.isArray(value)) return value.every((item) => isDescriptorJsonValue(item));
+
+  if (typeof value === 'object') return Object.values(value).every((item) => isDescriptorJsonValue(item));
+
+  return false;
+}
+
 function isSourceInputEntry(value: unknown): value is { path: string; sha256: string } {
   return (
     typeof value === 'object' &&
@@ -37,7 +56,12 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
 
   if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor))
     throw new Error('Mutation map descriptor is invalid.');
-  const read = (key: string): unknown => Object.getOwnPropertyDescriptor(descriptor, key)?.value;
+
+  const read = (key: string): DescriptorJsonValue | undefined => {
+    const value: unknown = Object.getOwnPropertyDescriptor(descriptor, key)?.value;
+
+    return isDescriptorJsonValue(value) ? value : undefined;
+  };
 
   const partitionSourcesValue = read('partition_sources');
   const partitionSourceInputsValue = read('partition_source_inputs');

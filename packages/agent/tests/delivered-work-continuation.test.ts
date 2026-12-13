@@ -2572,7 +2572,7 @@ test('future repair validates the full current prewriter wave and rejects omitte
   expect(input.receipt.successor_journal.items).toHaveLength(2);
   expect(input.receipt.successor_journal.completed).toEqual(input.receipt.prior_journal.completed);
 
-  const replaceJournal = (journal: unknown): unknown => {
+  const replaceJournal = (journal: unknown) => {
     const receipt = {
       ...input.receipt,
       successor_journal: journal,

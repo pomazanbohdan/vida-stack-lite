@@ -169,7 +169,7 @@ describe('service operation launch predicates', () => {
     };
 
     expect(
-      expectReturned((): unknown =>
+      expectReturned(() =>
         callWithUntrustedArguments(serviceOperationLaunchCapabilityMatches, [coercibleDigest, capability]),
       ),
     ).toBe(false);

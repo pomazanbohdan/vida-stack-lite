@@ -233,7 +233,7 @@ test('issues a role and final-fingerprint bound receipt from a matching observed
   );
 });
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 

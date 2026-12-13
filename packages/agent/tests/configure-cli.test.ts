@@ -240,9 +240,21 @@ test('parse errors have no effects and inspect is read-only', async () => {
 });
 
 test('CLI awaits asynchronous operation before writing output', async () => {
-  let resolve!: (value: unknown) => void;
+  let resolve!: (value: {
+    status: string;
+    operation_id: string;
+    maintenance_held: boolean;
+    writes_yaml: boolean;
+    writes_receipt: boolean;
+  }) => void;
 
-  const pending = new Promise<unknown>((done) => {
+  const pending = new Promise<{
+    status: string;
+    operation_id: string;
+    maintenance_held: boolean;
+    writes_yaml: boolean;
+    writes_receipt: boolean;
+  }>((done) => {
     resolve = done;
   });
 
@@ -257,9 +269,17 @@ test('CLI awaits asynchronous operation before writing output', async () => {
   );
 
   expect(output).toEqual([]);
-  resolve({ status: 'completed' });
+  resolve({
+    status: 'completed',
+    operation_id: 'fixture-operation',
+    maintenance_held: false,
+    writes_yaml: false,
+    writes_receipt: false,
+  });
   await completion;
-  expect(output).toEqual(['{"status":"completed"}']);
+  expect(output).toEqual([
+    '{"status":"completed","operation_id":"fixture-operation","maintenance_held":false,"writes_yaml":false,"writes_receipt":false}',
+  ]);
 });
 
 test('configure executor-model option is scoped to plan/apply/resume and exclusive', () => {

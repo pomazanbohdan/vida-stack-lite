@@ -7,7 +7,7 @@ import { expectReturned } from './helpers/expect-rejection.ts';
 
 const { repositoryRoot, config, context } = configuredTestContext();
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+type UnknownCallable = (this: unknown, ...args: unknown[]) => Promise<void>;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';

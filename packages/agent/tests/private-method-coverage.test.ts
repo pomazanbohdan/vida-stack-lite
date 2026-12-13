@@ -24,9 +24,15 @@ const instrumentedCoverageSchema = z.object({
 
 type FixtureMethodReceiver = Record<string, unknown> | Function;
 
-const fixtureMethodSchema = z.custom<(this: FixtureMethodReceiver, ...args: unknown[]) => unknown>(
-  (value) => value instanceof Function,
-);
+type FixtureMethod<Return> = (this: FixtureMethodReceiver, ...args: unknown[]) => Return;
+
+const isFixtureMethod = (value: unknown): boolean => value instanceof Function;
+
+const runMethodSchema = z.custom<FixtureMethod<number>>(isFixtureMethod);
+const laterMethodSchema = z.custom<FixtureMethod<Promise<number>>>(isFixtureMethod);
+const itemsMethodSchema = z.custom<FixtureMethod<number[]>>(isFixtureMethod);
+const twiceMethodSchema = z.custom<FixtureMethod<number>>(isFixtureMethod);
+const hasMethodSchema = z.custom<FixtureMethod<boolean>>(isFixtureMethod);
 
 function readCoverageEntry(file: string) {
   const registry: unknown = Object.getOwnPropertyDescriptor(globalThis, '__vidaAgentCoverage__')?.value;
@@ -185,11 +191,11 @@ test('instrumentation preserves private brands, accessors, static, super, async 
     assert.ok(isRecord(instance));
 
     const methods = z
-      .object({ run: fixtureMethodSchema, later: fixtureMethodSchema, items: fixtureMethodSchema })
+      .object({ run: runMethodSchema, later: laterMethodSchema, items: itemsMethodSchema })
       .parse(instance);
 
-    const twice = fixtureMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'twice')?.value);
-    const has = fixtureMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'has')?.value);
+    const twice = twiceMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'twice')?.value);
+    const has = hasMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'has')?.value);
 
     assert.equal(methods.run.call(instance), 9);
     assert.equal(await methods.later.call(instance), 5);

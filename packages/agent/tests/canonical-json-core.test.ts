@@ -17,7 +17,7 @@ import {
 } from '../src/contracts/canonical-json-core.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 
-function expectCanonicalFailure(operation: () => unknown): void {
+function expectCanonicalFailure(operation: () => void): void {
   expect(operation).toThrow();
 }
 

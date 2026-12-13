@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 
-type RemoveTrackedRoot = (root: string, options: { readonly recursive: true; readonly force: true }) => unknown;
+type RemoveTrackedRoot = (root: string, options: { readonly recursive: true; readonly force: true }) => Promise<void>;
 
 /** Remove owned filesystem fixture roots once, retaining and reporting failed removals. */
 export async function cleanupTrackedFixtureRoots(

@@ -185,7 +185,7 @@ function currentJournal(ledger: SessionLedger, workId: string, attempt: number):
 function assertMalformedSiblingRefusals(
   f: Pick<Awaited<ReturnType<typeof fixture>>, 'ledger' | 'workspace' | 'identity' | 'ddl'>,
   actionId: string,
-  capture: (version: LedgerSnapshot['version'], fault?: () => never) => unknown,
+  capture: (version: LedgerSnapshot['version'], fault?: () => never) => void,
   message: string,
   kind: 'stopped' | 'retired',
 ): void {
