@@ -51,6 +51,7 @@ import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { coordinationLedgerJson, coordinationLedgerDigest } from '../src/contracts/envelopes.ts';
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
 import { writeFailedFinalPreparationInputs } from './helpers/failed-final-correction-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -83,10 +84,6 @@ interface RetiredTurnArtifact extends JsonRecord {
     turns: Array<{ items: JsonRecord[] }>;
     thread: JsonRecord;
   };
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isJournalVersion(value: unknown): value is { readonly revision: number; readonly digest: string } {
@@ -5390,7 +5387,7 @@ test(
       expect(binding).toBeTruthy();
       const original = binding!['rootRemovalUnlink'];
 
-      expect(typeof original).toBe('function');
+      expect(original).toBeTypeOf('function');
 
       let created = false;
 

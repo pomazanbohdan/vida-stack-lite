@@ -271,7 +271,7 @@ describe('canonical JSON core contract', () => {
     const captured = expectReturned(() => canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES));
     expect(captured).toBeInstanceOf(Object);
     expect(captured.json).toBe('{"value":1}');
-    expect(typeof captured.image).toBe('object');
+    expect(captured.image).toBeTypeOf('object');
     expect(captured.image).not.toBeNull();
 
     if (!isPlainRecord(captured.image)) throw new Error('captured image is not a plain record');
@@ -551,7 +551,7 @@ describe('canonical JSON core contract', () => {
   test('composes sorted object and dense array envelopes with exact byte limits', () => {
     const encode = (child: unknown, depth: number, key: string): string => {
       expect(depth).toBe(4);
-      expect(typeof key).toBe('string');
+      expect(key).toBeTypeOf('string');
 
       return canonicalJson(child);
     };

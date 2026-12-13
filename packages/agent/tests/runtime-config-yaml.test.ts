@@ -77,6 +77,7 @@ import {
   createControlledWorkflowAttemptFixture,
   createWorkflowUnitComposition,
 } from './helpers/configured-workflow-unit-host.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporaryRoots: string[] = [];
@@ -271,10 +272,6 @@ function malformedJson(value: unknown): FixtureJsonValue {
   const parsed: unknown = JSON.parse(serialized);
 
   return fixtureJsonValue(parsed);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -1495,13 +1492,13 @@ describe('profiles, work items, teams, and workflow graphs', () => {
     );
 
     expect(result).not.toBeNull();
-    expect(typeof result).toBe('object');
+    expect(result).toBeTypeOf('object');
     expect(result.compiled).not.toBeNull();
-    expect(typeof result.compiled).toBe('object');
+    expect(result.compiled).toBeTypeOf('object');
     expect(Array.isArray(result.compiled.waves)).toBe(true);
     expect(result.hooks).not.toBeNull();
-    expect(typeof result.hooks).toBe('object');
-    expect(typeof result.hooks.beforeToolCall).toBe('function');
+    expect(result.hooks).toBeTypeOf('object');
+    expect(result.hooks.beforeToolCall).toBeTypeOf('function');
     expect(result.agentId).toBe('workflow-dispatcher');
     expect(result.workflowId).toBe('bug_fix');
     expect(result.profileId).toBe('codebase-mapper');
@@ -1527,11 +1524,11 @@ describe('profiles, work items, teams, and workflow graphs', () => {
     );
 
     expect(research).not.toBeNull();
-    expect(typeof research).toBe('object');
+    expect(research).toBeTypeOf('object');
     expect(research.profileId).toBe('web-researcher');
     expect(research.hooks).not.toBeNull();
-    expect(typeof research.hooks).toBe('object');
-    expect(typeof research.hooks.beforeToolCall).toBe('function');
+    expect(research.hooks).toBeTypeOf('object');
+    expect(research.hooks.beforeToolCall).toBeTypeOf('function');
     const researchBeforeToolCall = required(research.hooks.beforeToolCall, 'research tool hook').bind(research.hooks);
 
     for (const url of [
@@ -1690,7 +1687,7 @@ describe('final v1 artifact contracts', () => {
     const current = await configuredOperationVariant('buildDevelopmentTaskPacket', 'profile', 'web-researcher');
     const packet = expectReturned(() => buildDevelopmentTaskPacketSource(current, packetInput()));
     expect(packet).not.toBeNull();
-    expect(typeof packet).toBe('object');
+    expect(packet).toBeTypeOf('object');
     expect(packet.schema).toBe('DevelopmentTaskPacket/v1');
   });
   test('packet builder rejects a non-read-only tool policy even with no mutation scope', async () => {

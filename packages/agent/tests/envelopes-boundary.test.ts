@@ -412,7 +412,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(consumed).not.toBeNull();
-    expect(typeof consumed).toBe('object');
+    expect(consumed).toBeTypeOf('object');
     expect(consumed).toEqual(envelope);
     expect(consumed).not.toBe(envelope);
     const staleSource: RuntimeEnvelopeRevisionBinding = { sourceRevision: 'source-2', currentRevision: 3 };
@@ -526,7 +526,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const validLedger = expectReturned(() => validateCoordinationLedgerV1(ledger));
     expect(validLedger).not.toBeNull();
-    expect(typeof validLedger).toBe('object');
+    expect(validLedger).toBeTypeOf('object');
     expect(Array.isArray(validLedger.issues)).toBe(true);
     expect(validLedger.ok).toBe(true);
 
@@ -568,7 +568,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const bothClaimsResult = expectReturned(() => validateCoordinationLedgerV1(bothClaims));
     expect(bothClaimsResult).not.toBeNull();
-    expect(typeof bothClaimsResult).toBe('object');
+    expect(bothClaimsResult).toBeTypeOf('object');
     expect(Array.isArray(bothClaimsResult.issues)).toBe(true);
     expect(bothClaimsResult.ok).toBe(true);
 
@@ -590,7 +590,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const before = structuredClone(invalid);
     const result = expectReturned(() => validateCoordinationLedgerV1(invalid));
     expect(result).not.toBeNull();
-    expect(typeof result).toBe('object');
+    expect(result).toBeTypeOf('object');
     expect(Array.isArray(result.issues)).toBe(true);
     expect(result.ok).toBe(false);
     expect(result.ledger).toBeNull();
@@ -615,12 +615,12 @@ describe('runtime envelope canonicalization boundary', () => {
     });
     const validResult = expectReturned(() => validateCoordinationLedgerV1(ledger));
     expect(validResult).not.toBeNull();
-    expect(typeof validResult).toBe('object');
+    expect(validResult).toBeTypeOf('object');
     expect(Array.isArray(validResult.issues)).toBe(true);
     expect(validResult).toEqual({ ok: true, ledger, issues: [] });
     const repeated = expectReturned(() => validateCoordinationLedgerV1(invalid));
     expect(repeated).not.toBeNull();
-    expect(typeof repeated).toBe('object');
+    expect(repeated).toBeTypeOf('object');
     expect(Array.isArray(repeated.issues)).toBe(true);
     expect(repeated).toEqual(result);
 
@@ -799,22 +799,22 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const validation = expectReturned(() => validateCoordinationLedgerV1(ledger));
     expect(validation).not.toBeNull();
-    expect(typeof validation).toBe('object');
+    expect(validation).toBeTypeOf('object');
     expect(Array.isArray(validation.issues)).toBe(true);
     expect(validation).toMatchObject({ ok: true, ledger });
     const encoded = expectReturned(() => coordinationLedgerJson(ledger));
-    expect(typeof encoded).toBe('string');
+    expect(encoded).toBeTypeOf('string');
     expect(JSON.parse(encoded)).toEqual(ledger);
 
     const ticketBytes = expectReturned(() =>
       coordinationComponentJson({ ticket: ledger.tickets[0], claims: ledger.claims }),
     );
 
-    expect(typeof ticketBytes).toBe('string');
+    expect(ticketBytes).toBeTypeOf('string');
     expect(JSON.parse(ticketBytes)).toEqual({ ticket: ledger.tickets[0], claims: ledger.claims });
 
     const digest = expectReturned(() => coordinationLedgerDigest(ledger));
-    expect(typeof digest).toBe('string');
+    expect(digest).toBeTypeOf('string');
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
     expect(digest).toBe(createHash('sha256').update(encoded).digest('hex'));
 
@@ -822,10 +822,10 @@ describe('runtime envelope canonicalization boundary', () => {
       coordinationLedgerDigest(Object.fromEntries(Object.entries(ledger).reverse())),
     );
 
-    expect(typeof reorderedDigest).toBe('string');
+    expect(reorderedDigest).toBeTypeOf('string');
     expect(reorderedDigest).toBe(digest);
     const changedDigest = expectReturned(() => coordinationLedgerDigest({ ...ledger, revision: 2 }));
-    expect(typeof changedDigest).toBe('string');
+    expect(changedDigest).toBeTypeOf('string');
     expect(changedDigest).not.toBe(digest);
     const invalid = { ...ledger, workspace_id: 'not-a-workspace-digest' };
     expect(() => coordinationLedgerJson(invalid)).toThrow(/coordination ledger rejected/);
@@ -857,11 +857,11 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const executionValidation = expectReturned(() => validateCoordinationLedgerV1(executionLedger));
     expect(executionValidation).not.toBeNull();
-    expect(typeof executionValidation).toBe('object');
+    expect(executionValidation).toBeTypeOf('object');
     expect(Array.isArray(executionValidation.issues)).toBe(true);
     expect(executionValidation.ok).toBe(true);
     const executionEncoded = expectReturned(() => coordinationLedgerJson(executionLedger));
-    expect(typeof executionEncoded).toBe('string');
+    expect(executionEncoded).toBeTypeOf('string');
     const executionWire: unknown = JSON.parse(executionEncoded);
     expect(executionWire).toEqual(executionLedger);
   });
@@ -894,7 +894,7 @@ describe('runtime envelope canonicalization boundary', () => {
     });
 
     const encoded = expectReturned(() => coordinationLedgerJson(changing));
-    expect(typeof encoded).toBe('string');
+    expect(encoded).toBeTypeOf('string');
     expect(JSON.parse(encoded)).toEqual(ledger);
     expect(liveReads).toBe(0);
     expect(hookCalls).toBe(0);
@@ -992,7 +992,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const historicalResult = expectReturned(() => validateCoordinationLedgerV1(historicalLedger));
     expect(historicalResult).not.toBeNull();
-    expect(typeof historicalResult).toBe('object');
+    expect(historicalResult).toBeTypeOf('object');
     expect(Array.isArray(historicalResult.issues)).toBe(true);
     expect(historicalResult.ok).toBe(true);
 
@@ -1022,7 +1022,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(acknowledgedResult).not.toBeNull();
-    expect(typeof acknowledgedResult).toBe('object');
+    expect(acknowledgedResult).toBeTypeOf('object');
     expect(Array.isArray(acknowledgedResult.issues)).toBe(true);
     expect(acknowledgedResult.ok).toBe(true);
 
@@ -1388,13 +1388,13 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const historicalClaimResult = expectReturned(() => validateCoordinationLedgerV1(historicalClaimLedger));
     expect(historicalClaimResult).not.toBeNull();
-    expect(typeof historicalClaimResult).toBe('object');
+    expect(historicalClaimResult).toBeTypeOf('object');
     expect(Array.isArray(historicalClaimResult.issues)).toBe(true);
     expect(historicalClaimResult).toEqual({ ok: true, ledger: historicalClaimLedger, issues: [] });
     const readyLedger = { ...ledger, tickets: [{ ...owner, status: 'ready_for_handoff' as const }] };
     const readyResult = expectReturned(() => validateCoordinationLedgerV1(readyLedger));
     expect(readyResult).not.toBeNull();
-    expect(typeof readyResult).toBe('object');
+    expect(readyResult).toBeTypeOf('object');
     expect(Array.isArray(readyResult.issues)).toBe(true);
     expect(readyResult.ok).toBe(true);
     const pastLease = '1969-12-31T00:00:00.000Z';
@@ -1415,7 +1415,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(currentReadyResult).not.toBeNull();
-    expect(typeof currentReadyResult).toBe('object');
+    expect(currentReadyResult).toBeTypeOf('object');
     expect(Array.isArray(currentReadyResult.issues)).toBe(true);
     expect(currentReadyResult.ok).toBe(true);
 
@@ -1426,7 +1426,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(expired).not.toBeNull();
-    expect(typeof expired).toBe('object');
+    expect(expired).toBeTypeOf('object');
     expect(Array.isArray(expired.issues)).toBe(true);
     expect(expired.issues.map(({ code, path }) => ({ code, path }))).toEqual([
       { code: 'READY_LEASE_EXPIRED', path: '$.tickets.0' },
@@ -2115,7 +2115,7 @@ describe('runtime envelope canonicalization boundary', () => {
     };
 
     const contourDigest = expectReturned(() => canonicalJsonDigest(contourIdentity));
-    expect(typeof contourDigest).toBe('string');
+    expect(contourDigest).toBeTypeOf('string');
     expect(contourDigest).toMatch(/^[a-f0-9]{64}$/);
     const contour = { ...contourIdentity, contour_digest: contourDigest };
 
@@ -2320,7 +2320,7 @@ describe('runtime envelope canonicalization boundary', () => {
     for (const ledger of [ready, accepted, feedback, rejected]) {
       const result = expectReturned(() => validateCoordinationLedgerV1(ledger));
       expect(result).not.toBeNull();
-      expect(typeof result).toBe('object');
+      expect(result).toBeTypeOf('object');
       expect(Array.isArray(result.issues)).toBe(true);
       expect(result.ok).toBe(true);
     }
@@ -2333,7 +2333,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(historicalRebindResult).not.toBeNull();
-    expect(typeof historicalRebindResult).toBe('object');
+    expect(historicalRebindResult).toBeTypeOf('object');
     expect(Array.isArray(historicalRebindResult.issues)).toBe(true);
     expect(historicalRebindResult.ok).toBe(true);
 
@@ -2348,7 +2348,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(releasedResult).not.toBeNull();
-    expect(typeof releasedResult).toBe('object');
+    expect(releasedResult).toBeTypeOf('object');
     expect(Array.isArray(releasedResult.issues)).toBe(true);
     expect(releasedResult.ok).toBe(true);
     const recoveredClaim = { ...oldClaim, status: 'recovered' };
@@ -2373,7 +2373,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     expect(recoveredResult).not.toBeNull();
-    expect(typeof recoveredResult).toBe('object');
+    expect(recoveredResult).toBeTypeOf('object');
     expect(Array.isArray(recoveredResult.issues)).toBe(true);
     expect(recoveredResult.ok).toBe(true);
 

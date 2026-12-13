@@ -1056,7 +1056,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     expect(group.outcomes.every(({ resourceSafeToAdvance }) => !resourceSafeToAdvance)).toBe(true);
 
     const collectCoverageShardReport = runBunCoverageModule.collectCoverageShardReport;
-    expect(typeof collectCoverageShardReport).toBe('function');
+    expect(collectCoverageShardReport).toBeTypeOf('function');
 
     if (typeof collectCoverageShardReport !== 'function')
       throw new Error('Coverage runner has no collectCoverageShardReport implementation.');

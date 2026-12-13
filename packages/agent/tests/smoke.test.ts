@@ -76,7 +76,7 @@ describe('clean v1 package surface', () => {
       'createDeliveryEvidenceAuthority',
     ];
 
-    for (const name of names) expect(typeof runtime[name]).toBe('function');
+    for (const name of names) expect(runtime[name]).toBeTypeOf('function');
 
     const bindings = {
       repositoryRoot,

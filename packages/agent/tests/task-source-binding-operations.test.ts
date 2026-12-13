@@ -92,6 +92,7 @@ import {
 import { configuredContextForStage } from '../src/orchestration/configured-context.ts';
 import { run } from '../bin/run.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const workspace = 'a'.repeat(64);
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1026,10 +1027,6 @@ function requiredLedgerIssueId(item: MastraLedgerItem): string {
   assert.ok(item.issue_id);
 
   return item.issue_id;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 interface OperationResult extends Record<string, unknown> {
@@ -3579,7 +3576,7 @@ test('public run awaits configured TaskSource policy and serializes the persiste
         },
       },
     });
-    expect(typeof wire.operation.action.issue_id).toBe('string');
+    expect(wire.operation.action.issue_id).toBeTypeOf('string');
 
     const reportPath = `.agent/work/${workId}/task-source-binding-report.json`,
       reportAbsolutePath = path.join(repositoryRoot, reportPath);

@@ -1310,7 +1310,7 @@ describe('mutation execution receipts', () => {
       terminationObserved: true,
       attempts: process.platform === 'win32' ? [{ signal: 'SIGTERM' }] : [{ signal: 'SIGTERM' }, { signal: 'SIGKILL' }],
     });
-    expect(typeof result.processCustody?.pid).toBe('number');
+    expect(result.processCustody?.pid).toBeTypeOf('number');
     expect(result.exitCode).not.toBeNull();
     expect(result.spawnError).toBeNull();
   });

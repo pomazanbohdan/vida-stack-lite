@@ -72,16 +72,13 @@ import {
   withDatabase,
   type MutableFixture,
 } from '../helpers/runtime-config-rebind-fixture.ts';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('Expected a fixture result object');
@@ -3030,7 +3027,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       ]),
     );
 
-    expect(typeof issued.status).toBe('string');
+    expect(issued.status).toBeTypeOf('string');
     const issuedJournal = f.store.readWorkSessionJournal(f.identity)!;
     const writerItem = issuedJournal.state.items.find((item) => item.request.stage_id === 'develop_task');
     expect(writerItem).toBeDefined();

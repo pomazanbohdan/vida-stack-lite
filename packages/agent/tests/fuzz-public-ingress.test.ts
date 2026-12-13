@@ -66,7 +66,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
         expect(() => assertCanonicalJsonValue(value)).not.toThrow();
         const expected: unknown = JSON.parse(JSON.stringify(value));
         const serialized = expectReturned(() => canonicalJson(value));
-        expect(typeof serialized).toBe('string');
+        expect(serialized).toBeTypeOf('string');
         const actual: unknown = JSON.parse(serialized);
         expect(actual).toEqual(expected);
       }),
@@ -91,7 +91,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
     expect(() => assertCanonicalJsonValue(value)).not.toThrow();
     const expected: unknown = JSON.parse(JSON.stringify(value));
     const serialized = expectReturned(() => canonicalJson(value));
-    expect(typeof serialized).toBe('string');
+    expect(serialized).toBeTypeOf('string');
     const actual: unknown = JSON.parse(serialized);
     expect(actual).toEqual(expected);
     expect(value.left).toBe(value.right);

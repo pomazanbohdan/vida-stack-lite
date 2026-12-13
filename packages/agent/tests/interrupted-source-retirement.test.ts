@@ -1167,7 +1167,7 @@ test('protected public issue aborts an unentered attempt and fences stale author
     expect(persisted.row.revision).toBe(2);
     const terminalAt = requireValue(persisted.record.terminal_at, 'aborted approval timestamp');
     expect(persisted.record).toEqual({ ...approval, status: 'aborted', terminal_at: terminalAt });
-    expect(typeof persisted.record.terminal_at).toBe('string');
+    expect(persisted.record.terminal_at).toBeTypeOf('string');
     expect(() => store.beginWorkflowAttemptEffect(authorization)).toThrow('workflow approval attempt binding invalid');
     expect(readPersistedApproval(database, store.workspaceId, approval)).toEqual(persisted);
     expect(store.readHostStateSnapshot(identity)).toEqual(after);

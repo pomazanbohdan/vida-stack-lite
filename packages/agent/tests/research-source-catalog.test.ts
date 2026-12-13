@@ -207,7 +207,7 @@ test('explicit repair qualifies only legacy citations with one exact provenance'
 
   const original = structuredClone(old);
   const repaired = expectReturned(() => qualifyLegacySynthesisRecord(old, catalog));
-  expect(typeof repaired.digest).toBe('string');
+  expect(repaired.digest).toBeTypeOf('string');
   expect(Array.isArray(repaired.findings)).toBe(true);
   expect(Array.isArray(repaired.conflicts)).toBe(true);
   expect(Array.isArray(repaired.options)).toBe(true);

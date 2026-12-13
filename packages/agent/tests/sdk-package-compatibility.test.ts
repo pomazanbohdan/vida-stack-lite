@@ -102,7 +102,7 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
   expect(value.exports).toEqual(sourceExports);
   expect(value.main).toBe(sourceMain);
   expect(value.types).toBe(sourceTypes);
-  expect(typeof trustedHost.suspendCompletedSourceWorkflowWork).toBe('function');
+  expect(trustedHost.suspendCompletedSourceWorkflowWork).toBeTypeOf('function');
   expect(value.files).toContain('dist/src/index.js');
   expect(value.files).toContain('dist/src/runtime.js');
   expect(value.files).toContain('dist/src/documentation/transition-proof.js');

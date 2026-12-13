@@ -20,12 +20,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subprocess.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const maximumReadBytes = 8 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function createRepositoryFixture(): string {
   return mkdtempSync(path.join(tmpdir(), 'vida-safe-read-bounds-'));
@@ -1024,7 +1021,7 @@ function capture(root: string, target: string, limit?: number): Buffer {
 
 function assertCaptureAvailable(root: string): void {
   const access = requireSafeRepositoryAccess(root);
-  expect(typeof access.readVerifiedCaptureBytes).toBe('function');
+  expect(access.readVerifiedCaptureBytes).toBeTypeOf('function');
 }
 
 function expectRejectedWith(root: string, target: string, fragment: string, limit?: number): void {

@@ -299,7 +299,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
     expect(result.status, result.stderr).toBe(0);
-    expect(typeof result.stdout).toBe('string');
+    expect(result.stdout).toBeTypeOf('string');
 
     if (typeof result.stdout !== 'string') throw new Error('Public run succeeded without string stdout.');
     const output: unknown = JSON.parse(result.stdout);
@@ -741,9 +741,9 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     };
 
     const baselineClear = await expectAsyncReturned(() => executeDocumentationClearOperation(doc, 'baseline'));
-    expect(typeof baselineClear.path).toBe('string');
+    expect(baselineClear.path).toBeTypeOf('string');
     const clear = await expectAsyncReturned(() => executeDocumentationClearOperation(doc, 'closeout'));
-    expect(typeof clear.path).toBe('string');
+    expect(clear.path).toBeTypeOf('string');
 
     const mechanics = {
       source_plan: ['scope_acceptance_trace', 'verification_rollback'],

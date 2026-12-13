@@ -1108,7 +1108,7 @@ test.each(['error', 'undefined', 'return'] as const)(
 test('trusted host source entrypoint exposes host state without a test issuer', () => {
   expect(trustedHostSurface.HostStateStore).toBe(HostStateStore);
   expect(trustedHostSurface.openHostStateDatabase).toBe(openHostStateDatabase);
-  expect(typeof trustedHostSurface.createTrustedHostComposition).toBe('function');
+  expect(trustedHostSurface.createTrustedHostComposition).toBeTypeOf('function');
   expect('createTestTrustedHostLauncherCapability' in trustedHostSurface).toBe(false);
 });
 

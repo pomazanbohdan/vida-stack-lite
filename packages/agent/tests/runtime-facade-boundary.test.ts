@@ -60,7 +60,7 @@ function errorMessage(error: unknown): string | undefined {
 function expectObjectReturned<T extends object>(operation: () => T): T {
   const result: T = expectReturned(operation);
   expect(result).not.toBeNull();
-  expect(typeof result).toBe('object');
+  expect(result).toBeTypeOf('object');
 
   return result;
 }
@@ -504,7 +504,7 @@ describe('runtime facade public boundary', () => {
 
     const invalidStatus = { ...identityValues, documentation_skill_validation_status: 'invalid' };
     const invalidSerialized = expectReturned(() => runtime.stable(invalidStatus));
-    expect(typeof invalidSerialized).toBe('string');
+    expect(invalidSerialized).toBeTypeOf('string');
     const invalidDigest = createHash('sha256').update(invalidSerialized).digest('hex');
     expect(() =>
       runtime.validateRuntimeAssuranceContext({

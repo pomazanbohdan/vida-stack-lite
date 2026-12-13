@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 test('source beforeimage fixture reuses one stable read with canonical ordering and receiver', () => {
   const calls: string[] = [];
@@ -167,10 +168,6 @@ test('source beforeimage fixture preserves canonical path denial before reads', 
   expect(() => captureSourceBeforeimages(reader, ['../a.ts'])).toThrow('scoped source path is not canonical');
   expect(() => captureSourceBeforeimages(reader, ['a.ts', 'a.ts'])).toThrow('scoped source paths contain duplicates');
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 async function runActualFixtureChild(label: string, source: string) {
   const root = mkdtempSync(path.join(tmpdir(), `vida-runtime-config-rebind-${label}-`));
@@ -612,7 +609,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
       }, args);
       expect(result.status).toBe(${JSON.stringify(status)});
       expectedOperationBytes = result.bytes;
-      expect(typeof expectedOperationBytes).toBe('string');
+      expect(expectedOperationBytes).toBeTypeOf('string');
     });
     afterAll(() => writeFileSync(resultPath, JSON.stringify({
       root: f.root,
@@ -636,7 +633,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
       if (!isRecord(capture)) throw Error('UNKNOWN-operation child produced an invalid capture record');
       fixtureRoot = typeof capture.root === 'string' ? capture.root : undefined;
       expect(capture.rootExists).toBe(true);
-      expect(typeof capture.expectedOperationBytes).toBe('string');
+      expect(capture.expectedOperationBytes).toBeTypeOf('string');
       expect(capture.actualOperationBytes).toBe(capture.expectedOperationBytes);
       const operation: unknown = JSON.parse(String(capture.actualOperationBytes));
       expect(isRecord(operation)).toBe(true);
@@ -1051,7 +1048,7 @@ for (const failedIndex of [0, 1, 2])
         expect(caught).toBeInstanceOf(AggregateError);
         expect(caught.errors).toHaveLength(1);
         expect(caught.errors[0]).toBe(nativeError);
-        expect(typeof nativeError?.code).toBe('string');
+        expect(nativeError?.code).toBeTypeOf('string');
         expect(new Set(attempts)).toEqual(new Set(roots));
         expect(attempts).toHaveLength(roots.length);
         expect(tracked.size).toBe(0);

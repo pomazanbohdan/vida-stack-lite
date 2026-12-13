@@ -26,6 +26,7 @@ import {
   type SessionBridgeObservation,
   type SessionBridgeRequest,
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -43,10 +44,6 @@ type Fixture = {
   readonly actionId: string;
   readonly issueId: string;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function field(value: unknown, key: string): unknown {
   if (!isRecord(value)) throw new Error(`reconcile result is missing ${key}`);
@@ -447,7 +444,7 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
 
     if (!isRecord(planValue)) throw new Error('prepared read-only dispatch plan is malformed');
     expect(planValue.schema).toBe('VidaReadOnlyDispatchRepairPlan/v2');
-    expect(typeof planValue.maintenance_generation).toBe('number');
+    expect(planValue.maintenance_generation).toBeTypeOf('number');
     expect(planValue.maintenance_generation).toBe(0);
     expect(Number.isSafeInteger(planValue.maintenance_generation)).toBe(true);
     const planDigest = planValue.digest;
@@ -842,7 +839,7 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
 
       if (!prepared) throw new Error('persisted v1 plan was not admitted as a prepared replacement');
       expect(prepared.native_session_handle).toBe('fixture-original-native-session');
-      expect(typeof prepared.plan_digest).toBe('string');
+      expect(prepared.plan_digest).toBeTypeOf('string');
       expect(prepared.plan_digest).toMatch(/^[a-f0-9]{64}$/);
     } finally {
       ledger.close();

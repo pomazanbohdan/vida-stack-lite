@@ -74,7 +74,7 @@ test.each([
 
     if (result === null || typeof result !== 'object' || !('reason' in result))
       throw new Error('Gate denial has no reason');
-    expect(typeof result.reason).toBe('string');
+    expect(result.reason).toBeTypeOf('string');
     expect(String(result.reason).length).toBeGreaterThan(0);
 
     if (_name === 'decoded shape without provenance')

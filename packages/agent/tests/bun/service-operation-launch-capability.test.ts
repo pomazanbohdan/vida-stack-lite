@@ -822,7 +822,7 @@ describe('private service launch capability', () => {
         launch_pid: null,
         evidence_digest: 'c'.repeat(64),
       });
-      expect(typeof reservation.child_capability).toBe('string');
+      expect(reservation.child_capability).toBeTypeOf('string');
 
       const recorded = expectReturned(() =>
         recordServiceOperationLaunchPid(
@@ -853,7 +853,7 @@ describe('private service launch capability', () => {
       );
 
       expect(before).not.toBeNull();
-      expect(typeof before).toBe('object');
+      expect(before).toBeTypeOf('object');
       expect(before?.workspace_id).toBe(fixture.workspaceId);
       expect(before?.owner_kind).toBe('release-pack-worker');
       expect(before?.operation_id).toBe(operationId);
@@ -890,7 +890,7 @@ describe('private service launch capability', () => {
         );
 
         expect(afterDenial).not.toBeNull();
-        expect(typeof afterDenial).toBe('object');
+        expect(afterDenial).toBeTypeOf('object');
         expect(afterDenial).toEqual(before);
       }
 
@@ -934,7 +934,7 @@ describe('private service launch capability', () => {
       );
 
       expect(consumed).not.toBeNull();
-      expect(typeof consumed).toBe('object');
+      expect(consumed).toBeTypeOf('object');
       expect(consumed?.workspace_id).toBe(fixture.workspaceId);
       expect(consumed?.owner_kind).toBe('release-pack-worker');
       expect(consumed?.operation_id).toBe(operationId);
@@ -961,7 +961,7 @@ describe('private service launch capability', () => {
       );
 
       expect(afterReplay).not.toBeNull();
-      expect(typeof afterReplay).toBe('object');
+      expect(afterReplay).toBeTypeOf('object');
       expect(afterReplay).toEqual(consumed);
       const unknownRevision = expectReturned(() => closeServiceOperationCustody(handle, 'unknown', null));
 

@@ -237,7 +237,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       expectReturned(() => validateLifecycleAggregate(work));
       work = expectReturned(() => transitionLifecycleState(work, 'TRACE', 'Freeze the current plan.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       work = add(
         work,
         reference(work, 'source_plan', 'source-plan'),
@@ -246,7 +246,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
       work = expectReturned(() => transitionLifecycleState(work, 'PLAN', 'Bind execution authority.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       work = add(
         work,
         reference(work, 'execution_approval', 'approval', { decision: 'approved' }),
@@ -257,7 +257,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
       work = expectReturned(() => transitionLifecycleState(work, 'EXECUTE', 'Implement the accepted scope.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       const fingerprint = hash('e');
 
       const clearInput: ClearInput = {
@@ -292,7 +292,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       });
       work = expectReturned(() => transitionLifecycleState(work, 'VERIFY', 'Collect independent assurance.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       work = samePhase(work, (next) => {
         next.lifecycle.assurance.review_generation = 1;
         next.lifecycle.assurance.delivery_cycle_id = 'delivery-1';
@@ -359,7 +359,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
         transitionLifecycleState(work, 'DELIVERY', 'Wait for current-version testing.', clearContext),
       );
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       fixture.write('docs/agent-instructions/current.md', 'changed after CLEAR capture\n');
       const staleDeliveryProgress = clone(work);
       staleDeliveryProgress.revision++;
@@ -402,7 +402,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       fixture.write('docs/agent-instructions/current.md', 'current\n');
       work = expectReturned(() => transitionLifecycleState(work, 'COMPLETE', 'Complete.', clearContext));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       expect(work.lifecycle.phase).toBe('COMPLETE');
       const immutableProgress = clone(work);
       immutableProgress.revision++;
@@ -987,7 +987,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
   test('normalizes transition actions and rejects blank actions', () => {
     const next = expectReturned(() => transitionLifecycleState(initialWork(), 'TRACE', '  Trace the scope.  '));
     expect(next).not.toBeNull();
-    expect(typeof next).toBe('object');
+    expect(next).toBeTypeOf('object');
     expect(next.lifecycle.next_action).toBe('Trace the scope.');
 
     for (const action of ['', ' \t\n '])
@@ -1142,7 +1142,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
   test('rejects duplicate current singleton evidence by kind', () => {
     let work = expectReturned(() => transitionLifecycleState(initialWork(), 'TRACE', 'Trace the accepted scope.'));
     expect(work).not.toBeNull();
-    expect(typeof work).toBe('object');
+    expect(work).toBeTypeOf('object');
     work = add(
       work,
       reference(work, 'source_plan', 'singleton-source-plan'),
@@ -1166,7 +1166,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
 
     work = expectReturned(() => transitionLifecycleState(work, 'PLAN', 'Authorize the accepted plan.'));
     expect(work).not.toBeNull();
-    expect(typeof work).toBe('object');
+    expect(work).toBeTypeOf('object');
     work = add(
       work,
       reference(work, 'execution_approval', 'singleton-approval', { decision: 'approved' }),
@@ -1203,7 +1203,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
 
     work = expectReturned(() => transitionLifecycleState(work, 'EXECUTE', 'Implement the approved scope.'));
     expect(work).not.toBeNull();
-    expect(typeof work).toBe('object');
+    expect(work).toBeTypeOf('object');
     const fingerprint = hash('e');
     work = samePhase(work, (next) => {
       next.lifecycle.seal = {
@@ -1261,7 +1261,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     const tracedWork = (): MutableWork => {
       let work = expectReturned(() => transitionLifecycleState(initialWork(), 'TRACE', 'Trace the accepted scope.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
 
       return add(
         work,
@@ -1274,7 +1274,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     const authorizedPlan = (work: MutableWork): MutableWork => {
       const plan = expectReturned(() => transitionLifecycleState(work, 'PLAN', 'Authorize the accepted scope.'));
       expect(plan).not.toBeNull();
-      expect(typeof plan).toBe('object');
+      expect(plan).toBeTypeOf('object');
 
       return add(
         plan,
@@ -1299,18 +1299,18 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     );
 
     expect(retainedSnapshotPlan).not.toBeNull();
-    expect(typeof retainedSnapshotPlan).toBe('object');
+    expect(retainedSnapshotPlan).toBeTypeOf('object');
     expect(retainedSnapshotPlan.lifecycle.references.some((item) => item.record_id === 'snapshot-trace')).toBe(true);
     const plan = expectReturned(() => transitionLifecycleState(trace, 'PLAN', 'Open the planned scope.'));
     expect(plan).not.toBeNull();
-    expect(typeof plan).toBe('object');
+    expect(plan).toBeTypeOf('object');
     expectReturned(() =>
       samePhase(plan, (next) => next.lifecycle.references.push(reference(next, 'scope_snapshot', 'snapshot-plan'))),
     );
 
     const execute = expectReturned(() => transitionLifecycleState(authorizedPlan(trace), 'EXECUTE', 'Execute scope.'));
     expect(execute).not.toBeNull();
-    expect(typeof execute).toBe('object');
+    expect(execute).toBeTypeOf('object');
     expectReturned(() =>
       samePhase(execute, (next) =>
         next.lifecycle.references.push(reference(next, 'scope_snapshot', 'snapshot-execute')),
@@ -1333,7 +1333,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
 
     const verify = expectReturned(() => transitionLifecycleState(sealed, 'VERIFY', 'Verify the sealed scope.'));
     expect(verify).not.toBeNull();
-    expect(typeof verify).toBe('object');
+    expect(verify).toBeTypeOf('object');
     expectReturned(() =>
       samePhase(verify, (next) => next.lifecycle.references.push(reference(next, 'scope_snapshot', 'snapshot-verify'))),
     );
@@ -1348,7 +1348,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       let work = initialWork();
       work = expectReturned(() => transitionLifecycleState(work, 'TRACE', 'Plan.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       work = add(
         work,
         reference(work, 'source_plan', 'source-plan'),
@@ -1357,7 +1357,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
       work = expectReturned(() => transitionLifecycleState(work, 'PLAN', 'Authorize.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       work = add(
         work,
         reference(work, 'execution_approval', 'approval', { decision: 'approved' }),
@@ -1368,7 +1368,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
       work = expectReturned(() => transitionLifecycleState(work, 'EXECUTE', 'Implement.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
       const fingerprint = hash('e');
       work = samePhase(work, (next) => {
         next.lifecycle.seal = {
@@ -1384,7 +1384,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
 
       work = expectReturned(() => transitionLifecycleState(work, 'VERIFY', 'Review.'));
       expect(work).not.toBeNull();
-      expect(typeof work).toBe('object');
+      expect(work).toBeTypeOf('object');
 
       const clearInput: ClearInput = {
         repository_root: fixture.root,
@@ -1427,7 +1427,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
 
       expect(corrected).not.toBeNull();
-      expect(typeof corrected).toBe('object');
+      expect(corrected).toBeTypeOf('object');
       expectReturned(() => validateLifecycleProgress(work, corrected));
       expect(corrected.lifecycle.seal).toBeNull();
       expect(corrected.lifecycle.assurance.correction_count).toBe(1);
@@ -1467,7 +1467,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
         transitionLifecycleState(verifiedAgain, 'VERIFY', 'Review the corrected implementation.'),
       );
       expect(verifiedAgain).not.toBeNull();
-      expect(typeof verifiedAgain).toBe('object');
+      expect(verifiedAgain).toBeTypeOf('object');
       await expectAsyncReturned(() => executeDocumentationClearOperation(clearInput, 'baseline'));
       const secondClear = await expectAsyncReturned(() => executeDocumentationClearOperation(clearInput, 'closeout'));
       expect(secondClear.path).toContain('documentation-closeout-0002.v1.json');
@@ -1597,7 +1597,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
 
       expect(correctedDelivery).not.toBeNull();
-      expect(typeof correctedDelivery).toBe('object');
+      expect(correctedDelivery).toBeTypeOf('object');
       expect(correctedDelivery.lifecycle.phase).toBe('DELIVERY');
 
       const deliveryAuthorized = samePhase(
@@ -1657,7 +1657,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
 
       expect(deliveryCorrected).not.toBeNull();
-      expect(typeof deliveryCorrected).toBe('object');
+      expect(deliveryCorrected).toBeTypeOf('object');
       expect(deliveryCorrected.lifecycle.phase).toBe('EXECUTE');
       expect(deliveryCorrected.lifecycle.assurance.correction_count).toBe(2);
       expect(deliveryCorrected.lifecycle.seal).toBeNull();
@@ -1703,7 +1703,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       );
 
       expect(secondCorrected).not.toBeNull();
-      expect(typeof secondCorrected).toBe('object');
+      expect(secondCorrected).toBeTypeOf('object');
       expect(secondCorrected.lifecycle.assurance.correction_count).toBe(2);
       expect(secondCorrected.lifecycle.seal).toBeNull();
       expect(secondCorrected.lifecycle.assurance.review_generation).toBe(

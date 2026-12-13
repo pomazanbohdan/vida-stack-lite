@@ -2481,15 +2481,15 @@ function expectHandoffLineage(
   prior: Awaited<ReturnType<typeof handoffServiceOperationCustody>>,
 ): void {
   expect(result).not.toBeNull();
-  expect(typeof result).toBe('object');
+  expect(result).toBeTypeOf('object');
   expect(prior).not.toBeNull();
-  expect(typeof prior).toBe('object');
-  expect(typeof result.workspace_id).toBe('string');
-  expect(typeof result.owner_kind).toBe('string');
-  expect(typeof result.operation_id).toBe('string');
-  expect(typeof result.request_digest).toBe('string');
-  expect(typeof result.revision).toBe('number');
-  expect(typeof result.phase).toBe('string');
+  expect(prior).toBeTypeOf('object');
+  expect(result.workspace_id).toBeTypeOf('string');
+  expect(result.owner_kind).toBeTypeOf('string');
+  expect(result.operation_id).toBeTypeOf('string');
+  expect(result.request_digest).toBeTypeOf('string');
+  expect(result.revision).toBeTypeOf('number');
+  expect(result.phase).toBeTypeOf('string');
   expect(result.owner_kind).toBe('release-worker');
   expect(result.operation_id).toBe(prior.operation_id);
   expect(result.request_digest).toBe(retargetDigest);

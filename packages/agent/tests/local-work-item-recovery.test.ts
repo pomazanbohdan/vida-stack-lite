@@ -17,6 +17,7 @@ import {
 import type { ProductDefinition } from '../src/config/product-model.js';
 import { readRepositoryTextImage, type SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { createLocalWorkItemFixture, localWorkItemTest } from './helpers/local-work-item-fixture.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const counterPath = 'work/.local-work-item-counter.v1.json';
 const ownerPath = 'work/.local-work-item-owner.v1.json';
@@ -27,10 +28,6 @@ function journalPath(operationId: string): string {
 
 function digest(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function objectFromJson(text: string): Record<string, unknown> {
@@ -1014,7 +1011,7 @@ localWorkItemTest(
     const journalBefore = native.readText(journalPath('c13-create'), 'C13 retained journal');
     const recordText = objectFromJson(journalBefore).record_text;
     const counterBefore = native.readText(counterPath, 'C13 retained counter');
-    expect(typeof recordText).toBe('string');
+    expect(recordText).toBeTypeOf('string');
     expectRecordAbsent(native, id);
     const initial = await inspectLocalWorkItemStore(binding);
     expect(initial.status).toBe('needs_reconciliation');

@@ -221,10 +221,10 @@ test('Cedar capabilities fail closed on malformed boundaries', () => {
   const invalidCedar = expectReturned(() => validateCedarPolicySet('not cedar'));
   expect(invalidCedar).toMatchObject({ valid: false });
   expect(Array.isArray(invalidCedar.diagnostics)).toBe(true);
-  expect(typeof invalidCedar.diagnostics[0]).toBe('string');
+  expect(invalidCedar.diagnostics[0]).toBeTypeOf('string');
   expect(invalidCedar.diagnostics[0]).toMatch(/parse|token|input/i);
   const authorize = expectReturned(() => createConfiguredProjectAuthorizer(repositoryRoot, config));
-  expect(typeof authorize).toBe('function');
+  expect(authorize).toBeTypeOf('function');
 
   const invalidSchemaResult = authorizeProject(
     authorizationRequest('a'.repeat(64)),
@@ -251,7 +251,7 @@ test('Cedar capabilities fail closed on malformed boundaries', () => {
   expect(invalidPolicyResult).toMatchObject({ decision: 'deny' });
   expect(Array.isArray(invalidPolicyResult.diagnostics)).toBe(true);
   expect(invalidPolicyResult.diagnostics.length).toBeGreaterThan(0);
-  expect(typeof invalidPolicyResult.diagnostics[0]).toBe('string');
+  expect(invalidPolicyResult.diagnostics[0]).toBeTypeOf('string');
   expect(invalidPolicyResult.diagnostics[0]).toMatch(/parse|token|input/i);
   expect(authorize(authorizationRequest('a'.repeat(64)), identity(), project)).toMatchObject({ decision: 'allow' });
   const validAuthorization = authorizationRequest('a'.repeat(64));

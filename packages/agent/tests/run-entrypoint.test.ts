@@ -152,6 +152,7 @@ import {
   type TerminalUtf8SpawnResult,
   type TestRunPayload,
 } from './helpers/run-entrypoint-test-support.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 function requireTypedFunction<T>(value: unknown, label: string): asserts value is T {
   if (typeof value !== 'function') throw Error(label);
@@ -189,10 +190,6 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
   }
 
   return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isStateVersion(value: unknown): value is StateVersion {
@@ -1584,7 +1581,7 @@ test('unknown prepared group retains native raw output when post-return diagnost
   const failure = caught;
   const evidenceRoot: unknown = 'evidenceRoot' in failure ? failure.evidenceRoot : undefined;
 
-  expect(typeof evidenceRoot).toBe('string');
+  expect(evidenceRoot).toBeTypeOf('string');
 
   if (typeof evidenceRoot !== 'string') throw Error('diagnostic failure has no evidence root');
   const evidence: string = evidenceRoot;
@@ -4647,7 +4644,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
 
       for (const receipt of validationStatuses) {
         expect(receipt).toMatchObject({ verdict: 'pass', implementation_fingerprint: sourceScope.digest });
-        expect(typeof receipt.receipt_id).toBe('string');
+        expect(receipt.receipt_id).toBeTypeOf('string');
       }
 
       expect(terminal.test_receipt_status).toMatchObject({
@@ -4656,7 +4653,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
         classification: 'caller_report_consistency',
         test_execution_verified: false,
       });
-      expect(typeof requireRecord(terminal.test_receipt_status, 'terminal test receipt').receipt_id).toBe('string');
+      expect(requireRecord(terminal.test_receipt_status, 'terminal test receipt').receipt_id).toBeTypeOf('string');
       const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction');
       expect(instruction).toMatchObject({
         implementation_fingerprint: sourceScope.digest,
@@ -12297,9 +12294,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(plan.schema).toBe('ObservedSynthesisRecordPlan/v1');
         expect(plan.observation_digest).toBe(canonicalJsonDigest(produced.synthesisReport));
         expect(plan.result_digest).toBe(produced.validatedSynthesis.digest);
-        expect(typeof plan.record_path).toBe('string');
+        expect(plan.record_path).toBeTypeOf('string');
         expect(plan.record_path.length).toBeGreaterThan(0);
-        expect(typeof plan.record_sha256).toBe('string');
+        expect(plan.record_sha256).toBeTypeOf('string');
         expect(plan.record_sha256).toMatch(/^[a-f0-9]{64}$/u);
         expect(plan.record_path.startsWith(sourceFixture.config.research_decision.paths.research_records + '/')).toBe(
           true,

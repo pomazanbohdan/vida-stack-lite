@@ -15,7 +15,7 @@ if (projectId === undefined) throw new Error('Fuzz fixture requires a configured
 
 function configuredAuthorizer() {
   const authorizer = expectReturned(() => createConfiguredProjectAuthorizer(repositoryRoot, config));
-  expect(typeof authorizer).toBe('function');
+  expect(authorizer).toBeTypeOf('function');
 
   return authorizer;
 }

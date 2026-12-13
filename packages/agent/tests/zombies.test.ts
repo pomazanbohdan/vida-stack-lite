@@ -375,7 +375,7 @@ describe('machine-checked public export ZOMBIES matrix', () => {
 
     const returned = expectReturned(() => runtime.validateAuthorizationRequest(request));
     expect(returned).not.toBeNull();
-    expect(typeof returned).toBe('object');
+    expect(returned).toBeTypeOf('object');
     expect(Array.isArray(returned)).toBe(false);
     expect(returned).toEqual(request);
     expect(returned).not.toBe(request);
