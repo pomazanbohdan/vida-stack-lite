@@ -195,6 +195,7 @@ test('Validator verdicts bind only their own role, status and observed reference
     findings: [],
     evidence_refs: evidenceRefs,
   });
+
   const foreign = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'pass', evidence_refs: evidenceRefs });
 
   expect(parseObservedValidatorVerdict(observation).verdict).toBe('pass');
@@ -232,6 +233,10 @@ test('issues a role and final-fingerprint bound receipt from a matching observed
   );
 });
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 test('optional packet reference categories still reject malformed entries', () => {
   expect(() => buildDevelopmentTaskPacket(config, { ...packetInput, skill_refs: [''] })).toThrow(
     /packet skill references/,
@@ -239,9 +244,14 @@ test('optional packet reference categories still reject malformed entries', () =
   expect(() => buildDevelopmentTaskPacket(config, { ...packetInput, documentation_refs: ['same', 'same'] })).toThrow(
     /packet documentation references/,
   );
-  const malformedCodeReferences: unknown = { ...packetInput, code_evidence_refs: [null] };
+
+  const malformedCodeReferences: unknown = { ...packetInput, code_evidence_refs: [null] },
+    buildPacket: unknown = buildDevelopmentTaskPacket;
+
+  if (!isUnknownFunction(buildPacket)) throw new Error('Development task packet builder is unavailable');
+
   expect(() => {
-    Reflect.apply(buildDevelopmentTaskPacket, undefined, [config, malformedCodeReferences]);
+    buildPacket.call(undefined, config, malformedCodeReferences);
   }).toThrow(/packet code evidence references/);
   expect(() =>
     buildImplementationResult(packet, {

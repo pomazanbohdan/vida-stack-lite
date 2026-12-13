@@ -14,6 +14,36 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+
+  let current: object | null = target;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    current = prototype;
+  }
+
+  return undefined;
+}
+
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-init-binding-')));
 
@@ -105,9 +135,7 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
               throw new Error('unsafe test call');
             };
 
-          const observed: unknown = Reflect.get(object, property, receiver);
-
-          return observed;
+          return readTargetProperty(object, property, receiver);
         },
       });
     });

@@ -120,8 +120,14 @@ async function pendingWriteWorkflow(root = repositoryRoot): Promise<ConfiguredEd
   return candidate;
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUnknown(target: (...args: never[]) => unknown, receiver: unknown, args: readonly unknown[]): unknown {
-  return Reflect.apply(target, receiver, args);
+  if (!isUnknownFunction(target)) throw new TypeError('unknown call target is not a function');
+
+  return target.call(receiver, ...args);
 }
 
 async function createInitializedFixture(onCreated?: (root: string) => void): Promise<string> {
@@ -639,9 +645,11 @@ describe('configured Edictum workflow completeness', () => {
     expect(() => createTestWorkflowHostCapability(repositoryRoot, '')).toThrow(/principal|invalid/);
     const host = createTestWorkflowHostCapability(repositoryRoot);
     expect(() => createConfiguredEdictumWorkflow(repositoryRoot, '', host)).toThrow(/session/);
-    expect(
-      () => void Reflect.apply(createConfiguredEdictumWorkflow, undefined, [repositoryRoot, 'untrusted', {}]),
-    ).toThrow(/trusted/);
+    const createWorkflow: unknown = createConfiguredEdictumWorkflow;
+
+    if (!isUnknownFunction(createWorkflow)) throw new Error('Configured Edictum workflow factory is unavailable');
+
+    expect(() => void createWorkflow.call(undefined, repositoryRoot, 'untrusted', {})).toThrow(/trusted/);
     const otherRoot = await createInitializedFixture();
 
     try {
@@ -668,7 +676,7 @@ describe('configured Edictum workflow completeness', () => {
     }
 
     const registryKey = Symbol.for('agent-runtime-new.edictum.workflow-host-capability-registry.v1');
-    const previousRegistry: unknown = Reflect.get(globalThis, registryKey);
+    const previousRegistry: unknown = Object.getOwnPropertyDescriptor(globalThis, registryKey)?.value;
     Reflect.set(globalThis, registryKey, { issued: new WeakSet(), bindings: new WeakMap() });
 
     try {

@@ -59,6 +59,36 @@ function withRestoredOwnProperty<Target extends object, T>(target: Target, key: 
   return result;
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+
+  let current: object | null = target;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    current = prototype;
+  }
+
+  return undefined;
+}
+
 describe('canonical JSON core contract', () => {
   test('canonicalizes accepted JSON values and hashes the exact wire bytes', () => {
     const value = { z: [true, null, 'é'], a: { second: 2, first: 1 } };
@@ -128,9 +158,7 @@ describe('canonical JSON core contract', () => {
               return {};
             };
 
-          const observed: unknown = Reflect.get(target, key, receiver);
-
-          return observed;
+          return readTargetProperty(target, key, receiver);
         },
       },
     );

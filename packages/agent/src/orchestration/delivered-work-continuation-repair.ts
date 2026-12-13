@@ -78,11 +78,11 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('configured-frontier engine snapshot is not an object');
 
-  const runId: unknown = Reflect.get(value, 'run_id');
-  const status: unknown = Reflect.get(value, 'status');
-  const stepId: unknown = Reflect.get(value, 'step_id');
-  const requests: unknown = Reflect.get(value, 'requests');
-  const observations: unknown = Reflect.get(value, 'observations');
+  const runId: unknown = Object.getOwnPropertyDescriptor(value, 'run_id')?.value;
+  const status: unknown = Object.getOwnPropertyDescriptor(value, 'status')?.value;
+  const stepId: unknown = Object.getOwnPropertyDescriptor(value, 'step_id')?.value;
+  const requests: unknown = Object.getOwnPropertyDescriptor(value, 'requests')?.value;
+  const observations: unknown = Object.getOwnPropertyDescriptor(value, 'observations')?.value;
 
   if (typeof runId !== 'string') throw new Error('configured-frontier engine snapshot run_id is invalid');
 

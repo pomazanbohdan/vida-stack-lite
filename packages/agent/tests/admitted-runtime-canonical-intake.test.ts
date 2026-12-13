@@ -135,7 +135,7 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
     if (typeof intake !== 'object' || intake === null || Array.isArray(intake))
       throw new Error('Canonical intake is missing');
 
-    const rawRuntimeCodePaths: unknown = Reflect.get(intake, 'runtime_code_paths');
+    const rawRuntimeCodePaths: unknown = Object.getOwnPropertyDescriptor(intake, 'runtime_code_paths')?.value;
 
     if (!Array.isArray(rawRuntimeCodePaths)) throw new Error('Canonical intake runtime paths are missing');
 
@@ -167,14 +167,14 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
     if (typeof stored !== 'object' || stored === null || Array.isArray(stored))
       throw new Error('Stored work payload is missing');
 
-    const artifacts: unknown = Reflect.get(stored, 'artifacts');
+    const artifacts: unknown = Object.getOwnPropertyDescriptor(stored, 'artifacts')?.value;
 
     if (!Array.isArray(artifacts)) throw new Error('Stored work artifacts are missing');
 
     for (const artifact of artifacts) {
       if (typeof artifact !== 'object' || artifact === null || Array.isArray(artifact)) continue;
 
-      if (Reflect.get(artifact, 'artifact_id') === 'local-session-intake')
+      if (Object.getOwnPropertyDescriptor(artifact, 'artifact_id')?.value === 'local-session-intake')
         Reflect.set(artifact, 'sha256', createHash('sha256').update(bytes).digest('hex'));
     }
 

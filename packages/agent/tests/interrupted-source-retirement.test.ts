@@ -108,14 +108,14 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
   return value;
 }
 
-function requireFunction(value: unknown, label: string): (...args: string[]) => unknown {
-  if (typeof value !== 'function') throw new Error(`Invalid ${label} in synthetic fixture`);
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
 
-  return (...args: string[]) => {
-    const result: unknown = Reflect.apply(value, undefined, args);
+function requireFunction(value: unknown, label: string): (...args: unknown[]) => unknown {
+  if (!isUnknownFunction(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
 
-    return result;
-  };
+  return (...args: unknown[]) => value.call(undefined, ...args);
 }
 
 function withoutCorrectionFields(attempt: AssignmentAttempt) {
@@ -1500,25 +1500,23 @@ test('public owner retirement restarts after lease expiry and package drift with
     Date.now = () => realNow() + 3 * 60 * 60 * 1000;
     const cliModule: unknown = await import(pathToFileURL(path.join(packageRoot, 'bin/run.ts')).href);
 
-    if (typeof cliModule !== 'object' || cliModule === null) throw new Error('Invalid public CLI module');
+    if (!isPlainRecord(cliModule)) throw new Error('Invalid public CLI module');
 
-    const run = requireFunction(Reflect.get(cliModule, 'run'), 'public CLI entry point'),
+    const run = requireFunction(cliModule['run'], 'public CLI entry point'),
       requestRef = '.agent/work/stopped/retirement.json',
       cli = async (mode: 'inspect' | 'apply', handle: string = f.input.nativeSessionHandle) =>
         requireRecord(
-          await Reflect.apply(run, undefined, [
-            [
-              '--retire-interrupted-source-owner',
-              'true',
-              '--mode',
-              mode,
-              '--project-root',
-              f.root,
-              '--native-session-handle',
-              handle,
-              '--request',
-              requestRef,
-            ],
+          await run([
+            '--retire-interrupted-source-owner',
+            'true',
+            '--mode',
+            mode,
+            '--project-root',
+            f.root,
+            '--native-session-handle',
+            handle,
+            '--request',
+            requestRef,
           ]),
           'public retirement CLI result',
         );
@@ -1660,13 +1658,18 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
       evidence: { ...request.evidence, source_thread_status: 'running' },
     };
 
+    const retireInterruptedSourceOwner: unknown = f.store.retireInterruptedSourceOwner.bind(f.store);
+
+    if (!isUnknownFunction(retireInterruptedSourceOwner))
+      throw new Error('Interrupted source retirement method is unavailable');
+
     expect(() => {
-      void Reflect.apply(f.store.retireInterruptedSourceOwner.bind(f.store), f.store, [runningEvidence]);
+      void retireInterruptedSourceOwner.call(f.store, runningEvidence);
     }).toThrow('evidence');
     const { authorization: _authorization, operatorHandle: _operatorHandle, ...missingRetirementAuthority } = request;
     const missingAuthorityInput: unknown = missingRetirementAuthority;
     expect(() => {
-      void Reflect.apply(f.store.retireInterruptedSourceOwner.bind(f.store), f.store, [missingAuthorityInput]);
+      void retireInterruptedSourceOwner.call(f.store, missingAuthorityInput);
     }).toThrow('request invalid');
     expect(() =>
       f.store.retireInterruptedSourceOwner({

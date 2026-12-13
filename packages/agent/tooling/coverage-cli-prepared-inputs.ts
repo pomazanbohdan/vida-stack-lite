@@ -17,6 +17,16 @@ const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function requireUnknownFunction(value: unknown, label: string): (this: unknown, ...args: unknown[]) => unknown {
+  if (!isUnknownFunction(value)) throw new Error(label);
+
+  return value;
+}
+
 export function createPreparedReadCapture(
   rootPath: string,
   intakePath: string | undefined,
@@ -58,6 +68,10 @@ export function createPreparedReadCapture(
   const originalClose = closeSync;
   const originalReadFile = readFileSync;
   const originalFstat = fstatSync;
+  const openCall = requireUnknownFunction(originalOpen, 'Prepared native open is unavailable.');
+  const readCall = requireUnknownFunction(originalRead, 'Prepared native read is unavailable.');
+  const closeCall = requireUnknownFunction(originalClose, 'Prepared native close is unavailable.');
+  const readFileCall = requireUnknownFunction(originalReadFile, 'Prepared native readFileSync is unavailable.');
 
   const identityOf = (stat: BigIntStats) => {
     if (!stat.isFile() || stat.nlink !== 1n) throw new Error('Prepared input is not a regular single-link file.');
@@ -218,7 +232,7 @@ export function createPreparedReadCapture(
   };
 
   const wrappedOpen = function (this: unknown, ...call: unknown[]): number {
-    const applied: unknown = Reflect.apply(originalOpen, this, call);
+    const applied: unknown = openCall.call(this, ...call);
 
     if (typeof applied !== 'number') throw new Error('Prepared native open did not return a descriptor.');
     const fd = applied;
@@ -233,7 +247,7 @@ export function createPreparedReadCapture(
     let count: number;
 
     try {
-      const applied: unknown = Reflect.apply(originalRead, this, call);
+      const applied: unknown = readCall.call(this, ...call);
 
       if (typeof applied !== 'number') throw new Error('Prepared native read did not return a byte count.');
       count = applied;
@@ -352,7 +366,7 @@ export function createPreparedReadCapture(
 
     if (stream && stream.reads > 0 && (!stream.eof || !stream.complete))
       issues.push('Prepared consumed input closed without a complete stream.');
-    const result: unknown = Reflect.apply(originalClose, this, call);
+    const result: unknown = closeCall.call(this, ...call);
 
     if (stream?.reads === 0)
       unreadOpens.push({ id: stream.id, fd: stream.fd, role: stream.role, path: stream.path, closed: true });
@@ -373,8 +387,8 @@ export function createPreparedReadCapture(
 
     try {
       const names = Object.keys(value);
-      const encoding = Reflect.get(value, 'encoding');
-      const flag = Reflect.get(value, 'flag');
+      const encoding: unknown = value['encoding'];
+      const flag: unknown = value['flag'];
 
       const supported =
         names.every((name) => name === 'encoding' || name === 'flag') &&
@@ -553,7 +567,7 @@ export function createPreparedReadCapture(
     } catch {
       if (witnessFd !== undefined) {
         try {
-          Reflect.apply(originalClose, this, [witnessFd]);
+          closeCall.call(this, witnessFd);
         } catch {
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }
@@ -574,9 +588,7 @@ export function createPreparedReadCapture(
     let result: unknown;
 
     try {
-      result = capturedStream
-        ? Reflect.apply(originalReadFile, this, [capturedStream.fd])
-        : Reflect.apply(originalReadFile, this, call);
+      result = capturedStream ? readFileCall.call(this, capturedStream.fd) : readFileCall.call(this, ...call);
     } catch (error) {
       if (capturedStream) {
         capturedStream.complete = false;
@@ -585,7 +597,7 @@ export function createPreparedReadCapture(
 
       if (witnessFd !== undefined) {
         try {
-          Reflect.apply(originalClose, this, [witnessFd]);
+          closeCall.call(this, witnessFd);
         } catch {
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }
@@ -597,7 +609,7 @@ export function createPreparedReadCapture(
     if (!capturedStream) {
       if (witnessFd !== undefined) {
         try {
-          Reflect.apply(originalClose, this, [witnessFd]);
+          closeCall.call(this, witnessFd);
         } catch {
           issues.push('Prepared readFileSync identity descriptor could not be closed.');
         }

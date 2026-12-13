@@ -241,8 +241,7 @@ export async function assertCoverageConsumerBinding(
   packageRoot: string,
   environment: NodeJS.ProcessEnv,
 ): Promise<void> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error('Coverage consumer configuration binding is malformed.');
+  if (!isRecord(value)) throw new Error('Coverage consumer configuration binding is malformed.');
   const keys = [...consumerBindingKeys];
 
   if (Object.keys(value).sort().join(',') !== keys.join(','))
@@ -253,6 +252,6 @@ export async function assertCoverageConsumerBinding(
   const current = await captureCoverageConsumerBinding(packageRoot, environment);
 
   for (const key of keys)
-    if (Reflect.get(value, key) !== Reflect.get(current, key))
+    if (value[key] !== current[key])
       throw new Error('Coverage consumer configuration changed since collection: ' + key);
 }

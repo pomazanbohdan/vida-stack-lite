@@ -1,17 +1,18 @@
 import { spyOn } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
-function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
   return typeof value === 'function';
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
 }
 
 /** Observes real compiles without changing their receiver, arguments or result. */
 export function observeAjvCompiles(select: (schema: unknown) => boolean) {
   const schemas: unknown[] = [];
-  const original: unknown = Reflect.get(Ajv2020.prototype, 'compile');
-
-  if (!isAjvCompile(original)) throw Error('Ajv compile method is unavailable');
-  const originalCompile = original;
+  const originalCompile = Ajv2020.prototype.compile;
   const spy = spyOn(Ajv2020.prototype, 'compile');
   spy.mockImplementation(
     new Proxy(originalCompile, {
@@ -19,7 +20,11 @@ export function observeAjvCompiles(select: (schema: unknown) => boolean) {
         const schema: unknown = args[0];
 
         if (select(schema)) schemas.push(schema);
-        const compiled: unknown = Reflect.apply(target, receiver, args);
+
+        if (!isUnknownFunction(target)) throw Error('Ajv compile method is unavailable');
+
+        if (!isUnknownArray(args)) throw Error('Ajv compile arguments are unavailable');
+        const compiled: unknown = target.call(receiver, ...args);
 
         if (typeof compiled !== 'function') throw Error('Ajv did not return a validator');
 

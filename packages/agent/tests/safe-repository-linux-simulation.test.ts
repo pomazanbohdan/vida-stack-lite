@@ -37,6 +37,36 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+
+  let current: object | null = target;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    current = prototype;
+  }
+
+  return undefined;
+}
+
 function errorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
 
@@ -337,7 +367,7 @@ if (!isolated && !underStryker) {
 
         if (property === 'ino') return typeof target.ino === 'bigint' ? exactIno : Number(exactIno);
 
-        return Reflect.get(target, property, target);
+        return readTargetProperty(target, property, target);
       },
     });
   }

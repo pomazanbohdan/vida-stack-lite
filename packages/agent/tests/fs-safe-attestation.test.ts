@@ -30,6 +30,40 @@ type BunLockEntry = readonly [string, string, JsonRecord, string?];
 
 type IoFs = NonNullable<OpenRootFileSyncParams['ioFs']>;
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+
+  let current: object | null = target;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getter: unknown = descriptor.get;
+
+      if (!isUnknownFunction(getter)) return undefined;
+
+      return getter.call(receiver);
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    current = prototype;
+  }
+
+  return undefined;
+}
+
 const fsSafeReadFlags = {
   maxBytes: 64 * 1024 * 1024,
   rejectHardlinks: false,
@@ -337,13 +371,17 @@ test('fs-safe advanced root admission denies a changed Root identity after the l
 
     ioFs.lstatSync = new Proxy(ioFs.lstatSync, {
       apply(target, receiver, args) {
-        const stat: unknown = Reflect.apply(target, receiver, args);
+        if (!isUnknownFunction(target)) throw new Error('Expected a callable lstatSync target.');
+
+        if (!isUnknownArray(args)) throw new Error('Expected lstatSync arguments.');
+
+        const stat: unknown = target.call(receiver, ...args);
 
         if (openedFd === undefined || args[0] !== rootPath || typeof stat !== 'object' || stat === null) return stat;
 
         return new Proxy(stat, {
           get(targetStat, key, statReceiver) {
-            const value: unknown = Reflect.get(targetStat, key, statReceiver);
+            const value: unknown = readTargetProperty(targetStat, key, statReceiver);
 
             if (key !== 'ino') return value;
 

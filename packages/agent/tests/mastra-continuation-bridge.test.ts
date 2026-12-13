@@ -38,6 +38,10 @@ import type { SessionEngineBinding } from '../src/orchestration/session-engine-s
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots = new Set<string>();
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 afterEach(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
   roots.clear();
@@ -729,9 +733,13 @@ test('configured continuation accepts only the completed current wave and resume
 });
 
 test('configured continuation rejects missing, changed and mismatched beforeimage receipts', () => {
-  const value = fixture();
+  const value = fixture(),
+    readSnapshot: unknown = readConfiguredContinuationSessionEngineSnapshot;
+
+  if (!isUnknownFunction(readSnapshot)) throw new Error('Configured continuation snapshot reader is unavailable');
+
   expect(() => {
-    void Reflect.apply(readConfiguredContinuationSessionEngineSnapshot, undefined, [value.binding, null]);
+    void readSnapshot.call(undefined, value.binding, null);
   }).toThrow();
   expect(() =>
     readConfiguredContinuationSessionEngineSnapshot(value.binding, {

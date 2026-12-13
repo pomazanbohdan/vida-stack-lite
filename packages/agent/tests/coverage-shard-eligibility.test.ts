@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import * as coverageConsumerBinding from '../tooling/coverage-consumer-binding.ts';
 import { buildCoverageReviewScope, captureCoverageConsumerBinding } from '../tooling/coverage-consumer-binding.ts';
 import {
   canonicalCoverageReviewScope,
@@ -15,11 +14,14 @@ import {
   coverageReviewEnvironmentSha256,
   sha256,
 } from '../tooling/bun-coverage-evidence.ts';
-import type { CoverageReviewScope } from '../tooling/coverage-shard-eligibility.ts';
-import { focusedCoverageShardReview, prepareCoverageShardLaunches } from '../tooling/run-bun-coverage.ts';
+import {
+  focusedCoverageShardReview,
+  prepareCoverageShardLaunches,
+  prepareCurrentCoverageShardLaunches,
+} from '../tooling/run-bun-coverage.ts';
 import type { CurrentCoverageReviewCallback } from '../tooling/run-bun-coverage.ts';
-import * as runBunCoverageModule from '../tooling/run-bun-coverage.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { mutationPartitions } from '../tooling/mutation-partitions.ts';
 import {
   coverageAssignmentPlanSha256,
@@ -50,20 +52,73 @@ const configurationRows = [
   { path: 'bun.lock', sha256: '4'.repeat(64) },
 ];
 
-const packageAccess = (options: { provider?: string; identities?: string[] } = {}) => {
+const hostStateReviewedTestInputs = [
+  {
+    path: 'tests/automatic-work-absorption.test.ts',
+    sha256: '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
+  },
+  { path: 'tests/bun/host-state.test.ts', sha256: '8790219359f5f82bfba71220e5a82d999cd8c6ac6f675433155234d31254a55d' },
+  {
+    path: 'tests/bun/task-source-writer-report.test.ts',
+    sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
+  },
+  {
+    path: 'tests/bun/terminal-assurance-atomic.test.ts',
+    sha256: '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
+  },
+  {
+    path: 'tests/bun/terminal-assurance-authorized.test.ts',
+    sha256: '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
+  },
+  {
+    path: 'tests/bun/terminal-assurance-evidence.test.ts',
+    sha256: '99763a0d63d2d4eb19b576e9a3fdbccf86c0aca49a6308434dbe3283f2cf9627',
+  },
+  {
+    path: 'tests/stopped-source-capture.test.ts',
+    sha256: '88ce74a716974a7b3667efbfbf6e398599e4d1377bb2f61274f77bef53930a8f',
+  },
+] satisfies readonly InputDigest[];
+
+const mainRuntimeCoreReviewedTestInputs = [
+  {
+    path: 'tests/configured-workflow.test.ts',
+    sha256: 'f41aad86bce7161aa29a3304f49eca37d1f1fbea8f8e8336ca1809a0ab1a80ff',
+  },
+  {
+    path: 'tests/interrupted-source-retirement.test.ts',
+    sha256: '1e1680e322245b7ac4daa33e032d49c917e34a8743f402a2cc2bb5e8344de573',
+  },
+  {
+    path: 'tests/runtime-kernel-boundary.test.ts',
+    sha256: 'c940135c3ccc4fc789be2ece04a6e912048fb669f42f63192a50da498684452b',
+  },
+  {
+    path: 'tests/runtime-kernel-composition.test.ts',
+    sha256: '55fa3125239425c8d1be6494b95b68694fcf996fb46e4bcbd7c1864f42deb297',
+  },
+  { path: 'tests/smoke.test.ts', sha256: '7de674ab7ef3f01b3974253ba1002cc95996c1afe53fa8f612188328f67f6632' },
+] satisfies readonly InputDigest[];
+
+type PackageAccessOptions = { provider?: SafeRepositoryAccess['provider']; identities?: readonly string[] };
+
+const packageAccess = (options: PackageAccessOptions = {}) => {
   let identityIndex = 0;
   const identityCalls: string[] = [];
+  const actualAccess = requireSafeRepositoryAccess(os.tmpdir());
 
   const access = {
-    schema: 'SafeRepositoryAccess/v1',
+    ...actualAccess,
     provider: options.provider ?? 'linux-proc-fd',
-    platform: process.platform,
     repository_root: '/fixture/packages/agent',
     directoryIdentity: (target: string, label: string) => {
       identityCalls.push(`${target}:${label}`);
       const identities = options.identities ?? ['package-identity'];
+      const identity = identities[Math.min(identityIndex++, identities.length - 1)];
 
-      return identities[Math.min(identityIndex++, identities.length - 1)]!;
+      if (identity === undefined) throw new Error('Package identity fixture is empty.');
+
+      return identity;
     },
     readCapturedBytes: () => {
       throw new Error('Scope preparation must reuse captured configuration bytes.');
@@ -74,12 +129,14 @@ const packageAccess = (options: { provider?: string; identities?: string[] } = {
     listFiles: () => {
       throw new Error('Scope preparation must not scan the package.');
     },
-  } as unknown as import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
+  } satisfies SafeRepositoryAccess;
 
   return { access, identityCalls };
 };
 
-const scopeInputs = (overrides: Record<string, unknown> = {}) => ({
+type CoverageReviewScopeInput = Parameters<typeof buildCoverageReviewScope>[0];
+
+const scopeInputs = (overrides: Partial<CoverageReviewScopeInput> = {}) => ({
   packageAccess: packageAccess().access,
   inputs: {
     source_fingerprint: 'a'.repeat(64),
@@ -93,34 +150,7 @@ const scopeInputs = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const scopeBuilder = () => {
-  const candidate = Reflect.get(coverageConsumerBinding, 'buildCoverageReviewScope');
-  expect(typeof candidate).toBe('function');
-
-  return candidate as (input: ReturnType<typeof scopeInputs>) => CoverageReviewScope;
-};
-
-const currentShardBuilder = () => {
-  const candidate = Reflect.get(runBunCoverageModule, 'prepareCurrentCoverageShardLaunches');
-  expect(typeof candidate).toBe('function');
-
-  return candidate as (input: {
-    root: string;
-    temporary_root: string;
-    run_id: string;
-    inputs: CoverageInputs;
-    runtimeExecutableSha256: string;
-    bunVersion: string;
-    environment: NodeJS.ProcessEnv;
-    wrappedInvocation?: boolean;
-    consumerConfiguration?: Awaited<ReturnType<typeof coverageConsumerBinding.captureCoverageConsumerBinding>>;
-    reviewCurrentInputs?: (review: {
-      metadata: Omit<CoverageInputs, 'input_bytes'>;
-      scope: CoverageReviewScope;
-      consumer_configuration?: Awaited<ReturnType<typeof coverageConsumerBinding.captureCoverageConsumerBinding>>;
-    }) => unknown;
-  }) => ReturnType<typeof prepareCoverageShardLaunches>;
-};
+type CurrentCoverageShardLaunchInput = Parameters<typeof prepareCurrentCoverageShardLaunches>[0];
 
 function currentShardPolicyFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-current-shard-policy-'));
@@ -227,7 +257,7 @@ function writeCurrentShardReview(
 
 function callCurrentShardBuilder(
   fixture: ReturnType<typeof currentShardPolicyFixture>,
-  overrides: Partial<Parameters<ReturnType<typeof currentShardBuilder>>[0]> & {
+  overrides: Partial<CurrentCoverageShardLaunchInput> & {
     omitConsumerConfiguration?: boolean;
   } = {},
 ) {
@@ -249,32 +279,102 @@ function callCurrentShardBuilder(
   if (omitConsumerConfiguration) {
     const { consumerConfiguration: _consumerConfiguration, ...withoutConsumerConfiguration } = input;
 
-    return currentShardBuilder()(withoutConsumerConfiguration);
+    return prepareCurrentCoverageShardLaunches(withoutConsumerConfiguration);
   }
 
-  return currentShardBuilder()(input);
+  return prepareCurrentCoverageShardLaunches(input);
 }
+
+type ClockPolicyFixture = {
+  maximum_ms: number;
+  report_reserve_ms: number;
+  original_duration_ms: string | null;
+  original_expiry_ms: string | null;
+  ancestor_duration_ms: string | null;
+  ancestor_expiry_ms: string | null;
+  budget_ms: string;
+  deadline_ms: string;
+  issued_at_ms: number;
+};
+
+type ClockPolicyChanges = {
+  extra?: true;
+  maximum_ms?: number;
+  report_reserve_ms?: number;
+  original_duration_ms?: string | number | null;
+  original_expiry_ms?: string | null;
+  ancestor_duration_ms?: string | null;
+  ancestor_expiry_ms?: string | null;
+  deadline_ms?: string;
+  issued_at_ms?: number;
+};
+
+const clockPolicy = (
+  issuedAt: number,
+  budget: number,
+  originalDuration: string | null = null,
+  originalExpiry: string | null = null,
+): ClockPolicyFixture => ({
+  maximum_ms: 300000,
+  report_reserve_ms: 30000,
+  original_duration_ms: originalDuration,
+  original_expiry_ms: originalExpiry,
+  ancestor_duration_ms: null,
+  ancestor_expiry_ms: null,
+  budget_ms: String(budget),
+  deadline_ms: String(issuedAt + budget),
+  issued_at_ms: issuedAt,
+});
 
 const clockEnvironment = (
   issuedAt: number,
   budget: number,
   originalDuration: string | null = null,
+  originalExpiry: string | null = null,
 ): NodeJS.ProcessEnv => ({
   PATH: '/qualified/bun',
   VIDA_PINNED_COMMAND_BUDGET_MS: String(budget),
   VIDA_PINNED_COMMAND_DEADLINE_MS: String(issuedAt + budget),
-  VIDA_COVERAGE_REVIEW_CLOCK_POLICY: JSON.stringify({
-    maximum_ms: 300000,
-    report_reserve_ms: 30000,
-    original_duration_ms: originalDuration,
-    original_expiry_ms: null,
-    ancestor_duration_ms: null,
-    ancestor_expiry_ms: null,
-    budget_ms: String(budget),
-    deadline_ms: String(issuedAt + budget),
-    issued_at_ms: issuedAt,
-  }),
+  VIDA_COVERAGE_REVIEW_CLOCK_POLICY: JSON.stringify(clockPolicy(issuedAt, budget, originalDuration, originalExpiry)),
 });
+
+type FocusedCoverageReviewMetadata = Parameters<CurrentCoverageReviewCallback>[0]['metadata'];
+
+const focusedCoverageReviewMetadata = (
+  selection: Parameters<typeof focusedCoverageShardReview>[0],
+  reviewedTestInputs: readonly InputDigest[],
+): FocusedCoverageReviewMetadata => {
+  const sources = selection.sources.map((file) => ({
+    path: file,
+    sha256: sha256(readFileSync(new URL('../' + file, import.meta.url))),
+  }));
+
+  const tests = [...selection.tests];
+  const testInputs = reviewedTestInputs.map((row) => ({ ...row }));
+  const selectedTestPaths = [...tests].sort();
+  const reviewedTestPaths = testInputs.map(({ path: file }) => file).sort();
+
+  if (JSON.stringify(reviewedTestPaths) !== JSON.stringify(selectedTestPaths))
+    throw new Error('Reviewed test digest fixture differs from its selection.');
+
+  const toolInputs = [...configurationRows];
+
+  return {
+    sources,
+    source_fingerprint: sha256(JSON.stringify(sources)),
+    tests,
+    test_selection: {
+      ...selection,
+      sources: [...selection.sources],
+      tests: [...selection.tests],
+    },
+    test_inputs: testInputs,
+    test_fingerprint: sha256(JSON.stringify(testInputs)),
+    tool_inputs: toolInputs,
+    tool_fingerprint: sha256(JSON.stringify(toolInputs)),
+    module_inputs: sources,
+  } satisfies FocusedCoverageReviewMetadata;
+};
 
 test('review-base hashes normalize consistent generated clocks while exact child hashes remain distinct', () => {
   const first = clockEnvironment(1000000, 299000);
@@ -298,12 +398,9 @@ test('review-base hashes normalize consistent generated clocks while exact child
 
 test('review-base hashing keeps malformed or inconsistent clocks exact', () => {
   const first = clockEnvironment(1000000, 299000);
-  const original: unknown = JSON.parse(first.VIDA_COVERAGE_REVIEW_CLOCK_POLICY!);
+  const original = clockPolicy(1000000, 299000);
 
-  if (typeof original !== 'object' || original === null || Array.isArray(original))
-    throw new Error('Missing clock fixture.');
-
-  const changedPolicy = (change: Record<string, unknown>) => ({
+  const changedPolicy = (change: ClockPolicyChanges) => ({
     ...first,
     VIDA_COVERAGE_REVIEW_CLOCK_POLICY: JSON.stringify({ ...original, ...change }),
   });
@@ -368,13 +465,13 @@ describe('buildCoverageReviewScope', () => {
 
   test('binds captured input digests, actual runtime metadata, environment and package identity', () => {
     const { access, identityCalls } = packageAccess();
-    const built = scopeBuilder()({ ...scopeInputs(), packageAccess: access });
+    const built = buildCoverageReviewScope({ ...scopeInputs(), packageAccess: access });
 
-    expect<Record<string, unknown>>(built).toEqual({
+    expect(built.configuration_fingerprint).toMatch(/^[a-f0-9]{64}$/u);
+    expect(built).toMatchObject({
       source_fingerprint: 'a'.repeat(64),
       test_fingerprint: 'b'.repeat(64),
       tool_fingerprint: 'c'.repeat(64),
-      configuration_fingerprint: expect.any(String),
       runtime_executable_sha256: 'd'.repeat(64),
       environment_sha256: coverageReviewEnvironmentSha256({ PATH: '/qualified/bun', TEST_SETTING: 'one' }),
       bun_version: '1.4.3',
@@ -401,7 +498,7 @@ describe('buildCoverageReviewScope', () => {
   });
 
   test('changes with captured config digests, consumer origin, provider and actual environment', () => {
-    const build = scopeBuilder();
+    const build = buildCoverageReviewScope;
     const original = build(scopeInputs());
 
     const changedConfigRows = configurationRows.map((row) =>
@@ -432,7 +529,7 @@ describe('buildCoverageReviewScope', () => {
   });
 
   test('rejects duplicate or missing captured configuration owner rows', () => {
-    const build = scopeBuilder();
+    const build = buildCoverageReviewScope;
     const rows = scopeInputs().inputs.tool_inputs;
     expect(() => build(scopeInputs({ inputs: { ...scopeInputs().inputs, tool_inputs: [...rows, rows[0]!] } }))).toThrow(
       /configuration/i,
@@ -448,9 +545,9 @@ describe('buildCoverageReviewScope', () => {
 
   test('rejects package identity drift and returns no fabricated review resources or eligibility', () => {
     const unstable = packageAccess({ identities: ['before', 'after'] });
-    expect(() => scopeBuilder()({ ...scopeInputs(), packageAccess: unstable.access })).toThrow(/changed/i);
+    expect(() => buildCoverageReviewScope({ ...scopeInputs(), packageAccess: unstable.access })).toThrow(/changed/i);
 
-    const built = scopeBuilder()(scopeInputs());
+    const built = buildCoverageReviewScope(scopeInputs());
     expect(built).not.toHaveProperty('reviews');
     expect(built).not.toHaveProperty('shared_resources');
     expect(built).not.toHaveProperty('status');
@@ -555,14 +652,15 @@ describe('resolveCoverageShardEligibility', () => {
   });
 
   test.each(['duplicate', 'foreign', 'malformed', 'missing'])('falls back for %s review rows', (kind) => {
-    const selected = [input('a'), input('b', '8')];
+    const firstSelected = input('a');
+    const selected = [firstSelected, input('b', '8')];
     let rows: unknown[] = selected.map((row) => review(row));
 
     if (kind === 'duplicate') rows = [rows[0]!, rows[0]!];
 
     if (kind === 'foreign') rows[1] = review(input('outside', '7'));
 
-    if (kind === 'malformed') rows[0] = { ...(rows[0] as object), shared_resources: ['../not-an-owner'] };
+    if (kind === 'malformed') rows[0] = { ...review(firstSelected), shared_resources: ['../not-an-owner'] };
 
     if (kind === 'missing') rows.pop();
     expect(
@@ -642,30 +740,28 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
     if (!partition?.sources || !partition.tests) throw new Error('Host-state selection is missing.');
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
+    const selection: Parameters<typeof focusedCoverageShardReview>[0] = {
+      mode: 'focused-diagnostic',
       contour: partition.name,
-      sources: partition.sources,
-      tests: partition.tests,
+      sources: [...partition.sources],
+      tests: [...partition.tests],
     };
 
     const callback = focusedCoverageShardReview(selection);
 
     if (!callback) throw new Error('Reviewed host-state selection was not recognized.');
 
-    const testInputs = partition.tests.map((file) => ({
-      path: file,
-      sha256: sha256(readFileSync(new URL('../' + file, import.meta.url))),
-    }));
+    const metadata = focusedCoverageReviewMetadata(selection, hostStateReviewedTestInputs);
+    const testInputs = metadata.test_inputs;
 
-    const metadata = {
-      sources: partition.sources.map((file) => ({ path: file, sha256: 'a'.repeat(64) })),
-      tests: [...partition.tests],
-      test_selection: selection,
-      test_inputs: testInputs,
-    } as unknown as Parameters<CurrentCoverageReviewCallback>[0]['metadata'];
-
-    const hostScope = { ...scope, platform: 'linux', provider: 'linux-proc-fd' };
+    const hostScope = {
+      ...scope,
+      source_fingerprint: metadata.source_fingerprint,
+      test_fingerprint: metadata.test_fingerprint,
+      tool_fingerprint: metadata.tool_fingerprint,
+      platform: 'linux',
+      provider: 'linux-proc-fd',
+    };
 
     const consumer = {
       repository_root: '/fixture/host-consumer',
@@ -739,11 +835,11 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
     if (!partition?.sources || !partition.tests) throw new Error('Main runtime core selection is missing.');
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
+    const selection: Parameters<typeof focusedCoverageShardReview>[0] = {
+      mode: 'focused-diagnostic',
       contour: partition.name,
-      sources: partition.sources,
-      tests: partition.tests,
+      sources: [...partition.sources],
+      tests: [...partition.tests],
     };
 
     const callback = focusedCoverageShardReview(selection);
@@ -751,47 +847,42 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
     if (!callback) throw new Error('Reviewed main runtime core selection was not recognized.');
 
-    const testInputs = partition.tests.map((file) => ({
-      path: file,
-      sha256: sha256(readFileSync(new URL('../' + file, import.meta.url))),
-    }));
+    const metadata = focusedCoverageReviewMetadata(selection, mainRuntimeCoreReviewedTestInputs);
+    const testInputs = metadata.test_inputs;
 
-    const metadata = {
-      sources: partition.sources.map((file) => ({ path: file, sha256: 'a'.repeat(64) })),
-      tests: [...partition.tests],
-      test_selection: selection,
-      test_inputs: testInputs,
-    } as unknown as Parameters<CurrentCoverageReviewCallback>[0]['metadata'];
+    const reviewedScope = {
+      ...scope,
+      source_fingerprint: metadata.source_fingerprint,
+      test_fingerprint: metadata.test_fingerprint,
+      tool_fingerprint: metadata.tool_fingerprint,
+    };
 
-    const envelope = callback({ metadata, scope });
+    const envelope = callback({ metadata, scope: reviewedScope });
+    const reviewScopeSha256 = canonicalCoverageReviewScope(reviewedScope);
 
-    if (
-      typeof envelope !== 'object' ||
-      envelope === null ||
-      !('reviews' in envelope) ||
-      !Array.isArray(envelope.reviews)
-    )
-      throw new Error('Pinned review callback returned no resource decisions.');
-    const envelopeRecord = envelope as Record<string, unknown>;
-    const reviews = envelope.reviews as Record<string, unknown>[];
-    expect(envelopeRecord.schema).toBe('VidaCoverageShardEligibility/v1');
-    expect(reviews.map(({ test_file }) => test_file)).toEqual([...partition.tests].sort());
-    expect(
-      reviews.every(
-        ({ shared_resources, exclusive_run, reviewer_ref }) =>
-          Array.isArray(shared_resources) &&
-          shared_resources.length === 0 &&
-          exclusive_run === false &&
-          typeof reviewer_ref === 'string' &&
-          reviewer_ref.includes('main-runtime-core-focused-shard-resource-review'),
-      ),
-    ).toBe(true);
+    const expectedReviews = [...testInputs]
+      .sort((left, right) => left.path.localeCompare(right.path))
+      .map(({ path: test_file, sha256: test_sha256 }) => ({
+        test_file,
+        test_sha256,
+        review_scope_sha256: reviewScopeSha256,
+        shared_resources: [],
+        exclusive_run: false,
+        reviewer_ref: 'packages/agent/TESTING.md#main-runtime-core-focused-shard-resource-review',
+      }));
+
+    expect(envelope).toEqual({
+      schema: 'VidaCoverageShardEligibility/v1',
+      scope: reviewedScope,
+      review_scope_sha256: reviewScopeSha256,
+      reviews: expectedReviews,
+    });
 
     const eligibility = resolveCoverageShardEligibility({
       mode: 'current',
       envelope,
       selectedTests: testInputs,
-      scope,
+      scope: reviewedScope,
     });
 
     if (eligibility.status !== 'eligible')
@@ -806,9 +897,9 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     const staleMetadata = {
       ...metadata,
       test_inputs: testInputs.map((entry, index) => (index === 0 ? { ...entry, sha256: 'f'.repeat(64) } : entry)),
-    } as unknown as Parameters<CurrentCoverageReviewCallback>[0]['metadata'];
+    };
 
-    expect(callback({ metadata: staleMetadata, scope })).toBeNull();
+    expect(callback({ metadata: staleMetadata, scope: reviewedScope })).toBeNull();
     expect(focusedCoverageShardReview({ ...selection, contour: 'another-contour' })).toBeUndefined();
   });
 
@@ -913,6 +1004,8 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
   test('offers copied captured metadata and the current owner scope to an optional review callback', () => {
     const fixture = currentShardPolicyFixture();
+    const extraMetadata = { nested: { value: 'preserved' } };
+    Object.assign(fixture.inputs, { extraMetadata });
     let passed = false;
 
     try {
@@ -966,6 +1059,14 @@ describe('prepareCurrentCoverageShardLaunches', () => {
           expect(metadata.tests).toEqual(fixture.inputs.tests);
           expect(metadata.test_inputs).toEqual(fixture.inputs.test_inputs);
           expect(metadata.tool_inputs).toEqual(fixture.inputs.tool_inputs);
+          const copiedExtra: unknown = Object.getOwnPropertyDescriptor(metadata, 'extraMetadata')?.value;
+          expect(copiedExtra).toEqual(extraMetadata);
+          expect(copiedExtra).not.toBe(extraMetadata);
+          expect(Object.isFrozen(copiedExtra)).toBe(true);
+
+          if (typeof copiedExtra !== 'object' || copiedExtra === null || !('nested' in copiedExtra))
+            throw new Error('Copied metadata extension must contain a nested value.');
+          expect(Object.isFrozen(copiedExtra.nested)).toBe(true);
           expect(actualScope).toEqual(expectedScope);
           expect(Object.isFrozen(actualScope)).toBe(true);
           expect(review.consumer_configuration).toEqual(fixture.consumerConfiguration);
@@ -1216,11 +1317,17 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
 describe('prepareCoverageShardLaunches', () => {
   const selected = [input('a'), input('b', '8')];
+  const syntheticRoot = path.resolve(os.tmpdir(), 'coverage-shard-eligibility-synthetic-root');
+  const externalRoot = path.resolve(os.tmpdir(), 'coverage-shard-eligibility-external-root');
+  const otherExternalRoot = path.resolve(os.tmpdir(), 'coverage-shard-eligibility-other-external-root');
+  const foreignRoot = path.resolve(os.tmpdir(), 'coverage-shard-eligibility-foreign-root');
+
+  type EligibilityFixture = ReturnType<typeof envelope>;
 
   const reviewedEnvelope = (environment: NodeJS.ProcessEnv) => {
     const actualScope = {
       ...scope,
-      environment_sha256: coverageReviewEnvironmentSha256({ ...environment, TMPDIR: '/external' }, true),
+      environment_sha256: coverageReviewEnvironmentSha256({ ...environment, TMPDIR: externalRoot }, true),
     };
 
     return envelope(selected, {
@@ -1232,14 +1339,17 @@ describe('prepareCoverageShardLaunches', () => {
     });
   };
 
-  const prepare = (environment: NodeJS.ProcessEnv, boundEligibility: unknown = reviewedEnvelope(environment)) =>
+  const prepare = (
+    environment: NodeJS.ProcessEnv,
+    boundEligibility: EligibilityFixture | null = reviewedEnvelope(environment),
+  ) =>
     prepareCoverageShardLaunches({
-      root: '/synthetic',
-      temporary_root: '/external',
+      root: syntheticRoot,
+      temporary_root: externalRoot,
       run_id: '11111111-1111-1111-1111-111111111111',
       scope: {
         ...scope,
-        environment_sha256: coverageReviewEnvironmentSha256({ ...environment, TMPDIR: '/external' }, true),
+        environment_sha256: coverageReviewEnvironmentSha256({ ...environment, TMPDIR: externalRoot }, true),
       },
       selected_test_inputs: selected,
       eligibility: boundEligibility,
@@ -1295,10 +1405,13 @@ describe('prepareCoverageShardLaunches', () => {
     expect(initial.plan).toEqual(changed.plan);
 
     const direct = prepareCoverageShardLaunches({
-      root: '/synthetic',
-      temporary_root: '/external',
+      root: syntheticRoot,
+      temporary_root: externalRoot,
       run_id: '11111111-1111-1111-1111-111111111111',
-      scope: { ...scope, environment_sha256: coverageReviewEnvironmentSha256({ ...first, TMPDIR: '/external' }, true) },
+      scope: {
+        ...scope,
+        environment_sha256: coverageReviewEnvironmentSha256({ ...first, TMPDIR: externalRoot }, true),
+      },
       selected_test_inputs: selected,
       eligibility: review,
       environment: first,
@@ -1312,12 +1425,7 @@ describe('prepareCoverageShardLaunches', () => {
     }
 
     expect(prepare(clockEnvironment(2000000, 298000, '300000'), review).status).toBe('serial-fallback');
-    const limited = clockEnvironment(1000000, 299000);
-    const policy: unknown = JSON.parse(limited.VIDA_COVERAGE_REVIEW_CLOCK_POLICY!);
-
-    if (typeof policy !== 'object' || policy === null) throw new Error('Missing clock fixture.');
-    Reflect.set(policy, 'original_expiry_ms', '2000000');
-    limited.VIDA_COVERAGE_REVIEW_CLOCK_POLICY = JSON.stringify(policy);
+    const limited = clockEnvironment(1000000, 299000, null, '2000000');
     expect(coverageReviewEnvironmentSha256(limited, true)).not.toBe(coverageReviewEnvironmentSha256(first, true));
   });
 
@@ -1329,10 +1437,10 @@ describe('prepareCoverageShardLaunches', () => {
     expect(prepare({ VIDA_FRONTIER_PHASE_TRACE: '1' }, reviewedEnvelope({})).status).toBe('serial-fallback');
 
     const changedEnvironment = prepareCoverageShardLaunches({
-      root: '/synthetic',
-      temporary_root: '/external',
+      root: syntheticRoot,
+      temporary_root: externalRoot,
       run_id: '11111111-1111-1111-1111-111111111111',
-      scope: { ...scope, environment_sha256: coverageEnvironmentSha256({ TMPDIR: '/external' }) },
+      scope: { ...scope, environment_sha256: coverageEnvironmentSha256({ TMPDIR: externalRoot }) },
       selected_test_inputs: selected,
       eligibility: reviewedEnvelope({}),
       environment: { VIDA_FRONTIER_PHASE_TRACE: '1' },
@@ -1345,15 +1453,15 @@ describe('prepareCoverageShardLaunches', () => {
     expect(changedEnvironment.status === 'serial-fallback' ? changedEnvironment.reviewScopeSha256 : undefined).toBe(
       canonicalCoverageReviewScope({
         ...scope,
-        environment_sha256: coverageEnvironmentSha256({ TMPDIR: '/external' }),
+        environment_sha256: coverageEnvironmentSha256({ TMPDIR: externalRoot }),
       }),
     );
 
     const changedTemporaryRoot = prepareCoverageShardLaunches({
-      root: '/synthetic',
-      temporary_root: '/other-external',
+      root: syntheticRoot,
+      temporary_root: otherExternalRoot,
       run_id: '11111111-1111-1111-1111-111111111111',
-      scope: { ...scope, environment_sha256: coverageEnvironmentSha256({ TMPDIR: '/external' }) },
+      scope: { ...scope, environment_sha256: coverageEnvironmentSha256({ TMPDIR: externalRoot }) },
       selected_test_inputs: selected,
       eligibility: reviewedEnvelope({}),
       environment: {},
@@ -1372,7 +1480,7 @@ describe('prepareCoverageShardLaunches', () => {
       const binding = structuredClone(result.binding);
       const invocation = binding.shard_invocations[0]!;
 
-      if (alteration === 'cwd') invocation.cwd = '/foreign';
+      if (alteration === 'cwd') invocation.cwd = foreignRoot;
 
       if (alteration === 'preload') {
         const index = invocation.argv.indexOf('--preload');
@@ -1380,7 +1488,7 @@ describe('prepareCoverageShardLaunches', () => {
       }
 
       if (alteration === 'layout') {
-        invocation.output_paths.log_file = '/foreign/child.log';
+        invocation.output_paths.log_file = path.join(foreignRoot, 'child.log');
       }
 
       binding.assignment_plan_sha256 = coverageAssignmentPlanSha256(result.plan, binding.shard_invocations);
@@ -1388,8 +1496,8 @@ describe('prepareCoverageShardLaunches', () => {
         validateCoverageShardLaunchBinding(
           binding,
           result.plan,
-          '/synthetic',
-          alteration === 'temp-root' ? '/synthetic/tmp' : '/external',
+          syntheticRoot,
+          alteration === 'temp-root' ? path.join(syntheticRoot, 'tmp') : externalRoot,
         ),
       ).toThrow(/canonical|outside|omits/u);
     },

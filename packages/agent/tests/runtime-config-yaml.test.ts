@@ -64,6 +64,7 @@ import {
   parseRuntimeConfigDocument,
   resolveConfigPath,
   requireConfiguredOperation,
+  snapshotRuntimeConfig,
   selectWorkflow as selectWorkflowSource,
   validateWorkflowConfiguration,
 } from '../src/config/runtime-config.ts';
@@ -120,13 +121,11 @@ if (!configuredRoot) {
 function configuredBundleFromYaml(yaml: string): string {
   const document: unknown = parseYaml(yaml);
 
-  if (typeof document !== 'object' || document === null || Array.isArray(document))
-    throw new Error('Configured YAML fixture must be a mapping');
-  const runtime: unknown = Reflect.get(document, 'runtime');
+  if (!isRecord(document)) throw new Error('Configured YAML fixture must be a mapping');
+  const runtime: unknown = document['runtime'];
 
-  if (typeof runtime !== 'object' || runtime === null || Array.isArray(runtime))
-    throw new Error('Configured YAML fixture requires a runtime mapping');
-  const bundle: unknown = Reflect.get(runtime, 'bundle');
+  if (!isRecord(runtime)) throw new Error('Configured YAML fixture requires a runtime mapping');
+  const bundle: unknown = runtime['bundle'];
 
   if (typeof bundle !== 'string' || bundle.length === 0)
     throw new Error('Configured YAML fixture requires a runtime bundle');
@@ -198,7 +197,7 @@ test('config digest keeps mutable callers and fresh YAML revisions current', asy
 
   const mutable = mutableJsonConfigClone(first);
   expect(runtimeConfigDigest(mutable)).toBe(firstDigest);
-  mutable.config_revision += 1;
+  setFixtureField(mutable, 'config_revision', mutable.config_revision + 1);
   expect(runtimeConfigDigest(mutable)).not.toBe(firstDigest);
   const yaml = await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8');
   await writeFile(
@@ -225,14 +224,6 @@ function replaceRuntimeDirectory(value: unknown, from: string, to: string): unkn
 
   return value;
 }
-
-type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
-  ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> }
-  : T extends readonly (infer Item)[]
-    ? DeepMutable<Item>[]
-    : T extends object
-      ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> }
-      : T;
 
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`missing fixture value: ${label}`);
@@ -326,30 +317,34 @@ function fixtureProject(config: AgentRuntimeConfig, excluded?: string): string {
   ).project_id;
 }
 
+function setFixtureField<T extends object, Key extends keyof T>(target: T, key: Key, value: T[Key]): void {
+  if (!Reflect.set(target, key, value)) throw new Error(`fixture field is not writable: ${String(key)}`);
+}
+
 function applyBindingMismatch(
-  binding: DeepMutable<WorkflowBinding>,
+  binding: WorkflowBinding,
   field: string,
   value: unknown,
   config: AgentRuntimeConfig,
 ): void {
-  if (field === 'team' && typeof value === 'string') binding.team = value;
+  if (field === 'team' && typeof value === 'string') setFixtureField(binding, 'team', value);
   else if (field === 'work_item_kinds' && unknownArray(value, field).every((item) => item === 'feature'))
-    binding.work_item_kinds = ['feature'];
+    setFixtureField(binding, 'work_item_kinds', ['feature']);
   else if (field === 'intents' && unknownArray(value, field).every((item) => item === 'implementation_change'))
-    binding.intents = ['implementation_change'];
-  else if (field === 'projects') binding.projects = [fixtureProject(config, fixtureProject(config))];
+    setFixtureField(binding, 'intents', ['implementation_change']);
+  else if (field === 'projects') setFixtureField(binding, 'projects', [fixtureProject(config, fixtureProject(config))]);
   else if (field === 'risks' && unknownArray(value, field).every((item) => item === 'security'))
-    binding.risks = ['security'];
+    setFixtureField(binding, 'risks', ['security']);
   else if (field === 'labels' && unknownArray(value, field).every((item) => item === 'urgent'))
-    binding.labels = ['urgent'];
+    setFixtureField(binding, 'labels', ['urgent']);
   else throw new Error(`unsupported binding mismatch fixture: ${field}`);
 }
 
-function mutableClone<T>(value: T): DeepMutable<T> {
-  return structuredClone(value) as DeepMutable<T>;
+function mutableClone<T>(value: T): T {
+  return structuredClone(value);
 }
 
-function mutableJsonConfigClone(value: unknown): DeepMutable<AgentRuntimeConfig> {
+function mutableJsonConfigClone(value: unknown): AgentRuntimeConfig {
   return mutableClone(validateRuntimeConfig(malformedJson(value)));
 }
 
@@ -361,48 +356,51 @@ function portableRuntimeConfigText(yaml: string): string {
   );
 
   if (config.schema !== 'AgentRuntimeConfig/v1') throw new Error('Portable YAML fixture requires v1 config');
-  config.config_id = 'creatio-sample';
-  config.repository.repository_id = 'creatio-sample';
-  config.repository.title = 'creatio-sample repository';
-  config.paths.processing_scope = 'whole_repository';
+  setFixtureField(config, 'config_id', 'creatio-sample');
+  setFixtureField(config.repository, 'repository_id', 'creatio-sample');
+  setFixtureField(config.repository, 'title', 'creatio-sample repository');
+  setFixtureField(config.paths, 'processing_scope', 'whole_repository');
 
-  if (!configuredRoot) required(config.projects[0], 'first project').project_root = 'project/3mob';
+  if (!configuredRoot) setFixtureField(required(config.projects[0], 'first project'), 'project_root', 'project/3mob');
 
   if (!config.projects.some((project) => project.project_id === 'refactoring')) {
     const project = mutableClone(required(config.projects[0], 'first project'));
-    project.project_id = 'refactoring';
-    project.title = 'Refactoring fixture';
-    project.prefix = 'REFACTORING';
-    project.project_root = 'project/refactoring';
-    project.code_selectors = ['project/refactoring/**'];
-    project.delivery_group = 'refactoring';
+    setFixtureField(project, 'project_id', 'refactoring');
+    setFixtureField(project, 'title', 'Refactoring fixture');
+    setFixtureField(project, 'prefix', 'REFACTORING');
+    setFixtureField(project, 'project_root', 'project/refactoring');
+    setFixtureField(project, 'code_selectors', ['project/refactoring/**']);
+    setFixtureField(project, 'delivery_group', 'refactoring');
 
-    if (project.path_overrides) project.path_overrides.project_root = project.project_root;
-    config.projects.push(project);
+    if (project.path_overrides) setFixtureField(project.path_overrides, 'project_root', project.project_root);
+    setFixtureField(config, 'projects', [...config.projects, project]);
   }
 
   if (!config.integrations.providers.some((provider) => provider.project_id === 'refactoring')) {
-    config.integrations.providers.push({
-      id: 'internal-refactoring',
-      provider: 'internal',
-      project_id: 'refactoring',
-      tenant_id: 'fixture',
-      namespace: 'refactoring',
-    });
+    setFixtureField(config.integrations, 'providers', [
+      ...config.integrations.providers,
+      {
+        id: 'internal-refactoring',
+        provider: 'internal',
+        project_id: 'refactoring',
+        tenant_id: 'fixture',
+        namespace: 'refactoring',
+      },
+    ]);
   }
 
   for (const team of Object.values(config.teams)) {
-    team.allowed_projects = team.allowed_projects.map((project) =>
+    const allowedProjects = team.allowed_projects.map((project) =>
       project === sourceConfig.repository.repository_id ? config.repository.repository_id : project,
     );
 
-    if (Array.isArray(team.allowed_projects) && !team.allowed_projects.includes('refactoring'))
-      team.allowed_projects.push('refactoring');
+    if (!allowedProjects.includes('refactoring')) allowedProjects.push('refactoring');
+    setFixtureField(team, 'allowed_projects', allowedProjects);
   }
 
   const registry = config.research_decision.registry;
   const registryWithoutDigest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== 'digest'));
-  registry.digest = canonicalJsonDigest(registryWithoutDigest);
+  setFixtureField(registry, 'digest', canonicalJsonDigest(registryWithoutDigest));
 
   return stringifyYaml(config, { lineWidth: 0 });
 }
@@ -431,7 +429,11 @@ async function configuredOperationVariant(id: string, field: string, value: unkn
   const document = mutableClone(parseRuntimeConfigYaml(authorityText));
 
   if (field === 'missing')
-    document.operations.registry = document.operations.registry.filter((entry) => entry.id !== id);
+    setFixtureField(
+      document.operations,
+      'registry',
+      document.operations.registry.filter((entry) => entry.id !== id),
+    );
   else {
     const entry = document.operations.registry.find((candidate) => candidate.id === id);
 
@@ -441,6 +443,14 @@ async function configuredOperationVariant(id: string, field: string, value: unkn
   }
 
   return loadRuntimeConfigSource(await fixtureRoot(stringifyYaml(document, { lineWidth: 0 })));
+}
+
+function hasWorkflowThenMethod(
+  descriptor: PropertyDescriptor | undefined,
+): descriptor is Omit<PropertyDescriptor, 'value'> & { value: typeof Workflow.prototype.then } {
+  return (
+    descriptor !== undefined && descriptor.value instanceof Function && descriptor.value === Workflow.prototype.then
+  );
 }
 
 async function expectYamlFailure(transform: (yaml: string) => string, pattern: RegExp): Promise<void> {
@@ -480,13 +490,13 @@ describe('one strict YAML authority', () => {
 
   test('current v1 permits a relocated bundle with coherent contained roots', () => {
     const config = mutableClone(loadRuntimeConfigSource(repositoryRoot));
-    config.runtime = {
+    setFixtureField(config, 'runtime', {
       bundle: 'tools/agents',
       schema_root: 'tools/agents/schemas',
       instruction_root: 'tools/agents/instructions',
       tooling_root: 'tools/agents/tooling',
-    };
-    config.verification.differential.oracle.module = 'verification/reference.cjs';
+    });
+    setFixtureField(config.verification.differential.oracle, 'module', 'verification/reference.cjs');
     expect(validateRuntimeConfigSource(config).runtime.bundle).toBe('tools/agents');
 
     for (const invalid of ['tools/agents-other/instructions', '../instructions', 'tools/agents/../outside']) {
@@ -504,7 +514,7 @@ describe('one strict YAML authority', () => {
         runtime: { ...config.runtime, schema_root: 'elsewhere/schemas' },
       }),
     ).toThrow(/GAP-RTNEW-ISOLATION/);
-    config.verification.differential.oracle.module = '../outside.cjs';
+    setFixtureField(config.verification.differential.oracle, 'module', '../outside.cjs');
     expect(() => validateRuntimeConfigSource(config)).toThrow();
   });
 
@@ -575,6 +585,15 @@ describe('one strict YAML authority', () => {
       /tags|tag/i,
     );
     await expectYamlFailure((yaml) => yaml + '\n<<: { forbidden: true }\n', /merge keys are forbidden/i);
+
+    expect(() => parseRuntimeConfigDocument('items: [&item value]')).toThrow(/anchors are forbidden/i);
+    expect(() => parseRuntimeConfigDocument('items: [!!str value]')).toThrow(/explicit\/custom tags are forbidden/i);
+  });
+
+  test('reports noncanonical numbers as numeric errors when capturing a config', () => {
+    expect(() => snapshotRuntimeConfig({ value: Number.MAX_SAFE_INTEGER + 1 })).toThrow(
+      /runtime config\.value must contain canonical JSON numbers/u,
+    );
   });
 
   test('parses explicit empty documents and preserves the default path label', () => {
@@ -637,7 +656,7 @@ describe('one strict YAML authority', () => {
     const candidate = mutableClone(parseRuntimeConfigYaml(authorityText));
     const workflow = required(candidate.workflows.information_research_light, 'research workflow');
     const stage = required(workflow.stages[0], 'research stage');
-    stage.context_skill_refs = ['.codex/skills/a..b/SKILL.md'];
+    setFixtureField(stage, 'context_skill_refs', ['.codex/skills/a..b/SKILL.md']);
     expect(() => validateRuntimeConfigSource(candidate)).toThrow(
       `workflow information_research_light stage ${stage.id} has an unsafe context skill ref`,
     );
@@ -646,7 +665,7 @@ describe('one strict YAML authority', () => {
   test('rejects a literal credential in a schema-permitted dynamic role key', () => {
     const candidate = mutableClone(parseRuntimeConfigYaml(authorityText));
     const team = required(candidate.teams['default-development'], 'development team');
-    team.roles.token = 'not-an-opaque-secret';
+    setFixtureField(team.roles, 'token', 'not-an-opaque-secret');
     expect(() => validateRuntimeConfigSource(candidate)).toThrow(
       '$.teams.default-development.roles.token must be an opaque secret reference',
     );
@@ -664,12 +683,18 @@ describe('one strict YAML authority', () => {
         'developer',
       );
 
-      workflow.stages = workflow.stages.filter((stage) => stage.id !== 'review_source_prewrite');
-      workflow.edges = workflow.edges.filter(
-        ([from, to]) => from !== 'review_source_prewrite' && to !== 'review_source_prewrite',
+      setFixtureField(
+        workflow,
+        'stages',
+        workflow.stages.filter((stage) => stage.id !== 'review_source_prewrite'),
       );
-      developer.required_after = ['synthesize_task'];
-      workflow.edges.push(['synthesize_task', developer.id]);
+      setFixtureField(
+        workflow,
+        'edges',
+        workflow.edges.filter(([from, to]) => from !== 'review_source_prewrite' && to !== 'review_source_prewrite'),
+      );
+      setFixtureField(developer, 'required_after', ['synthesize_task']);
+      setFixtureField(workflow, 'edges', [...workflow.edges, ['synthesize_task', developer.id]]);
     }
 
     const legacyConfig = loadRuntimeConfig(await fixtureRoot(stringifyYaml(candidate)));
@@ -692,7 +717,7 @@ describe('one strict YAML authority', () => {
       'prewrite stage',
     );
 
-    stage.risk_flags = ['security', 'data_loss', 'migration', 'high'];
+    setFixtureField(stage, 'risk_flags', ['security', 'data_loss', 'migration', 'high']);
     Reflect.deleteProperty(
       required(
         stage.assignments.find((assignment) => assignment.role === 'security-prewriter'),
@@ -802,7 +827,7 @@ describe('profiles, work items, teams, and workflow graphs', () => {
     const lunaIds = Object.entries(candidate.agents.profiles)
       .filter(([, profile]) => profile.model === 'gpt-6-luna')
       .map(([id, profile]) => {
-        profile.reasoning = 'max';
+        setFixtureField(profile, 'reasoning', 'max');
 
         return id;
       });
@@ -905,7 +930,7 @@ describe('profiles, work items, teams, and workflow graphs', () => {
       'tester stage',
     );
 
-    repeated.risk_flags = ['security'];
+    setFixtureField(repeated, 'risk_flags', ['security']);
 
     const followup: typeof validation = {
       ...structuredClone(validation),
@@ -915,9 +940,9 @@ describe('profiles, work items, teams, and workflow graphs', () => {
       required_after: [validation.id],
     };
 
-    workflow.stages.push(followup);
-    tester.required_after.push(followup.id);
-    workflow.edges.push([validation.id, followup.id], [followup.id, tester.id]);
+    setFixtureField(workflow, 'stages', [...workflow.stages, followup]);
+    setFixtureField(tester, 'required_after', [...tester.required_after, followup.id]);
+    setFixtureField(workflow, 'edges', [...workflow.edges, [validation.id, followup.id], [followup.id, tester.id]]);
     const root = await fixtureRoot(stringifyYaml(candidate, { lineWidth: 0 }));
     const config = loadRuntimeConfig(root);
     const ordinary = compileDevelopmentWorkflow(config, 'default-development', 'task_execution');
@@ -1029,10 +1054,13 @@ describe('profiles, work items, teams, and workflow graphs', () => {
   });
   test('configuration rejects operation IDs without an executable consumer', () => {
     const document = mutableClone(parseRuntimeConfigYaml(authorityText));
-    document.operations.registry.push({
-      ...required(document.operations.registry[0], 'first operation'),
-      id: 'unimplementedOperation',
-    });
+    setFixtureField(document.operations, 'registry', [
+      ...document.operations.registry,
+      {
+        ...required(document.operations.registry[0], 'first operation'),
+        id: 'unimplementedOperation',
+      },
+    ]);
     expect(() => validateRuntimeConfigSource(document)).toThrow(
       'operation unimplementedOperation has no runtime consumer',
     );
@@ -1073,17 +1101,20 @@ describe('profiles, work items, teams, and workflow graphs', () => {
       /project is not allowed/,
     );
     const forged = mutableJsonConfigClone(config);
-    forged.workflow_bindings.unshift({
-      id: 'forged-binding',
-      priority: 0,
-      team: 'default-development',
-      work_item_kinds: ['bug'],
-      intents: ['bug_fix'],
-      projects: ['*'],
-      risks: ['*'],
-      labels: [],
-      workflow: 'bug_fix',
-    });
+    setFixtureField(forged, 'workflow_bindings', [
+      {
+        id: 'forged-binding',
+        priority: 0,
+        team: 'default-development',
+        work_item_kinds: ['bug'],
+        intents: ['bug_fix'],
+        projects: ['*'],
+        risks: ['*'],
+        labels: [],
+        workflow: 'bug_fix',
+      },
+      ...forged.workflow_bindings,
+    ]);
     expect(() => selectWorkflow(forged, { ...base })).toThrow(/loadRuntimeConfig/);
   });
 
@@ -1097,8 +1128,10 @@ describe('profiles, work items, teams, and workflow graphs', () => {
   ] as const)('workflow selection skips a higher-priority binding with mismatched %s', async (field, value) => {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     const document = mutableClone(parseRuntimeConfigYaml(authorityText));
-    document.teams['shadow-development'] = mutableClone(
-      required(document.teams['default-development'], 'default team'),
+    setFixtureField(
+      document.teams,
+      'shadow-development',
+      mutableClone(required(document.teams['default-development'], 'default team')),
     );
 
     const shadowBinding = mutableClone(
@@ -1108,10 +1141,10 @@ describe('profiles, work items, teams, and workflow graphs', () => {
       ),
     );
 
-    shadowBinding.id = 'shadow-bug';
-    shadowBinding.priority = 5;
+    setFixtureField(shadowBinding, 'id', 'shadow-bug');
+    setFixtureField(shadowBinding, 'priority', 5);
     applyBindingMismatch(shadowBinding, field, value, document);
-    document.workflow_bindings.push(shadowBinding);
+    setFixtureField(document, 'workflow_bindings', [...document.workflow_bindings, shadowBinding]);
     const current = loadRuntimeConfigSource(await fixtureRoot(stringifyYaml(document, { lineWidth: 0 })));
     expect(
       selectWorkflowSource(current, {
@@ -1128,16 +1161,19 @@ describe('profiles, work items, teams, and workflow graphs', () => {
   test('workflow selection sorts matching bindings by configured priority', async () => {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     const document = mutableClone(parseRuntimeConfigYaml(authorityText));
-    document.workflow_bindings.push({
-      ...mutableClone(
-        required(
-          document.workflow_bindings.find((binding) => binding.id === 'bug-default'),
-          'bug binding',
+    setFixtureField(document, 'workflow_bindings', [
+      ...document.workflow_bindings,
+      {
+        ...mutableClone(
+          required(
+            document.workflow_bindings.find((binding) => binding.id === 'bug-default'),
+            'bug binding',
+          ),
         ),
-      ),
-      id: 'priority-bug',
-      priority: 5,
-    });
+        id: 'priority-bug',
+        priority: 5,
+      },
+    ]);
     const current = loadRuntimeConfigSource(await fixtureRoot(stringifyYaml(document, { lineWidth: 0 })));
     expect(
       selectWorkflowSource(current, {
@@ -1190,18 +1226,21 @@ describe('profiles, work items, teams, and workflow graphs', () => {
       'bug binding',
     );
 
-    document.workflow_bindings.push({
-      ...mutableClone(bugBinding),
-      id: 'security-bug',
-      priority: 5,
-      risks: ['security'],
-    });
-    document.workflow_bindings.push({
-      ...mutableClone(bugBinding),
-      id: 'labeled-bug',
-      priority: 6,
-      labels: ['urgent', 'high'],
-    });
+    setFixtureField(document, 'workflow_bindings', [
+      ...document.workflow_bindings,
+      {
+        ...mutableClone(bugBinding),
+        id: 'security-bug',
+        priority: 5,
+        risks: ['security'],
+      },
+      {
+        ...mutableClone(bugBinding),
+        id: 'labeled-bug',
+        priority: 6,
+        labels: ['urgent', 'high'],
+      },
+    ]);
     const current = loadRuntimeConfigSource(await fixtureRoot(stringifyYaml(document, { lineWidth: 0 })));
 
     const selection: WorkItemSelection = {
@@ -1378,17 +1417,21 @@ describe('profiles, work items, teams, and workflow graphs', () => {
   test('permits equal and nested project roots while retaining unique project identities', () => {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     const equal = mutableJsonConfigClone(config);
-    required(equal.projects[1], 'second project').project_root = required(
-      equal.projects[0],
-      'first project',
-    ).project_root;
+    setFixtureField(
+      required(equal.projects[1], 'second project'),
+      'project_root',
+      required(equal.projects[0], 'first project').project_root,
+    );
     expect(validateRuntimeConfigSource(equal).projects.map((project) => project.project_id)).toEqual(
       config.projects.map((project) => project.project_id),
     );
 
     const nested = mutableJsonConfigClone(config);
-    required(nested.projects[1], 'second project').project_root =
-      required(nested.projects[0], 'first project').project_root + '/nested';
+    setFixtureField(
+      required(nested.projects[1], 'second project'),
+      'project_root',
+      required(nested.projects[0], 'first project').project_root + '/nested',
+    );
     expect(required(validateRuntimeConfigSource(nested).projects[1], 'validated second project').project_root).toBe(
       required(nested.projects[0], 'first project').project_root + '/nested',
     );
@@ -1925,7 +1968,11 @@ describe('final v1 artifact contracts', () => {
     expect(logInjected).not.toMatch(/\p{Cc}/u);
     expect(sanitizeDiagnostic(config, logInjected)).toBe(logInjected);
     const unsanitizedPacket = mutableClone(packet);
-    required(unsanitizedPacket.diagnostics[0], 'first packet diagnostic').message = 'private_key=raw-secret';
+    setFixtureField(
+      required(unsanitizedPacket.diagnostics[0], 'first packet diagnostic'),
+      'message',
+      'private_key=raw-secret',
+    );
     const { digest: _digest, ...unsignedPacket } = unsanitizedPacket;
     const forgedPacket = { ...unsignedPacket, digest: canonicalJsonDigest(unsignedPacket) };
     expect(() => validateDevelopmentStagePacket(config, forgedPacket, 'develop_fix')).toThrow(/not sanitized/);
@@ -2065,7 +2112,7 @@ describe('final v1 artifact contracts', () => {
   test('retry packet validation traverses shared ancestors in a converging workflow', async () => {
     const document = mutableClone(parseRuntimeConfigYaml(authorityText));
     const workflow = required(document.workflows.information_research_light, 'research workflow');
-    workflow.max_attempts = 2;
+    setFixtureField(workflow, 'max_attempts', 2);
 
     const researchStage = required(
       workflow.stages.find((stage) => stage.id === 'research_parallel'),
@@ -2078,13 +2125,20 @@ describe('final v1 artifact contracts', () => {
     );
 
     const alternateResearchId = 'research_parallel_alternate';
-    workflow.stages.push({
-      ...structuredClone(researchStage),
-      id: alternateResearchId,
-      required_after: ['research_parallel'],
-    });
-    workflow.edges.push(['research_parallel', alternateResearchId], [alternateResearchId, synthesisStage.id]);
-    synthesisStage.required_after.push(alternateResearchId);
+    setFixtureField(workflow, 'stages', [
+      ...workflow.stages,
+      {
+        ...structuredClone(researchStage),
+        id: alternateResearchId,
+        required_after: ['research_parallel'],
+      },
+    ]);
+    setFixtureField(workflow, 'edges', [
+      ...workflow.edges,
+      ['research_parallel', alternateResearchId],
+      [alternateResearchId, synthesisStage.id],
+    ]);
+    setFixtureField(synthesisStage, 'required_after', [...synthesisStage.required_after, alternateResearchId]);
     const config = loadRuntimeConfig(await fixtureRoot(stringifyYaml(document, { lineWidth: 0 })));
     const project = fixtureProject(config);
 
@@ -2184,7 +2238,7 @@ describe('final v1 artifact contracts', () => {
         /packet fields/,
       );
       const changedAttemptPacket = mutableClone(packet);
-      changedAttemptPacket.attempt = 2;
+      setFixtureField(changedAttemptPacket, 'attempt', 2);
       expect(() => validateDevelopmentStagePacket(config, changedAttemptPacket, developerStage.id)).toThrow(
         /packet binding/,
       );
@@ -2247,16 +2301,19 @@ describe('final v1 artifact contracts', () => {
       test_refs: ['bun test tests/runtime-config-yaml.test.ts'],
     });
 
-    expect(() =>
-      buildImplementationResult(packet, {
-        result_id: 'implementation-result-invalid-path',
-        packet_id: packetId,
-        source_revision: packet.source_revision,
-        implementation_fingerprint: fingerprint,
-        changed_paths: [42] as unknown as string[],
-        test_refs: ['bun test tests/runtime-config-yaml.test.ts'],
-      }),
-    ).toThrow(/owned paths must contain non-empty values/i);
+    const malformedImplementationResult = {
+      result_id: 'implementation-result-invalid-path',
+      packet_id: packetId,
+      source_revision: packet.source_revision,
+      implementation_fingerprint: fingerprint,
+      changed_paths: ['agent-runtime.config.v1.yaml'],
+      test_refs: ['bun test tests/runtime-config-yaml.test.ts'],
+    };
+
+    Object.assign(malformedImplementationResult, { changed_paths: [42] });
+    expect(() => buildImplementationResult(packet, malformedImplementationResult)).toThrow(
+      /owned paths must contain non-empty values/i,
+    );
     const testerInstruction = buildTesterInstruction(packet, 'test-instruction-1', fingerprint);
 
     const validators = ['correctness-validator', 'requirements-validator', 'security-data-validator'].map(
@@ -2555,17 +2612,20 @@ async function configuredMastraUnitExecutionFixture(
       'parallel research stage',
     );
 
-    if (sequentialAssignments) researchStage.mode = 'single';
+    if (sequentialAssignments) setFixtureField(researchStage, 'mode', 'single');
 
     if (includeOptionalRiskStage) {
       const optionalStageId = 'optional_security_research';
-      workflow.stages.push({
-        ...structuredClone(researchStage),
-        id: optionalStageId,
-        required_after: ['research_parallel'],
-        risk_flags: ['security'],
-      });
-      workflow.edges.push(['research_parallel', optionalStageId]);
+      setFixtureField(workflow, 'stages', [
+        ...workflow.stages,
+        {
+          ...structuredClone(researchStage),
+          id: optionalStageId,
+          required_after: ['research_parallel'],
+          risk_flags: ['security'],
+        },
+      ]);
+      setFixtureField(workflow, 'edges', [...workflow.edges, ['research_parallel', optionalStageId]]);
     }
 
     yaml = stringifyYaml(config, { lineWidth: 0 });
@@ -2784,7 +2844,10 @@ test.each([
         const observed = await start(...startArgs);
         expect(observed.status).toBe('success');
 
-        return { ...observed, ...result } as never;
+        const substituted = { ...observed };
+        Object.assign(substituted, result);
+
+        return substituted;
       } finally {
         substitutedStart.mockRestore();
       }
@@ -2797,7 +2860,9 @@ test.each([
     const fixture = await configuredMastraUnitExecutionFixture(false);
     const failure = await rejectionReason(fixture.graph.dispatch(fixture.workItem.id));
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain(message);
+
+    if (!(failure instanceof Error)) throw new Error('Expected public dispatch to reject with an Error.');
+    expect(failure.message).toContain(message);
     expect(fixture.dispatchedRoles.slice().sort()).toEqual([
       'code-researcher',
       'documentation-researcher',
@@ -2824,34 +2889,39 @@ test('public Mastra dispatch skips the remaining assignments after a sequential 
 });
 
 test('a late dependency assignment callback is denied after its workflow finishes', async () => {
-  const thenMethod: unknown = Object.getOwnPropertyDescriptor(Workflow.prototype, 'then')?.value;
+  const thenDescriptor = Object.getOwnPropertyDescriptor(Workflow.prototype, 'then');
 
-  if (typeof thenMethod !== 'function') throw new Error('Workflow then method is unavailable');
+  if (!hasWorkflowThenMethod(thenDescriptor)) throw new Error('Workflow then method is unavailable');
+  const thenMethod = thenDescriptor.value;
   let late: (() => Promise<unknown>) | undefined;
   let restoreExecution: (() => void) | undefined;
 
-  const then = spyOn(Workflow.prototype, 'then').mockImplementation(function (
-    this: Workflow,
-    step: Parameters<Workflow['then']>[0],
-  ): unknown {
-    if (step.id === 'research_parallel-assignment-0') {
-      const execute = step.execute.bind(step);
+  const then = spyOn(Workflow.prototype, 'then').mockImplementation(
+    new Proxy(thenMethod, {
+      apply(target, receiver, argumentsList: Parameters<typeof Workflow.prototype.then>) {
+        if (!(receiver instanceof Workflow)) throw new Error('Workflow then receiver is unavailable');
+        const [step] = argumentsList;
 
-      const execution = spyOn(step, 'execute').mockImplementation(async (parameters) => {
-        late = async () => execute(parameters);
+        if (step.id === 'research_parallel-assignment-0') {
+          const execute = step.execute.bind(step);
 
-        return execute(parameters);
-      });
+          const execution = spyOn(step, 'execute').mockImplementation(async (parameters) => {
+            late = async () => execute(parameters);
 
-      restoreExecution = () => execution.mockRestore();
-    }
+            return execute(parameters);
+          });
 
-    const appended: unknown = Reflect.apply(thenMethod, this, [step]);
+          restoreExecution = () => execution.mockRestore();
+        }
 
-    if (!(appended instanceof Workflow)) throw new Error('Workflow then did not return a workflow');
+        const appended = target.apply(receiver, argumentsList);
 
-    return appended;
-  } as Workflow['then']);
+        if (!(appended instanceof Workflow)) throw new Error('Workflow then did not return a workflow');
+
+        return appended;
+      },
+    }),
+  );
 
   try {
     const fixture = await configuredMastraUnitExecutionFixture(false, false, true);
@@ -2917,6 +2987,18 @@ test('Mastra defaults, hooks, and diagnostic boundaries execute', async () => {
   expect(await afterToolCall({ toolName: 'source.read', input: {}, context: {} })).toBeUndefined();
 });
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function isLibSQLInit(value: unknown): value is LibSQLStore['init'] {
+  return typeof value === 'function';
+}
+
+function isLibSQLClose(value: unknown): value is LibSQLStore['close'] {
+  return typeof value === 'function';
+}
+
 test('LibSQL constructor failure preserves its cause and removes the temporary root', async () => {
   const deadline = performance.now() + 5_000;
   const failure = new Error('injected LibSQL constructor failure');
@@ -2929,11 +3011,12 @@ test('LibSQL constructor failure preserves its cause and removes the temporary r
 
     try {
       // Bun's spy types cover callable exports, while this dependency is constructed.
-      Reflect.apply(constructor.mockImplementation.bind(constructor), undefined, [
-        function failConstruction() {
-          throw failure;
-        },
-      ]);
+      const mockImplementation: unknown = constructor.mockImplementation.bind(constructor);
+
+      if (!isUnknownFunction(mockImplementation)) throw new Error('LibSQLStore spy mockImplementation is unavailable');
+      mockImplementation.call(undefined, function failConstruction() {
+        throw failure;
+      });
       const rejected = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
       rootObservation.assertOneRoot();
       observedRoot = rootObservation.root();
@@ -2959,7 +3042,7 @@ test('LibSQL cleanup retries the first store after its initial close fails', asy
   const deadline = performance.now() + 5_000;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('LibSQL close method is unavailable');
+  if (!isLibSQLClose(originalClose)) throw new Error('LibSQL close method is unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   let closeCalls = 0;
 
@@ -2967,7 +3050,7 @@ test('LibSQL cleanup retries the first store after its initial close fails', asy
     closeCalls += 1;
 
     if (closeCalls === 1) throw new Error('injected initial LibSQL close failure');
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
   });
 
   try {
@@ -2975,7 +3058,9 @@ test('LibSQL cleanup retries the first store after its initial close fails', asy
     rootObservation.assertOneRoot();
     assertLibSqlSmokeDeadline(deadline, 'initial-close retry');
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toBe('injected initial LibSQL close failure');
+
+    if (!(failure instanceof Error)) throw new Error('Expected LibSQL smoke to reject with an Error.');
+    expect(failure.message).toBe('injected initial LibSQL close failure');
     expect(closeCalls).toBe(2);
   } finally {
     close.mockRestore();
@@ -2991,7 +3076,7 @@ test('LibSQL smoke preserves body and close failures and retains the root', asyn
   const originalInit: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'init')?.value;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalInit !== 'function' || typeof originalClose !== 'function')
+  if (!isLibSQLInit(originalInit) || !isLibSQLClose(originalClose))
     throw new Error('LibSQL init and close methods are unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   const bodyFailure = new Error('injected LibSQL smoke body failure');
@@ -2999,13 +3084,13 @@ test('LibSQL smoke preserves body and close failures and retains the root', asyn
   let closeCalls = 0;
 
   const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
-    await Reflect.apply(originalInit, this, []);
+    await originalInit.call(this);
     throw bodyFailure;
   });
 
   const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
     closeCalls += 1;
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
     throw closeFailure;
   });
 
@@ -3013,10 +3098,16 @@ test('LibSQL smoke preserves body and close failures and retains the root', asyn
     const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
     rootObservation.assertOneRoot();
     expect(failure).toBeInstanceOf(AggregateError);
-    const errors = (failure as AggregateError).errors;
+
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    const errors: unknown[] = failure.errors;
     expect(errors[0]).toBe(bodyFailure);
     expect(errors[1]).toBeInstanceOf(AggregateError);
-    expect((errors[1] as AggregateError).errors).toEqual([closeFailure]);
+    const cleanupFailure = errors[1];
+
+    if (!(cleanupFailure instanceof AggregateError))
+      throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
+    expect(cleanupFailure.errors).toEqual([closeFailure]);
     const retainedRoot = retainedLibSqlSmokeRoot(failure);
     expect(retainedRoot).toBe(rootObservation.root());
     expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
@@ -3035,14 +3126,14 @@ test('LibSQL smoke reports cleanup-only failure and retains the root', async () 
   const deadline = performance.now() + 5_000;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('LibSQL close method is unavailable');
+  if (!isLibSQLClose(originalClose)) throw new Error('LibSQL close method is unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   const closeFailure = new Error('injected final LibSQL close failure');
   let closeCalls = 0;
 
   const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
     closeCalls += 1;
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
 
     if (closeCalls === 2) throw closeFailure;
   });
@@ -3051,7 +3142,9 @@ test('LibSQL smoke reports cleanup-only failure and retains the root', async () 
     const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
     rootObservation.assertOneRoot();
     expect(failure).toBeInstanceOf(AggregateError);
-    expect((failure as AggregateError).errors).toEqual([closeFailure]);
+
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    expect(failure.errors).toEqual([closeFailure]);
     const retainedRoot = retainedLibSqlSmokeRoot(failure);
     expect(retainedRoot).toBe(rootObservation.root());
     expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
@@ -3070,19 +3163,19 @@ test('LibSQL smoke preserves a thrown undefined body failure after successful cl
   const originalInit: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'init')?.value;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalInit !== 'function' || typeof originalClose !== 'function')
+  if (!isLibSQLInit(originalInit) || !isLibSQLClose(originalClose))
     throw new Error('LibSQL init and close methods are unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   let closeCalls = 0;
 
   const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
-    await Reflect.apply(originalInit, this, []);
+    await originalInit.call(this);
     throw undefined;
   });
 
   const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
     closeCalls += 1;
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
   });
 
   try {
@@ -3103,18 +3196,18 @@ test('LibSQL smoke preserves a thrown undefined body failure and cleanup cause',
   const originalInit: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'init')?.value;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalInit !== 'function' || typeof originalClose !== 'function')
+  if (!isLibSQLInit(originalInit) || !isLibSQLClose(originalClose))
     throw new Error('LibSQL init and close methods are unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   const closeFailure = new Error('injected LibSQL close failure after undefined body failure');
 
   const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
-    await Reflect.apply(originalInit, this, []);
+    await originalInit.call(this);
     throw undefined;
   });
 
   const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
     throw closeFailure;
   });
 
@@ -3122,11 +3215,17 @@ test('LibSQL smoke preserves a thrown undefined body failure and cleanup cause',
     const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
     rootObservation.assertOneRoot();
     expect(failure).toBeInstanceOf(AggregateError);
-    const errors = (failure as AggregateError).errors;
+
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    const errors: unknown[] = failure.errors;
     expect(errors).toHaveLength(2);
     expect(errors[0]).toBeUndefined();
     expect(errors[1]).toBeInstanceOf(AggregateError);
-    expect((errors[1] as AggregateError).errors).toEqual([closeFailure]);
+    const cleanupFailure = errors[1];
+
+    if (!(cleanupFailure instanceof AggregateError))
+      throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
+    expect(cleanupFailure.errors).toEqual([closeFailure]);
     const retainedRoot = retainedLibSqlSmokeRoot(failure);
     expect(retainedRoot).toBe(rootObservation.root());
     expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
@@ -3144,13 +3243,13 @@ test('LibSQL smoke returns the public success shape after closing and removing i
   const deadline = performance.now() + 5_000;
   const originalClose: unknown = Object.getOwnPropertyDescriptor(LibSQLStore.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('LibSQL close method is unavailable');
+  if (!isLibSQLClose(originalClose)) throw new Error('LibSQL close method is unavailable');
   const rootObservation = await observeLibSqlSmokeRoot();
   let closeCalls = 0;
 
   const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
     closeCalls += 1;
-    await Reflect.apply(originalClose, this, []);
+    await originalClose.call(this);
   });
 
   try {
@@ -3261,5 +3360,7 @@ function invokeUntrusted(
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  return Reflect.apply(target, receiver, args);
+  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+
+  return target.call(receiver, ...args);
 }

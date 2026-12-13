@@ -22,6 +22,19 @@ import {
   type MutationBodyEvent,
 } from '../tooling/mutation-evidence.ts';
 
+function isTimeoutHandle(value: unknown): value is Extract<ReturnType<typeof setTimeout>, { close: () => void }> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'hasRef' in value &&
+    typeof value.hasRef === 'function' &&
+    'close' in value &&
+    typeof value.close === 'function' &&
+    Symbol.dispose in value &&
+    typeof value[Symbol.dispose] === 'function'
+  );
+}
+
 function isFileHandleWritePrototype(value: unknown): value is Pick<FileHandle, 'writeFile' | 'sync' | 'close'> {
   return (
     typeof value === 'object' &&
@@ -1133,7 +1146,7 @@ describe('mutation execution receipts', () => {
   });
 
   test('releases observation timers when child output completes before its deadline', async () => {
-    const timers = new Set<unknown>();
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const originalSet = globalThis.setTimeout;
     const originalClear = globalThis.clearTimeout;
 
@@ -1150,8 +1163,12 @@ describe('mutation execution receipts', () => {
     );
 
     const clear = spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
-      timers.delete(timer);
-      Reflect.apply(originalClear, globalThis, [timer]);
+      const handle: unknown = timer;
+
+      if (isTimeoutHandle(handle)) timers.delete(handle);
+
+      if (typeof handle === 'string' || typeof handle === 'number' || handle === undefined || isTimeoutHandle(handle))
+        originalClear.call(globalThis, handle);
     });
 
     try {
@@ -1162,7 +1179,11 @@ describe('mutation execution receipts', () => {
       set.mockRestore();
       clear.mockRestore();
 
-      for (const timer of timers) Reflect.apply(originalClear, globalThis, [timer]);
+      for (const timer of timers) {
+        const handle: unknown = timer;
+
+        if (isTimeoutHandle(handle)) originalClear.call(globalThis, handle);
+      }
     }
   });
 
