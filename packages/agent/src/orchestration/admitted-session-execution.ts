@@ -46,10 +46,7 @@ export function readAdmittedSessionIntake(
 }
 
 /** Read protected intake bytes from an already checked Host snapshot, including inside its transaction. */
-export function readAdmittedSessionIntakeForWork(
-  repositoryRoot: string,
-  work: WorkState,
-): { work_item: unknown; runtime_code_paths: string[]; native_session_handle: string } {
+export function readAdmittedSessionIntakeForWork(repositoryRoot: string, work: WorkState) {
   const access = requireSafeRepositoryAccess(repositoryRoot);
 
   const intakeRef = work.artifacts.find(
@@ -109,7 +106,7 @@ export function assertAdmittedRuntimeCodeCurrent(
   repositoryRoot: string,
   store: HostStateStore,
   identity: WorkIdentity,
-): { work_item: unknown; native_session_handle: string } {
+) {
   const { host, journal } = store.readWorkSessionSnapshot(identity);
   const work = host.work;
   requireExecution(work, 'admitted local session work is unavailable');

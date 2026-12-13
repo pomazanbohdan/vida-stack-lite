@@ -42,13 +42,7 @@ const authorizationSchema = z
 
 export type LocalSourceWriteAuthorization = z.infer<typeof authorizationSchema>;
 
-export function readLocalSourceWriteAuthorization(
-  repositoryRoot: string,
-  relativePath: string,
-): {
-  readonly authorization: LocalSourceWriteAuthorization;
-  readonly sha256: string;
-} {
+export function readLocalSourceWriteAuthorization(repositoryRoot: string, relativePath: string) {
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(relativePath, 'local source authorization');
 
   if (bytes.length > 32768) throw new Error('local source authorization exceeds the bounded artifact size');

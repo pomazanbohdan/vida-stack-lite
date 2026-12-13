@@ -2924,7 +2924,7 @@ function initialSourceFrontierResult(
   status: string,
   plan: InitialSourceFrontierPlan,
   receipt?: InitialSourceFrontierCodeRebindReceipt | null,
-): Record<string, unknown> {
+) {
   const request = plan.request,
     version = receipt?.record?.work_version ?? request.expectedWork;
 

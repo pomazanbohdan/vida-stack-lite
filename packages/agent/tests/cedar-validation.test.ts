@@ -187,7 +187,7 @@ function identity(): TrustedProjectIdentity {
   });
 }
 
-function identityWithChanges(changes: Readonly<Record<string, unknown>>): unknown {
+function identityWithChanges(changes: Readonly<Record<string, unknown>>) {
   const value = { ...identity() };
 
   for (const [key, replacement] of Object.entries(changes))
@@ -196,7 +196,7 @@ function identityWithChanges(changes: Readonly<Record<string, unknown>>): unknow
   return value;
 }
 
-function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
+function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 

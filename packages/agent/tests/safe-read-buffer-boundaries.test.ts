@@ -308,7 +308,7 @@ test.skipIf(process.platform !== 'linux')(
     const originalOpen = fs.openSync;
     let quarantineOpens = 0;
     let ownerReads = 0;
-    const state: { reads?: ReturnType<typeof interceptTargetRead> } = {};
+    let reads: ReturnType<typeof interceptTargetRead> | undefined;
 
     const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
       if (typeof args[0] === 'string' && /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
@@ -321,7 +321,7 @@ test.skipIf(process.platform !== 'linux')(
 
     try {
       requireSafeRepositoryAccess(root).withExclusiveLock('owned-resource', 'owned removal fixture', () => {
-        state.reads = interceptTargetRead(owner, (read) => {
+        reads = interceptTargetRead(owner, (read) => {
           ownerReads++;
 
           return read();
@@ -333,7 +333,7 @@ test.skipIf(process.platform !== 'linux')(
       expect(fs.readdirSync(root)).toEqual([]);
       passed = true;
     } finally {
-      state.reads?.mockRestore();
+      reads?.mockRestore();
       opens.mockRestore();
 
       if (passed) rmSync(root, { recursive: true, force: true });

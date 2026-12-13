@@ -68,13 +68,7 @@ function requireModuleExports(value: unknown, label: string): Record<string, unk
   return value;
 }
 
-function requireLaunchers(
-  mainModule: unknown,
-  reconcileModule: unknown,
-): {
-  run: Launcher;
-  runReconcileArtifacts: Launcher;
-} {
+function requireLaunchers(mainModule: unknown, reconcileModule: unknown) {
   const main = requireModuleExports(mainModule, 'Launcher module');
   const reconcile = requireModuleExports(reconcileModule, 'Reconciliation module');
   const run = main.run;

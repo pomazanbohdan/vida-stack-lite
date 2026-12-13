@@ -110,22 +110,24 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
     assert.equal(issue.message, 'release operation identity differs from its ticket');
 
   if (code.endsWith('DUPLICATE')) {
-    const labels: Readonly<Record<string, string>> = {
-      TICKET_ID_DUPLICATE: 'ticket identifiers',
-      TICKET_SEQUENCE_DUPLICATE: 'ticket sequences',
-      CLAIM_ID_DUPLICATE: 'claim identifiers',
-      CLAIM_RESOURCE_DUPLICATE: 'claim resources',
-      TICKET_CONTOUR_DUPLICATE: 'ticket contour keys',
-      TICKET_RESOURCE_DUPLICATE: 'ticket exclusive resources',
-      TICKET_ACTIVE_RESOURCE_DUPLICATE: 'ticket resources',
-      ACTIVE_CLAIM_RESOURCE_DUPLICATE: 'active claim ownership',
-      NOTICE_RESOURCE_DUPLICATE: 'notice resources',
-      NOTICE_ACKNOWLEDGEMENT_DUPLICATE: 'notice acknowledgement actors',
-      BATCH_OPERATION_ORDER_DUPLICATE: 'release batch operation orders',
-      POST_DEPLOYMENT_CHECK_DUPLICATE: 'post-deployment check identifiers',
-    };
+    const labels = new Map(
+      Object.entries({
+        TICKET_ID_DUPLICATE: 'ticket identifiers',
+        TICKET_SEQUENCE_DUPLICATE: 'ticket sequences',
+        CLAIM_ID_DUPLICATE: 'claim identifiers',
+        CLAIM_RESOURCE_DUPLICATE: 'claim resources',
+        TICKET_CONTOUR_DUPLICATE: 'ticket contour keys',
+        TICKET_RESOURCE_DUPLICATE: 'ticket exclusive resources',
+        TICKET_ACTIVE_RESOURCE_DUPLICATE: 'ticket resources',
+        ACTIVE_CLAIM_RESOURCE_DUPLICATE: 'active claim ownership',
+        NOTICE_RESOURCE_DUPLICATE: 'notice resources',
+        NOTICE_ACKNOWLEDGEMENT_DUPLICATE: 'notice acknowledgement actors',
+        BATCH_OPERATION_ORDER_DUPLICATE: 'release batch operation orders',
+        POST_DEPLOYMENT_CHECK_DUPLICATE: 'post-deployment check identifiers',
+      }),
+    );
 
-    const label = code === 'HISTORY_ID_DUPLICATE' ? pointer.slice(2) + ' identifiers' : labels[code];
+    const label = code === 'HISTORY_ID_DUPLICATE' ? pointer.slice(2) + ' identifiers' : labels.get(code);
     assert.equal(typeof label, 'string');
     assert.equal(issue.message, label + ' contains aliases or duplicate identifiers');
   }
@@ -3014,7 +3016,7 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
   expect(extraToolField).toMatchObject({ success: false });
 });
 
-function isUnknownFunction<T>(value: unknown): value is (...args: unknown[]) => T {
+function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
   return typeof value === 'function';
 }
 

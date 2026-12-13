@@ -7,7 +7,7 @@ import {
 import path from 'node:path';
 import type { Buffer } from 'node:buffer';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
+import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { HostStateStore, WorkIdentity } from '../src/host-state.ts';
 import type {
   InitialSourceContinuationRequest,
@@ -213,11 +213,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
   );
 }
 
-function validateIdentity(
-  identity: unknown,
-  attempt: unknown,
-  nativeSessionHandle: unknown,
-): { identity: WorkIdentity; attempt: number; nativeSessionHandle: string } {
+function validateIdentity(identity: unknown, attempt: unknown, nativeSessionHandle: unknown) {
   if (!isWorkIdentity(identity)) throw new Error('initial source continuation: identity is invalid');
 
   if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt <= 0)
@@ -235,10 +231,7 @@ function validateIdentity(
   return { identity, attempt, nativeSessionHandle };
 }
 
-function loadBoundProject(
-  root: string,
-  identity: WorkIdentity,
-): { config: AgentRuntimeConfig; project: ReturnType<typeof loadProjectSetContext> } {
+function loadBoundProject(root: string, identity: WorkIdentity) {
   const config = loadRuntimeConfig(root);
   requireInitial(
     config.repository.repository_id === identity.repository_id,

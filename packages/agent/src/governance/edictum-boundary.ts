@@ -926,7 +926,7 @@ function readWorkflowApprovalMarker(
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   target: string,
 ): { raw: string; record: WorkflowApprovalConsumptionRecord } | null {
-  const read = (candidate: string): { raw: string; record: WorkflowApprovalConsumptionRecord } => {
+  const read = (candidate: string) => {
     const raw = access.readText(candidate, 'Edictum workflow approval consumption marker');
     const parsed: unknown = JSON.parse(raw);
 

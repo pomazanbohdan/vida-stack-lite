@@ -250,10 +250,7 @@ function handle(value: number | bigint, name: string): Handle {
   return value;
 }
 
-function outputStream(
-  api: Api,
-  readHandle: Handle,
-): { stream: ReadableStream<Uint8Array<ArrayBuffer>>; unref(): void } {
+function outputStream(api: Api, readHandle: Handle) {
   let closed = false;
   let cancelled = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

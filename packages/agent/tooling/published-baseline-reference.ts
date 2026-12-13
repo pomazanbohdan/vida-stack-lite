@@ -133,11 +133,7 @@ function selectedFile(raw: unknown, fixtureRoot: string, selected: readonly stri
   return file;
 }
 
-function caseOutcome(
-  testcase: Record<string, unknown>,
-  file: string,
-  topLevel: boolean,
-): { failures: number; skipped: number } {
+function caseOutcome(testcase: Record<string, unknown>, file: string, topLevel: boolean) {
   children(testcase, ['failure', 'skipped']);
 
   if (typeof testcase['@_name'] !== 'string' || !testcase['@_name'])

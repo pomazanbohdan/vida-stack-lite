@@ -473,7 +473,7 @@ function isCorrectionPlan(value: unknown): value is SynthesisObservationCorrecti
   );
 }
 
-function argumentsForCorrection(args: readonly string[]): Record<string, string> {
+function argumentsForCorrection(args: readonly string[]) {
   requireCorrection(args.length % 2 === 0, 'arguments must be paired');
   const values: Record<string, string> = {};
 

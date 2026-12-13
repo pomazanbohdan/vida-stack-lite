@@ -37,10 +37,7 @@ function failRestoreFor(
   guardName: string,
   failure: Error,
   afterQuarantine: (quarantineName: string) => void = () => undefined,
-): {
-  readonly restore: () => void;
-  readonly quarantineNames: () => readonly string[];
-} {
+) {
   const original = binding.renameNoReplace;
   const quarantineNames: string[] = [];
   let injected = false;
@@ -127,7 +124,7 @@ function staleDeadOwner(): string {
   });
 }
 
-function createForeignGuard(parent: string, guardName: string): { readonly ownerPath: string; readonly bytes: string } {
+function createForeignGuard(parent: string, guardName: string) {
   const guardPath = path.join(parent, guardName);
   mkdirSync(guardPath, { mode: 0o700 });
   const ownerPath = path.join(guardPath, 'owner.json');

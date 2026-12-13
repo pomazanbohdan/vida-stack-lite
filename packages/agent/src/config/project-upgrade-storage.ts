@@ -39,7 +39,7 @@ const bootstrapSql =
 
 const validatedImages = new WeakSet<object>();
 
-function requireStorage(condition: unknown, message: string): asserts condition {
+function requireStorage(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(label + ': ' + message);
 }
 

@@ -78,7 +78,7 @@ function parseTreeRecord(record: string, commit: string, scope: string): Quality
   return { commit, path: file, mode, oid, sha256: '', bytes: '' };
 }
 
-function parseTree(bytes: Buffer, commit: string, scope: string): { blobs: QualityGitBlob[]; paths: string[] } {
+function parseTree(bytes: Buffer, commit: string, scope: string) {
   const blobs = bytes
     .toString('utf8')
     .split('\0')
@@ -88,7 +88,7 @@ function parseTree(bytes: Buffer, commit: string, scope: string): { blobs: Quali
   return { blobs, paths: blobs.map(({ path: file }) => file).sort() };
 }
 
-function parseBatchObject(raw: Buffer, cursor: number, oid: string): { bytes: Buffer; cursor: number } {
+function parseBatchObject(raw: Buffer, cursor: number, oid: string) {
   const lineEnd = raw.indexOf(0x0a, cursor);
 
   if (lineEnd < 0) throw new Error('Truncated native Git batch header.');
@@ -197,11 +197,7 @@ function captureQualityGitSnapshot(repositoryRoot: string, budgetRef: string): Q
 }
 
 /** Retain native formation bytes separately from the captured runtime inputs. */
-export function retainQualityGitSnapshot(
-  repository: string,
-  directory: string,
-  budgetRef: string,
-): Record<string, string> {
+export function retainQualityGitSnapshot(repository: string, directory: string, budgetRef: string) {
   const bytes = Buffer.from(JSON.stringify(captureQualityGitSnapshot(repository, budgetRef)) + '\n');
   const file = path.join(directory, 'quality-git-snapshot.json');
   writeFileSync(file, bytes, { flag: 'wx', mode: 0o444 });

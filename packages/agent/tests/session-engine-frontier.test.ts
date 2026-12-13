@@ -836,7 +836,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
         observations: [],
       },
       stepId = `wave-${waveIndex}`,
-      snapshot: Record<string, unknown> = {
+      snapshot = {
         runId: engineRunId,
         status: 'suspended',
         context: {
@@ -970,19 +970,29 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
       }
     }
 
-    const changedSnapshot = structuredClone(snapshot),
-      snapshotContext = changedSnapshot.context;
+    const changedSnapshot = structuredClone(snapshot);
+
+    if (!isPlainRecord(changedSnapshot)) throw new Error('corrective snapshot context is invalid');
+
+    const snapshotContext: unknown = changedSnapshot.context;
 
     if (!isPlainRecord(snapshotContext)) throw new Error('corrective snapshot context is invalid');
-    const suspendedStep = snapshotContext[stepId];
+
+    const suspendedStep: unknown = snapshotContext[stepId];
 
     if (!isPlainRecord(suspendedStep) || !isPlainRecord(suspendedStep.suspendPayload))
       throw new Error('corrective suspended step is invalid');
-    const requests = suspendedStep.suspendPayload.requests;
 
-    if (!Array.isArray(requests) || !isPlainRecord(requests[0]) || !isPlainRecord(requests[0].corrective_execution))
+    const requests: unknown = suspendedStep.suspendPayload.requests;
+
+    if (!Array.isArray(requests)) throw new Error('corrective suspended request is invalid');
+
+    const firstRequest: unknown = requests[0];
+
+    if (!isPlainRecord(firstRequest) || !isPlainRecord(firstRequest.corrective_execution))
       throw new Error('corrective suspended request is invalid');
-    requests[0].corrective_execution.stage_ids = ['test_task'];
+
+    firstRequest.corrective_execution.stage_ids = ['test_task'];
     const changedDatabase = new Database(databasePath, { strict: true });
 
     try {

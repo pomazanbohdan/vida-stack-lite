@@ -872,7 +872,7 @@ for (const scenario of [
       const runtimeScenario = scenario.startsWith('runtime-');
       const retainedRuntimePath = path.join(root, 'retained-runtime', 'bun');
       const outsideRuntimePath = path.join(root, 'outside-runtime', 'bun');
-      let runtimeReference: unknown;
+      let runtimeReference;
 
       if (scenario === 'runtime-valid') {
         write(retainedRuntimePath, 'synthetic retained runtime');

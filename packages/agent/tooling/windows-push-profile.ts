@@ -197,10 +197,7 @@ export function releaseSourceProfileHash(platform: 'win32-x64' | 'linux-x64', fi
   );
 }
 
-export function validateReleaseSourceJUnit(
-  xml: string,
-  files: string[],
-): { totals: CaseCounts; files: Array<{ file: string; counts: CaseCounts }> } {
+export function validateReleaseSourceJUnit(xml: string, files: string[]) {
   const counts = new Map<string, CaseCounts>();
 
   const outcome = junitOutcome(xml, files, [], [], (testcase) => {

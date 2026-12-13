@@ -171,14 +171,7 @@ function capture(
   request: ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2,
   recovery?: ConfigurationRecovery,
   executorModel?: string,
-): {
-  readonly plan: ConsumerConfigurationPlan;
-  readonly targetConfig: string;
-  readonly targetPolicy: string;
-  readonly relocationInventory: readonly ConsumerProjectMoveInventory[];
-  readonly before: readonly Buffer[];
-  readonly receipt: Buffer | null;
-} {
+) {
   const projectMappings = consumerConfigurationProjectMappings(request);
 
   const productRequest =

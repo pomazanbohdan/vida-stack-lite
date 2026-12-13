@@ -504,12 +504,7 @@ function candidateFolder(operation: string, target?: NativeReleaseTarget): strin
   return target === undefined ? repair(operation) + '/candidate' : repair(operation) + '/candidates/' + target;
 }
 
-function candidateSeal(
-  root: string,
-  operation: string,
-  target?: NativeReleaseTarget,
-  capture?: InventoryCapture,
-): { seal: RetargetSeal; observations: ReadObservation[] } {
+function candidateSeal(root: string, operation: string, target?: NativeReleaseTarget, capture?: InventoryCapture) {
   const folder = candidateFolder(operation, target);
   const sealPath = folder + '/seal.json';
   const sealBytes = read(root, sealPath);
@@ -706,18 +701,7 @@ export function readNativeRetargetCandidate({
   sourceRoot?: string | undefined;
   boundSource?: BoundCommittedReleaseSource | undefined;
   committedSource?: CommittedReleaseEvidence | undefined;
-}): {
-  operation_id: string;
-  version: string;
-  source_binding: string;
-  candidate_digest: string;
-  pack_metadata: [PackMetadataEntry];
-  archive_sha256: string;
-  manifest: StandaloneManifest;
-  manifest_sha256: string;
-  asset: StandaloneManifest['asset'] & { path: string; relative: string; target: string };
-  observations: ReadObservation[];
-} {
+}) {
   require(releaseIdPattern.test(operation), 'operation invalid');
   require(target === undefined || !published, 'target-indexed candidate has not acquired published authority');
 
@@ -1732,7 +1716,7 @@ function completedRetargetCustody(
   operation: string,
   plan: RetargetPlan,
   published: ReturnType<typeof readNativeRetargetCandidate>,
-): { previous: ReturnType<typeof completedRetargetPreviousRelease>; observations: ReadObservation[] } {
+) {
   return {
     previous: completedRetargetPreviousRelease(root, operation, plan, published.pack_metadata),
     observations: completedRetargetCustodyObservations(root, operation, plan, published),

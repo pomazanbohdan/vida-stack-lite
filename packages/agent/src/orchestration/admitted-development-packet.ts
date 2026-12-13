@@ -205,7 +205,7 @@ function samePacket(left: unknown, right: unknown, digest = canonicalJsonDigest)
   }
 }
 
-function initialContinuationBindingCore(binding: WorkState['binding']): Record<string, unknown> {
+function initialContinuationBindingCore(binding: WorkState['binding']) {
   const result: Record<string, unknown> = { ...binding };
   delete result.work_source_revision;
   delete result.runtime_source_revision;
@@ -839,11 +839,7 @@ export function correctivePacketEvidence(
   journal: Parameters<typeof selectCorrectiveEvidence>[0],
   workflow: AgentRuntimeConfig['workflows'][string],
   writerCapture?: Parameters<typeof selectCorrectiveEvidence>[2],
-): {
-  readonly diagnostics: readonly { error_class: string; log_ref: string; message: string }[];
-  readonly failed_approaches: readonly string[];
-  readonly security_constraints: readonly string[];
-} {
+) {
   const { failed } = selectCorrectiveEvidence(journal, workflow, writerCapture);
 
   if (writerCapture)

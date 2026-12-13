@@ -389,7 +389,7 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
   return new Proxy(
     { ...access },
     {
-      get(target, key, receiver): unknown {
+      get(target, key, receiver) {
         const value: unknown = readProperty(target, key, receiver);
 
         if (!isUnknownFunction(value)) return value;
@@ -476,10 +476,7 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
   );
 }
 
-function verifyPublicationBoundary(access: SafeRepositoryAccess): {
-  readonly journal: ProjectUpgradeOperation;
-  readonly file: ProjectUpgradeOperation['plan']['files'][number];
-} {
+function verifyPublicationBoundary(access: SafeRepositoryAccess) {
   if (stopValidator === undefined) throw new Error('Observe-only fixture cannot install a publication stop.');
   recordPhase('publication-boundary-entered');
 

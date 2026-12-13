@@ -120,7 +120,7 @@ test('relative and malformed project roots refuse', () => {
 });
 
 test('invalid paths, kinds and hierarchy refuse through the existing product schema', () => {
-  const invalidPath: unknown = {
+  const invalidPath = {
     ...completeModel,
     projects: [
       { ...completeModel.projects[0], documents: { ...completeModel.projects[0].documents, index: '../outside.md' } },
@@ -132,7 +132,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
     reason: 'invalid_model',
   });
 
-  const invalidKind: unknown = {
+  const invalidKind = {
     ...completeModel,
     projects: [
       {
@@ -147,7 +147,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
     reason: 'invalid_model',
   });
 
-  const invalidHierarchy: unknown = {
+  const invalidHierarchy = {
     ...completeModel,
     projects: [
       {
@@ -162,7 +162,7 @@ test('invalid paths, kinds and hierarchy refuse through the existing product sch
     reason: 'invalid_model',
   });
 
-  const invalidAreaKey: unknown = {
+  const invalidAreaKey = {
     ...completeModel,
     projects: [
       {

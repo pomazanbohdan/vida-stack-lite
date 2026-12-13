@@ -388,7 +388,7 @@ function describeUncertainIssuedAction<Item extends { issue_id: unknown; request
   item: Item,
   issuedNow: boolean,
   describe: (item: Item) => Record<string, unknown>,
-): Record<string, unknown> {
+) {
   if (issuedNow) return { ...describe(item), prior_issue_outcome: 'unknown' };
 
   return {
@@ -662,10 +662,7 @@ function isMappedPreparedEntry(value: unknown): value is Extract<PreparedPayload
  * @param {string} expectedSha
  * @returns {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}}
  */
-function readBoundManifest(
-  file: string,
-  expectedSha: string,
-): { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> } {
+function readBoundManifest(file: string, expectedSha: string) {
   const raw = regularFile(file);
 
   if (digest(raw) !== expectedSha) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest drift.');
@@ -1280,17 +1277,7 @@ function readCurrentForwardDocumentationAuthority(
   projectRoot: string,
   generationRelative: string,
   read: (file: string) => Buffer,
-): {
-  receiptPath: string;
-  receipt: Record<string, unknown>;
-  baselineBytes: Buffer;
-  baseline: ReturnType<typeof parseForwardClearCheckpoint>;
-  operationBytes: Buffer;
-  operation: ReturnType<typeof parseDocumentationPolicyTransitionEnvelope>;
-  closeoutBytes: Buffer;
-  changelogPath: string;
-  targetSha256: string;
-} {
+) {
   const receiptPath = generationRelative + '/documentation-forward.v1.json';
   const receipt = readControllerRecord(path.join(projectRoot, receiptPath), 'VidaForwardLifecycleClearBinding/v1');
   const baselinePath = receipt.baseline_path;
@@ -2898,7 +2885,7 @@ function isRecoveryReviewVersions(value: Record<string, unknown>): boolean {
 }
 
 /** @param {unknown} value @returns {value is 'prepare' | 'begin' | 'complete' | 'inspect'} */
-function isRecoveryReviewMode(value: unknown): value is 'prepare' | 'begin' | 'complete' | 'inspect' {
+function isRecoveryReviewMode(value: string): value is 'prepare' | 'begin' | 'complete' | 'inspect' {
   return value === 'prepare' || value === 'begin' || value === 'complete' || value === 'inspect';
 }
 
@@ -3049,7 +3036,7 @@ function historicalOwnerReleaseContract(
   readonlyBookkeeping: boolean,
   settledResearch: boolean,
   unissuedOwner: boolean,
-): { schema: string; predicates: string[] } {
+) {
   return {
     schema: readonlyBookkeeping
       ? 'ReadonlyBookkeepingOwnerReleaseRequest/v1'
@@ -3184,7 +3171,7 @@ function requireTerminalReadonlyProvenance(
     ) => import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem['request'];
     readonly digestJson: (value: unknown) => string;
   },
-): { readonly actionId: string; readonly issueId: string; readonly binding: string } {
+) {
   const issue = isRecord(issued) ? issued : {},
     action = issue.action,
     launch = isRecord(dispatch) ? dispatch : {},
@@ -5242,11 +5229,7 @@ function isInterruptedSourceRetirementInput(value: unknown): value is Interrupte
 }
 
 /** @param {string} root @param {RetiredSourceItem[]} items @param {string[]} sourcePaths @returns {{effects: RetiredSourceEffect[], retained: {path: string, sha256: string}[]}} */
-function retiredSourceEffects(
-  root: string,
-  items: RetiredSourceItem[],
-  sourcePaths: string[],
-): { effects: RetiredSourceEffect[]; retained: { path: string; sha256: string }[] } {
+function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
   const scope: Set<string> = new Set(sourcePaths),
     /** @type {RetiredSourceEffect[]} */
     effects: RetiredSourceEffect[] = [],
@@ -5493,10 +5476,7 @@ function hasRetiredSourceTurnItems(value: unknown): value is Record<string, unkn
 }
 
 /** @param {unknown} artifactValue @param {RetiredSourceExpected} expected @returns {{threadId: string, threadStatus: string, turnId: string, turnStatus: 'interrupted', items: RetiredSourceItem[]}} */
-function parseRetiredSourceNativeTurnPayload(
-  artifactValue: unknown,
-  expected: RetiredSourceExpected,
-): { threadId: string; threadStatus: string; turnId: string; turnStatus: 'interrupted'; items: RetiredSourceItem[] } {
+function parseRetiredSourceNativeTurnPayload(artifactValue: unknown, expected: RetiredSourceExpected) {
   if (
     !isRecord(artifactValue) ||
     !isRetiredSourceReadArtifact(artifactValue) ||
@@ -5621,11 +5601,7 @@ function readRetiredSourceCommand(
 }
 
 /** @param {RetiredSourceItem} item @returns {{output: string, present: boolean, truncated: boolean}} */
-function readRetiredSourceCommandOutput(item: RetiredSourceItem): {
-  output: string;
-  present: boolean;
-  truncated: boolean;
-} {
+function readRetiredSourceCommandOutput(item: RetiredSourceItem) {
   const outputRecord = isRecord(item.output) ? item.output : undefined;
   const present = item.output !== null && item.output !== undefined;
 
@@ -5662,7 +5638,7 @@ function matchesRetiredSourceIssueWave(value: unknown, expected: RetiredSourceEx
 }
 
 /** @param {string} root @param {RetiredSourceItem} item @returns {{ref: string, paths: string[]}} */
-function readRetiredSourceFileChange(root: string, item: RetiredSourceItem): { ref: string; paths: string[] } {
+function readRetiredSourceFileChange(root: string, item: RetiredSourceItem) {
   if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(isRetiredSourceChange))
     throw Error('Retired-source file-change event is unresolved');
 
@@ -5683,18 +5659,7 @@ function readRetiredSourceFileChange(root: string, item: RetiredSourceItem): { r
  * @param {RetiredSourceExpected} expected
  * @returns {{artifact_sha256: string, nativeReadResult: import('../src/host-state.ts').RetiredSourceNativeReadResult, observed_commands: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'], file_changes: unknown[], retained_patches: {path: string, sha256: string}[], issue: import('../src/host-state.ts').RetiredSourceNativeReadResult['issue']}}
  */
-function readRetiredSourceNativeTurn(
-  root: string,
-  reference: unknown,
-  expected: RetiredSourceExpected,
-): {
-  artifact_sha256: string;
-  nativeReadResult: import('../src/host-state.ts').RetiredSourceNativeReadResult;
-  observed_commands: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'];
-  file_changes: unknown[];
-  retained_patches: { path: string; sha256: string }[];
-  issue: import('../src/host-state.ts').RetiredSourceNativeReadResult['issue'];
-} {
+function readRetiredSourceNativeTurn(root: string, reference: unknown, expected: RetiredSourceExpected) {
   if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
     throw Error('Retired-source native evidence must reference a retained .tmp read');
 

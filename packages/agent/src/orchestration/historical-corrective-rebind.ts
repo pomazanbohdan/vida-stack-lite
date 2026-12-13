@@ -81,7 +81,7 @@ function historicalCorrectiveSuccessorDeny(cause: string): never {
   );
 }
 
-function requireSuccessor(condition: unknown, cause: string): asserts condition {
+function requireSuccessor(condition: boolean, cause: string): asserts condition {
   if (!condition) historicalCorrectiveSuccessorDeny(cause);
 }
 
@@ -296,7 +296,7 @@ function parseOperationPlan(
  * A1 owner (`runtime-config-rebind.ts` fenceBinding): the Host retained
  * released fence must carry exactly this binding in both proof branches.
  */
-function fenceBinding(plan: Record<string, unknown>, planDigest: string): Record<string, unknown> {
+function fenceBinding(plan: Record<string, unknown>, planDigest: string) {
   return {
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: plan.project_ids,

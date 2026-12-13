@@ -1672,7 +1672,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   let terminalKnown = true;
   let executionFailed = false;
-  let executionError: unknown;
+  let executionError;
   const openShardLogFds: number[] = [];
 
   try {
@@ -2485,7 +2485,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   }
 
   let cleanupFailed = false;
-  let cleanupError: unknown;
+  let cleanupError;
 
   if (terminalKnown) {
     try {
