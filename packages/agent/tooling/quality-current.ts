@@ -10,11 +10,7 @@ function repositoryRootFromModule(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 }
 
-export function createCompilerProject(
-  packageRoot: string,
-  rootDir: string,
-  files: readonly string[],
-): Record<string, unknown> {
+export function createCompilerProject(packageRoot: string, rootDir: string, files: readonly string[]) {
   return {
     extends: path.resolve(packageRoot, 'tsconfig.checked-js.json'),
     compilerOptions: {

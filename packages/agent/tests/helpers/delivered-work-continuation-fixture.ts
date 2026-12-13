@@ -64,7 +64,7 @@ type ContinuationFixtureOptions = {
   runId?: string;
 };
 
-function journalVersion(value: unknown): { revision: number; digest: string } {
+function journalVersion(value: unknown) {
   if (
     !isPlainRecord(value) ||
     typeof value.revision !== 'number' ||

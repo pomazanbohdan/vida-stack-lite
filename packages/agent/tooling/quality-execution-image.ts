@@ -71,7 +71,7 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-function record(value: unknown): value is Record<string, unknown> {
+function record<T>(value: T): value is Record<string, unknown> & T {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -213,7 +213,7 @@ async function pathExists(file: string): Promise<boolean> {
   }
 }
 
-function dependencyPin(inputs: CoverageInputs): { lockSha: string; bunPin: string } {
+function dependencyPin(inputs: CoverageInputs) {
   const lock = inputs.input_bytes['bun.lock'];
   const pin = inputs.input_bytes['.bun-version'];
   assert(lock && pin, 'Captured dependency lock or Bun pin is missing.');
@@ -600,11 +600,7 @@ export function qualitySourceStatusAdmitted(status: string): boolean {
     .every((row) => /^(?: M|M) \.agent\/work\/core-runtime-reactivation\/CONTOUR-STATUS\.(?:json|md)$/u.test(row));
 }
 
-function publishedGitTree(repository: string): {
-  commit: string;
-  tree: string;
-  entries: Map<string, { oid: string; mode: string; type: string }>;
-} {
+function publishedGitTree(repository: string) {
   assert(
     qualitySourceStatusAdmitted(git(repository, ['status', '--porcelain=v1', '--untracked-files=all'])),
     'Quality images require a clean published Git source.',

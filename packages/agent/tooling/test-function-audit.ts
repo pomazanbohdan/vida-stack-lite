@@ -601,7 +601,7 @@ function exportedClasses(ast: BabelFile, rows: AuditFunction[], file: string): M
   return result;
 }
 
-function collectAst(ast: BabelFile): { nodes: BabelNode[]; parents: Map<BabelNode, BabelNode> } {
+function collectAst(ast: BabelFile) {
   const nodes: BabelNode[] = [];
   const parents = new Map<BabelNode, BabelNode>();
   traverse(ast, (node, ancestors) => {
@@ -777,12 +777,7 @@ function bindingShadows(
   return scopeShadows;
 }
 
-function importedBindings(ast: BabelFile): {
-  imports: Map<string, ImportBinding>;
-  scopeShadows: Map<BabelNode, Set<string>>;
-  parents: Map<BabelNode, BabelNode>;
-  nodes: BabelNode[];
-} {
+function importedBindings(ast: BabelFile) {
   const imports = collectImportBindings(ast);
   const { nodes, parents } = collectAst(ast);
   const declarations = new Map([...imports].map(([name, value]) => [name, value.declaration]));
@@ -1077,15 +1072,15 @@ function sourceCandidates(from: string, specifier: string): string[] {
       ? normalized.slice('../../packages/agent/'.length)
       : normalized;
 
-  const extensionCandidates: Record<string, string[]> = {
-    '.js': ['.ts', '.tsx', '.js'],
-    '.jsx': ['.tsx', '.jsx'],
-    '.mjs': ['.mts', '.mjs'],
-    '.cjs': ['.cts', '.cjs'],
-  };
+  const extensionCandidates = new Map<string, string[]>([
+    ['.js', ['.ts', '.tsx', '.js']],
+    ['.jsx', ['.tsx', '.jsx']],
+    ['.mjs', ['.mts', '.mjs']],
+    ['.cjs', ['.cts', '.cjs']],
+  ]);
 
   const extension = path.posix.extname(base);
-  const replacements = extensionCandidates[extension];
+  const replacements = extensionCandidates.get(extension);
 
   return [
     ...new Set(

@@ -655,7 +655,9 @@ if (!isolated && !underStryker) {
 
     if (specifier === selectedNativeEntry) return simulatedNativeBinding;
 
-    return realRequire(specifier);
+    const loaded: unknown = realRequire(specifier);
+
+    return loaded;
   }
 
   fakeRequire.resolve = realRequire.resolve.bind(realRequire);

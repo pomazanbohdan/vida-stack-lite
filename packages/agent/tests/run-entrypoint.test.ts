@@ -5958,7 +5958,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       },
     ];
 
-    const plan: Record<string, unknown> = {
+    const plan = {
       schema: 'VidaForwardUpdateMaintenance/v1',
       operation_id: generation,
       operator: 'fixture-owner',
@@ -5972,7 +5972,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       preserved_mutable_outputs: [],
     };
 
-    const authorization: Record<string, unknown> = {
+    const authorization = {
       schema: 'VidaForwardUpdateAuthorization/v1',
       operation_id: generation,
       operator: 'fixture-owner',
@@ -6169,7 +6169,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     if ([...omittedPlanChanges].some((item) => !changed.some((entry) => entry.path === item)))
       throw new Error('forward fixture omitted plan path is not changed');
 
-    const plan: Record<string, unknown> = {
+    const plan = {
       schema: 'VidaForwardUpdateMaintenance/v1',
       operation_id: generation,
       operator: 'fixture-owner',
@@ -15900,8 +15900,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
 
-      const makeInput = (mode: Mode): Record<string, unknown> => {
-        const input: Record<string, unknown> = {
+      const makeInput = (mode: Mode) => {
+        const input = {
           identity: {
             repository_id: `${config.repository.repository_id}-foreign`,
             project_ids: config.projects.map((project) => project.project_id),
@@ -16241,7 +16241,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
 
-      const makeInput = (mode: DecoderCase['mode']): Record<string, unknown> => {
+      const makeInput = (mode: DecoderCase['mode']) => {
         const identity = {
           repository_id: config.repository.repository_id,
           project_ids: config.projects.map((project) => project.project_id),
@@ -16641,7 +16641,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         work_id: 'unaccepted-historical-owner-fixture',
       };
 
-      const makeRequest = (selector: SelectorContract, mode: DecoderCase['mode']): Record<string, unknown> => {
+      const makeRequest = (selector: SelectorContract, mode: DecoderCase['mode']) => {
         const predicate = selector.predicates[0];
 
         if (!predicate) throw new Error('historical owner release predicate is missing');

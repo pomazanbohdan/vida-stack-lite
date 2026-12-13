@@ -90,6 +90,30 @@ function bindingFor(
 }
 
 describe('TaskSourceBinding/v1', () => {
+  test('preserves the order of candidate reads and request validation', () => {
+    const malformed = { ...bindingFor(), work_id: '' };
+    const failedRead = new Error('source scope read failed');
+
+    const candidate = {
+      ...malformed,
+      get source_scope(): TaskSourceBinding['source_scope'] {
+        throw failedRead;
+      },
+    };
+
+    expect(() => validateTaskSourceBinding(candidate)).toThrow(failedRead);
+    expect(() =>
+      createTaskSourceBinding({
+        request: request({ work_id: '' }),
+        get source_scope(): TaskSourceBinding['source_scope'] {
+          throw failedRead;
+        },
+        canonical_host_common_dir: hostCommonDir,
+        git: gitObservation(hostRoot, hostCommonDir, 'main', 'a'.repeat(40)),
+      }),
+    ).toThrow('work ID is invalid');
+  });
+
   test('defaults an omitted source root to the host root and uses only fixed Git argv', () => {
     const taskRequest = request();
     expect(resolveTaskSourceRoot(taskRequest.canonical_host_root)).toBe(hostRoot);
@@ -174,7 +198,7 @@ describe('TaskSourceBinding/v1', () => {
       ).toThrow(/does not match/);
     }
 
-    const unsupportedModeRequest: unknown = { ...request(), operation: 'unsupported' };
+    const unsupportedModeRequest = { ...request(), operation: 'unsupported' };
     expect(() => validateTaskSourceBindingRequest(unsupportedModeRequest)).toThrow(/operation is invalid/);
 
     for (const branchRef of [

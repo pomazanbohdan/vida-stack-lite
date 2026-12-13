@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const script = path.join(root, 'tooling/crap-gate.ts');
 
-function expectedSourceBinding(file: string): { path: string; byte_length: number; sha256: string } {
+function expectedSourceBinding(file: string) {
   const bytes = readFileSync(path.join(root, file));
 
   return { path: file, byte_length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };

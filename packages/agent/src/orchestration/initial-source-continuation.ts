@@ -1,6 +1,13 @@
-import { sameCoordinationStrings } from '../contracts/envelopes.js';
+import {
+  coordinationLedgerDigest,
+  coordinationLedgerJson,
+  sameCoordinationStrings,
+  validateCoordinationLedgerV1,
+  type CoordinationLedger,
+} from '../contracts/envelopes.js';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { z } from 'zod';
 import {
   canonicalJsonAtDepth,
   canonicalJsonDigest,
@@ -8,7 +15,7 @@ import {
   isPlainRecord,
 } from '../contracts/public-ingress.js';
 import { runtimeConfigDigest, type AgentRuntimeConfig, type WorkItemSelection } from '../config/runtime-config.js';
-import { coordinationLedgerJson, coordinationLedgerDigest, type CoordinationLedger } from '../contracts/envelopes.js';
+import { validateWorkState } from '../contracts/work-state-schema.js';
 import { canonicalJsonComponents } from '../contracts/canonical-json-core.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import type { StateVersion, WorkArtifactReference, WorkIdentity, WorkState } from '../host-state.js';
@@ -18,10 +25,12 @@ import {
   parseSessionBridgeRequest,
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
+import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { configuredContextForStage } from './configured-context.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import {
   compareScopedSourceSnapshots,
+  parseScopedSourceSnapshot,
   type ScopedSourceChange,
   type ScopedSourceSnapshot,
 } from './scoped-source-snapshot.js';
@@ -30,55 +39,10 @@ import { sessionActionsForWave } from './session-handoff.js';
 const digestPattern = /^[a-f0-9]{64}$/;
 const receiptByteLimit = 64 * 1024 * 1024;
 
-const receiptKeys = [
-  'schema',
-  'continuation_id',
-  'request_digest',
-  'request',
-  'prior_work',
-  'prior_ledger',
-  'prior_journal',
-  'prior_work_version',
-  'prior_ledger_version',
-  'prior_journal_version',
-  'successor_work',
-  'successor_ledger',
-  'successor_journal',
-  'work_version',
-  'ledger_version',
-  'journal_version',
-  'rights_granted',
-  'accepted_result',
-  'runtime_acceptance',
-  'status',
-] as const;
-
-function receiptEnvelope(value: unknown): asserts value is InitialSourceContinuationReceipt {
-  requireInitial(
-    isPlainRecord(value) &&
-      Reflect.ownKeys(value).length === receiptKeys.length &&
-      Reflect.ownKeys(value).every(
-        (key) => typeof key === 'string' && receiptKeys.includes(key as (typeof receiptKeys)[number]),
-      ),
-    'receipt envelope keys differ',
-  );
-
-  for (const key of receiptKeys) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    requireInitial(
-      descriptor?.enumerable &&
-        Object.hasOwn(descriptor, 'value') &&
-        descriptor.get === undefined &&
-        descriptor.set === undefined,
-      'receipt fields must be data properties',
-    );
-  }
-}
 /** Preserve each retained component's domain bounds and actual envelope depth. */
-
 function serializeInitialSourceContinuationReceipt(receipt: InitialSourceContinuationReceipt, depth = 0): string {
   canonicalJsonAtDepth(null, depth);
-  receiptEnvelope(receipt);
+  requireInitial(isPlainRecord(receipt) && hasEnvelopeKeys(receipt, receiptKeys), 'receipt envelope keys differ');
 
   const payload = canonicalJsonComponents(receipt, depth, (value, at, key) =>
     key === 'prior_ledger' || key === 'successor_ledger'
@@ -91,10 +55,7 @@ function serializeInitialSourceContinuationReceipt(receipt: InitialSourceContinu
   return payload;
 }
 
-export function initialSourceContinuationRecord(receipt: InitialSourceContinuationReceipt): {
-  payload: string;
-  digest: string;
-} {
+export function initialSourceContinuationRecord(receipt: InitialSourceContinuationReceipt) {
   const payload = serializeInitialSourceContinuationReceipt(receipt);
 
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
@@ -124,9 +85,10 @@ export function readInitialSourceContinuationRecord(payload: string, digest: str
 export function snapshotInitialSourceContinuationReceipt(
   receipt: InitialSourceContinuationReceipt,
 ): InitialSourceContinuationReceipt {
-  return freezeJsonValue(
-    JSON.parse(serializeInitialSourceContinuationReceipt(receipt)) as InitialSourceContinuationReceipt,
-  );
+  const snapshot: unknown = JSON.parse(serializeInitialSourceContinuationReceipt(receipt));
+  requireInitial(isInitialSourceContinuationReceipt(snapshot), 'receipt fields are invalid');
+
+  return freezeJsonValue(snapshot);
 }
 
 export interface InitialSourceContinuationRequest {
@@ -194,111 +156,399 @@ export interface InitialSourceContinuationVerifiedCurrent {
   readonly currentInitialRequest: SessionBridgeRequest;
 }
 
+type InitialContinuationComparable =
+  | WorkIdentity
+  | StateVersion
+  | WorkState['binding']
+  | WorkState['contracts']
+  | WorkState['artifacts']
+  | WorkState['lifecycle']
+  | WorkState['lifecycle']['config_binding']
+  | WorkState['lifecycle']['references']
+  | WorkState['execution']['assignment_attempts']
+  | ScopedSourceSnapshot
+  | ScopedSourceChange
+  | LifecycleArtifactReference
+  | SessionBridgeRequest
+  | null
+  | undefined;
+
+function sameInitialContinuationValue(
+  left: InitialContinuationComparable,
+  right: InitialContinuationComparable,
+): boolean {
+  return canonicalJsonDigest(left) === canonicalJsonDigest(right);
+}
+
 function requireInitial(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('initial source continuation: ' + message);
 }
 
-function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+function hasEnvelopeKeys(value: Record<string, unknown>, expectedKeys: readonly string[]): boolean {
   return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
-  );
-}
+    Reflect.ownKeys(value).length === expectedKeys.length &&
+    expectedKeys.every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
 
-function validVersion(value: unknown): value is StateVersion {
-  return (
-    exactKeys(value, ['revision', 'digest']) &&
-    Number.isSafeInteger(value.revision) &&
-    (value.revision as number) > 0 &&
-    typeof value.digest === 'string' &&
-    digestPattern.test(value.digest)
-  );
-}
-
-function validSourceScope(value: unknown): value is ScopedSourceSnapshot {
-  if (!exactKeys(value, ['schema', 'entries', 'digest'])) return false;
-  const scope = value as unknown as ScopedSourceSnapshot;
-
-  return (
-    scope.schema === 'ScopedSourceSnapshot/v1' &&
-    digestPattern.test(scope.digest) &&
-    Array.isArray(scope.entries) &&
-    scope.entries.every(
-      (entry, index) =>
-        exactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) &&
-        typeof entry.path === 'string' &&
-        !entry.path.includes('\\') &&
-        !entry.path.startsWith('/') &&
-        entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-        (index === 0 || scope.entries[index - 1]!.path < entry.path) &&
-        typeof entry.exists === 'boolean' &&
-        (entry.exists
-          ? Number.isSafeInteger(entry.bytes) &&
-            (entry.bytes as number) >= 0 &&
-            typeof entry.sha256 === 'string' &&
-            digestPattern.test(entry.sha256)
-          : entry.bytes === null && entry.sha256 === null),
-    ) &&
-    scope.digest === canonicalJsonDigest({ schema: scope.schema, entries: scope.entries })
-  );
-}
-
-function validSnapshot(value: unknown): value is SessionBridgeSnapshot {
-  if (!exactKeys(value, ['run_id', 'status', 'step_id', 'requests', 'observations'])) return false;
-  const snapshot = value as unknown as SessionBridgeSnapshot;
-
-  return (
-    typeof snapshot.run_id === 'string' &&
-    snapshot.run_id.length > 0 &&
-    snapshot.status === 'suspended' &&
-    snapshot.step_id === 'wave-0' &&
-    Array.isArray(snapshot.requests) &&
-    snapshot.requests.length === 1 &&
-    Array.isArray(snapshot.observations) &&
-    snapshot.observations.length === 0 &&
-    snapshot.requests.every((request) => {
-      try {
-        return canonicalJsonDigest(parseSessionBridgeRequest(request)) === canonicalJsonDigest(request);
-      } catch {
-        return false;
-      }
+      return descriptor?.enumerable === true && Object.hasOwn(descriptor, 'value');
     })
   );
+}
+
+function rawEnvelope<T extends object>(schema: z.ZodType<T>, keys: readonly string[]): z.ZodType<T> {
+  return z.custom<T>((candidate) => {
+    try {
+      return isPlainRecord(candidate) && hasEnvelopeKeys(candidate, keys) && schema.safeParse(candidate).success;
+    } catch {
+      return false;
+    }
+  });
+}
+
+const digestSchema = z.string().regex(digestPattern);
+
+const receiptKeys = Object.freeze([
+  'schema',
+  'continuation_id',
+  'request_digest',
+  'request',
+  'prior_work',
+  'prior_ledger',
+  'prior_journal',
+  'prior_work_version',
+  'prior_ledger_version',
+  'prior_journal_version',
+  'successor_work',
+  'successor_ledger',
+  'successor_journal',
+  'work_version',
+  'ledger_version',
+  'journal_version',
+  'rights_granted',
+  'accepted_result',
+  'runtime_acceptance',
+  'status',
+]);
+
+const requestKeys = Object.freeze([
+  'schema',
+  'identity',
+  'attempt',
+  'nativeSessionHandle',
+  'expectedWork',
+  'expectedLedger',
+  'expectedJournal',
+  'expectedMaintenanceGeneration',
+  'configDigest',
+  'priorRuntimeCodeDigest',
+  'currentRuntimeCodeDigest',
+  'currentSourceScope',
+  'authorizedSourceChanges',
+  'sourceAuthorizationReference',
+  'sourceAuthorizationSha256',
+  'priorEngineSnapshot',
+  'currentInitialRequest',
+]);
+
+const sourceEntryKeys = Object.freeze(['path', 'exists', 'bytes', 'sha256']);
+
+const stateVersionSchema = rawEnvelope(
+  z.object({ revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), digest: digestSchema }).strict(),
+  ['revision', 'digest'],
+);
+
+const workIdentitySchema = rawEnvelope(
+  z
+    .object({
+      repository_id: z.string(),
+      project_ids: z.array(z.string()),
+      integrations_digest: digestSchema,
+      work_id: z.string(),
+    })
+    .strict(),
+  ['repository_id', 'project_ids', 'integrations_digest', 'work_id'],
+);
+
+const scopedPathSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(
+    (path) =>
+      !path.includes('\\') &&
+      !path.startsWith('/') &&
+      !path.endsWith('/') &&
+      !/^[A-Za-z]:/.test(path) &&
+      !Array.from(path).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) &&
+      path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
+  );
+
+const presentSourceEntrySchema = rawEnvelope(
+  z
+    .object({
+      path: scopedPathSchema,
+      exists: z.literal(true),
+      bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      sha256: digestSchema,
+    })
+    .strict(),
+  sourceEntryKeys,
+);
+
+const absentSourceEntrySchema = rawEnvelope(
+  z.object({ path: scopedPathSchema, exists: z.literal(false), bytes: z.null(), sha256: z.null() }).strict(),
+  sourceEntryKeys,
+);
+
+const scopedSourceEntrySchema = z.union([presentSourceEntrySchema, absentSourceEntrySchema]);
+
+const scopedSourceSnapshotSchema = z.custom<ScopedSourceSnapshot>((candidate) => {
+  try {
+    parseScopedSourceSnapshot(candidate);
+
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+const scopedSourceChangeSchema = rawEnvelope(
+  z
+    .object({
+      path: scopedPathSchema,
+      kind: z.enum(['changed', 'appeared', 'disappeared']),
+      before: scopedSourceEntrySchema,
+      after: scopedSourceEntrySchema,
+    })
+    .strict()
+    .superRefine((change, context) => {
+      const before = change.before;
+      const after = change.after;
+
+      const valid =
+        change.path === before.path &&
+        change.path === after.path &&
+        ((change.kind === 'appeared' && before.exists === false && after.exists === true) ||
+          (change.kind === 'disappeared' && before.exists === true && after.exists === false) ||
+          (change.kind === 'changed' &&
+            before.exists === true &&
+            after.exists === true &&
+            (before.bytes !== after.bytes || before.sha256 !== after.sha256)));
+
+      if (!valid) context.addIssue({ code: 'custom', message: 'source change does not bind two distinct entries' });
+    }),
+  ['path', 'kind', 'before', 'after'],
+);
+
+const lifecycleArtifactReferenceSchema = rawEnvelope(
+  z
+    .object({
+      schema: z.literal('LifecycleArtifactReference/v1'),
+      kind: z.enum([
+        'source_plan',
+        'acceptance_manifest',
+        'implementation_scope',
+        'scope_snapshot',
+        'execution_approval',
+        'platform_knowledge',
+        'implementation_policy',
+        'change_impact_pre',
+        'change_impact_post',
+        'documentation_validation',
+        'documentation_clear',
+        'implementation_result',
+        'validation_receipt',
+        'test_receipt',
+        'review_packet',
+        'review_receipt',
+        'reverse_validation',
+        'dispatch_reservation',
+        'dispatch_attestation',
+        'architect_decision',
+        'delivery_manifest',
+        'delivery_receipt',
+        'runtime_receipt',
+        'user_testing_receipt',
+        'feedback',
+        'feedback_consumption',
+        'correction_authorization',
+        'decision',
+        'recovery',
+      ]),
+      artifact_schema: z.string(),
+      record_id: z.string(),
+      path: z.string(),
+      sha256: z.string(),
+      source_revision: z.string(),
+      scope_id: z.string(),
+      ac_ids: z.array(z.string()),
+      generation: z.number().nullable(),
+      implementation_fingerprint: z.string().nullable(),
+      delivery_cycle_id: z.string().nullable(),
+      principal: z.string().nullable(),
+      decision: z.union([
+        z.literal(null),
+        z.enum(['pass', 'fail', 'approved', 'accepted', 'feedback', 'rejected', 'unknown']),
+      ]),
+      disposition: z.enum(['current', 'consumed', 'retired']),
+    })
+    .strict(),
+  [
+    'schema',
+    'kind',
+    'artifact_schema',
+    'record_id',
+    'path',
+    'sha256',
+    'source_revision',
+    'scope_id',
+    'ac_ids',
+    'generation',
+    'implementation_fingerprint',
+    'delivery_cycle_id',
+    'principal',
+    'decision',
+    'disposition',
+  ],
+);
+
+const rawSessionBridgeRequestSchema = z.custom<SessionBridgeRequest>((candidate) => {
+  try {
+    const digest = canonicalJsonDigest(candidate);
+
+    return canonicalJsonDigest(parseSessionBridgeRequest(candidate)) === digest;
+  } catch {
+    return false;
+  }
+});
+
+const sessionBridgeSnapshotSchema = rawEnvelope(
+  z
+    .object({
+      run_id: z.string().min(1),
+      status: z.literal('suspended'),
+      step_id: z.literal('wave-0'),
+      requests: z.array(rawSessionBridgeRequestSchema).length(1),
+      observations: z.array(z.never()).length(0),
+    })
+    .strict(),
+  ['run_id', 'status', 'step_id', 'requests', 'observations'],
+);
+
+const rawWorkStateSchema = z.custom<WorkState>((candidate) => {
+  try {
+    canonicalJsonDigest(candidate);
+
+    return validateWorkState(candidate);
+  } catch {
+    return false;
+  }
+});
+
+const rawCoordinationLedgerSchema = z.custom<CoordinationLedger>((candidate) => {
+  try {
+    return validateCoordinationLedgerV1(candidate).ok;
+  } catch {
+    return false;
+  }
+});
+
+const rawMastraSessionLedgerSchema = z.custom<MastraSessionLedgerState>((candidate) => {
+  try {
+    parseMastraSessionLedgerState(candidate);
+
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+const initialSourceContinuationRequestSchema = rawEnvelope(
+  z
+    .object({
+      schema: z.literal('InitialSourceContinuationRequest/v1'),
+      identity: workIdentitySchema,
+      attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      nativeSessionHandle: z.string().min(1),
+      expectedWork: stateVersionSchema,
+      expectedLedger: stateVersionSchema,
+      expectedJournal: stateVersionSchema,
+      expectedMaintenanceGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      configDigest: digestSchema,
+      priorRuntimeCodeDigest: digestSchema,
+      currentRuntimeCodeDigest: digestSchema,
+      currentSourceScope: scopedSourceSnapshotSchema,
+      authorizedSourceChanges: z.array(scopedSourceChangeSchema).min(1),
+      sourceAuthorizationReference: lifecycleArtifactReferenceSchema,
+      sourceAuthorizationSha256: digestSchema,
+      priorEngineSnapshot: sessionBridgeSnapshotSchema,
+      currentInitialRequest: rawSessionBridgeRequestSchema,
+    })
+    .strict()
+    .superRefine((request, context) => {
+      if (request.sourceAuthorizationSha256 !== request.sourceAuthorizationReference.sha256)
+        context.addIssue({ code: 'custom', message: 'source authorization checksum differs' });
+    }),
+  requestKeys,
+);
+
+const initialSourceContinuationReceiptSchema = rawEnvelope(
+  z
+    .object({
+      schema: z.literal('InitialSourceContinuationReceipt/v1'),
+      continuation_id: digestSchema,
+      request_digest: digestSchema,
+      request: initialSourceContinuationRequestSchema,
+      prior_work: rawWorkStateSchema,
+      prior_ledger: rawCoordinationLedgerSchema,
+      prior_journal: rawMastraSessionLedgerSchema,
+      prior_work_version: stateVersionSchema,
+      prior_ledger_version: stateVersionSchema,
+      prior_journal_version: stateVersionSchema,
+      successor_work: rawWorkStateSchema,
+      successor_ledger: rawCoordinationLedgerSchema,
+      successor_journal: rawMastraSessionLedgerSchema,
+      work_version: stateVersionSchema,
+      ledger_version: stateVersionSchema,
+      journal_version: stateVersionSchema,
+      rights_granted: z.literal(false),
+      accepted_result: z.literal(false),
+      runtime_acceptance: z.literal(false),
+      status: z.literal('initial_request_ready'),
+    })
+    .strict()
+    .superRefine((receipt, context) => {
+      if (receipt.request_digest !== canonicalJsonDigest(receipt.request))
+        context.addIssue({ code: 'custom', message: 'request digest differs from its raw request envelope' });
+    }),
+  receiptKeys,
+);
+
+function isInitialSourceContinuationRequest<Candidate>(
+  candidate: Candidate,
+): candidate is Candidate & InitialSourceContinuationRequest {
+  return initialSourceContinuationRequestSchema.safeParse(candidate).success;
+}
+
+function isInitialSourceContinuationReceipt<Candidate>(
+  candidate: Candidate,
+): candidate is Candidate & InitialSourceContinuationReceipt {
+  return initialSourceContinuationReceiptSchema.safeParse(candidate).success;
 }
 
 /**
  * Validate only the frozen same-attempt initial frontier. The caller supplies
  * fresh bytes/code snapshots; this function never admits a new Work or issues an action.
  */
-export function validateInitialSourceContinuationRequest(
-  value: unknown,
+
+export function validateInitialSourceContinuationRequest<Candidate>(
+  value: Candidate,
   state: InitialSourceContinuationState,
   config: AgentRuntimeConfig,
-): InitialSourceContinuationRequest {
-  const keys = [
-    'schema',
-    'identity',
-    'attempt',
-    'nativeSessionHandle',
-    'expectedWork',
-    'expectedLedger',
-    'expectedJournal',
-    'expectedMaintenanceGeneration',
-    'configDigest',
-    'priorRuntimeCodeDigest',
-    'currentRuntimeCodeDigest',
-    'currentSourceScope',
-    'authorizedSourceChanges',
-    'sourceAuthorizationReference',
-    'sourceAuthorizationSha256',
-    'priorEngineSnapshot',
-    'currentInitialRequest',
-  ];
-
-  requireInitial(exactKeys(value, keys), 'request fields are invalid');
-  const request = value as unknown as InitialSourceContinuationRequest;
+): InitialSourceContinuationRequest & Candidate {
+  if (!isInitialSourceContinuationRequest(value))
+    throw new Error('initial source continuation: request fields are invalid');
+  const request = value;
   const { work, ledger, journal } = state;
   const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
   const claims = ledger.claims.filter((entry) => entry.ticket_id === ticket?.ticket_id && entry.status === 'active');
@@ -313,7 +563,6 @@ export function validateInitialSourceContinuationRequest(
 
   requireInitial(
     request.schema === 'InitialSourceContinuationRequest/v1' &&
-      exactKeys(request.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
       request.identity.work_id === work.binding.lifecycle_work_id &&
       request.identity.repository_id === work.binding.repository_id &&
       sameCoordinationStrings(request.identity.project_ids, work.binding.project_ids) &&
@@ -323,11 +572,8 @@ export function validateInitialSourceContinuationRequest(
       request.attempt > 0 &&
       request.nativeSessionHandle === work.lease?.thread_id &&
       request.nativeSessionHandle.length > 0 &&
-      validVersion(request.expectedWork) &&
       canonicalJsonDigest(request.expectedWork) === canonicalJsonDigest(state.workVersion) &&
-      validVersion(request.expectedLedger) &&
       canonicalJsonDigest(request.expectedLedger) === canonicalJsonDigest(state.ledgerVersion) &&
-      validVersion(request.expectedJournal) &&
       canonicalJsonDigest(request.expectedJournal) === canonicalJsonDigest(state.journalVersion) &&
       request.expectedMaintenanceGeneration === state.maintenanceGeneration &&
       Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
@@ -337,20 +583,15 @@ export function validateInitialSourceContinuationRequest(
       digestPattern.test(request.priorRuntimeCodeDigest) &&
       request.priorRuntimeCodeDigest === work.binding.runtime_code_digest &&
       digestPattern.test(request.currentRuntimeCodeDigest) &&
-      validSourceScope(request.currentSourceScope) &&
       request.currentSourceScope.entries.map((entry) => entry.path).join('\0') ===
         [...work.lifecycle.scope.allowed_paths].sort().join('\0') &&
-      Array.isArray(request.authorizedSourceChanges) &&
       request.authorizedSourceChanges.length > 0 &&
-      isPlainRecord(request.sourceAuthorizationReference) &&
-      typeof request.sourceAuthorizationSha256 === 'string' &&
       request.sourceAuthorizationSha256 === request.sourceAuthorizationReference.sha256 &&
       digestPattern.test(request.sourceAuthorizationSha256) &&
       approvalRefs.length === 1 &&
       canonicalJsonDigest(request.sourceAuthorizationReference) === canonicalJsonDigest(approvalRefs[0]) &&
       request.sourceAuthorizationReference.source_revision === work.binding.work_source_revision &&
       request.sourceAuthorizationReference.scope_id === work.binding.scope_id &&
-      validSnapshot(request.priorEngineSnapshot) &&
       request.priorEngineSnapshot.run_id === work.execution.run_id &&
       request.currentInitialRequest.workflow_id === work.binding.workflow_id &&
       request.currentInitialRequest.run_id === work.execution.run_id &&
@@ -498,44 +739,18 @@ export function projectCurrentInitialSourceRequest(input: {
 }
 
 /** Receipt validator is used by retained-run readers before accepting old wave-0 input. */
-export function validateInitialSourceContinuationReceipt(value: unknown): InitialSourceContinuationReceipt {
-  const keys = [
-    'schema',
-    'continuation_id',
-    'request_digest',
-    'request',
-    'prior_work',
-    'prior_ledger',
-    'prior_journal',
-    'prior_work_version',
-    'prior_ledger_version',
-    'prior_journal_version',
-    'successor_work',
-    'successor_ledger',
-    'successor_journal',
-    'work_version',
-    'ledger_version',
-    'journal_version',
-    'rights_granted',
-    'accepted_result',
-    'runtime_acceptance',
-    'status',
-  ];
-
-  requireInitial(exactKeys(value, keys), 'receipt fields are invalid');
-  const receipt = value as unknown as InitialSourceContinuationReceipt;
+export function validateInitialSourceContinuationReceipt<Candidate>(
+  value: Candidate,
+): InitialSourceContinuationReceipt & Candidate {
+  if (!isInitialSourceContinuationReceipt(value))
+    throw new Error('initial source continuation: receipt fields are invalid');
+  const receipt = value;
   serializeInitialSourceContinuationReceipt(receipt);
   requireInitial(
     receipt.schema === 'InitialSourceContinuationReceipt/v1' &&
       digestPattern.test(receipt.continuation_id) &&
       digestPattern.test(receipt.request_digest) &&
       receipt.request_digest === canonicalJsonDigest(receipt.request) &&
-      validVersion(receipt.prior_work_version) &&
-      validVersion(receipt.prior_ledger_version) &&
-      validVersion(receipt.prior_journal_version) &&
-      validVersion(receipt.work_version) &&
-      validVersion(receipt.ledger_version) &&
-      validVersion(receipt.journal_version) &&
       receipt.rights_granted === false &&
       receipt.accepted_result === false &&
       receipt.runtime_acceptance === false &&
@@ -582,7 +797,6 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
     rebind = successorLedger.rebinds[priorLedger.rebinds.length],
     changed =
       priorJournal.source_scope && compareScopedSourceSnapshots(priorJournal.source_scope, request.currentSourceScope),
-    same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right),
     intakeReferences = original.artifacts.filter(
       (entry) =>
         entry.artifact_id === 'local-session-intake' &&
@@ -598,7 +812,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
     );
 
   requireInitial(
-    same(request.identity, {
+    sameInitialContinuationValue(request.identity, {
       repository_id: original.binding.repository_id,
       project_ids: original.binding.project_ids,
       integrations_digest: original.binding.integrations_digest,
@@ -607,9 +821,9 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       request.attempt === priorJournal.attempt &&
       request.nativeSessionHandle === original.lease?.thread_id &&
       request.expectedWork.revision === receipt.prior_work_version.revision &&
-      same(request.expectedWork, receipt.prior_work_version) &&
-      same(request.expectedLedger, receipt.prior_ledger_version) &&
-      same(request.expectedJournal, receipt.prior_journal_version) &&
+      sameInitialContinuationValue(request.expectedWork, receipt.prior_work_version) &&
+      sameInitialContinuationValue(request.expectedLedger, receipt.prior_ledger_version) &&
+      sameInitialContinuationValue(request.expectedJournal, receipt.prior_journal_version) &&
       original.revision === receipt.prior_work_version.revision &&
       canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
       priorLedger.revision === receipt.prior_ledger_version.revision &&
@@ -628,7 +842,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       receipt.journal_version.revision === receipt.prior_journal_version.revision + 1 &&
       canonicalJsonDigest(successorJournal) === receipt.journal_version.digest &&
       successor.workspace_id === original.workspace_id &&
-      same(successor.binding, {
+      sameInitialContinuationValue(successor.binding, {
         ...original.binding,
         work_source_revision: request.currentSourceScope.digest,
         runtime_code_digest: request.currentRuntimeCodeDigest,
@@ -637,15 +851,15 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       successor.binding.config_digest === original.binding.config_digest &&
       successor.binding.scope_contract_digest === original.binding.scope_contract_digest &&
       successor.binding.acceptance_manifest_digest === original.binding.acceptance_manifest_digest &&
-      same(successor.contracts, original.contracts) &&
-      same(successor.artifacts, original.artifacts) &&
-      same(successor.lifecycle.config_binding, {
+      sameInitialContinuationValue(successor.contracts, original.contracts) &&
+      sameInitialContinuationValue(successor.artifacts, original.artifacts) &&
+      sameInitialContinuationValue(successor.lifecycle.config_binding, {
         ...original.lifecycle.config_binding,
         runtime_code_digest: request.currentRuntimeCodeDigest,
       }) &&
-      same(successor.lifecycle.references, original.lifecycle.references) &&
+      sameInitialContinuationValue(successor.lifecycle.references, original.lifecycle.references) &&
       successor.lifecycle.source_revision === request.currentSourceScope.digest &&
-      same(
+      sameInitialContinuationValue(
         {
           ...successor.lifecycle,
           revision: original.lifecycle.revision,
@@ -658,7 +872,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       successor.execution.phase === original.execution.phase &&
       successor.execution.run_id === original.execution.run_id &&
       successor.execution.input_digest === original.execution.input_digest &&
-      same(successor.execution.assignment_attempts, original.execution.assignment_attempts) &&
+      sameInitialContinuationValue(successor.execution.assignment_attempts, original.execution.assignment_attempts) &&
       priorJournal.completed.length === 0 &&
       priorJournal.items.length === 1 &&
       priorJournal.items[0]!.issue_id === null &&
@@ -673,8 +887,8 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       successorJournal.step_id === 'wave-0' &&
       successorJournal.completed.length === 0 &&
       successorJournal.items.length === 1 &&
-      same(successorJournal.source_scope, request.currentSourceScope) &&
-      same(successorJournal.items[0]!.request, request.currentInitialRequest) &&
+      sameInitialContinuationValue(successorJournal.source_scope, request.currentSourceScope) &&
+      sameInitialContinuationValue(successorJournal.items[0]!.request, request.currentInitialRequest) &&
       successorJournal.items[0]!.issue_id === null &&
       successorJournal.items[0]!.observation === null &&
       successorJournal.items[0]!.host_reservation === undefined &&
@@ -690,7 +904,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
         changed.every(
           (change) =>
             original.lifecycle.scope.documentation_paths.includes(change.path) &&
-            same(
+            sameInitialContinuationValue(
               request.authorizedSourceChanges.find((entry) => entry.path === change.path),
               change,
             ),
@@ -698,9 +912,7 @@ export function validateInitialSourceContinuationReceipt(value: unknown): Initia
       ) &&
       intakeReferences.length === 1 &&
       sourcePermissions.length === 1 &&
-      same(request.sourceAuthorizationReference, sourcePermissions[0]) &&
-      isPlainRecord(request.sourceAuthorizationReference) &&
-      typeof request.sourceAuthorizationSha256 === 'string' &&
+      sameInitialContinuationValue(request.sourceAuthorizationReference, sourcePermissions[0]) &&
       request.sourceAuthorizationSha256 === request.sourceAuthorizationReference.sha256 &&
       oldTicket !== undefined &&
       oldTicket.status === 'active' &&

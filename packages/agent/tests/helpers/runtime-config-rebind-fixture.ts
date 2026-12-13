@@ -815,10 +815,7 @@ export function requiredSessionLedgerPayload(state: FixtureDatabaseState): strin
   );
 }
 
-export function requiredResearchNormalizationItem(items: readonly MastraLedgerItem[]): {
-  item: MastraLedgerItem;
-  plan: NonNullable<MastraLedgerItem['research_normalization']>;
-} {
+export function requiredResearchNormalizationItem(items: readonly MastraLedgerItem[]) {
   const item = [...items].reverse().find((entry) => entry.research_normalization);
 
   if (item === undefined || item.research_normalization === undefined)

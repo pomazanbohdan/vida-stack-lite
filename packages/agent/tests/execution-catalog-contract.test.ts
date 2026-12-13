@@ -189,7 +189,7 @@ function component(
   return { schema: 'ExecutionCatalogComponent', kind, origin, meta, entries };
 }
 
-function scoped(body: Record<string, unknown>): Record<string, unknown> {
+function scoped(body: Record<string, unknown>) {
   return { scope: { repository: true }, ...body };
 }
 

@@ -361,7 +361,7 @@ function validateIntent(value: unknown): PreparationIntent {
       ];
 
   const targets = value.targets.map((target, index) => validatePreparationTarget(target, paths[index], operationRoot));
-  let priorVersion: unknown = null;
+  let priorVersion = null;
   let committedRecipe: CommittedReleaseRecipe | null = null;
 
   if (committed) {
@@ -516,7 +516,7 @@ function decodeIntent(bytes: Buffer): PreparationIntent {
   return validateIntent(parsed);
 }
 
-function readIntent(root: string, file: string): { bytes: Buffer; intent: PreparationIntent } {
+function readIntent(root: string, file: string) {
   const relative = path.relative(root, file).split(path.sep).join('/');
   const bytes = readReleaseBytes(root, relative, byteLimit);
 

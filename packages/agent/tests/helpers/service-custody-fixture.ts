@@ -94,7 +94,7 @@ export function openCustodyFixture(prefix = 'service-capability-'): ServiceCusto
   }
 }
 
-function openRepositoryFixture(prefix: string): { readonly root: string; readonly workspaceId: string } {
+function openRepositoryFixture(prefix: string) {
   const root = mkdtempSync(path.join(tmpdir(), prefix));
 
   try {

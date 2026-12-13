@@ -164,8 +164,8 @@ function initialState(sessionId: string, definition: WorkflowDefinition): Policy
   };
 }
 
-function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState): Record<string, unknown> {
-  const result: Record<string, unknown> = {
+function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState) {
+  const result = {
     name: definition.metadata.name,
     version: definition.metadata.version,
     activeStage: state.activeStage,
@@ -194,15 +194,15 @@ function gateRecord(
   condition: string,
   evidence: string,
   message: string,
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {
+) {
+  const result = {
     name: `${definition.metadata.name}:${stage.id}:${kind}`,
     type: 'workflow_gate',
     passed,
     message,
   };
 
-  const metadata: Record<string, unknown> = {
+  const metadata = {
     workflow_name: definition.metadata.name,
     stage_id: stage.id,
     gate_kind: kind,
@@ -405,7 +405,7 @@ export class PolicyWorkflowRuntime {
     const nextStage = this.definition.stages[index + 1]?.id ?? '';
     state.activeStage = nextStage;
 
-    const event: Record<string, unknown> = {
+    const event = {
       action: nextStage ? 'workflow_stage_advanced' : 'workflow_completed',
       stageId: stage.id,
     };

@@ -130,7 +130,7 @@ function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unk
   return undefined;
 }
 
-function matcherTree(value: unknown): unknown {
+function matcherTree(value: unknown) {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return value;
   const target = value;
 
@@ -536,7 +536,7 @@ function instrumentEachTable(args: unknown[]): { args: unknown[]; input: EachInp
 
     const tableRows = rows.map((original) => {
       const prototype = Reflect.getPrototypeOf(original);
-      const copy: object = {};
+      const copy = {};
 
       if (!Reflect.setPrototypeOf(copy, prototype))
         throw new TypeError('Mutation test.each row prototype could not be preserved.');
@@ -565,7 +565,7 @@ function registrationProxy(
   expectedFailure = false,
   eachArgumentCount: number | null = null,
   eachFactory?: EachFactory,
-): unknown {
+) {
   if (typeof target !== 'function') return target;
 
   return new Proxy(target, {
@@ -663,7 +663,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
-function makeEachRegistration(factory: EachFactory): { target: Callable; input: BoundEachInput } {
+function makeEachRegistration(factory: EachFactory) {
   const instrumented = instrumentEachTable(factory.args);
   const input = bindEachInput(instrumented.input);
   const value: unknown = factory.method.call(factory.receiver, ...instrumented.args);
@@ -673,7 +673,7 @@ function makeEachRegistration(factory: EachFactory): { target: Callable; input: 
   return { target: value, input };
 }
 
-function lifecycle(register: unknown, name: string): unknown {
+function lifecycle(register: unknown, name: string) {
   if (!isCallable(register)) throw new Error(`Bun lifecycle hook ${name} is unavailable.`);
 
   const registerLifecycle = (...args: unknown[]) => {

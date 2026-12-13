@@ -72,7 +72,7 @@ const asRecord = (value: unknown): RecordValue => {
 
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 
-function assertCheckpointDigest(value: unknown): asserts value is DocumentationClearCheckpoint {
+function assertCheckpointDigest<T>(value: T): asserts value is DocumentationClearCheckpoint & T {
   if (!validCheckpoint(value)) throw new Error('documentation CLEAR checkpoint schema invalid');
   const { digest, ...body } = value;
 
@@ -88,7 +88,7 @@ function loadBoundPolicy(
   repositoryId: string,
   projectId: string,
   configId: string,
-): { policy: Policy; digest: string } {
+) {
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const policyPath = relative(configuredPath);
   const raw = access.readBytes(policyPath, 'project documentation policy');

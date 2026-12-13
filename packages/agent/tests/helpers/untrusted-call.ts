@@ -1,4 +1,4 @@
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction(value: (...args: never[]) => unknown): value is (...args: unknown[]) => unknown {
   return typeof value === 'function';
 }
 

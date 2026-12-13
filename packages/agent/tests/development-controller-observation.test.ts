@@ -196,12 +196,7 @@ function installInternalEnvironment(values: Readonly<Record<string, string>>): (
   };
 }
 
-function contextVariables(
-  observations: string,
-  runId: string,
-  token: string,
-  runRoot: string,
-): Readonly<Record<string, string>> {
+function contextVariables(observations: string, runId: string, token: string, runRoot: string) {
   return {
     VIDA_CONTROLLER_OBSERVATION_ROOT: observations,
     VIDA_CONTROLLER_OBSERVATION_RUN_ID: runId,
@@ -345,7 +340,7 @@ for (const mode of ['invalid-api', 'foreign-bundle', 'loader-error', 'loader-und
     }
   });
 
-function privatePackage(controllerRoot: string): { readonly root: string; readonly observer: string } {
+function privatePackage(controllerRoot: string) {
   const root = path.join(controllerRoot, 'private-package');
   mkdirSync(path.join(root, 'bin'), { recursive: true });
   const observer = path.join(root, 'bin/development-controller-observation.ts');
@@ -709,7 +704,7 @@ test('binds nested launch context to a well-formed current reservation before ch
 
   try {
     for (const scenario of cases) {
-      const reservation: Record<string, unknown> = {
+      const reservation = {
         schema: 'DevelopmentControllerObservationReservation/v1',
         status: 'active',
         run_id: runId,

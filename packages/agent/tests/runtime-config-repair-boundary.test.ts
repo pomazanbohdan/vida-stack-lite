@@ -103,7 +103,7 @@ function finishActivatedConfigFixture(root: string, passed: boolean, deadlineAt:
   else process.stderr.write(`Retained failed, expired, or pending activated config fixture: ${root}\n`);
 }
 
-function createLegacyConfigFixture(): { root: string; configFile: string; deadlineAt: number } {
+function createLegacyConfigFixture() {
   const deadlineAt = performance.now() + 5000;
   const root = mkdtempSync(path.join(tmpdir(), 'config-repair-cache-'));
   const config = expectReturned(() => parseRuntimeConfigYaml(sourceBytes.toString('utf8')));

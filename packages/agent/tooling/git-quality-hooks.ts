@@ -168,7 +168,7 @@ export function pushedHead(input: string, head: string): number {
   return count;
 }
 
-function parsePushRefRow(row: string): { localObject: string; remoteObject: string } {
+function parsePushRefRow(row: string) {
   const fields = row.trim().split(/\s+/);
 
   if (fields.length !== 4) throw new Error('Malformed pre-push ref row.');
@@ -328,7 +328,7 @@ export function stableInputs(root: string, push = false): string {
   ]);
 }
 
-function environment(pkg: string): Environment {
+function environment(pkg: string) {
   const env = { ...process.env };
 
   for (const key of Object.keys(env))
