@@ -1,5 +1,5 @@
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ErrorObject } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv';
 import authorizationSchema from '../../schemas/authorization-request.v1.schema.json' with { type: 'json' };
 import governedWriteIntentSchema from '../../schemas/governed-write-intent.v1.schema.json' with { type: 'json' };
 import governedWriteSchema from '../../schemas/governed-write.v1.schema.json' with { type: 'json' };
@@ -63,19 +63,12 @@ export interface VerifiedApprovalEvidence extends ApprovalEvidence {
   readonly verified_at: string;
 }
 
-type IngressValidator = ((value: unknown) => boolean) & { errors?: ErrorObject[] | null };
-
-type AjvConstructor = new (options?: Record<string, unknown>) => {
-  compile(schema: object): IngressValidator;
-};
-
-const Ajv2020Constructor = Ajv2020 as unknown as AjvConstructor;
-const authorizationSchemaSnapshot = structuredClone(authorizationSchema as object);
-const governedWriteIntentSchemaSnapshot = structuredClone(governedWriteIntentSchema as object);
-const governedWriteSchemaSnapshot = structuredClone(governedWriteSchema as object);
-let authorizationValidator: IngressValidator | undefined;
-let governedWriteIntentValidator: IngressValidator | undefined;
-let governedWriteValidator: IngressValidator | undefined;
+const authorizationSchemaSnapshot = structuredClone(authorizationSchema);
+const governedWriteIntentSchemaSnapshot = structuredClone(governedWriteIntentSchema);
+const governedWriteSchemaSnapshot = structuredClone(governedWriteSchema);
+let authorizationValidator: ValidateFunction<ProjectAuthorizationRequest> | undefined;
+let governedWriteIntentValidator: ValidateFunction<GovernedWriteIntent> | undefined;
+let governedWriteValidator: ValidateFunction<GovernedWriteRequest> | undefined;
 
 export {
   MAX_CANONICAL_BYTES,
@@ -98,14 +91,15 @@ function reject(conditions: readonly boolean[], message: string): void {
   if (conditions.some(Boolean)) throw new Error(message);
 }
 
-function defined<T>(values: readonly (T | undefined)[]): T {
-  return values.find((value): value is T => value !== undefined) as T;
-}
-
 function errorText(errors: ErrorObject[] | null | undefined): string {
-  const rows = [errors, []].find((entry) => Array.isArray(entry)) as ErrorObject[];
+  if (!Array.isArray(errors)) return '';
 
-  return rows.map((error) => `${defined([error.instancePath, '/'])} ${defined([error.message, 'invalid'])}`).join('; ');
+  return errors
+    .map(
+      (error) =>
+        `${error.instancePath === undefined ? '/' : error.instancePath} ${error.message === undefined ? 'invalid' : error.message}`,
+    )
+    .join('; ');
 }
 
 export function computeWriteOperationHash(input: {
@@ -138,13 +132,13 @@ export function computeWriteOperationHash(input: {
 export function validateAuthorizationRequest(value: unknown): ProjectAuthorizationRequest {
   const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
 
-  const validator = (authorizationValidator ??= new Ajv2020Constructor({ allErrors: true }).compile(
+  const validator = (authorizationValidator ??= new Ajv2020({ allErrors: true }).compile<ProjectAuthorizationRequest>(
     authorizationSchemaSnapshot,
   ));
 
-  reject([!validator(image)], `authorization request rejected: ${errorText(validator.errors)}`);
+  if (!validator(image)) throw new Error(`authorization request rejected: ${errorText(validator.errors)}`);
 
-  return freezeJsonValue(image as ProjectAuthorizationRequest);
+  return freezeJsonValue(image);
 }
 
 export interface GovernedWriteIntent {
@@ -240,9 +234,14 @@ export function isStrictRfc3339Timestamp(value: unknown): value is string {
 
 function assertFresh(issuedAt: string, approvedAt: string, expiresAt: string, verifiedAt: string): void {
   const now = Date.now();
-  const parsed = [issuedAt, approvedAt, expiresAt, verifiedAt].map(rfc3339TimestampMilliseconds);
-  reject([parsed.some((value) => value === null)], 'governed write evidence timestamps invalid');
-  const [issued, approved, expires, verified] = parsed as [number, number, number, number];
+  const issued = rfc3339TimestampMilliseconds(issuedAt);
+  const approved = rfc3339TimestampMilliseconds(approvedAt);
+  const expires = rfc3339TimestampMilliseconds(expiresAt);
+  const verified = rfc3339TimestampMilliseconds(verifiedAt);
+
+  if (issued === null || approved === null || expires === null || verified === null)
+    throw new Error('governed write evidence timestamps invalid');
+
   reject(
     [[issued > now + 60_000, approved > now + 60_000, verified > now + 60_000].some(Boolean)],
     'governed write evidence is from the future',
@@ -257,12 +256,13 @@ function assertFresh(issuedAt: string, approvedAt: string, expiresAt: string, ve
 export function validateGovernedWriteRequest(value: unknown): GovernedWriteRequest {
   const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
 
-  const validator = (governedWriteValidator ??= new Ajv2020Constructor({ allErrors: true }).compile(
+  const validator = (governedWriteValidator ??= new Ajv2020({ allErrors: true }).compile<GovernedWriteRequest>(
     governedWriteSchemaSnapshot,
   ));
 
-  reject([!validator(image)], 'governed write request rejected: ' + errorText(validator.errors));
-  const request = image as GovernedWriteRequest;
+  if (!validator(image)) throw new Error('governed write request rejected: ' + errorText(validator.errors));
+
+  const request = image;
   const authorization = request.authorization;
 
   const expectedHash = computeWriteOperationHash({
@@ -311,12 +311,13 @@ export function validateGovernedWriteRequest(value: unknown): GovernedWriteReque
 export function validateGovernedWriteIntent(value: unknown): GovernedWriteIntent {
   const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
 
-  const validator = (governedWriteIntentValidator ??= new Ajv2020Constructor({ allErrors: true }).compile(
+  const validator = (governedWriteIntentValidator ??= new Ajv2020({ allErrors: true }).compile<GovernedWriteIntent>(
     governedWriteIntentSchemaSnapshot,
   ));
 
-  reject([!validator(image)], `governed write intent rejected: ${errorText(validator.errors)}`);
-  const intent = image as GovernedWriteIntent;
+  if (!validator(image)) throw new Error(`governed write intent rejected: ${errorText(validator.errors)}`);
+
+  const intent = image;
   reject(
     [!isStrictRfc3339Timestamp(intent.approval.approved_at), !isStrictRfc3339Timestamp(intent.approval.expires_at)],
     'governed write intent timestamps invalid',
@@ -395,7 +396,11 @@ export function toAuthorizationReceipt(
   decisionId: string,
   issuedAt: string,
 ): AuthorizationReceipt | undefined {
-  const build = (): AuthorizationReceipt => ({
+  const operationHash = request.operationHash;
+
+  if (!operationHash) return undefined;
+
+  return {
     schema: 'AuthorizationReceipt/v1',
     source: 'cedar',
     decision: 'allow',
@@ -408,9 +413,7 @@ export function toAuthorizationReceipt(
     resourceTenant: request.resourceTenant,
     resourceProject: request.resourceProject,
     registry_hash: request.registryHash,
-    operation_hash: request.operationHash as string,
+    operation_hash: operationHash,
     issued_at: issuedAt,
-  });
-
-  return [() => undefined, build][Number(Boolean(request.operationHash))]!();
+  };
 }

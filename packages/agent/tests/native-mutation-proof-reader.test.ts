@@ -212,7 +212,7 @@ async function syntheticClosure(
     cwd: sandboxRoot,
     package_root: sandboxRoot,
     sandbox_root: sandboxRoot,
-    command: [] as string[],
+    command: [],
     test_files: tests,
     source_fingerprint: sourceFingerprint,
     test_fingerprint: testFingerprint,
@@ -737,9 +737,8 @@ describe('offline native mutation proof reader', () => {
       ).toBe(false);
       const contextValue: unknown = JSON.parse(await readFile(path.join(root, closure.contextRef.file), 'utf8'));
 
-      if (contextValue === null || typeof contextValue !== 'object' || Array.isArray(contextValue))
-        throw new Error('Synthetic validation context is not an object.');
-      const context = contextValue as Record<string, unknown>;
+      if (!isRecord(contextValue)) throw new Error('Synthetic validation context is not an object.');
+      const context = contextValue;
 
       if (
         context.parent_identity_before === null ||
@@ -830,9 +829,8 @@ describe('offline native mutation proof reader', () => {
       ).toBe(false);
       const contextValue: unknown = JSON.parse(await readFile(path.join(root, closure.contextRef.file), 'utf8'));
 
-      if (contextValue === null || typeof contextValue !== 'object' || Array.isArray(contextValue))
-        throw new Error('Synthetic validation context is not an object.');
-      const context = { ...contextValue, invocation_executable: '../bun' } as Record<string, unknown>;
+      if (!isRecord(contextValue)) throw new Error('Synthetic validation context is not an object.');
+      const context: Record<string, unknown> = { ...contextValue, invocation_executable: '../bun' };
       const contextRef = await replaceRecord(root, closure.contextRef.file, context);
       const proofRef = await replaceRecord(root, 'proof.json', { ...closure.proof, validation_context: contextRef });
       await expectRejection(

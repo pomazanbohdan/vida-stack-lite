@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
+import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectAsyncReturned, expectRejection, expectReturned } from './helpers/expect-rejection.ts';
 import { runDocumentationClear } from '../bin/documentation-clear.ts';
@@ -71,24 +73,31 @@ const run = (root: string, mode: Mode | 'invalid'): RunResult => {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 
-const successful = (operation: () => RunResult): Record<string, unknown> => {
+const clearResultSchema = z.object({
+  status: z.string(),
+  path: z.string(),
+  sha256: z.string(),
+  checkpoint_digest: z.string(),
+});
+
+const baselineCheckpointSchema = z.object({
+  status: z.string(),
+  documents: z.array(z.object({ path: z.string() })),
+});
+
+const successful = (operation: () => RunResult) => {
   const result = expectReturned(operation);
   expect(result.status, result.stderr).toBe(0);
-  expect(typeof result.stdout).toBe('string');
 
-  if (typeof result.stdout !== 'string') throw new Error('Expected documentation CLEAR success JSON.');
-  const value: unknown = JSON.parse(result.stdout);
-  expect(value !== null && typeof value === 'object' && !Array.isArray(value)).toBe(true);
+  return clearResultSchema.parse(JSON.parse(result.stdout));
+};
 
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error('Documentation CLEAR success result must be an object.');
-  const record = value as Record<string, unknown>;
-  expect(typeof record.status).toBe('string');
-  expect(typeof record.path).toBe('string');
-  expect(typeof record.sha256).toBe('string');
-  expect(typeof record.checkpoint_digest).toBe('string');
+const readCheckpoint = (bytes: string) => {
+  const checkpoint: unknown = JSON.parse(bytes);
 
-  return record;
+  if (!isPlainRecord(checkpoint)) throw new Error('Expected persisted documentation CLEAR checkpoint object.');
+
+  return checkpoint;
 };
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -172,14 +181,13 @@ test('public CLEAR baseline and invalid mode preserve CLI output', () => {
       }) + '\n',
     );
     const baseline = run(root, 'baseline');
-    expect(baseline.status, baseline.stderr).toBe(0);
     expect(baseline.stderr).toBe('');
-    const result = JSON.parse(baseline.stdout) as Record<string, unknown>;
+    const result = successful(() => baseline);
     expect(result.status).toBe('pass');
     expect(result.path).toBe('.agent/work/doc-clear-test/documentation-baseline-0001.v1.json');
-    const bytes = readFileSync(path.join(root, String(result.path)), 'utf8');
+    const bytes = readFileSync(path.join(root, result.path), 'utf8');
     expect(result.sha256).toBe(sha(bytes));
-    expect(result.checkpoint_digest).toBe((JSON.parse(bytes) as { digest: string }).digest);
+    expect(result.checkpoint_digest).toBe(z.string().parse(readCheckpoint(bytes).digest));
 
     const help = spawnSync(process.execPath, [path.join(bundle, 'bin/documentation-clear.ts'), '--help'], {
       cwd: bundle,
@@ -302,15 +310,11 @@ test('authorized new document passes baseline but closeout requires existence an
         allowed_paths: [governed],
       }) + '\n',
     );
-    const baseline = run(root, 'baseline');
-    expect(baseline.status, baseline.stderr).toBe(0);
+    const baseline = successful(() => run(root, 'baseline'));
 
-    const baselineCheckpoint = JSON.parse(
-      readFileSync(path.join(root, (JSON.parse(baseline.stdout ?? '') as { path: string }).path), 'utf8'),
-    ) as {
-      status: string;
-      documents: Array<{ path: string }>;
-    };
+    const baselineCheckpoint = baselineCheckpointSchema.parse(
+      readCheckpoint(readFileSync(path.join(root, baseline.path), 'utf8')),
+    );
 
     expect(baselineCheckpoint.status).toBe('pass');
     expect(baselineCheckpoint.documents.some((document) => document.path === governed)).toBe(false);
@@ -343,9 +347,8 @@ test('authorized new document passes baseline but closeout requires existence an
     write(root, policy.changelog_path, JSON.stringify(event) + '\n');
     const closeout = run(root, 'closeout');
     expect(closeout.status, closeout.stderr).toBe(0);
-    const verify = run(root, 'verify');
-    expect(verify.status, verify.stderr).toBe(0);
-    expect((JSON.parse(verify.stdout ?? '') as { status: string }).status).toBe('verified');
+    const verify = successful(() => run(root, 'verify'));
+    expect(verify.status).toBe('verified');
   } finally {
     disposeFixture(root);
   }
@@ -397,15 +400,10 @@ test('public documentation CLEAR command binds baseline and closeout to current 
     write(root, policy.source_path, JSON.stringify(policy) + '\n');
     const baseline = successful(() => run(root, 'baseline'));
     expect(baseline.path).toBe('.agent/work/doc-clear-test/documentation-baseline-0001.v1.json');
-    const baselinePath = path.join(root, baseline.path as string);
+    const baselinePath = path.join(root, baseline.path);
     const baselineBytes = readFileSync(baselinePath);
     expect(baseline.sha256).toBe(sha(baselineBytes.toString('utf8')));
-    const baselineValue: unknown = JSON.parse(baselineBytes.toString('utf8'));
-    expect(baselineValue !== null && typeof baselineValue === 'object' && !Array.isArray(baselineValue)).toBe(true);
-
-    if (!baselineValue || typeof baselineValue !== 'object' || Array.isArray(baselineValue))
-      throw new Error('Expected persisted documentation baseline object.');
-    const baselineRecord = baselineValue as Record<string, unknown>;
+    const baselineRecord = readCheckpoint(baselineBytes.toString('utf8'));
     expect(baselineRecord.digest).toBe(baseline.checkpoint_digest);
     const closeoutPath = '.agent/work/doc-clear-test/documentation-closeout-0001.v1.json';
 
@@ -431,12 +429,8 @@ test('public documentation CLEAR command binds baseline and closeout to current 
     expect(closeout.path).toBe(closeoutPath);
     const closeoutBytes = readFileSync(path.join(root, closeoutPath));
     expect(closeout.sha256).toBe(sha(closeoutBytes.toString('utf8')));
-    const closeoutValue: unknown = JSON.parse(closeoutBytes.toString('utf8'));
-    expect(closeoutValue !== null && typeof closeoutValue === 'object' && !Array.isArray(closeoutValue)).toBe(true);
-
-    if (!closeoutValue || typeof closeoutValue !== 'object' || Array.isArray(closeoutValue))
-      throw new Error('Expected persisted documentation closeout object.');
-    expect((closeoutValue as Record<string, unknown>).digest).toBe(closeout.checkpoint_digest);
+    const closeoutValue = readCheckpoint(closeoutBytes.toString('utf8'));
+    expect(closeoutValue.digest).toBe(closeout.checkpoint_digest);
     const verified = successful(() => run(root, 'verify'));
     expect(verified.status).toBe('verified');
     expect(verified.path).toBe(closeout.path);
@@ -458,8 +452,8 @@ test('public documentation CLEAR command binds baseline and closeout to current 
     expect(staleVerify.stderr.trim()).toBe('documentation CLEAR inventory_digest is stale');
     expect(readFileSync(path.join(root, closeoutPath))).toEqual(closeoutBytes);
     write(root, 'docs/agent-instructions/current.md', 'current\n');
-    const persistedCloseoutPath = path.join(root, closeout.path as string);
-    const tampered = JSON.parse(readFileSync(persistedCloseoutPath, 'utf8')) as { status: string };
+    const persistedCloseoutPath = path.join(root, closeout.path);
+    const tampered = readCheckpoint(readFileSync(persistedCloseoutPath, 'utf8'));
     tampered.status = 'blocked';
     writeFileSync(persistedCloseoutPath, JSON.stringify(tampered) + '\n');
     const invalidDigestVerify = run(root, 'verify');
@@ -514,8 +508,7 @@ test('deletion requires a typed event and removal of stale map links, then a new
       }) + '\n',
     );
     expect(run(root, 'baseline').status).toBe(0);
-    const first = run(root, 'closeout');
-    expect(first.status, first.stderr).toBe(0);
+    const first = successful(() => run(root, 'closeout'));
     expect(run(root, 'baseline').status).toBe(0);
     rmSync(path.join(root, governed));
     expect(run(root, 'closeout').status).toBe(1);
@@ -557,11 +550,10 @@ test('deletion requires a typed event and removal of stale map links, then a new
     };
 
     write(root, policy.changelog_path, JSON.stringify(deletion) + '\n' + JSON.stringify(mapEvent) + '\n');
-    const second = run(root, 'closeout');
-    expect(second.status, second.stderr).toBe(0);
-    expect((JSON.parse(second.stdout ?? '') as { path: string }).path).toContain('documentation-closeout-0002.v1.json');
+    const second = successful(() => run(root, 'closeout'));
+    expect(second.path).toContain('documentation-closeout-0002.v1.json');
     expect(run(root, 'verify').status).toBe(0);
-    expect(readFileSync(path.join(root, (JSON.parse(first.stdout ?? '') as { path: string }).path), 'utf8')).toContain(
+    expect(readFileSync(path.join(root, first.path), 'utf8')).toContain(
       'documentation-clear-doc-clear-test-closeout-0001',
     );
   } finally {
@@ -606,22 +598,20 @@ test('closeout rejects an otherwise current baseline whose status is blocked', (
       }) + '\n',
     );
     const baselineResult = successful(() => run(root, 'baseline'));
-    const baselinePath = path.join(root, baselineResult.path as string);
+    const baselinePath = path.join(root, baselineResult.path);
     const baselineBytes = readFileSync(baselinePath);
-    const parsed: unknown = JSON.parse(baselineBytes.toString('utf8'));
-    expect(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)).toBe(true);
+    const { digest: _oldDigest, ...baselineBody } = readCheckpoint(baselineBytes.toString('utf8'));
+    const blockedBody = { ...baselineBody, status: 'blocked' };
+    const blockedBaseline = { ...blockedBody, digest: canonicalJsonDigest(blockedBody) };
 
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      throw new Error('Expected persisted documentation baseline object.');
-    const { digest: _oldDigest, ...baselineBody } = parsed as Record<string, unknown>;
-    const blockedBody = { ...baselineBody, status: 'blocked' as const };
-    const blockedBaseline: Record<string, unknown> = { ...blockedBody, digest: canonicalJsonDigest(blockedBody) };
-    expect(blockedBaseline.status).toBe('blocked');
-    expect(blockedBaseline.phase).toBe('baseline');
-    expect(blockedBaseline.repository_id).toBe('creatio-sample-repository');
-    expect(blockedBaseline.project_id).toBe('refactoring');
-    expect(blockedBaseline.work_id).toBe('doc-clear-test');
-    expect(blockedBaseline.source_revision).toBe('revision-one');
+    expect(blockedBaseline).toMatchObject({
+      status: 'blocked',
+      phase: 'baseline',
+      repository_id: 'creatio-sample-repository',
+      project_id: 'refactoring',
+      work_id: 'doc-clear-test',
+      source_revision: 'revision-one',
+    });
     writeFileSync(baselinePath, JSON.stringify(blockedBaseline, null, 2) + '\n');
     const blockedBytes = readFileSync(baselinePath);
 

@@ -179,12 +179,14 @@ function normalizeHandoffRevision(
   },
   revision: number,
 ): ServiceOperationCustody {
-  return {
+  const normalized: ServiceOperationCustody = {
     ...found,
     revision,
     launch_pid: found.launch_pid === null ? null : Number(found.launch_pid),
     handoff_from_revision: found.handoff_from_revision === null ? null : Number(found.handoff_from_revision),
-  } as ServiceOperationCustody;
+  };
+
+  return normalized;
 }
 
 function runShortTransaction<T>(database: Database, callback: () => T): T {
@@ -210,12 +212,12 @@ function runShortTransaction<T>(database: Database, callback: () => T): T {
 }
 
 function withCleanup<T>(operation: () => T, cleanup: () => void, message: string): T {
-  let value: T | undefined;
+  let value: { readonly value: T } | undefined;
   let operationFailed = false;
   let operationError: unknown;
 
   try {
-    value = operation();
+    value = { value: operation() };
   } catch (error) {
     operationFailed = true;
     operationError = error;
@@ -237,7 +239,9 @@ function withCleanup<T>(operation: () => T, cleanup: () => void, message: string
 
   if (cleanupFailed) throw cleanupError;
 
-  return value as T;
+  if (value === undefined) throw operationError;
+
+  return value.value;
 }
 
 function assertCustodyRowIdentity(found: ServiceOperationCustody, workspaceId: string, operationId: string): void {
@@ -758,7 +762,9 @@ export async function reconcileServiceOperationCustody(
     },
     async (exclusive) => {
       exclusive.assertActive();
-      const row = exclusive.owner as ServiceOperationCustody;
+      const rowOwner: ServiceOperationCustody | null = exclusive.owner;
+      requireCustody(rowOwner !== null, 'held operation owner is missing');
+      const row: ServiceOperationCustody = rowOwner;
 
       const unresolved: ServiceOperationCustody = {
         ...row,

@@ -53,18 +53,29 @@ function editDistance(left: string, right: string): number {
   const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
 
   for (let i = 1; i <= left.length; i += 1) {
-    let diagonal = previous[0] as number;
+    let diagonal = previous[0];
+
+    if (diagonal === undefined) throw new Error('edit distance state is incomplete');
+
     previous[0] = i;
 
     for (let j = 1; j <= right.length; j += 1) {
-      const saved = previous[j] as number;
+      const saved = previous[j];
+      const leftDistance = previous[j - 1];
+
+      if (saved === undefined || leftDistance === undefined) throw new Error('edit distance state is incomplete');
+
       const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-      previous[j] = Math.min((previous[j] as number) + 1, (previous[j - 1] as number) + 1, diagonal + cost);
+      previous[j] = Math.min(saved + 1, leftDistance + 1, diagonal + cost);
       diagonal = saved;
     }
   }
 
-  return previous[right.length] as number;
+  const distance = previous[right.length];
+
+  if (distance === undefined) throw new Error('edit distance state is incomplete');
+
+  return distance;
 }
 
 function nearestInstructionName(target: string, names: readonly string[]): string | undefined {
@@ -88,17 +99,17 @@ function nearestInstructionName(target: string, names: readonly string[]): strin
   return best !== undefined && bestDistance <= allowed ? best : undefined;
 }
 
+interface InstructionErrorDetails {
+  instruction: string;
+  path: string;
+  instructions: string[];
+  nearest?: string;
+}
+
 function instructionNotFound(name: string, target: string, instructions: readonly string[]) {
   const nearest = nearestInstructionName(name, instructions);
 
-  const error = new Error(`instruction not found: ${name}; valid instructions: ${instructions.join(', ')}`) as Error & {
-    cliCode: string;
-    details: { instruction: string; path: string; instructions: string[]; nearest?: string };
-  };
-
-  error.cliCode = 'INSTRUCTION_NOT_FOUND';
-
-  const instructionErrorDetails: { instruction: string; path: string; instructions: string[]; nearest?: string } = {
+  const instructionErrorDetails: InstructionErrorDetails = {
     instruction: name,
     path: target,
     instructions: [...instructions],
@@ -106,9 +117,10 @@ function instructionNotFound(name: string, target: string, instructions: readonl
 
   if (nearest !== undefined) Object.assign(instructionErrorDetails, { nearest });
 
-  error.details = instructionErrorDetails;
-
-  return error;
+  return Object.assign(new Error(`instruction not found: ${name}; valid instructions: ${instructions.join(', ')}`), {
+    cliCode: 'INSTRUCTION_NOT_FOUND',
+    details: instructionErrorDetails,
+  });
 }
 
 function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliContext>, args: readonly string[]) {
@@ -128,7 +140,9 @@ function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliConte
   try {
     stat = lstatSync(target);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((typeof error !== 'object' || error === null) && typeof error !== 'function') throw error;
+
+    if (!('code' in error) || error.code !== 'ENOENT') throw error;
 
     const instructions = readdirSync(path.join(packageRoot, 'instructions'))
       .filter((entry) => entry.endsWith('.md'))

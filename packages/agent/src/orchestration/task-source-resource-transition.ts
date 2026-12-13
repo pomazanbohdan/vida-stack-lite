@@ -1,6 +1,5 @@
 /** Private witness of an authorized same-database resource binding transition. */
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
@@ -99,11 +98,6 @@ type ValidatedPreparedOperation = {
   readonly state_version: StateVersion;
 };
 
-type AjvCompiler = new (options?: Record<string, unknown>) => {
-  compile<T>(schema: object): ValidateFunction<T>;
-};
-
-const Ajv = Ajv2020 as unknown as AjvCompiler;
 const digestSchema = { type: 'string', pattern: '^[a-f0-9]{64}$' } as const;
 
 const versionSchema = {
@@ -221,7 +215,7 @@ const preparedOperationSchema = {
   },
 } as const;
 
-const schemaCompiler = new Ajv({ allErrors: false });
+const schemaCompiler = new Ajv2020({ allErrors: false });
 
 const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
   anyOf: [
@@ -238,8 +232,20 @@ const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransition
   ],
 });
 
-const validatePreparedShape = schemaCompiler.compile<JsonRecord>(preparedOperationSchema as object);
-const validateAuthorityShape = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema as object);
+const validatePreparedShape = schemaCompiler.compile<JsonRecord>(preparedOperationSchema);
+const validateAuthorityShape = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema);
+
+function isTaskSourceResourceTransitionAuthority(value: unknown): value is TaskSourceResourceTransitionAuthority {
+  return validateAuthorityShape(value);
+}
+
+function isValidatedPreparedOperation(value: unknown): value is JsonRecord {
+  return validatePreparedShape(value);
+}
+
+function isTaskSourceResourceTransitionReceipt(value: unknown): value is TaskSourceResourceTransitionReceipt {
+  return validateReceiptShape(value);
+}
 
 function reject(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -257,7 +263,10 @@ function checkedInput(input: TaskSourceResourceTransitionInput): CheckedTransiti
       input.before.ledgerVersion !== null,
     'TaskSource resource transition requires a complete Host before snapshot',
   );
-  reject(validateAuthorityShape(input.authority), 'TaskSource prepared authority shape invalid');
+  const authority: unknown = input.authority;
+
+  if (!isTaskSourceResourceTransitionAuthority(authority))
+    throw new Error('TaskSource prepared authority shape invalid');
 
   return {
     ...input,
@@ -267,7 +276,7 @@ function checkedInput(input: TaskSourceResourceTransitionInput): CheckedTransiti
       workVersion: input.before.workVersion!,
       ledgerVersion: input.before.ledgerVersion!,
     },
-    authority: input.authority as TaskSourceResourceTransitionAuthority,
+    authority,
   };
 }
 
@@ -554,9 +563,10 @@ function validateTerminalWorkWitness(
 }
 
 export function parseTaskSourceResourceTransitionReceipt(candidate: unknown): TaskSourceResourceTransitionReceipt {
-  reject(validateReceiptShape(candidate), 'TaskSource resource transition receipt schema invalid');
+  if (!isTaskSourceResourceTransitionReceipt(candidate))
+    throw new Error('TaskSource resource transition receipt schema invalid');
 
-  const receipt = candidate as TaskSourceResourceTransitionReceipt,
+  const receipt = candidate,
     request = validateTaskSourceBindingRequest(receipt.request),
     requested = taskSourceResourcePair(request.canonical_host_root, request),
     ticket = receipt.ticket;
@@ -667,11 +677,17 @@ export function validateJoinedPreparedTaskSourceOperation(
   const receipt = parseTaskSourceResourceTransitionReceipt(candidate);
   reject(typeof row.payload === 'string', 'joined prepared payload is missing');
   const parsed: unknown = JSON.parse(row.payload);
-  reject(validatePreparedShape(parsed), 'joined prepared operation schema invalid');
 
-  const operation = parsed as JsonRecord,
+  if (!isValidatedPreparedOperation(parsed)) throw new Error('joined prepared operation schema invalid');
+
+  const operation = parsed,
     request = validateTaskSourceBindingRequest(operation.request),
-    authority = operation.authority as TaskSourceResourceTransitionAuthority,
+    authorityCandidate: unknown = operation.authority;
+
+  if (!isTaskSourceResourceTransitionAuthority(authorityCandidate))
+    throw new Error('joined prepared operation schema invalid');
+
+  const authority = authorityCandidate,
     requestDigest = canonicalJsonDigest(request);
 
   reject(

@@ -59,7 +59,7 @@ function requireSynthesis(condition: unknown, message: string): asserts conditio
   if (!condition) throw new Error(`observed synthesis result: ${message}`);
 }
 
-function parseAccepted(bytes: Buffer, valid: (value: unknown) => boolean, label: string): Record<string, unknown> {
+function parseAccepted<T extends object>(bytes: Buffer, valid: (value: unknown) => value is T, label: string): T {
   let value: unknown;
 
   try {
@@ -71,6 +71,23 @@ function parseAccepted(bytes: Buffer, valid: (value: unknown) => boolean, label:
   requireSynthesis(valid(value) && isPlainRecord(value), `${label} schema is invalid`);
 
   return value;
+}
+
+function observedCitations(entries: unknown, field: 'source_refs' | 'evidence_refs'): readonly unknown[] {
+  if (entries === null || entries === undefined) return [];
+
+  requireSynthesis(Array.isArray(entries), 'synthesis evidence entries must be an array');
+
+  return entries.flatMap((entry: unknown): readonly unknown[] => {
+    requireSynthesis(isPlainRecord(entry), 'synthesis evidence entry is invalid');
+    const refs = entry[field];
+
+    if (refs === null || refs === undefined) return [];
+
+    requireSynthesis(Array.isArray(refs), 'synthesis evidence references must be an array');
+
+    return refs;
+  });
 }
 
 export interface ObservedSynthesisResultInput {
@@ -302,19 +319,8 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
 
-  const scope = parseAccepted(input.scopeBytes, validScope, 'accepted scope') as unknown as {
-    scope_id: string;
-    work_id: string;
-    source_revision: string;
-    ac_ids: readonly string[];
-    attribution: { thread_id: string };
-  };
-
-  const acceptance = parseAccepted(input.acceptanceBytes, validAcceptance, 'accepted acceptance') as unknown as {
-    scope: string;
-    source_revision: string;
-    ac_ids: readonly string[];
-  };
+  const scope = parseAccepted(input.scopeBytes, validScope, 'accepted scope');
+  const acceptance = parseAccepted(input.acceptanceBytes, validAcceptance, 'accepted acceptance');
 
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
@@ -367,11 +373,11 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   requireSynthesis(
     isPlainRecord(content) &&
       Object.keys(content).length === substantiveKeys.length &&
-      Object.keys(content).every((key) => substantiveKeys.includes(key as (typeof substantiveKeys)[number])) &&
+      substantiveKeys.every((key) => Object.hasOwn(content, key)) &&
       content.schema === 'VidaSynthesisObservationOutput/v1',
     'synthesis summary has unsupported or missing fields',
   );
-  const output = content as Record<string, unknown>;
+  const output = content;
   requireSynthesis(
     input.researchResults.length > 0 &&
       new Set(input.researchResults.map((result) => result.result_id)).size === input.researchResults.length &&
@@ -388,20 +394,16 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   const sourceRows = qualifiedResearchSourceCatalog(sourceCatalog.result_refs, input.researchResults);
 
   const cited = [
-    ...((output.findings as readonly { source_refs: readonly string[] }[] | undefined) ?? []).flatMap(
-      (entry) => entry.source_refs ?? [],
-    ),
-    ...((output.conflicts as readonly { source_refs: readonly string[] }[] | undefined) ?? []).flatMap(
-      (entry) => entry.source_refs ?? [],
-    ),
-    ...((output.options as readonly { evidence_refs: readonly string[] }[] | undefined) ?? []).flatMap(
-      (entry) => entry.evidence_refs ?? [],
-    ),
-    ...((output.recommendation as { evidence_refs: readonly string[] } | null)?.evidence_refs ?? []),
+    ...observedCitations(output.findings, 'source_refs'),
+    ...observedCitations(output.conflicts, 'source_refs'),
+    ...observedCitations(output.options, 'evidence_refs'),
+    ...observedCitations(output.recommendation == null ? [] : [output.recommendation], 'evidence_refs'),
   ];
 
   requireSynthesis(
-    cited.every((id) => {
+    cited.every((id): id is string => {
+      if (typeof id !== 'string') return false;
+
       try {
         resolveQualifiedResearchSource(sourceRows, id);
 
@@ -422,13 +424,11 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   );
   requireSynthesis(
     canonicalJsonDigest([...acIds].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))) ===
-      canonicalJsonDigest([...(scope.ac_ids as readonly string[])].sort()) &&
-      acIds.every(
-        (id) =>
-          typeof id === 'string' &&
-          input.researchResults.some(
-            (result) => result.ac_ids.includes(id) && result.source_refs.some((source) => source.claim.includes(id)),
-          ),
+      canonicalJsonDigest([...scope.ac_ids].sort()) &&
+      acIds.every((id) =>
+        input.researchResults.some(
+          (result) => result.ac_ids.includes(id) && result.source_refs.some((source) => source.claim.includes(id)),
+        ),
       ),
     'synthesis AC IDs must exactly match accepted scope and be source-backed',
   );

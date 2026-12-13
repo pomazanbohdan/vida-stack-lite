@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'bun:test';
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import {
   lstatSync,
   mkdtempSync,
@@ -35,6 +35,21 @@ function fixture() {
     index,
     loadFiles: async () => new Map([['instructions/owned.md', new Blob([bytes])]]),
   };
+}
+
+const resourceRequire = createRequire(import.meta.url);
+
+async function isolatedResourceModule() {
+  const modulePath = resourceRequire.resolve('../bin/standalone-resources.ts');
+
+  if (!resourceRequire.cache[modulePath]) throw new Error('Standalone resource module cache entry is unavailable');
+  const previous = await import('../bin/standalone-resources.ts');
+  delete resourceRequire.cache[modulePath];
+  const fresh = await import('../bin/standalone-resources.ts');
+
+  if (fresh === previous) throw new Error('Standalone resource module was not reloaded');
+
+  return fresh;
 }
 
 async function rejectedValue(promise: Promise<unknown>): Promise<unknown> {
@@ -207,9 +222,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
 
   try {
     try {
-      const isolated = (await import(
-        '../bin/standalone-resources.ts?identity-inspection-' + randomUUID()
-      )) as typeof import('../bin/standalone-resources.ts');
+      const isolated = await isolatedResourceModule();
 
       assert.strictEqual(await rejectedValue(isolated.materializeResources(identityFailure)), undefined);
       const stageName = readdirSync(identityFailure.cache).find((name) => name.startsWith('.pending-'));
@@ -291,9 +304,7 @@ test('readResource preserves primary and close failures after the native descrip
     }));
 
     try {
-      const isolated = (await import(
-        '../bin/standalone-resources.ts?read-close-' + randomUUID()
-      )) as typeof import('../bin/standalone-resources.ts');
+      const isolated = await isolatedResourceModule();
 
       let outcome: unknown;
       let rejected = false;
@@ -307,8 +318,11 @@ test('readResource preserves primary and close failures after the native descrip
 
       assert.equal(rejected, primaryFailure !== undefined || injectCloseFailure);
       assert.equal(closeAttempts, 1);
-      assert.notEqual(descriptor, undefined);
-      assert.throws(() => originalFsExports.fstatSync(descriptor as number));
+
+      const capturedDescriptor = descriptor;
+
+      if (capturedDescriptor === undefined) throw new Error('Expected readResource to capture its native descriptor');
+      assert.throws(() => originalFsExports.fstatSync(capturedDescriptor));
 
       return outcome;
     } finally {
@@ -324,11 +338,11 @@ test('readResource preserves primary and close failures after the native descrip
     const primary = new Error('injected resource read failure');
     const bodyAndClose = await readWithCloseFault({ error: primary });
     assert.ok(bodyAndClose instanceof AggregateError);
-    assert.deepEqual((bodyAndClose as AggregateError).errors, [primary, closeError]);
+    assert.deepEqual(bodyAndClose.errors, [primary, closeError]);
 
     const undefinedAndClose = await readWithCloseFault({ error: undefined });
     assert.ok(undefinedAndClose instanceof AggregateError);
-    assert.deepEqual((undefinedAndClose as AggregateError).errors, [undefined, closeError]);
+    assert.deepEqual(undefinedAndClose.errors, [undefined, closeError]);
 
     const closeOnly = await readWithCloseFault();
     assert.strictEqual(closeOnly, closeError);
@@ -372,9 +386,7 @@ test('indexed reads handle partial reads and refuse the wrong size before openin
       },
     }));
 
-    const isolated = (await import(
-      '../bin/standalone-resources.ts?indexed-reads-' + randomUUID()
-    )) as typeof import('../bin/standalone-resources.ts');
+    const isolated = await isolatedResourceModule();
 
     assert.equal(isolated.verifyResourceTree(value.cache, value.index), value.cache);
     assert.equal(opens, 1);

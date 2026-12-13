@@ -1,4 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import routingSchema from '../../schemas/execution-routing.schema.json' with { type: 'json' };
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
@@ -56,15 +56,19 @@ export interface ResolvedExecutionRoute {
 
 type RecordValue = Record<string, unknown>;
 
-type Selection = { route_id: string; tier: RouteTier; rule_key: string; route: RecordValue };
+interface ExecutionRouteDefinition extends Pick<
+  ResolvedExecutionRoute,
+  'workflow_ref' | 'teams_by_level' | 'completion_profile' | 'delivery_target'
+> {
+  readonly enabled: boolean;
+  readonly default_level: ExecutionLevel;
+}
 
-type CatalogComponent = { entry: RecordValue; ref: string };
+interface ExecutionRoutingDocument extends RecordValue {
+  readonly routes: Readonly<Record<string, ExecutionRouteDefinition | undefined>>;
+}
 
-type SchemaValidator = (value: unknown) => boolean;
-
-type AjvConstructor = new (options: Record<string, unknown>) => { compile(schema: object): ValidateFunction };
-
-const Ajv = Ajv2020 as unknown as AjvConstructor;
+type Selection = { route_id: string; tier: RouteTier; rule_key: string; route: ExecutionRouteDefinition };
 
 const INTENTS = new Set([
   'information_research',
@@ -74,9 +78,17 @@ const INTENTS = new Set([
   'task_execution',
 ]);
 
-const LEVELS = new Set<ExecutionLevel>(['compact', 'standard', 'extended']);
-const EFFECTS = new Set<EffectClass>(['read', 'source_write', 'test_execute', 'delivery_prepare', 'delivery_execute']);
-let routingValidator: SchemaValidator | undefined;
+const LEVELS: ReadonlySet<unknown> = new Set<ExecutionLevel>(['compact', 'standard', 'extended']);
+
+const EFFECTS: ReadonlySet<unknown> = new Set<EffectClass>([
+  'read',
+  'source_write',
+  'test_execute',
+  'delivery_prepare',
+  'delivery_execute',
+]);
+
+let routingValidator: ValidateFunction<ExecutionRoutingDocument> | undefined;
 
 function refuse(message: string): never {
   throw new RuntimeConfigError(message);
@@ -88,11 +100,10 @@ function record(value: unknown, label: string): RecordValue {
   return value;
 }
 
-function compiledRoutingValidator(): SchemaValidator {
-  if (routingValidator === undefined)
-    routingValidator = new Ajv({ strict: true, allErrors: true }).compile(routingSchema) as SchemaValidator;
-
-  return routingValidator;
+function compiledRoutingValidator(): ValidateFunction<ExecutionRoutingDocument> {
+  return (routingValidator ??= new Ajv2020({ strict: true, allErrors: true }).compile<ExecutionRoutingDocument>(
+    routingSchema,
+  ));
 }
 
 function assertKnownRoutingFields(input: RecordValue): void {
@@ -141,7 +152,7 @@ function assertRequestedRoute(input: RecordValue): void {
 }
 
 function assertRequestedLevel(input: RecordValue): void {
-  if (input.requested_level !== undefined && !LEVELS.has(input.requested_level as ExecutionLevel))
+  if (input.requested_level !== undefined && !LEVELS.has(input.requested_level))
     refuse('Requested execution level is invalid.');
 }
 
@@ -197,7 +208,7 @@ function knownKinds(catalog: ExecutionCatalog): Set<string> {
   return new Set(Object.keys(types));
 }
 
-function routingDocument(catalog: ExecutionCatalog): RecordValue {
+function routingDocument(catalog: ExecutionCatalog): ExecutionRoutingDocument {
   const routing = record(catalog.routing, 'Execution routing');
 
   if (!compiledRoutingValidator()(routing)) refuse('Execution routing document does not match its strict schema.');
@@ -207,12 +218,14 @@ function routingDocument(catalog: ExecutionCatalog): RecordValue {
 
 type RouteCandidate = { route_id: unknown; tier: RouteTier; rule_key: string };
 
-function explicitRouteSelection(routes: RecordValue, routeId: string): Selection {
+function explicitRouteSelection(routes: ExecutionRoutingDocument['routes'], routeId: string): Selection {
   const route = routes[routeId];
 
   if (route === undefined) refuse('Requested route does not exist.');
 
-  return { route_id: routeId, tier: 'explicit', rule_key: routeId, route: record(route, 'Selected route') };
+  if (!isPlainRecord(route)) refuse('Selected route must be a plain object.');
+
+  return { route_id: routeId, tier: 'explicit', rule_key: routeId, route };
 }
 
 function routeCandidates(routing: RecordValue, productId: string, kind: string): readonly RouteCandidate[] {
@@ -230,7 +243,10 @@ function routeCandidates(routing: RecordValue, productId: string, kind: string):
   ];
 }
 
-function candidateSelection(routes: RecordValue, candidate: RouteCandidate): Selection | undefined {
+function candidateSelection(
+  routes: ExecutionRoutingDocument['routes'],
+  candidate: RouteCandidate,
+): Selection | undefined {
   if (candidate.route_id === undefined) return undefined;
 
   if (typeof candidate.route_id !== 'string') refuse('Route rule target is invalid.');
@@ -238,16 +254,25 @@ function candidateSelection(routes: RecordValue, candidate: RouteCandidate): Sel
 
   if (route === undefined) refuse('Route rule target does not exist.');
 
+  if (!isPlainRecord(route)) refuse('Selected route must be a plain object.');
+
   return {
     route_id: candidate.route_id,
     tier: candidate.tier,
     rule_key: candidate.rule_key,
-    route: record(route, 'Selected route'),
+    route,
   };
 }
 
-function selectRouteTier(routing: RecordValue, productId: string, kind: string, explicitId?: string): Selection {
-  const routes = record(routing.routes, 'Route definitions');
+function selectRouteTier(
+  routing: ExecutionRoutingDocument,
+  productId: string,
+  kind: string,
+  explicitId?: string,
+): Selection {
+  const routes = routing.routes;
+
+  if (!isPlainRecord(routes)) refuse('Route definitions must be a plain object.');
 
   if (explicitId !== undefined) return explicitRouteSelection(routes, explicitId);
 
@@ -260,23 +285,29 @@ function selectRouteTier(routing: RecordValue, productId: string, kind: string, 
   refuse('No execution route is configured for this product and work kind.');
 }
 
-function component(catalog: ExecutionCatalog, ref: unknown, kind: string): CatalogComponent {
+const componentSections = {
+  role: 'roles',
+  profile: 'profiles',
+  task: 'tasks',
+  team: 'teams',
+  workflow: 'workflows',
+} as const;
+
+function component(catalog: ExecutionCatalog, ref: unknown, kind: keyof typeof componentSections): RecordValue {
   if (typeof ref !== 'string' || (!ref.startsWith('package:') && !ref.startsWith('custom:')))
     refuse('Route contains a malformed component reference.');
   const match = /^(package|custom):(role|profile|task|team|workflow)\/([a-z0-9][a-z0-9._-]{0,79})$/.exec(ref);
 
-  if (!match || match[2] !== kind || catalog.enabled[ref] !== true)
+  const componentId = match?.[3];
+
+  if (componentId === undefined || match?.[2] !== kind || catalog.enabled[ref] !== true)
     refuse('Route target is missing, disabled, or has the wrong class.');
-  const origin = match[1] as 'package' | 'custom';
 
-  const plural = { role: 'roles', profile: 'profiles', task: 'tasks', team: 'teams', workflow: 'workflows' }[
-    kind
-  ]! as keyof typeof catalog.components.package;
-
-  const doc = record(catalog.components[origin][plural], 'Catalog component');
+  const origin = ref.startsWith('package:') ? 'package' : 'custom';
+  const doc = record(catalog.components[origin][componentSections[kind]], 'Catalog component');
   const entries = record(doc.entries, 'Catalog entries');
 
-  return { entry: record(entries[match[3]!], 'Selected catalog entry'), ref };
+  return record(entries[componentId], 'Selected catalog entry');
 }
 
 function scopeAllows(entry: RecordValue, productId: string): boolean {
@@ -290,20 +321,24 @@ function assertScoped(entry: RecordValue, productId: string): void {
 }
 
 function routeTeamSelection(
-  route: RecordValue,
+  route: ExecutionRouteDefinition,
   catalog: ExecutionCatalog,
   productId: string,
   requestedLevel?: ExecutionLevel,
 ): { level: ExecutionLevel; teamRef: QualifiedComponentRef; team: RecordValue } {
-  const teamsByLevel = record(route.teams_by_level, 'Route team map');
-  const defaultLevel = route.default_level as ExecutionLevel;
+  const teamsByLevel = route.teams_by_level;
+  const defaultLevel = route.default_level;
+
+  if (!isPlainRecord(teamsByLevel)) refuse('Route team map must be a plain object.');
 
   if (!Object.hasOwn(teamsByLevel, defaultLevel)) refuse('Route default level has no team mapping.');
   const level = requestedLevel ?? defaultLevel;
 
   if (!Object.hasOwn(teamsByLevel, level)) refuse('Selected route has no team for the requested level.');
-  const teamRef = teamsByLevel[level] as QualifiedComponentRef;
-  const team = component(catalog, teamRef, 'team').entry;
+  const teamRef = teamsByLevel[level];
+
+  if (teamRef === undefined) refuse('Route contains a malformed component reference.');
+  const team = component(catalog, teamRef, 'team');
   assertScoped(team, productId);
 
   if (team.level !== level) refuse('Selected team class does not match the route level.');
@@ -323,7 +358,7 @@ function assertTeamAllowed(team: RecordValue, productId: string, kind: string): 
 }
 
 function assertRouteTarget(
-  route: RecordValue,
+  route: ExecutionRouteDefinition,
   routeId: string,
   catalog: ExecutionCatalog,
   productId: string,
@@ -331,8 +366,8 @@ function assertRouteTarget(
   requestedLevel?: ExecutionLevel,
 ): { level: ExecutionLevel; teamRef: QualifiedComponentRef; workflowRef: QualifiedComponentRef; digest: string } {
   if (route.enabled !== true) refuse('Selected execution route is disabled.');
-  const workflowRef = route.workflow_ref as QualifiedComponentRef;
-  const workflow = component(catalog, workflowRef, 'workflow').entry;
+  const workflowRef = route.workflow_ref;
+  const workflow = component(catalog, workflowRef, 'workflow');
   assertScoped(workflow, productId);
   const selection = routeTeamSelection(route, catalog, productId, requestedLevel);
   assertTeamAllowed(selection.team, productId, kind);
@@ -360,9 +395,9 @@ function assertTeamAssignments(
 
     for (const assignmentValue of stage.assignments) {
       const assignment = record(assignmentValue, 'Workflow assignment');
-      const taskRef = assignment.task as string;
-      const roleRef = assignment.role as string;
-      const profileRef = assignment.profile as string;
+      const { task: taskRef, role: roleRef, profile: profileRef } = assignment;
+
+      if (typeof taskRef !== 'string') refuse('Team task binding must be a plain object.');
       const binding = record(assignments[taskRef], 'Team task binding');
 
       if (binding.role !== roleRef || binding.profile !== profileRef)
@@ -374,15 +409,15 @@ function assertTeamAssignments(
 
 function assertClassEffect(
   taskRef: string,
-  roleRef: string,
-  profileRef: string,
+  roleRef: unknown,
+  profileRef: unknown,
   stageKind: unknown,
   catalog: ExecutionCatalog,
   productId: string,
 ): void {
-  const task = component(catalog, taskRef, 'task').entry;
-  const role = component(catalog, roleRef, 'role').entry;
-  const profile = component(catalog, profileRef, 'profile').entry;
+  const task = component(catalog, taskRef, 'task');
+  const role = component(catalog, roleRef, 'role');
+  const profile = component(catalog, profileRef, 'profile');
   assertScoped(task, productId);
   assertScoped(role, productId);
   assertScoped(profile, productId);
@@ -408,7 +443,7 @@ function assertClassEffect(
   if (!Array.isArray(required) || !Array.isArray(allowed)) refuse('Task effect contract is malformed.');
 
   for (const effect of required)
-    if (!EFFECTS.has(effect as EffectClass) || !allowed.includes(effect))
+    if (!EFFECTS.has(effect) || !allowed.includes(effect))
       refuse('Workflow role does not allow a required task effect.');
 }
 
@@ -425,7 +460,7 @@ function assertMultiProductScope(selections: readonly Selection[], productIds: r
 
 function resolvedProduct(
   input: ValidatedRoutingInput,
-  routing: RecordValue,
+  routing: ExecutionRoutingDocument,
   productId: string,
 ): { selection: Selection; target: ReturnType<typeof assertRouteTarget> } {
   const selection = selectRouteTier(routing, productId, input.canonical_kind, input.requested_route_id);
@@ -468,13 +503,13 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
     canonical_kind: inputValue.canonical_kind,
     route_digest: primary.target.digest,
     workflow_ref: primary.target.workflowRef,
-    teams_by_level: route.teams_by_level as Record<string, QualifiedComponentRef>,
+    teams_by_level: route.teams_by_level,
     level: primary.target.level,
     team_ref: primary.target.teamRef,
-    completion_profile: route.completion_profile as CompletionProfile,
+    completion_profile: route.completion_profile,
   };
 
-  if (route.delivery_target !== undefined) Object.assign(result, { delivery_target: route.delivery_target as string });
+  if (route.delivery_target !== undefined) Object.assign(result, { delivery_target: route.delivery_target });
 
   const completed: ResolvedExecutionRoute = Object.assign(result, {
     per_product: selected.map(({ selection, target }, index) => ({
@@ -487,5 +522,5 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
     })),
   });
 
-  return freezeJsonValue(completed) as ResolvedExecutionRoute;
+  return freezeJsonValue(completed);
 }

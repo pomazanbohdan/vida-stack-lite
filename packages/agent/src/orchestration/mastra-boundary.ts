@@ -23,6 +23,7 @@ import {
   type WorkflowDefinition,
   type WorkflowStage,
 } from '../config/runtime-config.js';
+import { getWorkItemType } from '../work-items/catalog.js';
 import {
   assertCanonicalJsonValue,
   canonicalJsonDigest,
@@ -380,17 +381,8 @@ export interface DeliveryReceiptInput {
   readonly evidence_refs: readonly string[];
 }
 
-const emptyAction = (): void => undefined;
-
-function assert(condition: unknown, message: string): void {
-  const actions: readonly (() => void)[] = [
-    emptyAction,
-    () => {
-      throw new Error(message);
-    },
-  ];
-
-  actions[Number(!condition)]!();
+function assert(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
 }
 
 function allChecksPass(checks: readonly (() => boolean)[]): boolean {
@@ -398,35 +390,39 @@ function allChecksPass(checks: readonly (() => boolean)[]): boolean {
 }
 
 function definedValue<T>(defaultValue: T, candidate: T | null | undefined): T {
-  const hasValue = [candidate !== undefined, candidate !== null].every(Boolean);
-
-  return [defaultValue, candidate][Number(hasValue)] as T;
+  return candidate ?? defaultValue;
 }
 
-function nonEmptyStringValue(value: unknown): boolean {
-  const actions: readonly (() => boolean)[] = [() => false, () => Boolean((value as string).trim())];
-
-  return actions[Number(typeof value === 'string')]!();
+function nonEmptyStringValue(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
 function listLengthIsValid(values: readonly unknown[], allowEmpty: boolean): boolean {
   return [values.length > 0, true][Number(allowEmpty)]!;
 }
 
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function readonlyArrayIsValid(value: readonly (string | ValidationReceipt)[]): boolean {
+  return Array.isArray(value);
+}
+
 function artifactId(value: unknown, label: string): string {
   assert(typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(value), label + ' is invalid');
 
-  return value as string;
+  return value;
 }
 
 function nonEmpty(value: unknown, label: string): string {
   assert(nonEmptyStringValue(value), label + ' is required');
 
-  return value as string;
+  return value;
 }
 
 function nonEmptyList(values: readonly string[], label: string, allowEmpty: boolean): readonly string[] {
-  assert(Array.isArray(values), label + ' must contain non-empty values');
+  assert(readonlyArrayIsValid(values), label + ' must contain non-empty values');
   assert(listLengthIsValid(values, allowEmpty), label + ' must contain non-empty values');
   assert(values.every(nonEmptyStringValue), label + ' must contain non-empty values');
   assert(new Set(values).size === values.length, label + ' contains duplicates');
@@ -446,23 +442,22 @@ const packetSensitivePattern =
 
 function packetText(value: unknown, label: string, maximum = 4096): string {
   assert(
-    typeof value === 'string' && value.trim() && value.length <= maximum && !/\p{Cc}/u.test(value),
+    typeof value === 'string' && Boolean(value.trim()) && value.length <= maximum && !/\p{Cc}/u.test(value),
     label + ' is invalid',
   );
-  assert(!packetSensitivePattern.test(value as string), label + ' contains sensitive material');
+  assert(!packetSensitivePattern.test(value), label + ' contains sensitive material');
 
-  return value as string;
+  return value;
 }
 
 function packetTextList(values: unknown, label: string, allowEmpty = true, maximum = 4096): readonly string[] {
-  assert(Array.isArray(values), label + ' must be an array');
-  const list = values as readonly unknown[];
-  assert(listLengthIsValid(list, allowEmpty), label + ' must contain non-empty values');
+  assert(isUnknownArray(values), label + ' must be an array');
+  assert(listLengthIsValid(values, allowEmpty), label + ' must contain non-empty values');
   assert(
-    Array.from({ length: list.length }, (_, index) => index).every((index) => Object.hasOwn(list, index)),
+    Array.from({ length: values.length }, (_, index) => index).every((index) => Object.hasOwn(values, index)),
     label + ' contains sparse holes',
   );
-  const result = list.map((value, index) => packetText(value, label + '[' + index + ']', maximum));
+  const result = values.map((value, index) => packetText(value, label + '[' + index + ']', maximum));
   assert(new Set(result).size === result.length, label + ' contains duplicates');
 
   return result;
@@ -485,58 +480,51 @@ const MAX_DIAGNOSTIC_INPUT_BYTES = 4 * 1024 * 1024;
 function diagnosticRedactionFields(config: AgentRuntimeConfig): readonly string[] {
   const cached = diagnosticRedactionFieldCache.get(config);
 
-  const actions: readonly (() => readonly string[])[] = [
-    () => {
-      const fields = Object.freeze(
-        [
-          'credential',
-          'password',
-          'passphrase',
-          'secret',
-          'token',
-          'apikey',
-          'authorization',
-          'cookie',
-          'accesstoken',
-          'refreshtoken',
-          'clientsecret',
-          'privatekey',
-          'xamzsignature',
-          'xamzcredential',
-          'xamzsecuritytoken',
-          'oauth',
-          'oauthcode',
-          'code',
-          'sig',
-          'signature',
-          'jwt',
-          'saml',
-          'samlresponse',
-          'session',
-          'sessionid',
-          'state',
-          ...config.observability.redact_fields,
-        ].flatMap((field) => {
-          const normalized = field.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  if (cached !== undefined) return cached;
 
-          return normalized ? [normalized] : [];
-        }),
-      );
+  const fields = Object.freeze(
+    [
+      'credential',
+      'password',
+      'passphrase',
+      'secret',
+      'token',
+      'apikey',
+      'authorization',
+      'cookie',
+      'accesstoken',
+      'refreshtoken',
+      'clientsecret',
+      'privatekey',
+      'xamzsignature',
+      'xamzcredential',
+      'xamzsecuritytoken',
+      'oauth',
+      'oauthcode',
+      'code',
+      'sig',
+      'signature',
+      'jwt',
+      'saml',
+      'samlresponse',
+      'session',
+      'sessionid',
+      'state',
+      ...config.observability.redact_fields,
+    ].flatMap((field) => {
+      const normalized = field.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
-      diagnosticRedactionFieldCache.set(config, fields);
+      return normalized ? [normalized] : [];
+    }),
+  );
 
-      return fields;
-    },
-    () => cached as readonly string[],
-  ];
+  diagnosticRedactionFieldCache.set(config, fields);
 
-  return actions[Number(cached !== undefined)]!();
+  return fields;
 }
 
 function optionalText(value: string | undefined): string {
-  const hasValue = [value !== undefined, value !== null].every(Boolean);
-
-  return ['', value][Number(hasValue)] as string;
+  return value ?? '';
 }
 
 function redactDiagnosticAssignment(
@@ -645,15 +633,14 @@ function validatePacketDigest(packet: DevelopmentTaskPacket): void {
 const researchArtifacts = new Set(['ResearchResult/v1', 'ResearchSynthesis/v1']);
 
 function validatePacketDiagnostics(config: AgentRuntimeConfig, value: unknown, requireSanitized: boolean): void {
-  assert(Array.isArray(value), 'packet diagnostics must be an array');
-  const diagnostics = value as readonly unknown[];
+  assert(isUnknownArray(value), 'packet diagnostics must be an array');
   assert(
-    Array.from({ length: diagnostics.length }, (_, index) => index).every((index) => Object.hasOwn(diagnostics, index)),
+    Array.from({ length: value.length }, (_, index) => index).every((index) => Object.hasOwn(value, index)),
     'packet diagnostics contain sparse holes',
   );
-  diagnostics.forEach((item, index) => {
+  value.forEach((item, index) => {
     assert(isPlainRecord(item), 'packet diagnostic ' + index + ' is invalid');
-    const diagnostic = item as Record<string, unknown>;
+    const diagnostic = item;
     assert(
       new Set(Object.keys(diagnostic)).size === 3 &&
         ['error_class', 'log_ref', 'message'].every((key) => Object.hasOwn(diagnostic, key)),
@@ -661,8 +648,8 @@ function validatePacketDiagnostics(config: AgentRuntimeConfig, value: unknown, r
     );
     artifactId(diagnostic.error_class, 'diagnostic error class');
     logReference(config, diagnostic.log_ref, 'diagnostic log reference');
-    const message = diagnostic.message as string;
-    assert(typeof message === 'string' && message.trim(), 'packet diagnostic message is invalid');
+    const message = diagnostic.message;
+    assert(typeof message === 'string' && Boolean(message.trim()), 'packet diagnostic message is invalid');
     const sanitized = sanitizeDiagnostic(config, message);
     assert(!requireSanitized || diagnostic.message === sanitized, 'packet diagnostic message is not sanitized');
   });
@@ -730,8 +717,8 @@ function packetWorkItem(
   config: AgentRuntimeConfig,
   input: DevelopmentTaskPacketInput,
 ): Omit<WorkItemSelection, 'team'> {
-  assert(isPlainRecord(input.work_item), 'packet work item selection is required');
-  const workItem = input.work_item as Record<string, unknown>;
+  const workItem = input.work_item;
+  assert(isPlainRecord(workItem), 'packet work item selection is required');
   const keys = ['kind', 'intent', 'project', 'risk_flags', 'labels'];
   assert(
     Object.keys(workItem).length === keys.length && keys.every((key) => Object.hasOwn(workItem, key)),
@@ -742,21 +729,24 @@ function packetWorkItem(
   const project = packetText(workItem.project, 'packet work item project', 128);
   const riskFlags = packetTextList(workItem.risk_flags, 'packet work item risk flags');
   const labels = packetTextList(workItem.labels, 'packet work item labels');
-  assert(
-    ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(kind),
-    'packet work item kind is invalid',
-  );
-  assert(
-    ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(
-      intent,
-    ),
-    'packet work item intent is invalid',
-  );
+  const workItemType = getWorkItemType(kind);
+  assert(workItemType !== undefined && workItemType.kind === kind, 'packet work item kind is invalid');
+
+  const flowIntents: readonly WorkItemSelection['intent'][] = [
+    'information_research',
+    'implementation_new',
+    'implementation_change',
+    'bug_fix',
+    'task_execution',
+  ];
+
+  const flowIntent = flowIntents.find((candidate) => candidate === intent);
+  assert(flowIntent !== undefined, 'packet work item intent is invalid');
 
   const selection = {
     team: input.team_id,
-    kind: kind as WorkItemSelection['kind'],
-    intent: intent as WorkItemSelection['intent'],
+    kind: workItemType.kind,
+    intent: flowIntent,
     project,
     risk_flags: riskFlags,
     labels,
@@ -905,7 +895,7 @@ function validateFailureArtifact(config: AgentRuntimeConfig, failure: FailureArt
   assert(typeof failure.retryable === 'boolean', 'failure retryable flag is invalid');
   packetText(failure.next_route, 'failure next route', 256);
   assert(
-    typeof failure.sanitized_message === 'string' && failure.sanitized_message.trim(),
+    typeof failure.sanitized_message === 'string' && Boolean(failure.sanitized_message.trim()),
     'failure sanitized message is invalid',
   );
   assert(
@@ -1008,21 +998,13 @@ export function retryDevelopmentTaskPacket(
       ...previous.diagnostics,
       {
         error_class: failure.error_class,
-        log_ref: failure.log_refs[0] as string,
+        log_ref: logReference(config, failure.log_refs[0], 'diagnostic log reference'),
         message: failure.sanitized_message,
       },
     ],
     failed_approaches: [...previous.failed_approaches, failure.failed_approach_fingerprint],
     prohibited_patterns: [...new Set([...previous.prohibited_patterns, failure.failed_approach_fingerprint])],
   });
-}
-
-function stageTargetIsValid(
-  teamEnabled: boolean,
-  workflow: WorkflowDefinition | undefined,
-  stage: WorkflowStage | undefined,
-): boolean {
-  return allChecksPass([() => teamEnabled, () => Boolean(workflow), () => stage?.kind === 'develop']);
 }
 
 function sourceWriterIsConfigured(config: AgentRuntimeConfig, stage: WorkflowStage): boolean {
@@ -1045,16 +1027,15 @@ export function validateDevelopmentStagePacket(
   const workflow = config.workflows[packet.workflow_id];
   const stage = workflow?.stages.find((candidate) => candidate.id === stageId);
   assert(
-    stageTargetIsValid(Boolean(config.teams[packet.team_id]?.enabled), workflow, stage),
+    Boolean(config.teams[packet.team_id]?.enabled) && stage?.kind === 'develop',
     'development stage packet target is invalid',
   );
-  const validStage = stage as WorkflowStage;
   assert(
-    validStage.consumes.includes('DevelopmentTaskPacket/v1'),
+    stage.consumes.includes('DevelopmentTaskPacket/v1'),
     'development stage does not consume DevelopmentTaskPacket/v1',
   );
   assert(
-    sourceWriterIsConfigured(config, validStage),
+    sourceWriterIsConfigured(config, stage),
     'development stage packet target is not the configured source writer',
   );
 
@@ -1408,7 +1389,7 @@ export function prepareDeliveryInstruction(
       .flatMap((stage) => stage.assignments.map((assignment) => assignment.role)),
   );
 
-  assert(Array.isArray(validationReceipts), 'delivery validation receipts are invalid');
+  assert(readonlyArrayIsValid(validationReceipts), 'delivery validation receipts are invalid');
   const seenValidatorRoles = new Set<string>();
   validationReceipts.forEach((receipt) => {
     validateValidationReceipt(config, receipt, packet, input.implementation_fingerprint, evidenceAuthority);
@@ -1876,13 +1857,11 @@ function selectConfiguredWorkflow(
   teamId: string,
   team: NonNullable<AgentRuntimeConfig['teams'][string]>,
   workItem: Omit<WorkItemSelection, 'team'> | undefined,
-): { workflow_id: string; workflow: WorkflowDefinition | undefined } {
-  const actions: readonly (() => { workflow_id: string; workflow: WorkflowDefinition | undefined })[] = [
-    () => ({ workflow_id: team.default_workflow, workflow: config.workflows[team.default_workflow] }),
-    () => selectWorkflow(config, { team: teamId, ...(workItem as Omit<WorkItemSelection, 'team'>) }),
-  ];
+) {
+  if (workItem === undefined)
+    return { workflow_id: team.default_workflow, workflow: config.workflows[team.default_workflow] };
 
-  return actions[Number(Boolean(workItem))]!();
+  return selectWorkflow(config, { team: teamId, ...workItem });
 }
 
 const externalToolNames = new Set(['web.search']);
@@ -1968,19 +1947,18 @@ export function createConfiguredMastra(
   const policy = config.orchestration.mastra;
   const teamId = definedValue('default-development', request.team_id);
   const team = config.teams[teamId];
-  assert(Boolean(team?.enabled), 'development team is unavailable: ' + teamId);
-  const selected = selectConfiguredWorkflow(config, teamId, team!, request.work_item);
+  assert(team?.enabled === true, 'development team is unavailable: ' + teamId);
+  const selected = selectConfiguredWorkflow(config, teamId, team, request.work_item);
   assert(Boolean(selected.workflow), 'team default workflow is unavailable');
   const compiled = compileDevelopmentWorkflow(config, teamId, selected.workflow_id, request.work_item?.risk_flags);
   const firstAssignment = compiled.waves[0]?.[0]?.assignments[0];
   const selectedProfileId = definedValue(policy.default_profile, firstAssignment?.profile);
-  const profile = config.agents.profiles[selectedProfileId] as AgentRoleProfile | undefined;
-  assert(Boolean(profile), 'agent role profile is not registered: ' + selectedProfileId);
-  const selectedProfile = profile as AgentRoleProfile;
+  const profile = config.agents.profiles[selectedProfileId];
+  assert(profile !== undefined && profile !== null, 'agent role profile is not registered: ' + selectedProfileId);
 
   const profileEgress = definedValue<readonly string[]>(
     [],
-    config.agents.egress_policies[selectedProfile.egress_policy]?.allowed_hosts,
+    config.agents.egress_policies[profile.egress_policy]?.allowed_hosts,
   );
 
   const egressAllowlist = Object.freeze(profileEgress.filter((host) => policy.egress_allowlist.includes(host)));
@@ -1988,7 +1966,7 @@ export function createConfiguredMastra(
 
   const profileTools = definedValue<readonly string[]>(
     [],
-    config.agents.tool_policies[selectedProfile.tools_policy]?.allowed_tools,
+    config.agents.tool_policies[profile.tools_policy]?.allowed_tools,
   );
 
   const allowedTools = new Set(
@@ -2004,19 +1982,11 @@ export function createConfiguredMastra(
   });
 
   return {
-    ...createMastraForValidatedProfile(
-      selectedProfile,
-      hooks,
-      selected.workflow_id,
-      config,
-      repositoryRoot,
-      teamId,
-      execution,
-    ),
+    ...createMastraForValidatedProfile(profile, hooks, selected.workflow_id, config, repositoryRoot, teamId, execution),
     teamId,
     profileId: selectedProfileId,
-    model: selectedProfile.model,
-    reasoning: selectedProfile.reasoning,
+    model: profile.model,
+    reasoning: profile.reasoning,
     workflowAllowlist: policy.workflow_allowlist,
     toolAllowlist: Object.freeze([...allowedTools]),
     egressAllowlist,

@@ -55,21 +55,11 @@ class SystemClock implements RuntimeClock {
 }
 
 const systemClock: RuntimeClock = Object.freeze(new SystemClock());
-const emptyText = Array.prototype.toString.bind([]) as () => string;
+const emptyText = (): string => Array.prototype.toString.call([]);
 let callSequence = 0n;
 
 function isObjectLike(error: unknown): boolean {
   return ['object', 'function'].includes(typeof error);
-}
-
-function defined<T>(values: readonly (T | undefined)[]): T {
-  return values.find((value): value is T => value !== undefined) as T;
-}
-
-function reject(conditions: readonly boolean[], message: string): void {
-  conditions.filter(Boolean).forEach(() => {
-    throw new Error(message);
-  });
 }
 
 function nextCallId(): string {
@@ -95,16 +85,16 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
   const objectLike = isObjectLike(error);
 
   const read = (): string => {
-    const descriptor = Object.getOwnPropertyDescriptor(error as object, property);
-    const emptyDescriptor = Object.create(null) as object;
-    const descriptorObject = defined<object>([descriptor, emptyDescriptor]);
+    const descriptorTarget: object | null =
+      typeof error === 'object' && error !== null ? error : typeof error === 'function' ? error : null;
 
-    const valid = [
-      Object.hasOwn(descriptorObject, 'value'),
-      typeof (descriptorObject as { value?: unknown }).value === 'string',
-    ].every(Boolean);
+    if (descriptorTarget === null) return emptyText();
+    const descriptor = Object.getOwnPropertyDescriptor(descriptorTarget, property);
 
-    const text = [emptyText(), (descriptorObject as { value: string }).value][Number(valid)]!;
+    const descriptorValue: unknown =
+      descriptor !== undefined && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+
+    const text = typeof descriptorValue === 'string' ? descriptorValue : emptyText();
 
     return text.slice(0, 256).toLowerCase();
   };
@@ -113,7 +103,9 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
 }
 
 async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
-  const text = (): Promise<string> => Promise.resolve((error as string).slice(0, 256).toLowerCase());
+  const text = (): Promise<string> =>
+    Promise.resolve(typeof error === 'string' ? error.slice(0, 256).toLowerCase() : emptyText());
+
   const message = await [() => safeStringProperty(error, 'message'), text][Number(typeof error === 'string')]!();
   const code = await safeStringProperty(error, 'code');
   const details = `${code} ${message}`;
@@ -128,7 +120,7 @@ async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
 
   const match = rules.find(([, terms]) => terms.some((term) => details.includes(term)));
 
-  return defined([match?.[0], 'UNEXPECTED_ERROR' as const]);
+  return match?.[0] ?? 'UNEXPECTED_ERROR';
 }
 
 function elapsedMilliseconds(elapsedNs: bigint): number {
@@ -166,13 +158,21 @@ async function finish(
   clock: RuntimeClock,
 ): Promise<void> {
   const ended = await readClock(clock);
-  const clockError = defined([started.error, ended.error]);
+  const clockError = started.error ?? ended.error;
   const regressed = ended.value < started.value;
   const invalidElapsed = [clockError !== undefined, regressed].some(Boolean);
   const elapsedNs = [() => ended.value - started.value, () => 0n][Number(invalidElapsed)]!();
   const elapsedMs = elapsedMilliseconds(elapsedNs);
   const optimizationRequired = [!regressed, elapsedMs >= thresholdMs].every(Boolean);
-  const errorClock = defined([clockError, 'CLOCK_REGRESSION' as const]);
+  const errorClock = clockError ?? 'CLOCK_REGRESSION';
+  const details: { optimization_reason?: string; clock_error?: typeof errorClock } = {};
+
+  if (optimizationRequired) details.optimization_reason = optimizationReason;
+
+  if (clockError !== undefined || regressed) {
+    details.optimization_reason = 'monotonic clock error';
+    details.clock_error = errorClock;
+  }
 
   const event: RuntimeTimingEvent = {
     schema: 'RuntimeTiming/v1',
@@ -185,18 +185,11 @@ async function finish(
     threshold_ms: thresholdMs,
     within_budget: [!optimizationRequired, clockError === undefined, !regressed].every(Boolean),
     optimization_required: optimizationRequired,
-    ...Object.fromEntries([['optimization_reason', optimizationReason]].filter(() => optimizationRequired)),
-    ...Object.fromEntries(
-      [
-        ['optimization_reason', 'monotonic clock error'],
-        ['clock_error', errorClock],
-      ].filter(() => [clockError !== undefined, regressed].some(Boolean)),
-    ),
+    ...details,
     outcome,
-    ...Object.fromEntries([['error_code', await errorCode(failure)]].filter(() => outcome === 'error')),
-  } as RuntimeTimingEvent;
+  };
 
-  emit(sink, event);
+  emit(sink, outcome === 'error' ? { ...event, error_code: await errorCode(failure) } : event);
 }
 
 export function defaultRuntimeClock(): RuntimeClock {
@@ -212,13 +205,13 @@ export async function invokeTimed<T>(
   action: () => T | Promise<T>,
   options: RuntimeTimingOptions = {},
 ): Promise<T> {
-  const clock = defined([options.clock, systemClock]);
-  const sink = defined([options.sink, defaultSink()]);
-  const thresholdMs = defined([options.thresholdMs, RUNTIME_TIMING_THRESHOLD_MS]);
-  const finiteThreshold = Number.isFinite(thresholdMs);
-  const safeThreshold = [0, thresholdMs][Number(finiteThreshold)]!;
-  reject([!finiteThreshold, safeThreshold <= 0], 'runtime timing threshold must be positive');
-  const optimizationReason = defined([options.optimizationReason, `runtime call exceeded ${thresholdMs}ms`]);
+  const clock = options.clock ?? systemClock;
+  const sink = options.sink ?? defaultSink();
+  const thresholdMs = options.thresholdMs === undefined ? RUNTIME_TIMING_THRESHOLD_MS : options.thresholdMs;
+
+  if (!Number.isFinite(thresholdMs) || thresholdMs <= 0) throw new Error('runtime timing threshold must be positive');
+
+  const optimizationReason = options.optimizationReason ?? `runtime call exceeded ${thresholdMs}ms`;
   const callId = nextCallId();
   const started = await readClock(clock);
 

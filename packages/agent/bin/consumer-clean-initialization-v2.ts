@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import schema from '../schemas/consumer-clean-initialization-operation.v2.schema.json' with { type: 'json' };
 import { canonicalJsonImageWithNodeLimit } from '../src/contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../src/contracts/public-ingress.js';
@@ -67,11 +66,7 @@ export interface ConsumerCleanInitializationOperationV2 {
   readonly binding: string;
 }
 
-type AjvConstructor = new (options: Record<string, unknown>) => { compile<T>(schema: object): ValidateFunction<T> };
-
-const Constructor = Ajv2020 as unknown as AjvConstructor;
-
-const validateShape = new Constructor({
+const validateShape = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
@@ -375,5 +370,5 @@ export function sealCleanInitializationOperationV2(value: unknown): ConsumerClea
 export function decodeCleanInitializationOperationV2(bytes: Uint8Array): ConsumerCleanInitializationOperationV2 {
   if (bytes.byteLength > MAX_BYTES) fail('serialized size');
 
-  return validateCleanInitializationOperationV2(JSON.parse(decoder.decode(bytes)) as unknown);
+  return validateCleanInitializationOperationV2(JSON.parse(decoder.decode(bytes)));
 }

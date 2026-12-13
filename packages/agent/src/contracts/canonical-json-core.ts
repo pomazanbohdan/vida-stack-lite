@@ -6,10 +6,12 @@ export const MAX_CANONICAL_DEPTH = 64;
 export const MAX_CANONICAL_NODES = 10_000;
 export const MAX_CANONICAL_BYTES = 8_388_608;
 
+type CapturedCanonicalArray = unknown[] & { toJSON?: undefined };
+
 interface CanonicalBudget {
   nodes: number;
   bytes: number;
-  capturedArrays?: unknown[][];
+  capturedArrays?: CapturedCanonicalArray[];
 }
 
 function reject(condition: boolean, message: string): void {
@@ -40,7 +42,7 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return prototype === Object.prototype || prototype === null;
 }
 
-function hasUnsafeSerializationHook(value: Record<string, unknown>): boolean {
+function hasUnsafeSerializationHook(value: Readonly<Record<string, unknown>> | readonly unknown[]): boolean {
   let prototype: object | null = value;
 
   while (prototype !== null) {
@@ -50,7 +52,7 @@ function hasUnsafeSerializationHook(value: Record<string, unknown>): boolean {
       return descriptor.get !== undefined || descriptor.set !== undefined || typeof descriptor.value === 'function';
     }
 
-    prototype = Object.getPrototypeOf(prototype) as object | null;
+    prototype = Reflect.getPrototypeOf(prototype);
   }
 
   return false;
@@ -89,11 +91,12 @@ export function canonicalJsonImageWithNodeLimit(
     'canonical JSON root depth invalid',
   );
   reject([!Number.isSafeInteger(maxNodes), maxNodes < 1].some(Boolean), 'canonical JSON node limit invalid');
-  const budget: CanonicalBudget = { nodes: 0, bytes: 0, capturedArrays: [] };
+  const capturedArrays: CapturedCanonicalArray[] = [];
+  const budget: CanonicalBudget = { nodes: 0, bytes: 0, capturedArrays };
   const image = assertValue(value, '$', new WeakSet<object>(), depth, budget, maxNodes);
   const json = serializeCanonicalJson(image);
 
-  for (const array of budget.capturedArrays!) delete (array as unknown[] & { toJSON?: unknown }).toJSON;
+  for (const array of capturedArrays) delete array.toJSON;
 
   return { image, json };
 }
@@ -130,62 +133,52 @@ function assertValue(
   reject(depth > MAX_CANONICAL_DEPTH, `canonical JSON depth budget exceeded at ${pointer}`);
 
   if (value === null || typeof value === 'boolean') return value;
-  const kind = Array.isArray(value) ? 'array' : typeof value;
-  const handler = canonicalValidators[kind];
-  reject(handler === undefined, `non-canonical JSON value at ${pointer}`);
 
-  return handler!(value, pointer, seen, depth, budget, maxNodes);
+  if (Array.isArray(value)) return canonicalArray(value, pointer, seen, depth, budget, maxNodes);
+
+  if (typeof value === 'number') return canonicalNumber(value, pointer);
+
+  if (typeof value === 'string') return canonicalString(value, pointer, budget);
+
+  if (typeof value === 'object') return canonicalObject(value, pointer, seen, depth, budget, maxNodes);
+
+  throw new Error(`non-canonical JSON value at ${pointer}`);
 }
-
-type CanonicalValidator = (
-  value: unknown,
-  pointer: string,
-  seen: WeakSet<object>,
-  depth: number,
-  budget: CanonicalBudget,
-  maxNodes: number,
-) => unknown;
 
 export function isCanonicalJsonNumber(value: unknown): value is number {
   return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)) && !Object.is(value, -0);
 }
 
-function canonicalNumber(value: unknown, pointer: string): unknown {
+function canonicalNumber(value: number, pointer: string): number {
   reject(!isCanonicalJsonNumber(value), `non-canonical JSON number at ${pointer}`);
 
   return value;
 }
 
-function canonicalString(
-  value: unknown,
-  pointer: string,
-  _seen: WeakSet<object>,
-  _depth: number,
-  budget: CanonicalBudget,
-  _maxNodes: number,
-): unknown {
-  budget.bytes += Buffer.byteLength(value as string, 'utf8');
+function canonicalString(value: string, pointer: string, budget: CanonicalBudget): string {
+  budget.bytes += Buffer.byteLength(value, 'utf8');
   reject(budget.bytes > MAX_CANONICAL_BYTES, `canonical JSON byte budget exceeded at ${pointer}`);
 
   return value;
 }
 
 function canonicalArray(
-  value: unknown,
+  target: unknown[],
   pointer: string,
   seen: WeakSet<object>,
   depth: number,
   budget: CanonicalBudget,
   maxNodes: number,
 ): unknown {
-  const target = value as unknown[];
   reject(seen.has(target), `cyclic JSON value at ${pointer}`);
   const { descriptors } = canonicalArrayEntries(target, pointer);
   seen.add(target);
   const image = new Array<unknown>(descriptors.length);
+  let index = 0;
 
-  for (let index = 0; index < descriptors.length; index += 1) {
-    image[index] = assertValue(descriptors[index]!.value, `${pointer}[${index}]`, seen, depth + 1, budget, maxNodes);
+  for (const descriptor of descriptors) {
+    image[index] = assertValue(descriptor.value, `${pointer}[${index}]`, seen, depth + 1, budget, maxNodes);
+    index += 1;
   }
 
   seen.delete(target);
@@ -215,9 +208,12 @@ function canonicalArrayEntries(
   pointer: string,
 ): { keys: string[]; descriptors: PropertyDescriptor[] } {
   reject(Object.getPrototypeOf(target) !== Array.prototype, `non-canonical array prototype at ${pointer}`);
-  reject(hasUnsafeSerializationHook(target as unknown as Record<string, unknown>), `serialization hook at ${pointer}`);
-  const length = Object.getOwnPropertyDescriptor(target, 'length')?.value as number;
-  reject(!Number.isSafeInteger(length), `non-canonical array length at ${pointer}`);
+  reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
+  const length: unknown = Object.getOwnPropertyDescriptor(target, 'length')?.value;
+
+  if (typeof length !== 'number' || !Number.isSafeInteger(length))
+    throw new Error(`non-canonical array length at ${pointer}`);
+
   const ownKeys = Reflect.ownKeys(target);
   reject(
     ownKeys.some((key) => arrayPropertyInvalid(key, length)),
@@ -251,35 +247,25 @@ function canonicalObject(
   budget: CanonicalBudget,
   maxNodes: number,
 ): unknown {
-  const target = value as Record<string, unknown>;
-  reject(!isPlainRecord(target), `non-canonical JSON object at ${pointer}`);
-  reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
-  reject(seen.has(target), `cyclic JSON value at ${pointer}`);
-  seen.add(target);
-  const image = Object.create(null) as Record<string, unknown>;
+  if (!isPlainRecord(value)) throw new Error(`non-canonical JSON object at ${pointer}`);
+  reject(hasUnsafeSerializationHook(value), `serialization hook at ${pointer}`);
+  reject(seen.has(value), `cyclic JSON value at ${pointer}`);
+  seen.add(value);
+  const image: Record<string, unknown> = { __proto__: null };
 
-  for (const key of Reflect.ownKeys(target)) {
-    reject(typeof key !== 'string', `symbol property at ${pointer}`);
-    const childPointer = `${pointer}.${String(key)}`;
-    const descriptor = canonicalDescriptor(target, key, childPointer);
-    budget.bytes += Buffer.byteLength(String(key), 'utf8');
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string') throw new Error(`symbol property at ${pointer}`);
+    const childPointer = `${pointer}.${key}`;
+    const descriptor = canonicalDescriptor(value, key, childPointer);
+    budget.bytes += Buffer.byteLength(key, 'utf8');
     reject(budget.bytes > MAX_CANONICAL_BYTES, `canonical JSON byte budget exceeded at ${childPointer}`);
-    image[key as string] = assertValue(descriptor.value, childPointer, seen, depth + 1, budget, maxNodes);
+    image[key] = assertValue(descriptor.value, childPointer, seen, depth + 1, budget, maxNodes);
   }
 
-  seen.delete(target);
+  seen.delete(value);
 
   return image;
 }
-
-const canonicalValidators = Object.freeze(
-  Object.assign(Object.create(null) as Record<string, CanonicalValidator | undefined>, {
-    number: canonicalNumber,
-    string: canonicalString,
-    array: canonicalArray,
-    object: canonicalObject,
-  }),
-);
 
 /** Compose known immutable components without pooling their ingress node budgets. */
 export function canonicalJsonComponents(
@@ -290,30 +276,28 @@ export function canonicalJsonComponents(
 ): string {
   canonicalJsonAtDepth(null, depth);
   const array = Array.isArray(value);
-  reject(!array && !isPlainRecord(value), 'canonical component envelope must be an object or array');
-  const target = value as Record<string, unknown>;
-  reject(hasUnsafeSerializationHook(target), 'serialization hook at component envelope');
+
+  if (!array && !isPlainRecord(value)) throw new Error('canonical component envelope must be an object or array');
+  reject(hasUnsafeSerializationHook(value), 'serialization hook at component envelope');
   let keys: string[];
 
   if (array) {
     reject(value.length > byteLimit, 'component array exceeds its byte bound');
     keys = canonicalArrayKeys(value, '$');
   } else {
-    const ownKeys = Reflect.ownKeys(target);
-    reject(
-      ownKeys.some((key) => typeof key !== 'string'),
-      'symbol property at component envelope',
-    );
-    keys = (ownKeys as string[]).sort();
+    const ownKeys = Reflect.ownKeys(value);
 
-    for (const key of keys) canonicalDescriptor(target, key, '$.' + key);
+    if (!ownKeys.every((key) => typeof key === 'string')) throw new Error('symbol property at component envelope');
+    keys = ownKeys.sort();
+
+    for (const key of keys) canonicalDescriptor(value, key, '$.' + key);
   }
 
   let bytes = 2;
   const parts: string[] = [];
 
   for (const key of keys) {
-    const child = Object.getOwnPropertyDescriptor(target, key)!.value as unknown;
+    const child: unknown = Object.getOwnPropertyDescriptor(value, key)!.value;
     const part = (array ? '' : JSON.stringify(key) + ':') + encode(child, depth + 1, key);
     bytes += Buffer.byteLength(part, 'utf8') + (parts.length ? 1 : 0);
     reject(bytes > byteLimit, 'canonical component envelope exceeds its byte bound');

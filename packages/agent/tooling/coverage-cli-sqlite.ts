@@ -62,6 +62,8 @@ type Origin = { connection: Connection; sql: string };
 
 type SavedDescriptor = { owner: object; key: string; descriptor: PropertyDescriptor };
 
+type RememberedDescriptor = { descriptor: PropertyDescriptor; method: Function };
+
 type HostFact = {
   path: string;
   stats: Array<{ path: string; dev: string; ino: string; nlink: string; mode: number }>;
@@ -174,7 +176,8 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       const prototype: unknown = Object.getPrototypeOf(value);
 
       if (prototype !== Object.prototype && prototype !== null) throw new Error('object has an unsupported prototype');
-      const result: { [key: string]: CliSqlJson } = Object.create(null) as { [key: string]: CliSqlJson };
+      const result: { [key: string]: CliSqlJson } = {};
+      Object.setPrototypeOf(result, null);
 
       for (const key of Object.keys(value)) {
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -293,7 +296,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     );
   }
 
-  function rememberDescriptor(owner: object, key: string, required: boolean): PropertyDescriptor | null {
+  function rememberDescriptor(owner: object, key: string, required: boolean): RememberedDescriptor | null {
     const descriptor = Object.getOwnPropertyDescriptor(owner, key);
 
     if (!descriptor) {
@@ -302,7 +305,9 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       return null;
     }
 
-    if (typeof descriptor.value !== 'function' || (!descriptor.configurable && !descriptor.writable)) {
+    const method: unknown = descriptor.value;
+
+    if (typeof method !== 'function' || (!descriptor.configurable && !descriptor.writable)) {
       issue(`SQLite method ${key} cannot be wrapped without changing its descriptor.`);
 
       return null;
@@ -310,15 +315,15 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
     saved.push({ owner, key, descriptor });
 
-    return descriptor;
+    return { descriptor, method };
   }
 
   function wrapStatement(statement: object, origin: Origin): void {
     for (const method of ['get', 'all', 'run'] as const) {
-      const descriptor = rememberDescriptor(statement, method, true);
+      const remembered = rememberDescriptor(statement, method, true);
 
-      if (!descriptor) continue;
-      const original = descriptor.value as (...args: unknown[]) => unknown;
+      if (!remembered) continue;
+      const { descriptor, method: original } = remembered;
       Object.defineProperty(statement, method, {
         ...descriptor,
         value: function (this: object, ...args: unknown[]): unknown {
@@ -358,10 +363,10 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     }
 
     for (const method of ['values', 'iterate'] as const) {
-      const descriptor = rememberDescriptor(statement, method, false);
+      const remembered = rememberDescriptor(statement, method, false);
 
-      if (!descriptor) continue;
-      const original = descriptor.value as (...args: unknown[]) => unknown;
+      if (!remembered) continue;
+      const { descriptor, method: original } = remembered;
       Object.defineProperty(statement, method, {
         ...descriptor,
         value: function (this: object, ...args: unknown[]): unknown {
@@ -403,10 +408,10 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   }
 
   function observeFactory(method: 'query' | 'prepare'): void {
-    const descriptor = rememberDescriptor(Database.prototype, method, true);
+    const remembered = rememberDescriptor(Database.prototype, method, true);
 
-    if (!descriptor) return;
-    const original = descriptor.value as (...args: unknown[]) => unknown;
+    if (!remembered) return;
+    const { descriptor, method: original } = remembered;
     Object.defineProperty(Database.prototype, method, {
       ...descriptor,
       value: function (this: Database, ...args: unknown[]): unknown {
@@ -486,10 +491,10 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   }
 
   function observeDirectMethod(method: 'run' | 'exec'): void {
-    const descriptor = rememberDescriptor(Database.prototype, method, false);
+    const remembered = rememberDescriptor(Database.prototype, method, false);
 
-    if (!descriptor) return;
-    const original = descriptor.value as (...args: unknown[]) => unknown;
+    if (!remembered) return;
+    const { descriptor, method: original } = remembered;
     Object.defineProperty(Database.prototype, method, {
       ...descriptor,
       value: function (this: Database, ...args: unknown[]): unknown {
@@ -529,6 +534,15 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     });
   }
 
+  function statField(stat: object, key: string): bigint | number {
+    const value: unknown = Object.getOwnPropertyDescriptor(stat, key)?.value;
+
+    if (typeof value !== 'bigint' && typeof value !== 'number')
+      throw new Error('Host lstat identity field is invalid: ' + key);
+
+    return value;
+  }
+
   function observeHostLstat(this: unknown, ...args: unknown[]): unknown {
     const result: unknown = Reflect.apply(originalLstatSync, this, args);
 
@@ -547,14 +561,15 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         suppliedOptions.bigint !== true
       )
         return result;
-      const stat = result as { dev: bigint | number; ino: bigint | number; nlink: bigint | number; mode: number };
+
+      if (result === null || typeof result !== 'object') throw new Error('host lstat result is not an object');
 
       const fact = {
         path: requestedPath,
-        dev: String(stat.dev),
-        ino: String(stat.ino),
-        nlink: String(stat.nlink),
-        mode: Number(stat.mode),
+        dev: String(statField(result, 'dev')),
+        ino: String(statField(result, 'ino')),
+        nlink: String(statField(result, 'nlink')),
+        mode: Number(statField(result, 'mode')),
       };
 
       if (!reserveRecord({ kind: 'host-stat', ...fact })) host.ambiguous = true;
@@ -588,13 +603,11 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
     if (hostModuleValue === null || typeof hostModuleValue !== 'object')
       throw new Error('Host module did not load as an object');
-    const hostNamespace = hostModuleValue as Record<string, unknown>;
-    const originalHostOpen = hostNamespace.openHostStateDatabase;
+    const originalHostOpen: unknown = Reflect.get(hostModuleValue, 'openHostStateDatabase');
 
     if (typeof originalHostOpen !== 'function') throw new Error('Host module has no openHostStateDatabase export');
-    const hostOpen = originalHostOpen as (...args: unknown[]) => unknown;
     await mock.module(options.hostModulePath, () => ({
-      ...hostNamespace,
+      ...hostModuleValue,
       openHostStateDatabase: function (this: unknown, ...args: unknown[]): unknown {
         const root = args[0];
         const relative = args[1];
@@ -619,7 +632,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         activeHost = host;
 
         try {
-          const database: unknown = Reflect.apply(hostOpen, this, args);
+          const database: unknown = Reflect.apply(originalHostOpen, this, args);
 
           if (host && database instanceof Database) {
             host.database = database;
@@ -726,7 +739,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     });
   }
 
-  let rawModule: Record<string, unknown> | null = null;
+  let rawModule: object | null = null;
   let rawIdentityLookup: unknown;
 
   try {
@@ -734,9 +747,8 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
     if (rawModuleValue === null || typeof rawModuleValue !== 'object')
       throw new Error('Raw database identity module did not load as an object');
-    const rawNamespace = rawModuleValue as Record<string, unknown>;
-    rawModule = rawNamespace;
-    rawIdentityLookup = rawNamespace.workspaceDatabaseFileIdentity;
+    rawModule = rawModuleValue;
+    rawIdentityLookup = Reflect.get(rawModuleValue, 'workspaceDatabaseFileIdentity');
 
     if (typeof rawIdentityLookup !== 'function') issue('Raw module has no workspaceDatabaseFileIdentity export.');
   } catch (error) {

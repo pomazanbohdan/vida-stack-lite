@@ -18,7 +18,6 @@ import {
 import { focusedCoverageDiagnosticReport } from '../tooling/run-bun-coverage.ts';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
-import type { FileCoverageData } from 'istanbul-lib-instrument';
 import {
   capturedModuleAbsolutePath,
   canonicalCapturedModulePath,
@@ -55,11 +54,30 @@ test('maps only the canonical repository tooling namespace to its checkout path'
   expect(() => capturedModuleAbsolutePath(nonstandardPackageRoot, logical)).toThrow(/outside admitted roots/u);
 });
 
-function record(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error(`Missing fixture record: ${label}`);
+function isFixtureRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  return value as Record<string, unknown>;
+function record(value: unknown, label: string): Record<string, unknown> {
+  if (!isFixtureRecord(value)) throw new Error(`Missing fixture record: ${label}`);
+
+  return value;
+}
+
+function recordArray(value: unknown, label: string): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) throw new Error(`Missing fixture record array: ${label}`);
+
+  return value.map((entry: unknown) => record(entry, label));
+}
+
+function isRecordArray(value: unknown): value is Array<Record<string, unknown>> {
+  return Array.isArray(value) && value.every((entry: unknown) => isFixtureRecord(entry));
+}
+
+function unknownArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new Error(`Missing fixture array: ${label}`);
+
+  return value;
 }
 
 async function rejects(fixture: SyntheticFixture, bytes: Uint8Array, expected: RegExp): Promise<void> {
@@ -113,21 +131,35 @@ async function bindSyntheticFocusedReport(fixture: SyntheticFixture): Promise<Fo
   const selection: FocusedDiagnosticSelection = {
     mode: 'focused-diagnostic',
     contour: 'synthetic-validator-contour',
-    sources: (fixture.report.sources as Array<{ path: string }>).map(({ path: file }) => file),
+    sources: recordArray(fixture.report.sources, 'synthetic report sources').map((source) => {
+      if (typeof source.path !== 'string') throw new Error('Synthetic report source path is missing.');
+
+      return source.path;
+    }),
     tests: [syntheticFixtureTestPath],
   };
 
   fixture.rewriteChildAndReceiptHash((childRecord) => {
     for (const key of ['s', 'f', 'b'] as const) {
-      const maps = childRecord.coverage as Record<string, Record<string, Record<string, number | number[]>>>;
+      const maps = record(childRecord.coverage, 'synthetic focused coverage');
 
       for (const source of Object.values(maps)) {
-        const counters = source[key];
+        const sourceRecord = record(source, 'synthetic focused source');
+        const counterValues = sourceRecord[key];
 
-        if (!counters) throw new Error('Synthetic focused counter map is missing.');
+        if (counterValues === undefined) throw new Error('Synthetic focused counter map is missing.');
 
-        for (const [counter, value] of Object.entries(counters))
+        const counters = record(counterValues, 'synthetic focused counters');
+
+        for (const [counter, value] of Object.entries(counters)) {
+          const isCounterValue =
+            typeof value === 'number' ||
+            (Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'number'));
+
+          if (!isCounterValue) throw new Error('Synthetic focused counter value is invalid.');
+
           counters[counter] = Array.isArray(value) ? value.map(() => 1) : 1;
+        }
       }
     }
   });
@@ -218,7 +250,12 @@ test('rejects focused aggregate counters that differ from checked process counte
 test('rejects focused reports with a faulted process receipt fingerprint', async () => {
   await withFocusedFixture(async (fixture) => {
     const selection = await bindSyntheticFocusedReport(fixture);
-    const receipt = record((fixture.report.processes as unknown[])[0], 'synthetic process receipt');
+
+    const receipt = record(
+      unknownArray(fixture.report.processes, 'synthetic processes')[0],
+      'synthetic process receipt',
+    );
+
     receipt.sha256 = '0'.repeat(64);
     await rejectsFocused(fixture, selection, /process receipt fingerprint mismatch/u);
   });
@@ -292,7 +329,7 @@ test('projects focused v3 shard receipts through the serial diagnostic contract 
       'metrics',
     ])
       delete fixture.report[key];
-    const sourceMaps = fixture.manifest.source_maps as Record<string, FileCoverageData>;
+    const sourceMaps = fixture.manifest.source_maps;
     const hitFile = Object.keys(record(fixture.child.coverage, 'focused shard counters'))[0]!;
     const hit = record(record(fixture.child.coverage, 'focused shard counters')[hitFile], 'focused Source');
     const statement = Object.keys(record(hit.s, 'statement counters'))[0]!;
@@ -322,7 +359,7 @@ test('projects focused v3 shard receipts through the serial diagnostic contract 
         sourceMaps,
       ),
     ).toThrow(/Coverage input changed/u);
-    const terminals = fixture.report.shards as Array<Record<string, unknown>>;
+    const terminals = recordArray(fixture.report.shards, 'synthetic report shards');
 
     for (const shards of [
       [],
@@ -375,7 +412,7 @@ test('projects focused v3 shard receipts through the serial diagnostic contract 
       validateFocusedCoverageCounters(fixture.reportPath, fixture.root, selection),
       /checked global shard merge/u,
     );
-    const processReceipt = record((fixture.report.processes as unknown[])[0], 'process receipt');
+    const processReceipt = record(unknownArray(fixture.report.processes, 'synthetic processes')[0], 'process receipt');
     processReceipt.sha256 = '0'.repeat(64);
     expect(() =>
       validateCapturedFocusedShardCounters(fixture.root, fixture.report, fixture.inputs, sourceMaps),
@@ -403,7 +440,7 @@ test.each(['VidaBunCoverageReport/v2', 'VidaBunCoverageReport/v1'] as const)(
       );
 
       const hitStatement = Object.keys(statementCounts)[0];
-      const loaded = unknownArray(fixture.child.loaded_inputs);
+      const loaded = copyUnknownArray(fixture.child.loaded_inputs);
 
       if (!hitStatement || statementCounts[hitStatement] !== 0 || !loaded)
         throw new Error('Versioned fixture has no zero-seeded Source counter or loaded-input receipt.');
@@ -449,7 +486,7 @@ test('rejects serial report/v1 zero-valued Source map absent from its loaded-inp
     );
 
     const hitStatement = Object.keys(statementCounts)[0];
-    const loaded = unknownArray(fixture.child.loaded_inputs);
+    const loaded = copyUnknownArray(fixture.child.loaded_inputs);
 
     if (!hitStatement || statementCounts[hitStatement] !== 0 || !loaded)
       throw new Error('Serial fixture has no zero-seeded Source counter or loaded-input receipt.');
@@ -527,21 +564,21 @@ test.each(['relative', 'inside-package'])('rejects a versioned manifest with %s 
 
 test('rejects a v3 child that claims its sibling test while retaining both shard receipts', async () => {
   await withVersionedFixture(async (fixture) => {
-    const selected = unknownArray(fixture.report.tests);
+    const selected = copyUnknownArray(fixture.report.tests);
 
     if (!selected || selected.length !== 2 || typeof selected[0] !== 'string' || typeof selected[1] !== 'string')
       throw new Error('Versioned synthetic fixture needs exactly two selected tests.');
 
     const bytes = fixture.rewriteChildAndReceiptHash((child) => {
-      const claimed = unknownArray(child.assigned_tests);
-      const digestRows = unknownArray(fixture.manifest.test_inputs);
+      const claimed = copyUnknownArray(child.assigned_tests);
+      const digestRows = copyUnknownArray(fixture.manifest.test_inputs);
       const childTest = claimed?.[0];
       const siblingTest = selected.find((test) => test !== childTest);
 
       if (typeof childTest !== 'string' || !siblingTest || !digestRows)
         throw new Error('Versioned synthetic sibling-claim fixture is malformed.');
       child.assigned_tests = [siblingTest];
-      const loaded = unknownArray(child.loaded_inputs);
+      const loaded = copyUnknownArray(child.loaded_inputs);
       const loadedIndex = loaded?.findIndex((entry) => record(entry, 'loaded test input').path === childTest) ?? -1;
 
       const siblingDigest = digestRows.find(
@@ -560,15 +597,15 @@ test('rejects a v3 child that claims its sibling test while retaining both shard
 
 test('rejects a v3 child that loads its sibling test while retaining its assigned claim and sibling receipt', async () => {
   await withVersionedFixture(async (fixture) => {
-    const selected = unknownArray(fixture.report.tests);
+    const selected = copyUnknownArray(fixture.report.tests);
 
     if (!selected || selected.length !== 2 || typeof selected[0] !== 'string' || typeof selected[1] !== 'string')
       throw new Error('Versioned synthetic fixture needs exactly two selected tests.');
 
     const bytes = fixture.rewriteChildAndReceiptHash((child) => {
-      const claimed = unknownArray(child.assigned_tests);
-      const loaded = unknownArray(child.loaded_inputs);
-      const digestRows = unknownArray(fixture.manifest.test_inputs);
+      const claimed = copyUnknownArray(child.assigned_tests);
+      const loaded = copyUnknownArray(child.loaded_inputs);
+      const digestRows = copyUnknownArray(fixture.manifest.test_inputs);
       const assignedTest = claimed?.[0];
       const siblingTest = selected.find((test) => test !== assignedTest);
 
@@ -586,7 +623,7 @@ test('rejects a v3 child that loads its sibling test while retaining its assigne
   });
 });
 
-function unknownArray(value: unknown): unknown[] | undefined {
+function copyUnknownArray(value: unknown): unknown[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries: unknown[] = [];
 
@@ -617,15 +654,15 @@ function manifestBytes(fixture: SyntheticFixture): Uint8Array {
 }
 
 function instrumentedRows(fixture: SyntheticFixture): Array<Record<string, unknown>> {
-  const rows = fixture.manifest.instrumented_sources;
+  const rows: unknown = fixture.manifest.instrumented_sources;
 
   if (!Array.isArray(rows)) throw new Error('Synthetic instrumented source rows are missing.');
 
   if (rows.length === 0) throw new Error('Synthetic instrumented source rows are empty.');
 
-  for (const row of rows) record(row, 'instrumented source row');
+  if (!isRecordArray(rows)) throw new Error('Missing fixture record: instrumented source row');
 
-  return rows as Array<Record<string, unknown>>;
+  return rows;
 }
 
 function artifactPath(fixture: SyntheticFixture, row: Record<string, unknown>): string {

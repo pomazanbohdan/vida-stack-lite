@@ -241,8 +241,6 @@ type BaselineFunctionBudget = {
 
 type BaselineEvidenceRow = { identity: string; complexity: number; coverage: number; crap: number };
 
-type CoverageReport = Awaited<ReturnType<typeof validateCoverageReport>>['report'];
-
 type NewFunctionBudget = { identity: string; max_complexity: number; max_crap: number; rationale: string };
 
 type RemovalDisposition = { identity: string; rationale: string };
@@ -460,7 +458,15 @@ function assertCrapPlanDispositions(value: Record<string, unknown>): void {
     throw new Error('CRAP budget plan must include published baseline function dispositions.');
 }
 
-function assertCrapPlanEvidence(value: Record<string, unknown>, repoRoot: string): void {
+type CrapPlanEvidence = {
+  readonly baseline_coverage_report_ref: string;
+  readonly baseline_coverage_report_sha256: string;
+};
+
+function assertCrapPlanEvidence(
+  value: Record<string, unknown>,
+  repoRoot: string,
+): asserts value is Record<string, unknown> & CrapPlanEvidence {
   if (
     typeof value.baseline_coverage_report_ref !== 'string' ||
     value.baseline_coverage_report_ref.trim().length < 8 ||
@@ -479,7 +485,7 @@ function assertCrapPlanEvidence(value: Record<string, unknown>, repoRoot: string
 export function assertCrapPlanPrerequisites(
   value: unknown,
   repoRoot: string,
-): asserts value is Record<string, unknown> {
+): asserts value is Record<string, unknown> & CrapPlanEvidence {
   assertCrapPlanIdentity(value);
   assertCrapPlanDispositions(value);
   assertCrapPlanEvidence(value, repoRoot);
@@ -1032,14 +1038,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const baselineTextByPath = new Map<string, string | null>();
   let baselineSourcePaths: string[] | undefined;
 
-  function requirePlanRecord(value: unknown): asserts value is Record<string, unknown> {
+  function requirePlanRecord(value: unknown): asserts value is Record<string, unknown> & CrapPlanEvidence {
     assertCrapPlanPrerequisites(value, repoRoot);
   }
 
   function evidencePathForPlan(value: Record<string, unknown>): string {
     assertCrapPlanPrerequisites(value, repoRoot);
 
-    return path.resolve(repoRoot, value.baseline_coverage_report_ref as string);
+    return path.resolve(repoRoot, value.baseline_coverage_report_ref);
   }
 
   async function historicalRuntimePathForPlan(value: Record<string, unknown>): Promise<string | undefined> {
@@ -1116,7 +1122,13 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (Math.abs(value.crap - formula) > 1e-9)
       throw new Error('Baseline function CRAP differs from its coverage formula.');
 
-    return value as BaselineEvidenceRow;
+    return {
+      ...value,
+      identity: value.identity,
+      complexity: value.complexity,
+      coverage: value.coverage,
+      crap: value.crap,
+    };
   }
 
   function checkedEvidenceFunctions(value: unknown): Map<string, BaselineEvidenceRow> {
@@ -1288,24 +1300,42 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return { evidence: checkedEvidenceFunctions(snapshot.functions), publishedFunctions: snapshot.publishedFunctions };
   }
 
-  function invalidBaselineMeasurements(raw: Record<string, unknown>): boolean {
-    return (
+  type BaselineFunctionMeasurements = Pick<
+    BaselineFunctionBudget,
+    'baseline_complexity' | 'baseline_coverage' | 'baseline_crap'
+  >;
+
+  type BaselineFunctionCeilings = Pick<BaselineFunctionBudget, 'max_complexity' | 'max_crap'>;
+
+  function baselineMeasurements(raw: Record<string, unknown>): BaselineFunctionMeasurements | undefined {
+    if (
       !isPositiveSafeInteger(raw.baseline_complexity) ||
       !isCoverageFraction(raw.baseline_coverage) ||
       !isFiniteMetric(raw.baseline_crap) ||
       raw.baseline_crap < 1
-    );
+    )
+      return undefined;
+
+    return {
+      baseline_complexity: raw.baseline_complexity,
+      baseline_coverage: raw.baseline_coverage,
+      baseline_crap: raw.baseline_crap,
+    };
   }
 
-  function invalidBaselineCeilings(raw: Record<string, unknown>): boolean {
-    return (
+  function baselineCeilings(
+    raw: Record<string, unknown>,
+    measurements: BaselineFunctionMeasurements,
+  ): BaselineFunctionCeilings | undefined {
+    if (
       !isPositiveSafeInteger(raw.max_complexity) ||
       !isPositiveSafeInteger(raw.max_crap) ||
-      typeof raw.baseline_complexity !== 'number' ||
-      typeof raw.baseline_crap !== 'number' ||
-      raw.max_complexity > raw.baseline_complexity ||
-      raw.max_crap > raw.baseline_crap
-    );
+      raw.max_complexity > measurements.baseline_complexity ||
+      raw.max_crap > measurements.baseline_crap
+    )
+      return undefined;
+
+    return { max_complexity: raw.max_complexity, max_crap: raw.max_crap };
   }
 
   function hasFunctionCorrespondence(
@@ -1317,21 +1347,31 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   function checkedBaselineBudget(raw: unknown): BaselineFunctionBudget {
     if (!hasFunctionCorrespondence(raw)) throw new Error('Baseline-to-current function correspondence is missing.');
 
-    if (invalidBaselineMeasurements(raw)) throw new Error('Baseline function evidence is malformed.');
+    const measurements = baselineMeasurements(raw);
 
-    if (invalidBaselineCeilings(raw)) throw new Error('Baseline function ceilings exceed frozen evidence.');
+    if (!measurements) throw new Error('Baseline function evidence is malformed.');
+    const ceilings = baselineCeilings(raw, measurements);
+
+    if (!ceilings) throw new Error('Baseline function ceilings exceed frozen evidence.');
 
     if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
       throw new Error('Baseline function rationale is missing.');
-    const complexity = raw.baseline_complexity as number;
-    const coverage = raw.baseline_coverage as number;
-    const crap = raw.baseline_crap as number;
-    const formula = complexity ** 2 * (1 - coverage) ** 3 + complexity;
 
-    if (Math.abs(crap - formula) > 1e-9)
+    const formula =
+      measurements.baseline_complexity ** 2 * (1 - measurements.baseline_coverage) ** 3 +
+      measurements.baseline_complexity;
+
+    if (Math.abs(measurements.baseline_crap - formula) > 1e-9)
       throw new Error('Baseline CRAP does not match its frozen complexity and coverage evidence.');
 
-    return raw as BaselineFunctionBudget;
+    return {
+      ...raw,
+      identity: raw.identity,
+      current_identity: raw.current_identity,
+      ...measurements,
+      ...ceilings,
+      rationale: raw.rationale,
+    };
   }
 
   function checkedBaselineFunctions(values: unknown): Map<string, BaselineFunctionBudget> {
@@ -1391,7 +1431,13 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
       throw new Error('New function budget rationale is missing.');
 
-    return raw as NewFunctionBudget;
+    return {
+      ...raw,
+      identity: raw.identity,
+      max_complexity: raw.max_complexity,
+      max_crap: raw.max_crap,
+      rationale: raw.rationale,
+    };
   }
 
   function checkedNewFunctions(values: unknown): Map<string, NewFunctionBudget> {
@@ -1418,7 +1464,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     )
       throw new Error('Removed function disposition is missing or lacks rationale.');
 
-    return raw as RemovalDisposition;
+    return { ...raw, identity: raw.identity, rationale: raw.rationale };
   }
 
   function checkedRemovals(values: unknown): Map<string, RemovalDisposition> {
@@ -1477,8 +1523,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const baselineByCurrent = baselineCurrentCorrespondence(baselineFunctions);
 
     return {
-      baselineCoverageReportRef: value.baseline_coverage_report_ref as string,
-      baselineCoverageReportSha256: value.baseline_coverage_report_sha256 as string,
+      baselineCoverageReportRef: value.baseline_coverage_report_ref,
+      baselineCoverageReportSha256: value.baseline_coverage_report_sha256,
       baselineFunctions,
       baselineByCurrent,
       publishedFunctions,
@@ -1529,17 +1575,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const manifestText = readCommittedBlob(baselineRef, 'packages/agent/package.json');
 
     if (manifestText === null) throw new Error('Published package manifest is absent.');
-    const manifest = JSON.parse(manifestText) as unknown;
+    const manifest: unknown = JSON.parse(manifestText);
 
     if (!isRecord(manifest) || !Array.isArray(manifest.files))
       throw new Error('Published package source inventory is invalid.');
-    const patterns = manifest.files.filter((file) => typeof file === 'string' && /^(?:!?)(?:src|bin)\//u.test(file));
+
+    const patterns = manifest.files.filter(
+      (file): file is string => typeof file === 'string' && /^(?:!?)(?:src|bin)\//u.test(file),
+    );
 
     const files = listCommittedPaths(baselineRef, ['packages/agent/src', 'packages/agent/bin'])
       .map((full) => full.slice('packages/agent/'.length))
       .filter((file) => /^src\/.+\.ts$|^bin\/.+\.mjs$/u.test(file));
 
-    baselineSourcePaths = selectMaintainedSourcePaths(files, patterns as string[]);
+    baselineSourcePaths = selectMaintainedSourcePaths(files, patterns);
 
     return baselineSourcePaths;
   }
@@ -2079,7 +2128,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const planValue: unknown = JSON.parse(planBytes.toString('utf8'));
   const plan = await checkedPlan(planValue);
   const planDigest = sha256(planBytes);
-  const report = currentCoverage.report as CoverageReport;
+  const report = currentCoverage.report;
   const coverage = createCoverageMap(currentCoverage.coverage);
   const inventory = maintainedSourceInventory(root);
 
@@ -2089,7 +2138,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     !inventory.mutationSources.every((file) => typeof file === 'string')
   )
     throw new Error('Maintained source inventory is invalid.');
-  const sources = inventory.mutationSources as string[];
+  const sources = inventory.mutationSources;
   const baseSources = baselineSources();
   const currentSourceSet = new Set(sources);
   const baselineSourceSet = new Set(baseSources);
@@ -2133,8 +2182,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       throw new Error(`Function coverage mapping/cardinality mismatch: ${file}`);
     const summary = fc.toSummary().toJSON();
 
-    for (const metric of ['functions', 'lines', 'statements', 'branches'] as Array<keyof CoverageSummaryData>)
-      exactFullCoverage(summary, metric, file);
+    const metrics = ['functions', 'lines', 'statements', 'branches'] satisfies readonly (keyof CoverageSummaryData)[];
+
+    for (const metric of metrics) exactFullCoverage(summary, metric, file);
 
     for (const [id, counter] of Object.entries(fc.f))
       if (!Number.isSafeInteger(counter) || counter < 1)

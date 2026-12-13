@@ -97,10 +97,25 @@ function interceptedLeafOpen(targetPath: string, afterOpen: (fd: number) => void
 const fsSafeRequire = createRequire(import.meta.url);
 const fsSafeAttestationModulePath = fsSafeRequire.resolve('../src/config/fs-safe-attestation.ts');
 
+function isFsSafeAttestationModule(value: unknown): value is typeof import('../src/config/fs-safe-attestation.ts') {
+  return (
+    isRecord(value) &&
+    typeof value.fsSafeVersion === 'string' &&
+    typeof value.fsSafeIntegrity === 'string' &&
+    Array.isArray(value.fsSafePackageManifest) &&
+    value.fsSafePackageManifest.every((entry: unknown) => typeof entry === 'string') &&
+    isRecord(value.fsSafePackageTreeSha256ByNativeTarget) &&
+    Object.values(value.fsSafePackageTreeSha256ByNativeTarget).every((entry: unknown) => typeof entry === 'string')
+  );
+}
+
 function loadFsSafeAttestation(): typeof import('../src/config/fs-safe-attestation.ts') {
   delete fsSafeRequire.cache[fsSafeAttestationModulePath];
+  const loaded: unknown = fsSafeRequire(fsSafeAttestationModulePath);
 
-  return fsSafeRequire(fsSafeAttestationModulePath) as typeof import('../src/config/fs-safe-attestation.ts');
+  if (!isFsSafeAttestationModule(loaded)) throw new Error('The fs-safe attestation module is invalid.');
+
+  return loaded;
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -124,7 +139,7 @@ function lockEntry(lock: unknown, name: string): BunLockEntry {
 }
 
 function readJson(file: string): unknown {
-  return JSON.parse(readFileSync(file, 'utf8')) as unknown;
+  return JSON.parse(readFileSync(file, 'utf8'));
 }
 
 function readJson5(file: string): unknown {

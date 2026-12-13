@@ -48,6 +48,10 @@ type ApplyRecoveryRequest = RecoveryBase & {
 
 type RecoveryRequest = InspectRecoveryRequest | ApplyRecoveryRequest;
 
+function isApplyRecoveryRequest(value: RecoveryRequest): value is ApplyRecoveryRequest {
+  return 'expectedWork' in value;
+}
+
 function requireRecovery(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(`issued Source report recovery: ${message}`);
 }
@@ -175,15 +179,18 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
 }
 
 function recoveryRequestEnvelope(request: RecoveryRequest): RecoveryBase {
-  const {
-    expectedWork: _work,
-    expectedLedger: _ledger,
-    expectedJournal: _journal,
-    expectedMaintenanceGeneration: _generation,
-    ...envelope
-  } = request as ApplyRecoveryRequest;
-
-  return envelope;
+  return {
+    schema: request.schema,
+    identity: request.identity,
+    attempt: request.attempt,
+    actionId: request.actionId,
+    issueId: request.issueId,
+    hostAttemptId: request.hostAttemptId,
+    nativeSessionHandle: request.nativeSessionHandle,
+    leaseGeneration: request.leaseGeneration,
+    reportPath: request.reportPath,
+    decisionPointer: request.decisionPointer,
+  };
 }
 
 export function recoverIssuedSourceReport(args: readonly string[]) {
@@ -329,7 +336,9 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
     }
 
     if (mode === 'apply') {
-      const applyRequest = request as ApplyRecoveryRequest;
+      if (!isApplyRecoveryRequest(request))
+        throw Error('issued Source report recovery: expected Host and Journal versions invalid');
+      const applyRequest = request;
       requireRecovery(
         same(applyRequest.expectedWork, captured.host.workVersion) &&
           same(applyRequest.expectedLedger, captured.host.ledgerVersion) &&

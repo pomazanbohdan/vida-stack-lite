@@ -1882,6 +1882,24 @@ test('an authorized Source bridge preserves the original path set and rejects an
   ];
 
   expect(validateCurrentSourceScopeBridge({ original, current, authorizedChanges })).toEqual(current);
+  let readAuthorizedEntry = false;
+
+  const accessorChange: ScopedSourceChange = {
+    path: 'packages/agent/src/work.ts',
+    kind: 'changed',
+    before: originalWorkEntry,
+    get after() {
+      readAuthorizedEntry = true;
+
+      return currentWorkEntry;
+    },
+  };
+
+  expect(() => validateCurrentSourceScopeBridge({ original, current, authorizedChanges: [accessorChange] })).toThrow(
+    /non-canonical property descriptor/,
+  );
+  expect(readAuthorizedEntry).toBe(false);
+
   expect(() =>
     validateCurrentSourceScopeBridge({
       original,
@@ -4117,7 +4135,7 @@ test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutatin
 
   const reservedJournal = {
     ...journal,
-    items: journal.items.map((entry) => ({ ...entry, host_reservation: { issued: true } }) as unknown as typeof entry),
+    items: journal.items.map((entry) => ({ ...entry, host_reservation: { issued: true } })),
   };
 
   const mixedJournal = {
@@ -4158,10 +4176,12 @@ test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutatin
 
 test('A1 U-6 corrective creation input denies at the prewriter projection without mutating inputs', () => {
   const { binding, journal } = prewriterProjectionFixture();
-  const correctiveJournal = structuredClone(journal);
-  (correctiveJournal as unknown as Record<string, unknown>).corrective_execution = {
-    schema: 'CorrectiveExecution/v1',
+
+  const correctiveJournal = {
+    ...structuredClone(journal),
+    corrective_execution: { schema: 'CorrectiveExecution/v1' },
   };
+
   const changed = { ...binding, journal: correctiveJournal };
   const beforeEngine = structuredClone(changed.engine);
   const beforeJournal = structuredClone(changed.journal);

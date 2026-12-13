@@ -513,22 +513,61 @@ async function withAdmittedHandoffFixture(
   );
 }
 
+type NativeCloseFailure = Error | undefined;
+
+interface SessionAuthorizationChildError {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string;
+  readonly errno?: number;
+  readonly syscall?: string;
+}
+
+interface SessionAuthorizationChildDiagnostic {
+  command: string;
+  cwd: string;
+  args: readonly string[];
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  error: SessionAuthorizationChildError | { readonly thrown: string } | null;
+  stdout: string;
+  stderr: string;
+  elapsedMs: number | null;
+  childElapsedMs: number | null;
+  timedOut: boolean | null;
+  timeoutMs: number | null;
+  cleanupTimeoutMs: number | null;
+  cleanupAttempted: boolean | null;
+  cleanupOutcome: string | null | undefined;
+  cleanupStatus: number | null | undefined;
+  cleanupErrorCode: string | null | undefined;
+  cleanupElapsedMs: number | null;
+}
+
 function combinedConstructorAndCloseFailure(
   repositoryRoot: string,
-  factory: (repositoryRoot: string) => unknown,
-  closeFailure: unknown,
+  factory: (repositoryRoot: string) => void,
+  closeFailure: NativeCloseFailure,
 ): void {
   const fixtureConfig = loadRuntimeConfig(repositoryRoot);
   const fixtureWorkspaceId = deriveWorkspaceId(fixtureConfig.repository.repository_id, repositoryRoot);
-  const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-  const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const admittedDatabases: Database[] = [];
   let constructorError: Error | undefined;
   let synchronousFullCount = 0;
   const order: string[] = [];
   const nativeCloseReceivers: Database[] = [];
+  const execSpy = spyOn(Database.prototype, 'exec');
+  const closeSpy = spyOn(Database.prototype, 'close');
+  const originalExec = execSpy.getMockImplementation();
+  const originalClose = closeSpy.getMockImplementation();
 
-  const observedExec = function (this: Database, sql: string) {
+  if (originalExec === undefined || originalClose === undefined) {
+    execSpy.mockRestore();
+    closeSpy.mockRestore();
+    throw new Error('Native SQLite exec and close methods are required for the handoff fixture');
+  }
+
+  execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
     if (sql === 'PRAGMA journal_mode=WAL' && admittedDatabases.length === 0) {
       const main = this.query<{ name: string; file: string }, []>('PRAGMA database_list')
         .all()
@@ -547,10 +586,10 @@ function combinedConstructorAndCloseFailure(
       }
     }
 
-    return originalExec.call(this, sql);
-  } as typeof Database.prototype.exec;
+    return originalExec.call(this, sql, ...bindings);
+  });
 
-  const observedClose = function (this: Database, throwOnError?: boolean) {
+  closeSpy.mockImplementation(function (this: Database, throwOnError?: boolean) {
     if (this === admittedDatabases[0]) {
       nativeCloseReceivers.push(this);
 
@@ -561,10 +600,8 @@ function combinedConstructorAndCloseFailure(
     }
 
     return originalClose.call(this, throwOnError);
-  } as typeof Database.prototype.close;
+  });
 
-  Database.prototype.exec = observedExec;
-  Database.prototype.close = observedClose;
   let caught: unknown;
 
   try {
@@ -572,7 +609,7 @@ function combinedConstructorAndCloseFailure(
   } catch (error) {
     caught = error;
   } finally {
-    Database.prototype.exec = originalExec;
+    execSpy.mockRestore();
   }
 
   let assertionError: unknown;
@@ -586,7 +623,11 @@ function combinedConstructorAndCloseFailure(
     if (admittedDatabase === undefined) throw new Error('configured factory did not open its admitted source');
     expect(constructorError).toBeDefined();
     expect(caught).toBeInstanceOf(AggregateError);
-    const aggregate = caught as AggregateError;
+
+    if (!(caught instanceof AggregateError))
+      throw new Error('configured factory did not preserve its aggregate failure');
+
+    const aggregate = caught;
 
     const originalCauses = (error: unknown): unknown[] =>
       error instanceof AggregateError ? error.errors.flatMap(originalCauses) : [error];
@@ -616,7 +657,7 @@ function combinedConstructorAndCloseFailure(
     assertionError = error;
     hasAssertionError = true;
   } finally {
-    Database.prototype.close = originalClose;
+    closeSpy.mockRestore();
 
     try {
       retryPendingWorkspaceDatabaseCloses();
@@ -1710,9 +1751,12 @@ test('configured handoff factories reject unsafe native database paths without o
     await rm(probe, { force: true });
     kinds.unshift('symlink');
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-
-    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'UNKNOWN') throw error;
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      (error.code !== 'EPERM' && error.code !== 'EACCES' && error.code !== 'UNKNOWN')
+    )
+      throw error;
   }
 
   for (const kind of kinds) {
@@ -5288,25 +5332,25 @@ test('native source approval refusal observes the retired authorization after re
                   'session-authorization-rebind-child-result.json',
                 );
 
-                const diagnostic = {
+                const diagnostic: SessionAuthorizationChildDiagnostic = {
                   command: process.execPath,
                   cwd: packageRoot,
                   args: childArgs,
-                  status: null as number | null,
-                  signal: null as NodeJS.Signals | null,
-                  error: null as unknown,
+                  status: null,
+                  signal: null,
+                  error: null,
                   stdout: '',
                   stderr: '',
-                  elapsedMs: null as number | null,
-                  childElapsedMs: null as number | null,
-                  timedOut: null as boolean | null,
-                  timeoutMs: null as number | null,
-                  cleanupTimeoutMs: null as number | null,
-                  cleanupAttempted: null as boolean | null,
-                  cleanupOutcome: null as string | null | undefined,
-                  cleanupStatus: null as number | null | undefined,
-                  cleanupErrorCode: null as string | null | undefined,
-                  cleanupElapsedMs: null as number | null,
+                  elapsedMs: null,
+                  childElapsedMs: null,
+                  timedOut: null,
+                  timeoutMs: null,
+                  cleanupTimeoutMs: null,
+                  cleanupAttempted: null,
+                  cleanupOutcome: null,
+                  cleanupStatus: null,
+                  cleanupErrorCode: null,
+                  cleanupElapsedMs: null,
                 };
 
                 let child: ReturnType<typeof boundedSpawnSync>;
@@ -5335,9 +5379,9 @@ test('native source approval refusal observes the retired authorization after re
                         : {
                             name: child.error.name,
                             message: child.error.message,
-                            code: (child.error as NodeJS.ErrnoException).code,
-                            errno: (child.error as NodeJS.ErrnoException).errno,
-                            syscall: (child.error as NodeJS.ErrnoException).syscall,
+                            code: child.error.code,
+                            errno: child.error.errno,
+                            syscall: child.error.syscall,
                           },
                     stdout: String(child.stdout ?? ''),
                     stderr: String(child.stderr ?? ''),

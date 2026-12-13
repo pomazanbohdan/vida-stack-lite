@@ -124,6 +124,16 @@ function deniedReview(root: string, evidence: unknown, message: string, receiptR
   expect(reviewTree(root)).toEqual(before);
 }
 
+function isReviewRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requiredReviewRecord(value: unknown): Record<string, unknown> {
+  if (!isReviewRecord(value)) throw new Error('Forward review fixture record is not an object');
+
+  return value;
+}
+
 function replaceReviewRecord(
   root: string,
   item: ReceiptItem,
@@ -131,7 +141,7 @@ function replaceReviewRecord(
   changes: Record<string, unknown>,
 ): void {
   const file = path.join(root, reverse ? item.reverse_path : item.path);
-  const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const record = requiredReviewRecord(JSON.parse(readFileSync(file, 'utf8')));
   const bytes = reviewJson({ ...record, ...changes });
   writeFileSync(file, bytes);
 
@@ -140,7 +150,7 @@ function replaceReviewRecord(
     item.sha256 = reviewHash(bytes);
     const updated = { ...record, ...changes };
     const reverseFile = path.join(root, item.reverse_path);
-    const paired = JSON.parse(readFileSync(reverseFile, 'utf8')) as Record<string, unknown>;
+    const paired = requiredReviewRecord(JSON.parse(readFileSync(reverseFile, 'utf8')));
 
     const pairedBytes = reviewJson({
       ...paired,

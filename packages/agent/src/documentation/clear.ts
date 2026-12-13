@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
-import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { loadProjectContext, projectBindingFor } from '../config/project-context.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
@@ -59,26 +59,20 @@ export type DocumentationClearInput = {
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-const Ajv2020Constructor = Ajv2020 as unknown as new (options?: Record<string, unknown>) => {
-  compile(schema: object): (value: unknown) => boolean;
-};
-
-const validEvent = new Ajv2020Constructor({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(
-  eventSchema as object,
-);
+const validEvent = new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(eventSchema);
 
 const digestPattern = /^[a-f0-9]{64}$/u;
 const within = (file: string, root: string): boolean => file === root || file.startsWith(root + '/');
 
 const asRecord = (value: unknown): RecordValue => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('documentation record invalid');
+  if (!isPlainRecord(value)) throw new Error('documentation record invalid');
 
-  return value as RecordValue;
+  return value;
 };
 
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 
-function assertCheckpointDigest(value: DocumentationClearCheckpoint): void {
+function assertCheckpointDigest(value: unknown): asserts value is DocumentationClearCheckpoint {
   if (!validCheckpoint(value)) throw new Error('documentation CLEAR checkpoint schema invalid');
   const { digest, ...body } = value;
 
@@ -217,11 +211,7 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
     else {
       assertCheckpointDigest(input.baseline);
       const currentPolicyBytes = access.readBytes(policyPath, 'current documentation policy');
-      transitionMaps = documentationPolicyTransitionPreimages(
-        input,
-        input.baseline as unknown as RecordValue,
-        currentPolicyBytes,
-      );
+      transitionMaps = documentationPolicyTransitionPreimages(input, input.baseline, currentPolicyBytes);
 
       if (
         input.baseline.status === 'blocked' ||
@@ -257,7 +247,7 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
       const changelog = access.readText(policy.changelog_path, 'documentation changelog').trim();
       const events = changelog ? changelog.split(/\r?\n/u).map((line) => asRecord(JSON.parse(line))) : [];
 
-      if (!events.every(validEvent)) gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
+      if (!events.every((event) => validEvent(event))) gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
       const beforeByPath = new Map(baseline.documents.map((entry) => [entry.path, entry]));
 
       for (const entry of transitionMaps) {
@@ -336,7 +326,7 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
 }
 
 export function validateDocumentationClearCheckpoint(
-  checkpoint: DocumentationClearCheckpoint,
+  checkpoint: unknown,
   input: Omit<DocumentationClearInput, 'phase' | 'baseline'>,
 ): DocumentationClearCheckpoint {
   assertCheckpointDigest(checkpoint);
@@ -354,9 +344,7 @@ export function validateDocumentationClearCheckpoint(
   if (!cycleMatch) throw new Error('documentation baseline cycle invalid');
   const access = requireSafeRepositoryAccess(input.repository_root);
 
-  const baseline = JSON.parse(
-    access.readText(relative(checkpoint.baseline_path), 'documentation baseline'),
-  ) as DocumentationClearCheckpoint;
+  const baseline: unknown = JSON.parse(access.readText(relative(checkpoint.baseline_path), 'documentation baseline'));
 
   assertCheckpointDigest(baseline);
 
@@ -430,20 +418,11 @@ export async function executeDocumentationClearOperation(
 
   if (mode === 'verify') {
     const bytes = access.readBytes(closeoutPath, 'documentation closeout');
-
-    const checkpoint = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-    ) as DocumentationClearCheckpoint;
-
-    validateDocumentationClearCheckpoint(checkpoint, input);
+    const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const checkpoint = validateDocumentationClearCheckpoint(parsed, input);
 
     return { status: 'verified', path: closeoutPath, sha256: sha256(bytes), checkpoint_digest: checkpoint.digest };
   }
-
-  const baseline =
-    mode === 'closeout'
-      ? (JSON.parse(access.readText(baselinePath, 'documentation baseline')) as DocumentationClearCheckpoint)
-      : undefined;
 
   const checkpointInput: DocumentationClearInput = {
     ...input,
@@ -451,7 +430,16 @@ export async function executeDocumentationClearOperation(
     phase: mode,
   };
 
-  if (baseline) Object.assign(checkpointInput, { baseline, baseline_path: baselinePath });
+  if (mode === 'closeout') {
+    const baseline: unknown = JSON.parse(access.readText(baselinePath, 'documentation baseline'));
+
+    if (validCheckpoint(baseline)) {
+      checkpointInput.baseline = baseline;
+      checkpointInput.baseline_path = baselinePath;
+    } else if (isPlainRecord(baseline) && baseline.phase === 'baseline')
+      throw new Error('documentation CLEAR checkpoint schema invalid');
+  }
+
   const checkpoint = produceDocumentationClearCheckpoint(checkpointInput);
 
   if (checkpoint.status === 'blocked') throw new Error(`documentation CLEAR blocked: ${checkpoint.gaps.join(', ')}`);
@@ -474,17 +462,18 @@ export async function executeDocumentationClearFromWork(
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(input.work_id)) throw new Error('documentation work id invalid');
   const access = requireSafeRepositoryAccess(input.repository_root);
   const scope = asRecord(JSON.parse(access.readText(`.agent/work/${input.work_id}/scope.json`, 'accepted work scope')));
+  const paths = scope.allowed_paths;
 
   if (
     scope.schema !== 'ImplementationScope/v1' ||
     scope.work_id !== input.work_id ||
     scope.source_revision !== input.source_revision ||
-    !Array.isArray(scope.allowed_paths) ||
-    !scope.allowed_paths.every((entry) => typeof entry === 'string')
+    !Array.isArray(paths) ||
+    !paths.every((entry: unknown): entry is string => typeof entry === 'string')
   )
     throw new Error('documentation work scope binding invalid');
 
-  return executeDocumentationClearOperation({ ...input, scope_paths: scope.allowed_paths as string[] }, mode);
+  return executeDocumentationClearOperation({ ...input, scope_paths: paths }, mode);
 }
 
 export function verifyDocumentationClearReference(
@@ -507,9 +496,7 @@ export function verifyDocumentationClearReference(
 
   if (sha256(bytes) !== input.reference_sha256) throw new Error('documentation CLEAR reference bytes changed');
 
-  const checkpoint = JSON.parse(
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-  ) as DocumentationClearCheckpoint;
+  const checkpoint = asRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
 
   if (checkpoint.clear_id !== input.reference_id) throw new Error('documentation CLEAR reference identity invalid');
 

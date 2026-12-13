@@ -3075,15 +3075,17 @@ test.each(['prepare', 'issue'] as const)(
       mkdirSync(path.dirname(path.join(repositoryRoot, requestPath)), { recursive: true });
       writeFileSync(path.join(repositoryRoot, requestPath), canonicalJson(request));
 
-      const closeError = new Error('injected admitted Host native close failure'),
-        originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close,
-        originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec,
-        originalIssue = Reflect.get(
-          HostStateStore.prototype,
-          'issueTaskSourceBindingOperation',
-        ) as HostStateStore['issueTaskSourceBindingOperation'],
+      const databaseMethods = Object.getOwnPropertyDescriptors(Database.prototype),
+        hostMethods = Object.getOwnPropertyDescriptors(HostStateStore.prototype),
+        closeError = new Error('injected admitted Host native close failure'),
+        originalClose = databaseMethods.close.value,
+        originalExec = databaseMethods.exec.value,
+        originalIssue = hostMethods.issueTaskSourceBindingOperation.value,
         gatePath = path.join(repositoryRoot, '.vida/storage-admission.v1.sqlite'),
         closeHandles: Database[] = [];
+
+      if (originalClose === undefined || originalExec === undefined || originalIssue === undefined)
+        throw new Error('Missing prototype methods for the native close failure fixture');
 
       assert.ok(existsSync(gatePath), 'fixture setup must bootstrap the native admission gate before injection');
       closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (

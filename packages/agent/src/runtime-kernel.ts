@@ -191,15 +191,22 @@ export async function prepareWorkflowExecution(
   const prepare = capability !== null && typeof capability === 'object' ? workflowPreparers.get(capability) : undefined;
   requireCondition(prepare !== undefined, 'workflow execution requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
-  const keys = ['repositoryRoot', 'configDigest', 'teamId', 'workItemId'];
+
+  const keys: readonly (keyof WorkflowPreparationRequest)[] = [
+    'repositoryRoot',
+    'configDigest',
+    'teamId',
+    'workItemId',
+  ];
+
   requireCondition(
     Object.keys(request).length === keys.length && keys.every((key) => Object.hasOwn(request, key)),
     'workflow preparation request fields are invalid',
   );
 
-  for (const key of keys) requireTrustedHostText(request[key as keyof WorkflowPreparationRequest], 'workflow ' + key);
+  for (const key of keys) requireTrustedHostText(request[key], 'workflow ' + key);
 
-  return prepare!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowPreparationRequest);
+  return prepare(freezeJsonValue(structuredClone(request)));
 }
 
 export interface TrustedWorkflowAssignment {
@@ -233,9 +240,9 @@ export async function dispatchWorkflowAssignment(
 
   requireCondition(executor !== undefined, 'workflow execution requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
-  const snapshot = freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowAssignmentRequest;
+  const snapshot = freezeJsonValue(structuredClone(request));
 
-  return executor!(snapshot);
+  return executor(snapshot);
 }
 
 /** Reserve one native session action without asserting that its effect has happened. */
@@ -249,7 +256,7 @@ export async function reserveWorkflowAssignmentForSession(
   requireCondition(reserve !== undefined, 'workflow session reservation requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
 
-  return reserve!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as WorkflowAssignmentRequest);
+  return reserve(freezeJsonValue(structuredClone(request)));
 }
 
 /** Commit only a matching observed native action through its durable HostState receipt. */
@@ -264,7 +271,7 @@ export async function completeWorkflowAssignmentForSession(
   requireCondition(complete !== undefined, 'workflow session completion requires an opaque host capability');
   assertCanonicalJsonValue(reservation, '$');
   assertCanonicalJsonValue(observed, '$');
-  await complete!(freezeJsonValue(reservation), freezeJsonValue(observed));
+  await complete(freezeJsonValue(reservation), freezeJsonValue(observed));
 }
 
 /** Retire only the matching interrupted Source owner through the opaque host execution capability. */
@@ -278,7 +285,7 @@ export async function retireInterruptedSourceOwnerForSession(
   requireCondition(retire !== undefined, 'interrupted Source retirement requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
 
-  return retire!(freezeJsonValue(JSON.parse(JSON.stringify(request))) as InterruptedSourceRetirementRequest);
+  return retire(freezeJsonValue(structuredClone(request)));
 }
 
 export interface RuntimeKernelHost {
@@ -430,7 +437,7 @@ function requireTestOnlyIssuer(): void {
 
 function issueHost(bindings: RuntimeKernelHostBindings): RuntimeKernelHost {
   const repositoryRoot = validateHostBindings(bindings);
-  const host = Object.freeze({ [hostBrand]: true }) as RuntimeKernelHost;
+  const host = Object.freeze<RuntimeKernelHost>({ [hostBrand]: true });
   trustedHosts.add(host);
   hostBindings.set(host, Object.freeze({ ...bindings, repositoryRoot }));
 
@@ -441,9 +448,9 @@ function issueHost(bindings: RuntimeKernelHostBindings): RuntimeKernelHost {
 function issueRuntimeKernelHostProof(bindings: RuntimeKernelHostBindings): RuntimeKernelHostAuthenticationProof {
   const repositoryRoot = validateHostBindings(bindings);
 
-  const proof = Object.freeze({
+  const proof = Object.freeze<RuntimeKernelHostAuthenticationProof>({
     [hostAuthenticationProofBrand]: true,
-  }) as RuntimeKernelHostAuthenticationProof;
+  });
 
   trustedHostAuthenticationProofs.add(proof);
   hostAuthenticationProofBindings.set(proof, Object.freeze({ ...bindings, repositoryRoot }));
@@ -461,20 +468,20 @@ export function createRuntimeKernelHostProofForCompositionRoot(
 
 function hostBindingsFromAuthenticationProof(proof: unknown): RuntimeKernelHostBindings {
   requireCondition(
-    typeof proof === 'object' && proof !== null && trustedHostAuthenticationProofs.has(proof as object),
+    typeof proof === 'object' && proof !== null && trustedHostAuthenticationProofs.has(proof),
     'runtime kernel host authentication proof is required',
   );
-  const bindings = hostAuthenticationProofBindings.get(proof as object);
+  const bindings = hostAuthenticationProofBindings.get(proof);
   requireCondition(bindings !== undefined, 'runtime kernel host authentication proof is invalid');
 
-  return bindings as RuntimeKernelHostBindings;
+  return bindings;
 }
 
 function stageRuntimeKernelHostFromProof(proof: RuntimeKernelHostAuthenticationProof): {
   readonly proofObject: object;
   readonly host: RuntimeKernelHost;
 } {
-  const proofObject = proof as object;
+  const proofObject: object = proof;
   const bindings = hostBindingsFromAuthenticationProof(proof);
 
   return Object.freeze({ proofObject, host: issueHost(bindings) });
@@ -487,8 +494,8 @@ function consumeStagedRuntimeKernelHostProof(proofObject: object): void {
 
 function discardStagedRuntimeKernelHost(proofObject: object, host: RuntimeKernelHost): void {
   consumeStagedRuntimeKernelHostProof(proofObject);
-  trustedHosts.delete(host as object);
-  hostBindings.delete(host as object);
+  trustedHosts.delete(host);
+  hostBindings.delete(host);
 }
 
 /** Published composition-root adapter; raw caller-supplied bindings are not accepted here. */
@@ -607,21 +614,22 @@ export function createRuntimeKernelSourcePreflightPolicySession(
   return Object.freeze({ config, authorizeProject, workflow, assertCurrent });
 }
 
-function hostTimingFor(host: RuntimeKernelHost): RuntimeTimingOptions {
-  const bindings = hostBindings.get(host as object)!;
-
+function hostTimingFor(bindings: RuntimeKernelHostBindings): RuntimeTimingOptions {
   return { clock: bindings.clock ?? defaultRuntimeClock(), sink: bindings.timingSink ?? defaultRuntimeTimingSink() };
 }
 
 export async function createRuntimeKernel(repositoryRoot: string, host: RuntimeKernelHost): Promise<RuntimeKernel> {
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
-  requireCondition(trustedHosts.has(host as object), 'runtime kernel requires an opaque host capability');
-  const bindings = hostBindings.get(host as object)!;
+  const bindings = hostBindings.get(host);
+  requireCondition(
+    trustedHosts.has(host) && bindings !== undefined,
+    'runtime kernel requires an opaque host capability',
+  );
   requireCondition(
     compareRuntimeKernelRepositoryRoots(bindings.repositoryRoot, root),
     'runtime kernel host is bound to a different repository root',
   );
-  const hostTiming = hostTimingFor(host);
+  const hostTiming = hostTimingFor(bindings);
 
   return timedFacadeCall(
     'createRuntimeKernel',
@@ -828,7 +836,7 @@ const trustedHostOperations = new Set<TrustedHostOperation>(['runtime.read', 'ru
 function requireTrustedHostText(value: unknown, label: string): string {
   requireCondition(typeof value === 'string' && value.trim().length > 0, label + ' is required');
 
-  return value as string;
+  return value;
 }
 
 function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Readonly<TrustedHostAuthentication> {
@@ -1016,7 +1024,7 @@ function snapshotTrustedHostCompositionInput(input: TrustedHostCompositionInput)
 
 function issueTrustedHostLauncherCapability(input: TrustedHostCompositionInput): TrustedHostLauncherCapability {
   const bindings = snapshotTrustedHostCompositionInput(input);
-  const capability = Object.freeze({ [trustedHostLauncherBrand]: true }) as TrustedHostLauncherCapability;
+  const capability = Object.freeze<TrustedHostLauncherCapability>({ [trustedHostLauncherBrand]: true });
   trustedHostLauncherCapabilities.add(capability);
   trustedHostLauncherBindings.set(capability, bindings);
 
@@ -1248,13 +1256,13 @@ export async function createTrustedLocalSessionComposition(input: {
 
 function launcherBindingsFromCapability(value: unknown): TrustedHostCompositionInput {
   requireCondition(
-    typeof value === 'object' && value !== null && trustedHostLauncherCapabilities.has(value as object),
+    typeof value === 'object' && value !== null && trustedHostLauncherCapabilities.has(value),
     'trusted host launcher capability is required',
   );
-  const bindings = trustedHostLauncherBindings.get(value as object);
+  const bindings = trustedHostLauncherBindings.get(value);
   requireCondition(bindings !== undefined, 'trusted host launcher capability is invalid');
 
-  return bindings as TrustedHostCompositionInput;
+  return bindings;
 }
 
 function trustedHostPermitted(authentication: TrustedHostAuthentication, operation: TrustedHostOperation): boolean {
@@ -1648,7 +1656,7 @@ function validateAttemptReceipt(
     );
   } else requireCondition(attempt.status !== 'no_effect', 'workflow no-effect proof required');
 
-  return freezeJsonValue(receipt) as WorkflowAttemptReceipt;
+  return freezeJsonValue(receipt);
 }
 
 function validateWorkflowApprovalTransition(
@@ -1719,7 +1727,7 @@ function issueWorkflowExecutionCapability(
   );
   const configDigest = runtimeConfigDigest(config);
   const root = requireAbsoluteRepositoryRoot(authentication.repositoryRoot);
-  const capability = Object.freeze({ [workflowExecutionBrand]: true }) as WorkflowExecutionCapability;
+  const capability = Object.freeze<WorkflowExecutionCapability>({ [workflowExecutionBrand]: true });
   const contexts = new Map<string, WorkExecutionContext>();
   let stateTail: Promise<unknown> = Promise.resolve();
 
@@ -2115,15 +2123,16 @@ function issueWorkflowExecutionCapability(
         workContextAuthorityDigest(fresh.workContext) === reservation.request.workContextDigest,
       'workflow native result context changed',
     );
-    const result = observed as { readonly status?: string };
+
+    const status =
+      typeof observed === 'object' && observed !== null && 'status' in observed ? observed.status : undefined;
+
     requireCondition(
-      result !== null &&
-        typeof result === 'object' &&
-        (result.status === 'reported_complete' || result.status === 'reported_failed'),
+      status === 'reported_complete' || status === 'reported_failed',
       'workflow native observation status is invalid',
     );
 
-    if (result.status === 'reported_failed') {
+    if (status === 'reported_failed') {
       await markUncertain(reservation.receipt, reservation.invocation, reservation.requestDigest);
 
       return;
@@ -2269,7 +2278,7 @@ function issueWorkflowExecutionCapability(
 export async function createTrustedHostComposition(
   capability: TrustedHostLauncherCapability,
 ): Promise<TrustedHostComposition> {
-  const capabilityObject = capability as object;
+  const capabilityObject: object = capability;
   const input = launcherBindingsFromCapability(capability);
   requireCondition(
     !composingTrustedHostLauncherCapabilities.has(capabilityObject),

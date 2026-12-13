@@ -504,7 +504,7 @@ function decodeManifest(bytes: Buffer): ImageManifest {
   let raw: unknown;
 
   try {
-    raw = JSON.parse(bytes.toString('utf8')) as unknown;
+    raw = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new Error('Quality image manifest is not valid JSON.');
   }

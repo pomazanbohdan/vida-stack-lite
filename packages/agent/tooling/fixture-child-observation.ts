@@ -5,7 +5,11 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, stat
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 
-type ChildApis = Pick<typeof import('node:child_process'), 'spawn' | 'spawnSync'>;
+type ChildProcessApis = typeof import('node:child_process');
+
+type UnsupportedApiName = 'exec' | 'execSync' | 'execFile' | 'execFileSync' | 'fork';
+
+type ChildApis = Pick<ChildProcessApis, 'spawn' | 'spawnSync'> & Partial<Pick<ChildProcessApis, UnsupportedApiName>>;
 
 type Options = { runId: string; parentPid: number; fixtureFingerprint: string; maxOutputBytes: number };
 
@@ -50,6 +54,10 @@ const hash = (value: string | Uint8Array) => createHash('sha256').update(value).
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function member<T extends object, K extends keyof T>(target: T, key: K): T[K] {
+  return target[key];
+}
+
 const witness = (value: NonNullable<ReturnType<typeof statSync>>) =>
   [value.dev, value.ino, value.size, value.mtimeMs, value.ctimeMs].join(':');
 
@@ -79,16 +87,20 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
   const originalSpawn = actual.spawn;
   const originalSpawnSync = actual.spawnSync;
   let unsupportedCalls = 0;
-  const unsupportedApis: Record<string, (...call: unknown[]) => unknown> = {};
+  const unsupportedApis: Partial<Record<UnsupportedApiName, (...call: unknown[]) => unknown>> = {};
 
-  for (const name of ['exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
-    const original: unknown = Reflect.get(actual, name);
+  const unsupportedNames: UnsupportedApiName[] = ['exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
+
+  for (const name of unsupportedNames) {
+    const original: unknown = actual[name];
 
     if (typeof original === 'function')
       unsupportedApis[name] = (...call: unknown[]) => {
         unsupportedCalls++;
 
-        return Reflect.apply(original, actual, call);
+        const returned: unknown = original.call(actual, ...call);
+
+        return returned;
       };
   }
 
@@ -275,7 +287,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
 
     const digest = createHash('sha256');
     let invalid = false;
-    const emit = Reflect.get(stream, 'emit') as Readable['emit'];
+    const emit = member(stream, 'emit');
     stream.emit = function (event: string | symbol, ...args: unknown[]) {
       if (event === 'data') {
         const chunk = args[0];
@@ -299,7 +311,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
 
       if (event === 'end') output.available = !invalid;
 
-      return Reflect.apply(emit, this, [event, ...args]);
+      return emit.call(this, event, ...args);
     };
   }
 
@@ -308,7 +320,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
     let result: SpawnSyncReturns<string | Buffer>;
 
     try {
-      result = Reflect.apply(originalSpawnSync, actual, call) as SpawnSyncReturns<string | Buffer>;
+      result = originalSpawnSync.bind(actual, ...call)();
     } catch (error) {
       context.row.error_observed = true;
       throw error;
@@ -331,7 +343,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
     let child: ChildProcess;
 
     try {
-      child = Reflect.apply(originalSpawn, actual, call) as ChildProcess;
+      child = originalSpawn.bind(actual, ...call)();
     } catch (error) {
       context.row.error_observed = true;
       throw error;
@@ -340,9 +352,9 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
     context.row.pid = child.pid ?? null;
     observeStream(child.stdout, context.row, 'stdout');
     observeStream(child.stderr, context.row, 'stderr');
-    const kill = Reflect.get(child, 'kill') as ChildProcess['kill'];
+    const kill = member(child, 'kill');
     child.kill = function (signal?: NodeJS.Signals | number) {
-      const accepted = Reflect.apply(kill, this, [signal]);
+      const accepted = kill.call(this, signal);
 
       if (accepted === true && (signal === undefined || signal === 'SIGTERM' || signal === 'SIGKILL'))
         context.row.termination_request = signal ?? 'SIGTERM';
@@ -350,7 +362,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
       return accepted;
     };
 
-    const emit = Reflect.get(child, 'emit') as ChildProcess['emit'];
+    const emit = member(child, 'emit');
     child.emit = function (event: string | symbol, ...args: unknown[]) {
       if (event === 'error') context.row.error_observed = true;
 
@@ -360,7 +372,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
         context.terminal();
       }
 
-      return Reflect.apply(emit, this, [event, ...args]);
+      return emit.call(this, event, ...args);
     };
 
     return child;
@@ -424,6 +436,9 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
   const absolute = (item: unknown): item is string =>
     typeof item === 'string' && path.isAbsolute(item) && !item.includes('\0');
 
+  const stringArguments = (item: unknown): item is string[] =>
+    Array.isArray(item) && item.every((argument) => typeof argument === 'string' && !argument.includes('\0'));
+
   if (
     !record(value) ||
     !keys(
@@ -459,7 +474,7 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
       typeof child.command !== 'string' ||
       !child.command ||
       !Array.isArray(child.argv) ||
-      !(child.argv as unknown[]).every((arg) => typeof arg === 'string' && !arg.includes('\0')) ||
+      !stringArguments(child.argv) ||
       !absolute(child.cwd) ||
       !absolute(child.executable_path) ||
       !digest(child.executable_sha256) ||

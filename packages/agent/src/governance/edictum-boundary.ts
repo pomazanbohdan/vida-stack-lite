@@ -50,25 +50,41 @@ import {
 import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../contracts/envelopes.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 
-const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => [whenFalse, whenTrue][Number(condition)] as T;
+const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
 const any = (...conditions: readonly boolean[]): boolean => conditions.some(Boolean);
 
-const requireCondition = (condition: boolean, message: string): void =>
-  [
-    () => undefined,
-    () => {
-      throw new Error(message);
-    },
-  ][Number(!condition)]!();
-
-const optionalObject = <T extends object>(condition: boolean, value: T): T => pick(condition, value, {} as T);
+const requireCondition = (condition: boolean, message: string): void => {
+  if (!condition) throw new Error(message);
+};
 
 const deferPick = <T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T =>
-  pick(condition, whenTrue, whenFalse)();
+  condition ? whenTrue() : whenFalse();
 
-const stringValue = (value: unknown): string => pick(typeof value === 'string', value as string, '');
-const numberValue = (value: unknown): number => pick(typeof value === 'number', value as number, Number.NaN);
+const stringValue = (value: unknown): string => (typeof value === 'string' ? value : '');
+const numberValue = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
+
+function parseJsonValue(raw: string): unknown {
+  const parsed: unknown = JSON.parse(raw);
+
+  return parsed;
+}
+
+function plainRecordOrEmpty(value: unknown): Record<string, unknown> {
+  return isPlainRecord(value) ? value : {};
+}
+
+const reservationTerminalStatusSet = new Set<string>(['commit_unknown', 'applied', 'aborted']);
+
+function reservationTerminalStatus(value: unknown): OperationReservationStatus {
+  const status = stringValue(value);
+
+  return status === 'applied' || status === 'aborted' || status === 'commit_unknown' ? status : 'commit_unknown';
+}
+
+function hasDescriptorValue(descriptor: PropertyDescriptor | undefined): descriptor is PropertyDescriptor {
+  return descriptor !== undefined && 'value' in descriptor;
+}
 
 function hasExactOwnKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
@@ -95,6 +111,8 @@ const WORKFLOW_APPROVAL_KEYS = [
   'expires_at',
   'evidence_digest',
 ] as const;
+
+const workflowApprovalKeySet = new Set<string>(WORKFLOW_APPROVAL_KEYS);
 
 const WORKFLOW_APPROVAL_IDENTITY_MAX_BYTES = 128;
 const WORKFLOW_APPROVAL_COMMIT_UNKNOWN_GAP = 'GAP-RTNEW-EDICTUM-COMMIT-UNKNOWN-001';
@@ -282,7 +300,7 @@ export function compileConfiguredEdictumWorkflow(config: AgentRuntimeConfig): Wo
           ]
         : [],
     })),
-  }) as WorkflowDefinition;
+  });
 }
 
 /**
@@ -340,18 +358,24 @@ export function createConfiguredEdictumWorkflow(
         const tenant = args.tenant;
         const project = args.project;
         requireCondition(
-          all(typeof operation_hash === 'string', /^[a-f0-9]{64}$/.test(operation_hash as string)),
+          all(typeof operation_hash === 'string', /^[a-f0-9]{64}$/.test(stringValue(operation_hash))),
           'Edictum runtime.write operation hash is required',
         );
         requireCondition(
-          all(typeof tenant === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(tenant as string)),
+          all(typeof tenant === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(tenant))),
           'Edictum runtime.write tenant is required',
         );
         requireCondition(
-          all(typeof project === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(project as string)),
+          all(typeof project === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(project))),
           'Edictum runtime.write project is required',
         );
-        const next = { operation_hash: operation_hash as string, tenant: tenant as string, project: project as string };
+
+        const next = {
+          operation_hash: stringValue(operation_hash),
+          tenant: stringValue(tenant),
+          project: stringValue(project),
+        };
+
         requireCondition(
           any(!operationBinding, canonicalJson(operationBinding) === canonicalJson(next)),
           'Edictum workflow operation binding changed',
@@ -374,7 +398,7 @@ export function createConfiguredEdictumWorkflow(
   };
 
   const snapshotApproval = (input: unknown): EdictumWorkflowApprovalReceipt => {
-    const record = pick(isPlainRecord(input), input as Record<string, unknown>, {});
+    const record = plainRecordOrEmpty(input);
     const keys = Reflect.ownKeys(record);
     requireCondition(
       all(isPlainRecord(input), Object.getPrototypeOf(record) === Object.prototype),
@@ -384,29 +408,45 @@ export function createConfiguredEdictumWorkflow(
       keys.every((key) => typeof key === 'string'),
       'Edictum workflow approval receipt fields are invalid',
     );
-    const descriptors = keys.map((key) => Object.getOwnPropertyDescriptor(record, key as string));
+    const names = keys.filter((key): key is string => typeof key === 'string');
+    const descriptors = names.map((key) => Object.getOwnPropertyDescriptor(record, key));
     requireCondition(
-      descriptors.every((descriptor) => all(Boolean(descriptor), 'value' in (descriptor as PropertyDescriptor))),
+      descriptors.every((descriptor) => hasDescriptorValue(descriptor)),
       'Edictum workflow approval receipt accessors are invalid',
     );
-    const names = keys as string[];
     requireCondition(
       all(
         names.length === WORKFLOW_APPROVAL_KEYS.length,
-        names.every((key) => WORKFLOW_APPROVAL_KEYS.includes(key as (typeof WORKFLOW_APPROVAL_KEYS)[number])),
+        names.every((key) => workflowApprovalKeySet.has(key)),
       ),
       'Edictum workflow approval receipt fields are invalid',
     );
-    const snapshot = Object.create(Object.prototype) as Record<string, unknown>;
+    const snapshot: Record<string, unknown> = {};
     names.forEach((key, index) => {
-      snapshot[key] = descriptors[index]?.value;
+      const descriptorValue: unknown = descriptors[index]?.value;
+      snapshot[key] = descriptorValue;
     });
     requireCondition(
       WORKFLOW_APPROVAL_KEYS.every((key) => typeof snapshot[key] === 'string'),
       'Edictum workflow approval receipt field types are invalid',
     );
+    requireCondition(
+      snapshot.schema === WORKFLOW_APPROVAL_SCHEMA,
+      'Edictum workflow approval receipt schema is invalid',
+    );
 
-    return Object.freeze(snapshot) as unknown as EdictumWorkflowApprovalReceipt;
+    return Object.freeze({
+      schema: WORKFLOW_APPROVAL_SCHEMA,
+      stage_id: stringValue(snapshot.stage_id),
+      approval_id: stringValue(snapshot.approval_id),
+      approver: stringValue(snapshot.approver),
+      operation_hash: stringValue(snapshot.operation_hash),
+      tenant: stringValue(snapshot.tenant),
+      project: stringValue(snapshot.project),
+      approved_at: stringValue(snapshot.approved_at),
+      expires_at: stringValue(snapshot.expires_at),
+      evidence_digest: stringValue(snapshot.evidence_digest),
+    });
   };
 
   const validateIdentity = (value: string, label: string): void => {
@@ -501,7 +541,7 @@ export function createConfiguredEdictumWorkflow(
   };
 
   const envelope = (tool: string, args: Record<string, unknown>): ToolCall =>
-    Object.freeze({ toolName: tool, args: JSON.parse(canonicalJson(args)) as Record<string, unknown> });
+    Object.freeze({ toolName: tool, args: plainRecordOrEmpty(JSON.parse(canonicalJson(args))) });
 
   return Object.freeze({
     config_digest: runtimeConfigDigest(runtimeConfig),
@@ -564,7 +604,7 @@ export function createConfiguredEdictumWorkflow(
     ) => {
       assertRuntimeConfigCurrent();
       bindOperation(tool, args);
-      const resultRecord = pick(isPlainRecord(mcpResult), mcpResult as Record<string, unknown>, {});
+      const resultRecord = plainRecordOrEmpty(mcpResult);
       requireCondition(
         any(
           tool !== 'runtime.write',
@@ -586,8 +626,7 @@ export function createConfiguredEdictumWorkflow(
       requireCondition(stage!.tools.includes(tool), 'Edictum result tool is not configured for the stage');
       const call = envelope(tool, args);
 
-      const resultSnapshot =
-        normalized == null ? undefined : (JSON.parse(canonicalJson(normalized)) as Record<string, unknown>);
+      const resultSnapshot = normalized == null ? undefined : plainRecordOrEmpty(JSON.parse(canonicalJson(normalized)));
 
       return serializeWorkflowOperation(() => runtime.recordResult(session, stageId, call, resultSnapshot)).then(
         async (result) => {
@@ -653,7 +692,7 @@ function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
 
 function workflowHostBindingsFromCapability(value: WorkflowHostCapability): WorkflowHostBindings {
   requireCondition(value !== null && typeof value === 'object', 'Edictum workflow host capability is required');
-  const capabilityObject = value as unknown as object;
+  const capabilityObject: object = value;
   requireCondition(
     trustedWorkflowHostCapabilities.has(capabilityObject),
     'Edictum workflow host capability must be issued by a trusted host and remain opaque',
@@ -717,7 +756,8 @@ const hostGovernanceBindings = new WeakMap<object, Readonly<HostGovernancePersis
 /** @internal Issued by HostStateStore; not part of the published package API. */
 export function issueHostGovernanceCapability(storage: HostGovernancePersistence): HostGovernanceCapability {
   requireCondition(/^[a-f0-9]{64}$/.test(storage.workspaceId), 'host governance workspace is invalid');
-  const capability = Object.freeze({ [hostGovernanceBrand]: true }) as HostGovernanceCapability;
+  const brandCarrier: { readonly [hostGovernanceBrand]: true } = { [hostGovernanceBrand]: true };
+  const capability: HostGovernanceCapability = Object.freeze(brandCarrier);
   hostGovernanceBindings.set(
     capability,
     Object.freeze({
@@ -762,7 +802,7 @@ function workflowApprovalStoreIdentityPath(storeRoot: string): string {
 
 function parseWorkflowStoreIdentity(raw: string): WorkflowApprovalStoreIdentity {
   const value = Result.fromThrowable(
-    () => JSON.parse(raw) as unknown,
+    () => parseJsonValue(raw),
     () => new Error('Edictum workflow approval store identity is invalid'),
   )().match(
     (parsed) => parsed,
@@ -771,7 +811,7 @@ function parseWorkflowStoreIdentity(raw: string): WorkflowApprovalStoreIdentity 
     },
   );
 
-  const record = pick(isPlainRecord(value), value as Record<string, unknown>, {});
+  const record = plainRecordOrEmpty(value);
   const repositoryRoot = stringValue(record.repository_root);
   const storeId = stringValue(record.store_id);
   const repositoryIdentity = stringValue(record.repository_root_identity);
@@ -803,7 +843,14 @@ function parseWorkflowStoreIdentity(raw: string): WorkflowApprovalStoreIdentity 
     'Edictum workflow approval store identity is invalid',
   );
 
-  return value as WorkflowApprovalStoreIdentity;
+  return {
+    schema: WORKFLOW_STORE_IDENTITY_SCHEMA,
+    repository_root: repositoryRoot,
+    store_id: storeId,
+    repository_root_identity: repositoryIdentity,
+    store_root_identity: storeIdentity,
+    generation,
+  };
 }
 
 function readWorkflowStoreIdentity(
@@ -855,22 +902,22 @@ function workflowApprovalMarkerPath(storeRoot: string, binding: WorkflowApproval
 }
 
 function validWorkflowApprovalBinding(value: unknown): value is WorkflowApprovalBinding {
-  const record = pick(isPlainRecord(value), value as Record<string, unknown>, {});
+  const record = plainRecordOrEmpty(value);
   const keys = Object.keys(record).sort();
 
   return all(
     isPlainRecord(value),
     keys.join(',') === 'approval_id,operation_hash,project,stage_id,tenant',
     typeof record.stage_id === 'string',
-    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(record.stage_id as string),
+    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.stage_id)),
     typeof record.approval_id === 'string',
-    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(record.approval_id as string),
+    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.approval_id)),
     typeof record.operation_hash === 'string',
-    /^[a-f0-9]{64}$/.test(record.operation_hash as string),
+    /^[a-f0-9]{64}$/.test(stringValue(record.operation_hash)),
     typeof record.tenant === 'string',
-    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(record.tenant as string),
+    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.tenant)),
     typeof record.project === 'string',
-    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(record.project as string),
+    WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.project)),
   );
 }
 
@@ -880,13 +927,9 @@ function readWorkflowApprovalMarker(
 ): { raw: string; record: WorkflowApprovalConsumptionRecord } | null {
   const read = (candidate: string): { raw: string; record: WorkflowApprovalConsumptionRecord } => {
     const raw = access.readText(candidate, 'Edictum workflow approval consumption marker');
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
 
-    const record = pick(
-      isPlainRecord(parsed),
-      parsed as Record<string, unknown>,
-      {},
-    ) as unknown as WorkflowApprovalConsumptionRecord;
+    const record = plainRecordOrEmpty(parsed);
 
     const expectedKeys = pick(
       record.status === 'reserved',
@@ -922,11 +965,11 @@ function readWorkflowApprovalMarker(
         validWorkflowApprovalBinding(record.binding),
         Boolean(record.fencing_token),
         Boolean(record.store_generation),
-        ['reserved', 'commit_unknown', 'applied', 'aborted'].includes(record.status),
-        hasExactOwnKeys(record as unknown as Record<string, unknown>, expectedKeys),
-        WORKFLOW_STORE_ID_PATTERN.test(record.store_id),
-        RESERVATION_FENCING_TOKEN.test(record.store_generation),
-        RESERVATION_FENCING_TOKEN.test(record.fencing_token),
+        reservationTerminalStatusSet.has(stringValue(record.status)) || record.status === 'reserved',
+        hasExactOwnKeys(record, expectedKeys),
+        WORKFLOW_STORE_ID_PATTERN.test(stringValue(record.store_id)),
+        RESERVATION_FENCING_TOKEN.test(stringValue(record.store_generation)),
+        RESERVATION_FENCING_TOKEN.test(stringValue(record.fencing_token)),
         isStrictRfc3339Timestamp(record.reserved_at),
         record.approval_expires_at === null,
         record.attempt_id === null,
@@ -935,7 +978,7 @@ function readWorkflowApprovalMarker(
       'Edictum workflow approval consumption marker is invalid',
     );
 
-    return { raw, record };
+    return { raw, record: parseWorkflowApprovalConsumptionRecord(record) };
   };
 
   const unknownTarget = target + '.commit-unknown';
@@ -963,7 +1006,7 @@ function workflowApprovalRecord(
   fencingToken: string,
   status: WorkflowApprovalConsumptionRecord['status'],
 ): WorkflowApprovalConsumptionRecord {
-  return Object.freeze({
+  const record: WorkflowApprovalConsumptionRecord = {
     schema: 'EdictumWorkflowApprovalConsumption/v1',
     store_id: storeId,
     store_generation: storeGeneration,
@@ -973,10 +1016,11 @@ function workflowApprovalRecord(
     reserved_at: new Date().toISOString(),
     approval_expires_at: null,
     attempt_id: null,
-    ...optionalObject(any(status === 'applied', status === 'aborted', status === 'commit_unknown'), {
-      terminal_at: new Date().toISOString(),
-    }),
-  });
+  };
+
+  if (status === 'reserved') return Object.freeze(record);
+
+  return Object.freeze({ ...record, terminal_at: new Date().toISOString() });
 }
 
 async function consumeWorkflowLocked(
@@ -992,7 +1036,7 @@ async function consumeWorkflowLocked(
 ): Promise<void> {
   assertIdentity();
   const current = readWorkflowApprovalMarker(access, marker);
-  const reserved = { value: undefined as WorkflowApprovalConsumptionRecord | undefined };
+  const reserved: { value: WorkflowApprovalConsumptionRecord | undefined } = { value: undefined };
 
   const reserve = (value: WorkflowApprovalConsumptionRecord): void => {
     reserved.value = value;
@@ -1171,7 +1215,7 @@ async function createFileWorkflowHostCapabilityInternal(
   const initialConfig = loadRuntimeConfig(root);
   const configDigest = runtimeConfigDigest(initialConfig);
   const defaultStoreId = initialConfig.governance.edictum.workflow_id;
-  const storeId = [defaultStoreId, configuredStoreId as string][Number(configuredStoreId !== undefined)]!;
+  const storeId = configuredStoreId !== undefined ? configuredStoreId : defaultStoreId;
   requireCondition(WORKFLOW_STORE_ID_PATTERN.test(storeId), 'Edictum workflow approval store id is invalid');
   const storeRoot = workflowApprovalStorePath(root, storeId);
   await access.ensureDirectoryAsync(storeRoot, 'Edictum workflow approval store');
@@ -1294,9 +1338,11 @@ function issueWorkflowHostProof(
     'Edictum workflow host store id is invalid',
   );
 
-  const proof = Object.freeze({
+  const proofCarrier: { readonly [workflowHostAuthenticationProofBrand]: true } = {
     [workflowHostAuthenticationProofBrand]: true,
-  }) as WorkflowHostAuthenticationProof;
+  };
+
+  const proof: WorkflowHostAuthenticationProof = Object.freeze(proofCarrier);
 
   trustedWorkflowHostAuthenticationProofs.add(proof);
 
@@ -1316,13 +1362,17 @@ export { issueWorkflowHostProof as createWorkflowHostAuthenticationProofForCompo
 
 function workflowHostBindingsFromAuthenticationProof(proof: unknown): WorkflowHostAuthenticationProofBindings {
   requireCondition(
-    typeof proof === 'object' && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof as object),
+    typeof proof === 'object' && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof),
     'Edictum workflow host authentication proof is required',
   );
-  const bindings = workflowHostAuthenticationProofBindings.get(proof as object);
-  requireCondition(bindings !== undefined, 'Edictum workflow host authentication proof is invalid');
 
-  return bindings as WorkflowHostAuthenticationProofBindings;
+  if (typeof proof !== 'object' || proof === null)
+    throw new Error('Edictum workflow host authentication proof is required');
+  const bindings = workflowHostAuthenticationProofBindings.get(proof);
+
+  if (bindings === undefined) throw new Error('Edictum workflow host authentication proof is invalid');
+
+  return bindings;
 }
 
 /** Published composition-root adapter; identity and repository bindings come from the proof. */
@@ -1330,7 +1380,7 @@ export async function createFileWorkflowHostCapabilityWithProof(
   proof: WorkflowHostAuthenticationProof,
   storageCapability?: HostGovernanceCapability,
 ): Promise<WorkflowHostCapability> {
-  const proofObject = proof as object;
+  const proofObject: object = proof;
   const bindings = workflowHostBindingsFromAuthenticationProof(proof);
   requireCondition(
     !composingWorkflowHostAuthenticationProofs.has(proofObject),
@@ -1622,14 +1672,15 @@ export function createTestOperationReservationStore(
       'test reservation fencing or revision mismatch',
     );
 
-    const terminal = Object.freeze({
+    const terminal: OperationReservation = {
       ...current!,
       status,
       terminal_revision: current!.revision + 1,
-      ...optionalObject(typeof resultDigest === 'string', { result_digest: resultDigest }),
-    }) as OperationReservation;
+    };
 
-    records.set(reservation.operation_key, terminal);
+    const withResult = typeof resultDigest === 'string' ? { ...terminal, result_digest: resultDigest } : terminal;
+
+    records.set(reservation.operation_key, Object.freeze(withResult));
   };
 
   const store: OperationReservationStore = Object.freeze({
@@ -1648,8 +1699,7 @@ export function createTestOperationReservationStore(
       beforeAbort(reservation);
       transition(reservation, 'aborted');
     },
-    inspect: (operationKey: string) =>
-      pick(records.has(operationKey), records.get(operationKey) as OperationReservation, null),
+    inspect: (operationKey: string) => records.get(operationKey) ?? null,
   });
 
   trustedReservationStores.add(store);
@@ -1694,17 +1744,27 @@ async function writeExclusiveJson(root: string, file: string, value: unknown): P
   );
 }
 
-function hasErrorCode(error: unknown, code: string): boolean {
-  const candidate = error as NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException };
+interface ErrorCodeCarrier {
+  readonly code?: unknown;
+  readonly cause?: unknown;
+}
 
-  return [candidate.code, candidate.cause?.code].includes(code);
+function isErrorCodeCarrier(value: unknown): value is ErrorCodeCarrier {
+  return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  if (!isErrorCodeCarrier(error)) return false;
+  const causeCode = isErrorCodeCarrier(error.cause) ? error.cause.code : undefined;
+
+  return [error.code, causeCode].includes(code);
 }
 
 function readJson(root: string, file: string): Record<string, unknown> | null {
   const access = requireSafeRepositoryAccess(root);
 
   const read = (): Record<string, unknown> =>
-    JSON.parse(access.readText(file, 'durable reservation record')) as Record<string, unknown>;
+    plainRecordOrEmpty(JSON.parse(access.readText(file, 'durable reservation record')));
 
   return deferPick(access.fileExists(file, 'durable reservation record'), read, () => null);
 }
@@ -1762,13 +1822,13 @@ function validateReservationTerminal(base: OperationReservation, terminal: Recor
       terminal.fencing_token === base.fencing_token,
       terminal.created_at === base.created_at,
       terminal.request_digest === base.request_digest,
-      ['commit_unknown', 'applied', 'aborted'].includes(terminal.status as string),
+      reservationTerminalStatusSet.has(stringValue(terminal.status)),
       typeof terminal.terminal_revision === 'number',
       Number.isSafeInteger(terminal.terminal_revision),
       terminal.terminal_revision === base.revision + 1,
       any(
         terminal.status !== 'applied',
-        typeof terminal.result_digest === 'string' && /^[a-f0-9]{64}$/.test(terminal.result_digest as string),
+        typeof terminal.result_digest === 'string' && /^[a-f0-9]{64}$/.test(terminal.result_digest),
       ),
       any(terminal.status === 'applied', terminal.result_digest === undefined),
     ),
@@ -1799,20 +1859,50 @@ function validateReservationRecovery(base: OperationReservation, final: Record<s
 }
 
 export function validateHostOperationReservation(value: unknown): OperationReservation {
-  requireCondition(isPlainRecord(value), 'host reservation record is invalid');
-  const record = value as OperationReservation;
-  const base = { ...record, status: 'reserved' } as Record<string, unknown>;
+  if (!isPlainRecord(value)) throw new Error('host reservation record is invalid');
+  const record = value;
+  const base: Record<string, unknown> = { ...record, status: 'reserved' };
   delete base.terminal_revision;
   delete base.result_digest;
   validateReservationBase(base);
 
-  if (record.status === 'reserved') validateReservationBase(record as unknown as Record<string, unknown>);
-  else if (record.status === 'applied' && record.terminal_revision === record.revision + 2)
-    validateReservationRecovery(base as unknown as OperationReservation, record as unknown as Record<string, unknown>);
-  else
-    validateReservationTerminal(base as unknown as OperationReservation, record as unknown as Record<string, unknown>);
+  const baseReservation: OperationReservation = {
+    schema: 'OperationReservation/v1',
+    operation_key: stringValue(record.operation_key),
+    store_id: stringValue(record.store_id),
+    revision: numberValue(record.revision),
+    fencing_token: stringValue(record.fencing_token),
+    status: 'reserved',
+    created_at: stringValue(record.created_at),
+    request_digest: stringValue(record.request_digest),
+  };
 
-  return record;
+  if (record.status === 'reserved') {
+    validateReservationBase(record);
+
+    return baseReservation;
+  }
+
+  if (record.status === 'applied' && record.terminal_revision === numberValue(record.revision) + 2) {
+    validateReservationRecovery(baseReservation, record);
+
+    return {
+      ...baseReservation,
+      status: 'applied',
+      terminal_revision: numberValue(record.terminal_revision),
+      result_digest: stringValue(record.result_digest),
+    };
+  }
+
+  validateReservationTerminal(baseReservation, record);
+
+  const terminal: OperationReservation = {
+    ...baseReservation,
+    status: reservationTerminalStatus(record.status),
+    terminal_revision: numberValue(record.terminal_revision),
+  };
+
+  return typeof record.result_digest === 'string' ? { ...terminal, result_digest: record.result_digest } : terminal;
 }
 
 function readReservationTerminal(
@@ -1820,38 +1910,27 @@ function readReservationTerminal(
   terminal: Record<string, unknown>,
   final: Record<string, unknown> | null,
 ): OperationReservation {
-  return deferPick(
-    terminal.status === 'commit_unknown',
-    () =>
-      deferPick(
-        Boolean(final),
-        () => {
-          validateReservationRecovery(base, final!);
+  const reservation: OperationReservation = {
+    ...base,
+    status: reservationTerminalStatus(terminal.status),
+    terminal_revision: numberValue(terminal.terminal_revision),
+  };
 
-          return {
-            ...base,
-            status: 'applied',
-            terminal_revision: final!.terminal_revision as number,
-            result_digest: final!.result_digest as string,
-          } as OperationReservation;
-        },
-        () =>
-          ({
-            ...base,
-            status: 'commit_unknown',
-            terminal_revision: terminal.terminal_revision as number,
-          }) as OperationReservation,
-      ),
-    () =>
-      ({
-        ...base,
-        status: terminal.status as OperationReservationStatus,
-        terminal_revision: terminal.terminal_revision as number,
-        ...optionalObject(typeof terminal.result_digest === 'string', {
-          result_digest: terminal.result_digest as string,
-        }),
-      }) as OperationReservation,
-  );
+  if (terminal.status === 'commit_unknown') {
+    if (final === null) return reservation;
+    validateReservationRecovery(base, final);
+
+    return {
+      ...base,
+      status: 'applied',
+      terminal_revision: numberValue(final.terminal_revision),
+      result_digest: stringValue(final.result_digest),
+    };
+  }
+
+  return typeof terminal.result_digest === 'string'
+    ? { ...reservation, result_digest: terminal.result_digest }
+    : reservation;
 }
 
 function readReservation(root: string, file: string): OperationReservation | null {
@@ -1861,7 +1940,18 @@ function readReservation(root: string, file: string): OperationReservation | nul
     Boolean(value),
     () => {
       validateReservationBase(value!);
-      const base = value as unknown as OperationReservation;
+
+      const base: OperationReservation = {
+        schema: 'OperationReservation/v1',
+        operation_key: stringValue(value!.operation_key),
+        store_id: stringValue(value!.store_id),
+        revision: numberValue(value!.revision),
+        fencing_token: stringValue(value!.fencing_token),
+        status: 'reserved',
+        created_at: stringValue(value!.created_at),
+        request_digest: stringValue(value!.request_digest),
+      };
+
       const terminal = readJson(root, `${file}.terminal`);
 
       return deferPick(
@@ -1930,7 +2020,7 @@ function validateNewReservationTransition(
     'commit-unknown reservation cannot carry a result digest',
   );
   requireCondition(
-    any(status !== 'applied', all(Boolean(resultDigest), /^[a-f0-9]{64}$/.test(resultDigest as string))),
+    any(status !== 'applied', all(Boolean(resultDigest), /^[a-f0-9]{64}$/.test(stringValue(resultDigest)))),
     'applied reservation requires a valid result digest',
   );
   requireCondition(
@@ -1952,11 +2042,12 @@ async function writeReservationTransition(
     ...current,
     status,
     terminal_revision: current.revision + pick(recovery, 2, 1),
-    ...optionalObject(Boolean(resultDigest), { result_digest: resultDigest as string }),
   };
 
+  const withResult = resultDigest ? { ...terminal, result_digest: resultDigest } : terminal;
+
   const marker = pick(recovery, `${file}.final`, `${file}.terminal`);
-  await ResultAsync.fromPromise(writeExclusiveJson(reservationRoot, marker, terminal), (error) => error).match(
+  await ResultAsync.fromPromise(writeExclusiveJson(reservationRoot, marker, withResult), (error) => error).match(
     () => undefined,
     (error) => {
       requireCondition(hasErrorCode(error, 'EEXIST'), 'durable reservation terminal write failed');
@@ -2075,32 +2166,32 @@ function consumeGovernedWriteOnce(guard: OperationPolicyGuard, request: Governed
 }
 
 function validateGovernanceBindings(bindings: GovernanceBindings): void {
-  const candidate = pick(Boolean(bindings), bindings, {} as GovernanceBindings);
-  requireCondition(typeof candidate.repositoryRoot === 'string', 'trusted governance bindings are required');
-  const canonicalRoot = requireAbsoluteRepositoryRoot(candidate.repositoryRoot);
+  requireCondition(Boolean(bindings), 'trusted governance bindings are required');
+  requireCondition(typeof bindings.repositoryRoot === 'string', 'trusted governance bindings are required');
+  const canonicalRoot = requireAbsoluteRepositoryRoot(bindings.repositoryRoot);
   requireCondition(
-    canonicalRoot === candidate.repositoryRoot,
+    canonicalRoot === bindings.repositoryRoot,
     'trusted governance bindings repository root must be canonical',
   );
   requireCondition(
     all(
-      typeof candidate.verifyApproval === 'function',
-      typeof candidate.authorizeProject === 'function',
-      Boolean(candidate.governancePolicy),
-      Boolean(candidate.reservationStore),
-      trustedReservationStores.has(candidate.reservationStore as object),
-      candidate.reservationStore?.schema === 'OperationReservationStore/v1',
-      reservationStorageIsTrusted(candidate.reservationStore),
-      typeof candidate.resolveIdentity === 'function',
-      typeof candidate.resolveProjectContext === 'function',
-      typeof candidate.reservationStore?.reserve === 'function',
-      typeof candidate.reservationStore?.markCommitStarted === 'function',
-      typeof candidate.reservationStore?.complete === 'function',
-      typeof candidate.reservationStore?.abort === 'function',
-      typeof candidate.reservationStore?.inspect === 'function',
-      typeof candidate.casWriter === 'function',
-      typeof candidate.runtimeRevision === 'function',
-      typeof candidate.assertRuntimeConfigCurrent === 'function',
+      typeof bindings.verifyApproval === 'function',
+      typeof bindings.authorizeProject === 'function',
+      Boolean(bindings.governancePolicy),
+      Boolean(bindings.reservationStore),
+      trustedReservationStores.has(bindings.reservationStore),
+      bindings.reservationStore?.schema === 'OperationReservationStore/v1',
+      reservationStorageIsTrusted(bindings.reservationStore),
+      typeof bindings.resolveIdentity === 'function',
+      typeof bindings.resolveProjectContext === 'function',
+      typeof bindings.reservationStore?.reserve === 'function',
+      typeof bindings.reservationStore?.markCommitStarted === 'function',
+      typeof bindings.reservationStore?.complete === 'function',
+      typeof bindings.reservationStore?.abort === 'function',
+      typeof bindings.reservationStore?.inspect === 'function',
+      typeof bindings.casWriter === 'function',
+      typeof bindings.runtimeRevision === 'function',
+      typeof bindings.assertRuntimeConfigCurrent === 'function',
     ),
     'trusted governance bindings are required',
   );
@@ -2109,9 +2200,8 @@ function validateGovernanceBindings(bindings: GovernanceBindings): void {
 function issueControlKernel(bindings: GovernanceBindings): GovernanceControlKernel {
   validateGovernanceBindings(bindings);
 
-  const kernel = Object.freeze({
-    [controlKernelBrand]: true,
-  }) as GovernanceControlKernel;
+  const kernelCarrier: { readonly [controlKernelBrand]: true } = { [controlKernelBrand]: true };
+  const kernel: GovernanceControlKernel = Object.freeze(kernelCarrier);
 
   trustedControlKernels.add(kernel);
   controlKernelBindings.set(kernel, bindings);
@@ -2124,7 +2214,7 @@ export function createCompositionRootControlKernel(bindings: GovernanceBindings)
 }
 
 export function isTrustedGovernanceControlKernel(value: unknown): value is GovernanceControlKernel {
-  return all(Boolean(value), typeof value === 'object', trustedControlKernels.has(value as object));
+  return typeof value === 'object' && value !== null && trustedControlKernels.has(value);
 }
 
 function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyGuard {
@@ -2173,11 +2263,12 @@ function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyG
  */
 export function createGovernanceGuard(kernel: GovernanceControlKernel): OperationPolicyGuard {
   requireCondition(
-    all(Boolean(kernel), trustedControlKernels.has(kernel as object)),
+    all(Boolean(kernel), trustedControlKernels.has(kernel)),
     'governance guard requires a control-kernel capability',
   );
-  const bindings = controlKernelBindings.get(kernel as object) as GovernanceBindings;
-  requireCondition(Boolean(bindings), 'governance control-kernel bindings are unavailable');
+  const bindings = controlKernelBindings.get(kernel);
+
+  if (bindings === undefined) throw new Error('governance control-kernel bindings are unavailable');
 
   return createGuardFromBindings(bindings);
 }
@@ -2197,11 +2288,12 @@ export async function evaluateGovernance(
   tool: 'runtime.read' | 'runtime.write',
   args: unknown,
 ): Promise<EvaluationResult> {
-  return guard.evaluate(tool, pick(isPlainRecord(args), args as Record<string, unknown>, {}));
+  return guard.evaluate(tool, plainRecordOrEmpty(args));
 }
 
 interface GovernedWritePreparation {
   readonly args: Record<string, unknown>;
+  readonly request: GovernedWriteRequest;
   readonly ingressToken: string;
   readonly reservation: OperationReservation;
   readonly operationKey: string;
@@ -2236,8 +2328,8 @@ async function prepareGovernedWrite(
   let phase: keyof typeof failures = 'configuration';
 
   try {
-    requireCondition(Boolean(bindings), 'trusted governance bindings are unavailable');
-    const trusted = bindings as GovernanceBindings;
+    if (!bindings) throw new Error('trusted governance bindings are unavailable');
+    const trusted = bindings;
 
     const assertCurrent = () => {
       phase = 'configuration';
@@ -2246,7 +2338,7 @@ async function prepareGovernedWrite(
 
     assertCurrent();
     phase = 'envelope';
-    const record = pick(isPlainRecord(input), input as Record<string, unknown>, {});
+    const record = plainRecordOrEmpty(input);
     requireCondition(
       all(isPlainRecord(input), isPlainRecord(record.envelope), Object.prototype.hasOwnProperty.call(record, 'intent')),
       'governed write requires a runtime envelope wrapper',
@@ -2260,7 +2352,7 @@ async function prepareGovernedWrite(
       'governed write requires a runtime.write envelope',
     );
     const intent = validateGovernedWriteIntent(record.intent);
-    const payload = pick(isPlainRecord(envelope.payload), envelope.payload as Record<string, unknown>, {});
+    const payload = plainRecordOrEmpty(envelope.payload);
     requireCondition(
       all(isPlainRecord(envelope.payload), payload.operation === intent.operation),
       'runtime.write envelope is not bound to the governed intent',
@@ -2330,7 +2422,8 @@ async function prepareGovernedWrite(
       phase = 'reservation';
 
       const prepared = ok<GovernedWritePreparation, GovernanceDenied>({
-        args: { ...(parsed as unknown as Record<string, unknown>), ingress_token: ingressToken },
+        args: { ...parsed, ingress_token: ingressToken },
+        request: parsed,
         ingressToken,
         reservation: reservation!,
         operationKey,
@@ -2370,6 +2463,7 @@ async function prepareGovernedWrite(
 async function executeGovernedWrite(
   bindings: GovernanceBindings | undefined,
   args: Record<string, unknown>,
+  request: GovernedWriteRequest,
   guard: OperationPolicyGuard,
   commitStarted: { value: boolean },
 ): Promise<unknown> {
@@ -2378,22 +2472,13 @@ async function executeGovernedWrite(
     'canonical governance request is not trusted',
   );
 
-  const capabilities = guardIngressCapabilities.get(guard) as Map<
-    string,
-    {
-      operationHash: string;
-      requestDigest: string;
-      reservation: OperationReservation;
-      operationKey: string;
-      sourceRevision: string;
-      expectedRevision: number;
-    }
-  >;
-
-  const capability = capabilities?.get(args.ingress_token as string);
+  const capabilities = guardIngressCapabilities.get(guard);
+  const ingressToken = typeof args.ingress_token === 'string' ? args.ingress_token : undefined;
+  const capability = ingressToken === undefined ? undefined : capabilities?.get(ingressToken);
   requireCondition(Boolean(capability), 'canonical governance capability was already consumed or is not bound');
-  capabilities.delete(args.ingress_token as string);
-  const { ingress_token: _ingressToken, ...sanitized } = args;
+
+  if (capabilities !== undefined && ingressToken !== undefined) capabilities.delete(ingressToken);
+  const sanitized: GovernedWriteRequest = { ...request };
 
   const expectedRevision: RuntimeEnvelopeRevisionBinding = {
     sourceRevision: capability!.sourceRevision,
@@ -2409,7 +2494,7 @@ async function executeGovernedWrite(
   requireMatchingRuntimeRevision(expectedRevision, await bindings!.runtimeRevision());
   bindings!.assertRuntimeConfigCurrent();
 
-  return bindings!.casWriter(sanitized as unknown as GovernedWriteRequest, {
+  return bindings!.casWriter(sanitized, {
     operation_hash: capability!.operationHash,
     request_digest: capability!.requestDigest,
     reservation_revision: capability!.reservation.revision,
@@ -2482,7 +2567,7 @@ export async function runGovernedWrite(guard: OperationPolicyGuard, input: unkno
 
   return guard
     .run('runtime.write', preparation.args, () =>
-      executeGovernedWrite(bindings, preparation.args, guard, commitStarted),
+      executeGovernedWrite(bindings, preparation.args, preparation.request, guard, commitStarted),
     )
     .then((result) =>
       finalizeGovernedWrite(bindings, preparation.reservation, result, {

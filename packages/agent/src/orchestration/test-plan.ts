@@ -1,4 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import schema from '../../schemas/test-plan.v1.schema.json' with { type: 'json' };
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
@@ -23,33 +23,25 @@ export interface TestPlan {
   readonly scenarios: readonly Readonly<{ id: string; description?: string }>[];
 }
 
-type SchemaValidator = (value: unknown) => value is TestPlan;
-
-type AjvConstructor = new (options: Record<string, unknown>) => { compile<T>(schema: object): ValidateFunction<T> };
-
-const Ajv = Ajv2020 as unknown as AjvConstructor;
-let validator: SchemaValidator | undefined;
+let validator: ValidateFunction<TestPlan> | undefined;
 
 function refuse(message: string): never {
   throw new RuntimeConfigError(message);
 }
 
-function compiledTestPlanValidator(): SchemaValidator {
-  if (validator === undefined)
-    validator = new Ajv({ strict: true, allErrors: true }).compile<TestPlan>(schema) as SchemaValidator;
-
-  return validator;
+function compiledTestPlanValidator(): ValidateFunction<TestPlan> {
+  return (validator ??= new Ajv2020({ strict: true, allErrors: true }).compile<TestPlan>(schema));
 }
 
-function assertPacketBinding(value: Record<string, unknown>, binding: TestPlanBinding): void {
+function assertPacketBinding(value: TestPlan, binding: TestPlanBinding): void {
   const fields = ['work_id', 'attempt', 'packet_id', 'task_contract_digest'] as const;
 
   for (const field of fields)
     if (value[field] !== binding[field]) refuse('TestPlan does not match its admitted packet binding: ' + field);
 }
 
-function assertNamedScenarios(value: Record<string, unknown>, binding: TestPlanBinding): void {
-  const rows = value.scenarios;
+function assertNamedScenarios(value: TestPlan, binding: TestPlanBinding): void {
+  const rows: readonly unknown[] = value.scenarios;
 
   if (!Array.isArray(rows) || binding.admitted_scenarios.length === 0)
     refuse('TestPlan scenarios are empty or unbound.');
@@ -68,7 +60,7 @@ function assertNamedScenarios(value: Record<string, unknown>, binding: TestPlanB
   }
 }
 
-function assertNoImplementationFingerprint(value: Record<string, unknown>): void {
+function assertNoImplementationFingerprint(value: TestPlan): void {
   const forbidden = ['implementation_fingerprint', 'source_fingerprint', 'code_digest', 'implementation_digest'];
 
   if (forbidden.some((field) => Object.hasOwn(value, field)))
@@ -81,10 +73,9 @@ export function validateTestPlan(input: unknown, binding: TestPlanBinding): Test
     refuse('TestPlan binding is malformed.');
 
   if (!compiledTestPlanValidator()(input)) refuse('TestPlan does not match its strict schema.');
-  const value = input as unknown as Record<string, unknown>;
-  assertNoImplementationFingerprint(value);
-  assertPacketBinding(value, binding);
-  assertNamedScenarios(value, binding);
+  assertNoImplementationFingerprint(input);
+  assertPacketBinding(input, binding);
+  assertNamedScenarios(input, binding);
 
-  return freezeJsonValue(value) as unknown as TestPlan;
+  return freezeJsonValue(input);
 }

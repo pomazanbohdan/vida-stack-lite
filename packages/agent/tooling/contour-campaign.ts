@@ -289,7 +289,7 @@ export function campaignReportPublicationAdmitted(
 function jsonFile(file: string): unknown {
   const bytes = readContourArtifact(file, maximumOutputBytes);
 
-  return JSON.parse(bytes.toString('utf8')) as unknown;
+  return JSON.parse(bytes.toString('utf8'));
 }
 
 function git(args: string[]): string {

@@ -47,17 +47,76 @@ import { mergeCoverageShardCounters } from '../tooling/coverage-shard-evidence.t
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
+import { isPlainRecord } from '../src/contracts/canonical-json-core.js';
+import { z } from 'zod';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const capturedTools = new Map(coverageToolInputs.map((file) => [file, readFileSync(path.join(packageRoot, file))]));
 const executableHash = sha256(readFileSync(process.execPath));
 const sourceFile = 'bin/development-controller.ts';
 const testFile = 'tests/development-controller.test.ts';
+const jsonValueSchema = z.json();
+const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
+const jsonObjectArraySchema = z.array(jsonObjectSchema);
+const jsonValueArraySchema = z.array(jsonValueSchema);
+const stringArraySchema = z.array(z.string());
 
-function record(value: unknown): Record<string, unknown> {
-  assert.ok(typeof value === 'object' && value !== null && !Array.isArray(value));
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
 
-  return value as Record<string, unknown>;
+interface JsonObject {
+  [key: string]: JsonValue | undefined;
+}
+
+type ObserverSpawn = Parameters<typeof createCliCoverageObserver>[1]['spawnSync'];
+
+const stringValue = (value: unknown) => z.string().parse(value);
+const numberValue = (value: unknown) => z.number().parse(value);
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return jsonObjectSchema.safeParse(value).success;
+}
+
+function isJsonObjectArray(value: unknown): value is JsonObject[] {
+  return jsonObjectArraySchema.safeParse(value).success;
+}
+
+function isJsonValueArray(value: unknown): value is JsonValue[] {
+  return jsonValueArraySchema.safeParse(value).success;
+}
+
+function record(value: unknown): JsonObject {
+  assert.ok(isJsonObject(value));
+
+  return value;
+}
+
+function records(value: unknown): JsonObject[] {
+  assert.ok(isJsonObjectArray(value));
+
+  return value;
+}
+
+function jsonValues(value: unknown): JsonValue[] {
+  assert.ok(isJsonValueArray(value));
+
+  return value;
+}
+
+function parseJsonValue(text: string): JsonValue {
+  const value: unknown = JSON.parse(text);
+
+  return jsonValueSchema.parse(value);
+}
+
+function parseJsonObject(text: string): JsonObject {
+  return record(parseJsonValue(text));
+}
+
+function observerLaunchPath(options: unknown): string | undefined {
+  if (!isPlainRecord(options) || !isPlainRecord(options.env)) return;
+  const launch = options.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+
+  return typeof launch === 'string' && launch.length > 0 ? launch : undefined;
 }
 
 test('prepared CLI writer classification follows action mutation scope', () => {
@@ -94,10 +153,7 @@ test('issue-wave module loading requires admission only for source writers', () 
   );
 });
 
-function seedPreparedFixture(
-  fixtureRoot: string,
-  workId: string,
-): { admittedIntakePath: string; admittedIntakeBytes: string } {
+function seedPreparedFixture(fixtureRoot: string, workId: string) {
   const admittedIntakeRelative = '.agent/work/' + workId + '/local-session-intake.v1.json';
 
   const admittedIntakeBytes = JSON.stringify({
@@ -160,7 +216,13 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
         capture.apis.closeSync(fd);
       }
 
-      const bytes = method === 'path' ? Buffer.from(String(actual), 'utf8') : (actual as Buffer);
+      const bytes =
+        method === 'path'
+          ? Buffer.from(String(actual), 'utf8')
+          : Buffer.isBuffer(actual)
+            ? actual
+            : assert.fail('Descriptor read did not return a Buffer.');
+
       assert.deepEqual(bytes, Buffer.from(expected));
       const evidence = capture.finish();
       assert.equal(evidence.complete, true, JSON.stringify(evidence.issues));
@@ -303,8 +365,7 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
 
     const failedCapture = createPreparedReadCapture(root, intake, [], () => false, ['intake'], preparedCliInputRoles);
     const failedResult = failedCapture.apis.readFileSync(intake, 'utf8');
-    assert.equal(typeof failedResult, 'string');
-    assert.equal(failedResult, expected);
+    assert.equal(z.string().parse(failedResult), expected);
     assert.equal(failedCapture.finish().complete, false);
 
     let alias = path.join(root, 'intake-alias.json');
@@ -380,15 +441,7 @@ function preparedCliArguments(fixtureRoot: string, workId: string): string[] {
   ];
 }
 
-function preparedCliOptions(timeout: number): {
-  cwd: string;
-  encoding: 'utf8';
-  windowsHide: true;
-  timeout: number;
-  killSignal: 'SIGKILL';
-  detached: true;
-  env: NodeJS.ProcessEnv;
-} {
+function preparedCliOptions(timeout: number) {
   return {
     cwd: path.resolve(packageRoot),
     encoding: 'utf8',
@@ -525,21 +578,20 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     let helpLaunch = '';
 
     const native = ((...call: unknown[]) => {
-      const settings = call[2] as { env?: NodeJS.ProcessEnv };
-      const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+      const launch = observerLaunchPath(call[2]);
 
       if (!launch) throw new Error('ordinary unobserved child');
       launched++;
 
-      const childLaunch = JSON.parse(
-        readFileSync(launch, 'utf8'),
-      ) as import('../tooling/coverage-cli-child.ts').CliChildLaunch;
+      const childLaunch = parseJsonObject(readFileSync(launch, 'utf8'));
+      const originalArgv = stringArraySchema.parse(childLaunch.original_argv);
+      const effectiveArgv = stringArraySchema.parse(childLaunch.effective_argv);
 
       const role = childLaunch.subject_role;
       const isHelp = role === 'clean-init-help';
 
       if (isHelp) helpLaunch = launch;
-      const entryIndex = childLaunch.original_argv.indexOf(path.join(base.root, 'bin/clean-init.ts'));
+      const entryIndex = originalArgv.indexOf(path.join(base.root, 'bin/clean-init.ts'));
       assert.ok(entryIndex >= 0);
       const stdout = Buffer.from(isHelp ? JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n' : '');
 
@@ -570,8 +622,8 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
         tool_fingerprint: manifest.tool_fingerprint,
         module_inputs: manifest.module_inputs,
         environment_sha256: childLaunch.environment_sha256,
-        argv: [process.execPath, ...childLaunch.original_argv.slice(entryIndex)],
-        exec_argv: childLaunch.effective_argv.slice(0, 2 + entryIndex),
+        argv: [process.execPath, ...originalArgv.slice(entryIndex)],
+        exec_argv: effectiveArgv.slice(0, 2 + entryIndex),
         loaded_inputs: [],
         external_module_inputs: [],
         coverage: { [path.join(base.root, 'bin/clean-init.ts')]: {} },
@@ -587,7 +639,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
         stderr,
         output: [null, stdout, stderr],
       };
-    }) as typeof spawnSync;
+    }) satisfies ObserverSpawn;
 
     const args = [
       '--no-env-file',
@@ -614,7 +666,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
 
     try {
       process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = helpLaunch;
-      const launch = JSON.parse(original) as Record<string, unknown>;
+      const launch = parseJsonObject(original);
 
       for (const changed of [
         { ...launch, subject_role: 'foreign' },
@@ -674,7 +726,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
 
       writeFileSync(stderrPath, bytes);
       missing.stderr = { path: missing.stderr.path, bytes: bytes.length, sha256: sha256(bytes) };
-      const terminal = JSON.parse(oldTerminal.toString('utf8')) as Record<string, unknown>;
+      const terminal = parseJsonObject(oldTerminal.toString('utf8'));
       terminal.stderr = missing.stderr;
       const encoded = Buffer.from(JSON.stringify(terminal));
       writeFileSync(terminalPath, encoded);
@@ -691,7 +743,7 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     const oldReceipt = readFileSync(receiptPath);
 
     try {
-      const receipt = JSON.parse(oldReceipt.toString('utf8')) as Record<string, unknown>;
+      const receipt = parseJsonObject(oldReceipt.toString('utf8'));
       receipt.coverage = { [path.join(base.root, 'bin/run.ts')]: {} };
       const encoded = Buffer.from(JSON.stringify(receipt));
       writeFileSync(receiptPath, encoded);
@@ -871,8 +923,7 @@ test('documentation CLEAR observer collects only its three exact native roles', 
     let baselineLaunch = '';
 
     const native = ((...call: unknown[]) => {
-      const settings = call[2] as { env?: NodeJS.ProcessEnv };
-      const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+      const launch = observerLaunchPath(call[2]);
 
       if (launch) {
         matched++;
@@ -885,7 +936,7 @@ test('documentation CLEAR observer collects only its three exact native roles', 
       const stderr = Buffer.from('');
 
       return { pid: 42, status: 0, signal: null, stdout, stderr, output: [null, stdout, stderr] };
-    }) as typeof spawnSync;
+    }) satisfies ObserverSpawn;
 
     const observer = createCliCoverageObserver(context, { spawnSync: native });
     const root = path.join(os.tmpdir(), 'vida-clear-coverage-' + manifest.run_id);
@@ -918,7 +969,7 @@ test('documentation CLEAR observer collects only its three exact native roles', 
 
     try {
       process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = baselineLaunch;
-      const original = JSON.parse(originalLaunch) as Record<string, unknown>;
+      const original = parseJsonObject(originalLaunch);
 
       for (const changed of [
         { ...original, subject_role: 'documentation-invalid-mode' },
@@ -1039,7 +1090,7 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
           selectedLaunches++;
 
           return { pid: 123, status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), output: [] };
-        }) as typeof spawnSync,
+        }) satisfies ObserverSpawn,
       },
       fixtureObserver,
     );
@@ -1073,7 +1124,7 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
           stderr: Buffer.alloc(0),
           output: [null, Buffer.alloc(0), Buffer.alloc(0)],
         };
-      }) as typeof spawnSync,
+      }) satisfies ObserverSpawn,
     });
 
     const workId = 'mutation-run-' + randomUUID();
@@ -1213,7 +1264,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
             );
 
           return child;
-        }) as typeof spawnSync,
+        }) satisfies ObserverSpawn,
       };
 
       const observer = createCliCoverageObserver({ ...context, directory: evidence }, actual);
@@ -1222,7 +1273,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
       const ids = readdirSync(path.join(evidence, 'cli'));
       expect(ids).toHaveLength(1);
       const proofDirectory = path.join(evidence, 'cli', ids[0]!);
-      const terminal = record(JSON.parse(readFileSync(path.join(proofDirectory, 'terminal.json'), 'utf8')));
+      const terminal = parseJsonObject(readFileSync(path.join(proofDirectory, 'terminal.json'), 'utf8'));
       expect(terminal).toMatchObject({
         schema: 'VidaBunCoverageCliTerminal/v1',
         parent_pid: process.pid,
@@ -1258,7 +1309,7 @@ test('CLI observer preserves terminal and capture failures before refusing absen
         delegated++;
 
         return unchanged;
-      }) as typeof spawnSync,
+      }) satisfies ObserverSpawn,
     });
 
     expect(observer.spawnSync(process.execPath, ['--version'], options)).toBe(unchanged);
@@ -1296,7 +1347,7 @@ test.skipIf(process.platform === 'win32')(
           beforeDelegated++;
 
           return assert.fail('Missing prepared inputs must fail before native dispatch.');
-        }) as typeof spawnSync,
+        }) satisfies ObserverSpawn,
       });
 
       beforeObserver.armPrepared();
@@ -1328,7 +1379,7 @@ test.skipIf(process.platform === 'win32')(
           rmSync(path.join(fixtureRoot, 'selected.txt'));
 
           return nativeResult;
-        }) as typeof spawnSync,
+        }) satisfies ObserverSpawn,
       });
 
       afterObserver.armPrepared();
@@ -1347,7 +1398,7 @@ test.skipIf(process.platform === 'win32')(
       const ids = readdirSync(path.join(afterDirectory, 'cli'));
       expect(ids).toHaveLength(1);
       const proofDirectory = path.join(afterDirectory, 'cli', ids[0]!);
-      const terminal = record(JSON.parse(readFileSync(path.join(proofDirectory, 'terminal.json'), 'utf8')));
+      const terminal = parseJsonObject(readFileSync(path.join(proofDirectory, 'terminal.json'), 'utf8'));
       expect(terminal.prepared_input_error).toBe('Prepared CLI input snapshot failed after native call.');
       expect(terminal.capture_available).toBe(true);
       expect(readFileSync(path.join(proofDirectory, 'stdout.log'))).toEqual(nativeResult.stdout);
@@ -1522,7 +1573,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const fixtureRoot = path.resolve(root, '..', path.basename(root) + '-prepared-fixture');
         const workId = 'mutation-run-' + runId;
-        let runFixture: Record<string, unknown> | undefined;
+        let runFixture: JsonObject | undefined;
 
         if (variant === 'run') {
           runFixtureRoot = fixtureRoot;
@@ -1612,7 +1663,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             preparedOutput,
             scopeSha256: sha256(Buffer.from(scopeBytes)),
             acceptanceSha256: sha256(Buffer.from(acceptanceBytes)),
-            issuedOutput: issue.output,
+            issuedOutput: record(issue.output),
           };
           prepared.args = [
             '--project-root',
@@ -2045,7 +2096,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         );
         const reportFiles = readdirSync(directory).filter((file) => file.endsWith('.json'));
         expect(reportFiles).toHaveLength(1);
-        const report = record(JSON.parse(readFileSync(path.join(directory, reportFiles[0]!), 'utf8')));
+        const report = parseJsonObject(readFileSync(path.join(directory, reportFiles[0]!), 'utf8'));
 
         if (variant === 'run') expect(report.environment_sha256).toBe(coverageEnvironmentSha256(childEnvironment));
         expect(report.pid).toBe(result.pid);
@@ -2062,15 +2113,15 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const expectedInputs = new Map(manifest.module_inputs.map((row) => [row.path, row.sha256]));
 
-        const validateLoaded = (rows: unknown[]) => {
+        const validateLoaded: Parameters<typeof cliCoverageChildMaps>[4] = (rows) => {
           const loaded = new Set<string>();
 
           for (const value of rows) {
             const row = record(value);
-            assert.equal(typeof row.path, 'string');
-            assert.equal(row.sha256, expectedInputs.get(String(row.path)));
-            assert.ok(!loaded.has(String(row.path)));
-            loaded.add(String(row.path));
+            const file = z.string().parse(row.path);
+            assert.equal(row.sha256, expectedInputs.get(file));
+            assert.ok(!loaded.has(file));
+            loaded.add(file);
           }
 
           return loaded;
@@ -2088,18 +2139,17 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         expect(Object.entries(parentStatements).some(([key, count]) => count === 0 && mergedStatements[key]! > 0)).toBe(
           true,
         );
-        assert.ok(Array.isArray(report.cli_children));
-        const children = report.cli_children.map(record);
+        const children = records(report.cli_children);
         const child = children[0]!;
 
         if (variant === 'run')
           for (const row of children) {
-            const launch = record(
-              JSON.parse(readFileSync(path.join(directory, String(record(row.launch).path)), 'utf8')),
+            const launch = parseJsonObject(
+              readFileSync(path.join(directory, stringValue(record(row.launch).path)), 'utf8'),
             );
 
-            const receipt = record(
-              JSON.parse(readFileSync(path.join(directory, String(record(row.receipt).path)), 'utf8')),
+            const receipt = parseJsonObject(
+              readFileSync(path.join(directory, stringValue(record(row.receipt).path)), 'utf8'),
             );
 
             expect(receipt.environment_sha256).toBe(launch.environment_sha256);
@@ -2108,8 +2158,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         if (variant === 'doc')
           for (const row of children) {
-            const receipt = record(
-              JSON.parse(readFileSync(path.join(directory, String(record(row.receipt).path)), 'utf8')),
+            const receipt = parseJsonObject(
+              readFileSync(path.join(directory, stringValue(record(row.receipt).path)), 'utf8'),
             );
 
             for (const source of sources) expect(receipt.loaded_inputs).toContainEqual(source);
@@ -2118,8 +2168,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const siblings = children.slice(1);
 
-        const childReceipt = record(
-          JSON.parse(readFileSync(path.join(directory, String(record(child.receipt).path)), 'utf8')),
+        const childReceipt = parseJsonObject(
+          readFileSync(path.join(directory, stringValue(record(child.receipt).path)), 'utf8'),
         );
 
         expect(childReceipt.loaded_inputs).not.toContainEqual(testInputs[0]);
@@ -2172,7 +2222,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const negative = (
           label: string,
-          mutate: (ctx: CliCoverageContext, row: Record<string, unknown>) => void,
+          mutate: (ctx: CliCoverageContext, row: JsonObject) => void,
           checkCounters = false,
           subjectIndex = 0,
           expectedError?: string,
@@ -2182,11 +2232,14 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           const row = structuredClone(children[subjectIndex]!);
 
           for (const original of children) {
-            const targetDirectory = path.join(negativeDirectory, 'cli', String(original.id));
+            const targetDirectory = path.join(negativeDirectory, 'cli', stringValue(original.id));
             mkdirSync(targetDirectory, { recursive: true });
 
             for (const file of proofFiles)
-              copyFileSync(path.join(directory, 'cli', String(original.id), file), path.join(targetDirectory, file));
+              copyFileSync(
+                path.join(directory, 'cli', stringValue(original.id), file),
+                path.join(targetDirectory, file),
+              );
           }
 
           mutate(copyContext, row);
@@ -2202,27 +2255,23 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const rewrite = (
           ctx: CliCoverageContext,
-          row: Record<string, unknown>,
+          row: JsonObject,
           key: string,
-          change: (proof: Record<string, unknown>) => void,
+          change: (proof: JsonObject) => void,
         ) => {
           const ref = record(row[key]);
-          const file = path.join(ctx.directory, String(ref.path));
-          const proof = record(JSON.parse(readFileSync(file, 'utf8')));
+          const file = path.join(ctx.directory, stringValue(ref.path));
+          const proof = parseJsonObject(readFileSync(file, 'utf8'));
           change(proof);
           const bytes = Buffer.from(JSON.stringify(proof));
           writeFileSync(file, bytes);
           ref.sha256 = sha256(bytes);
         };
 
-        const rewriteWorkState = (
-          ctx: CliCoverageContext,
-          row: Record<string, unknown>,
-          change: (work: Record<string, unknown>) => void,
-        ) =>
+        const rewriteWorkState = (ctx: CliCoverageContext, row: JsonObject, change: (work: JsonObject) => void) =>
           rewrite(ctx, row, 'receipt', (proof) => {
             const sql = record(proof.consumed_sql);
-            const operations = sql.operations as Record<string, unknown>[];
+            const operations = records(sql.operations);
 
             const workRead = operations.find((operation) => {
               const bindings = operation.arguments;
@@ -2232,22 +2281,20 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 Array.isArray(bindings) &&
                 bindings[1] === 'work' &&
                 bindings[2] === workId &&
-                /\bfrom agent_host_state\b/iu.test(String(operation.sql))
+                /\bfrom agent_host_state\b/iu.test(stringValue(operation.sql))
               );
             });
 
             assert.ok(workRead);
             const workRow = record(workRead.result);
             const rawBytes = record(workRow.raw_payload_bytes);
-            const payloadId = Number(rawBytes.ref);
-            const oldPayload = String(workRow.payload);
-            const decoded = record(JSON.parse(oldPayload));
+            const payloadId = numberValue(rawBytes.ref);
+            const oldPayload = stringValue(workRow.payload);
+            const decoded = parseJsonObject(oldPayload);
             change(decoded);
             const bytes = Buffer.from(JSON.stringify(decoded));
 
-            const payload = (sql.payloads as Record<string, unknown>[]).find(
-              (candidate) => candidate.payload_id === payloadId,
-            );
+            const payload = records(sql.payloads).find((candidate) => candidate.payload_id === payloadId);
 
             assert.ok(payload);
             payload.byte_length = bytes.length;
@@ -2255,14 +2302,14 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
             for (const operation of operations) {
               const results = Array.isArray(operation.result)
-                ? operation.result
+                ? jsonValues(operation.result)
                 : operation.result === null || operation.result === undefined
                   ? []
                   : [operation.result];
 
               for (const value of results) {
-                if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
-                const resultRow = record(value);
+                if (!isJsonObject(value)) continue;
+                const resultRow = value;
 
                 if (!Object.hasOwn(resultRow, 'raw_payload_bytes')) continue;
                 const resultBytes = record(resultRow.raw_payload_bytes);
@@ -2277,11 +2324,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const rewriteWorkArtifact = (
           ctx: CliCoverageContext,
-          row: Record<string, unknown>,
-          change: (artifact: Record<string, unknown>) => void,
+          row: JsonObject,
+          change: (artifact: JsonObject) => void,
         ) =>
           rewriteWorkState(ctx, row, (work) => {
-            const artifacts = work.artifacts as Record<string, unknown>[];
+            const artifacts = records(work.artifacts);
             const intakeArtifact = artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
             assert.ok(intakeArtifact);
             change(intakeArtifact);
@@ -2293,53 +2340,51 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           assert.ok(preparedChild);
           assert.ok(issueChildIndex >= 0);
 
-          const preparedReceipt = record(
-            JSON.parse(readFileSync(path.join(directory, String(record(preparedChild.receipt).path)), 'utf8')),
+          const preparedReceipt = parseJsonObject(
+            readFileSync(path.join(directory, stringValue(record(preparedChild.receipt).path)), 'utf8'),
           );
 
           const issueChild = children[issueChildIndex]!;
 
-          const issueReceipt = record(
-            JSON.parse(readFileSync(path.join(directory, String(record(issueChild.receipt).path)), 'utf8')),
+          const issueReceipt = parseJsonObject(
+            readFileSync(path.join(directory, stringValue(record(issueChild.receipt).path)), 'utf8'),
           );
 
           const issueInputs = record(issueReceipt.consumed_inputs);
 
-          const issueIntakeStream = (issueInputs.streams as Record<string, unknown>[]).find(
-            (stream) => stream.role === 'intake',
-          );
+          const issueIntakeStream = records(issueInputs.streams).find((stream) => stream.role === 'intake');
 
           assert.ok(issueIntakeStream);
-          expect(issueIntakeStream.path).toBe(path.join(fixtureRoot, String(runFixture!.admittedIntakePath)));
+          expect(issueIntakeStream.path).toBe(path.join(fixtureRoot, stringValue(runFixture!.admittedIntakePath)));
           expect(issueIntakeStream.sha256).toBe(runFixture!.admittedIntakeSha256);
 
-          const issueLaunch = record(
-            JSON.parse(readFileSync(path.join(directory, String(record(issueChild.launch).path)), 'utf8')),
+          const issueLaunch = parseJsonObject(
+            readFileSync(path.join(directory, stringValue(record(issueChild.launch).path)), 'utf8'),
           );
 
           const preparedBinding = record(issueLaunch.prepared);
-          const issueTargets = preparedBinding.issue_targets as Record<string, unknown>[];
+          const issueTargets = records(preparedBinding.issue_targets);
           const issueIntakeTarget = issueTargets.find((target) => target.role === 'intake');
           assert.ok(issueIntakeTarget);
           expect(issueIntakeTarget.path).toBe(issueIntakeStream.path);
           const origin = record(issueIntakeTarget.origin);
 
-          const preparedIntakeStream = (
-            record(preparedReceipt.consumed_inputs).streams as Record<string, unknown>[]
-          ).find((stream) => stream.role === 'intake');
+          const preparedIntakeStream = records(record(preparedReceipt.consumed_inputs).streams).find(
+            (stream) => stream.role === 'intake',
+          );
 
           assert.ok(preparedIntakeStream);
           expect(origin.path).toBe(preparedIntakeStream.path);
           expect(origin.sha256).toBe(preparedIntakeStream.sha256);
           expect(issueIntakeStream.sha256).not.toBe(preparedIntakeStream.sha256);
           const evidence = record(preparedReceipt.consumed_inputs);
-          const streams = evidence.streams as Record<string, unknown>[];
-          const operations = evidence.operations as Record<string, unknown>[];
+          const streams = records(evidence.streams);
+          const operations = records(evidence.operations);
           expect(streams).toHaveLength(6);
           expect(operations).toHaveLength(7);
           expect(preparedReceipt.pinned_budget_ms).toBe('4000');
           expect(preparedReceipt.pinned_deadline_ms).toBe(
-            record(JSON.parse(readFileSync(path.join(directory, String(record(preparedChild.launch).path)), 'utf8')))
+            parseJsonObject(readFileSync(path.join(directory, stringValue(record(preparedChild.launch).path)), 'utf8'))
               .deadline_ms,
           );
 
@@ -2358,9 +2403,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               }
             } else {
               expect(stream.read_method).toBe('readSync');
-              expect(streamOperations.filter((operation) => Number(operation.bytes_read) > 0)).toHaveLength(1);
+              expect(streamOperations.filter((operation) => numberValue(operation.bytes_read) > 0)).toHaveLength(1);
               expect(
-                streamOperations.filter((operation) => Number(operation.bytes_read) === 0 && operation.eof === true),
+                streamOperations.filter(
+                  (operation) => numberValue(operation.bytes_read) === 0 && operation.eof === true,
+                ),
               ).toHaveLength(1);
             }
           }
@@ -2374,9 +2421,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 operation.requested_position === null || operation.requested_position === operation.file_position,
             ),
           ).toBe(true);
-          const operationPayloads = evidence.payloads as Record<string, unknown>[];
+          const operationPayloads = records(evidence.payloads);
           expect(operationPayloads).toHaveLength(6);
-          const unread = evidence.opens_without_observed_reads as Record<string, unknown>[];
+          const unread = records(evidence.opens_without_observed_reads);
           expect(unread).toHaveLength(7);
           expect(unread.every((row) => row.closed === true)).toBe(true);
           const unreadIds = new Set(unread.map((row) => row.id));
@@ -2387,10 +2434,10 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'launch', (proof) => {
                 const prepared = record(proof.prepared);
-                const targets = prepared.issue_targets as Record<string, unknown>[];
+                const targets = records(prepared.issue_targets);
                 const intake = targets.find((target) => target.role === 'intake');
                 assert.ok(intake);
-                const preparedArgv = prepared.argv as string[];
+                const preparedArgv = stringArraySchema.parse(prepared.argv);
                 const intakeIndex = preparedArgv.indexOf('--intake');
                 intake.path = preparedArgv[intakeIndex + 1];
               }),
@@ -2515,16 +2562,16 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'issue-delete-returning-is-not-a-work-read',
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
-                const operations = record(proof.consumed_sql).operations as Record<string, unknown>[];
+                const operations = records(record(proof.consumed_sql).operations);
 
                 const workRead = operations.find((operation) => {
-                  const bindings = operation.arguments;
+                  const bindings = z.array(jsonValueSchema).safeParse(operation.arguments);
 
                   return (
                     operation.method === 'Statement.get' &&
-                    Array.isArray(bindings) &&
-                    bindings[1] === 'work' &&
-                    /\bfrom agent_host_state\b/iu.test(String(operation.sql))
+                    bindings.success &&
+                    bindings.data[1] === 'work' &&
+                    /\bfrom agent_host_state\b/iu.test(stringValue(operation.sql))
                   );
                 });
 
@@ -2541,23 +2588,23 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const sql = record(proof.consumed_sql);
-                const operations = sql.operations as Record<string, unknown>[];
+                const operations = records(sql.operations);
 
                 const ledgerRead = operations.find((operation) => {
-                  const bindings = operation.arguments;
+                  const bindings = z.array(jsonValueSchema).safeParse(operation.arguments);
 
                   return (
                     operation.method === 'Statement.get' &&
-                    Array.isArray(bindings) &&
-                    bindings[1] === 'ledger' &&
-                    /\bfrom agent_host_state\b/iu.test(String(operation.sql))
+                    bindings.success &&
+                    bindings.data[1] === 'ledger' &&
+                    /\bfrom agent_host_state\b/iu.test(stringValue(operation.sql))
                   );
                 });
 
                 assert.ok(ledgerRead);
                 const ledgerRow = record(ledgerRead.result);
-                const ledgerPayload = record(JSON.parse(String(ledgerRow.payload)));
-                const claims = ledgerPayload.claims as Record<string, unknown>[];
+                const ledgerPayload = parseJsonObject(stringValue(ledgerRow.payload));
+                const claims = records(ledgerPayload.claims);
                 assert.equal(claims.length, 2);
                 const first = record(claims[0]);
                 const second = record(claims[1]);
@@ -2565,7 +2612,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 ledgerPayload.claims = [first, { ...first }];
 
                 const bytes = Buffer.from(JSON.stringify(ledgerPayload));
-                const payloads = sql.payloads as Record<string, unknown>[];
+                const payloads = records(sql.payloads);
                 const payloadId = payloads.length + 1;
                 payloads.push({ payload_id: payloadId, byte_length: bytes.length, base64: bytes.toString('base64') });
                 ledgerRow.payload = bytes.toString('utf8');
@@ -2581,14 +2628,17 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const sql = record(proof.consumed_sql);
-                const connections = sql.connections as Record<string, unknown>[];
-                const operations = sql.operations as Record<string, unknown>[];
+                const connections = records(sql.connections);
+                const operations = records(sql.operations);
                 const witnessed = record(connections[0]);
                 const foreignId = 'unwitnessed-same-file-connection';
                 connections.push({ connection_id: foreignId, file_identity: witnessed.file_identity });
 
                 for (const operation of operations)
-                  if (operation.method === 'Statement.get' && /\bfrom agent_host_state\b/iu.test(String(operation.sql)))
+                  if (
+                    operation.method === 'Statement.get' &&
+                    /\bfrom agent_host_state\b/iu.test(stringValue(operation.sql))
+                  )
                     operation.connection_id = foreignId;
               }),
             false,
@@ -2600,13 +2650,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const sql = record(proof.consumed_sql);
-                const host = sql.host_opens as Record<string, unknown>[];
-                const operations = sql.operations as Record<string, unknown>[];
+                const host = records(sql.host_opens);
+                const operations = records(sql.operations);
 
                 const cas = operations.find(
                   (operation) =>
                     operation.method === 'Statement.run' &&
-                    String(operation.sql).startsWith('UPDATE agent_host_mastra_session_ledger'),
+                    stringValue(operation.sql).startsWith('UPDATE agent_host_mastra_session_ledger'),
                 );
 
                 assert.ok(cas);
@@ -2620,9 +2670,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'issue-output-must-match-new-journal-issue',
             (ctx, row) => {
               const stdout = record(row.stdout);
-              const outputPath = path.join(ctx.directory, String(stdout.path));
-              const output = record(JSON.parse(readFileSync(outputPath, 'utf8')));
-              const issued = output.issued_actions as Record<string, unknown>[];
+              const outputPath = path.join(ctx.directory, stringValue(stdout.path));
+              const output = parseJsonObject(readFileSync(outputPath, 'utf8'));
+              const issued = records(output.issued_actions);
               const newest = issued.at(-1);
               assert.ok(newest);
               newest.issue_id = 'unrelated-prior-issue';
@@ -2644,8 +2694,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
-                const reads = receiptEvidence.operations as Record<string, unknown>[];
-                reads.find((operation) => Number(operation.bytes_read) > 0)!.file_position = 1;
+                const reads = records(receiptEvidence.operations);
+                reads.find((operation) => numberValue(operation.bytes_read) > 0)!.file_position = 1;
               }),
             false,
             1,
@@ -2655,8 +2705,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'run-prepared-read-requested-position',
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
-                const reads = record(proof.consumed_inputs).operations as Record<string, unknown>[];
-                reads[0]!.requested_position = Number(reads[0]!.file_position) + 1;
+                const reads = records(record(proof.consumed_inputs).operations);
+                reads[0]!.requested_position = numberValue(reads[0]!.file_position) + 1;
               }),
             false,
             1,
@@ -2667,9 +2717,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
-                const reads = receiptEvidence.operations as Record<string, unknown>[];
-                const operation = reads.find((candidate) => Number(candidate.bytes_read) > 0)!;
-                operation.bytes_read = Number(operation.bytes_read) - 1;
+                const reads = records(receiptEvidence.operations);
+                const operation = reads.find((candidate) => numberValue(candidate.bytes_read) > 0)!;
+                operation.bytes_read = numberValue(operation.bytes_read) - 1;
               }),
             false,
             1,
@@ -2680,9 +2730,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
-                const payloads = receiptEvidence.payloads as Record<string, unknown>[];
-                const reads = receiptEvidence.operations as Record<string, unknown>[];
-                const operation = reads.find((candidate) => Number(candidate.bytes_read) > 0)!;
+                const payloads = records(receiptEvidence.payloads);
+                const reads = records(receiptEvidence.operations);
+                const operation = reads.find((candidate) => numberValue(candidate.bytes_read) > 0)!;
                 operation.payload_id = payloads.find((payload) => payload.id !== operation.payload_id)!.id;
               }),
             false,
@@ -2695,7 +2745,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               const wrongPath = path.join(fixtureRoot, 'selected.txt');
               rewrite(ctx, row, 'terminal', (proof) => {
                 for (const key of ['parent_inputs_before', 'parent_inputs_after']) {
-                  const parentInputs = proof[key] as Record<string, unknown>[];
+                  const parentInputs = records(proof[key]);
                   const runtimeConfig = parentInputs.find((input) => input.role === 'runtime-config');
                   assert.ok(runtimeConfig);
                   runtimeConfig.path = wrongPath;
@@ -2705,13 +2755,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
 
-                for (const stream of receiptEvidence.streams as Record<string, unknown>[])
+                for (const stream of records(receiptEvidence.streams))
                   if (stream.role === 'runtime-config') stream.path = wrongPath;
 
-                for (const payload of receiptEvidence.payloads as Record<string, unknown>[])
+                for (const payload of records(receiptEvidence.payloads))
                   if (payload.path === path.join(fixtureRoot, 'agent-runtime.config.v1.yaml')) payload.path = wrongPath;
 
-                for (const operation of receiptEvidence.operations as Record<string, unknown>[])
+                for (const operation of records(receiptEvidence.operations))
                   if (operation.role === 'runtime-config') operation.path = wrongPath;
               });
             },
@@ -2724,28 +2774,28 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
                 const receiptEvidence = record(proof.consumed_inputs);
-                const allStreams = receiptEvidence.streams as Record<string, unknown>[];
+                const allStreams = records(receiptEvidence.streams);
 
                 const removedPayloadIds = new Set(
                   allStreams
                     .filter((stream) => stream.role === 'scope')
-                    .flatMap((stream) => stream.payload_ids as string[]),
+                    .flatMap((stream) => stringArraySchema.parse(stream.payload_ids)),
                 );
 
                 receiptEvidence.streams = allStreams.filter((stream) => stream.role !== 'scope');
-                const allOperations = receiptEvidence.operations as Record<string, unknown>[];
+                const allOperations = records(receiptEvidence.operations);
                 const operations = allOperations.filter((operation) => operation.role !== 'scope');
                 operations.forEach((operation, index) => {
                   operation.sequence = index + 1;
                 });
                 receiptEvidence.operations = operations;
-                const payloads = receiptEvidence.payloads as Record<string, unknown>[];
-                const keptPayloads = payloads.filter((payload) => !removedPayloadIds.has(String(payload.id)));
+                const payloads = records(receiptEvidence.payloads);
+                const keptPayloads = payloads.filter((payload) => !removedPayloadIds.has(stringValue(payload.id)));
                 receiptEvidence.payloads = keptPayloads;
                 const limits = record(receiptEvidence.limits);
                 limits.operations = operations.length;
                 limits.unique_bytes = keptPayloads.reduce(
-                  (total, payload) => total + Buffer.from(String(payload.bytes), 'base64').length,
+                  (total, payload) => total + Buffer.from(stringValue(payload.bytes), 'base64').length,
                   0,
                 );
               }),
@@ -2776,7 +2826,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const nativeOptions = record(proof.native_options);
                 nativeOptions.timeout = 5000;
                 proof.budget_ms = '5000';
-                proof.deadline_ms = String(Number(proof.deadline_ms) + 1000);
+                proof.deadline_ms = String(Number(stringValue(proof.deadline_ms)) + 1000);
               }),
             false,
             1,
@@ -2786,7 +2836,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'run-prepared-deadline-receipt-mismatch',
             (ctx, row) =>
               rewrite(ctx, row, 'launch', (proof) => {
-                proof.deadline_ms = String(Number(proof.deadline_ms) + 1000);
+                proof.deadline_ms = String(Number(stringValue(proof.deadline_ms)) + 1000);
               }),
             false,
             1,
@@ -2799,7 +2849,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 const nativeOptions = record(proof.native_options);
                 nativeOptions.timeout = 60_001;
                 proof.budget_ms = '60001';
-                proof.deadline_ms = String(Number(proof.deadline_ms) + 56_001);
+                proof.deadline_ms = String(Number(stringValue(proof.deadline_ms)) + 56_001);
               }),
             false,
             1,
@@ -2812,8 +2862,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               const id = randomUUID();
               const targetDirectory = path.join(ctx.directory, 'cli', id);
               mkdirSync(targetDirectory, { recursive: true });
-              const sourceLaunchPath = path.join(ctx.directory, String(record(child.launch).path));
-              const launch = record(JSON.parse(readFileSync(sourceLaunchPath, 'utf8')));
+              const sourceLaunchPath = path.join(ctx.directory, stringValue(record(child.launch).path));
+              const launch = parseJsonObject(readFileSync(sourceLaunchPath, 'utf8'));
               launch.id = id;
               const bytes = Buffer.from(JSON.stringify(launch));
               const launchPath = path.join(targetDirectory, 'launch.json');
@@ -2886,9 +2936,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               }),
             true,
           );
-        negative('missing-output', (ctx, row) => rmSync(path.join(ctx.directory, String(record(row.stderr).path))));
+        negative('missing-output', (ctx, row) =>
+          rmSync(path.join(ctx.directory, stringValue(record(row.stderr).path))),
+        );
         negative('changed-output', (ctx, row) =>
-          writeFileSync(path.join(ctx.directory, String(record(row.stderr).path)), '{}'),
+          writeFileSync(path.join(ctx.directory, stringValue(record(row.stderr).path)), '{}'),
         );
 
         if (variant === 'doc') {
@@ -2916,12 +2968,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
           const replaceOutput = (
             ctx: CliCoverageContext,
-            row: Record<string, unknown>,
+            row: JsonObject,
             stream: 'stdout' | 'stderr',
             bytes: Buffer,
           ) => {
             const reference = record(row[stream]);
-            writeFileSync(path.join(ctx.directory, String(reference.path)), bytes);
+            writeFileSync(path.join(ctx.directory, stringValue(reference.path)), bytes);
             row[stream] = { ...reference, sha256: sha256(bytes), bytes: bytes.length };
             rewrite(ctx, row, 'terminal', (proof) => {
               proof[stream] = row[stream];
@@ -2937,8 +2989,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             negative(
               'documentation-baseline-' + key,
               (ctx, row) => {
-                const output = record(
-                  JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
+                const output = parseJsonObject(
+                  readFileSync(path.join(ctx.directory, stringValue(record(row.stdout).path)), 'utf8'),
                 );
 
                 output[key] = value;
@@ -2951,8 +3003,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           negative(
             'documentation-baseline-extra-field',
             (ctx, row) => {
-              const output = record(
-                JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
+              const output = parseJsonObject(
+                readFileSync(path.join(ctx.directory, stringValue(record(row.stdout).path)), 'utf8'),
               );
 
               output.foreign = true;
@@ -2979,8 +3031,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             negative(
               'documentation-help-' + key,
               (ctx, row) => {
-                const output = record(
-                  JSON.parse(readFileSync(path.join(ctx.directory, String(record(row.stdout).path)), 'utf8')),
+                const output = parseJsonObject(
+                  readFileSync(path.join(ctx.directory, stringValue(record(row.stdout).path)), 'utf8'),
                 );
 
                 output[key] = value;
@@ -2999,8 +3051,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'documentation-help-missing-metadata',
             (ctx, row) =>
               rewrite(ctx, row, 'receipt', (proof) => {
-                proof.loaded_inputs = (proof.loaded_inputs as unknown[]).filter(
-                  (input) => record(input).path !== 'bin/cli-metadata.ts',
+                proof.loaded_inputs = records(proof.loaded_inputs).filter(
+                  (input) => input.path !== 'bin/cli-metadata.ts',
                 );
               }),
             false,
@@ -3062,8 +3114,8 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           }))
             negative('run-help-' + key, (ctx, row) => {
               const reference = record(row.stdout);
-              const file = path.join(ctx.directory, String(reference.path));
-              const output = record(JSON.parse(readFileSync(file, 'utf8')));
+              const file = path.join(ctx.directory, stringValue(reference.path));
+              const output = parseJsonObject(readFileSync(file, 'utf8'));
               output[key] = value;
               const bytes = Buffer.from(JSON.stringify(output));
               writeFileSync(file, bytes);
@@ -3076,7 +3128,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             'run-prepared-parent-input-drift',
             (ctx, row) =>
               rewrite(ctx, row, 'terminal', (proof) => {
-                const inputs = proof.parent_inputs_after as Record<string, unknown>[];
+                const inputs = records(proof.parent_inputs_after);
                 inputs[0] = { ...inputs[0], sha256: '0'.repeat(64) };
               }),
             false,
@@ -3115,7 +3167,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 );
 
                 assert.ok(operation);
-                const loadedInputs: unknown[] = proof.loaded_inputs;
+                const loadedInputs = records(proof.loaded_inputs);
                 proof.loaded_inputs = [...loadedInputs, operation];
               }),
             false,
@@ -3130,12 +3182,12 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) => {
               const clock = children[1]!;
 
-              const clockLaunch = record(
-                JSON.parse(readFileSync(path.join(ctx.directory, String(record(clock.launch).path)), 'utf8')),
+              const clockLaunch = parseJsonObject(
+                readFileSync(path.join(ctx.directory, stringValue(record(clock.launch).path)), 'utf8'),
               );
 
-              const clockReceipt = record(
-                JSON.parse(readFileSync(path.join(ctx.directory, String(record(clock.receipt).path)), 'utf8')),
+              const clockReceipt = parseJsonObject(
+                readFileSync(path.join(ctx.directory, stringValue(record(clock.receipt).path)), 'utf8'),
               );
 
               row.exit_code = 1;
@@ -3156,7 +3208,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                 ['stderr', Buffer.from('Execution budget exhausted before child launch.\n')],
               ] as const) {
                 const ref = record(row[key]);
-                writeFileSync(path.join(ctx.directory, String(ref.path)), bytes);
+                writeFileSync(path.join(ctx.directory, stringValue(ref.path)), bytes);
                 ref.sha256 = sha256(bytes);
                 ref.bytes = bytes.length;
               }
@@ -3175,7 +3227,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           negative('noncanonical-version-line', (ctx, row) => {
             const ref = record(row.stdout);
             const bytes = Buffer.from(Bun.version + '\nextra\n');
-            writeFileSync(path.join(ctx.directory, String(ref.path)), bytes);
+            writeFileSync(path.join(ctx.directory, stringValue(ref.path)), bytes);
             ref.sha256 = sha256(bytes);
             ref.bytes = bytes.length;
             rewrite(ctx, row, 'terminal', (proof) => {
@@ -3187,7 +3239,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             (ctx, row) => {
               const ref = record(row.stderr);
               const bytes = Buffer.from('Wrong rejection.\n');
-              writeFileSync(path.join(ctx.directory, String(ref.path)), bytes);
+              writeFileSync(path.join(ctx.directory, stringValue(ref.path)), bytes);
               ref.sha256 = sha256(bytes);
               ref.bytes = bytes.length;
               rewrite(ctx, row, 'terminal', (proof) => {
@@ -3233,7 +3285,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           expect(() => admit(withoutPin, report.cli_children)).toThrow('Captured Bun pin is missing.');
         }
 
-        const originalReceipt = path.join(directory, String(record(child.receipt).path));
+        const originalReceipt = path.join(directory, stringValue(record(child.receipt).path));
 
         if (process.platform === 'win32') {
           const linkedProofRoot = path.join(root, 'negative', 'junction');
@@ -3242,19 +3294,22 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           expect(() => admit({ ...context, directory: linkedProofRoot }, report.cli_children)).toThrow();
         } else {
           negative('symlink', (ctx, row) => {
-            const target = path.join(ctx.directory, String(record(row.receipt).path));
+            const target = path.join(ctx.directory, stringValue(record(row.receipt).path));
             rmSync(target);
             symlinkSync(originalReceipt, target, 'file');
           });
         }
 
         negative('hardlink', (ctx, row) => {
-          const target = path.join(ctx.directory, String(record(row.receipt).path));
+          const target = path.join(ctx.directory, stringValue(record(row.receipt).path));
           rmSync(target);
           linkSync(originalReceipt, target);
         });
         negative('oversized', (ctx, row) =>
-          writeFileSync(path.join(ctx.directory, String(record(row.receipt).path)), Buffer.alloc(4 * 1024 * 1024 + 1)),
+          writeFileSync(
+            path.join(ctx.directory, stringValue(record(row.receipt).path)),
+            Buffer.alloc(4 * 1024 * 1024 + 1),
+          ),
         );
         passed = true;
       } finally {

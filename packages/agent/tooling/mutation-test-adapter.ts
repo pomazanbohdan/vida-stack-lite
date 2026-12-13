@@ -26,6 +26,8 @@ type Callable = (this: unknown, ...args: unknown[]) => unknown;
 
 type TestCallback = Callable;
 
+type CallableBinding = { index: number; callback: Callable };
+
 type EachInput =
   | { kind: 'array'; tableRows: unknown[][] }
   | { kind: 'object'; key: string; tableRows: Array<{ copy: object; row: unknown }> };
@@ -113,7 +115,7 @@ function matcherTree(value: unknown): unknown {
     get(current, key) {
       const member: unknown = Reflect.get(current, key, current);
 
-      if (typeof member !== 'function') return matcherTree(member);
+      if (!isCallable(member)) return matcherTree(member);
 
       const callMatcher = (...args: unknown[]) => {
         const state = bodyContext.getStore();
@@ -147,14 +149,14 @@ function matcherTree(value: unknown): unknown {
 }
 
 function callAssertion(
-  target: unknown,
+  target: Callable,
   receiver: unknown,
   args: unknown[],
   source: AssertionSource = 'node-assert',
   consumesThrownError = false,
 ): unknown {
   try {
-    const result: unknown = Reflect.apply(target as Callable, receiver, args);
+    const result: unknown = Reflect.apply(target, receiver, args);
 
     if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
       return Promise.resolve(result)
@@ -178,27 +180,38 @@ function callAssertion(
   }
 }
 
-function assertionTree(value: unknown): unknown {
+function assertionTree(value: unknown) {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return value;
   const target = value;
 
+  const assertionMember = (key: PropertyKey) => {
+    const member: unknown = Reflect.get(target, key, target);
+
+    if (isCallable(member)) {
+      const consumesThrownError = key === 'throws' || key === 'rejects';
+
+      const callMethod = (...args: unknown[]) =>
+        callAssertion(member, target, args, 'node-assert', consumesThrownError);
+
+      return callMethod;
+    }
+
+    return assertionTree(member);
+  };
+
+  if (isCallable(target))
+    return new Proxy(target, {
+      apply(_target, thisArg, args) {
+        return callAssertion(target, thisArg, args);
+      },
+      get(_current, key) {
+        return assertionMember(key);
+      },
+    });
+
   return new Proxy(target, {
-    apply(fn, thisArg, args) {
-      return callAssertion(fn, thisArg, args);
-    },
-    get(current, key) {
-      const member: unknown = Reflect.get(current, key, current);
-
-      if (typeof member === 'function') {
-        const consumesThrownError = key === 'throws' || key === 'rejects';
-
-        const callMethod = (...args: unknown[]) =>
-          callAssertion(member, target, args, 'node-assert', consumesThrownError);
-
-        return callMethod;
-      }
-
-      return assertionTree(member);
+    get(_current, key) {
+      return assertionMember(key);
     },
   });
 }
@@ -207,7 +220,7 @@ const assert = assertionTree(assertStrict);
 
 const expect = new Proxy(bunExpect, {
   apply(target, thisArg, args) {
-    return matcherTree(Reflect.apply(target as Callable, thisArg, args));
+    return matcherTree(Reflect.apply(target, thisArg, args));
   },
   get(target, key) {
     if (key === 'extend')
@@ -217,9 +230,13 @@ const expect = new Proxy(bunExpect, {
 
     const member: unknown = Reflect.get(target, key, target);
 
-    if (typeof member !== 'function') return member;
+    if (!isCallable(member)) return member;
 
-    const callStatic = (...args: unknown[]) => Reflect.apply(member as Callable, target, args);
+    const callStatic = (...args: unknown[]): unknown => {
+      const result: unknown = Reflect.apply(member, target, args);
+
+      return result;
+    };
 
     return callStatic;
   },
@@ -350,9 +367,9 @@ function registerArgs(
   const next = [...args];
 
   if (!bodies) return describeArgs(next);
-  const callbackIndex = next.findLastIndex((value) => typeof value === 'function');
+  const callbackBinding = findLastCallable(next);
 
-  if (callbackIndex < 0) {
+  if (!callbackBinding) {
     // Boolean modifier setup returns a registrar; a title is the registration itself.
     if (mutationCoverage && typeof next[0] === 'string')
       mutationCoverage.unsupported('Mutation per-test capture requires a callback for every test registration.');
@@ -360,30 +377,34 @@ function registerArgs(
     return next;
   }
 
-  const callback = next[callbackIndex] as Callable;
+  const { index: callbackIndex, callback } = callbackBinding;
 
   if (eachArgumentCount === null ? callback.length > 0 : callback.length > eachArgumentCount)
     throw new Error('Mutation body adapter does not support Bun done-callback test forms.');
 
-  if (typeof next[0] !== 'string') throw new Error('Mutation body adapter requires a test title string.');
+  const initialTitle = next[0];
+
+  if (typeof initialTitle !== 'string') throw new Error('Mutation body adapter requires a test title string.');
+  let title = initialTitle;
   const id = eachInput ? 0 : ++bodyId;
 
-  if (eachInput?.kind === 'array') next[0] = `[mutation-body:%i] ${next[0]}`;
-  else if (eachInput?.kind === 'object') next[0] = `[mutation-body:$${eachInput.key}] ${next[0]}`;
-  else next[0] = `[mutation-body:${id}] ${next[0]}`;
+  if (eachInput?.kind === 'array') title = `[mutation-body:%i] ${title}`;
+  else if (eachInput?.kind === 'object') title = `[mutation-body:$${eachInput.key}] ${title}`;
+  else title = `[mutation-body:${id}] ${title}`;
+  next[0] = title;
 
   if (mutationCoverage) {
     if (!file) throw new Error('Mutation registration file is not configured.');
     const ids = eachInput ? [...eachInput.ids] : [id];
 
     for (const bodyId of ids) mutationCoverage.register(file, bodyId, expectedFailure, describeIds);
-    next[0] = (next[0] as string).replace(
+    next[0] = title.replace(
       /^(\[mutation-body:[^\]]+\] )/u,
       `$1[mutation-file:${Buffer.from(file).toString('base64url')}] `,
     );
   }
 
-  next[callbackIndex] = withBody(next[callbackIndex] as TestCallback, id, expectedFailure, eachInput);
+  next[callbackIndex] = withBody(callback, id, expectedFailure, eachInput);
 
   return next;
 }
@@ -392,11 +413,11 @@ function describeArgs(args: unknown[]): unknown[] {
   const capture = mutationCoverage;
 
   if (!capture) return args;
-  const callbackIndex = args.findLastIndex((value) => typeof value === 'function');
+  const callbackBinding = findLastCallable(args);
 
-  if (!file || typeof args[0] !== 'string' || callbackIndex < 0)
+  if (!file || typeof args[0] !== 'string' || !callbackBinding)
     return capture.unsupported('Mutation per-test capture requires a plain synchronous describe.');
-  const callback = args[callbackIndex] as Callable;
+  const { index: callbackIndex, callback } = callbackBinding;
   const parentIds = [...describeIds];
   const id = ++describeId;
   capture.describe(file, id, parentIds, args[0]);
@@ -468,24 +489,27 @@ function instrumentEachTable(args: unknown[]): { args: unknown[]; input: EachInp
   const first = rows[0];
 
   if (Array.isArray(first)) {
-    if (rows.some((row) => !Array.isArray(row)))
+    if (!rows.every(isUnknownArray))
       throw new Error('Mutation body adapter does not support mixed Bun test.each row shapes.');
-    const tableRows = rows.map((row) => [0, ...(row as unknown[])]);
+    const tableRows = rows.map((row) => [0, ...row]);
     next[0] = tableRows;
 
     return { args: next, input: { kind: 'array', tableRows } };
   }
 
   if (first !== null && typeof first === 'object') {
-    if (rows.some((row) => row === null || typeof row !== 'object' || Array.isArray(row)))
+    if (!rows.every(isObjectRow))
       throw new Error('Mutation body adapter does not support mixed Bun test.each row shapes.');
     let key = '__vidaMutationBodyId';
 
-    while (rows.some((row) => key in (row as object))) key += '_';
+    while (rows.some((row) => key in row)) key += '_';
 
-    const tableRows = rows.map((row) => {
-      const original = row as object;
-      const copy = Object.create(Object.getPrototypeOf(original) as object | null) as object;
+    const tableRows = rows.map((original) => {
+      const prototype = Reflect.getPrototypeOf(original);
+      const copy: object = {};
+
+      if (!Reflect.setPrototypeOf(copy, prototype))
+        throw new TypeError('Mutation test.each row prototype could not be preserved.');
       Object.defineProperties(copy, Object.getOwnPropertyDescriptors(original));
       Object.defineProperty(copy, key, { value: 0, enumerable: true, configurable: true });
 
@@ -518,35 +542,41 @@ function registrationProxy(
     apply(fn, thisArg, args) {
       const registration = eachFactory ? makeEachRegistration(eachFactory) : { target: fn, input: undefined };
 
-      return Reflect.apply(
-        registration.target as Callable,
+      const result: unknown = Reflect.apply(
+        registration.target,
         thisArg,
         registerArgs(args, bodies, expectedFailure, eachArgumentCount, registration.input),
       );
+
+      return result;
     },
     get(fn, key) {
       const member: unknown = Reflect.get(fn, key, fn);
 
-      if (key === 'each' && typeof member === 'function') {
+      if (key === 'each' && isCallable(member)) {
         const each = (...args: unknown[]) => {
           if (!bodies && mutationCoverage)
             return mutationCoverage.unsupported('Mutation per-test capture does not support describe.each.');
 
-          if (!bodies) return registrationProxy(Reflect.apply(member as Callable, fn, args), bodies);
+          if (!bodies) {
+            const registrar: unknown = Reflect.apply(member, fn, args);
 
-          return registrationProxy(
-            Reflect.apply(member as Callable, fn, args),
-            bodies,
-            expectedFailure,
-            tableArgumentCount(args),
-            { method: member as Callable, receiver: fn, args: [...args] },
-          );
+            return registrationProxy(registrar, bodies);
+          }
+
+          const registrar: unknown = Reflect.apply(member, fn, args);
+
+          return registrationProxy(registrar, bodies, expectedFailure, tableArgumentCount(args), {
+            method: member,
+            receiver: fn,
+            args: [...args],
+          });
         };
 
         return each;
       }
 
-      if (typeof member === 'function') {
+      if (isCallable(member)) {
         const callModifier = (...args: unknown[]) => {
           if (!bodies && mutationCoverage)
             return mutationCoverage.unsupported('Mutation per-test capture does not support describe modifiers.');
@@ -557,10 +587,10 @@ function registrationProxy(
             ? Reflect.get(registration.target, key, registration.target)
             : member;
 
-          if (typeof registrationMember !== 'function') return registrationMember;
+          if (!isCallable(registrationMember)) return registrationMember;
 
           const result: unknown = Reflect.apply(
-            registrationMember as Callable,
+            registrationMember,
             registration.target,
             bodies
               ? registerArgs(args, true, expectedFailure || failingMethod, eachArgumentCount, registration.input)
@@ -584,6 +614,24 @@ function isCallable(value: unknown): value is Callable {
   return typeof value === 'function';
 }
 
+function findLastCallable(args: unknown[]): CallableBinding | undefined {
+  for (let index = args.length - 1; index >= 0; index -= 1) {
+    const callback = args[index];
+
+    if (isCallable(callback)) return { index, callback };
+  }
+
+  return undefined;
+}
+
+function isObjectRow(value: unknown): value is object {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function makeEachRegistration(factory: EachFactory): { target: Callable; input: BoundEachInput } {
   const instrumented = instrumentEachTable(factory.args);
   const input = bindEachInput(instrumented.input);
@@ -599,9 +647,10 @@ function lifecycle(register: unknown, name: string): unknown {
 
   const registerLifecycle = (...args: unknown[]) => {
     const next = [...args];
-    const callbackIndex = next.findLastIndex((value) => typeof value === 'function');
+    const callbackBinding = findLastCallable(next);
 
-    if (callbackIndex >= 0) {
+    if (callbackBinding) {
+      const { index: callbackIndex, callback } = callbackBinding;
       const id = ++hookId;
 
       if (mutationCoverage) {
@@ -609,10 +658,12 @@ function lifecycle(register: unknown, name: string): unknown {
         mutationCoverage.registerHook(file, id, name, describeIds);
       }
 
-      next[callbackIndex] = withHook(next[callbackIndex] as TestCallback, name, id);
+      next[callbackIndex] = withHook(callback, name, id);
     }
 
-    return Reflect.apply(register as Callable, undefined, next);
+    const result: unknown = Reflect.apply(register, undefined, next);
+
+    return result;
   };
 
   return registerLifecycle;

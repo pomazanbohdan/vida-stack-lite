@@ -55,10 +55,21 @@ afterAll(() => {
   if (privateDirectory) rmSync(privateDirectory, { recursive: true, force: true });
 });
 
+function isObjectValue(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
+function isNamespaceRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 async function importJson(directory: string, name: string): Promise<Record<string, unknown>> {
   const path = join(directory, `${name}.json`);
+  const loaded: unknown = await import(pathToFileURL(path).href, { with: { type: 'json' } });
 
-  return (await import(pathToFileURL(path).href, { with: { type: 'json' } })) as Record<string, unknown>;
+  if (!isNamespaceRecord(loaded)) throw new Error('Imported JSON namespace is not an object.');
+
+  return loaded;
 }
 
 function namespaceValues(namespace: Record<string, unknown>) {
@@ -87,7 +98,9 @@ describe('captured JSON runtime-object parity', () => {
       ),
     );
     expect(captured.default).toHaveProperty('default', 'nested');
-    expect(Object.hasOwn(captured.default as object, '__proto__')).toBe(true);
+    const capturedDefault: unknown = captured.default;
+
+    expect(isObjectValue(capturedDefault) && Object.hasOwn(capturedDefault, '__proto__')).toBe(true);
     expect(captured['__proto__']).toEqual({ unsafe: true });
     expect(captured.__esModule).toBe('owned');
   });

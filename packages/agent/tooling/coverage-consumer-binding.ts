@@ -81,6 +81,7 @@ export async function assertCoverageImageTestContext(
 }
 
 const configurationPaths = ['.bun-version', 'bunfig.toml', 'package.json', 'bun.lock'] as const;
+const configurationPathSet = new Set<string>(configurationPaths);
 const digestPattern = /^[0-9a-f]{64}$/u;
 const consumerBindingKeys = ['repository_root', 'root_identity_sha256', 'source', 'source_digest'] as const;
 
@@ -96,12 +97,7 @@ function capturedConfigurationRows(toolInputs: readonly InputDigest[]): InputDig
   const selected = new Map<string, InputDigest>();
 
   for (const row of toolInputs) {
-    if (
-      !isRecord(row) ||
-      typeof row.path !== 'string' ||
-      !configurationPaths.includes(row.path as (typeof configurationPaths)[number])
-    )
-      continue;
+    if (!isRecord(row) || typeof row.path !== 'string' || !configurationPathSet.has(row.path)) continue;
 
     if (selected.has(row.path))
       throw new Error('Captured coverage configuration inputs contain a duplicate owner row.');
@@ -122,23 +118,30 @@ function validatedConsumerOrigin(value: unknown): Record<string, string> | undef
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== [...consumerBindingKeys].sort().join(','))
     throw new Error('Captured coverage consumer configuration origin is malformed.');
 
+  const repositoryRoot: unknown = value.repository_root;
+  const rootIdentitySha256: unknown = value.root_identity_sha256;
+  const source: unknown = value.source;
+  const sourceDigest: unknown = value.source_digest;
+
   if (
     consumerBindingKeys.some((key) => typeof value[key] !== 'string') ||
-    !validDigest(value.root_identity_sha256) ||
-    typeof value.source_digest !== 'string' ||
-    value.source_digest.length === 0 ||
-    value.source_digest.length > 4096 ||
-    value.source_digest.trim() !== value.source_digest ||
-    value.repository_root === '' ||
-    (value.source !== LEGACY_RUNTIME_CONFIGURATION_PATH && value.source !== PROJECT_CONFIGURATION_PATHS.project)
+    typeof repositoryRoot !== 'string' ||
+    typeof source !== 'string' ||
+    !validDigest(rootIdentitySha256) ||
+    typeof sourceDigest !== 'string' ||
+    sourceDigest.length === 0 ||
+    sourceDigest.length > 4096 ||
+    sourceDigest.trim() !== sourceDigest ||
+    repositoryRoot === '' ||
+    (source !== LEGACY_RUNTIME_CONFIGURATION_PATH && source !== PROJECT_CONFIGURATION_PATHS.project)
   )
     throw new Error('Captured coverage consumer configuration origin is malformed.');
 
   return {
-    repository_root: value.repository_root as string,
-    root_identity_sha256: value.root_identity_sha256,
-    source: value.source as string,
-    source_digest: value.source_digest,
+    repository_root: repositoryRoot,
+    root_identity_sha256: rootIdentitySha256,
+    source,
+    source_digest: sourceDigest,
   };
 }
 

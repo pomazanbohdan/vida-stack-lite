@@ -209,6 +209,10 @@ export interface ScopedSourceChange {
   readonly after: ScopedSourceEntry;
 }
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     value !== null &&
@@ -226,11 +230,8 @@ export function snapshotRuntimeManifestSources(
   bundlePath: string,
   paths: readonly string[],
 ): ScopedSourceSnapshot {
-  requireSnapshot(
-    manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest),
-    'runtime manifest is invalid',
-  );
-  const value = manifest as Record<string, unknown>;
+  requireSnapshot(isObjectRecord(manifest), 'runtime manifest is invalid');
+  const value = manifest;
   requireSnapshot(
     value.schema === 'VidaStandaloneBuild/v1' &&
       Array.isArray(value.inputs) &&
@@ -242,19 +243,22 @@ export function snapshotRuntimeManifestSources(
   const inputs = new Map<string, { bytes: number; sha256: string }>();
 
   for (const input of value.inputs) {
+    requireSnapshot(hasExactKeys(input, ['path', 'bytes', 'sha256']), 'runtime manifest input shape is invalid');
+    const path: unknown = input.path;
+    const bytes: unknown = input.bytes;
+    const sha256: unknown = input.sha256;
+
     requireSnapshot(
-      hasExactKeys(input, ['path', 'bytes', 'sha256']) &&
-        typeof input.path === 'string' &&
-        Number.isSafeInteger(input.bytes) &&
-        (input.bytes as number) >= 0 &&
-        (input.bytes as number) <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES &&
-        typeof input.sha256 === 'string' &&
-        sourceHash.test(input.sha256),
+      typeof path === 'string' &&
+        validPersistedScopeBytes(bytes) &&
+        bytes <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES &&
+        typeof sha256 === 'string' &&
+        sourceHash.test(sha256),
       'runtime manifest input shape is invalid',
     );
-    canonicalPaths([input.path]);
-    requireSnapshot(!inputs.has(input.path), 'runtime manifest input paths contain duplicates');
-    inputs.set(input.path, { bytes: input.bytes as number, sha256: input.sha256 });
+    canonicalPaths([path]);
+    requireSnapshot(!inputs.has(path), 'runtime manifest input paths contain duplicates');
+    inputs.set(path, { bytes, sha256 });
   }
 
   let totalBytes = 0;
@@ -301,15 +305,17 @@ export function compareRuntimeEndpointSnapshots(
 
         if (!entry.exists) return entry.bytes === null && entry.sha256 === null;
 
+        const bytes: unknown = entry.bytes;
+        const sha256: unknown = entry.sha256;
+
         if (
-          !Number.isSafeInteger(entry.bytes) ||
-          (entry.bytes as number) < 0 ||
-          (entry.bytes as number) > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
-          typeof entry.sha256 !== 'string' ||
-          !sourceHash.test(entry.sha256)
+          !validPersistedScopeBytes(bytes) ||
+          bytes > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
+          typeof sha256 !== 'string' ||
+          !sourceHash.test(sha256)
         )
           return false;
-        totalBytes += entry.bytes as number;
+        totalBytes += bytes;
 
         return totalBytes <= 64 * 1024 * 1024;
       }) && snapshot.digest === canonicalJsonDigest({ schema: snapshot.schema, entries: snapshot.entries }),

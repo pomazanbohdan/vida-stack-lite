@@ -1,10 +1,17 @@
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { validateAcceptanceManifestSchema } from '../contracts/acceptance-manifest-schema.js';
+import { validateImplementationScope } from '../contracts/implementation-scope.js';
 import { validateProjectContext } from '../config/project-context.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type WorkItemSelection } from '../config/runtime-config.js';
 import type { TrustedProjectIdentity } from '../contracts/public-ingress.js';
-import { canonicalJson, canonicalJsonDigest, optionalCanonicalJsonDigest } from '../contracts/public-ingress.js';
+import {
+  canonicalJson,
+  canonicalJsonDigest,
+  isPlainRecord,
+  optionalCanonicalJsonDigest,
+} from '../contracts/public-ingress.js';
 import type { ProjectContext } from '../config/project-context.js';
 import type { ProjectAuthorizationResult } from '../authorization/cedar-boundary.js';
 import type { WorkflowEvaluation } from '../governance/policy-workflow.js';
@@ -22,6 +29,7 @@ import {
   createRuntimeKernelSourcePreflightPolicySession,
   type RuntimeKernelSourcePreflightPolicySession,
 } from '../runtime-kernel.js';
+import { workflowWorkItemSchema } from './workflow-session-reservation-contract.js';
 import {
   requiresSourcePrewriterSecurityReview,
   validateSourceWritePreflight,
@@ -35,7 +43,6 @@ import {
   readInitialSourceContinuationLineageView,
 } from './admitted-development-packet.js';
 import { readAdmittedSessionExecutionContext } from './admitted-session-execution.js';
-import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import { lifecyclePreparationObservationSchema, validateWorkSessionRunBinding } from './final-assurance.js';
 import {
   observedReceiptEvidenceReference,
@@ -255,9 +262,8 @@ function attachObservedImplementationPolicyPreparation(input: {
   readonly observation: SessionBridgeObservation;
 }): HostStateSnapshot {
   requireCurrent(
-    input !== null &&
-      typeof input === 'object' &&
-      exactKeys(input as unknown as Record<string, unknown>, [
+    isPlainRecord(input) &&
+      exactOwnKeys(Object.keys(input), [
         'repositoryRoot',
         'hostState',
         'workId',
@@ -275,8 +281,7 @@ function attachObservedImplementationPolicyPreparation(input: {
   );
   const journal = input.journal;
   requireCurrent(
-    journal !== null &&
-      typeof journal === 'object' &&
+    isPlainRecord(journal) &&
       journal.state?.schema === 'MastraSessionLedger/v1' &&
       journal.state.work_id === input.workId &&
       journal.state.attempt === input.attempt &&
@@ -343,7 +348,8 @@ function attachObservedImplementationPolicyPreparation(input: {
       work.contracts.scope.sha256 === work.binding.scope_contract_digest,
     'prewriter attachment scope bytes differ from Host',
   );
-  const scope = parseJsonRecord(scopeBytes, 'current implementation scope');
+  const scope = parseJsonObject(scopeBytes, 'current implementation scope');
+  requireCurrent(validateImplementationScope(scope), 'prewriter attachment scope or owning thread differs from Host');
   const configuredContinuation = input.hostState.readConfiguredFrontierRecoveryView(identity, input.attempt);
   const initialContinuation = readInitialSourceContinuationLineageView(input.hostState, identity, input.attempt);
   requireCurrent(
@@ -357,7 +363,6 @@ function attachObservedImplementationPolicyPreparation(input: {
       scope.source_revision === acceptedRevision &&
       scope.scope_id === work.binding.scope_id &&
       canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(work.binding.ac_ids) &&
-      record(scope.attribution) &&
       scope.attribution.thread_id === work.lease.thread_id,
     'prewriter attachment scope or owning thread differs from Host',
   );
@@ -370,18 +375,20 @@ function attachObservedImplementationPolicyPreparation(input: {
       canonicalJsonDigest(admitted.work) === canonicalJsonDigest(work),
     'prewriter attachment admitted Host state changed',
   );
-  const workItem = admitted.workItem as LocalWorkAdmissionInput['workItem'];
+  const parsedWorkItem = workflowWorkItemSchema.safeParse(admitted.workItem);
   requireCurrent(
-    workItem?.schema === 'WorkItem/v1' &&
-      workItem.id === input.workId &&
-      canonicalJsonDigest(workItem) === work.binding.work_item_digest,
+    parsedWorkItem.success &&
+      parsedWorkItem.data.schema === 'WorkItem/v1' &&
+      parsedWorkItem.data.id === input.workId &&
+      canonicalJsonDigest(admitted.workItem) === work.binding.work_item_digest,
     'prewriter attachment admitted work item differs from Host',
   );
+  const workItem = parsedWorkItem.data;
 
   const selection: WorkItemSelection = {
     team: work.binding.team_id,
-    kind: workItem.canonical_kind as WorkItemSelection['kind'],
-    intent: workItem.intent as WorkItemSelection['intent'],
+    kind: workItem.canonical_kind,
+    intent: workItem.intent,
     project: workItem.project_id,
     risk_flags: [...workItem.risk_flags],
     labels: [...workItem.labels],
@@ -866,9 +873,8 @@ export function attachObservedSourcePreparation(input: {
   readonly observation: SessionBridgeObservation;
 }): HostStateSnapshot | null {
   requireCurrent(
-    input !== null &&
-      typeof input === 'object' &&
-      exactKeys(input as unknown as Record<string, unknown>, [
+    isPlainRecord(input) &&
+      exactOwnKeys(Object.keys(input), [
         'repositoryRoot',
         'hostState',
         'workId',
@@ -891,7 +897,8 @@ export function attachObservedSourcePreparation(input: {
   requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
   const journal = input.journal;
   requireCurrent(
-    journal?.state?.schema === 'MastraSessionLedger/v1' &&
+    isPlainRecord(journal) &&
+      journal.state?.schema === 'MastraSessionLedger/v1' &&
       journal.state.work_id === input.workId &&
       journal.state.attempt === input.attempt &&
       Number.isSafeInteger(journal.version?.revision) &&
@@ -1229,15 +1236,11 @@ export async function produceSourceWritePreflightApproval(input: SourceWritePref
   });
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function exactOwnKeys(actual: readonly string[], expected: readonly string[]): boolean {
+  return actual.length === expected.length && expected.every((key) => actual.includes(key));
 }
 
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
-}
-
-function parseJsonRecord(bytes: Uint8Array, label: string): Record<string, unknown> {
+function parseJsonObject(bytes: Uint8Array, label: string): object {
   let value: unknown;
 
   try {
@@ -1246,7 +1249,7 @@ function parseJsonRecord(bytes: Uint8Array, label: string): Record<string, unkno
     throw new Error('source write preflight: ' + label + ' is not valid JSON');
   }
 
-  requireCurrent(record(value), `${label} is not an object`);
+  requireCurrent(isPlainRecord(value), `${label} is not an object`);
 
   return value;
 }
@@ -1309,20 +1312,19 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       acceptanceHash === binding.acceptance_manifest_digest,
     'scope or acceptance bytes differ from current admitted contracts',
   );
-  const scope = parseJsonRecord(context.scopeBytes, 'scope contract');
-  const acceptance = parseJsonRecord(context.acceptanceBytes, 'acceptance contract');
+  const scope = parseJsonObject(context.scopeBytes, 'scope contract');
+  const acceptance = parseJsonObject(context.acceptanceBytes, 'acceptance contract');
   const acceptedRevision = acceptedContractSourceRevision(work, journal, context.continuation);
   requireCurrent(
-    scope.schema === 'ImplementationScope/v1' &&
+    validateImplementationScope(scope) &&
       scope.scope_id === binding.scope_id &&
       scope.work_id === binding.lifecycle_work_id &&
       scope.source_revision === acceptedRevision &&
       canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
       canonicalJsonDigest(scope.allowed_paths) === canonicalJsonDigest(work.lifecycle.scope.allowed_paths) &&
       canonicalJsonDigest(scope.implementation_paths) === canonicalJsonDigest(binding.implementation_paths) &&
-      record(scope.attribution) &&
       scope.attribution.thread_id === work.lease.thread_id &&
-      acceptance.schema === 'AcceptanceManifest/v1' &&
+      validateAcceptanceManifestSchema(acceptance) &&
       acceptance.scope === binding.scope_id &&
       acceptance.source_revision === acceptedRevision &&
       canonicalJsonDigest(acceptance.ac_ids) === canonicalJsonDigest(binding.ac_ids),
@@ -1337,12 +1339,8 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
 
   requireCurrent(implementationPaths?.length !== 0, 'task-source policy has no active implementation paths');
   const packetPaths = developmentPacketPaths(work, implementationPaths);
-  const unsignedPacket = { ...taskPacket } as Record<string, unknown>;
-  delete unsignedPacket.digest;
-
-  const acceptanceContracts = Array.isArray(acceptance.contracts)
-    ? (acceptance.contracts as readonly { id: string; definition: string }[])
-    : [];
+  const { digest: packetDigest, ...unsignedPacket } = taskPacket;
+  const acceptanceContracts = acceptance.contracts;
 
   requireCurrent(
     taskPacket.schema === 'DevelopmentTaskPacket/v1' &&
@@ -1350,7 +1348,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       taskPacket.attempt === journal.state.attempt &&
       taskPacket.workflow_id === binding.workflow_id &&
       taskPacket.source_revision === binding.work_source_revision &&
-      taskPacket.digest === canonicalJsonDigest(unsignedPacket) &&
+      packetDigest === canonicalJsonDigest(unsignedPacket) &&
       canonicalJsonDigest(taskPacket.in_scope) === canonicalJsonDigest(packetPaths.in_scope) &&
       canonicalJsonDigest(taskPacket.owned_paths) === canonicalJsonDigest(packetPaths.owned_paths) &&
       canonicalJsonDigest(taskPacket.acceptance) ===
@@ -1364,7 +1362,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
 
   const currentReferences = work.lifecycle.references.filter(
     (reference) =>
-      kinds.includes(reference.kind as (typeof kinds)[number]) &&
+      kinds.some((kind) => kind === reference.kind) &&
       reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
       reference.disposition === 'current',
   );
@@ -1407,7 +1405,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
     const reference = item.reference;
     requireCurrent(
       reference.schema === 'LifecycleArtifactReference/v1' &&
-        kinds.includes(reference.kind as (typeof kinds)[number]) &&
+        kinds.some((kind) => kind === reference.kind) &&
         reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
         reference.disposition === 'current' &&
         reference.source_revision === binding.work_source_revision &&
@@ -1509,21 +1507,26 @@ function validateTaskSourceMutationBinding(input: {
   ];
 
   requireCurrent(
-    record(request) && exactKeys(request as unknown as Record<string, unknown>, requestKeys),
+    isPlainRecord(request) && exactOwnKeys(Object.keys(request), requestKeys),
     'task-source policy request has unexpected fields',
   );
   requireCurrent(
     request.schema === 'TaskSourceMutationPolicyRequest/v1' &&
       request.action === 'source.write' &&
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(request.operation_id) &&
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(request.request_id) &&
-      /^[a-f0-9]{64}$/.test(request.operation_hash) &&
+      typeof request.operation_id === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.operation_id) &&
+      typeof request.request_id === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.request_id) &&
+      typeof request.operation_hash === 'string' &&
+      /^[a-f0-9]{64}$/u.test(request.operation_hash) &&
       typeof request.work_id === 'string' &&
       request.work_id.length > 0 &&
       typeof request.thread_id === 'string' &&
       request.thread_id.length > 0 &&
-      /^[a-f0-9]{64}$/.test(request.scope_digest) &&
-      /^[a-f0-9]{64}$/.test(request.config_digest) &&
+      typeof request.scope_digest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(request.scope_digest) &&
+      typeof request.config_digest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(request.config_digest) &&
       typeof request.branch_ref === 'string' &&
       request.branch_ref.startsWith('refs/heads/') &&
       typeof request.source_root === 'string' &&
@@ -1534,16 +1537,20 @@ function validateTaskSourceMutationBinding(input: {
       request.proposed_argv.every((argument) => typeof argument === 'string' && argument.length > 0),
     'task-source policy request is invalid',
   );
+  const cas = request.prepared_record_cas;
+  const version = isPlainRecord(cas) ? cas.state_version : undefined;
+
   requireCurrent(
-    exactKeys(request.prepared_record_cas as unknown as Record<string, unknown>, ['operation_id', 'state_version']) &&
-      request.prepared_record_cas.operation_id === request.operation_id &&
-      exactKeys(request.prepared_record_cas.state_version as unknown as Record<string, unknown>, [
-        'digest',
-        'revision',
-      ]) &&
-      Number.isSafeInteger(request.prepared_record_cas.state_version.revision) &&
-      request.prepared_record_cas.state_version.revision > 0 &&
-      /^[a-f0-9]{64}$/.test(request.prepared_record_cas.state_version.digest),
+    isPlainRecord(cas) &&
+      exactOwnKeys(Object.keys(cas), ['operation_id', 'state_version']) &&
+      cas.operation_id === request.operation_id &&
+      isPlainRecord(version) &&
+      exactOwnKeys(Object.keys(version), ['digest', 'revision']) &&
+      typeof version.revision === 'number' &&
+      Number.isSafeInteger(version.revision) &&
+      version.revision > 0 &&
+      typeof version.digest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(version.digest),
     'task-source prepared-record CAS is invalid',
   );
   requireCurrent(
@@ -1604,14 +1611,14 @@ function validateTaskSourceMutationBinding(input: {
     proposed_argv: prepared.proposed_argv,
   };
 
-  const requestBinding = { ...request } as Record<string, unknown>;
-  delete requestBinding.prepared_record_cas;
+  const { prepared_record_cas: _cas, ...requestBinding } = request;
+
   requireCurrent(
     canonicalJsonDigest(preparedBinding) === canonicalJsonDigest(requestBinding) &&
-      canonicalJsonDigest(context.preparedStateVersion) ===
-        canonicalJsonDigest(request.prepared_record_cas.state_version),
+      canonicalJsonDigest(context.preparedStateVersion) === canonicalJsonDigest(version),
     'task-source policy request differs from the current prepared operation or CAS',
   );
+
   const reference = context.sourceAuthorizationReference;
   const authorization = context.sourceAuthorization;
 

@@ -57,7 +57,7 @@ function sorted(values: readonly string[]): readonly string[] {
   return [...values].sort();
 }
 
-function parsedObject(bytes: Buffer, valid: (value: unknown) => boolean, label: string): Record<string, unknown> {
+function parsedObject<T extends object>(bytes: Buffer, valid: (value: unknown) => value is T, label: string): T {
   let value: unknown;
 
   try {
@@ -83,34 +83,13 @@ export interface ObservedResearchResultInput {
   readonly workItem: LocalWorkAdmissionInput['workItem'];
 }
 
-interface AcceptedScope {
-  readonly schema: 'ImplementationScope/v1';
-  readonly scope_id: string;
-  readonly work_id: string;
-  readonly source_revision: string;
-  readonly ac_ids: readonly string[];
-  readonly attribution: { readonly thread_id: string };
-}
-
-interface AcceptedManifest {
-  readonly schema: 'AcceptanceManifest/v1';
-  readonly scope: string;
-  readonly source_revision: string;
-  readonly ac_ids: readonly string[];
-}
-
 /** Convert one persisted native research report; only substantive fields come from the agent. */
 export function buildObservedResearchResult(input: ObservedResearchResultInput): ResearchResult {
   const { config, request, issueId, work, workItem } = input;
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
-  const scope = parsedObject(input.scopeBytes, validScope, 'accepted scope') as unknown as AcceptedScope;
-
-  const acceptance = parsedObject(
-    input.acceptanceBytes,
-    validAcceptance,
-    'accepted acceptance',
-  ) as unknown as AcceptedManifest;
+  const scope = parsedObject(input.scopeBytes, validScope, 'accepted scope');
+  const acceptance = parsedObject(input.acceptanceBytes, validAcceptance, 'accepted acceptance');
 
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
@@ -162,32 +141,39 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
   requireResearch(
     isPlainRecord(content) &&
       Object.keys(content).length === substantiveKeys.length &&
-      Object.keys(content).every((key) => substantiveKeys.includes(key as (typeof substantiveKeys)[number])) &&
+      substantiveKeys.every((key) => Object.hasOwn(content, key)) &&
       content.schema === 'VidaResearchObservationOutput/v1',
     'research summary has unsupported or missing fields',
   );
-  const output = content as Record<string, unknown>;
+  const output = content;
+  const sourceRefs: unknown = output.source_refs;
   requireResearch(
-    Array.isArray(output.source_refs) &&
-      output.source_refs.every((source) => isPlainRecord(source) && typeof source.source_id === 'string') &&
-      canonicalJsonDigest(sorted(output.source_refs.map((source) => (source as { source_id: string }).source_id))) ===
+    Array.isArray(sourceRefs) &&
+      sourceRefs.every(
+        (source: unknown): source is { source_id: string; claim?: unknown } =>
+          isPlainRecord(source) && typeof source.source_id === 'string',
+      ) &&
+      canonicalJsonDigest(sorted(sourceRefs.map((source) => source.source_id))) ===
         canonicalJsonDigest(sorted(observation.evidence_refs)),
     'research sources differ from observed evidence refs',
   );
-  const sourceRefs = output.source_refs as readonly { readonly source_id: string; readonly claim: string }[];
-  const acIds = output.ac_ids as readonly string[];
+
+  const supportsClaim = (id: string): boolean =>
+    sourceRefs.some((source) => typeof source.claim === 'string' && source.claim.includes(id));
+
+  const acIds: unknown = output.ac_ids;
   requireResearch(
-    Boolean(Array.isArray(acIds)) &&
+    Array.isArray(acIds) &&
+      acIds.every((id: unknown): id is string => typeof id === 'string') &&
       canonicalJsonDigest(sorted(acIds)) === canonicalJsonDigest(sorted(scope.ac_ids)) &&
-      acIds.every((id) => sourceRefs.some((source) => source.claim?.includes(id))),
+      acIds.every(supportsClaim),
     'research AC IDs must exactly match accepted scope and be source-backed',
   );
 
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
     const ids = output[key];
     requireResearch(
-      Array.isArray(ids) &&
-        ids.every((id) => typeof id === 'string' && sourceRefs.some((source) => source.claim?.includes(id))),
+      Array.isArray(ids) && ids.every((id: unknown) => typeof id === 'string' && supportsClaim(id)),
       `research ${key} lack source claim support`,
     );
   }

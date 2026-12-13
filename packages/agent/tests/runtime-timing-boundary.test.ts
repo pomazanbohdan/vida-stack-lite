@@ -105,7 +105,8 @@ describe('direct maintained-source completeness', () => {
         },
       };
 
-      const failure = Object.create(null) as object;
+      const failure: object = {};
+      Object.setPrototypeOf(failure, null);
       Object.defineProperty(failure, property, { value });
       const events: RuntimeTimingEvent[] = [];
       expect(
@@ -161,17 +162,22 @@ describe('direct maintained-source completeness', () => {
       },
     };
 
-    const operation: unknown = Reflect.apply(invokeTimed, undefined, [
-      'readConfig',
-      () => {
-        calls += 1;
-      },
-      { thresholdMs: threshold },
-    ]);
+    for (const invalidThreshold of [threshold, null]) {
+      const operation: unknown = Reflect.apply(invokeTimed, undefined, [
+        'readConfig',
+        () => {
+          calls += 1;
+        },
+        { thresholdMs: invalidThreshold },
+      ]);
 
-    const failure = await rejectionReason(operation);
-    expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toBe('runtime timing threshold must be positive');
+      const failure = await rejectionReason(operation);
+      expect(failure).toBeInstanceOf(Error);
+
+      if (!(failure instanceof Error)) throw new Error('rejection reason is not an Error');
+      expect(failure.message).toBe('runtime timing threshold must be positive');
+    }
+
     expect(coercions).toBe(0);
     expect(calls).toBe(0);
   });
