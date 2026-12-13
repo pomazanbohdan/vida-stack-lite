@@ -6,7 +6,7 @@ import path from 'node:path';
 import * as fixtureTiming from './helpers/public-cli-fixture-runner.ts';
 import { structuredJsonValue } from '../src/contracts/canonical-json-core.ts';
 
-function profileFixture(): { readonly root: string; readonly profileRoot: string } {
+function profileFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-public-cli-cpu-profile-'));
   const profileRoot = path.join(root, '.tmp', 'release-runtime-diagnostic');
   mkdirSync(profileRoot, { recursive: true });

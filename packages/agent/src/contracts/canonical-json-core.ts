@@ -231,10 +231,7 @@ function canonicalArrayKeys(target: unknown[], pointer: string): string[] {
   return canonicalArrayEntries(target, pointer).keys;
 }
 
-function canonicalArrayEntries(
-  target: unknown[],
-  pointer: string,
-): { keys: string[]; descriptors: PropertyDescriptor[] } {
+function canonicalArrayEntries(target: unknown[], pointer: string) {
   reject(Object.getPrototypeOf(target) !== Array.prototype, `non-canonical array prototype at ${pointer}`);
   reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
   const length: unknown = Object.getOwnPropertyDescriptor(target, 'length')?.value;
@@ -274,7 +271,7 @@ function canonicalObject(
   depth: number,
   budget: CanonicalBudget,
   maxNodes: number,
-): Record<string, CanonicalJsonValue> {
+) {
   if (!isPlainRecord(value)) throw new Error(`non-canonical JSON object at ${pointer}`);
   reject(hasUnsafeSerializationHook(value), `serialization hook at ${pointer}`);
   reject(seen.has(value), `cyclic JSON value at ${pointer}`);

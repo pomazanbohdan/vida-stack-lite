@@ -102,7 +102,7 @@ export interface SessionWorkflowHandoff {
   readonly digest: string;
 }
 
-function requireCondition(condition: unknown, message: string): asserts condition {
+function requireCondition(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
@@ -253,12 +253,12 @@ export function createSessionActionProjector(
             requireCondition(index >= 0, 'session assignment is not in the configured stage');
             const profile = config.agents.profiles[assignment.profile];
             const instructions = config.agents.role_instructions[assignment.role];
-            requireCondition(profile, 'session handoff profile is unavailable');
-            requireCondition(instructions, 'session handoff role instructions are unavailable');
+            requireCondition(profile !== undefined, 'session handoff profile is unavailable');
+            requireCondition(instructions !== undefined, 'session handoff role instructions are unavailable');
             const toolPolicy = config.agents.tool_policies[profile.tools_policy];
             const egressPolicy = config.agents.egress_policies[profile.egress_policy];
-            requireCondition(toolPolicy, 'session handoff tool policy is unavailable');
-            requireCondition(egressPolicy, 'session handoff egress policy is unavailable');
+            requireCondition(toolPolicy !== undefined, 'session handoff tool policy is unavailable');
+            requireCondition(egressPolicy !== undefined, 'session handoff egress policy is unavailable');
 
             const actionDigestInput = {};
 

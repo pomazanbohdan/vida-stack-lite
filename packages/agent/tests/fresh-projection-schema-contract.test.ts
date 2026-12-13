@@ -417,12 +417,7 @@ async function makeMastraImage(): Promise<{
   }
 }
 
-function makeHostImage(serviceTable: 'absent' | 'malformed' | 'populated' | 'corrupt' = 'absent'): {
-  image: ClosedDatabaseImage;
-  schema: SchemaObject[];
-  rows: TableRowsSnapshot[];
-  rowsDigest: string;
-} {
+function makeHostImage(serviceTable: 'absent' | 'malformed' | 'populated' | 'corrupt' = 'absent') {
   const database = new Database(':memory:', { strict: true, safeIntegers: true });
 
   try {

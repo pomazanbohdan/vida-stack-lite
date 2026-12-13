@@ -52,7 +52,7 @@ function isApplyRecoveryRequest(value: RecoveryRequest): value is ApplyRecoveryR
   return 'expectedWork' in value;
 }
 
-function requireRecovery(condition: unknown, message: string): asserts condition {
+function requireRecovery(condition: boolean, message: string): asserts condition {
   if (!condition) throw Error(`issued Source report recovery: ${message}`);
 }
 

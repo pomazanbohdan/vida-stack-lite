@@ -136,18 +136,6 @@ function requireStrings(value: unknown, label: string): string[] {
   return value.map((entry: unknown) => requireString(entry, label));
 }
 
-type RetirementInspectionRequest = Pick<
-  InterruptedSourceRetirementRequest,
-  | 'identity'
-  | 'attempt'
-  | 'actionId'
-  | 'issueId'
-  | 'expectedWork'
-  | 'expectedLedger'
-  | 'expectedJournal'
-  | 'expectedMaintenanceGeneration'
->;
-
 function requireStateVersion(value: unknown, label: string): StateVersion {
   const version = requireRecord(value, label);
 
@@ -161,11 +149,7 @@ function requireStateVersion(value: unknown, label: string): StateVersion {
   return { revision: version.revision, digest: version.digest };
 }
 
-function requireRetirementInspection(value: unknown): {
-  readonly status: 'interrupted_source_retirement_inspected';
-  readonly owner_thread_id: string;
-  readonly request: RetirementInspectionRequest;
-} {
+function requireRetirementInspection(value: unknown) {
   const result = requireRecord(value, 'retirement inspection'),
     request = requireRecord(result.request, 'retirement inspection request'),
     identity = requireRecord(request.identity, 'retirement identity'),
@@ -1653,7 +1637,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
       f.store.retireInterruptedSourceOwner({ ...request, evidence: { ...request.evidence, read_thread_ref: '' } }),
     ).toThrow('evidence');
 
-    const runningEvidence: unknown = {
+    const runningEvidence = {
       ...request,
       evidence: { ...request.evidence, source_thread_status: 'running' },
     };
@@ -1667,7 +1651,7 @@ test('interrupted Source retirement preserves FIFO state across invalid evidence
       void retireInterruptedSourceOwner.call(f.store, runningEvidence);
     }).toThrow('evidence');
     const { authorization: _authorization, operatorHandle: _operatorHandle, ...missingRetirementAuthority } = request;
-    const missingAuthorityInput: unknown = missingRetirementAuthority;
+    const missingAuthorityInput = missingRetirementAuthority;
     expect(() => {
       void retireInterruptedSourceOwner.call(f.store, missingAuthorityInput);
     }).toThrow('request invalid');

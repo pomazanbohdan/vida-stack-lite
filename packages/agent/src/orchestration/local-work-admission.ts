@@ -25,11 +25,7 @@ import {
   type WorkIdentity,
   type StateVersion,
 } from '../host-state.js';
-import {
-  type ScopedSourceSnapshot,
-  snapshotDeclaredSources,
-  snapshotRuntimePackageSources,
-} from './scoped-source-snapshot.js';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
 import { type SessionHandoffContext } from './session-handoff.js';
 import { sessionBridgeRunId } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
@@ -77,11 +73,60 @@ function requireAdmission(condition: unknown, message: string): asserts conditio
   if (!condition) throw new Error(message);
 }
 
+interface ImplementationScopeArtifact {
+  scope_id: string;
+  work_id: string;
+  source_revision: string;
+  ac_ids: string[];
+  allowed_paths: string[];
+  implementation_paths: string[];
+  documentation_paths?: string[];
+  attribution: { thread_id: string; pointer: string };
+}
+
+interface AcceptanceArtifact {
+  id: string;
+  ac_ids: string[];
+  source_revision: string;
+  scope: string;
+}
+
+interface AcceptanceContractEntry {
+  id: string;
+  definition: string;
+  sr: string;
+}
+
+interface AcceptanceContractsArtifact {
+  contracts: AcceptanceContractEntry[];
+}
+
+function isImplementationScopeArtifact(value: unknown): value is ImplementationScopeArtifact {
+  return isPlainRecord(value) && validScope(value);
+}
+
+function isAcceptanceArtifact(value: unknown): value is AcceptanceArtifact {
+  return isPlainRecord(value) && validAcceptance(value);
+}
+
+function hasAcceptanceContracts(value: unknown): value is AcceptanceContractsArtifact {
+  if (!isPlainRecord(value)) return false;
+  const contracts: unknown = value.contracts;
+
+  return (
+    Array.isArray(contracts) &&
+    contracts.every(
+      (contract: unknown): contract is AcceptanceContractEntry =>
+        isPlainRecord(contract) &&
+        typeof contract.id === 'string' &&
+        typeof contract.definition === 'string' &&
+        typeof contract.sr === 'string',
+    )
+  );
+}
+
 /** Admit a fresh task with same-work execution fencing, without reserving future files. */
-export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
-  readonly host: HostStateSnapshot;
-  readonly source: ScopedSourceSnapshot;
-} {
+export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
   const { repositoryRoot, config, store, selection, context, nativeSessionHandle, workItem } = input;
   requireAdmission(
     nativeSessionHandle.length > 0 && nativeSessionHandle.length <= 256 && !/\p{Cc}/u.test(nativeSessionHandle),
@@ -115,35 +160,21 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
 
   if (intakeBytes !== null) {
     requireAdmission(intakeBytes.length <= 32768, 'local session intake exceeds the bounded artifact size');
-    const intake = JSON.parse(intakeBytes.toString('utf8')) as { work_item?: unknown };
+    const intakeValue: unknown = JSON.parse(intakeBytes.toString('utf8'));
+    const intakeWorkItem: unknown = isPlainRecord(intakeValue) ? intakeValue.work_item : undefined;
     requireAdmission(
-      canonicalJsonDigest(intake.work_item) === canonicalJsonDigest(workItem),
+      canonicalJsonDigest(intakeWorkItem) === canonicalJsonDigest(workItem),
       'local session intake work item differs from admitted task',
     );
   }
 
-  const scope = JSON.parse(scopeBytes.toString('utf8')) as {
-    scope_id: string;
-    work_id: string;
-    source_revision: string;
-    ac_ids: string[];
-    allowed_paths: string[];
-    implementation_paths: string[];
-    documentation_paths?: string[];
-    attribution: { thread_id: string; pointer: string };
-  };
+  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
+  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
 
-  const acceptance = JSON.parse(acceptanceBytes.toString('utf8')) as {
-    id: string;
-    ac_ids: string[];
-    source_revision: string;
-    scope: string;
-  };
-
-  requireAdmission(
-    validScope(scope) && validAcceptance(acceptance),
-    'accepted work scope or acceptance schema is invalid',
-  );
+  if (!isImplementationScopeArtifact(scopeValue) || !isAcceptanceArtifact(acceptanceValue))
+    throw new Error('accepted work scope or acceptance schema is invalid');
+  const scope = scopeValue;
+  const acceptance = acceptanceValue;
   requireAdmission(
     scope.work_id === context.work_id &&
       scope.attribution.thread_id === nativeSessionHandle &&
@@ -554,14 +585,14 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
     requireAdmission(work.binding.config_digest === configDigest, 'predecessor configured rights are stale');
     const priorScopeBytes = access.readBytes(work.contracts.scope.path, 'predecessor bound implementation scope');
     requireAdmission(digest(priorScopeBytes) === work.contracts.scope.sha256, 'predecessor scope artifact changed');
-    const priorScope = JSON.parse(priorScopeBytes.toString('utf8')) as typeof scope;
+    const priorScopeValue: unknown = JSON.parse(priorScopeBytes.toString('utf8'));
     requireAdmission(
-      validScope(priorScope) &&
-        priorScope.work_id === work.binding.lifecycle_work_id &&
-        priorScope.attribution.thread_id === nativeSessionHandle &&
-        priorScope.attribution.pointer.length > 0 &&
-        priorScope.attribution.pointer === requestPointer &&
-        !/\p{Cc}/u.test(priorScope.attribution.pointer),
+      isImplementationScopeArtifact(priorScopeValue) &&
+        priorScopeValue.work_id === work.binding.lifecycle_work_id &&
+        priorScopeValue.attribution.thread_id === nativeSessionHandle &&
+        priorScopeValue.attribution.pointer.length > 0 &&
+        priorScopeValue.attribution.pointer === requestPointer &&
+        !/\p{Cc}/u.test(priorScopeValue.attribution.pointer),
       'predecessor request attribution invalid',
     );
 
@@ -638,21 +669,21 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
         'predecessor acceptance artifact changed',
       );
 
-      const oldAcceptance = JSON.parse(oldAcceptanceBytes.toString('utf8')) as {
-        contracts: { id: string; definition: string; sr: string }[];
-      };
-
-      const newAcceptance = JSON.parse(acceptanceBytes.toString('utf8')) as typeof oldAcceptance;
+      const oldAcceptanceValue: unknown = JSON.parse(oldAcceptanceBytes.toString('utf8'));
+      const newAcceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
       requireAdmission(
         work.binding.ac_ids.every((id) => scope.ac_ids.includes(id)),
         'debug correction must carry unfinished predecessor acceptance',
       );
       requireAdmission(
-        oldAcceptance.contracts.every((old) =>
-          newAcceptance.contracts.some(
-            (current) => current.id === old.id && current.definition === old.definition && current.sr === old.sr,
-          ),
-        ) && work.binding.implementation_paths.every((item) => scope.implementation_paths.includes(item)),
+        hasAcceptanceContracts(oldAcceptanceValue) &&
+          hasAcceptanceContracts(newAcceptanceValue) &&
+          oldAcceptanceValue.contracts.every((old) =>
+            newAcceptanceValue.contracts.some(
+              (current) => current.id === old.id && current.definition === old.definition && current.sr === old.sr,
+            ),
+          ) &&
+          work.binding.implementation_paths.every((item) => scope.implementation_paths.includes(item)),
         'debug correction must preserve unfinished predecessor intent and scope',
       );
     }
@@ -691,11 +722,12 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
     if (owners.length === 0 || owners.some((ticket) => ticket.thread_id !== nativeSessionHandle)) continue;
     const priorScopeBytes = access.readBytes(work.contracts.scope.path, 'predecessor request group');
     requireAdmission(digest(priorScopeBytes) === work.contracts.scope.sha256, 'predecessor scope artifact changed');
-    const priorScope = JSON.parse(priorScopeBytes.toString('utf8')) as typeof scope;
+    const priorScopeValue: unknown = JSON.parse(priorScopeBytes.toString('utf8'));
+
+    if (!isImplementationScopeArtifact(priorScopeValue)) throw new Error('predecessor request group invalid');
+    const priorScope = priorScopeValue;
     requireAdmission(
-      validScope(priorScope) &&
-        priorScope.attribution.thread_id === nativeSessionHandle &&
-        priorScope.attribution.pointer.length > 0,
+      priorScope.attribution.thread_id === nativeSessionHandle && priorScope.attribution.pointer.length > 0,
       'predecessor request group invalid',
     );
 

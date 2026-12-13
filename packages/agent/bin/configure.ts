@@ -196,7 +196,7 @@ function configurationRequestArguments(
       : { mode, executorModel, projectRoot: root, operation: requiredOption(values, '--operation') };
   }
 
-  const common: { teamProjectGrants: string[]; projectMoves?: string[] } = {
+  const common = {
     teamProjectGrants: values.get('--allow-project') ?? [],
   };
 
@@ -227,11 +227,8 @@ function configurationRequestArguments(
   return result;
 }
 
-function setupArguments(
-  file: string | undefined,
-  projectRoot: string | undefined,
-): { file?: string; projectRoot?: string } {
-  const result: { file?: string; projectRoot?: string } = {};
+function setupArguments(file: string | undefined, projectRoot: string | undefined) {
+  const result = {};
 
   if (file !== undefined) Object.assign(result, { file });
 
@@ -354,10 +351,7 @@ function modelRequestFromPlan(
   return configurationRequestForSetup(checked.input);
 }
 
-export function requestFromPlan(
-  value: unknown,
-  projectRoot: string,
-): { request: VersionedConsumerConfigurationRequest; binding: string; operationId: string } {
+export function requestFromPlan(value: unknown, projectRoot: string) {
   const plan = publicPlanSchema.parse(value);
 
   if (plan.operation_id !== 'config-' + plan.binding) throw Error('Invalid public configuration plan');

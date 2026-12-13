@@ -19,7 +19,7 @@ import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../confi
 
 const connections = new Set<BunSqliteClient>();
 
-function requireClient(condition: unknown, message: string): asserts condition {
+function requireClient(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('Bun SQLite client: ' + message);
 }
 
@@ -40,7 +40,7 @@ function namedBinding(key: string, value: SqliteInValue): readonly [string, Retu
   return [key.length > 0 && '$:@'.includes(key[0]!) ? key.slice(1) : key, binding(value)];
 }
 
-function resultRow(values: readonly unknown[], columns: readonly string[]): Record<string, SqliteValue> {
+function resultRow(values: readonly unknown[], columns: readonly string[]) {
   const row: Record<string, SqliteValue> = {};
   Object.defineProperty(row, 'length', { value: values.length });
   values.forEach((value, index) => {
@@ -66,7 +66,7 @@ function resultValue(value: unknown): SqliteValue {
   throw new Error('Bun SQLite client: unsupported SQLite result value');
 }
 
-function statement(input: string | SqliteStatement): { sql: string; bindings: SQLQueryBindings[] } {
+function statement(input: string | SqliteStatement) {
   if (typeof input === 'string') return { sql: input, bindings: [] };
   requireClient(typeof input.sql === 'string', 'SQL text required');
   const args = input.args;
@@ -211,13 +211,7 @@ function exactInsertRowid(database: Database, candidate: number | bigint | strin
   return BigInt(row.last_insert_rowid);
 }
 
-function executionEffects(
-  database: Database,
-  kind: Exclude<SqlStatementKind, 'other'>,
-): {
-  readonly rowsAffected: number;
-  readonly lastInsertRowid?: bigint;
-} {
+function executionEffects(database: Database, kind: Exclude<SqlStatementKind, 'other'>) {
   const effects = database
     .query<{ changes: string; last_insert_rowid: string }, []>(
       'SELECT CAST(changes() AS TEXT) AS changes, CAST(last_insert_rowid() AS TEXT) AS last_insert_rowid',
@@ -228,7 +222,7 @@ function executionEffects(
   const rowsAffected = Number(effects.changes);
   requireClient(Number.isSafeInteger(rowsAffected) && rowsAffected >= 0, 'SQLite change count is out of range');
 
-  const result: { rowsAffected: number; lastInsertRowid?: bigint } = { rowsAffected };
+  const result = { rowsAffected };
 
   if (kind === 'insert' && rowsAffected > 0)
     Object.assign(result, { lastInsertRowid: exactInsertRowid(database, effects.last_insert_rowid) });

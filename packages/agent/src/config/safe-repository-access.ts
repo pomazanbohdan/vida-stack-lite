@@ -16,7 +16,6 @@ import {
   realpathSync,
   lstatSync,
   type BigIntStats,
-  type Stats,
 } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { Result } from 'neverthrow';
@@ -1778,7 +1777,7 @@ function childPath(fd: number, segment: string): string {
   return `/proc/self/fd/${fd}/${segment}`;
 }
 
-function openParent(root: string, segments: readonly string[], label: string): { fd: number; name: string } {
+function openParent(root: string, segments: readonly string[], label: string) {
   reject(segments.length < 1, `${label} target is empty`);
 
   const fd = walkDirectories(root, segments.slice(0, -1), label, (parentFd, segment) =>
@@ -1827,7 +1826,7 @@ function openFile(
   flags: number,
   mode?: number,
   nonBlocking = false,
-): { fd: number; parentFd: number } {
+) {
   const parent = openParent(root, segments, label);
   const extra = Number(nonBlocking) * nonBlockingFlag;
   const opened = { fd: -1, parentFd: parent.fd };
@@ -2548,11 +2547,7 @@ function ownedParentIdentity(stats: BigIntStats, label: string): string {
   return JSON.stringify({ birthtime_ns: String(stats.birthtimeNs), dev: String(stats.dev), ino: String(stats.ino) });
 }
 
-function parseStringIdentityRecord(value: unknown): {
-  readonly birthtime_ns: string;
-  readonly dev: string;
-  readonly ino: string;
-} {
+function parseStringIdentityRecord(value: unknown) {
   if (
     !isRecordValue(value) ||
     typeof value.birthtime_ns !== 'string' ||
@@ -3298,12 +3293,7 @@ function fsSafeAbsolute(root: string, target: string, label: string): string {
   return path.resolve(root, fsSafeRelative(root, target, label));
 }
 
-function fsSafeOpen(
-  root: string,
-  target: string,
-  label: string,
-  limit = maxRepositoryReadBytes,
-): { fd: number; stat: Stats } {
+function fsSafeOpen(root: string, target: string, label: string, limit = maxRepositoryReadBytes) {
   const opened = openRootFileSync({
     absolutePath: fsSafeAbsolute(root, target, label),
     rootPath: root,
@@ -3525,7 +3515,7 @@ function windowsNativeOpenFlags(flags: number): number {
   return flags | (typeof cloexecValue === 'number' ? cloexecValue : 0);
 }
 
-function windowsOpenRoot(root: string, label: string): { readonly fd: number; readonly stat: Stats } {
+function windowsOpenRoot(root: string, label: string) {
   const opened = openRootFileSync({
     absolutePath: root,
     rootPath: root,
@@ -3544,16 +3534,7 @@ function windowsNativeRelative(root: string, target: string, label: string): str
   return safeRelative(root, target, label).join('/');
 }
 
-function windowsOpenParent(
-  root: string,
-  target: string,
-  label: string,
-): {
-  readonly rootFd: number;
-  readonly parentFd: number;
-  readonly parentRelative: string;
-  readonly basename: string;
-} {
+function windowsOpenParent(root: string, target: string, label: string) {
   const segments = safeRelative(root, target, label);
   reject(segments.length < 1, label + ' target is empty');
   const rootHandle = windowsOpenRoot(root, label);
@@ -3647,7 +3628,7 @@ function sameLargeChain(left: readonly string[], right: readonly string[]): bool
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-function windowsDirectoryProvider(label: string): { binding: WindowsNativeBinding; rename: WindowsDirectoryRename } {
+function windowsDirectoryProvider(label: string) {
   const binding = windowsLargeProvider(label);
   const descriptor = Object.getOwnPropertyDescriptor(binding, 'renameNoReplaceWithIdentity');
 

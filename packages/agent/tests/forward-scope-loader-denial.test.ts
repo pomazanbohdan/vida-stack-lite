@@ -11,7 +11,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const helperPath = 'vida-agent/src/contracts/implementation-scope.ts';
 const schemaPath = 'vida-agent/schemas/implementation-scope.v1.schema.json';
 
-const files: Readonly<Record<string, string>> = {
+const files = {
   'vida-agent/src/contracts/public-ingress.ts':
     "throw new Error('PUBLIC_INGRESS_IMPORT_SENTINEL');\nexport const canonicalJsonDigest = (_value: unknown): string => '';\n",
   [helperPath]: readFileSync(path.join(packageRoot, 'src/contracts/implementation-scope.ts'), 'utf8'),
@@ -29,7 +29,7 @@ afterEach(() => {
   for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
 });
 
-function createFixture(): { root: string; payload: string; manifestSha: string } {
+function createFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-forward-scope-loader-'));
   fixtures.push(root);
   const payload = path.join(root, 'stage');

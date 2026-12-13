@@ -15,7 +15,7 @@ import * as trustedHost from '../src/trusted-host.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function sourceVersions(): { bun: string; node: string; npm: string } {
+function sourceVersions() {
   const source: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 
   if (source === null || typeof source !== 'object' || Array.isArray(source))

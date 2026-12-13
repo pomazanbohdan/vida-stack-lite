@@ -176,11 +176,7 @@ function isValidFormationReceipt(value: unknown): value is Record<string, unknow
 }
 
 /** Decode receipt syntax once; callers still establish selected input and output identity. */
-function decodeSdkFormationReceipt(value: unknown): {
-  value: Record<string, unknown>;
-  inputs: ReceiptEntry[];
-  outputs: ReceiptEntry[];
-} {
+function decodeSdkFormationReceipt(value: unknown) {
   if (!isValidFormationReceipt(value)) throw new Error('SDK formation output receipt is invalid.');
 
   return { value, inputs: parseEntries(value.inputs, 'input'), outputs: parseEntries(value.outputs, 'output') };

@@ -215,7 +215,7 @@ function sameFileIdentity(left: FileIdentity, right: FileIdentity): boolean {
   return left.device === right.device && left.inode === right.inode;
 }
 
-function readCapturedIndex(indexFile: string): { bytes: Buffer; identity: FileIdentity } {
+function readCapturedIndex(indexFile: string) {
   const before = fileIdentity(lstatSync(indexFile, { bigint: true }));
   const descriptor = openSync(indexFile, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 
@@ -258,12 +258,7 @@ function checkedBlobSize(value: string | undefined, expectedOid: string, total: 
   return size;
 }
 
-function parseBlob(
-  output: Buffer,
-  offset: number,
-  expectedOid: string,
-  total: number,
-): { blob: Buffer; nextOffset: number; size: number } {
+function parseBlob(output: Buffer, offset: number, expectedOid: string, total: number) {
   const lineEnd = output.indexOf(0x0a, offset);
 
   if (lineEnd < 0) throw new Error('Git returned a malformed staged blob header.');

@@ -35,7 +35,7 @@ type MutableReference = Mutable<LifecycleArtifactReference>;
 
 type ClearInput = Omit<DocumentationClearInput, 'phase' | 'baseline' | 'baseline_path'>;
 
-function clearFixture(): { root: string; write: (relative: string, content: string | Uint8Array) => void } {
+function clearFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-clear-lifecycle-'));
 
   const write = (relative: string, content: string | Uint8Array): void => {

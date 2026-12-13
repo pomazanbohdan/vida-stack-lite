@@ -698,7 +698,7 @@ export function readSelectedTarball(
   folder: string,
   version: string,
   { root, limit }: { root: string; limit: number } = { root: folder, limit: 512 * 1024 * 1024 },
-): { path: string; bytes: Buffer } {
+) {
   requireRelease(isArchiveMetadata(metadata), 'exact one archive required');
   const item = metadata[0];
   requireRelease(
@@ -1506,12 +1506,7 @@ export function materializeCommittedReleaseSource(
   root: string,
   commit: string,
   { linuxInstaller = false, expectedSourceBinding }: { linuxInstaller?: boolean; expectedSourceBinding?: string } = {},
-): {
-  sourceRoot: string;
-  matchesSource: (() => boolean) | undefined;
-  boundSource: BoundCommittedReleaseSource | undefined;
-  release(): void;
-} {
+) {
   const { entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
   const workspace = ownedTempWorkspace('vida-committed-source-');
   const temporary = workspace.dir;

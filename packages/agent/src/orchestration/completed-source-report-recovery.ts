@@ -1,6 +1,7 @@
 import { canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { createHash } from 'node:crypto';
 import { canonicalJsonAtDepth, canonicalJsonComponents } from '../contracts/canonical-json-core.js';
+import { validateWorkState } from '../contracts/work-state-schema.js';
 import { coordinationComponentJson } from '../contracts/envelopes.js';
 import { projectQualifiedRuntimeCodeAncestor } from './qualified-runtime-code-continuation.js';
 import { validateLifecycleReferencePreservation } from '../lifecycle/lifecycle-state.js';
@@ -13,6 +14,8 @@ import { validateInitialSourceContinuationReceipt } from './initial-source-conti
 import type { InitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import { validateInitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
+import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
+import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -105,6 +108,41 @@ const sourceKeys = [
 const runtimeKeys = ['codeDigest', 'codePaths', 'manifestRef', 'manifestDigest', 'installRef'] as const;
 const systemUpdateKeys = ['ref', 'operationId'] as const;
 
+const coordinationTicketKeys = [
+  'schema',
+  'ticket_id',
+  'repository_id',
+  'project_ids',
+  'integrations_digest',
+  'work_id',
+  'thread_id',
+  'source_revision',
+  'generation',
+  'sequence',
+  'contour_keys',
+  'exclusive_resources',
+  'status',
+  'claim_ids',
+  'expires_at',
+  'active_resources',
+  'blocked_resources',
+  'created_at',
+] as const;
+
+const coordinationClaimKeys = [
+  'schema',
+  'claim_id',
+  'ticket_id',
+  'work_id',
+  'thread_id',
+  'generation',
+  'resources',
+  'lease_expires_at',
+  'status',
+  'created_at',
+  'renewed_at',
+] as const;
+
 const recordKeys = [
   'schema',
   'identity',
@@ -152,7 +190,7 @@ const receiptKeys = [
   'record',
 ] as const;
 
-function requireRecovery(condition: unknown, message: string): asserts condition {
+function requireRecovery(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('completed Source report recovery: ' + message);
 }
 
@@ -160,8 +198,23 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
-    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key as never))
+    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.some((expected) => expected === key))
   );
+}
+
+function exactDataProperties(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  if (!isPlainRecord(value) || !exactKeys(value, keys)) return false;
+
+  return keys.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+    return Boolean(
+      descriptor?.enumerable &&
+      Object.hasOwn(descriptor, 'value') &&
+      descriptor.get === undefined &&
+      descriptor.set === undefined,
+    );
+  });
 }
 
 function exactEnvelope(
@@ -174,7 +227,7 @@ function exactEnvelope(
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     requireRecovery(
-      descriptor?.enumerable &&
+      descriptor?.enumerable === true &&
         Object.hasOwn(descriptor, 'value') &&
         descriptor.get === undefined &&
         descriptor.set === undefined,
@@ -197,13 +250,45 @@ function text(value: unknown, maximum = 4096): value is string {
   );
 }
 
-function stateVersion(value: unknown): value is StateVersion {
+function safeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+function positiveSafeInteger(value: unknown): value is number {
+  return safeInteger(value) && value > 0;
+}
+
+function nonNegativeSafeInteger(value: unknown): value is number {
+  return safeInteger(value) && value >= 0;
+}
+
+function schemaText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 2048;
+}
+
+function stringList(value: unknown, maximumCount = 16384): value is readonly string[] {
   return (
-    exactKeys(value, ['revision', 'digest']) &&
-    Number.isSafeInteger((value as StateVersion).revision) &&
-    (value as StateVersion).revision > 0 &&
-    hash((value as StateVersion).digest)
+    Array.isArray(value) &&
+    value.length <= maximumCount &&
+    value.every((entry: unknown) => schemaText(entry)) &&
+    new Set(value).size === value.length
   );
+}
+
+function timestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      value,
+    ) &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
+function stateVersion(value: unknown): value is StateVersion {
+  if (!exactDataProperties(value, ['revision', 'digest'])) return false;
+
+  return positiveSafeInteger(value.revision) && hash(value.digest);
 }
 
 function same(left: unknown, right: unknown, encode = canonicalJsonDigest): boolean {
@@ -215,19 +300,91 @@ function same(left: unknown, right: unknown, encode = canonicalJsonDigest): bool
 }
 
 function validIdentity(value: unknown): value is WorkIdentity {
-  if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
-  const identity = value as WorkIdentity;
+  if (!exactDataProperties(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
+
+  const projectIds = value.project_ids;
+
+  if (
+    !text(value.repository_id, 256) ||
+    !Array.isArray(projectIds) ||
+    projectIds.length === 0 ||
+    projectIds.length > 64
+  )
+    return false;
+  const stringProjectIds = projectIds.filter((item: unknown): item is string => text(item, 256));
 
   return (
-    text(identity.repository_id, 256) &&
-    Array.isArray(identity.project_ids) &&
-    identity.project_ids.length > 0 &&
-    identity.project_ids.length <= 64 &&
-    identity.project_ids.every((item) => text(item, 256)) &&
-    same(identity.project_ids, [...new Set(identity.project_ids)].sort()) &&
-    hash(identity.integrations_digest) &&
-    text(identity.work_id, 256)
+    stringProjectIds.length === projectIds.length &&
+    same(stringProjectIds, [...new Set(stringProjectIds)].sort()) &&
+    hash(value.integrations_digest) &&
+    text(value.work_id, 256)
   );
+}
+
+function validCoordinationTicket(value: unknown): value is CoordinationTicket {
+  if (!exactDataProperties(value, coordinationTicketKeys)) return false;
+
+  return (
+    value.schema === 'CoordinationTicket/v1' &&
+    schemaText(value.ticket_id) &&
+    schemaText(value.repository_id) &&
+    stringList(value.project_ids) &&
+    hash(value.integrations_digest) &&
+    schemaText(value.work_id) &&
+    schemaText(value.thread_id) &&
+    schemaText(value.source_revision) &&
+    positiveSafeInteger(value.generation) &&
+    positiveSafeInteger(value.sequence) &&
+    stringList(value.contour_keys) &&
+    stringList(value.exclusive_resources) &&
+    (value.status === 'queued' ||
+      value.status === 'active' ||
+      value.status === 'ready_for_handoff' ||
+      value.status === 'released' ||
+      value.status === 'read_only' ||
+      value.status === 'blocked') &&
+    stringList(value.claim_ids) &&
+    (value.expires_at === null || timestamp(value.expires_at)) &&
+    stringList(value.active_resources) &&
+    stringList(value.blocked_resources) &&
+    timestamp(value.created_at)
+  );
+}
+
+function validCoordinationClaim(value: unknown): value is CoordinationClaim {
+  if (!exactDataProperties(value, coordinationClaimKeys)) return false;
+
+  return (
+    value.schema === 'WorkstreamClaim/v1' &&
+    schemaText(value.claim_id) &&
+    schemaText(value.ticket_id) &&
+    schemaText(value.work_id) &&
+    schemaText(value.thread_id) &&
+    positiveSafeInteger(value.generation) &&
+    stringList(value.resources) &&
+    timestamp(value.lease_expires_at) &&
+    (value.status === 'active' || value.status === 'released' || value.status === 'recovered') &&
+    (value.status !== 'active' || value.resources.length > 0) &&
+    timestamp(value.created_at) &&
+    timestamp(value.renewed_at)
+  );
+}
+
+function validRecoveryJournal(
+  value: unknown,
+  identity: WorkIdentity,
+  attempt: number,
+): value is MastraSessionLedgerState {
+  try {
+    const parsed = parseMastraSessionLedgerState(value);
+
+    if (!same(value, parsed)) return false;
+    checkJournal(value, identity, attempt);
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function canonicalPaths(value: unknown, maximumCount: number): value is readonly string[] {
@@ -271,35 +428,34 @@ function equalsWorkIdentity(work: WorkState, identity: WorkIdentity): boolean {
   );
 }
 
-function workIdentityCore(work: Pick<WorkState, 'binding' | 'lifecycle'>): Record<string, unknown> {
-  const result = { ...work } as unknown as Record<string, unknown>;
-  delete result.revision;
-  delete result.lease;
-  const binding = { ...work.binding } as unknown as Record<string, unknown>;
-  delete binding.runtime_code_digest;
-  delete binding.runtime_source_revision;
-  result.binding = binding;
-  const lifecycle = { ...work.lifecycle } as unknown as Record<string, unknown>;
-  delete lifecycle.revision;
-  const config = { ...work.lifecycle.config_binding } as unknown as Record<string, unknown>;
-  delete config.runtime_code_digest;
-  lifecycle.config_binding = config;
-  result.lifecycle = lifecycle;
+function workIdentityCore(work: WorkState) {
+  const { revision: _workRevision, lease: _lease, ...result } = work;
 
-  return result;
+  const {
+    runtime_code_digest: _bindingCodeDigest,
+    runtime_source_revision: _bindingSourceRevision,
+    ...binding
+  } = work.binding;
+
+  const { revision: _lifecycleRevision, ...lifecycle } = work.lifecycle;
+  const { runtime_code_digest: _configCodeDigest, ...config } = work.lifecycle.config_binding;
+
+  return { ...result, binding, lifecycle: { ...lifecycle, config_binding: config } };
 }
 
-function recoveryWorkDescendantCore(work: WorkState): Record<string, unknown> {
-  const lifecycle = { ...work.lifecycle } as unknown as Record<string, unknown>;
-  delete lifecycle.revision;
-  delete lifecycle.phase;
-  delete lifecycle.next_action;
-  delete lifecycle.seal;
-  delete lifecycle.assurance;
-  delete lifecycle.references;
-  const configBinding = { ...work.lifecycle.config_binding } as unknown as Record<string, unknown>;
-  delete configBinding.runtime_code_digest;
-  lifecycle.config_binding = configBinding;
+function recoveryWorkDescendantCore(work: WorkState) {
+  const {
+    revision: _lifecycleRevision,
+    phase: _phase,
+    next_action: _nextAction,
+    seal: _seal,
+    assurance: _assurance,
+    references: _references,
+    config_binding: _configBinding,
+    ...lifecycle
+  } = work.lifecycle;
+
+  const { runtime_code_digest: _configCodeDigest, ...configBinding } = work.lifecycle.config_binding;
 
   return {
     schema: work.schema,
@@ -309,7 +465,7 @@ function recoveryWorkDescendantCore(work: WorkState): Record<string, unknown> {
     migration: work.migration ?? null,
     request_transition: work.request_transition ?? null,
     execution: { run_id: work.execution.run_id, input_digest: work.execution.input_digest },
-    lifecycle,
+    lifecycle: { ...lifecycle, config_binding: configBinding },
     artifacts: work.artifacts,
   };
 }
@@ -461,14 +617,16 @@ function validExpiredExecutionRebindChain(
     const nextTicket = ledger.tickets.find((entry) => entry.ticket_id === rebind.ticket_id);
     const nextClaims = nextTicket ? ledger.claims.filter((entry) => nextTicket.claim_ids.includes(entry.claim_id)) : [];
 
+    const nextClaim = nextClaims[0];
+
     if (
       !nextTicket ||
       !recoveryExecutionTicketMatches(nextTicket, request, predecessor) ||
       nextClaims.length !== 1 ||
-      !recoveryExecutionClaimMatches(nextClaims[0], nextTicket, request)
+      !nextClaim ||
+      !recoveryExecutionClaimMatches(nextClaim, nextTicket, request)
     )
       return false;
-    const nextClaim = nextClaims[0]!;
 
     if (nextTicket.status === 'active') {
       if (
@@ -499,6 +657,8 @@ function validExpiredExecutionRebindChain(
     : [];
 
   const activeOwners = ledger.claims.filter((entry) => entry.status === 'active' && entry.resources.includes(resource));
+  const currentClaim = currentClaims[0];
+  const activeOwner = activeOwners[0];
 
   return Boolean(
     currentLease &&
@@ -511,12 +671,13 @@ function validExpiredExecutionRebindChain(
     currentTicket.expires_at !== null &&
     currentLease.generation === currentTicket.generation &&
     currentClaims.length === 1 &&
-    currentClaims[0]!.claim_id === previousClaimId &&
-    recoveryExecutionClaimMatches(currentClaims[0], currentTicket, request, previousClaimId) &&
-    currentClaims[0]!.status === 'active' &&
+    currentClaim?.claim_id === previousClaimId &&
+    currentClaim !== undefined &&
+    recoveryExecutionClaimMatches(currentClaim, currentTicket, request, previousClaimId) &&
+    currentClaim.status === 'active' &&
     activeOwners.length === 1 &&
-    activeOwners[0]!.claim_id === previousClaimId &&
-    activeOwners[0]!.ticket_id === currentTicket.ticket_id,
+    activeOwner?.claim_id === previousClaimId &&
+    activeOwner?.ticket_id === currentTicket.ticket_id,
   );
 }
 
@@ -713,116 +874,159 @@ export function completedSourceReportRecoveryReceiptJson(value: unknown, depth =
   );
 }
 
+type RecoveryRequestFields = Omit<CompletedSourceReportRecoveryRequest, 'nextJournal'> & {
+  readonly nextJournal: unknown;
+};
+
+function validRecoveryRequestFields(value: unknown): value is RecoveryRequestFields {
+  if (!exactDataProperties(value, requestKeys)) return false;
+
+  return (
+    value.schema === 'CompletedSourceReportRecoveryRequest/v1' &&
+    validIdentity(value.identity) &&
+    positiveSafeInteger(value.attempt) &&
+    text(value.actionId, 256) &&
+    text(value.issueId, 256) &&
+    text(value.hostAttemptId, 256) &&
+    text(value.nativeSessionHandle, 256) &&
+    positiveSafeInteger(value.leaseGeneration) &&
+    stateVersion(value.expectedWork) &&
+    stateVersion(value.expectedLedger) &&
+    stateVersion(value.expectedJournal) &&
+    nonNegativeSafeInteger(value.expectedMaintenanceGeneration) &&
+    text(value.initialContinuationId, 256) &&
+    hash(value.initialContinuationRequestDigest) &&
+    ((value.frontierReceiptId === null && value.frontierRequestDigest === null) ||
+      (text(value.frontierReceiptId, 256) && hash(value.frontierRequestDigest))) &&
+    hash(value.sourceReservationDigest) &&
+    hash(value.originalSourceAuthorizationDigest) &&
+    hash(value.originalSourceScopeDigest) &&
+    hash(value.evolvedJournalSourceScopeDigest) &&
+    text(value.reportId, 256) &&
+    hash(value.reportDigest) &&
+    hash(value.sourceDiffDigest) &&
+    sourcePaths(value.reportSourcePaths) &&
+    text(value.sourceSnapshotRef, 2048) &&
+    text(value.sourceDiffRef, 2048) &&
+    sourcePaths(value.changedPaths) &&
+    hash(value.oldRuntimeCodeDigest) &&
+    runtimePaths(value.oldRuntimeCodePaths) &&
+    hash(value.currentRuntimeCodeDigest) &&
+    runtimePaths(value.currentRuntimeCodePaths) &&
+    text(value.oldManifestRef, 2048) &&
+    hash(value.oldManifestDigest) &&
+    text(value.oldInstallRef, 2048) &&
+    text(value.currentManifestRef, 2048) &&
+    hash(value.currentManifestDigest) &&
+    text(value.currentInstallRef, 2048) &&
+    text(value.systemUpdateRef, 2048) &&
+    text(value.systemUpdateOperationId, 256) &&
+    hash(value.nativeSelfAttestationDigest) &&
+    text(value.terminalCallerObservationRef, 2048) &&
+    text(value.terminalCommandReceiptRef, 2048)
+  );
+}
+
+function validVerifiedCurrent(
+  value: unknown,
+  request: CompletedSourceReportRecoveryRequest,
+): value is CompletedSourceReportRecoveryVerifiedCurrent {
+  if (!exactDataProperties(value, verifiedKeys)) return false;
+
+  const terminalValue = value.terminal;
+  const sourceValue = value.source;
+  const oldRuntimeValue = value.oldRuntime;
+  const currentRuntimeValue = value.currentRuntime;
+  const systemUpdateValue = value.systemUpdate;
+
+  if (
+    !exactDataProperties(terminalValue, terminalKeys) ||
+    !exactDataProperties(sourceValue, sourceKeys) ||
+    !exactDataProperties(oldRuntimeValue, runtimeKeys) ||
+    !exactDataProperties(currentRuntimeValue, runtimeKeys) ||
+    !exactDataProperties(systemUpdateValue, systemUpdateKeys)
+  )
+    return false;
+
+  const terminal = terminalValue;
+  const source = sourceValue;
+  const oldRuntime = oldRuntimeValue;
+  const currentRuntime = currentRuntimeValue;
+  const systemUpdate = systemUpdateValue;
+
+  return (
+    value.schema === 'CompletedSourceReportRecoveryVerifiedCurrent/v1' &&
+    text(terminal.ownerId, 256) &&
+    text(terminal.ownerThreadId, 256) &&
+    terminal.nativeSessionHandle === request.nativeSessionHandle &&
+    terminal.attempt === request.attempt &&
+    terminal.actionId === request.actionId &&
+    terminal.issueId === request.issueId &&
+    terminal.hostAttemptId === request.hostAttemptId &&
+    terminal.leaseGeneration === request.leaseGeneration &&
+    terminal.quiescent === true &&
+    terminal.outcome === 'reported_complete' &&
+    terminal.callerObservationRef === request.terminalCallerObservationRef &&
+    terminal.commandReceiptRef === request.terminalCommandReceiptRef &&
+    terminal.reportId === request.reportId &&
+    terminal.reportDigest === request.reportDigest &&
+    terminal.sourceDiffDigest === request.sourceDiffDigest &&
+    same(terminal.reportSourcePaths, request.reportSourcePaths) &&
+    source.reservationDigest === request.sourceReservationDigest &&
+    source.authorizationDigest === request.originalSourceAuthorizationDigest &&
+    source.originalScopeDigest === request.originalSourceScopeDigest &&
+    source.evolvedScopeDigest === request.evolvedJournalSourceScopeDigest &&
+    source.snapshotRef === request.sourceSnapshotRef &&
+    source.diffRef === request.sourceDiffRef &&
+    same(source.changedPaths, request.changedPaths) &&
+    oldRuntime.codeDigest === request.oldRuntimeCodeDigest &&
+    same(oldRuntime.codePaths, request.oldRuntimeCodePaths) &&
+    oldRuntime.manifestRef === request.oldManifestRef &&
+    oldRuntime.manifestDigest === request.oldManifestDigest &&
+    oldRuntime.installRef === request.oldInstallRef &&
+    currentRuntime.codeDigest === request.currentRuntimeCodeDigest &&
+    same(currentRuntime.codePaths, request.currentRuntimeCodePaths) &&
+    currentRuntime.manifestRef === request.currentManifestRef &&
+    currentRuntime.manifestDigest === request.currentManifestDigest &&
+    currentRuntime.installRef === request.currentInstallRef &&
+    systemUpdate.ref === request.systemUpdateRef &&
+    systemUpdate.operationId === request.systemUpdateOperationId &&
+    value.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest
+  );
+}
+
 export function validateCompletedSourceReportRecoveryRequest(value: unknown): CompletedSourceReportRecoveryRequest {
   exactEnvelope(value, requestKeys, 'request');
-  const r = value as unknown as CompletedSourceReportRecoveryRequest;
-  requireRecovery(
-    r.schema === 'CompletedSourceReportRecoveryRequest/v1' &&
-      validIdentity(r.identity) &&
-      Number.isSafeInteger(r.attempt) &&
-      r.attempt > 0 &&
-      text(r.actionId, 256) &&
-      text(r.issueId, 256) &&
-      text(r.hostAttemptId, 256) &&
-      text(r.nativeSessionHandle, 256) &&
-      Number.isSafeInteger(r.leaseGeneration) &&
-      r.leaseGeneration > 0 &&
-      stateVersion(r.expectedWork) &&
-      stateVersion(r.expectedLedger) &&
-      stateVersion(r.expectedJournal) &&
-      Number.isSafeInteger(r.expectedMaintenanceGeneration) &&
-      r.expectedMaintenanceGeneration >= 0 &&
-      text(r.initialContinuationId, 256) &&
-      hash(r.initialContinuationRequestDigest) &&
-      ((r.frontierReceiptId === null && r.frontierRequestDigest === null) ||
-        (text(r.frontierReceiptId, 256) && hash(r.frontierRequestDigest))) &&
-      hash(r.sourceReservationDigest) &&
-      hash(r.originalSourceAuthorizationDigest) &&
-      hash(r.originalSourceScopeDigest) &&
-      hash(r.evolvedJournalSourceScopeDigest) &&
-      text(r.reportId, 256) &&
-      hash(r.reportDigest) &&
-      hash(r.sourceDiffDigest) &&
-      sourcePaths(r.reportSourcePaths) &&
-      text(r.sourceSnapshotRef, 2048) &&
-      text(r.sourceDiffRef, 2048) &&
-      sourcePaths(r.changedPaths) &&
-      hash(r.oldRuntimeCodeDigest) &&
-      runtimePaths(r.oldRuntimeCodePaths) &&
-      hash(r.currentRuntimeCodeDigest) &&
-      runtimePaths(r.currentRuntimeCodePaths) &&
-      text(r.oldManifestRef, 2048) &&
-      hash(r.oldManifestDigest) &&
-      text(r.oldInstallRef, 2048) &&
-      text(r.currentManifestRef, 2048) &&
-      hash(r.currentManifestDigest) &&
-      text(r.currentInstallRef, 2048) &&
-      text(r.systemUpdateRef, 2048) &&
-      text(r.systemUpdateOperationId, 256) &&
-      hash(r.nativeSelfAttestationDigest) &&
-      text(r.terminalCallerObservationRef, 2048) &&
-      text(r.terminalCommandReceiptRef, 2048),
-    'request fields or bounds invalid',
-  );
-  checkJournal(r.nextJournal, r.identity, r.attempt);
+  requireRecovery(validRecoveryRequestFields(value), 'request fields or bounds invalid');
 
-  return r;
+  const request = value;
+  const nextJournal = request.nextJournal;
+  requireRecovery(
+    validRecoveryJournal(nextJournal, request.identity, request.attempt),
+    'Journal identity or shape invalid',
+  );
+
+  return { ...request, nextJournal };
 }
 
 export function validateCompletedSourceReportRecoveryVerifiedCurrent(
   value: unknown,
   requestValue: unknown,
 ): CompletedSourceReportRecoveryVerifiedCurrent {
-  const r = validateCompletedSourceReportRecoveryRequest(requestValue);
+  const request = validateCompletedSourceReportRecoveryRequest(requestValue);
   exactEnvelope(value, verifiedKeys, 'verified current');
-  const p = value as unknown as CompletedSourceReportRecoveryVerifiedCurrent;
-  exactEnvelope(p.terminal, terminalKeys, 'verified terminal');
-  exactEnvelope(p.source, sourceKeys, 'verified source');
-  exactEnvelope(p.oldRuntime, runtimeKeys, 'verified old runtime');
-  exactEnvelope(p.currentRuntime, runtimeKeys, 'verified target runtime');
-  exactEnvelope(p.systemUpdate, systemUpdateKeys, 'verified update');
+
+  exactEnvelope(value.terminal, terminalKeys, 'verified terminal');
+  exactEnvelope(value.source, sourceKeys, 'verified source');
+  exactEnvelope(value.oldRuntime, runtimeKeys, 'verified old runtime');
+  exactEnvelope(value.currentRuntime, runtimeKeys, 'verified target runtime');
+  exactEnvelope(value.systemUpdate, systemUpdateKeys, 'verified update');
   requireRecovery(
-    p.schema === 'CompletedSourceReportRecoveryVerifiedCurrent/v1' &&
-      text(p.terminal.ownerId, 256) &&
-      text(p.terminal.ownerThreadId, 256) &&
-      p.terminal.nativeSessionHandle === r.nativeSessionHandle &&
-      p.terminal.attempt === r.attempt &&
-      p.terminal.actionId === r.actionId &&
-      p.terminal.issueId === r.issueId &&
-      p.terminal.hostAttemptId === r.hostAttemptId &&
-      p.terminal.leaseGeneration === r.leaseGeneration &&
-      p.terminal.quiescent === true &&
-      p.terminal.outcome === 'reported_complete' &&
-      p.terminal.callerObservationRef === r.terminalCallerObservationRef &&
-      p.terminal.commandReceiptRef === r.terminalCommandReceiptRef &&
-      p.terminal.reportId === r.reportId &&
-      p.terminal.reportDigest === r.reportDigest &&
-      p.terminal.sourceDiffDigest === r.sourceDiffDigest &&
-      same(p.terminal.reportSourcePaths, r.reportSourcePaths) &&
-      p.source.reservationDigest === r.sourceReservationDigest &&
-      p.source.authorizationDigest === r.originalSourceAuthorizationDigest &&
-      p.source.originalScopeDigest === r.originalSourceScopeDigest &&
-      p.source.evolvedScopeDigest === r.evolvedJournalSourceScopeDigest &&
-      p.source.snapshotRef === r.sourceSnapshotRef &&
-      p.source.diffRef === r.sourceDiffRef &&
-      same(p.source.changedPaths, r.changedPaths) &&
-      p.oldRuntime.codeDigest === r.oldRuntimeCodeDigest &&
-      same(p.oldRuntime.codePaths, r.oldRuntimeCodePaths) &&
-      p.oldRuntime.manifestRef === r.oldManifestRef &&
-      p.oldRuntime.manifestDigest === r.oldManifestDigest &&
-      p.oldRuntime.installRef === r.oldInstallRef &&
-      p.currentRuntime.codeDigest === r.currentRuntimeCodeDigest &&
-      same(p.currentRuntime.codePaths, r.currentRuntimeCodePaths) &&
-      p.currentRuntime.manifestRef === r.currentManifestRef &&
-      p.currentRuntime.manifestDigest === r.currentManifestDigest &&
-      p.currentRuntime.installRef === r.currentInstallRef &&
-      p.systemUpdate.ref === r.systemUpdateRef &&
-      p.systemUpdate.operationId === r.systemUpdateOperationId &&
-      p.nativeSelfAttestationDigest === r.nativeSelfAttestationDigest,
+    validVerifiedCurrent(value, request),
     'verified terminal, source, native, or update proof differs from request',
   );
 
-  return p;
+  return value;
 }
 
 export function buildCompletedSourceReportRecoverySuccessorWork(
@@ -875,9 +1079,11 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
     'successor must complete only the exact started source attempt',
   );
   const reported = exactCompletedItems(request.nextJournal, request.actionId, request.issueId);
+  const reportedItem = reported[0];
   requireRecovery(
     reported.length === 1 &&
-      same(completedAttempt.result, reported[0]!.observation) &&
+      reportedItem !== undefined &&
+      same(completedAttempt.result, reportedItem.observation) &&
       completedAttempt.result_digest === request.reportDigest,
     'completed attempt does not carry the exact Journal report',
   );
@@ -926,35 +1132,184 @@ export function buildCompletedSourceReportRecoverySuccessorWork(
   return freezeJsonValue(successor);
 }
 
+function validCompletedSourceReportRecoveryRecord(
+  value: unknown,
+  request: CompletedSourceReportRecoveryRequest,
+  verifiedCurrent: CompletedSourceReportRecoveryVerifiedCurrent,
+): value is CompletedSourceReportRecoveryRecord {
+  if (!exactDataProperties(value, recordKeys)) return false;
+
+  const identityValue = value.identity;
+  const priorWorkValue = value.prior_work;
+  const successorWorkValue = value.successor_work;
+  const priorJournalValue = value.prior_journal;
+  const successorJournalValue = value.successor_journal;
+  const priorWorkVersionValue = value.prior_work_version;
+  const priorLedgerVersionValue = value.prior_ledger_version;
+  const priorJournalVersionValue = value.prior_journal_version;
+  const workVersionValue = value.work_version;
+  const successorLedgerVersionValue = value.successor_ledger_version;
+  const journalVersionValue = value.journal_version;
+  const originalSourceTicketValue = value.original_source_ticket;
+  const originalSourceClaimValue = value.original_source_claim;
+  const executionTicketValue = value.execution_ticket;
+  const executionClaimValue = value.execution_claim;
+
+  if (
+    !validIdentity(identityValue) ||
+    !validateWorkState(priorWorkValue) ||
+    !validateWorkState(successorWorkValue) ||
+    !stateVersion(priorWorkVersionValue) ||
+    !stateVersion(priorLedgerVersionValue) ||
+    !stateVersion(priorJournalVersionValue) ||
+    !stateVersion(workVersionValue) ||
+    !stateVersion(successorLedgerVersionValue) ||
+    !stateVersion(journalVersionValue) ||
+    !validCoordinationTicket(originalSourceTicketValue) ||
+    !validCoordinationClaim(originalSourceClaimValue) ||
+    !validCoordinationTicket(executionTicketValue) ||
+    !validCoordinationClaim(executionClaimValue)
+  )
+    return false;
+
+  const identity = identityValue;
+  const priorWork = priorWorkValue;
+  const successorWork = successorWorkValue;
+  const priorWorkVersion = priorWorkVersionValue;
+  const priorLedgerVersion = priorLedgerVersionValue;
+  const priorJournalVersion = priorJournalVersionValue;
+  const workVersion = workVersionValue;
+  const originalSourceTicket = originalSourceTicketValue;
+  const originalSourceClaim = originalSourceClaimValue;
+  const executionTicket = executionTicketValue;
+  const executionClaim = executionClaimValue;
+
+  let priorJournal: MastraSessionLedgerState;
+  let successorJournal: MastraSessionLedgerState;
+  let originalReservation: WorkflowSessionReservation;
+
+  try {
+    priorJournal = parseMastraSessionLedgerState(priorJournalValue);
+    successorJournal = parseMastraSessionLedgerState(successorJournalValue);
+    originalReservation = parseWorkflowSessionReservationData(value.original_reservation);
+  } catch {
+    return false;
+  }
+
+  if (
+    !same(priorJournalValue, priorJournal) ||
+    !same(successorJournalValue, successorJournal) ||
+    !same(value.original_reservation, originalReservation)
+  )
+    return false;
+
+  const priorAttempt = priorWork.execution.assignment_attempts.find(
+    (entry) => entry.attempt_id === request.hostAttemptId,
+  );
+
+  const completedAttempt = successorWork.execution.assignment_attempts.find(
+    (entry) => entry.attempt_id === request.hostAttemptId,
+  );
+
+  if (!priorAttempt || !completedAttempt || !same(value.completed_attempt, completedAttempt)) return false;
+
+  const priorAfterCompletion: WorkState = {
+    ...priorWork,
+    execution: {
+      ...priorWork.execution,
+      assignment_attempts: priorWork.execution.assignment_attempts.map((entry) =>
+        entry.attempt_id === request.hostAttemptId ? completedAttempt : entry,
+      ),
+    },
+  };
+
+  return (
+    value.schema === 'CompletedSourceReportRecoveryRecord/v1' &&
+    same(identity, request.identity) &&
+    value.attempt === request.attempt &&
+    same(value.request, request) &&
+    hash(value.request_digest) &&
+    value.request_digest === canonicalJsonDigest(request) &&
+    same(value.verified_current, verifiedCurrent) &&
+    same(priorWorkVersion, request.expectedWork) &&
+    same(priorLedgerVersion, request.expectedLedger) &&
+    same(priorJournalVersion, request.expectedJournal) &&
+    priorWork.schema === 'WorkState/v1' &&
+    successorWork.schema === 'WorkState/v1' &&
+    equalsWorkIdentity(priorWork, request.identity) &&
+    equalsWorkIdentity(successorWork, request.identity) &&
+    priorWork.revision === request.expectedWork.revision &&
+    successorWork.revision === priorWork.revision + 2 &&
+    successorWork.lifecycle.revision === priorWork.lifecycle.revision + 2 &&
+    workVersion.revision === successorWork.revision &&
+    successorWork.binding.runtime_code_digest === request.currentRuntimeCodeDigest &&
+    successorWork.binding.runtime_source_revision === request.currentRuntimeCodeDigest &&
+    successorWork.lifecycle.config_binding.runtime_code_digest === request.currentRuntimeCodeDigest &&
+    priorWork.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
+    priorWork.binding.work_source_revision === request.originalSourceScopeDigest &&
+    successorWork.binding.work_source_revision === priorWork.binding.work_source_revision &&
+    successorWork.lifecycle.source_revision === priorWork.lifecycle.source_revision &&
+    priorJournal.schema === 'MastraSessionLedger/v1' &&
+    priorJournal.work_id === request.identity.work_id &&
+    priorJournal.attempt === request.attempt &&
+    successorJournal.schema === 'MastraSessionLedger/v1' &&
+    successorJournal.work_id === request.identity.work_id &&
+    successorJournal.attempt === request.attempt &&
+    same(successorJournal, request.nextJournal) &&
+    successorJournal.source_scope?.digest === request.evolvedJournalSourceScopeDigest &&
+    originalReservation.schema === 'WorkflowSessionReservation/v1' &&
+    originalReservation.receipt.attempt.attempt_id === request.hostAttemptId &&
+    priorAttempt.status === 'started' &&
+    priorAttempt.result === null &&
+    priorAttempt.result_digest === null &&
+    priorAttempt.request_digest === originalReservation.receipt.attempt.request_digest &&
+    same(priorAttempt.lease, originalReservation.receipt.attempt.lease) &&
+    priorWork.execution.assignment_attempts.filter((entry) => ['started', 'uncertain'].includes(entry.status))
+      .length === 1 &&
+    originalReservation.receipt.attempt.status === 'started' &&
+    originalReservation.receipt.attempt.result === null &&
+    originalReservation.receipt.attempt.result_digest === null &&
+    completedAttempt.attempt_id === request.hostAttemptId &&
+    completedAttempt.status === 'completed' &&
+    completedAttempt.result_digest === canonicalJsonDigest(completedAttempt.result) &&
+    completedAttempt.result_digest === request.reportDigest &&
+    same(workIdentityCore(priorAfterCompletion), workIdentityCore(successorWork)) &&
+    originalSourceTicket.schema === 'CoordinationTicket/v1' &&
+    originalSourceTicket.ticket_id === originalReservation.receipt.attempt.lease.ticket_id &&
+    originalSourceTicket.thread_id === request.nativeSessionHandle &&
+    originalSourceTicket.exclusive_resources.some((entry) => entry.startsWith('file:')) &&
+    originalSourceClaim.schema === 'WorkstreamClaim/v1' &&
+    originalSourceClaim.ticket_id === originalSourceTicket.ticket_id &&
+    originalSourceClaim.thread_id === request.nativeSessionHandle &&
+    executionTicket.schema === 'CoordinationTicket/v1' &&
+    executionClaim.schema === 'WorkstreamClaim/v1' &&
+    executionTicket.ticket_id === successorWork.lease?.ticket_id &&
+    executionTicket.thread_id === request.nativeSessionHandle &&
+    executionTicket.status === 'active' &&
+    executionClaim.ticket_id === executionTicket.ticket_id &&
+    executionClaim.thread_id === request.nativeSessionHandle &&
+    same(executionTicket.exclusive_resources, ['execution:' + request.identity.work_id]) &&
+    same(executionTicket.active_resources, ['execution:' + request.identity.work_id]) &&
+    same(executionClaim.resources, ['execution:' + request.identity.work_id]) &&
+    value.source_write_rights === false &&
+    value.runtime_acceptance === false &&
+    value.status === 'completed_report_recovered'
+  );
+}
+
 export function validateCompletedSourceReportRecoveryRecord(value: unknown): CompletedSourceReportRecoveryRecord {
   completedSourceReportRecoveryRecordJson(value);
   exactEnvelope(value, recordKeys, 'record');
-  const record = value as unknown as CompletedSourceReportRecoveryRecord;
-  const request = validateCompletedSourceReportRecoveryRequest(record.request);
-  validateCompletedSourceReportRecoveryVerifiedCurrent(record.verified_current, request);
-  const priorWorkRecord = isPlainRecord(record.prior_work) ? record.prior_work : null;
+
+  const recordFields = value;
+  const request = validateCompletedSourceReportRecoveryRequest(recordFields.request);
+  const verifiedCurrent = validateCompletedSourceReportRecoveryVerifiedCurrent(recordFields.verified_current, request);
+
+  const priorWorkRecord = isPlainRecord(recordFields.prior_work) ? recordFields.prior_work : null;
   const priorExecution = priorWorkRecord && isPlainRecord(priorWorkRecord.execution) ? priorWorkRecord.execution : null;
 
   const priorAttempts: readonly unknown[] =
     priorExecution && Array.isArray(priorExecution.assignment_attempts) ? priorExecution.assignment_attempts : [];
-
-  const successorWorkRecord = isPlainRecord(record.successor_work) ? record.successor_work : null;
-
-  const successorExecution =
-    successorWorkRecord && isPlainRecord(successorWorkRecord.execution) ? successorWorkRecord.execution : null;
-
-  const successorAttempts: readonly unknown[] =
-    successorExecution && Array.isArray(successorExecution.assignment_attempts)
-      ? successorExecution.assignment_attempts
-      : [];
-
-  const priorAttempt = priorAttempts.find(
-    (entry) => isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId,
-  ) as AssignmentAttempt | undefined;
-
-  const completedInSuccessor = successorAttempts.find(
-    (entry) => isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId,
-  ) as AssignmentAttempt | undefined;
 
   const priorAfterCompletion =
     priorWorkRecord && priorExecution
@@ -963,103 +1318,40 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
           execution: {
             ...priorExecution,
             assignment_attempts: priorAttempts.map((entry) =>
-              isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId ? record.completed_attempt : entry,
+              isPlainRecord(entry) && entry.attempt_id === request.hostAttemptId
+                ? recordFields.completed_attempt
+                : entry,
             ),
           },
         }
       : null;
 
-  checkJournal(record.prior_journal, request.identity, request.attempt);
-  checkJournal(record.successor_journal, request.identity, request.attempt);
+  requireRecovery(
+    validRecoveryJournal(recordFields.prior_journal, request.identity, request.attempt),
+    'Journal identity or shape invalid',
+  );
+  requireRecovery(
+    validRecoveryJournal(recordFields.successor_journal, request.identity, request.attempt),
+    'Journal identity or shape invalid',
+  );
   requireRecovery(priorAfterCompletion !== null, 'completed Source recovery preimage is missing');
   requireRecovery(
-    record.schema === 'CompletedSourceReportRecoveryRecord/v1' &&
-      validIdentity(record.identity) &&
-      same(record.identity, request.identity) &&
-      record.attempt === request.attempt &&
-      hash(record.request_digest) &&
-      record.request_digest === canonicalJsonDigest(request) &&
-      stateVersion(record.prior_work_version) &&
-      same(record.prior_work_version, request.expectedWork) &&
-      stateVersion(record.prior_ledger_version) &&
-      same(record.prior_ledger_version, request.expectedLedger) &&
-      stateVersion(record.prior_journal_version) &&
-      same(record.prior_journal_version, request.expectedJournal) &&
-      stateVersion(record.work_version) &&
-      stateVersion(record.successor_ledger_version) &&
-      stateVersion(record.journal_version) &&
-      record.prior_work?.schema === 'WorkState/v1' &&
-      record.successor_work?.schema === 'WorkState/v1' &&
-      equalsWorkIdentity(record.prior_work, request.identity) &&
-      equalsWorkIdentity(record.successor_work, request.identity) &&
-      record.prior_work.revision === request.expectedWork.revision &&
-      record.successor_work.revision === record.prior_work.revision + 2 &&
-      record.successor_work.lifecycle.revision === record.prior_work.lifecycle.revision + 2 &&
-      record.work_version.revision === record.successor_work.revision &&
-      record.successor_work.binding.runtime_code_digest === request.currentRuntimeCodeDigest &&
-      record.successor_work.binding.runtime_source_revision === request.currentRuntimeCodeDigest &&
-      record.successor_work.lifecycle.config_binding.runtime_code_digest === request.currentRuntimeCodeDigest &&
-      record.prior_work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-      record.prior_work.binding.work_source_revision === request.originalSourceScopeDigest &&
-      record.successor_work.binding.work_source_revision === record.prior_work.binding.work_source_revision &&
-      record.successor_work.lifecycle.source_revision === record.prior_work.lifecycle.source_revision &&
-      record.prior_journal?.schema === 'MastraSessionLedger/v1' &&
-      record.prior_journal.work_id === request.identity.work_id &&
-      record.prior_journal.attempt === request.attempt &&
-      record.successor_journal?.schema === 'MastraSessionLedger/v1' &&
-      record.successor_journal.work_id === request.identity.work_id &&
-      record.successor_journal.attempt === request.attempt &&
-      same(record.successor_journal, request.nextJournal) &&
-      record.successor_journal.source_scope?.digest === request.evolvedJournalSourceScopeDigest &&
-      record.original_reservation?.schema === 'WorkflowSessionReservation/v1' &&
-      record.original_reservation.receipt.attempt.attempt_id === request.hostAttemptId &&
-      priorAttempt?.status === 'started' &&
-      priorAttempt.result === null &&
-      priorAttempt.result_digest === null &&
-      priorAttempt.request_digest === record.original_reservation?.receipt.attempt.request_digest &&
-      same(priorAttempt.lease, record.original_reservation?.receipt.attempt.lease) &&
-      record.prior_work.execution.assignment_attempts.filter((entry) => ['started', 'uncertain'].includes(entry.status))
-        .length === 1 &&
-      record.original_reservation?.receipt.attempt.status === 'started' &&
-      record.original_reservation.receipt.attempt.result === null &&
-      record.original_reservation.receipt.attempt.result_digest === null &&
-      record.completed_attempt?.attempt_id === request.hostAttemptId &&
-      record.completed_attempt.status === 'completed' &&
-      record.completed_attempt.result_digest === canonicalJsonDigest(record.completed_attempt.result) &&
-      same(completedInSuccessor, record.completed_attempt) &&
-      record.completed_attempt.result_digest === request.reportDigest &&
-      same(workIdentityCore(priorAfterCompletion), workIdentityCore(record.successor_work)) &&
-      record.original_source_ticket?.schema === 'CoordinationTicket/v1' &&
-      record.original_source_ticket.ticket_id === record.original_reservation.receipt.attempt.lease.ticket_id &&
-      record.original_source_ticket.thread_id === request.nativeSessionHandle &&
-      record.original_source_ticket.exclusive_resources.some((entry) => entry.startsWith('file:')) &&
-      record.original_source_claim?.schema === 'WorkstreamClaim/v1' &&
-      record.original_source_claim.ticket_id === record.original_source_ticket.ticket_id &&
-      record.original_source_claim.thread_id === request.nativeSessionHandle &&
-      record.execution_ticket?.schema === 'CoordinationTicket/v1' &&
-      record.execution_claim?.schema === 'WorkstreamClaim/v1' &&
-      record.execution_ticket.ticket_id === record.successor_work.lease?.ticket_id &&
-      record.execution_ticket.thread_id === request.nativeSessionHandle &&
-      record.execution_ticket.status === 'active' &&
-      record.execution_claim.ticket_id === record.execution_ticket.ticket_id &&
-      record.execution_claim.thread_id === request.nativeSessionHandle &&
-      same(record.execution_ticket.exclusive_resources, [`execution:${request.identity.work_id}`]) &&
-      same(record.execution_ticket.active_resources, [`execution:${request.identity.work_id}`]) &&
-      same(record.execution_claim.resources, [`execution:${request.identity.work_id}`]) &&
-      record.source_write_rights === false &&
-      record.runtime_acceptance === false &&
-      record.status === 'completed_report_recovered',
+    validCompletedSourceReportRecoveryRecord(value, request, verifiedCurrent),
     'record identity, immutable ancestry, or execution-only afterimage invalid',
   );
+
+  const record = value;
   const items = exactCompletedItems(record.successor_journal, request.actionId, request.issueId);
+  const item = items[0];
   requireRecovery(
     items.length === 1 &&
-      completedSourceJournalObservationMatches(record.successor_work, items[0]!) &&
-      items[0]!.observation?.host_attempt_id === request.hostAttemptId &&
-      items[0]!.observation?.tool_call_ref === request.reportId &&
-      same(items[0]!.host_reservation, record.original_reservation) &&
-      canonicalJsonDigest(items[0]!.observation) === request.reportDigest &&
-      same(items[0]!.observation?.changed_paths, request.reportSourcePaths),
+      item !== undefined &&
+      completedSourceJournalObservationMatches(record.successor_work, item) &&
+      item.observation?.host_attempt_id === request.hostAttemptId &&
+      item.observation?.tool_call_ref === request.reportId &&
+      same(item.host_reservation, record.original_reservation) &&
+      canonicalJsonDigest(item.observation) === request.reportDigest &&
+      same(item.observation?.changed_paths, request.reportSourcePaths),
     'successor Journal report is not the exact completed Host result',
   );
   requireRecovery(
@@ -1079,62 +1371,93 @@ export function validateCompletedSourceReportRecoveryRecord(value: unknown): Com
       ref.disposition === 'current',
   );
 
+  const originalAuthorization = oldAuth[0];
   requireRecovery(
-    oldAuth.length === 1 && oldAuth[0]!.sha256 === request.originalSourceAuthorizationDigest,
+    oldAuth.length === 1 &&
+      originalAuthorization !== undefined &&
+      originalAuthorization.sha256 === request.originalSourceAuthorizationDigest,
     'original Source authorization digest differs',
   );
 
+  const priorSourceScope = record.prior_journal.source_scope;
+  const successorSourceScope = record.successor_journal.source_scope;
+
   const changes =
-    record.prior_journal.source_scope && record.successor_journal.source_scope
-      ? compareScopedSourceSnapshots(record.prior_journal.source_scope, record.successor_journal.source_scope)
+    priorSourceScope && successorSourceScope
+      ? compareScopedSourceSnapshots(priorSourceScope, successorSourceScope)
       : null;
 
   requireRecovery(
     changes !== null &&
-      record.prior_journal.source_scope!.digest === request.originalSourceScopeDigest &&
+      priorSourceScope !== undefined &&
+      priorSourceScope !== null &&
+      priorSourceScope.digest === request.originalSourceScopeDigest &&
       canonicalJsonDigest(changes) === request.sourceDiffDigest &&
       same(
         changes.map((change) => change.path),
         request.changedPaths,
       ) &&
       same(request.changedPaths, request.reportSourcePaths) &&
-      canonicalJsonDigest(items[0]!.host_reservation) === request.sourceReservationDigest,
+      canonicalJsonDigest(item.host_reservation) === request.sourceReservationDigest,
     'retained source authorization, reservation, or exact diff digest differs',
   );
 
   return record;
 }
 
+function validCompletedSourceReportRecoveryReceipt(
+  value: unknown,
+  record: CompletedSourceReportRecoveryRecord,
+): value is CompletedSourceReportRecoveryReceipt {
+  if (!exactDataProperties(value, receiptKeys)) return false;
+
+  const identityValue = value.identity;
+  const workVersionValue = value.work_version;
+  const ledgerVersionValue = value.ledger_version;
+  const journalVersionValue = value.journal_version;
+
+  if (
+    !validIdentity(identityValue) ||
+    !positiveSafeInteger(value.attempt) ||
+    !hash(value.request_digest) ||
+    !hash(value.record_digest) ||
+    !stateVersion(workVersionValue) ||
+    !stateVersion(ledgerVersionValue) ||
+    !stateVersion(journalVersionValue) ||
+    !nonNegativeSafeInteger(value.maintenance_generation)
+  )
+    return false;
+
+  return (
+    value.schema === 'CompletedSourceReportRecoveryReceipt/v1' &&
+    same(identityValue, record.identity) &&
+    value.attempt === record.attempt &&
+    value.action_id === record.request.actionId &&
+    value.issue_id === record.request.issueId &&
+    value.report_id === record.request.reportId &&
+    value.request_digest === record.request_digest &&
+    value.record_digest ===
+      createHash('sha256').update(completedSourceReportRecoveryRecordJson(record)).digest('hex') &&
+    same(workVersionValue, record.work_version) &&
+    same(ledgerVersionValue, record.successor_ledger_version) &&
+    same(journalVersionValue, record.journal_version) &&
+    value.maintenance_generation === record.request.expectedMaintenanceGeneration &&
+    value.status === 'completed_report_recovered' &&
+    value.source_write_rights === false &&
+    value.runtime_acceptance === false &&
+    same(value.record, record)
+  );
+}
+
 export function validateCompletedSourceReportRecoveryReceipt(value: unknown): CompletedSourceReportRecoveryReceipt {
   exactEnvelope(value, receiptKeys, 'receipt');
-  const receipt = value as unknown as CompletedSourceReportRecoveryReceipt;
-  const record = validateCompletedSourceReportRecoveryRecord(receipt.record);
+  const record = validateCompletedSourceReportRecoveryRecord(value.record);
   requireRecovery(
-    receipt.schema === 'CompletedSourceReportRecoveryReceipt/v1' &&
-      same(receipt.identity, record.identity) &&
-      receipt.attempt === record.attempt &&
-      receipt.action_id === record.request.actionId &&
-      receipt.issue_id === record.request.issueId &&
-      receipt.report_id === record.request.reportId &&
-      receipt.request_digest === record.request_digest &&
-      hash(receipt.record_digest) &&
-      receipt.record_digest ===
-        createHash('sha256').update(completedSourceReportRecoveryRecordJson(record)).digest('hex') &&
-      stateVersion(receipt.work_version) &&
-      same(receipt.work_version, record.work_version) &&
-      stateVersion(receipt.ledger_version) &&
-      same(receipt.ledger_version, record.successor_ledger_version) &&
-      stateVersion(receipt.journal_version) &&
-      same(receipt.journal_version, record.journal_version) &&
-      Number.isSafeInteger(receipt.maintenance_generation) &&
-      receipt.maintenance_generation === record.request.expectedMaintenanceGeneration &&
-      receipt.status === 'completed_report_recovered' &&
-      receipt.source_write_rights === false &&
-      receipt.runtime_acceptance === false,
+    validCompletedSourceReportRecoveryReceipt(value, record),
     'outer receipt differs from its immutable record',
   );
 
-  return receipt;
+  return value;
 }
 
 export function snapshotCompletedSourceReportRecoveryReceipt(value: unknown): CompletedSourceReportRecoveryReceipt {
@@ -1205,12 +1528,12 @@ export function validateCompletedSourceReportRecoveryLineage(
     request = record.request;
 
   requireRecovery(
-    state.host.work &&
-      state.host.ledger &&
-      state.host.workVersion &&
-      state.host.ledgerVersion &&
-      state.initialReceipt &&
-      state.journal &&
+    state.host.work !== null &&
+      state.host.ledger !== null &&
+      state.host.workVersion !== null &&
+      state.host.ledgerVersion !== null &&
+      state.initialReceipt !== null &&
+      state.journal !== null &&
       stateVersion(state.journal.version),
     'current Host, Journal, or initial lineage unavailable',
   );
@@ -1273,15 +1596,17 @@ export function validateCompletedSourceReportRecoveryLineage(
   }
 
   const items = exactCompletedItems(state.journal.state, request.actionId, request.issueId);
+  const item = items[0];
   requireRecovery(
     items.length === 1 &&
-      completedSourceJournalObservationMatches(record.successor_work, items[0]!) &&
-      items[0]!.observation?.host_attempt_id === request.hostAttemptId &&
-      items[0]!.observation?.tool_call_ref === request.reportId &&
-      same(items[0]!.host_reservation, record.original_reservation) &&
-      canonicalJsonDigest(items[0]!.observation) === request.reportDigest &&
-      same(items[0]!.observation?.changed_paths, request.reportSourcePaths) &&
-      canonicalJsonDigest(items[0]!.host_reservation) === request.sourceReservationDigest,
+      item !== undefined &&
+      completedSourceJournalObservationMatches(record.successor_work, item) &&
+      item.observation?.host_attempt_id === request.hostAttemptId &&
+      item.observation?.tool_call_ref === request.reportId &&
+      same(item.host_reservation, record.original_reservation) &&
+      canonicalJsonDigest(item.observation) === request.reportDigest &&
+      same(item.observation?.changed_paths, request.reportSourcePaths) &&
+      canonicalJsonDigest(item.host_reservation) === request.sourceReservationDigest,
     'current Journal does not retain the exact completed report',
   );
   requireRecovery(

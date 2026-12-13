@@ -22,7 +22,7 @@ const onlyWindows = test.skipIf(process.platform !== 'win32');
 const chunk = Buffer.alloc(64 * 1024, 0x5a);
 const count = 144; // 9 MiB: exceeds the ordinary 8 MiB read boundary.
 
-function fixture(): { root: string; digest: string } {
+function fixture() {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-large-custody-')));
   const fd = openSync(path.join(root, 'source'), 'wx');
   const hash = createHash('sha256');

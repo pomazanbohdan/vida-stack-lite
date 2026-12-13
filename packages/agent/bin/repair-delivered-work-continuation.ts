@@ -17,7 +17,7 @@ import { sessionHandoffDatabasePath, sessionHandoffDatabaseRelativePath } from '
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw.js';
 
-function required(condition: unknown, message: string): asserts condition {
+function required(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`vida repair delivered-work-continuation: ${message}`);
 }
 
@@ -35,7 +35,7 @@ function value(values: CliValues, key: string): string {
 
 function expectedRepairOptions(values: CliValues): string[] {
   const expected = reconcileExpectedOptions('delivered-work-continuation', value(values, '--mode'), values);
-  required(expected, 'repair mode has no declared option set');
+  required(expected !== undefined, 'repair mode has no declared option set');
 
   return expected;
 }
@@ -74,7 +74,7 @@ function validatePlanningArgs(values: CliValues): void {
   );
 }
 
-function parse(args: readonly string[]): CliValues {
+function parse(args: readonly string[]) {
   const values: Record<string, string> = {};
   required(args.length % 2 === 0, 'repair arguments must be paired');
 
@@ -110,7 +110,7 @@ function parse(args: readonly string[]): CliValues {
 
 const maxPlanBytes = 64 * 1024 * 1024;
 
-function safeIdentity(file: string, label: string): { dev: number; ino: number } {
+function safeIdentity(file: string, label: string) {
   const info = lstatSync(file);
   required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, `${label} must be a single-link regular file`);
 

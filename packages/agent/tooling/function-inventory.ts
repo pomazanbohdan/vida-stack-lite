@@ -159,18 +159,7 @@ function isPosition(value: unknown): value is Position {
   );
 }
 
-function checkedLocation(
-  node: AstNode,
-  file: string,
-  label: string,
-): {
-  line: number;
-  column: number;
-  start: number;
-  end: number;
-  endLine: number;
-  endColumn: number;
-} {
+function checkedLocation(node: AstNode, file: string, label: string) {
   const loc = node.loc;
 
   if (!loc || typeof loc !== 'object' || !('start' in loc) || !('end' in loc)) {
