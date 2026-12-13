@@ -76,11 +76,7 @@ function expectedProjection(table: WorkspaceSqlTable): readonly string[] {
   throw new Error('workspace SQL table is unsupported');
 }
 
-export function snapshotWorkspaceSqlProjection(
-  input: unknown,
-  expected: readonly string[],
-  table: string,
-): Record<string, unknown> {
+export function snapshotWorkspaceSqlProjection(input: unknown, expected: readonly string[], table: string) {
   if (!isPlainRecord(input)) throw new Error(`workspace SQL ${table} row is not a plain record`);
   const keys = Reflect.ownKeys(input);
 

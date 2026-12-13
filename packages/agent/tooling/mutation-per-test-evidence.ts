@@ -83,13 +83,7 @@ export function readMutationPerTestCapture(value: unknown): MutationPerTestCaptu
 }
 
 /** Planning only: immutable artifact/process origin remains the parent's responsibility. */
-export function validateMutationPerTestRegistration(input: RegistrationInput): {
-  qualification: 'registration-only';
-  origin_qualified: false;
-  filtered_runner_qualified: false;
-  tests: string[];
-  planned: Planned;
-} {
+export function validateMutationPerTestRegistration(input: RegistrationInput) {
   const capture = readMutationPerTestCapture(input.capture);
   const { bodies } = captureRegistrations(capture, input.tests);
 

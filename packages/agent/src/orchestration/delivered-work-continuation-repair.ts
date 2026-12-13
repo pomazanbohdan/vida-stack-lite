@@ -43,10 +43,7 @@ export function serializeDeliveredWorkContinuationReceipt(
   );
 }
 
-export function deliveredWorkContinuationRecord(receipt: DeliveredWorkContinuationReceipt): {
-  payload: string;
-  digest: string;
-} {
+export function deliveredWorkContinuationRecord(receipt: DeliveredWorkContinuationReceipt) {
   const payload = serializeDeliveredWorkContinuationReceipt(receipt);
 
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };

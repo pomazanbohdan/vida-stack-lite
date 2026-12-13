@@ -290,15 +290,7 @@ export function admittedResearchResultsForSynthesis(input: {
 }
 
 /** Issue the compact catalog together with its immutable, sorted predecessor binding. */
-export function synthesisSourceCatalog(results: readonly ResearchResult[]): {
-  readonly result_refs: readonly { readonly result_id: string; readonly digest: string }[];
-  readonly sources: readonly {
-    readonly key: string;
-    readonly locator: string;
-    readonly claim: string;
-    readonly source_kind: string;
-  }[];
-} {
+export function synthesisSourceCatalog(results: readonly ResearchResult[]) {
   const result_refs = results
     .map((result) => ({ result_id: result.result_id, digest: result.digest }))
     .sort((left, right) => (left.result_id < right.result_id ? -1 : left.result_id > right.result_id ? 1 : 0));

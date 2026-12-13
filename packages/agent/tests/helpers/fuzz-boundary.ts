@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import fc from 'fast-check';
 
-const parametersDraft: { seed: number; numRuns: number; endOnFailure: boolean; path?: string } = {
+const parametersDraft = {
   seed: Number(process.env.FAST_CHECK_SEED ?? '20260830'),
   numRuns: Number(process.env.FAST_CHECK_NUM_RUNS ?? '1000'),
   endOnFailure: true,

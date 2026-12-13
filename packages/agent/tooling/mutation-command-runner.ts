@@ -694,7 +694,7 @@ export function mutationTestEnvironment(
   logs: RunnerLogs,
   perTestCapture?: 'diagnostic-v2',
   nativeCliAssertion = false,
-): Record<string, string> {
+) {
   const environment: Record<string, string> = {};
 
   for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') environment[name] = value;
@@ -879,8 +879,8 @@ function runnerReceipt(
   processResult: MutationProcessResult,
   started: number,
   perTestCapture?: { mode: 'diagnostic-v2'; file: 'per-test-coverage.json'; bytes: number; sha256: string },
-): Record<string, unknown> {
-  const receipt: Record<string, unknown> = {
+) {
+  const receipt = {
     schema: 'MutationRunnerReceipt/v3',
     run_id: config.runId,
     partition: config.partition,

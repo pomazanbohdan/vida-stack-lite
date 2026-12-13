@@ -360,7 +360,7 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
 /** Bounded failure evidence; never include child arguments or environment. */
 
 export function developmentControllerChildDiagnostic(result: ChildResult, elapsedMs: number) {
-  const sanitize = (value: unknown): { text: string; truncated: boolean } => {
+  const sanitize = (value: unknown) => {
     const raw = renderDiagnosticValue(value);
 
     const clean = raw
@@ -823,11 +823,7 @@ export function developmentControllerBinding(root: string) {
   return snapshot(root).digest;
 }
 
-function parseControllerCli(args: string[]): {
-  action: ControllerAction;
-  options: Record<string, string>;
-  args: string[];
-} {
+function parseControllerCli(args: string[]) {
   const action = args.shift();
 
   if (!isControllerAction(action) || !Object.hasOwn(developmentControllerContract.modes, action))

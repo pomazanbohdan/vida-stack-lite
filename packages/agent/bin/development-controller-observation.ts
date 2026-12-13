@@ -250,11 +250,7 @@ function durableExclusive(file: string, value: unknown): void {
   }
 }
 
-function readReservation(
-  observations: string,
-  runId: string,
-  token: string,
-): { readonly active: string; readonly reservation: ObservationReservation } {
+function readReservation(observations: string, runId: string, token: string) {
   physicalDirectory(observations);
   const active = path.join(observations, 'active');
   physicalDirectory(active);

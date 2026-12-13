@@ -168,7 +168,7 @@ function assertStringMetadata(input: RecordValue, key: 'risk_flags' | 'labels'):
     refuse('Routing work metadata is invalid.');
 }
 
-function assertRoutingInput(value: unknown): asserts value is ValidatedRoutingInput {
+function assertRoutingInput(value: ValidatedRoutingInput): asserts value is ValidatedRoutingInput {
   const input = record(value, 'Routing input');
   assertKnownRoutingFields(input);
   assertRoutingWorkIdentity(input);
@@ -325,7 +325,7 @@ function routeTeamSelection(
   catalog: ExecutionCatalog,
   productId: string,
   requestedLevel?: ExecutionLevel,
-): { level: ExecutionLevel; teamRef: QualifiedComponentRef; team: RecordValue } {
+) {
   const teamsByLevel = route.teams_by_level;
   const defaultLevel = route.default_level;
 
@@ -364,7 +364,7 @@ function assertRouteTarget(
   productId: string,
   kind: string,
   requestedLevel?: ExecutionLevel,
-): { level: ExecutionLevel; teamRef: QualifiedComponentRef; workflowRef: QualifiedComponentRef; digest: string } {
+) {
   if (route.enabled !== true) refuse('Selected execution route is disabled.');
   const workflowRef = route.workflow_ref;
   const workflow = component(catalog, workflowRef, 'workflow');
@@ -458,11 +458,7 @@ function assertMultiProductScope(selections: readonly Selection[], productIds: r
       refuse('Admitted products resolve to conflicting execution routes.');
 }
 
-function resolvedProduct(
-  input: ValidatedRoutingInput,
-  routing: ExecutionRoutingDocument,
-  productId: string,
-): { selection: Selection; target: ReturnType<typeof assertRouteTarget> } {
+function resolvedProduct(input: ValidatedRoutingInput, routing: ExecutionRoutingDocument, productId: string) {
   const selection = selectRouteTier(routing, productId, input.canonical_kind, input.requested_route_id);
 
   const target = assertRouteTarget(

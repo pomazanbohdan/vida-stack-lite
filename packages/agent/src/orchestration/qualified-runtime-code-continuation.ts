@@ -560,14 +560,7 @@ export function validateQualifiedRuntimeCodeContinuationState(
   return work;
 }
 
-function readPreparedCodePlan(
-  access: SafeRepositoryAccess,
-  relative: string,
-  label: string,
-): {
-  bytes: Buffer;
-  value: unknown;
-} {
+function readPreparedCodePlan(access: SafeRepositoryAccess, relative: string, label: string) {
   const bytes = access.readBytes(relative, label);
   requireContinuation(bytes.length > 0 && bytes.length <= 64 * 1024 * 1024, 'reference size invalid');
   const value: unknown = JSON.parse(bytes.toString('utf8'));

@@ -8,7 +8,7 @@ import {
   trustedTaskSourcePolicyDecision as allowedPolicyDecision,
 } from '../helpers/task-source-host-fixture.ts';
 
-function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+function deferred<T>() {
   let resolve: (value: T) => void = () => {
     throw new Error('deferred promise has not been initialized');
   };

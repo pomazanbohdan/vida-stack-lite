@@ -1511,7 +1511,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
   write(root, 'packages/agent/package.json', manifest);
   write(root, 'packages/agent/lib.js', 'export const inert = 1;\n');
 
-  const sourceFiles: Record<string, string> = {
+  const sourceFiles = {
     'bin/vida-agent.ts': '#!/usr/bin/env node\n// inert development fixture entrypoint\n',
     'tooling/maintained-source-inventory.ts': '// inert inventory fixture\n',
     'tooling/build-standalone.ts': '// inert build fixture; never executed\n',
@@ -8644,7 +8644,7 @@ function captureTargetFixtureInputs(root: string) {
 
   const inputs = [...buildInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha(bytes) }));
 
-  const members: Record<string, Buffer | string> = { 'package/package.json': json(manifest) };
+  const members = { 'package/package.json': json(manifest) };
 
   if (existsSync(path.join(root, 'packages/agent/lib.js')))
     Object.assign(members, { 'package/lib.js': readMember('lib.js') });
@@ -8682,7 +8682,7 @@ async function targetCandidateFixture(
 
   const manifestBytes = Buffer.from(json(native));
 
-  const contents: Record<string, string | Buffer> = {
+  const contents = {
     ...source.members,
     'package/dist/standalone/manifest.json': manifestBytes,
     ['package/dist/standalone/' + file]: asset,

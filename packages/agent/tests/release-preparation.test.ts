@@ -72,7 +72,7 @@ function makePrepared(operationId: string, version: string): PreparedRelease {
   };
 }
 
-function makeManifest(version: string): Record<string, unknown> {
+function makeManifest(version: string) {
   return {
     name: 'vida-agent',
     version,
@@ -701,7 +701,7 @@ test('published baseline rejects journal install start with pending unstarted wi
 });
 
 test('release preparation resumes each exact 3/4-target prefix and retains its complete receipt', async () => {
-  const disposition: unknown = { decision: 'defer', reason: 'prepared disposition image' };
+  const disposition = { decision: 'defer', reason: 'prepared disposition image' };
 
   const cases: Array<{ count: 3 | 4; withDisposition: boolean }> = [
     { count: 3, withDisposition: false },
@@ -776,7 +776,7 @@ test('release preparation resumes each exact 3/4-target prefix and retains its c
 });
 
 test('release preparation rejects third-state drift at every target without disturbing any image', () => {
-  const disposition: unknown = { decision: 'defer', reason: 'prepared disposition image' };
+  const disposition = { decision: 'defer', reason: 'prepared disposition image' };
 
   const scenarios: Array<{ count: 3 | 4; withDisposition: boolean }> = [
     { count: 3, withDisposition: false },
@@ -862,11 +862,7 @@ function makeCommittedRecipe(
   };
 }
 
-function makeWitness(
-  predecessor: PreparedRelease,
-  pendingBytes: Buffer,
-  journalBytes: Buffer,
-): Record<string, unknown> {
+function makeWitness(predecessor: PreparedRelease, pendingBytes: Buffer, journalBytes: Buffer) {
   const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
   return {

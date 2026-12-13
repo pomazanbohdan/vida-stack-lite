@@ -109,7 +109,7 @@ describe('direct maintained-source completeness', () => {
         },
       };
 
-      const failure: object = {};
+      const failure = {};
       Object.setPrototypeOf(failure, null);
       Object.defineProperty(failure, property, { value });
       const events: RuntimeTimingEvent[] = [];
@@ -399,7 +399,7 @@ describe('direct maintained-source completeness', () => {
       expect(eventAt(events)).not.toHaveProperty('optimization_reason');
     }
 
-    const structuredFailure: object = {};
+    const structuredFailure = {};
     Object.setPrototypeOf(structuredFailure, null);
     Object.defineProperty(structuredFailure, 'message', { value: 'authorization denied', enumerable: true });
     const structuredEvents: RuntimeTimingEvent[] = [];
@@ -445,7 +445,7 @@ describe('direct maintained-source completeness', () => {
     ).toBe(functionFailure);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(eventAt(functionEvents).error_code).toBe('CONFIG_CHANGED');
-    const nonStringMessage: object = {};
+    const nonStringMessage = {};
     Object.setPrototypeOf(nonStringMessage, null);
     Object.defineProperty(nonStringMessage, 'message', {
       value: { slice: () => 'authorization denied' },
@@ -472,7 +472,7 @@ describe('direct maintained-source completeness', () => {
     ).toBe(nonStringMessage);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(eventAt(nonStringEvents).error_code).toBe('UNEXPECTED_ERROR');
-    const codeOnlyFailure: object = {};
+    const codeOnlyFailure = {};
     Object.setPrototypeOf(codeOnlyFailure, null);
     Object.defineProperty(codeOnlyFailure, 'code', { value: 'authorization denied', enumerable: true });
     const codeOnlyEvents: RuntimeTimingEvent[] = [];
@@ -596,7 +596,7 @@ describe('direct maintained-source completeness', () => {
         ),
       ),
     ).toBe('plain failure');
-    const longMessageFailure: object = {};
+    const longMessageFailure = {};
     Object.setPrototypeOf(longMessageFailure, null);
     Object.defineProperty(longMessageFailure, 'message', {
       value: 'x'.repeat(300) + ' authorization denied',

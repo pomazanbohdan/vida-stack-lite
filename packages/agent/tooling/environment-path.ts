@@ -29,7 +29,7 @@ export function prependEnvironmentPath(
   environment: Readonly<Record<string, string | undefined>>,
   directory: string,
   platform: NodeJS.Platform = process.platform,
-): Record<string, string | undefined> {
+) {
   const next = { ...environment };
   const current = environmentPath(environment, platform);
 

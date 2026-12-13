@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { parseDocumentationPolicyTransitionEnvelope } from './transition-proof.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
-import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import type { DocumentationClearCheckpoint } from './clear.js';
+import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
@@ -13,25 +14,23 @@ import {
   closeWorkspaceDatabaseWithAdmission,
 } from '../config/storage-read-admission.js';
 
-type Entry = { path: string; bytes: string; sha256: string; size: number };
-
 type RecordValue = Record<string, unknown>;
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-const assert = (condition: unknown, message: string): void => {
+function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`documentation policy transition: ${message}`);
-};
+}
 
-const Constructor = Ajv2020 as unknown as new (options: object) => {
-  compile(schema: object): (value: unknown) => boolean;
-};
-
-const validEvent = new Constructor({
+const validEvent = new Ajv2020({
   strict: true,
   allErrors: true,
   formats: { 'date-time': true },
-}).compile(eventSchema);
+}).compile<RecordValue>(eventSchema);
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 
 export function documentationPolicyTransitionPath(workId: string): string {
   assert(/^[a-z0-9][a-z0-9._-]{0,127}$/u.test(workId), 'work identity invalid');
@@ -41,12 +40,13 @@ export function documentationPolicyTransitionPath(workId: string): string {
 
 /** Registration may add maps only; policy ownership and every other field stay exact. */
 export function validatePolicyMapAddition(beforeBytes: string, afterBytes: string): string[] {
-  const before = JSON.parse(beforeBytes) as RecordValue;
-  const after = JSON.parse(afterBytes) as RecordValue;
-  assert(Array.isArray(before.map_paths) && Array.isArray(after.map_paths), 'map paths missing');
+  const before: unknown = JSON.parse(beforeBytes);
+  const after: unknown = JSON.parse(afterBytes);
+  assert(isPlainRecord(before) && isPlainRecord(after), 'map paths missing');
+  assert(isStringList(before.map_paths) && isStringList(after.map_paths), 'map paths missing');
 
-  const oldMaps = before.map_paths as string[],
-    newMaps = after.map_paths as string[];
+  const oldMaps = before.map_paths;
+  const newMaps = after.map_paths;
 
   assert(
     new Set(newMaps).size === newMaps.length && oldMaps.every((file) => newMaps.includes(file)),
@@ -65,11 +65,11 @@ export function validatePolicyMapAddition(beforeBytes: string, afterBytes: strin
   return added;
 }
 
-export function parseDocumentationPolicyTransition(bytes: Uint8Array): RecordValue {
-  return parseDocumentationPolicyTransitionEnvelope(bytes) as RecordValue;
+export function parseDocumentationPolicyTransition(bytes: Uint8Array) {
+  return parseDocumentationPolicyTransitionEnvelope(bytes);
 }
 
-export function documentationPolicyTransitionFence(plan: RecordValue): RecordValue {
+export function documentationPolicyTransitionFence(plan: RecordValue) {
   const { fence_binding: _binding, ...body } = plan;
   const digest = canonicalJsonDigest(body);
 
@@ -98,15 +98,15 @@ export function documentationPolicyTransitionPreimages(
     source_revision: string;
     scope_paths: string[];
   },
-  baseline: RecordValue,
+  baseline: DocumentationClearCheckpoint,
   currentPolicyBytes: Uint8Array,
-): Entry[] {
+) {
   const access = requireSafeRepositoryAccess(input.repository_root);
   const file = documentationPolicyTransitionPath(input.work_id);
 
   if (!access.fileExists(file, 'policy transition dependency')) return [];
   const operation = parseDocumentationPolicyTransition(access.readBytes(file, 'policy transition dependency'));
-  const plan = operation.plan as RecordValue;
+  const plan = operation.plan;
   const config = loadRuntimeConfig(input.repository_root);
   assert(['fenced', 'applied'].includes(String(operation.phase)), 'dependency is not fenced or applied');
   assert(
@@ -126,7 +126,7 @@ export function documentationPolicyTransitionPreimages(
     'baseline/current policy authority differs',
   );
   const added = validatePolicyMapAddition(String(plan.old_policy_bytes), String(plan.target_policy_bytes));
-  const entries = plan.added_maps as Entry[];
+  const entries = plan.added_maps;
   assert(
     canonicalJsonDigest(entries.map((entry) => entry.path)) === canonicalJsonDigest(added),
     'added map inventory differs',
@@ -141,10 +141,11 @@ export function documentationPolicyTransitionPreimages(
     );
   const scopeBytes = access.readBytes(`.agent/work/${input.work_id}/scope.json`, 'accepted transition scope');
   assert(sha(scopeBytes) === plan.scope_file_digest, 'accepted source scope changed');
-  const scope = JSON.parse(scopeBytes.toString('utf8')) as { documentation_paths: string[] };
-  const oldDocuments = baseline.documents as { path: string; sha256: string }[];
+  const scope: unknown = JSON.parse(scopeBytes.toString('utf8'));
+  const oldDocuments = baseline.documents;
   assert(
-    Array.isArray(scope.documentation_paths) &&
+    isPlainRecord(scope) &&
+      isStringList(scope.documentation_paths) &&
       canonicalJsonDigest(added) ===
         canonicalJsonDigest(
           scope.documentation_paths.filter((file) => !oldDocuments.some((entry) => entry.path === file)).sort(),
@@ -153,13 +154,13 @@ export function documentationPolicyTransitionPreimages(
   );
   const baselineBytes = access.readBytes(String(plan.baseline_path), 'immutable transition baseline');
   assert(sha(baselineBytes) === plan.baseline_file_digest, 'baseline bytes changed');
-  const beforeEntries = [...(baseline.documents as { path: string; sha256: string }[]), ...entries];
+  const beforeEntries = [...oldDocuments, ...entries];
 
   const changed = beforeEntries.filter(
     (entry) => sha(access.readBytes(entry.path, 'current governed document')) !== entry.sha256,
   );
 
-  const events = operation.events as { path: string; bytes: string }[];
+  const events = operation.events;
   assert(
     changed.length > 0 &&
       canonicalJsonDigest(events.map((entry) => entry.path).sort()) ===
@@ -168,7 +169,7 @@ export function documentationPolicyTransitionPreimages(
   );
 
   for (const entry of events) {
-    const event = JSON.parse(entry.bytes) as RecordValue;
+    const event: unknown = JSON.parse(entry.bytes);
     const before = beforeEntries.find((document) => document.path === entry.path);
     assert(
       validEvent(event) &&
@@ -196,19 +197,19 @@ export function documentationPolicyTransitionPreimages(
   );
 
   if (operation.phase === 'applied') {
-    const reference = operation.closeout as RecordValue | null;
+    const reference = operation.closeout;
     assert(
-      reference && reference.path === String(plan.baseline_path).replace('baseline', 'closeout'),
+      reference !== null && reference.path === String(plan.baseline_path).replace('baseline', 'closeout'),
       'applied closeout reference missing',
     );
-    const bytes = access.readBytes(String(reference!.path), 'actual transition closeout');
-    const checkpoint = JSON.parse(bytes.toString('utf8')) as RecordValue;
+    const bytes = access.readBytes(reference.path, 'actual transition closeout');
+    const checkpoint: unknown = JSON.parse(bytes.toString('utf8'));
+    assert(validCheckpoint(checkpoint), 'actual applied closeout differs');
     const { digest, ...body } = checkpoint;
     assert(
-      validCheckpoint(checkpoint) &&
-        digest === canonicalJsonDigest(body) &&
-        sha(bytes) === reference!.sha256 &&
-        digest === reference!.checkpoint_digest &&
+      digest === canonicalJsonDigest(body) &&
+        sha(bytes) === reference.sha256 &&
+        digest === reference.checkpoint_digest &&
         checkpoint.status === 'pass' &&
         checkpoint.phase === 'closeout' &&
         checkpoint.work_id === input.work_id &&
@@ -231,15 +232,16 @@ export function documentationPolicyTransitionPreimages(
   const db = openAdmittedWorkspaceDatabase(input.repository_root, databasePath, workspaceId, true);
 
   try {
-    const row = db.query('SELECT payload,digest FROM agent_host_maintenance WHERE workspace_id=?').get(workspaceId) as {
-      payload: string;
-      digest: string;
-    } | null;
+    const row = db
+      .query<unknown, [string]>('SELECT payload,digest FROM agent_host_maintenance WHERE workspace_id=?')
+      .get(workspaceId);
 
-    assert(row, 'maintenance fence missing');
-    const fence = JSON.parse(row!.payload) as RecordValue;
+    assert(row !== null, 'maintenance fence missing');
+    assert(isPlainRecord(row) && typeof row.payload === 'string', 'maintenance fence binding differs');
+    const fence: unknown = JSON.parse(row.payload);
     assert(
-      row!.digest === canonicalJsonDigest(fence) &&
+      isPlainRecord(fence) &&
+        row.digest === canonicalJsonDigest(fence) &&
         canonicalJsonDigest(fence.binding) === canonicalJsonDigest(plan.fence_binding),
       'maintenance fence binding differs',
     );

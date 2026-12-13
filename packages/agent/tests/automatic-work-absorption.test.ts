@@ -632,9 +632,7 @@ function requireCorrectiveExecution(value: unknown): CorrectiveExecution {
   };
 }
 
-function requireCorrectionPlan(value: unknown): {
-  readonly work_changes: readonly { readonly after: WorkState }[];
-} {
+function requireCorrectionPlan(value: unknown) {
   const record = requireUnknownRecord(value, 'correction-generation repair plan');
   const changes = requireUnknownRecordArray(record.work_changes, 'correction-generation Work changes');
 

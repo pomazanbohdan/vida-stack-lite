@@ -1,4 +1,4 @@
-import { sameCoordinationStrings } from './contracts/envelopes.js';
+import { sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
 import {
   canonicalJsonAtDepth,
@@ -16,7 +16,7 @@ import {
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync, mkdtempSync, writeFileSync, rmSync, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deriveWorkspaceId } from './workspace-identity.js';
@@ -475,7 +475,7 @@ function normalizeCorrectionRepairReceipt(value: unknown): unknown {
     : { ...value, attempt: { ...attempt, correction_generation: 0, correction_authorization: null } };
 }
 
-function normalizeCorrectionRepairItem(value: unknown): unknown {
+function normalizeCorrectionRepairItem(value: unknown) {
   if (!isPlainRecord(value) || !isPlainRecord(value.host_reservation)) return value;
   const reservation = value.host_reservation;
   const authorization = reservation.authorization;
@@ -845,12 +845,7 @@ function historicalTerminalSynthesisCaptureRequest(
     input.bodyBytes,
     'historical synthesis custody body is invalid or oversized',
   ),
-): {
-  readonly bodyBytes: Buffer;
-  readonly bodyBase64: string;
-  readonly request: Readonly<Record<string, unknown>>;
-  readonly requestDigest: string;
-} {
+) {
   const bodyBase64 = bodyBytes.toString('base64'),
     request = snapshot({
       schema: input.schema,
@@ -1527,12 +1522,7 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
   identity: WorkIdentity,
   actionId: string,
   decisionPointer: string,
-): {
-  readonly nextLedger: CoordinationLedger;
-  readonly executionTicket: CoordinationTicket;
-  readonly executionClaim: CoordinationLedger['claims'][number];
-  readonly releasedTickets: readonly CoordinationTicket[];
-} {
+) {
   const releaseTickets = ledger.tickets.filter(
       (ticket) =>
         ticket.ticket_id === prior.ticket_id ||
@@ -2271,7 +2261,7 @@ function snapshot<T>(value: T): T {
   return parsed;
 }
 
-function stateRecord(kind: string, value: unknown): { payload: string; digest: string } {
+function stateRecord(kind: string, value: unknown) {
   requireState(kind === 'work' || kind === 'ledger', 'unknown Host state kind');
   const payload = kind === 'ledger' ? coordinationLedgerJson(value) : canonicalJson(value);
 
@@ -2336,7 +2326,7 @@ function assertStoppedSourceCaptureReceiptRecord(value: unknown): asserts value 
   );
 }
 
-function sourceCaptureRecord(value: unknown): { payload: string; digest: string } {
+function sourceCaptureRecord(value: unknown) {
   const payload = canonicalJsonComponents(value, 0, (child, depth, key) => {
     if (key === 'request') return sourceCaptureRequestJson(child, depth);
 
@@ -2415,7 +2405,7 @@ function taskSourceReservationResources(
   work: WorkState,
   prior: CoordinationTicket,
   retainedFiles?: readonly string[],
-): { readonly sourceRoot: string; readonly added: readonly string[]; readonly resources: readonly string[] } {
+) {
   const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root),
     added = taskSourceResourcePair(repositoryRoot, request),
     logical =
@@ -2803,7 +2793,7 @@ function taskSourceProjectionRepairRecord(
   operationId: string,
   fence: MaintenanceFence,
   rows: readonly TaskSourceWorkProjectionRow[],
-): { readonly value: Readonly<Record<string, unknown>>; readonly payload: string; readonly digest: string } {
+) {
   const rowsDigest = taskSourceProjectionManifest(rows),
     identityDigest = canonicalJsonDigest({
       schema: 'TaskSourceBindingWorkProjectionRepair/v1',
@@ -3167,14 +3157,8 @@ function readTaskSourceOperations(database: Database, workspaceId: string, workI
   return entries;
 }
 
-function persistedWorkspaceSqlRow(row: WorkspaceSqlRow): {
-  readonly row: Record<string, unknown>;
-  readonly value: unknown;
-} {
-  const persisted: Record<string, unknown> = { ...row };
-  delete persisted.table;
-  delete persisted.payloadBytes;
-  delete persisted.value;
+function persistedWorkspaceSqlRow(row: WorkspaceSqlRow) {
+  const { table: _table, payloadBytes: _payloadBytes, value: _value, ...persisted } = row;
 
   return { row: persisted, value: row.value };
 }
@@ -3217,13 +3201,7 @@ function validateTaskSourceActionPair(
   actionRow: TaskSourceActionRow,
   diagnostics: TaskSourceActionPairDiagnostics,
   expectedRequest?: TaskSourceBindingRequest,
-): {
-  readonly operation: Readonly<Record<string, unknown>>;
-  readonly request: TaskSourceBindingRequest;
-  readonly action: Readonly<Record<string, unknown>>;
-  readonly report: ReturnType<typeof validateTaskSourceBindingExchange> | null;
-  readonly recoveryReport: ReturnType<typeof validateTaskSourceBindingExchange> | null;
-} {
+) {
   const operationValue: unknown = operationRow.value;
 
   requireState(isObjectRecord(operationValue), diagnostics.preparation);
@@ -3951,7 +3929,7 @@ function checkedDeliveredContinuationHistoryRow(
   workId: string,
   repairOverlay: DeliveredContinuationRepairDigestOverlay | undefined,
   repairOverlayUsed: { value: boolean },
-): { readonly receipt: DeliveredWorkContinuationReceipt; readonly repairOverlayMatches: boolean } {
+) {
   const receiptValue: unknown = JSON.parse(row.payload);
 
   assertDeliveredWorkContinuationReceipt(receiptValue);
@@ -5468,7 +5446,7 @@ function validatePair(work: WorkState | null, ledger: CoordinationLedger | null)
 
   for (const ticket of tickets)
     requireState(
-      [...ticket.active_resources, ...ticket.blocked_resources].every((resource) =>
+      [...ticket.active_resources, ...ticket.blocked_resources].every((resource: string): boolean =>
         work.binding.allowed_resources.includes(resource),
       ),
       'ticket exceeds work resource scope',
@@ -5571,13 +5549,16 @@ function sameInitialSourceBindingOutsideRuntimeCode(
   current: WorkState['binding'],
   original: WorkState['binding'],
 ): boolean {
-  const currentCore: Record<string, unknown> = { ...current },
-    originalCore: Record<string, unknown> = { ...original };
-
-  delete currentCore.runtime_code_digest;
-  delete currentCore.runtime_source_revision;
-  delete originalCore.runtime_code_digest;
-  delete originalCore.runtime_source_revision;
+  const {
+      runtime_code_digest: _currentCodeDigest,
+      runtime_source_revision: _currentSourceRevision,
+      ...currentCore
+    } = current,
+    {
+      runtime_code_digest: _originalCodeDigest,
+      runtime_source_revision: _originalSourceRevision,
+      ...originalCore
+    } = original;
 
   return sameJson(currentCore, originalCore);
 }
@@ -5761,7 +5742,7 @@ function interruptedSourceRetirementProgress(
   work: WorkState,
   ledger: CoordinationLedger,
   request: InterruptedSourceRetirementRequest,
-): { readonly work: WorkState; readonly ledger: CoordinationLedger } {
+) {
   requireState(before.work && before.ledger && before.work.lease, 'retirement progress predecessor is unavailable');
 
   const priorWork = before.work,
@@ -7350,16 +7331,7 @@ export class HostStateStore {
         tables.every((table) => sameRecords(actual[table], expected[table])),
       );
 
-    type ConsumerMigrationPlan = {
-      status: unknown;
-      binding: unknown;
-      before: MigrationRows;
-      after: unknown;
-      admissions: unknown;
-      [key: string]: unknown;
-    };
-
-    const readRestorePlan = (payload: string): ConsumerMigrationPlan => {
+    const readRestorePlan = (payload: string) => {
       const parsed: unknown = JSON.parse(payload);
 
       requireState(
@@ -7403,7 +7375,7 @@ export class HostStateStore {
         before[table] = checkedRows;
       }
 
-      const plan: ConsumerMigrationPlan = {
+      const plan = {
         ...parsed,
         status: parsed.status,
         binding: parsed.binding,
@@ -7464,10 +7436,7 @@ export class HostStateStore {
         )
         .all(this.#workspaceId);
 
-    const checkSettled = (
-      works: readonly WorkState[],
-      observedRows?: MigrationRows,
-    ): { validatedLedger: CoordinationLedger | null; rows: MigrationRows } => {
+    const checkSettled = (works: readonly WorkState[], observedRows?: MigrationRows) => {
       const validatedLedger = this.#assertMaintenanceQuiescent(works);
       const rows = observedRows ?? readRows();
 
@@ -8264,14 +8233,7 @@ export class HostStateStore {
     ledger: MastraSessionLedger,
     input: SessionProducerInput,
     journalExpected: StateVersion | null,
-  ): {
-    readonly config: import('./config/runtime-config.js').AgentRuntimeConfig;
-    readonly journal: ReturnType<MastraSessionLedger['resume']>;
-    readonly host: HostStateSnapshot;
-    readonly identity: WorkIdentity;
-    readonly continuation: DeliveredWorkContinuationReceipt | undefined;
-    readonly initialContinuation: InitialSourceContinuationReceipt | null;
-  } {
+  ) {
     const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
     const physical = lstatSync(this.#database.filename, { bigint: true });
     requireState(
@@ -8974,7 +8936,7 @@ export class HostStateStore {
         const current = existing.record;
 
         requireState(current.request_digest === digest, 'recovery retained request differs');
-        const original: Record<string, unknown> = { ...current, status: 'reserved' };
+        const original = { ...current, status: 'reserved' };
         delete original.terminal_revision;
         delete original.result_digest;
 
@@ -9054,7 +9016,7 @@ export class HostStateStore {
 
       requireState(stored, 'recovery reservation missing');
       const current = stored.record;
-      const original: Record<string, unknown> = { ...current, status: 'reserved' };
+      const original = { ...current, status: 'reserved' };
       delete original.terminal_revision;
       delete original.result_digest;
       requireState(sameJson(original, handle.operation), 'recovery fencing conflict');
@@ -9170,7 +9132,7 @@ export class HostStateStore {
 
       requireState(stored !== null, 'governance reservation missing');
       const current = stored.record;
-      const original: Record<string, unknown> = { ...current, status: 'reserved' };
+      const original = { ...current, status: 'reserved' };
       delete original.terminal_revision;
       delete original.result_digest;
       requireState(
@@ -9366,10 +9328,7 @@ export class HostStateStore {
       return works;
     });
   }
-  #assertMaintenanceReceipt(
-    receipt: MaintenanceFenceReceipt,
-    observed?: MaintenanceFence | null,
-  ): { fence: MaintenanceFence; works: WorkState[] } {
+  #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt, observed?: MaintenanceFence | null) {
     requireState(
       receipt !== null && typeof receipt === 'object' && Object.keys(receipt).length === 2,
       'maintenance receipt invalid',
@@ -10425,15 +10384,7 @@ export class HostStateStore {
 
     return row === null ? null : this.#decodeStoredStateRow(row, continuationRepairOverlay);
   }
-  #readWorkState(
-    identity: WorkIdentity,
-    continuationRepairOverlay?: DeliveredContinuationRepairDigestOverlay,
-  ): {
-    readonly work: WorkState | null;
-    readonly workVersion: StateVersion | null;
-    readonly runtimeCodeContinuations: readonly QualifiedRuntimeCodeContinuationReceipt[];
-    readonly initialSourceBindingCheckpoints?: readonly InitialSourceBindingCheckpoint[];
-  } {
+  #readWorkState(identity: WorkIdentity, continuationRepairOverlay?: DeliveredContinuationRepairDigestOverlay) {
     const row = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'work', identityKey(identity));
 
     if (!row) return { work: null, workVersion: null, runtimeCodeContinuations: [] };
@@ -10470,10 +10421,7 @@ export class HostStateStore {
       runtimeCodeContinuations,
     };
   }
-  #readLedgerState(): {
-    readonly ledger: CoordinationLedger | null;
-    readonly version: StateVersion | null;
-  } {
+  #readLedgerState() {
     const row = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'ledger', 'shared');
 
     if (!row) return { ledger: null, version: null };
@@ -11874,7 +11822,7 @@ export class HostStateStore {
       readonly journal: MastraSessionLedgerState;
       readonly journalRow: WorkspaceMastraSqlRow;
     },
-  ): { work: WorkState; binding: TaskSourceBinding | null } {
+  ) {
     const repositoryRoot = this.#repositoryRoot;
     requireState(
       repositoryRoot !== undefined &&
@@ -12031,7 +11979,7 @@ export class HostStateStore {
         'reported task source binding differs from current Host identity, configuration or scope',
       );
       requireState(binding === null, 'multiple current task source bindings are ambiguous');
-      const stats = lstatSync(next.source_root);
+      const stats: Stats = lstatSync(next.source_root);
       requireState(
         stats.isDirectory() && !stats.isSymbolicLink() && realpathSync.native(next.source_root) === next.source_root,
         'reported task source root is not a physical canonical directory',
@@ -18084,7 +18032,8 @@ export class HostStateStore {
             'corrective artifact retry differs',
           );
         else {
-          const created: { entry: (typeof writtenByInvocation)[number] | null } = { entry: null };
+          type CreatedEntryHolder = { entry: (typeof writtenByInvocation)[number] | null };
+          const created: CreatedEntryHolder = { entry: null };
 
           writeExclusiveOwned!(artifact.file, artifact.bytes.toString('utf8'), 'corrective artifact', (identity) => {
             const entry = { file: artifact.file, bytes: artifact.bytes, identity, complete: false };
@@ -19226,7 +19175,7 @@ export class HostStateStore {
       reference: CorrectiveExecution['authorization'];
       payload: ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse>;
     },
-  ): { generation: number; reference: ContractReference | null } {
+  ) {
     const generation = work.lifecycle.assurance.correction_count;
 
     if (generation === 0) return { generation, reference: null };
@@ -19601,11 +19550,7 @@ export class HostStateStore {
     authorization: WorkflowAttemptApprovalAuthorization,
     status: 'reserved' | 'commit_unknown',
     expectedAttemptStatus: 'started' | 'uncertain' = 'started',
-  ): {
-    before: HostStateSnapshot;
-    stored: { revision: number; digest: string };
-    approval: WorkflowApprovalConsumptionRecord;
-  } {
+  ) {
     const token = authorization.approval;
     requireState(token !== null && token.status === status, 'workflow approval reservation receipt invalid');
     const before = this.#read(authorization.receipt.identity);
@@ -20947,7 +20892,7 @@ export class HostStateStore {
         .all(this.#workspaceId);
 
       for (const grant of later) {
-        const claimRows = ledger.claims.filter((entry) => entry.ticket_id === grant.ticket_id);
+        const claimRows: CoordinationClaim[] = ledger.claims.filter((entry) => entry.ticket_id === grant.ticket_id);
         requireState(
           claimRows.length === 1 &&
             claimRows[0]!.claim_id === grant.claim_id &&
@@ -20960,12 +20905,12 @@ export class HostStateStore {
           'later Source grant claim or terminal issue mapping differs',
         );
 
-        const journalRows = this.#database
+        const journalRows: { payload: string; digest: string }[] = this.#database
             .query<{ payload: string; digest: string }, [string, string]>(
               'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?',
             )
             .all(this.#workspaceId, grant.work_id),
-          witnessed = journalRows.flatMap((entry) => {
+          witnessed: MastraLedgerItem[] = journalRows.flatMap((entry) => {
             const journal = parseMastraSessionLedgerState(JSON.parse(entry.payload));
 
             if (canonicalJsonDigest(journal) !== entry.digest) return [];
@@ -20988,7 +20933,7 @@ export class HostStateStore {
         const matchingWork = allWork
             .map((entry) => checkedWorkStatePayload(entry.payload))
             .filter((entry) => entry.binding.lifecycle_work_id === grant.work_id),
-          completed =
+          completed: boolean =
             witnessed.length === 1 &&
             matchingWork.length === 1 &&
             matchingWork[0]!.execution.assignment_attempts.some(

@@ -133,13 +133,7 @@ export function resumePausedLocalWork(input: {
   readonly configDigest: string;
   readonly sourceDigest: string;
   readonly now?: string;
-}): {
-  status: 'resumed' | 'inspect_required';
-  ticket_id: string;
-  work_version: StateVersion;
-  ledger_version: StateVersion;
-  journal_version: StateVersion;
-} {
+}) {
   const host = input.store.readHostStateSnapshot(input.identity);
   const journal = input.ledger.resume(input.identity.work_id, input.attempt);
   requireResume(

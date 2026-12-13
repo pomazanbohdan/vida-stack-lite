@@ -31,11 +31,7 @@ function enterWithPrivateMethods(path: ProgramPath, visitor: ReturnType<typeof p
 }
 
 /** One parse/generation; all counters use original Source locations. */
-export function instrumentSource(
-  file: string,
-  source: string,
-  observeOriginalAst?: (ast: unknown) => void,
-): { code: string; fileCoverage: FileCoverageData } {
+export function instrumentSource(file: string, source: string, observeOriginalAst?: (ast: unknown) => void) {
   let fileCoverage: FileCoverageData | undefined;
 
   const transformed = transformSync(source, {

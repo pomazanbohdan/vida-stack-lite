@@ -165,14 +165,7 @@ function snapshotRequests(value: unknown, maximum: number): unknown[] {
 }
 /** @param {Record<string, unknown>} context @param {readonly MastraLedgerItem[]} items */
 
-function requireCurrentSnapshotFrontier(
-  context: Record<string, unknown>,
-  items: readonly MastraLedgerItem[],
-): {
-  frontier: { waveIndex: number; key: string; value: unknown };
-  waves: { waveIndex: number; key: string; value: unknown }[];
-  requests: ReturnType<typeof parseSessionBridgeRequest>[];
-} {
+function requireCurrentSnapshotFrontier(context: Record<string, unknown>, items: readonly MastraLedgerItem[]) {
   const current = new Map(items.map((item) => [item.request.action_id, item.request]));
   requireCapture(
     current.size > 0 && current.size === items.length,
@@ -288,7 +281,7 @@ function requireSnapshotWaveInput(
 }
 /** @param {Record<string, unknown>} step */
 
-function requireSnapshotResumePayload(step: Record<string, unknown>): { observations: unknown[] } {
+function requireSnapshotResumePayload(step: Record<string, unknown>) {
   const resume = step.resumePayload;
   requireCapture(
     isRecord(resume) && Object.keys(resume).sort().join(',') === 'observations' && isUnknownArray(resume.observations),
@@ -313,11 +306,7 @@ function requireCompletedSnapshotWave(
     scopeDigest: string;
     selection: unknown;
   },
-): {
-  step: Record<string, unknown>;
-  input: ReturnType<typeof parseSessionBridgeRunState>;
-  resume: { observations: unknown[] };
-} {
+) {
   const step = requireSuccessfulSnapshotStep(value, waveIndex, key, completed),
     input = requireSnapshotWaveInput(step.payload, prior, binding),
     resume = requireSnapshotResumePayload(step);
@@ -659,18 +648,7 @@ function requireForwardIntent(
 }
 /** @param {unknown} snapshot @returns {{snapshot: Record<string, unknown>, context: Record<string, unknown>, input: {work_id: string, attempt: number, config_digest: string, scope_digest: string, workflow_id: string, selection: ReturnType<typeof parseSessionBridgeRunState>['selection']}}} */
 
-function requireWorkflowSnapshot(snapshot: unknown): {
-  snapshot: Record<string, unknown>;
-  context: Record<string, unknown>;
-  input: {
-    work_id: string;
-    attempt: number;
-    config_digest: string;
-    scope_digest: string;
-    workflow_id: string;
-    selection: ReturnType<typeof parseSessionBridgeRunState>['selection'];
-  };
-} {
+function requireWorkflowSnapshot(snapshot: unknown) {
   if (!isRecord(snapshot) || !isRecord(snapshot.context) || !isWorkflowInput(snapshot.context.input))
     throw new Error('completed readonly capture: original workflow input is invalid');
 

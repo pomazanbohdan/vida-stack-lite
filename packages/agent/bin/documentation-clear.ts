@@ -8,10 +8,6 @@ type DocumentationClearMode = Parameters<
   typeof import('../src/documentation/clear.ts').executeDocumentationClearFromWork
 >[1];
 
-type DocumentationClearInput = Parameters<
-  typeof import('../src/documentation/clear.ts').executeDocumentationClearFromWork
->[0];
-
 const safeId = (value: string): string => {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value ?? '')) throw new Error('documentation work id invalid');
 
@@ -46,7 +42,7 @@ function recordDocumentationArgument(
   values[key] = value;
 }
 
-function parse(args: readonly string[]): { mode: DocumentationClearMode; input: DocumentationClearInput } {
+function parse(args: readonly string[]) {
   const options = cliCommandContracts['documentation-clear'].options;
   const allowed = new Set(options.map((option) => option.name));
   const values: Record<string, string> = {};

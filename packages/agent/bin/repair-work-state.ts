@@ -20,7 +20,7 @@ function requireRepair(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`vida work-state repair: ${message}`);
 }
 
-function collectRepairArguments(args: readonly string[]): Record<string, string> {
+function collectRepairArguments(args: readonly string[]) {
   const contract = reconcileCliContracts['work-state'];
   requireRepair(contract?.optionsByMode, 'work-state command declaration missing');
   const options = new Set(Object.values(contract.optionsByMode).flat());

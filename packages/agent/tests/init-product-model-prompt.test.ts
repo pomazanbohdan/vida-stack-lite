@@ -204,7 +204,7 @@ test('cancellation, changed explicit values, invalid prompted data and prompt ex
     reason: 'explicit_value_changed',
   });
 
-  const invalid: unknown = {
+  const invalid = {
     ...model,
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };
@@ -231,7 +231,7 @@ test('invalid input and malformed prompt responses stop before further prompt ca
 
   const invalidModelPort = new ScriptedPromptPort(true, []);
 
-  const invalidModel: unknown = {
+  const invalidModel = {
     ...model,
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };

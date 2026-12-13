@@ -766,14 +766,7 @@ function reconcileOptionDetails(
   basisValues: string[] = [],
 ) {
   return options.map((name) => {
-    const optionDetail: {
-      name: string;
-      arity: number;
-      type: string;
-      values?: string[];
-      required?: boolean;
-      default?: string;
-    } = {
+    const optionDetail = {
       name,
       arity: 1,
       type: optionTypes[name] ?? 'string',
@@ -832,13 +825,7 @@ function runtimeCodeHelpDetails(
   basisValues: string[],
 ) {
   return options.map((name) => {
-    const optionDetail: {
-      name: string;
-      arity: number;
-      type: string;
-      required?: boolean;
-      values?: string[];
-    } = {
+    const optionDetail = {
       name,
       arity: 1,
       type: optionTypes[name] ?? 'string',
@@ -1012,7 +999,7 @@ function standardReconcileHelp(
   const options = mode ? contract.optionsByMode?.[mode] : undefined;
 
   if (!mode || !options) {
-    const result: { kind: string; purpose: string; modes: string[]; bases?: string[] } = {
+    const result = {
       kind,
       purpose: `${kind} artifact reconciliation.`,
       modes: [...contract.modes],
@@ -1054,18 +1041,7 @@ function reconcileCommandRoutes(kind: string, contract: ReconcileCliContract) {
 }
 
 function reconcileRouteSummary(detail: ReconcileCliRouteSummaryInput) {
-  const result: {
-    kind: string;
-    mode: string | undefined;
-    basis?: string;
-    options?: string[];
-    required?: string[];
-    optional?: string[];
-    conflicts?: string[];
-    conditionalGroups?: string[][] | undefined;
-    note?: string | undefined;
-    example?: string | undefined;
-  } = {
+  const result = {
     kind: detail.kind,
     mode: detail.mode,
   };
@@ -1096,12 +1072,7 @@ export function reconcileCommandHelp() {
 
     if (!contract) throw new Error('Reconcile contract is missing for kind ' + kind);
 
-    const kindSummary: {
-      kind: string;
-      modes: string[];
-      bases?: string[];
-      routes?: ReturnType<typeof reconcileCommandRoutes>;
-    } = {
+    const kindSummary = {
       kind,
       modes: [...contract.modes],
     };
@@ -1121,13 +1092,7 @@ export function reconcileCommandHelp() {
   const basisValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.bases ?? []))];
 
   const optionDetails = options.map((name) => {
-    const optionDetail: {
-      name: string;
-      arity: number;
-      type: string;
-      requirement: string;
-      values?: string[];
-    } = {
+    const optionDetail = {
       name,
       arity: 1,
       type: optionTypes[name] ?? 'string',
