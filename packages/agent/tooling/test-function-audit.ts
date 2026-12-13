@@ -26,6 +26,7 @@ import { functionInventory } from './function-inventory.js';
 import { maintainedSourceInventory } from './maintained-source-inventory.js';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 
 const nativeCaptureAccess =
   process.platform === 'linux' || process.platform === 'win32'
@@ -2530,11 +2531,11 @@ function hasCompleteDirectCaseMapping(entry: MatrixFunction, assertedCases: Map<
   return true;
 }
 
-function parseMatrix(text: string, file: string, diagnostics: Diagnostic[]): unknown {
+function parseMatrix(text: string, file: string, diagnostics: Diagnostic[]): CanonicalJsonValue {
   try {
     const parsed: unknown = JSON.parse(text);
 
-    return parsed;
+    return structuredJsonValue(parsed);
   } catch (error) {
     diagnostics.push({ code: 'matrix-invalid', file, message: String(error) });
 
@@ -2542,7 +2543,11 @@ function parseMatrix(text: string, file: string, diagnostics: Diagnostic[]): unk
   }
 }
 
-function normalizeMatrix(value: unknown, file: string, diagnostics: Diagnostic[]): unknown {
+function normalizeMatrix(
+  value: CanonicalJsonValue,
+  file: string,
+  diagnostics: Diagnostic[],
+): CanonicalJsonValue | Record<string, unknown> {
   if (!value || typeof value !== 'object' || !('schemaVersion' in value) || value.schemaVersion !== 2) return value;
   const normalized = normalizeProfile(value);
 

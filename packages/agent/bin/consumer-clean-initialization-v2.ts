@@ -195,7 +195,7 @@ export function cleanInitializationArchiveContainerPaths(targets: readonly strin
   return paths;
 }
 
-function immutablePlan(record: ConsumerCleanInitializationOperationV2): unknown {
+function immutablePlan(record: ConsumerCleanInitializationOperationV2) {
   return {
     schema: record.schema,
     version: record.version,

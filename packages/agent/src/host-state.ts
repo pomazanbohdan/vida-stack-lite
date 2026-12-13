@@ -1,6 +1,11 @@
 import { sameCoordinationStrings } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
-import { canonicalJsonAtDepth, canonicalJsonComponents } from './contracts/canonical-json-core.js';
+import {
+  canonicalJsonAtDepth,
+  canonicalJsonComponents,
+  structuredJsonValue,
+  type CanonicalJsonValue,
+} from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
@@ -1478,7 +1483,7 @@ export function completedSourceJournalObservationMatches(
 }
 
 /** Attempt identity fields that survive terminal completion; status/result are bound separately. */
-function expiredIssuedAttemptBinding(attempt: AssignmentAttempt): unknown {
+function expiredIssuedAttemptBinding(attempt: AssignmentAttempt) {
   const { status: _status, result: _result, result_digest: _resultDigest, ...binding } = attempt;
 
   return binding;
@@ -2237,8 +2242,10 @@ function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string 
   });
 }
 
-function frozenSnapshotFromJson(payload: string): unknown {
-  return freezeJsonValue(JSON.parse(payload));
+function frozenSnapshotFromJson(payload: string): CanonicalJsonValue {
+  const parsed: unknown = JSON.parse(payload);
+
+  return freezeJsonValue(structuredJsonValue(parsed));
 }
 
 function assertCanonicalJsonEqual<T>(expected: T, value: unknown): asserts value is T {
@@ -13757,7 +13764,7 @@ export class HostStateStore {
             : change.before,
         );
 
-      const serialize = (value: Operation): unknown => {
+      const serialize = (value: Operation) => {
         if (kind === 'correction-generation') return value;
 
         const serialized = {

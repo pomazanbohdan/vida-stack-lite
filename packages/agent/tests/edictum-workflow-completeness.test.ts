@@ -30,6 +30,11 @@ import {
   type WorkflowHostCapability,
 } from '../src/governance/edictum-boundary.js';
 import { nativeNoFollowAvailable } from '../src/config/host-capability.js';
+import {
+  structuredJsonValue,
+  type CanonicalJsonObject,
+  type CanonicalJsonValue,
+} from '../src/contracts/canonical-json-core.js';
 import * as repositoryAccess from '../src/config/safe-repository-access.js';
 
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
@@ -1633,8 +1638,12 @@ describe('configured Edictum workflow completeness', () => {
 
         const markerRecords = readdirSync(storeRoot)
           .filter((name) => name.endsWith('.json') || name.endsWith('.commit-unknown'))
-          .map((name): unknown => JSON.parse(readFileSync(path.join(storeRoot, name), 'utf8')))
-          .filter(isRecord);
+          .map((name): CanonicalJsonValue => {
+            const parsed: unknown = JSON.parse(readFileSync(path.join(storeRoot, name), 'utf8'));
+
+            return structuredJsonValue(parsed);
+          })
+          .filter((record): record is CanonicalJsonObject => isRecord(record));
 
         expect(markerRecords.some((record) => record.status === 'commit_unknown')).toBe(true);
         let replayApplyCalls = 0;

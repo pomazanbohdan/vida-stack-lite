@@ -31,6 +31,7 @@ import {
   isPlainRecord,
   rfc3339TimestampMilliseconds,
 } from '../contracts/public-ingress.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { finishWorkspaceDatabaseCloseAsync, type DatabaseWorkOutcome } from '../config/workspace-database-raw.js';
 import {
   safeWorkflowOwnedPath as safeOwnedPath,
@@ -549,19 +550,21 @@ function diagnosticKeyIsSensitive(fields: readonly string[], key: string): boole
   return fields.some((field) => normalizedKey.includes(field));
 }
 
-function redactStructuredDiagnosticValue(fields: readonly string[], value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => redactStructuredDiagnosticValue(fields, item));
+function redactStructuredDiagnosticValue(fields: readonly string[], value: unknown): CanonicalJsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
+
+  if (Array.isArray(value)) return value.map((item: unknown) => redactStructuredDiagnosticValue(fields, item));
 
   if (typeof value === 'string') return redactStructuredDiagnostic(fields, value) ?? value;
 
-  if (!isPlainRecord(value)) return value;
+  if (!isPlainRecord(value)) return null;
 
-  return Object.fromEntries(
-    Object.entries(value).map(([key, nestedValue]) => [
-      key,
-      diagnosticKeyIsSensitive(fields, key) ? '[REDACTED]' : redactStructuredDiagnosticValue(fields, nestedValue),
-    ]),
-  );
+  const entries: [string, CanonicalJsonValue][] = Object.entries(value).map(([key, nestedValue]) => [
+    key,
+    diagnosticKeyIsSensitive(fields, key) ? '[REDACTED]' : redactStructuredDiagnosticValue(fields, nestedValue),
+  ]);
+
+  return Object.fromEntries(entries);
 }
 
 function redactStructuredDiagnostic(fields: readonly string[], value: string): string | undefined {

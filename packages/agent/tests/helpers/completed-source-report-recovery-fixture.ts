@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../../src/contracts/canonical-json-core.js';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.js';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.js';
 import type { HostStateStore, WorkIdentity } from '../../src/host-state.js';
@@ -57,8 +58,10 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
   return value;
 }
 
-function readJsonFixture(filePath: string): unknown {
-  return JSON.parse(readFileSync(filePath, 'utf8'));
+function readJsonFixture(filePath: string): CanonicalJsonValue {
+  const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
+
+  return structuredJsonValue(parsed);
 }
 
 function requireArray(value: unknown, label: string): readonly unknown[] {

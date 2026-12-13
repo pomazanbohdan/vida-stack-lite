@@ -6,6 +6,7 @@ import {
 } from './workspace-database-cli.ts';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 const OPERATION = 'historical-terminal-synthesis-capture';
 
@@ -271,8 +272,11 @@ function isHistoricalRunResultWithActions(value: unknown): value is HistoricalRu
   return isRecord(value) && value.schema === 'VidaAgentRunResult/v1' && Array.isArray(value.next_actions);
 }
 
-function configuredContextFromAction(action: unknown): unknown {
-  return isRecord(action) ? action.configured_context : undefined;
+function configuredContextFromAction(action: unknown): ConfiguredContext | undefined {
+  if (!isRecord(action)) return undefined;
+  const context: unknown = action.configured_context;
+
+  return isRetainedConfiguredContext(context) ? context : undefined;
 }
 
 function isAdmittedWorkItem(value: unknown): value is AdmittedWorkItem {
@@ -381,7 +385,7 @@ function parseArgs(args: readonly string[]): CliArguments {
   return cliArguments;
 }
 
-function parseJson(bytes: Uint8Array, label: string): unknown {
+function parseJson(bytes: Uint8Array, label: string): CanonicalJsonValue {
   let text: string;
 
   try {
@@ -395,7 +399,7 @@ function parseJson(bytes: Uint8Array, label: string): unknown {
   try {
     const value: unknown = JSON.parse(text);
 
-    return value;
+    return structuredJsonValue(value);
   } catch {
     fail(`${label} is not JSON`);
   }

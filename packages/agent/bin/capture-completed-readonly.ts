@@ -1424,17 +1424,21 @@ function hasMastraLedgerCollections(value: MastraSessionLedgerState): boolean {
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
-/** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {unknown} */
+/** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {Record<string, unknown> | null} */
 
-function queryDatabaseRow(database: Database, sql: string, bindings: (string | number)[]): unknown {
+function queryDatabaseRow(
+  database: Database,
+  sql: string,
+  bindings: (string | number)[],
+): Record<string, unknown> | null {
   const row: unknown = database.query(sql).get(...bindings);
 
-  return row;
+  return isRecord(row) ? row : null;
 }
-/** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {unknown} */
+/** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {Record<string, unknown>[]} */
 
-function queryDatabaseRows(database: Database, sql: string, bindings: (string | number)[]): unknown {
+function queryDatabaseRows(database: Database, sql: string, bindings: (string | number)[]): Record<string, unknown>[] {
   const rows: unknown = database.query(sql).all(...bindings);
 
-  return rows;
+  return Array.isArray(rows) ? rows.filter(isRecord) : [];
 }

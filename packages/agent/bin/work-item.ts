@@ -23,6 +23,7 @@ import {
 } from '../src/work-items/store.ts';
 import { resolvePinnedBun, standaloneRuntime } from './bun.ts';
 import { cliErrorResult } from './cli-metadata.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 const requestLimit = 32_768;
 
@@ -93,14 +94,15 @@ function parseWorkItemArguments(args: readonly string[]) {
   return { ...binding, mode, request } as const;
 }
 
-function readWorkItemRequest(access: SafeRepositoryAccess, root: string, request: string): unknown {
+function readWorkItemRequest(access: SafeRepositoryAccess, root: string, request: string): CanonicalJsonValue {
   const target = resolveConfigPath(root, request, 'work item request');
   const capture = access.readVerifiedCaptureBytes;
 
   if (capture === undefined) throw new Error('Work item requests require verified file capture.');
   const bytes = capture(target, 'work item request', requestLimit);
+  const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  return structuredJsonValue(parsed);
 }
 
 export async function runWorkItemCommand(args: readonly string[]) {

@@ -13,7 +13,7 @@ import {
 } from './config/safe-repository-access.js';
 import { HostStateStore } from './host-state.js';
 import { canonicalRepositoryRoot, deriveWorkspaceId } from './workspace-identity.js';
-import { readRuntimeInitializationReceipt } from './config/initialization-record.js';
+import { readRuntimeInitializationReceipt, type RuntimeInitializationReceipt } from './config/initialization-record.js';
 import {
   LEGACY_RUNTIME_CONFIGURATION_PATH,
   PROJECT_CONFIGURATION_PATHS,
@@ -175,7 +175,10 @@ async function readInitializationWithAdmission<T>(reader: () => T, deadline: num
 }
 
 /** Host-owned pending -> bound transition. The receipt is never edited by callers. */
-export async function bindRuntimeInitialization(repositoryRoot: string, store: HostStateStore): Promise<unknown> {
+export async function bindRuntimeInitialization(
+  repositoryRoot: string,
+  store: HostStateStore,
+): Promise<RuntimeInitializationReceipt | ProjectInitializationReceipt> {
   if (!HostStateStore.isHostStateStore(store)) fail('trusted HostStateStore is required');
   const root = canonicalRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
@@ -231,7 +234,7 @@ export async function bindRuntimeInitialization(repositoryRoot: string, store: H
           return receipt;
         }
 
-        const next = { ...receipt, workspace_binding_status: 'bound' };
+        const next: RuntimeInitializationReceipt = { ...receipt, workspace_binding_status: 'bound' };
         assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
         await access.replaceAtomicAsync(
           receiptPath,

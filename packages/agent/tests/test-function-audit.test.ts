@@ -14,6 +14,7 @@ import {
   draftPatternProfiles,
 } from '../tooling/test-function-audit.js';
 import { functionInventory } from '../tooling/function-inventory.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 
 function symlinksSupported(): boolean {
   const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-symlink-probe-'));
@@ -32,6 +33,32 @@ function symlinksSupported(): boolean {
 }
 
 const canCreateSymlinks = symlinksSupported();
+
+function isAuditRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requiredAuditRecord(value: unknown, label: string): Record<string, unknown> {
+  if (!isAuditRecord(value)) throw new Error(`Missing audit record: ${label}`);
+
+  return value;
+}
+
+function requiredAuditArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new Error(`Missing audit array: ${label}`);
+
+  return value;
+}
+
+function requiredAuditString(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw new Error(`Missing audit string: ${label}`);
+
+  return value;
+}
+
+function requiredAuditStringArray(value: unknown, label: string): string[] {
+  return requiredAuditArray(value, label).map((entry: unknown) => requiredAuditString(entry, label));
+}
 
 function runFixture(source: string, tests: Record<string, string>, matrix?: Record<string, unknown>) {
   return runSourcesFixture({ 'src/subject.ts': source }, tests, matrix);
@@ -235,10 +262,11 @@ describe('function test audit', () => {
       expect(child.signal).toBeNull();
       expect(child.status).toBe(0);
       expect(child.stderr).toBe('');
-      const report = JSON.parse(child.stdout) as { status: string; row: { testStatus: string; cases: unknown[] } };
+      const report = requiredAuditRecord(JSON.parse(child.stdout), 'child report');
+      const row = requiredAuditRecord(report.row, 'child report row');
       expect(report.status).toBe('reported');
-      expect(report.row.testStatus).toBe('present');
-      expect(report.row.cases).toEqual([{ file: 'tests/subject.test.ts', name: 'target' }]);
+      expect(row.testStatus).toBe('present');
+      expect(row.cases).toEqual([{ file: 'tests/subject.test.ts', name: 'target' }]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1522,11 +1550,12 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     expect(buildQueue(stale).every((job) => job.kind === 'blocked')).toBe(true);
     matrix.configHash = base.inputHashes.config;
     matrix.sourceHashes = base.inputHashes.sources;
-    const functionRows = matrix.functions as Array<Record<string, unknown>>;
-    const duplicate = functionRows[0];
 
-    if (!duplicate) throw new Error('Matrix function row was not created.');
-    functionRows.push(duplicate);
+    if (!Array.isArray(matrix.functions)) throw new Error('Matrix function rows were not created.');
+    const duplicate: unknown = matrix.functions[0];
+
+    if (duplicate === undefined) throw new Error('Matrix function row was not created.');
+    matrix.functions.push(duplicate);
     const duplicateReport = runFixture(source, { 'target.test.mjs': testText }, matrix);
     expect(duplicateReport.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
   });
@@ -1561,8 +1590,13 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
     const first = buildQueue(report, 2);
     const second = buildQueue(report, 2);
-    const groupedFiles = first[0]?.functions.flatMap((row) => row.scope.testFiles as string[]) ?? [];
-    const separateFiles = first[1]?.functions.flatMap((row) => row.scope.testFiles as string[]) ?? [];
+
+    const groupedFiles =
+      first[0]?.functions.flatMap((row) => requiredAuditStringArray(row.scope.testFiles, 'queue test files')) ?? [];
+
+    const separateFiles =
+      first[1]?.functions.flatMap((row) => requiredAuditStringArray(row.scope.testFiles, 'queue test files')) ?? [];
+
     expect(first).toEqual(second);
     expect(first).toHaveLength(2);
     expect(first[0]?.target.path).toBe('tests/a.test.mjs');
@@ -1857,7 +1891,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       {
         'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`,
       },
-      draft as unknown as Record<string, unknown>,
+      { ...draft },
     );
 
     expect(reviewed.status).toBe('reported');
@@ -1955,13 +1989,19 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       expect(child.status).toBe(0);
       expect(child.stderr).toBe('');
 
-      const report = JSON.parse(child.stdout) as {
-        functions: Array<{ file: string }>;
-        inputHashes: { resolution: Record<string, string> };
-      };
+      const report = requiredAuditRecord(JSON.parse(child.stdout), 'queue report');
 
-      expect(report.functions.map((row) => row.file)).toEqual(['src/first.ts']);
-      expect(report.inputHashes.resolution['package.json']).toBe(createHash('sha256').update(initial).digest('hex'));
+      const functions = requiredAuditArray(report.functions, 'queue report functions').map((row: unknown) =>
+        requiredAuditString(requiredAuditRecord(row, 'queue report function').file, 'queue report function file'),
+      );
+
+      const resolution = requiredAuditRecord(
+        requiredAuditRecord(report.inputHashes, 'queue report input hashes').resolution,
+        'queue report resolution hashes',
+      );
+
+      expect(functions).toEqual(['src/first.ts']);
+      expect(resolution['package.json']).toBe(createHash('sha256').update(initial).digest('hex'));
       expect(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))).toEqual(JSON.parse(changed));
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1994,7 +2034,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       );
       const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
 
-      const invoke = (exitCode: number): unknown => {
+      const invoke = (exitCode: number): CanonicalJsonValue => {
         const result = spawnSync(process.execPath, [script, '--source=' + subject, '--format=json'], {
           cwd: root,
           encoding: 'utf8',
@@ -2004,7 +2044,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         expect(result.status).toBe(exitCode);
         const report: unknown = JSON.parse(result.stdout);
 
-        return report;
+        return structuredJsonValue(report);
       };
 
       expect(invoke(0)).toMatchObject({
@@ -2077,8 +2117,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       });
 
       expect(child.status).toBe(0);
-      const result = JSON.parse(child.stdout) as { queue: Array<{ workerHint: string }> };
-      expect(result.queue.at(0)?.workerHint).toBe('worker-1');
+      const result = requiredAuditRecord(JSON.parse(child.stdout), 'queue result');
+      const queue = requiredAuditArray(result.queue, 'queue result queue');
+      expect(
+        requiredAuditString(requiredAuditRecord(queue.at(0), 'queue result first job').workerHint, 'worker hint'),
+      ).toBe('worker-1');
       expect(child.stderr).toBe('');
       expect(readdirSync(root, { recursive: true }).sort((a, b) => String(a).localeCompare(String(b)))).toEqual(before);
     } finally {

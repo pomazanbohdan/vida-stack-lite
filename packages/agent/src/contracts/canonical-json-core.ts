@@ -6,7 +6,33 @@ export const MAX_CANONICAL_DEPTH = 64;
 export const MAX_CANONICAL_NODES = 10_000;
 export const MAX_CANONICAL_BYTES = 8_388_608;
 
-type CapturedCanonicalArray = unknown[] & { toJSON?: undefined };
+/** Structural JSON object produced by `JSON.parse`; canonical budget validation is separate. */
+export interface CanonicalJsonObject {
+  readonly [key: string]: CanonicalJsonValue;
+}
+
+/** Structural JSON value produced by `JSON.parse`; canonical budget validation is separate. */
+export type CanonicalJsonValue = string | number | boolean | null | CanonicalJsonValue[] | CanonicalJsonObject;
+
+/** Rebuild a `JSON.parse` result field-wise as a structural JSON value without imposing canonical budgets. */
+export function structuredJsonValue(value: unknown): CanonicalJsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string')
+    return value;
+
+  if (Array.isArray(value)) return value.map((item: unknown) => structuredJsonValue(item));
+
+  if (isPlainRecord(value)) {
+    const entries: [string, CanonicalJsonValue][] = [];
+
+    for (const [key, child] of Object.entries(value)) entries.push([key, structuredJsonValue(child)]);
+
+    return Object.fromEntries(entries);
+  }
+
+  throw new Error('non-JSON value cannot be structured as a JSON value');
+}
+
+type CapturedCanonicalArray = CanonicalJsonValue[] & { toJSON?: undefined };
 
 type CanonicalContainer = Record<string, unknown> | readonly unknown[];
 
@@ -129,7 +155,7 @@ function assertValue(
   depth: number,
   budget: CanonicalBudget,
   maxNodes: number,
-): unknown {
+): CanonicalJsonValue {
   budget.nodes += 1;
   reject(budget.nodes > maxNodes, `canonical JSON node budget exceeded at ${pointer}`);
   reject(depth > MAX_CANONICAL_DEPTH, `canonical JSON depth budget exceeded at ${pointer}`);
@@ -171,11 +197,11 @@ function canonicalArray(
   depth: number,
   budget: CanonicalBudget,
   maxNodes: number,
-): unknown {
+): CanonicalJsonValue {
   reject(seen.has(target), `cyclic JSON value at ${pointer}`);
   const { descriptors } = canonicalArrayEntries(target, pointer);
   seen.add(target);
-  const image = new Array<unknown>(descriptors.length);
+  const image = new Array<CanonicalJsonValue>(descriptors.length);
   let index = 0;
 
   for (const descriptor of descriptors) {
@@ -188,7 +214,7 @@ function canonicalArray(
   return ownedArrayImage(image, budget);
 }
 
-function ownedArrayImage(image: unknown[], budget: CanonicalBudget): unknown[] {
+function ownedArrayImage(image: CanonicalJsonValue[], budget: CanonicalBudget): CanonicalJsonValue[] {
   if (budget.capturedArrays === undefined) return image;
   Object.defineProperty(image, 'toJSON', {
     value: undefined,
@@ -248,12 +274,12 @@ function canonicalObject(
   depth: number,
   budget: CanonicalBudget,
   maxNodes: number,
-): unknown {
+): Record<string, CanonicalJsonValue> {
   if (!isPlainRecord(value)) throw new Error(`non-canonical JSON object at ${pointer}`);
   reject(hasUnsafeSerializationHook(value), `serialization hook at ${pointer}`);
   reject(seen.has(value), `cyclic JSON value at ${pointer}`);
   seen.add(value);
-  const image: Record<string, unknown> = { __proto__: null };
+  const image: Record<string, CanonicalJsonValue> = { __proto__: null };
 
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key !== 'string') throw new Error(`symbol property at ${pointer}`);

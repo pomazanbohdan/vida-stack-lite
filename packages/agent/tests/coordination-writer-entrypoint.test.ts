@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import type { StateVersion, WorkState } from '../src/host-state.ts';
@@ -54,7 +55,7 @@ interface ParsedProcessResult {
 
 interface PersistedRow {
   readonly kind: string;
-  readonly value: unknown;
+  readonly value: CanonicalJsonValue;
 }
 
 type AssignmentEvidence = Pick<WorkState['execution']['assignment_attempts'][number], 'status' | 'lease'>;
@@ -294,13 +295,14 @@ function parsePersistedRows(value: unknown): PersistedRow[] {
 
     if (typeof row.kind !== 'string' || typeof row.payload !== 'string')
       throw new Error('persisted row fields are invalid');
-    const value: unknown = JSON.parse(row.payload);
+    const parsed: unknown = JSON.parse(row.payload);
+    const value = structuredJsonValue(parsed);
 
     return { kind: row.kind, value };
   });
 }
 
-function requiredRow(rows: readonly PersistedRow[], kind: string): unknown {
+function requiredRow(rows: readonly PersistedRow[], kind: string): CanonicalJsonValue {
   const row = rows.find((candidate) => candidate.kind === kind);
 
   if (!row) throw new Error(`persisted ${kind} row is missing`);

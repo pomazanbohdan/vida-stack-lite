@@ -142,7 +142,7 @@ type RetargetFixture = {
   oldBytes: Buffer;
   bytes: Buffer;
   input: { root: string; operation: string };
-  stage: () => Promise<unknown>;
+  stage: () => ReturnType<typeof stageNativeRetargetCandidate>;
 };
 
 type RetargetPlanFixture = {

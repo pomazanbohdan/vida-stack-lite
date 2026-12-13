@@ -287,12 +287,7 @@ async function expectProfilePlanRefusal(root: string, diagnostic: string | RegEx
   expect(existsSync(path.join(root, '.agent/work', operation))).toBe(false);
 }
 
-function interruptProfileEffect(
-  root: string,
-  mode: 'apply' | 'resume',
-  approval: string,
-  stop: string,
-): Promise<unknown> {
+function interruptProfileEffect(root: string, mode: 'apply' | 'resume', approval: string, stop: string) {
   return fixtureCall(
     () =>
       runConfigureProfileRebind(

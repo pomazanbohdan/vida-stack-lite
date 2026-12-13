@@ -1,6 +1,7 @@
 import type { SpawnSyncReturns } from 'node:child_process';
 import type { StateVersion } from '../../src/host-state.ts';
 import { isPlainRecord } from '../../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
 import type { ConfiguredContext, ConfiguredContextEntry } from '../../src/orchestration/configured-context.ts';
 import { correctiveExecutionSchema } from '../../src/orchestration/corrective-execution-contract.ts';
 import {
@@ -469,8 +470,8 @@ export function requireRecord(value: unknown, label: string): Record<string, unk
   return value;
 }
 
-export function parseJsonUnknown(text: string): unknown {
+export function parseJsonUnknown(text: string): CanonicalJsonValue {
   const value: unknown = JSON.parse(text);
 
-  return value;
+  return structuredJsonValue(value);
 }
