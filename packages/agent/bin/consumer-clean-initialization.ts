@@ -70,7 +70,7 @@ export interface ConsumerCleanInitializationOperation {
   readonly binding: string;
 }
 
-const validateShape = new Ajv2020({
+const matchesCleanInitializationSchema = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
@@ -405,7 +405,8 @@ function checkSemantics(record: ConsumerCleanInitializationOperation): void {
 export function validateCleanInitializationOperation(value: unknown): ConsumerCleanInitializationOperation {
   const { image, json } = capture(value);
 
-  if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !validateShape(image)) fail('shape or serialized size');
+  if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !matchesCleanInitializationSchema(image))
+    fail('shape or serialized size');
   checkSemantics(image);
 
   if (planBinding(image) !== image.binding) fail('binding');
@@ -421,7 +422,7 @@ export function sealCleanInitializationOperation(value: unknown): ConsumerCleanI
     fail('draft shape');
   const candidate = { ...image, binding: '0'.repeat(64) };
 
-  if (!validateShape(candidate)) fail('draft shape');
+  if (!matchesCleanInitializationSchema(candidate)) fail('draft shape');
   checkSemantics(candidate);
 
   return validateCleanInitializationOperation({ ...candidate, binding: planBinding(candidate) });

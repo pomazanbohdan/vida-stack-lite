@@ -35,6 +35,8 @@ import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workfl
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import type { QualifiedRuntimeCodeContinuationReceipt } from './qualified-runtime-code-continuation.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
+import { parseScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import { WORK_ITEM_TYPES } from '../work-items/catalog.js';
 import { projectConfiguredPrewriterContinuationRequests } from './delivered-work-continuation.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
 import { effectiveConfiguredFrontier, type FailedPrewriterRecoveryReceipt } from './failed-prewriter-transition.js';
@@ -49,12 +51,18 @@ import {
   type CompletedSourceReportRecoveryReceipt,
 } from './completed-source-report-recovery.js';
 
-interface UntrustedMastraStep {
+interface UntrustedMastraStep extends Record<string, unknown> {
   readonly status?: unknown;
   readonly payload?: unknown;
   readonly output?: unknown;
   readonly suspendPayload?: { readonly requests?: readonly unknown[] };
   readonly resumePayload?: { readonly observations?: readonly unknown[] };
+}
+
+interface SessionEngineSnapshotRow {
+  readonly workflow_name: string;
+  readonly run_id: string;
+  readonly snapshot: string;
 }
 
 interface UntrustedMastraSnapshot {
@@ -73,17 +81,37 @@ function unknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
+function validUntrustedMastraStep(value: Record<string, unknown>): value is UntrustedMastraStep {
+  const suspendPayload = value.suspendPayload,
+    resumePayload = value.resumePayload;
+
+  return (
+    (suspendPayload === undefined ||
+      (unknownRecord(suspendPayload) &&
+        (suspendPayload.requests === undefined || unknownArray(suspendPayload.requests)))) &&
+    (resumePayload === undefined ||
+      (unknownRecord(resumePayload) &&
+        (resumePayload.observations === undefined || unknownArray(resumePayload.observations))))
+  );
+}
+
 function normalizeCorrectiveExecution(value: unknown): CorrectiveExecution {
   assertCanonicalJsonValue(value, '$.correctiveExecution');
-  const detached = Object.assign(Object.create(null) as Record<string, unknown>, value);
+  const detached: Record<string, unknown> = {};
+  Object.setPrototypeOf(detached, null);
+  Object.assign(detached, value);
 
-  if (unknownRecord(detached.authorization))
-    detached.authorization = Object.assign(Object.create(null) as Record<string, unknown>, detached.authorization);
+  if (unknownRecord(detached.authorization)) {
+    const authorization: Record<string, unknown> = {};
+    Object.setPrototypeOf(authorization, null);
+    Object.assign(authorization, detached.authorization);
+    detached.authorization = authorization;
+  }
 
   return correctiveExecutionSchema.parse(detached);
 }
 
-function arrayShape(value: unknown): boolean {
+function isEntrySequence(value: unknown): boolean {
   return Array.isArray(value);
 }
 
@@ -115,18 +143,9 @@ function decodeMastraStep(value: unknown): UntrustedMastraStep | undefined {
   if (value === undefined) return undefined;
   requireEngine(unknownRecord(value), 'persisted step is not an object');
 
-  for (const [key, member] of [
-    ['suspendPayload', 'requests'],
-    ['resumePayload', 'observations'],
-  ] as const) {
-    const body = value[key];
-    requireEngine(
-      body === undefined || (unknownRecord(body) && (body[member] === undefined || unknownArray(body[member]))),
-      'persisted step report or request container is invalid',
-    );
-  }
+  requireEngine(validUntrustedMastraStep(value), 'persisted step report or request container is invalid');
 
-  return value as UntrustedMastraStep;
+  return value;
 }
 
 export interface SessionEngineBinding {
@@ -138,6 +157,27 @@ export interface SessionEngineBinding {
   readonly runId: string;
   readonly lifecycleRisk?: WorkflowLifecycleRisk;
   readonly correctiveExecution?: CorrectiveExecution | undefined;
+}
+
+function isSessionEngineSnapshotRow(value: unknown): value is SessionEngineSnapshotRow {
+  return (
+    unknownRecord(value) &&
+    typeof value.workflow_name === 'string' &&
+    typeof value.run_id === 'string' &&
+    typeof value.snapshot === 'string'
+  );
+}
+
+function isSessionEngineSnapshotRows(value: unknown): value is SessionEngineSnapshotRow[] {
+  return unknownArray(value) && value.every(isSessionEngineSnapshotRow);
+}
+
+function isSessionEngineCensus(value: unknown): value is { readonly count: number; readonly bytes: number } {
+  return unknownRecord(value) && typeof value.count === 'number' && typeof value.bytes === 'number';
+}
+
+function isDecodedSessionEngineCensus(value: unknown): value is { readonly invalid: number; readonly bytes: number } {
+  return unknownRecord(value) && typeof value.invalid === 'number' && typeof value.bytes === 'number';
 }
 
 /** Positive absence proof for unstarted preparation, called under the Host producer fence.
@@ -182,12 +222,14 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       database
         .query('PRAGMA quick_check')
         .all()
-        .every((row) => Object.values(row as Record<string, unknown>)[0] === 'ok'),
+        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
       'preparation engine corrupt',
     );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all() as { name: string }[];
+    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
     requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
+      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
+        columns.some((column) => unknownRecord(column) && column.name === name),
+      ),
       'preparation engine schema missing',
     );
     // ponytail: refuse histories above 256 rows/8 MiB; use a paged owner census if healthy history reaches this ceiling.
@@ -196,14 +238,17 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
-      .get() as { count: number; bytes: number };
+      .get();
 
     requireEngine(
-      Number.isSafeInteger(count.count) && count.count >= 0 && count.count <= 256,
+      isSessionEngineCensus(count) && Number.isSafeInteger(count.count) && count.count >= 0 && count.count <= 256,
       'preparation engine census exceeds bound',
     );
     requireEngine(
-      Number.isSafeInteger(count.bytes) && count.bytes >= 0 && count.bytes <= 8 * 1024 * 1024,
+      isSessionEngineCensus(count) &&
+        Number.isSafeInteger(count.bytes) &&
+        count.bytes >= 0 &&
+        count.bytes <= 8 * 1024 * 1024,
       'preparation engine census bytes exceed bound',
     );
 
@@ -213,21 +258,25 @@ export function assertUnpreparedSessionEngineAbsent(input: {
           'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
           'FROM mastra_workflow_snapshot',
       )
-      .get() as { invalid: number; bytes: number };
+      .get();
 
-    requireEngine(decoded.invalid === 0, 'preparation engine snapshot encoding invalid');
     requireEngine(
-      Number.isSafeInteger(decoded.bytes) && decoded.bytes >= 0 && decoded.bytes <= 8 * 1024 * 1024,
+      isDecodedSessionEngineCensus(decoded) && decoded.invalid === 0,
+      'preparation engine snapshot encoding invalid',
+    );
+    requireEngine(
+      isDecodedSessionEngineCensus(decoded) &&
+        Number.isSafeInteger(decoded.bytes) &&
+        decoded.bytes >= 0 &&
+        decoded.bytes <= 8 * 1024 * 1024,
       'preparation engine decoded census bytes exceed bound',
     );
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
-      .all() as {
-      workflow_name: string;
-      run_id: string;
-      snapshot: string;
-    }[];
+      .all();
+
+    requireEngine(isSessionEngineSnapshotRows(rows), 'preparation engine row identity differs');
 
     let bytes = 0;
 
@@ -297,44 +346,39 @@ function hasExactKeys(value: unknown, expected: string): boolean {
   return (
     value !== null &&
     typeof value === 'object' &&
-    !arrayShape(value) &&
+    !isEntrySequence(value) &&
     Object.keys(value).sort().join(',') === expected
   );
 }
 
-function validRetainedSourceScope(value: unknown): value is NonNullable<MastraSessionLedgerState['source_scope']> {
-  if (!hasExactKeys(value, 'digest,entries,schema')) return false;
-  const scope = value as NonNullable<MastraSessionLedgerState['source_scope']>;
+const retainedWorkItemIntents = {
+  information_research: true,
+  implementation_new: true,
+  implementation_change: true,
+  bug_fix: true,
+  task_execution: true,
+} satisfies Record<WorkItemSelection['intent'], true>;
 
-  return (
-    scope.schema === 'ScopedSourceSnapshot/v1' &&
-    /^[a-f0-9]{64}$/.test(scope.digest) &&
-    arrayShape(scope.entries) &&
-    scope.entries.length > 0 &&
-    scope.entries.length <= 512 &&
-    scope.entries.every(
-      (entry: NonNullable<MastraSessionLedgerState['source_scope']>['entries'][number], index) =>
-        hasExactKeys(entry, 'bytes,exists,path,sha256') &&
-        typeof entry.path === 'string' &&
-        entry.path.length > 0 &&
-        entry.path.length <= 512 &&
-        !entry.path.includes('\\') &&
-        !entry.path.startsWith('/') &&
-        !entry.path.endsWith('/') &&
-        !/^[A-Za-z]:/.test(entry.path) &&
-        !entry.path.split('').some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) &&
-        entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-        (index === 0 || scope.entries[index - 1]!.path < entry.path) &&
-        typeof entry.exists === 'boolean' &&
-        (entry.exists
-          ? Number.isSafeInteger(entry.bytes) &&
-            (entry.bytes as number) >= 0 &&
-            typeof entry.sha256 === 'string' &&
-            /^[a-f0-9]{64}$/.test(entry.sha256)
-          : entry.bytes === null && entry.sha256 === null),
-    ) &&
-    scope.digest === canonicalJsonDigest({ schema: scope.schema, entries: scope.entries })
-  );
+function retainedWorkItemKind(value: unknown): WorkItemSelection['kind'] | undefined {
+  return WORK_ITEM_TYPES.find((item) => item.kind === value)?.kind;
+}
+
+function isRetainedWorkItemIntent(value: unknown): value is WorkItemSelection['intent'] {
+  return typeof value === 'string' && Object.hasOwn(retainedWorkItemIntents, value);
+}
+
+function stringArray(value: unknown): value is string[] {
+  return unknownArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+function validRetainedSourceScope(value: unknown): value is NonNullable<MastraSessionLedgerState['source_scope']> {
+  try {
+    parseScopedSourceSnapshot(value);
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Read-only persisted evidence for the retained engine reader; this grants no Host rights. */
@@ -396,9 +440,9 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       binding.correctiveExecution == null &&
       journal.research_wave_exposure === undefined &&
       typeof journal.step_id === 'string' &&
-      arrayShape(journal.items) &&
+      isEntrySequence(journal.items) &&
       journal.items.length > 0 &&
-      arrayShape(journal.completed),
+      isEntrySequence(journal.completed),
     'retained unissued Host/Journal binding differs',
   );
   requireEngine(
@@ -418,43 +462,38 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     'retained unissued original intake changed',
   );
 
-  const intake = JSON.parse(intakeBytes.toString('utf8')) as {
-      schema?: unknown;
-      risk?: unknown;
-      work_item?: {
-        schema?: unknown;
-        id?: unknown;
-        canonical_kind?: unknown;
-        intent?: unknown;
-        project_id?: unknown;
-        risk_flags?: unknown;
-        labels?: unknown;
-      };
-    },
-    item = intake.work_item;
+  const intake: unknown = JSON.parse(intakeBytes.toString('utf8')),
+    item = unknownRecord(intake) ? intake.work_item : undefined,
+    itemRecord = unknownRecord(item) ? item : undefined,
+    kind = itemRecord ? retainedWorkItemKind(itemRecord.canonical_kind) : undefined,
+    intent = itemRecord && isRetainedWorkItemIntent(itemRecord.intent) ? itemRecord.intent : undefined,
+    riskFlags = itemRecord && stringArray(itemRecord.risk_flags) ? itemRecord.risk_flags : undefined,
+    labels = itemRecord && stringArray(itemRecord.labels) ? itemRecord.labels : undefined;
 
   requireEngine(
-    intake.schema === 'VidaLocalSessionIntake/v1' &&
+    unknownRecord(intake) &&
+      intake.schema === 'VidaLocalSessionIntake/v1' &&
       intake.risk === work.lifecycle.risk &&
-      item?.schema === 'WorkItem/v1' &&
-      item.id === work.binding.lifecycle_work_id &&
-      typeof item.canonical_kind === 'string' &&
-      typeof item.intent === 'string' &&
-      typeof item.project_id === 'string' &&
-      arrayShape(item.risk_flags) &&
-      arrayShape(item.labels) &&
-      work.binding.project_ids.includes(item.project_id) &&
+      itemRecord !== undefined &&
+      itemRecord.schema === 'WorkItem/v1' &&
+      itemRecord.id === work.binding.lifecycle_work_id &&
+      kind !== undefined &&
+      intent !== undefined &&
+      typeof itemRecord.project_id === 'string' &&
+      riskFlags !== undefined &&
+      labels !== undefined &&
+      work.binding.project_ids.includes(itemRecord.project_id) &&
       canonicalJsonDigest(item) === work.binding.work_item_digest,
     'retained unissued original selection source differs',
   );
 
   const oldSelection: WorkItemSelection = {
     team: work.binding.team_id,
-    kind: item.canonical_kind as WorkItemSelection['kind'],
-    intent: item.intent as WorkItemSelection['intent'],
-    project: item.project_id,
-    risk_flags: item.risk_flags as string[],
-    labels: item.labels as string[],
+    kind,
+    intent,
+    project: itemRecord.project_id,
+    risk_flags: riskFlags,
+    labels,
   };
 
   requireEngine(isDeepStrictEqual(binding.selection, oldSelection), 'retained unissued original selection differs');
@@ -505,12 +544,14 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       database
         .query('PRAGMA quick_check')
         .all()
-        .every((row) => Object.values(row as Record<string, unknown>)[0] === 'ok'),
+        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
       'retained unissued engine corrupt',
     );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all() as { name: string }[];
+    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
     requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
+      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
+        columns.some((column) => unknownRecord(column) && column.name === name),
+      ),
       'retained unissued snapshot table is missing or malformed',
     );
 
@@ -518,14 +559,17 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
-      .get() as { count: number; bytes: number };
+      .get();
 
     requireEngine(
-      Number.isSafeInteger(stored.count) && stored.count >= 0 && stored.count <= 256,
+      isSessionEngineCensus(stored) && Number.isSafeInteger(stored.count) && stored.count >= 0 && stored.count <= 256,
       'retained unissued engine census exceeds bound',
     );
     requireEngine(
-      Number.isSafeInteger(stored.bytes) && stored.bytes >= 0 && stored.bytes <= 8 * 1024 * 1024,
+      isSessionEngineCensus(stored) &&
+        Number.isSafeInteger(stored.bytes) &&
+        stored.bytes >= 0 &&
+        stored.bytes <= 8 * 1024 * 1024,
       'retained unissued engine census bytes exceed bound',
     );
 
@@ -535,20 +579,29 @@ export function readRetainedUnissuedSessionEngineSnapshot(
           'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
           'FROM mastra_workflow_snapshot',
       )
-      .get() as { invalid: number; bytes: number };
+      .get();
 
-    requireEngine(decoded.invalid === 0, 'retained unissued engine snapshot encoding invalid');
     requireEngine(
-      Number.isSafeInteger(decoded.bytes) && decoded.bytes >= 0 && decoded.bytes <= 8 * 1024 * 1024,
+      isDecodedSessionEngineCensus(decoded) && decoded.invalid === 0,
+      'retained unissued engine snapshot encoding invalid',
+    );
+    requireEngine(
+      isDecodedSessionEngineCensus(decoded) &&
+        Number.isSafeInteger(decoded.bytes) &&
+        decoded.bytes >= 0 &&
+        decoded.bytes <= 8 * 1024 * 1024,
       'retained unissued engine decoded census exceeds bound',
     );
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
-      .all(oldRunId) as { workflow_name: string; run_id: string; snapshot: string }[];
+      .all(oldRunId);
 
     requireEngine(
-      rows.length === 1 && rows[0]!.workflow_name === oldWorkflowId && rows[0]!.run_id === oldRunId,
+      isSessionEngineSnapshotRows(rows) &&
+        rows.length === 1 &&
+        rows[0]!.workflow_name === oldWorkflowId &&
+        rows[0]!.run_id === oldRunId,
       'retained unissued engine identity is missing or ambiguous',
     );
     requireEngine(Buffer.byteLength(rows[0]!.snapshot) <= 8 * 1024 * 1024, 'retained unissued snapshot exceeds bound');
@@ -559,7 +612,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
         persisted.status === 'suspended' &&
         persisted.context &&
         typeof persisted.context === 'object' &&
-        !arrayShape(persisted.context),
+        !isEntrySequence(persisted.context),
       'retained original run is not a suspended snapshot',
     );
 
@@ -646,7 +699,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
 
       requireEngine(
         row?.status === 'success' &&
-          arrayShape(wave.items) &&
+          isEntrySequence(wave.items) &&
           wave.items.length > 0 &&
           isDeepStrictEqual(parsePriorState(row.payload), state),
         'retained unissued completed wave or input differs',
@@ -662,7 +715,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
 
       requireEngine(
         persistedRequests === undefined ||
-          (arrayShape(persistedRequests) &&
+          (isEntrySequence(persistedRequests) &&
             isDeepStrictEqual(persistedRequests.map(parseSessionBridgeRequest), requests)),
         'retained unissued completed request bodies differ from Journal',
       );
@@ -730,7 +783,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     requireEngine(
       paths &&
         typeof paths === 'object' &&
-        !arrayShape(paths) &&
+        !isEntrySequence(paths) &&
         Object.keys(paths).length === 1 &&
         Object.keys(paths)[0] === journal.step_id &&
         unknownArray(suspendedIndexes) &&
@@ -853,10 +906,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   );
 
   const beforeImageText = beforeImageBytes.toString('utf8'),
-    beforeImageValue = JSON.parse(beforeImageText) as Record<string, unknown>;
+    beforeImageValue: unknown = JSON.parse(beforeImageText);
 
   requireEngine(
-    canonicalJson(beforeImageValue) === beforeImageText &&
+    unknownRecord(beforeImageValue) &&
+      canonicalJson(beforeImageValue) === beforeImageText &&
       hasExactKeys(beforeImageValue, 'observations,requests,run_id,status,step_id') &&
       beforeImageValue.run_id === oldRunId &&
       beforeImageValue.status === 'suspended' &&
@@ -912,12 +966,14 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       database
         .query('PRAGMA quick_check')
         .all()
-        .every((row) => Object.values(row as Record<string, unknown>)[0] === 'ok'),
+        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
       'configured continuation engine is corrupt',
     );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all() as { name: string }[];
+    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
     requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
+      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
+        columns.some((column) => unknownRecord(column) && column.name === name),
+      ),
       'configured continuation snapshot table is missing or malformed',
     );
 
@@ -925,10 +981,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       .query(
         'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
       )
-      .get() as { count: number; bytes: number };
+      .get();
 
     requireEngine(
-      Number.isSafeInteger(census.count) &&
+      isSessionEngineCensus(census) &&
+        Number.isSafeInteger(census.count) &&
         census.count >= 0 &&
         census.count <= 256 &&
         Number.isSafeInteger(census.bytes) &&
@@ -943,10 +1000,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
           'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
           'FROM mastra_workflow_snapshot',
       )
-      .get() as { invalid: number; bytes: number };
+      .get();
 
     requireEngine(
-      decoded.invalid === 0 &&
+      isDecodedSessionEngineCensus(decoded) &&
+        decoded.invalid === 0 &&
         Number.isSafeInteger(decoded.bytes) &&
         decoded.bytes >= 0 &&
         decoded.bytes <= 8 * 1024 * 1024,
@@ -955,10 +1013,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
-      .all(oldRunId) as { workflow_name: string; run_id: string; snapshot: string }[];
+      .all(oldRunId);
 
     requireEngine(
-      rows.length === 1 &&
+      isSessionEngineSnapshotRows(rows) &&
+        rows.length === 1 &&
         rows[0]!.workflow_name === action.workflow_id &&
         rows[0]!.run_id === oldRunId &&
         Buffer.byteLength(rows[0]!.snapshot) <= 8 * 1024 * 1024,
@@ -970,7 +1029,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         persisted.runId === oldRunId &&
         persisted.context &&
         typeof persisted.context === 'object' &&
-        !arrayShape(persisted.context),
+        !isEntrySequence(persisted.context),
       'configured continuation original engine snapshot identity differs',
     );
   } catch (error) {
@@ -1367,10 +1426,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       pathIndex >= 0 &&
         paths &&
         typeof paths === 'object' &&
-        !arrayShape(paths) &&
+        !isEntrySequence(paths) &&
         Object.keys(paths).length === 1 &&
         Object.keys(paths)[0] === 'wave-' + frontier.index &&
-        arrayShape(paths['wave-' + frontier.index]) &&
+        isEntrySequence(paths['wave-' + frontier.index]) &&
         isDeepStrictEqual(paths['wave-' + frontier.index], [pathIndex]),
       'configured continuation current suspended path differs',
     );
@@ -1696,13 +1755,16 @@ function readSessionEngineSnapshotInternal(
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
-      .all(runId) as { workflow_name: string; run_id: string; snapshot: string }[];
+      .all(runId);
 
     if (rows.length === 0) return null;
-    requireEngine(rows.length === 1 && rows[0]!.workflow_name === workflowId, 'run identity is ambiguous or foreign');
+    requireEngine(
+      isSessionEngineSnapshotRows(rows) && rows.length === 1 && rows[0]!.workflow_name === workflowId,
+      'run identity is ambiguous or foreign',
+    );
     const persisted = decodeMastraSnapshot(rows[0]!.snapshot);
     requireEngine(
-      persisted && persisted.runId === runId && persisted.context && !arrayShape(persisted.context),
+      persisted && persisted.runId === runId && persisted.context && !isEntrySequence(persisted.context),
       'snapshot identity is invalid',
     );
 
@@ -1825,7 +1887,7 @@ function readSessionEngineSnapshotInternal(
     requireEngine(input.observations.length === 0, 'initial observations are not empty');
 
     const suspended = Object.entries(persisted.context).filter(
-      ([key, step]) => /^wave-\d+$/.test(key) && (step as { status?: string })?.status === 'suspended',
+      ([key, step]) => /^wave-\d+$/.test(key) && unknownRecord(step) && step.status === 'suspended',
     );
 
     const terminal = ['success', 'failed', 'canceled'].includes(persisted.status);
@@ -1835,15 +1897,7 @@ function readSessionEngineSnapshotInternal(
     );
     const step = suspended[0];
 
-    const frontier = step?.[1] as
-      | {
-          status?: unknown;
-          payload?: unknown;
-          suspendPayload?: { requests?: unknown[] };
-          resumePayload?: { observations?: unknown[] };
-          output?: unknown;
-        }
-      | undefined;
+    const frontier = decodeMastraStep(step?.[1]);
 
     const initialBoundarySuspended = !!initial && step?.[0] === 'wave-0' && frontier?.status === 'suspended';
 

@@ -15118,42 +15118,42 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                   message: 'Prepared cutover decision or selector commit is invalid.',
                 });
 
-                const invalidDecisionShape = { ...activationDecision, unexpected: 'reject-extra-field' };
+                const invalidDecisionWithExtraField = { ...activationDecision, unexpected: 'reject-extra-field' };
 
-                const invalidDecisionShapeSha256 = createHash('sha256')
-                  .update(record(invalidDecisionShape))
+                const invalidDecisionWithExtraFieldSha256 = createHash('sha256')
+                  .update(record(invalidDecisionWithExtraField))
                   .digest('hex');
 
-                const invalidShapeSelector = {
+                const selectorForInvalidDecision = {
                   ...selector,
-                  activation_decision_sha256: invalidDecisionShapeSha256,
+                  activation_decision_sha256: invalidDecisionWithExtraFieldSha256,
                 };
 
-                const invalidShapeSelectorSha256 = createHash('sha256')
-                  .update(record(invalidShapeSelector))
+                const selectorForInvalidDecisionSha256 = createHash('sha256')
+                  .update(record(selectorForInvalidDecision))
                   .digest('hex');
 
-                const invalidShapeCommit = {
+                const commitForInvalidDecision = {
                   ...selectorCommit,
-                  activation_decision_sha256: invalidDecisionShapeSha256,
-                  selector_sha256: invalidShapeSelectorSha256,
+                  activation_decision_sha256: invalidDecisionWithExtraFieldSha256,
+                  selector_sha256: selectorForInvalidDecisionSha256,
                 };
 
-                const invalidShapeReleasedLock = {
+                const releasedLockForInvalidDecision = {
                   ...releasedLock,
-                  activation_decision_sha256: invalidDecisionShapeSha256,
+                  activation_decision_sha256: invalidDecisionWithExtraFieldSha256,
                 };
 
-                const invalidShapeMaintenanceRelease = {
+                const maintenanceReleaseForInvalidDecisionLock = {
                   ...release,
-                  lock_sha256: createHash('sha256').update(record(invalidShapeReleasedLock)).digest('hex'),
+                  lock_sha256: createHash('sha256').update(record(releasedLockForInvalidDecision)).digest('hex'),
                 };
 
-                writeFileSync(selectorPath, record(invalidShapeSelector));
-                writeFileSync(activationDecisionPath, record(invalidDecisionShape));
-                writeFileSync(selectorCommitPath, record(invalidShapeCommit));
-                writeFileSync(releasedLockPath, record(invalidShapeReleasedLock));
-                writeFileSync(maintenanceReleasePath, record(invalidShapeMaintenanceRelease));
+                writeFileSync(selectorPath, record(selectorForInvalidDecision));
+                writeFileSync(activationDecisionPath, record(invalidDecisionWithExtraField));
+                writeFileSync(selectorCommitPath, record(commitForInvalidDecision));
+                writeFileSync(releasedLockPath, record(releasedLockForInvalidDecision));
+                writeFileSync(maintenanceReleasePath, record(maintenanceReleaseForInvalidDecisionLock));
                 await expectReadOnlyRefusal({
                   code: 'GAP-VIDA-RUN-SELECTOR-001',
                   message: 'Prepared cutover decision or selector commit is invalid.',

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { scanAdmittedRuntimeImports } from '../bin/forward-candidate-admission.ts';
 import { moduleDirectoryAnchorCalls } from '../bin/module-directory-anchors.ts';
-import { isImportMetaProperty, isNamedIdentifier, moduleUrlResourceShape } from '../bin/module-url-resource-shape.ts';
+import { isImportMetaProperty, isNamedIdentifier, matchModuleRelativeUrl } from '../bin/module-url-resource-shape.ts';
 import {
   hasExactValueImportBinding,
   moduleDeclarationFacts,
@@ -19,17 +19,17 @@ test('module URL shape preserves parsed node identity and exact literal spelling
 
   if (node.type !== 'NewExpression' || node.arguments[1]?.type !== 'MemberExpression')
     throw new Error('Expected parsed URL member fixture.');
-  const resource = moduleUrlResourceShape(node);
+  const resource = matchModuleRelativeUrl(node);
   expect(resource?.node).toBe(node);
   expect(resource?.specifier).toBe('../file%20name.json?raw#fragment');
   // Existing callers admit absent computed flags in internally supplied ASTs.
   expect(Reflect.deleteProperty(node.arguments[1], 'computed')).toBe(true);
-  expect(moduleUrlResourceShape(node)?.node).toBe(node);
+  expect(matchModuleRelativeUrl(node)?.node).toBe(node);
 });
 
 test('module URL shape refuses nonliteral, computed, wrapped and incomplete forms', () => {
-  expect(moduleUrlResourceShape(undefined)).toBeNull();
-  expect(moduleUrlResourceShape(null)).toBeNull();
+  expect(matchModuleRelativeUrl(undefined)).toBeNull();
+  expect(matchModuleRelativeUrl(null)).toBeNull();
 
   for (const source of [
     'URL',
@@ -50,7 +50,7 @@ test('module URL shape refuses nonliteral, computed, wrapped and incomplete form
     "new URL(('../file.json' as string), import.meta.url)",
   ])
     expect(
-      moduleUrlResourceShape(parser.parseExpression(source, { sourceType: 'module', plugins: ['typescript'] })),
+      matchModuleRelativeUrl(parser.parseExpression(source, { sourceType: 'module', plugins: ['typescript'] })),
     ).toBeNull();
 });
 
