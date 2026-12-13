@@ -24,6 +24,7 @@ import {
   workspaceDatabaseFileIdentity,
   withWorkspaceDatabaseClose,
 } from './workspace-database-raw.js';
+import { isRecord as isAdmissionRecord } from '../contracts/forward-controller-values.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
 
@@ -51,10 +52,6 @@ function assertSupportedArguments(root: string, workspaceId: string, readonly?: 
 
 function requireAdmission(value: boolean, message: string): asserts value {
   if (!value) throw new Error('Project storage admission: ' + message);
-}
-
-function isAdmissionRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isThenCarrier(value: unknown): value is { readonly then?: unknown } {

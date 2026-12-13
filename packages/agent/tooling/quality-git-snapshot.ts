@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export const QUALITY_BASELINE_REF = 'b549951';
 export const QUALITY_BASELINE_COMMIT = 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
@@ -222,9 +223,6 @@ type SnapshotInput = {
   budgetCommit: string;
   blobs: unknown[];
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).sort().join(',') === [...keys].sort().join(',');

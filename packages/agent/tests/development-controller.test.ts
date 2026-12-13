@@ -35,6 +35,7 @@ import * as controllerFilesystem from 'node:fs';
 import * as controllerInstall from '../bin/install.ts';
 import { initializeProject } from '../bin/init.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
+import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
@@ -759,9 +760,6 @@ test('qualified development controller preserves Source identity and accepts a s
 
     const verifyValue: unknown = JSON.parse(verifyOutput);
     const inspectValue: unknown = JSON.parse(inspectOutput);
-
-    const isRecordValue = (value: unknown): value is Record<string, unknown> =>
-      typeof value === 'object' && value !== null && !Array.isArray(value);
 
     if (!isRecordValue(verifyValue) || !isRecordValue(inspectValue))
       throw new TypeError('Controller CLI output must be a record.');

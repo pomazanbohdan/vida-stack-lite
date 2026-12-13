@@ -1,5 +1,6 @@
 import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
+import { isRecord as isNonArrayRecord } from '../contracts/forward-controller-values.js';
 
 interface PolicyRuleResult {
   readonly ruleId: string;
@@ -161,10 +162,6 @@ class GovernanceToolError extends Error {
     super(String(result));
     this.name = 'EdictumToolError';
   }
-}
-
-function isNonArrayRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isErrorResult(result: unknown): boolean {

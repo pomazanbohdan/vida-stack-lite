@@ -19,6 +19,7 @@ import {
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { sessionBridgeDatabaseRelativePath } from '../config/project-paths.js';
+import { isRecord as unknownRecord } from '../contracts/forward-controller-values.js';
 import {
   buildSessionBridgeRequest,
   parseSessionBridgeRequest,
@@ -71,10 +72,6 @@ interface UntrustedMastraSnapshot {
   readonly result: unknown;
   readonly context: Record<string, unknown>;
   readonly suspendedPaths: Record<string, unknown>;
-}
-
-function unknownRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function unknownArray(value: unknown): value is unknown[] {

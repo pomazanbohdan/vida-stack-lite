@@ -11,11 +11,9 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import path from 'node:path';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function isOpenFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => number {
   return typeof value === 'function';

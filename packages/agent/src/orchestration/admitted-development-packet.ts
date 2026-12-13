@@ -26,6 +26,7 @@ import {
   type QualifiedRuntimeCodeContinuationReceipt,
 } from './qualified-runtime-code-continuation.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { isRecord as isPacketRecord } from '../contracts/forward-controller-values.js';
 
 const isArrayValue = (value: unknown): boolean => Array.isArray(value);
 
@@ -166,10 +167,6 @@ export type AcceptedSourceContinuation =
   | ConfiguredFrontierRecoveryView
   | InitialSourceContinuationReceipt
   | InitialSourceContinuationLineageView;
-
-function isPacketRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isMastraSessionLedgerState(value: unknown): value is MastraSessionLedgerState {
   return (

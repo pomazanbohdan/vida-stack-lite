@@ -16,11 +16,9 @@ import { pathToFileURL } from 'node:url';
 import { verifyForwardCandidateAdmission } from '../bin/forward-candidate-admission.ts';
 import { preparedFixture } from './helpers/documentation-policy-fixture.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const parseRecord = (text: string): Record<string, unknown> => {
   const value: unknown = JSON.parse(text);
