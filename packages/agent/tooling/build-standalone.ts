@@ -17,6 +17,7 @@ import {
 } from './owned-staging.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { captureStandaloneDependencies } from './standalone-dependency-capture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const targetName = (): string => 'bun-' + process.platform.replace('win32', 'windows') + '-' + process.arch;
 const manifestName = 'manifest.json';
@@ -44,10 +45,6 @@ type BuildPackageManifest = {
 type BuildAsset = { readonly path: string; readonly target: string; readonly bytes: number; readonly sha256: string };
 
 type BuildResult = { readonly manifestPath: string; readonly assets: BuildAsset[] };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function readJsonRecord(bytes: Uint8Array, label: string): Record<string, unknown> {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));

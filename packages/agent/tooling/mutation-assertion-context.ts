@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeFileSync } from 'node:fs';
 import type { InstrumenterContext, MutantCoverage } from '@stryker-mutator/api/core';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export interface MutationBodyState {
   id: number;
@@ -14,10 +15,6 @@ export interface MutationBodyState {
 
 /** One child-run context shared by registered tests and their loader-owned helpers. */
 export const bodyContext = new AsyncLocalStorage<MutationBodyState>();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isStrykerGlobal(value: unknown): value is { __stryker__?: unknown } {
   return typeof value === 'object' && value !== null;

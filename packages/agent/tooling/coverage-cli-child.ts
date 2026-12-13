@@ -15,6 +15,7 @@ import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { installerContour, mutationPartitions } from './mutation-partitions.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type Digest = { path: string; sha256: string };
 
@@ -438,10 +439,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function proofRecord(value: unknown): Record<string, unknown> {

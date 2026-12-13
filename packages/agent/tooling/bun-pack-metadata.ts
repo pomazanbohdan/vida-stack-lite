@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip, createZstdDecompress } from 'node:zlib';
 import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import { entries } from 'tar';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type BunPackFile = { path: string; size: number };
 
@@ -24,10 +25,6 @@ const maxNativeAssetBytes = 240 * 1024 * 1024;
 const maxExpandedBytes = 512 * 1024 * 1024;
 const maxManifestBytes = 1024 * 1024;
 const maxDecompressionRatio = 1000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function canonicalPackagePath(value: string): string {
   if (

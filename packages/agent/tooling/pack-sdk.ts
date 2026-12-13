@@ -32,6 +32,7 @@ import {
   type OwnedDirectoryIdentity,
   type OwnedTempWorkspace,
 } from './owned-staging.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type PackageManifest = Record<string, unknown> & {
   name: string;
@@ -46,10 +47,6 @@ type PackageManifest = Record<string, unknown> & {
 };
 
 type TarModule = typeof import('tar');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`${label} must be a JSON object`);

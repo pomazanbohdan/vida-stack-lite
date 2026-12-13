@@ -1,3 +1,5 @@
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
+
 export type CoverageMetric = 'functions' | 'lines' | 'statements' | 'branches';
 
 interface CoverageMetricData {
@@ -51,10 +53,6 @@ export interface BaselineFunctionEvidence {
     readonly start: CoveragePosition;
     readonly end: CoveragePosition;
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Join the exact Babel body geometry to Istanbul once, preserving every inventory row. */

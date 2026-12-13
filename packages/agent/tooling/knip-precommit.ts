@@ -6,6 +6,7 @@ import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contrac
 import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
 import { createCompilerProject } from './quality-current.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export interface FocusedTestGuard {
   (packageRoot: string, files: readonly string[]): Promise<void> | void;
@@ -22,10 +23,6 @@ interface PackageManifest {
   readonly devDependencies?: Record<string, string>;
   readonly engines?: { readonly bun?: string; readonly node?: string };
   readonly packageManager?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function stringRecordFrom(value: unknown): Record<string, string> | undefined {

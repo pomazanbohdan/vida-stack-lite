@@ -27,6 +27,7 @@ import { maintainedSourceInventory } from './maintained-source-inventory.js';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const nativeCaptureAccess =
   process.platform === 'linux' || process.platform === 'win32'
@@ -2429,10 +2430,6 @@ function functionCounts(functions: AuditFunction[], diagnosticCount: number): Au
     unresolved: functions.filter((row) => row.testStatus === 'unresolved').length,
     diagnostics: diagnosticCount,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isAuditMatrix(value: unknown): value is AuditMatrix {

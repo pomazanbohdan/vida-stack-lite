@@ -93,6 +93,7 @@ import type { FileCoverageData } from 'istanbul-lib-instrument';
 import type { CoverageInputs, InputDigest } from './bun-coverage-evidence.ts';
 import type { FocusedDiagnosticSelection } from './bun-coverage-evidence.ts';
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type DeepReadonly<T> = T extends readonly unknown[]
   ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> }
@@ -1301,10 +1302,6 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   const pinnedBun = await readBunPin(root);
 
   if (process.versions.bun !== pinnedBun) throw new Error(`Unified coverage requires Bun ${pinnedBun}.`);
-
-  function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-  }
 
   function record(value: unknown, description: string): Record<string, unknown> {
     if (!isRecord(value)) reportRejected(`Invalid Istanbul map: ${description}`);

@@ -16,6 +16,7 @@ import { lifecyclePreparationObservationSchema } from '../src/orchestration/fina
 import { readPin } from '../bin/bun.ts';
 import packageMetadata from '../package.json' with { type: 'json' };
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const diagnosticsEnabled = process.env.VIDA_CONTROLLER_DIAGNOSTICS === 'true';
@@ -115,10 +116,6 @@ const expected = (version: import('../src/host-state.ts').StateVersion): string[
   '--expected-digest',
   version.digest,
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isControllerRunPacket(value: unknown): value is ControllerRunPacket {
   if (!isRecord(value) || !isRecord(value.state_version) || !Array.isArray(value.issued_actions)) return false;

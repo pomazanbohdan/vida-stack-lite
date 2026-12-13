@@ -29,6 +29,7 @@ import {
   writeCliCoverageReceipt,
   type CliCoverageContext,
 } from './coverage-cli-child.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type FileCoverageData = import('istanbul-lib-instrument').FileCoverageData;
 
@@ -68,10 +69,6 @@ type RunManifest = {
     };
   }>;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');

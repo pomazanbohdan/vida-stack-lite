@@ -6,6 +6,7 @@ import { validateIstanbulFileCoverage } from './coverage-counters.ts';
 import { canonicalJson, sha256 } from './bun-coverage-evidence.ts';
 import type { InputDigest } from './bun-coverage-evidence.ts';
 import type { CoverageShardPlan } from './coverage-shard-plan.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type CoverageShardRunBinding = {
   schema: 'VidaBunCoverageRun/v3';
@@ -374,10 +375,6 @@ function unknownArray(value: unknown): readonly unknown[] | undefined {
   const entries: readonly unknown[] = value;
 
   return entries;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

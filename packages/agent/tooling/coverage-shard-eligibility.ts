@@ -2,6 +2,7 @@ import { canonicalJson, sha256 } from './bun-coverage-evidence.ts';
 import type { InputDigest } from './bun-coverage-evidence.ts';
 import { planCoverageShards } from './coverage-shard-plan.ts';
 import type { CoverageShardPlan, ReviewedTestResource } from './coverage-shard-plan.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type CoverageReviewScope = {
   source_fingerprint: string;
@@ -54,10 +55,6 @@ const reviewKeys = [
 ];
 
 const digestPattern = /^[0-9a-f]{64}$/u;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).sort().join(',') === keys.join(',');

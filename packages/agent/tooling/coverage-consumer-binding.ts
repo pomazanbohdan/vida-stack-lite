@@ -11,6 +11,7 @@ import {
   materializeMutationTestContext,
   assertMutationTestContext,
 } from './mutation-command-runner.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 /** Derive an owned mutable caller fixture, never select a root from report metadata. */
 export function coverageImageTestContext(
@@ -84,10 +85,6 @@ const configurationPaths = ['.bun-version', 'bunfig.toml', 'package.json', 'bun.
 const configurationPathSet = new Set<string>(configurationPaths);
 const digestPattern = /^[0-9a-f]{64}$/u;
 const consumerBindingKeys = ['repository_root', 'root_identity_sha256', 'source', 'source_digest'] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function validDigest(value: unknown): value is string {
   return typeof value === 'string' && digestPattern.test(value);

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { readQualityInputs, sha256 } from './bun-coverage-evidence.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type ReceiptEntry = { path: string; bytes: number; sha256: string };
 
@@ -20,10 +21,6 @@ const receiptKeys = [
 ];
 
 const isDigest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function parseEntries(value: unknown, label: string): ReceiptEntry[] {
   if (!Array.isArray(value) || value.length > 20_000) throw new Error(`SDK formation ${label} inventory is invalid.`);

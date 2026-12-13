@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { requireCampaignStorage } from './contour-campaign.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type QualityRuntimeRoot = {
   root: string;
@@ -45,10 +46,6 @@ type Input = { files: FileInput[]; data?: DataInput[]; dependency_root: string }
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {

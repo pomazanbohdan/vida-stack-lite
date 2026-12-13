@@ -1,6 +1,7 @@
 import { closeSync, fstatSync } from 'node:fs';
 import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import path from 'node:path';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type InstrumentedSourceDigest = {
   path: string;
@@ -14,10 +15,6 @@ export const maxInstrumentedArtifactsBytes = 256 * 1024 * 1024;
 
 export function instrumentedArtifactPath(sourcePath: string): string {
   return `__coverage_instrumented__/${sourcePath}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isInstrumentedSourceEntry(value: unknown): value is InstrumentedSourceDigest {

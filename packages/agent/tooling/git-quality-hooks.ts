@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { functionInventory as sharedFunctionInventory } from './function-inventory.js';
 import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, isolatedToolEnvironment, prependEnvironmentPath } from './environment-path.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export { rejectFocusedTests };
 
@@ -46,10 +47,6 @@ type CrapFunctionRow = {
 };
 
 type CrapMaxima = { maximum_crap: number; maximum_complexity: number };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function optionalRecord(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;

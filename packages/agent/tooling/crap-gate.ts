@@ -10,6 +10,7 @@ import { validateCoverageReport, validateHistoricalBaselineCoverageReport } from
 import { baselineFunctionEvidenceForSource, exactFullCoverage, validateCoverageLocations } from './coverage-math.js';
 import type { BaselineFunctionEvidence } from './coverage-math.js';
 import { QUALITY_BUDGET_FILE, QUALITY_BASELINE_COMMIT, readQualityGitSnapshot } from './quality-git-snapshot.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type FileCoverageData = import('istanbul-lib-instrument').FileCoverageData;
 
@@ -399,10 +400,6 @@ const scopedBudgetReviews = new Map([
     'scope_review_execution_catalog_task1_structural_20261124',
   ],
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Last registered review wins. Append newer contour reviews after older ones; exact bytes/roles are still validated. */
 export function latestScopedCrapBudgetRef(contour: string, sources: readonly string[], plan: unknown): string | null {

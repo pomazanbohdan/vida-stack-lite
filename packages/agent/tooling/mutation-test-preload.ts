@@ -5,6 +5,7 @@ import { parse } from '@babel/parser';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll } from 'bun:test';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const adapterSource = fileURLToPath(new URL('./mutation-test-adapter.ts', import.meta.url));
 const adapterTemplate = readFileSync(adapterSource, 'utf8');
@@ -26,10 +27,6 @@ if (nativeCliAssertion !== undefined && nativeCliAssertion !== '1')
 
 if (perTestCapture !== undefined && perTestCapture !== '1')
   throw new Error('Mutation per-test capture setting is invalid.');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isMutationAssertionContext(value: unknown): value is typeof import('./mutation-assertion-context.ts') {
   return (
