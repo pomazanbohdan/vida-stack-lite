@@ -52,7 +52,7 @@ function safeRelativePath(value: unknown): value is string {
   );
 }
 
-function validDigest(value: unknown): value is string {
+function validDigest<Value>(value: Value): value is Value & string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
 }
 

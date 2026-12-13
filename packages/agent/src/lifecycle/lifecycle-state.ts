@@ -257,7 +257,7 @@ export class LifecycleStateError extends Error {
   readonly code = 'GAP-LIFECYCLE-STATE-001';
 }
 
-function requireLifecycle(condition: unknown, message: string): asserts condition {
+function requireLifecycle(condition: boolean, message: string): asserts condition {
   if (!condition) throw new LifecycleStateError(message);
 }
 

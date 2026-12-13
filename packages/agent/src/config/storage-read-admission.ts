@@ -49,7 +49,7 @@ function assertSupportedArguments(root: string, workspaceId: string, readonly?: 
   if (safeIntegers !== undefined) requireAdmission(typeof safeIntegers === 'boolean', 'safe integer option is invalid');
 }
 
-function requireAdmission(value: unknown, message: string): asserts value {
+function requireAdmission(value: boolean, message: string): asserts value {
   if (!value) throw new Error('Project storage admission: ' + message);
 }
 
@@ -68,15 +68,7 @@ function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAcc
     requireAdmission(!observation.fileExists(gateRelative + suffix, gateLabel), 'gate sidecar is present: ' + suffix);
 }
 
-function gateIdentity(
-  root: string,
-  checkSidecars = true,
-): {
-  readonly parent: string;
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly size: bigint;
-} {
+function gateIdentity(root: string, checkSidecars = true) {
   const access = requireSafeRepositoryAccess(root);
   const parent = access.directoryIdentity('.vida', gateLabel);
   const stat = lstatSync(path.join(root, gateRelative), { bigint: true });

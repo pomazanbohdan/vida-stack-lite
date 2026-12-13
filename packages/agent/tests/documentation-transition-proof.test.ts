@@ -9,7 +9,6 @@ import { observeAjvCompiles } from './helpers/ajv-compile-observer.ts';
 import { configuredTestContext } from './configured-context.ts';
 import policyTemplate from '../templates/documentation-policy.template.v1.json' with { type: 'json' };
 import * as runtime from '../src/index.ts';
-import type { DocumentationClearInput } from '../src/documentation/clear.ts';
 import {
   parseForwardClearCheckpoint,
   parseForwardPolicyIdentity,
@@ -59,11 +58,7 @@ const policy = { ...policyTemplate, updated_at: '2026-09-29T00:00:00.000Z' };
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { repositoryRoot, config, context } = configuredTestContext();
 
-function forwardCheckpointFixture(): {
-  root: string;
-  input: Omit<DocumentationClearInput, 'phase' | 'baseline' | 'baseline_path'>;
-  cleanup(): void;
-} {
+function forwardCheckpointFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-checkpoint-'));
 
   const write = (relativePath: string, content: string): void => {

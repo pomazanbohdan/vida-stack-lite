@@ -830,7 +830,7 @@ describe('offline native mutation proof reader', () => {
       const contextValue: unknown = JSON.parse(await readFile(path.join(root, closure.contextRef.file), 'utf8'));
 
       if (!isRecord(contextValue)) throw new Error('Synthetic validation context is not an object.');
-      const context: Record<string, unknown> = { ...contextValue, invocation_executable: '../bun' };
+      const context = { ...contextValue, invocation_executable: '../bun' };
       const contextRef = await replaceRecord(root, closure.contextRef.file, context);
       const proofRef = await replaceRecord(root, 'proof.json', { ...closure.proof, validation_context: contextRef });
       await expectRejection(

@@ -51,7 +51,7 @@ async function captureThrown<T>(
   }
 }
 
-function controlledClock(values: readonly number[]): { readonly now: () => number; readonly calls: () => number } {
+function controlledClock(values: readonly number[]) {
   let index = 0;
 
   return {

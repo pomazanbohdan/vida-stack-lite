@@ -144,9 +144,7 @@ export function validateConsumerConfigurationOperation(value: unknown): Consumer
 }
 
 /** Observe only. A valid record conveys no right to resume it. */
-export function inspectConsumerConfigurationOperation(projectRoot: string): {
-  readonly status: 'no_pending' | 'configuration_pending' | 'legacy_initialization_pending' | 'unknown_pending';
-} {
+export function inspectConsumerConfigurationOperation(projectRoot: string) {
   if (
     !path.isAbsolute(projectRoot) ||
     path.resolve(projectRoot) !== projectRoot ||

@@ -4,7 +4,7 @@ import { configuredTestContext } from './configured-context.ts';
 import { runtimeConfigDigest, type WorkItemSelection } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
-import type { AssignmentAttempt, HostStateSnapshot, WorkState } from '../src/host-state.ts';
+import type { AssignmentAttempt, WorkState } from '../src/host-state.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
   buildDevelopmentTaskPacket,
@@ -245,7 +245,7 @@ test('optional packet reference categories still reject malformed entries', () =
     /packet documentation references/,
   );
 
-  const malformedCodeReferences: unknown = { ...packetInput, code_evidence_refs: [null] },
+  const malformedCodeReferences = { ...packetInput, code_evidence_refs: [null] },
     buildPacket: unknown = buildDevelopmentTaskPacket;
 
   if (!isUnknownFunction(buildPacket)) throw new Error('Development task packet builder is unavailable');
@@ -358,14 +358,7 @@ test('rejects foreign action, work, report, stale fingerprint, and inconsistent 
   ).toThrow(/configured stage/);
 });
 
-function completedDevelopmentFixture(): {
-  readonly host: HostStateSnapshot;
-  readonly ledger: MastraSessionLedgerSnapshot;
-  readonly attemptId: string;
-  readonly stageId: string;
-  readonly assignmentIndex: number;
-  readonly developObservation: SessionBridgeObservation;
-} {
+function completedDevelopmentFixture() {
   // Synthetic persisted data for this pure reader test; it is not a Host CAS or authorization receipt.
   const developerWave = workflow.waves.findIndex((wave) => wave.some((stage) => stage.kind === 'develop'));
 

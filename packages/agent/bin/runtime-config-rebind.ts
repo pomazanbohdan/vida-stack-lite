@@ -688,7 +688,7 @@ function assertDeliveryRebindOperation(value: unknown): asserts value is SourceC
   requireRebind(isDeliveryRebindOperation(value), 'delivery operation schema invalid');
 }
 
-function validateSourceCorrection(value: unknown): value is SourceCorrectionArtifactView {
+function validateSourceCorrection<Value>(value: Value): value is Value & SourceCorrectionArtifactView {
   return (
     ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (sourceCorrectionSchema))(value) === true
   );
@@ -974,11 +974,7 @@ function historicalConfiguredContext(
   );
 }
 
-function assertRecoveryReviewVersions(inspected: ReturnType<typeof inspectHistoricalOwnerContext>): {
-  readonly work: RebindStateVersion;
-  readonly ledger: RebindStateVersion;
-  readonly journal: RebindStateVersion;
-} {
+function assertRecoveryReviewVersions(inspected: ReturnType<typeof inspectHistoricalOwnerContext>) {
   requireRebind(
     inspected.owner.version && inspected.workspace.ledger_version && inspected.journal.version,
     'original recovery versions are unavailable',
@@ -1012,7 +1008,7 @@ function assertHistoricalRunInput(
   work: RebindWorkState,
   engineRow: Record<string, unknown>,
   identity: RebindWorkIdentity,
-): { readonly snapshot: RebindMastraRunSnapshot; readonly input: RebindSessionBridgeRunState } {
+) {
   requireRebind(isMastraRunSnapshot(value), 'historical original engine snapshot is malformed');
   const input = parseSessionBridgeRunState(value.context.input);
   assertHistoricalRunIdentity(input, value, state, attempt, work, engineRow);
@@ -1227,7 +1223,7 @@ function originalContextEntryPair(
   entries: readonly unknown[],
   expected: readonly OriginalContextEntry[],
   index: number,
-): { readonly entry: unknown; readonly selected: OriginalContextEntry } {
+) {
   const entry = entries[index],
     selected = expected[index];
 
@@ -1590,19 +1586,7 @@ export function inspectHistoricalOwnerContext(
   identity: import('../src/host-state.ts').WorkIdentity,
   attempt: number,
   originalContexts?: unknown,
-): {
-  config: ReturnType<typeof loadRuntimeConfig>;
-  current: ReturnType<typeof loadRuntimeConfig>;
-  workspace: ReturnType<typeof inspectCliHostWorkspaceDatabase>;
-  owner: ReturnType<typeof inspectCliHostWorkspaceDatabase>['work'][number];
-  journal: ReturnType<typeof inspectCliHostWorkspaceDatabase>['journals'][number];
-  ledgerState: RebindMastraSessionLedgerState;
-  maintenanceGeneration: number;
-  engine_binding: string;
-  baseline_binding: string;
-  receipt_binding: string;
-  runtime_binding: ReturnType<typeof runtimeBinding>;
-} {
+) {
   const originalContextByAction = validateOriginalContextCollection(originalContexts),
     /** @type {Set<string>} */
     usedOriginalContextActions = new Set<string>();
@@ -2711,7 +2695,7 @@ function isReadonlyBookkeepingClaim(
   );
 }
 
-function storedBase64(value: unknown, label: string, maximumBytes: number): { bytes: Buffer; value: unknown } {
+function storedBase64(value: unknown, label: string, maximumBytes: number) {
   requireRebind(
     typeof value === 'string' && value.length > 0 && value.length <= Math.ceil((maximumBytes * 4) / 3) + 4,
     `${label} base64 invalid`,
@@ -3528,7 +3512,7 @@ function readOperation(
   id: string,
   root: string,
   delivery: boolean,
-): { readonly bytes: Buffer; readonly value: RebindOperationView | SourceCorrectionOperationView } {
+) {
   const bytes = access.readBytes(operationPath, 'config rebind operation');
   requireRebind(bytes.length <= 16 * 1024 * 1024, 'operation exceeds bound');
   /** @type {unknown} */
@@ -3730,7 +3714,7 @@ function isValidSourceSnapshotEntry(
   );
 }
 
-function isCanonicalSnapshotPath(value: unknown): value is string {
+function isCanonicalSnapshotPath<Value>(value: Value): value is Value & string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&

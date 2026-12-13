@@ -236,7 +236,7 @@ describe('direct maintained-source completeness', () => {
     }
 
     const arrayWithInheritedHook = [1];
-    const arrayPrototype: object = {};
+    const arrayPrototype = {};
     Object.setPrototypeOf(arrayPrototype, Array.prototype);
     Object.defineProperty(arrayPrototype, 'toJSON', { configurable: true, value: () => ({ pwned: true }) });
     Object.setPrototypeOf(arrayWithInheritedHook, arrayPrototype);

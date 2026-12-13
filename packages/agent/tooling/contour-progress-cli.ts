@@ -76,7 +76,7 @@ function publishSnapshot(output: string, snapshot: ReturnType<typeof mergeContou
 }
 
 /** Repack already admitted observations without scanning or importing producer artifacts. */
-export function repackContourProgressSnapshot(output: string): { attempts: number; report: string } {
+export function repackContourProgressSnapshot(output: string) {
   const snapshot = mergeContourProgress(load(path.join(output, 'CONTOUR-STATUS.json')), []);
 
   return { attempts: snapshot.attempts.length, report: publishSnapshot(output, snapshot) };
@@ -133,7 +133,7 @@ function atomic(file: string, text: string): void {
 }
 
 /** Legacy terminal summaries omitted executed test paths; reuse their captured descriptor, never today's registry as evidence. */
-function withSelections(value: unknown, selections: { file: string; value: unknown }[]): unknown {
+function withSelections(value: unknown, selections: { file: string; value: unknown }[]) {
   if (!isRecord(value) || !Array.isArray(value.partition_source_bindings)) return value;
 
   return {

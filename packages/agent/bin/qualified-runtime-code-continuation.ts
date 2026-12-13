@@ -65,11 +65,7 @@ function requiredOption(values: Record<string, string>, key: string): string {
   return value;
 }
 
-function json(
-  access: SafeRepositoryAccess,
-  ref: string,
-  label: string,
-): { readonly bytes: Buffer; readonly value: unknown } {
+function json(access: SafeRepositoryAccess, ref: string, label: string) {
   const bytes = access.readBytes(ref, label);
   requireContinuation(bytes.length > 0 && bytes.length <= 64 * 1024 * 1024, 'reference size invalid');
   const value: unknown = JSON.parse(bytes.toString('utf8'));
@@ -95,14 +91,7 @@ function systemUpdateOperationId(value: unknown): string {
   return value.operation_id;
 }
 
-function state(
-  store: HostStateStore,
-  identity: WorkIdentity,
-  attempt: number,
-): {
-  readonly host: HostStateSnapshot;
-  readonly journal: ReturnType<HostStateStore['readWorkSessionSnapshot']>['journal'];
-} {
+function state(store: HostStateStore, identity: WorkIdentity, attempt: number) {
   const snapshot = store.readWorkSessionSnapshot(identity, attempt);
 
   return { host: snapshot.host, journal: snapshot.journal };

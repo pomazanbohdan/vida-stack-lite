@@ -355,7 +355,7 @@ let containedPackage: ContainedControllerFixture | undefined;
 let containedPreparationFailed = false;
 let containedPreparationFailure: unknown;
 let candidateBinding: string | undefined;
-const cleanupHookOptions: { timeout: number } = { timeout: 15000 };
+const cleanupHookOptions = { timeout: 15000 };
 let caseBudget: ExecutionBudget | undefined;
 let containedCasesInFlight = 0;
 let deferFixtureCleanup = false;
@@ -2306,7 +2306,7 @@ test(
         { terminalEvidence: { ...c.operation.terminalEvidence, final_message_id: 'invented-final-message' } },
       ]) {
         if ('terminalEvidence' in change) {
-          const malformedRequest: unknown = {
+          const malformedRequest = {
             ...c.operation,
             ...change,
             verifyCurrent: c.verifyCurrent,

@@ -606,7 +606,7 @@ function initializationTemplateValues(
   repository: string,
   selectedProjects: readonly ProjectMapping[],
   createdAt: string,
-): Record<string, string> {
+) {
   const { id: firstProject } = requireEntry(selectedProjects, 0, 'Project mapping');
 
   return {
@@ -651,7 +651,7 @@ function configureRenderedTemplates(
   request?: InitializationRequest,
   executorModel?: string,
   archivedConfig?: AgentRuntimeConfig,
-): { readonly config: AgentRuntimeConfig; readonly validatedConfig: AgentRuntimeConfig } {
+) {
   const configTemplate = requireEntry(rendered, 2, 'Runtime configuration template');
   const templateConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content);
   const expanded = expandProjectSet(templateConfig, selectedProjects);
@@ -1030,14 +1030,7 @@ function preparePendingInitialization(
   packageAccess: SafeRepositoryAccess,
   preparedResume?: ExactPreparedResumeContext,
   productRequest?: InitializationRequest,
-): {
-  pendingBytes: Buffer;
-  intent: RuntimeInitializationReceipt;
-  rawSchema: string;
-  rendered: readonly RenderedTemplate[];
-  existing: { output: string; output_sha256: string }[];
-  existingReceipt: RuntimeInitializationReceipt | null;
-} {
+) {
   const pendingBytes = access.readBytes(pendingReceiptPath, 'pending initialization intent');
   /** @type {unknown} */
   const parsedIntent: unknown = JSON.parse(pendingBytes.toString('utf8'));
@@ -1281,7 +1274,7 @@ function prepareExistingReconciliation(
   selectedProjects: readonly ProjectMapping[],
   packageAccess: SafeRepositoryAccess,
   productRequest?: InitializationRequest,
-): { receipt: RuntimeInitializationReceipt; existing: boolean; evidence: TemplateEvidence[] } {
+) {
   const present = outputs.flatMap(([, output]) =>
     access.fileExists(output, 'existing project integration file') ? [output] : [],
   );
@@ -1480,14 +1473,7 @@ async function publishInitialization(
   };
 }
 
-function prepareNewInitialization(
-  request: InitializationRequest,
-  context: InitializationContext,
-): {
-  existing: ReturnType<typeof existingInitialization>;
-  rendered?: RenderedTemplate[];
-  receipt?: RuntimeInitializationReceipt;
-} {
+function prepareNewInitialization(request: InitializationRequest, context: InitializationContext) {
   const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
 

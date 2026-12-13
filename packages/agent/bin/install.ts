@@ -73,7 +73,7 @@ function directoryChain(directory: string): void {
 }
 
 /** @param {string} root */
-function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
+function snapshot(root: string) {
   const hasher = new Bun.CryptoHasher('sha256');
   const length = Buffer.alloc(8);
 
@@ -198,7 +198,7 @@ function recordInstallOption(
 }
 
 /** @param {readonly string[]} args */
-function collectInstallArguments(args: readonly string[]): { values: InstallValues; check: boolean } {
+function collectInstallArguments(args: readonly string[]) {
   const values = { projects: [] };
   let check = false;
   const argumentsToRead = args.values();
@@ -339,7 +339,7 @@ function installBunProtocol(
   check: boolean,
   init: string[],
   options: InstallOptions,
-): Record<string, unknown> {
+) {
   const pin = readPin(root);
   checkManifest(root, pin);
   const bunVersion = process.versions.bun;
@@ -426,7 +426,7 @@ function checkNodeDependencyEntries(root: string, node: string, manifest: Instal
 }
 
 /** @param {readonly string[]} args @param {InstallOptions} [options] */
-export function install(args: readonly string[], options: InstallOptions = {}): Record<string, unknown> {
+export function install(args: readonly string[], options: InstallOptions = {}) {
   const embedded = standaloneRuntime();
   const root = path.resolve(options.root ?? embedded?.root ?? bundleRoot);
 

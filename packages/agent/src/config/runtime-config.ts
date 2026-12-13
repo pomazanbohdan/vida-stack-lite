@@ -657,7 +657,7 @@ type ConfigValidator = ValidateFunction<AgentRuntimeConfig>;
 
 type JsonSnapshot = null | string | boolean | number | JsonSnapshot[] | { [key: string]: JsonSnapshot };
 
-function isString(value: unknown): value is string {
+function isString<Value>(value: Value): value is Value & string {
   return typeof value === 'string';
 }
 
@@ -2020,11 +2020,7 @@ function readRuntimeConfigSnapshot(
   access: SafeRepositoryAccess | SafeRepositoryObservation,
   cached: CachedConfig | undefined,
   legacyReferences: RuntimeConfigReferenceObservation = access,
-): {
-  readonly config: AgentRuntimeConfig;
-  readonly source: RuntimeConfigurationSource;
-  readonly source_digest: string;
-} {
+) {
   assertConsumerConfigurationInactive(access);
   const projectFiles = cached ? warmProjectFiles(access) : access;
   const selection = selectRuntimeConfigurationSource(access, projectFiles);
@@ -2193,10 +2189,7 @@ function readLegacyRuntimeConfiguration(
   root: string,
   cached: CachedConfig | undefined,
   references: RuntimeConfigReferenceObservation,
-): {
-  readonly source_digest: string;
-  readonly config: AgentRuntimeConfig;
-} {
+) {
   const target = resolveConfigPath(root, CONFIG_FILE, 'runtime config');
   const capture = (view: SafeRepositoryAccess | SafeRepositoryObservation) => view.readBytes(target, 'runtime config');
   const bytes = cached ? readIdleConfigSlot(access, capture) : capture(access);
@@ -2242,10 +2235,7 @@ function readProjectRuntimeConfiguration(
   root: string,
   selection: RuntimeConfigurationSelection,
   cached: CachedConfig | undefined,
-): {
-  readonly source_digest: string;
-  readonly config: AgentRuntimeConfig;
-} {
+) {
   const activationBytes = selection.activation_bytes!;
   const activation = selection.activation!;
 

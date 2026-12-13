@@ -216,7 +216,7 @@ function exactKeys(
     fail(`${label} shape invalid`);
 }
 
-function repositoryRelative(value: unknown): value is string {
+function repositoryRelative<Value>(value: Value): value is Value & string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
@@ -531,12 +531,7 @@ function validateInspection(value: unknown): asserts value is HistoricalTerminal
     fail('inspection fields are invalid');
 }
 
-function receiptInspectionVersions(receipt: HistoricalTerminalSynthesisCaptureResult['receipt']): {
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  expectedMaintenanceGeneration: number;
-} {
+function receiptInspectionVersions(receipt: HistoricalTerminalSynthesisCaptureResult['receipt']) {
   const request = receipt.request;
   const expectedWork = request.expected_work;
   const expectedLedger = request.expected_ledger;
@@ -638,15 +633,15 @@ function originalScopeOperationReference(scopeBytes: Buffer): string {
   return reference;
 }
 
-function validateTerminalBody(
-  bodyValue: unknown,
+function validateTerminalBody<BodyValue>(
+  bodyValue: BodyValue,
   inputValue: unknown,
   reportValue: unknown,
   base: HistoricalTerminalSynthesisCliRequestBase,
   followupRef: string,
   reportBodyValue: unknown,
   canonicalJsonDigest: (value: unknown) => string,
-): asserts bodyValue is SessionBridgeObservation {
+): asserts bodyValue is BodyValue & SessionBridgeObservation {
   const evidence = {
     body: bodyValue,
     input: inputValue,
@@ -723,7 +718,7 @@ function existingReceiptResponse(
   base: HistoricalTerminalSynthesisCliRequestBase,
   inspection: HistoricalTerminalSynthesisInspection,
   verified: HistoricalTerminalSynthesisCaptureResult,
-): Record<string, unknown> {
+) {
   if (mode === 'inspect')
     return {
       schema: 'HistoricalTerminalSynthesisCapture/v1',

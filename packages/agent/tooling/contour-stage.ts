@@ -157,11 +157,7 @@ type StageSelectionCapture = Pick<
 >;
 
 /** Validate the existing cache fixture's direct native refusal and copied Source. */
-export function assertCacheRoutingReceipt(
-  fixtureRoot: string,
-  sourceSha256: string,
-  executable: string,
-): { pid: number } {
+export function assertCacheRoutingReceipt(fixtureRoot: string, sourceSha256: string, executable: string) {
   if (
     !path.isAbsolute(fixtureRoot) ||
     path.resolve(fixtureRoot) !== fixtureRoot ||
@@ -410,12 +406,7 @@ export function assertTrustedFreshDirectories(directories: readonly string[]): v
     if (readdirSync(directory).length !== 0) throw new Error('Trusted writable directories must be fresh and empty.');
 }
 
-function trustedOwnedIdentities(
-  image: QualityExecutionImage,
-  stage: string,
-  output: string,
-  scratch: string,
-): Record<string, string> {
+function trustedOwnedIdentities(image: QualityExecutionImage, stage: string, output: string, scratch: string) {
   const stageRoots = trustedQualityRoots(image, stage);
   trustedQualityRoots(image, output);
   const relative = path.relative(stage, output);
@@ -1012,7 +1003,7 @@ async function main(): Promise<void> {
   };
 
   const diagnostic = (detail: Record<string, unknown>) => {
-    let counters: Record<string, unknown>;
+    let counters;
 
     try {
       counters = contourStageDiagnostic(capturedOutput());

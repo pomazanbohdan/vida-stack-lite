@@ -48,7 +48,7 @@ const requireAdmission: (condition: unknown, message: string) => asserts conditi
   if (!condition) throw Error(`forward candidate admission: ${message}`);
 };
 
-const relative = (value: unknown): value is string =>
+const relative = (value: string): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&
   !value.includes('\\') &&
@@ -72,7 +72,7 @@ function read(root: string, file: string): Buffer {
   return readFileSync(current);
 }
 
-function record(root: string, file: string): { bytes: Buffer; value: JsonRecord } {
+function record(root: string, file: string) {
   const bytes = read(root, file);
   const value: unknown = JSON.parse(bytes.toString('utf8'));
   requireAdmission(isCanonicalRecord(value, bytes), 'durable record shape or encoding differs');
