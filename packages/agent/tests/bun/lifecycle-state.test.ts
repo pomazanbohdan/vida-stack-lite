@@ -651,8 +651,10 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     }
 
     expect(transitionFailure).toBeInstanceOf(LifecycleStateError);
-    expect((transitionFailure as LifecycleStateError).code).toBe('GAP-LIFECYCLE-STATE-001');
-    expect((transitionFailure as LifecycleStateError).message).toBe('illegal lifecycle transition');
+
+    if (!(transitionFailure instanceof LifecycleStateError)) throw new Error('illegal transition was not rejected');
+    expect(transitionFailure.code).toBe('GAP-LIFECYCLE-STATE-001');
+    expect(transitionFailure.message).toBe('illegal lifecycle transition');
     const stale = clone(work);
     stale.lifecycle.config_binding.config_digest = hash('f');
     expect(() => validateLifecycleAggregate(stale)).toThrow('configuration binding');
@@ -711,10 +713,9 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     }
 
     const wrongSchema = initialWork();
-    wrongSchema.lifecycle.references.push({
-      ...reference(wrongSchema, 'decision', 'schema'),
-      schema: 'LifecycleArtifactReference/v2',
-    } as unknown as MutableReference);
+    const wrongSchemaReference = reference(wrongSchema, 'decision', 'schema');
+    Object.assign(wrongSchemaReference, { schema: 'LifecycleArtifactReference/v2' });
+    wrongSchema.lifecycle.references.push(wrongSchemaReference);
     expect(() => validateLifecycleAggregate(wrongSchema)).toThrow('lifecycle reference schema invalid');
 
     const retired = initialWork();
@@ -839,7 +840,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     const cases: readonly [(work: MutableWork) => void, string][] = [
       [
         (work) => {
-          work.lifecycle.schema = 'LifecycleState/v2' as never;
+          Object.assign(work.lifecycle, { schema: 'LifecycleState/v2' });
         },
         'lifecycle schema invalid',
       ],
@@ -851,7 +852,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
       ],
       [
         (work) => {
-          work.lifecycle.phase = 'DONE' as never;
+          Object.assign(work.lifecycle, { phase: 'DONE' });
         },
         'lifecycle phase invalid',
       ],
@@ -918,7 +919,7 @@ describe('current WorkState/v1 lifecycle aggregate', () => {
     }
 
     const nonCanonical = initialWork();
-    nonCanonical.lifecycle.next_action = undefined as never;
+    Object.assign(nonCanonical.lifecycle, { next_action: undefined });
     expect(() => validateLifecycleAggregate(nonCanonical)).toThrow(
       'non-canonical JSON value at $.lifecycle.next_action',
     );

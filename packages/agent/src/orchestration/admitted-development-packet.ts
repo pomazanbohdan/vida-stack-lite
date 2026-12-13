@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import {
@@ -13,6 +13,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import type {
+  DeliveredWorkContinuationReceipt,
   HostStateSnapshot,
   HostStateStore,
   WorkIdentity,
@@ -72,12 +73,8 @@ import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './obs
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
 import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
 
-const Ajv2020Constructor = Ajv2020 as unknown as new (options: { strict: boolean; allErrors: boolean }) => {
-  compile(schema: object): (value: unknown) => boolean;
-};
-
-const validator = new Ajv2020Constructor({ strict: true, allErrors: true });
-const validScope = validator.compile(scopeSchema);
+const validator = new Ajv2020({ strict: true, allErrors: true });
+const validScope = validator.compile<Scope>(scopeSchema);
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 interface Scope {
@@ -172,6 +169,32 @@ export type AcceptedSourceContinuation =
 
 function isPacketRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isMastraSessionLedgerState(value: unknown): value is MastraSessionLedgerState {
+  return (
+    isPacketRecord(value) &&
+    value.schema === 'MastraSessionLedger/v1' &&
+    typeof value.workspace_id === 'string' &&
+    typeof value.work_id === 'string' &&
+    typeof value.attempt === 'number' &&
+    typeof value.run_id === 'string' &&
+    Array.isArray(value.items) &&
+    Array.isArray(value.completed) &&
+    value.completed.every((wave) => isPacketRecord(wave) && Array.isArray(wave.items))
+  );
+}
+
+function requireMastraSessionLedgerState(value: unknown): MastraSessionLedgerState {
+  requirePacket(isMastraSessionLedgerState(value), 'current initial continuation Journal is invalid');
+
+  return value;
+}
+
+function isConfiguredFrontierReceipt(
+  value: DeliveredWorkContinuationReceipt | null | undefined,
+): value is ConfiguredFrontierReceipt {
+  return value !== null && value !== undefined && value.request.action.kind === 'configured_frontier';
 }
 
 function samePacket(left: unknown, right: unknown, digest = canonicalJsonDigest): boolean {
@@ -291,21 +314,23 @@ export function readInitialSourceContinuationLineageView(
   };
 }
 
-function initialFrontierCodeRebindWorkCore(work: WorkState): Record<string, unknown> {
-  const core = { ...work } as unknown as Record<string, unknown>;
-  delete core.revision;
-  const binding = { ...work.binding } as unknown as Record<string, unknown>;
-  delete binding.runtime_code_digest;
-  delete binding.runtime_source_revision;
-  core.binding = binding;
-  const lifecycle = { ...work.lifecycle } as unknown as Record<string, unknown>;
-  delete lifecycle.revision;
-  const configBinding = { ...work.lifecycle.config_binding } as unknown as Record<string, unknown>;
-  delete configBinding.runtime_code_digest;
-  lifecycle.config_binding = configBinding;
-  core.lifecycle = lifecycle;
+function initialFrontierCodeRebindWorkCore(work: WorkState) {
+  const { revision: _workRevision, ...core } = work;
 
-  return core;
+  const {
+    runtime_code_digest: _bindingCodeDigest,
+    runtime_source_revision: _bindingSourceRevision,
+    ...binding
+  } = work.binding;
+
+  const { revision: _lifecycleRevision, ...lifecycle } = work.lifecycle;
+  const { runtime_code_digest: _configCodeDigest, ...configBinding } = work.lifecycle.config_binding;
+
+  return {
+    ...core,
+    binding,
+    lifecycle: { ...lifecycle, config_binding: configBinding },
+  };
 }
 
 function validateInitialSourceFrontierCodeRebindJoin(
@@ -578,7 +603,11 @@ export function validateInitialSourceContinuationLineage(
 
   if (journalValue !== undefined) {
     requirePacket(isPacketRecord(journalValue), 'current initial continuation Journal is invalid');
-    const journal = journalValue as unknown as MastraSessionLedgerState;
+    requirePacket(
+      isMastraSessionLedgerState(journalValue),
+      'current Journal no longer binds the retained run or Source snapshot',
+    );
+    const journal = journalValue;
     const currentItems = [...journal.completed.flatMap((wave) => wave.items), ...journal.items];
     requirePacket(
       journal.schema === 'MastraSessionLedger/v1' &&
@@ -671,7 +700,7 @@ export function acceptedSourceAuthorizationRevision(
         initial.bindingCheckpoint,
       ).prior_work.binding.work_source_revision
     : continuation && 'original' in continuation && 'recovery' in continuation
-      ? acceptedContractSourceRevision(work, { state: journalValue as MastraSessionLedgerState }, continuation)
+      ? acceptedContractSourceRevision(work, { state: requireMastraSessionLedgerState(journalValue) }, continuation)
       : work.binding.work_source_revision;
 
   requirePacket(
@@ -822,7 +851,7 @@ export function correctivePacketEvidence(
       ),
       'writer capture binding has no failed writer action',
     );
-  const snapshot = { state: journal } as MastraSessionLedgerSnapshot;
+  const snapshot = { state: journal };
   const diagnostics: { error_class: string; log_ref: string; message: string }[] = [];
   const failedApproaches: string[] = [];
   const securityConstraints: string[] = [];
@@ -973,8 +1002,8 @@ export function buildAdmittedDevelopmentPacket(
 
   const access = requireSafeRepositoryAccess(root);
   const { scopeBytes, acceptanceBytes } = readAdmittedPacketContracts(access, work, input);
-  const scope = JSON.parse(scopeBytes.toString('utf8')) as Scope;
-  const acceptance = JSON.parse(acceptanceBytes.toString('utf8')) as Acceptance;
+  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
+  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
 
   const identity: WorkIdentity = {
     repository_id: binding.repository_id,
@@ -985,8 +1014,7 @@ export function buildAdmittedDevelopmentPacket(
 
   const continuation = input.sourceStore?.readDeliveredWorkContinuationReceipt?.(identity, ledger.state.attempt);
 
-  const original =
-    continuation?.request.action.kind === 'configured_frontier' ? (continuation as ConfiguredFrontierReceipt) : null;
+  const original = isConfiguredFrontierReceipt(continuation) ? continuation : null;
 
   const recovery = original && input.sourceStore?.readFailedPrewriterRecoveryReceipt?.(identity, ledger.state.attempt);
   const initial = readInitialSourceContinuationLineageView(input.sourceStore ?? {}, identity, ledger.state.attempt);
@@ -1030,19 +1058,22 @@ export function buildAdmittedDevelopmentPacket(
   const originalObserved = original?.prior_journal.completed.flatMap((wave) => wave.items) ?? [];
 
   requirePacket(
-    validScope(scope) &&
-      validAcceptance(acceptance) &&
-      scope.work_id === workItem.id &&
-      scope.scope_id === binding.scope_id &&
-      scope.attribution.thread_id === work.lease.thread_id &&
-      acceptance.scope === scope.scope_id &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-      canonicalJsonDigest(acceptance.ac_ids) === canonicalJsonDigest(scope.ac_ids) &&
-      canonicalJsonDigest(scope.implementation_paths) === canonicalJsonDigest(binding.implementation_paths) &&
-      scope.source_revision === acceptedSourceRevision &&
-      acceptance.source_revision === acceptedSourceRevision,
+    validScope(scopeValue) &&
+      validAcceptance(acceptanceValue) &&
+      scopeValue.work_id === workItem.id &&
+      scopeValue.scope_id === binding.scope_id &&
+      scopeValue.attribution.thread_id === work.lease.thread_id &&
+      acceptanceValue.scope === scopeValue.scope_id &&
+      canonicalJsonDigest(scopeValue.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
+      canonicalJsonDigest(acceptanceValue.ac_ids) === canonicalJsonDigest(scopeValue.ac_ids) &&
+      canonicalJsonDigest(scopeValue.implementation_paths) === canonicalJsonDigest(binding.implementation_paths) &&
+      scopeValue.source_revision === acceptedSourceRevision &&
+      acceptanceValue.source_revision === acceptedSourceRevision,
     'scope, acceptance or thread binding differs from admitted work',
   );
+
+  const scope = scopeValue;
+  const acceptance: Acceptance = acceptanceValue;
 
   const source = input.sourceStore
     ? snapshotAdmittedTaskSources({

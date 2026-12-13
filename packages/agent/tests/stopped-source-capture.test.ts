@@ -83,6 +83,14 @@ function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isJournalVersion(value: unknown): value is { readonly revision: number; readonly digest: string } {
+  return isRecord(value) && typeof value.revision === 'number' && typeof value.digest === 'string';
+}
+
+function isNativeBindingGetter(value: unknown): value is () => Record<string, unknown> {
+  return typeof value === 'function';
+}
+
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
@@ -3901,6 +3909,8 @@ test('completed readonly release denies started and uncertain writer activity', 
 
 type A2bFixture = Awaited<ReturnType<typeof fixture>>;
 
+type A2bSourceStore = NonNullable<Parameters<typeof buildAdmittedDevelopmentPacket>[0]['sourceStore']>;
+
 const writerStageIds = ['develop_task', 'validate_focused', 'test_task'];
 
 function a2bRunArgs(f: A2bFixture): string[] {
@@ -3972,13 +3982,13 @@ function journalBeforeAuthorizeVersion(f: A2bFixture) {
     readFileSync(path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'), 'utf8'),
   );
 
-  if (!isRecord(authority) || !isRecord(authority.journal_version))
+  if (!isRecord(authority) || !isJournalVersion(authority.journal_version))
     throw new Error('Authority journal version missing.');
 
-  return authority.journal_version as { readonly revision: number; readonly digest: string };
+  return authority.journal_version;
 }
 
-function a2bBuildPacket(f: A2bFixture, store: A2bFixture['store'] = f.store) {
+function a2bBuildPacket(f: A2bFixture, store: A2bSourceStore = f.store) {
   const host = completeHost(f.store.readHostStateSnapshot(f.identity));
 
   return buildAdmittedDevelopmentPacket(
@@ -4211,22 +4221,29 @@ test(
       // Missing/foreign receipt denies at that first read, before the file ticket.
       const actionId = required(c.operation.observation, 'Stopped-source observation').action_id;
 
-      const boundStore = {
+      const boundStore: A2bSourceStore = {
         snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
         readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
-      } as unknown as A2bFixture['store'];
+      };
 
       expect(() => a2bBuildPacket(f, boundStore)).toThrow('capture receipt');
       const genuine = f.store.readStoppedSourceCaptureReceipt(f.identity, 1, actionId);
       expect(genuine?.schema).toBe('StoppedSourceCaptureReceipt/v3');
-      const tampered = structuredClone(genuine) as { request: { observation: { agent_id: string } } };
-      tampered.request.observation.agent_id = 'foreign-writer';
+      const genuineReceipt = required(genuine, 'Stopped-source capture receipt');
 
-      const foreign = {
+      const tampered = {
+        ...genuineReceipt,
+        request: {
+          ...genuineReceipt.request,
+          observation: { ...genuineReceipt.request.observation, agent_id: 'foreign-writer' },
+        },
+      };
+
+      const foreign: A2bSourceStore = {
         snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
         readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
         readStoppedSourceCaptureReceipt: () => tampered,
-      } as unknown as A2bFixture['store'];
+      };
 
       expect(() => a2bBuildPacket(f, foreign)).toThrow();
       expect(a2bTicket(f).exclusive_resources).toEqual(['execution:stopped']);
@@ -4248,11 +4265,11 @@ test(
 
         expect(foreignGenuine?.schema).toBe('StoppedSourceCaptureReceipt/v3');
 
-        const genuineForeign = {
+        const genuineForeign: A2bSourceStore = {
           snapshotCurrentTaskSourceSources: f.store.snapshotCurrentTaskSourceSources.bind(f.store),
           readHistoricalCorrectiveSuccessor: f.store.readHistoricalCorrectiveSuccessor.bind(f.store),
           readStoppedSourceCaptureReceipt: () => foreignGenuine,
-        } as unknown as A2bFixture['store'];
+        };
 
         expect(() => a2bBuildPacket(f, genuineForeign)).toThrow('capture receipt binding differs');
       } finally {
@@ -4640,7 +4657,11 @@ test(
 
       const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
         journal = currentJournal(f.ledger, 'stopped', 1),
-        ref = (kind: string, recordId: string, decision: string) => ({
+        ref = (
+          kind: 'correction_authorization' | 'recovery' | 'feedback_consumption',
+          recordId: string,
+          decision: 'approved' | 'fail' | 'accepted',
+        ): (typeof host.work.lifecycle.references)[number] => ({
           schema: 'LifecycleArtifactReference/v1',
           kind,
           artifact_schema:
@@ -4666,7 +4687,7 @@ test(
           disposition: 'current',
         });
 
-      const seeded = {
+      const seeded: typeof host.work = {
         ...host.work,
         revision: host.work.revision + 1,
         lifecycle: {
@@ -4692,7 +4713,7 @@ test(
           expectedLedger: host.ledgerVersion,
           expectedMaintenanceGeneration: host.maintenanceGeneration,
           expectedSessionJournal: { attempt: 1, version: journal.version },
-          nextWork: seeded as typeof host.work,
+          nextWork: seeded,
           nextLedger: { ...host.ledger, revision: host.ledger.revision + 1 },
         }),
       ).toThrow('dedicated Host authorization path');
@@ -4703,11 +4724,11 @@ test(
       // seeded middle, revision-adjusted to the current row) likewise
       // denies through generic CAS; the correction count stays 0.
       const projectedNext = f.store.projectLifecycleTransition(
-          seeded as typeof host.work,
+          seeded,
           host.work.lifecycle.phase,
           'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
         ),
-        projected = {
+        projected: typeof host.work = {
           ...projectedNext,
           revision: host.work.revision + 1,
           lifecycle: { ...projectedNext.lifecycle, revision: host.work.lifecycle.revision + 1 },
@@ -4720,7 +4741,7 @@ test(
           expectedLedger: host.ledgerVersion,
           expectedMaintenanceGeneration: host.maintenanceGeneration,
           expectedSessionJournal: { attempt: 1, version: journal.version },
-          nextWork: projected as typeof host.work,
+          nextWork: projected,
           nextLedger: { ...host.ledger, revision: host.ledger.revision + 1 },
         }),
       ).toThrow('dedicated Host authorization path');
@@ -4955,10 +4976,18 @@ test(
 
       if (replacedBytes === undefined) throw new Error('Expected the authorization artifact to be replaced');
       expect(thrown).toBeInstanceOf(Error);
-      expect((thrown as Error).message).toContain('corrective artifact cleanup incomplete');
-      expect((thrown as Error).message).toContain('correction-1-authorization.json');
-      expect((thrown as Error).cause).toBeInstanceOf(Error);
-      expect(((thrown as Error).cause as Error).message).toBe('corrective artifact retry differs');
+
+      if (!(thrown instanceof Error)) throw new Error('Expected the thrown value to be an Error.');
+
+      expect(thrown.message).toContain('corrective artifact cleanup incomplete');
+      expect(thrown.message).toContain('correction-1-authorization.json');
+      expect(thrown.cause).toBeInstanceOf(Error);
+
+      const cause = thrown.cause;
+
+      if (!(cause instanceof Error)) throw new Error('Expected the thrown cause to be an Error.');
+
+      expect(cause.message).toBe('corrective artifact retry differs');
       expect(readFileSync(authPath)).toEqual(replacedBytes);
       expect(existsSync(recoveryPath)).toBe(false);
       expect(readFileSync(feedbackPath, 'utf8')).toBe('Conflicting bytes published at the artifact path');
@@ -4985,6 +5014,7 @@ test(
       const authPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
         before = f.inspect(),
         realFsync = nodeFs.fsyncSync;
+
       let injected = false;
 
       // Fail the authorization writer's sync, after exclusive create and write:
@@ -5025,6 +5055,7 @@ test(
     try {
       mkdirSync(path.join(root, '.git'));
       mkdirSync(path.join(root, 'probe'));
+
       const access = requireSafeRepositoryAccess(root),
         relative = 'probe/owned.txt',
         absolute = path.join(root, relative),
@@ -5034,6 +5065,7 @@ test(
       expect(access.removeOwnedFile).toBeInstanceOf(Function);
 
       let identity = '';
+
       const returned = access.writeExclusiveOwned!(relative, 'owned bytes\n', 'owned probe', (created) => {
         identity = created;
       });
@@ -5090,6 +5122,7 @@ test(
     try {
       mkdirSync(path.join(root, '.git'));
       mkdirSync(path.join(root, 'probe'));
+
       const access = requireSafeRepositoryAccess(root),
         relative = 'probe/owned.txt',
         absolute = path.join(root, relative);
@@ -5121,10 +5154,12 @@ test(
     try {
       mkdirSync(path.join(root, '.git'));
       mkdirSync(path.join(root, 'probe'));
+
       const access = requireSafeRepositoryAccess(root),
         relative = 'probe/owned.txt',
         absolute = path.join(root, relative),
         realFstat = nodeFs.fstatSync;
+
       let injected = false,
         created = false;
 
@@ -5144,14 +5179,18 @@ test(
       // leak itself: re-observe and remove the created entry beneath the
       // anchored parent, fire no creation callback, and propagate the
       // original observation failure with no file left behind.
-      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(((fd: number, options?: { bigint?: boolean }) => {
+      function fstatSyncProbe(fd: number): nodeFs.Stats;
+      function fstatSyncProbe(fd: number, options: { bigint: true }): nodeFs.BigIntStats;
+      function fstatSyncProbe(fd: number, options?: { bigint?: boolean }): nodeFs.Stats | nodeFs.BigIntStats {
         if (!injected && sameAsTarget(fd)) {
           injected = true;
           throw new Error('injected initial identity observation failure');
         }
 
-        return options === undefined ? realFstat(fd) : realFstat(fd, options as { bigint: true });
-      }) as typeof nodeFs.fstatSync);
+        return options === undefined ? realFstat(fd) : realFstat(fd, options);
+      }
+
+      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(fstatSyncProbe);
 
       try {
         expect(() =>
@@ -5182,14 +5221,17 @@ test(
     try {
       mkdirSync(path.join(root, '.git'));
       mkdirSync(path.join(root, 'probe'));
+
       const access = requireSafeRepositoryAccess(root),
         relative = 'probe/owned.txt',
         absolute = path.join(root, relative),
         movedAbsolute = path.join(root, 'probe', 'moved.txt'),
         realFstat = nodeFs.fstatSync;
+
       let injected = false,
         created = false,
         moved = false;
+
       let targetDev: bigint | undefined, targetIno: bigint | undefined;
 
       const sameAsTarget = (fd: number): boolean => {
@@ -5212,7 +5254,9 @@ test(
       // alone while the object survived untracked. The writer must instead
       // surface the named unresolved effect for the target, with the
       // observation failure as cause, and leave the moved object in place.
-      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(((fd: number, options?: { bigint?: boolean }) => {
+      function fstatSyncProbe(fd: number): nodeFs.Stats;
+      function fstatSyncProbe(fd: number, options: { bigint: true }): nodeFs.BigIntStats;
+      function fstatSyncProbe(fd: number, options?: { bigint?: boolean }): nodeFs.Stats | nodeFs.BigIntStats {
         if (injected && !moved && targetDev !== undefined && targetIno !== undefined) {
           try {
             const stats = realFstat(fd, { bigint: true });
@@ -5237,12 +5281,15 @@ test(
             // Identity capture for the move trigger is best-effort here; the
             // injected throw below is the load-bearing behavior.
           }
+
           injected = true;
           throw new Error('injected initial identity observation failure');
         }
 
-        return options === undefined ? realFstat(fd) : realFstat(fd, options as { bigint: true });
-      }) as typeof nodeFs.fstatSync);
+        return options === undefined ? realFstat(fd) : realFstat(fd, options);
+      }
+
+      const probe = spyOn(nodeFs, 'fstatSync').mockImplementation(fstatSyncProbe);
 
       let thrown: unknown;
 
@@ -5270,13 +5317,16 @@ test(
 
       const chain: unknown[] = [thrown];
 
-      if (thrown instanceof Error) chain.push((thrown as { cause?: unknown }).cause);
+      if (thrown instanceof Error) chain.push(thrown.cause);
+
       if (thrown instanceof AggregateError) {
         for (const entry of thrown.errors) {
           chain.push(entry);
-          if (entry instanceof Error) chain.push((entry as { cause?: unknown }).cause);
+
+          if (entry instanceof Error) chain.push(entry.cause);
         }
       }
+
       const chainText = chain.map((entry) => (entry instanceof Error ? entry.message : String(entry))).join(' | ');
 
       expect(chainText).toContain('injected initial identity observation failure');
@@ -5304,6 +5354,7 @@ test(
     try {
       mkdirSync(path.join(root, '.git'));
       mkdirSync(path.join(root, 'probe'));
+
       const access = requireSafeRepositoryAccess(root),
         relative = 'probe/owned.txt',
         absolute = path.join(root, relative);
@@ -5314,10 +5365,10 @@ test(
       const { createRequire } = await import('node:module');
       const moduleRequire = createRequire(import.meta.url);
       const packageRoot = path.resolve(path.dirname(moduleRequire.resolve('@openclaw/fs-safe')), '..');
-      const native = moduleRequire(path.join(packageRoot, 'dist', 'native.js')) as {
-        getNativeBinding?: () => Record<string, unknown>;
-      };
-      const binding = native.getNativeBinding?.();
+
+      const nativeModule: unknown = moduleRequire(path.join(packageRoot, 'dist', 'native.js'));
+      const getNativeBinding: unknown = isRecord(nativeModule) ? nativeModule.getNativeBinding : undefined;
+      const binding = isNativeBindingGetter(getNativeBinding) ? getNativeBinding() : undefined;
 
       expect(binding).toBeTruthy();
       const original = binding!['rootRemovalUnlink'];
@@ -5387,6 +5438,7 @@ test(
         before = f.inspect(),
         realFsync = nodeFs.fsyncSync,
         realLstat = nodeFs.lstatSync;
+
       let armed = false,
         swapped = false;
 
@@ -5402,7 +5454,12 @@ test(
         return realFsync(fd);
       });
 
-      const lstatProbe = spyOn(nodeFs, 'lstatSync').mockImplementation(((target: unknown, options?: unknown) => {
+      function lstatSyncProbe(target: nodeFs.PathLike): nodeFs.Stats;
+      function lstatSyncProbe(target: nodeFs.PathLike, options: { bigint: true }): nodeFs.BigIntStats;
+      function lstatSyncProbe(
+        target: nodeFs.PathLike,
+        options?: { bigint?: boolean },
+      ): nodeFs.Stats | nodeFs.BigIntStats {
         if (armed && !swapped && target === feedbackPath) {
           swapped = true;
           nodeFs.renameSync(stoppedDir, movedDir);
@@ -5410,8 +5467,10 @@ test(
           writeFileSync(feedbackPath, 'Conflicting bytes published at the artifact path');
         }
 
-        return (realLstat as (...args: unknown[]) => unknown)(target, options);
-      }) as typeof nodeFs.lstatSync);
+        return options === undefined ? realLstat(target) : realLstat(target, options);
+      }
+
+      const lstatProbe = spyOn(nodeFs, 'lstatSync').mockImplementation(lstatSyncProbe);
 
       let thrown: unknown;
 
@@ -5427,12 +5486,20 @@ test(
       expect(armed).toBe(true);
       expect(swapped).toBe(true);
       expect(thrown).toBeInstanceOf(Error);
-      expect((thrown as Error).message).toContain('corrective artifact cleanup incomplete');
-      expect((thrown as Error).message).toContain('correction-1-authorization.json');
-      expect((thrown as Error).message).toContain('correction-1-recovery.json');
-      expect((thrown as Error).message).toContain('parent drift');
-      expect((thrown as Error).cause).toBeInstanceOf(Error);
-      expect(((thrown as Error).cause as Error).message).toBe('corrective artifact retry differs');
+
+      if (!(thrown instanceof Error)) throw new Error('Expected the thrown value to be an Error.');
+
+      expect(thrown.message).toContain('corrective artifact cleanup incomplete');
+      expect(thrown.message).toContain('correction-1-authorization.json');
+      expect(thrown.message).toContain('correction-1-recovery.json');
+      expect(thrown.message).toContain('parent drift');
+      expect(thrown.cause).toBeInstanceOf(Error);
+
+      const cause = thrown.cause;
+
+      if (!(cause instanceof Error)) throw new Error('Expected the thrown cause to be an Error.');
+
+      expect(cause.message).toBe('corrective artifact retry differs');
       expect(existsSync(path.join(movedDir, 'correction-1-authorization.json'))).toBe(true);
       expect(existsSync(path.join(movedDir, 'correction-1-recovery.json'))).toBe(true);
       expect(existsSync(authPath)).toBe(false);
@@ -5620,7 +5687,7 @@ test(
             {
               actor_id: observation.agent_id,
               in_scope_paths: [...hostNow.work.binding.implementation_paths].sort(),
-              changed_paths: [] as string[],
+              changed_paths: [],
             },
           ],
         },

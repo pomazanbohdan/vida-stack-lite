@@ -614,7 +614,7 @@ export function transitionLifecycleState<T extends LifecycleWorkState>(
     assurance,
   };
 
-  const next = freezeJsonValue({ ...work, revision: work.revision + 1, lifecycle: nextLifecycle }) as T;
+  const next = freezeJsonValue({ ...work, revision: work.revision + 1, lifecycle: nextLifecycle });
   validateLifecycleAggregate(next, admissionHistory);
 
   return next;

@@ -46,11 +46,7 @@ import {
   openDatabaseWithStorageAdmission,
 } from './config/storage-read-admission.js';
 import { withWorkspaceDatabaseClose } from './config/workspace-database-raw.js';
-import type {
-  SynthesisObservationCorrectionPlan,
-  MastraSessionLedgerState,
-  MastraLedgerItem,
-} from './orchestration/persistent-session-handoff.js';
+import type { MastraSessionLedgerState, MastraLedgerItem } from './orchestration/persistent-session-handoff.js';
 import { validateWorkState as validateWork } from './contracts/work-state-schema.js';
 import {
   safeHistoricalWorkflowOwnedPath,
@@ -1448,7 +1444,7 @@ function sessionJournalRetainedObservation(observation: SessionBridgeObservation
   if (observation.recovery_reason !== expiredLeaseCompletedReportReason) return observation;
   const { recovery_reason: _recoveryReason, ...retained } = observation;
 
-  return retained as SessionBridgeObservation;
+  return retained;
 }
 
 /** Historical Source success is settled only when the authoritative host retained this exact result. */
@@ -1717,69 +1713,183 @@ export interface MaintenanceReleaseVerifier {
   readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
 }
 
-function validGateVersion(value: unknown): value is StateVersion {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    Object.keys(value).length === 2 &&
-    Number.isSafeInteger((value as StateVersion).revision) &&
-    (value as StateVersion).revision > 0 &&
-    typeof (value as StateVersion).digest === 'string' &&
-    hashPattern.test((value as StateVersion).digest)
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+}
+
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function isActorRecordArray(value: unknown): value is readonly { readonly actor: string }[] {
+  return Array.isArray(value) && value.every((item: unknown) => isObjectRecord(item) && typeof item.actor === 'string');
+}
+
+function recordField(value: unknown, key: string): unknown {
+  return isObjectRecord(value) ? value[key] : undefined;
+}
+
+function checkedWorkStatePayload(payload: string): WorkState {
+  const parsed: unknown = JSON.parse(payload);
+
+  requireState(validateWork(parsed), 'work record must match current WorkState/v1');
+
+  return parsed;
+}
+
+function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot {
+  if (!isObjectRecord(value)) throw new Error('configured-frontier engine snapshot is not an object');
+  const runId: unknown = value.run_id;
+  const status: unknown = value.status;
+  const stepId: unknown = value.step_id;
+  const requests: unknown = value.requests;
+  const observations: unknown = value.observations;
+
+  if (typeof runId !== 'string') throw new Error('configured-frontier engine snapshot run_id is invalid');
+
+  if (
+    status !== 'suspended' &&
+    status !== 'success' &&
+    status !== 'failed' &&
+    status !== 'canceled' &&
+    status !== 'unknown'
+  )
+    throw new Error('configured-frontier engine snapshot status is invalid');
+
+  if (stepId !== null && typeof stepId !== 'string')
+    throw new Error('configured-frontier engine snapshot step_id is invalid');
+
+  if (!Array.isArray(requests)) throw new Error('configured-frontier engine snapshot requests are invalid');
+
+  if (!Array.isArray(observations)) throw new Error('configured-frontier engine snapshot observations are invalid');
+
+  return {
+    run_id: runId,
+
+    status,
+    step_id: stepId,
+    requests: requests.map((request: unknown) => parseSessionBridgeRequest(request)),
+    observations: observations.map((observation: unknown) => parseSessionBridgeObservation(observation)),
+  };
+}
+
+function assertHistoricalTerminalSynthesisCaptureReceipt(
+  value: unknown,
+): asserts value is HistoricalTerminalSynthesisCaptureReceipt {
+  requireState(
+    isPlainRecord(value) &&
+      value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+      typeof value.request_digest === 'string' &&
+      isPlainRecord(value.request) &&
+      isPlainRecord(value.identity) &&
+      typeof value.identity.work_id === 'string' &&
+      typeof value.attempt === 'number' &&
+      typeof value.action_id === 'string' &&
+      typeof value.issue_id === 'string' &&
+      value.terminal_status === 'known_terminal_unaccepted' &&
+      value.task_status === 'unfinished' &&
+      typeof value.body_base64 === 'string' &&
+      typeof value.body_sha256 === 'string' &&
+      typeof value.body_byte_length === 'number' &&
+      isPlainRecord(value.provenance) &&
+      validGateVersion(value.work_version) &&
+      validGateVersion(value.ledger_version) &&
+      validGateVersion(value.journal_version) &&
+      value.rights_granted === false &&
+      value.accepted_result === false &&
+      value.runtime_acceptance === false,
+    'historical synthesis custody receipt differs',
   );
 }
 
-function checkedReconciliationGateBinding(value: unknown): ReconciliationGateBinding {
-  requireState(
-    value !== null && typeof value === 'object' && !Array.isArray(value),
-    'reconciliation gate binding invalid',
-  );
-  const binding = value as ReconciliationGateBinding;
-  requireState(
-    Object.keys(binding).length === 7 &&
-      binding.schema === 'ReconciliationGateBinding/v1' &&
-      /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(binding.operation_id) &&
-      [binding.manifest_digest, binding.request_digest, binding.bindings_digest, binding.closure_digest].every(
-        (digest) => typeof digest === 'string' && hashPattern.test(digest),
-      ) &&
-      Boolean(Array.isArray(binding.work)) &&
-      binding.work.length > 0,
-    'reconciliation gate binding invalid',
-  );
-  const keys = new Set<string>();
+function hasThenFunction(value: unknown): boolean {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  const thenValue: unknown = Reflect.get(value, 'then');
 
-  for (const item of binding.work) {
-    requireState(item !== null && typeof item === 'object' && Object.keys(item).length === 2, 'gate work item invalid');
+  return typeof thenValue === 'function';
+}
+
+function validGateVersion(value: unknown): value is StateVersion {
+  if (value === null || typeof value !== 'object' || Object.keys(value).length !== 2) return false;
+  const revision: unknown = Reflect.get(value, 'revision');
+  const digest: unknown = Reflect.get(value, 'digest');
+
+  return (
+    typeof revision === 'number' &&
+    Number.isSafeInteger(revision) &&
+    revision > 0 &&
+    typeof digest === 'string' &&
+    hashPattern.test(digest)
+  );
+}
+
+function assertReconciliationGateBinding(value: unknown): asserts value is ReconciliationGateBinding {
+  requireState(isObjectRecord(value), 'reconciliation gate binding invalid');
+  const candidate = value;
+  const work: unknown = candidate.work;
+
+  requireState(
+    Object.keys(candidate).length === 7 &&
+      candidate.schema === 'ReconciliationGateBinding/v1' &&
+      typeof candidate.operation_id === 'string' &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(candidate.operation_id) &&
+      [candidate.manifest_digest, candidate.request_digest, candidate.bindings_digest, candidate.closure_digest].every(
+        (digest) => typeof digest === 'string' && hashPattern.test(digest),
+      ),
+    'reconciliation gate binding invalid',
+  );
+  requireState(isUnknownArray(work) && work.length > 0, 'reconciliation gate binding invalid');
+  const keys = new Set<string>();
+  const items = work;
+
+  for (const item of items) {
+    requireState(isObjectRecord(item) && Object.keys(item).length === 2, 'gate work item invalid');
 
     const key = identityKey(item.identity),
-      state = item.version;
+      state: unknown = item.version;
 
     requireState(!keys.has(key), 'reconciliation gate work identity duplicate');
     keys.add(key);
     requireState(validGateVersion(state), 'gate work version invalid');
   }
-
-  return binding;
 }
 
-function checkedReconciliationGate(value: unknown): ReconciliationGate {
-  requireState(value !== null && typeof value === 'object' && !Array.isArray(value), 'reconciliation gate invalid');
-  const gate = value as ReconciliationGate;
+function checkedReconciliationGateBinding(value: unknown): ReconciliationGateBinding {
+  assertReconciliationGateBinding(value);
+
+  return value;
+}
+
+function assertReconciliationGate(value: unknown): asserts value is ReconciliationGate {
+  requireState(isObjectRecord(value), 'reconciliation gate invalid');
+  const gate = value;
+
   checkedReconciliationGateBinding(gate.binding);
   requireState(
     Object.keys(gate).length === 7 &&
       gate.schema === 'ReconciliationGate/v1' &&
+      typeof gate.fencing_token === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(gate.fencing_token) &&
       ((gate.status === 'open' && gate.revision === 1) ||
-        (['restoring', 'closed'].includes(gate.status) && gate.revision === 2) ||
+        (typeof gate.status === 'string' &&
+          (gate.status === 'restoring' || gate.status === 'closed') &&
+          gate.revision === 2) ||
         (gate.status === 'restored' && gate.revision === 3)) &&
       (gate.status === 'closed'
         ? validGateVersion(gate.closed_work_version) && validGateVersion(gate.closed_ledger_version)
         : gate.closed_work_version === null && gate.closed_ledger_version === null),
     'reconciliation gate state invalid',
   );
+}
 
-  return gate;
+function checkedReconciliationGate(value: unknown): ReconciliationGate {
+  assertReconciliationGate(value);
+
+  return value;
 }
 
 export class HostStateError extends Error {
@@ -1921,10 +2031,7 @@ function assertHistoricalContinuationJournal(
 }
 
 function synchronousProof<T>(result: T, message: string): T {
-  if (
-    ((typeof result === 'object' && result !== null) || typeof result === 'function') &&
-    typeof (result as { then?: unknown }).then === 'function'
-  ) {
+  if (((typeof result === 'object' && result !== null) || typeof result === 'function') && hasThenFunction(result)) {
     void Promise.resolve(result).catch(() => {
       /* the thenable is rejected as invalid below; draining avoids an unhandled rejection from the discarded result */ return undefined;
     });
@@ -1945,12 +2052,9 @@ function parseStoredRecord(payload: string, label: string): Record<string, unkno
   return value;
 }
 
-export function assertCodexDesktopAdapterContract(value: unknown): CodexDesktopAdapterContract {
-  requireState(
-    value !== null && typeof value === 'object' && !Array.isArray(value),
-    'Desktop adapter contract invalid',
-  );
-  const candidate = value as Record<string, unknown>;
+function assertCodexDesktopAdapterContractValue(value: unknown): asserts value is CodexDesktopAdapterContract {
+  requireState(isObjectRecord(value), 'Desktop adapter contract invalid');
+  const candidate = value;
 
   const required = [
     'schema',
@@ -1998,13 +2102,18 @@ export function assertCodexDesktopAdapterContract(value: unknown): CodexDesktopA
       ].every((item) => typeof item === 'string' && hashPattern.test(item)),
     'Desktop adapter identity or digest binding invalid',
   );
-  repositoryRootIdentity(candidate.repository_root as string);
-  requireHostGovernanceCapability(candidate.host_capability as HostGovernanceCapability);
-  requireState(
-    candidate.services !== null && typeof candidate.services === 'object' && !Array.isArray(candidate.services),
-    'Desktop adapter services invalid',
-  );
-  const services = candidate.services as Record<string, unknown>;
+  const repositoryRoot: unknown = candidate.repository_root;
+
+  requireState(typeof repositoryRoot === 'string', 'Desktop adapter identity or digest binding invalid');
+  repositoryRootIdentity(repositoryRoot);
+  const capabilityValue: unknown = candidate.host_capability;
+  const capabilityResult: unknown = Reflect.apply(requireHostGovernanceCapability, undefined, [capabilityValue]);
+
+  requireState(capabilityResult === undefined, 'host governance requires an opaque SQLite capability');
+  const servicesValue: unknown = candidate.services;
+
+  requireState(isObjectRecord(servicesValue), 'Desktop adapter services invalid');
+  const services = servicesValue;
   const serviceKeys = ['runtime_revision', 'resolve_identity', 'verify_approval', 'cas_writer', 'workflow_attempts'];
   requireState(
     Object.keys(services).length === serviceKeys.length &&
@@ -2012,20 +2121,22 @@ export function assertCodexDesktopAdapterContract(value: unknown): CodexDesktopA
       serviceKeys.slice(0, 4).every((key) => typeof services[key] === 'function'),
     'Desktop adapter service closure invalid',
   );
-  const attempts = services.workflow_attempts;
-  requireState(
-    attempts !== null && typeof attempts === 'object' && !Array.isArray(attempts),
-    'Desktop workflow service invalid',
-  );
-  const attemptServices = attempts as Record<string, unknown>;
+  const attempts: unknown = services.workflow_attempts;
+
+  requireState(isObjectRecord(attempts), 'Desktop workflow service invalid');
+  const attemptServices = attempts;
   const attemptKeys = ['claimWorkflowAssignment', 'completeWorkflowAttempt', 'markWorkflowAttemptUncertain'];
   requireState(
     Object.keys(attemptServices).length === attemptKeys.length &&
       attemptKeys.every((key) => typeof attemptServices[key] === 'function'),
     'Desktop workflow service closure invalid',
   );
+}
 
-  return value as CodexDesktopAdapterContract;
+export function assertCodexDesktopAdapterContract(value: unknown): CodexDesktopAdapterContract {
+  assertCodexDesktopAdapterContractValue(value);
+
+  return value;
 }
 
 function repositoryRootIdentity(root: string): string {
@@ -2042,50 +2153,64 @@ const maxTaskSourceProjectionPayloadBytes = 64 * 1024 * 1024;
 const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function checkedMaintenanceBinding(value: unknown): MaintenanceFenceBinding {
-  requireState(value !== null && typeof value === 'object' && !Array.isArray(value), 'maintenance binding invalid');
-  const binding = value as MaintenanceFenceBinding;
+function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceFenceBinding {
+  requireState(isObjectRecord(value), 'maintenance binding invalid');
+  const candidate = value;
+  const projectIds: unknown = candidate.project_ids;
+
   requireState(
-    Object.keys(binding).length === 8 &&
-      binding.schema === 'MaintenanceFenceBinding/v1' &&
-      Array.isArray(binding.project_ids) &&
-      binding.project_ids.length > 0 &&
-      binding.project_ids.every((id) => typeof id === 'string' && maintenanceIdPattern.test(id)) &&
-      binding.project_ids.every((id, index) => index === 0 || binding.project_ids[index - 1]! < id) &&
-      maintenanceIdPattern.test(binding.operation_id) &&
+    Object.keys(candidate).length === 8 &&
+      candidate.schema === 'MaintenanceFenceBinding/v1' &&
+      isStringArray(projectIds) &&
+      projectIds.length > 0 &&
+      projectIds.every((id) => maintenanceIdPattern.test(id)) &&
+      projectIds.every((id, index) => index === 0 || projectIds[index - 1]! < id) &&
+      typeof candidate.operation_id === 'string' &&
+      maintenanceIdPattern.test(candidate.operation_id) &&
       [
-        binding.manifest_digest,
-        binding.request_digest,
-        binding.bindings_digest,
-        binding.closure_digest,
-        binding.bundle_digest,
+        candidate.manifest_digest,
+        candidate.request_digest,
+        candidate.bindings_digest,
+        candidate.closure_digest,
+        candidate.bundle_digest,
       ].every((digest) => typeof digest === 'string' && hashPattern.test(digest)),
     'maintenance binding invalid',
   );
-
-  return binding;
 }
 
-export function checkedMaintenanceFence(value: unknown): MaintenanceFence {
-  requireState(value !== null && typeof value === 'object' && !Array.isArray(value), 'maintenance fence invalid');
-  const fence = value as MaintenanceFence;
+function checkedMaintenanceBinding(value: unknown): MaintenanceFenceBinding {
+  assertMaintenanceBinding(value);
+
+  return value;
+}
+
+function assertMaintenanceFence(value: unknown): asserts value is MaintenanceFence {
+  requireState(isObjectRecord(value), 'maintenance fence invalid');
+  const fence = value;
+
   checkedMaintenanceBinding(fence.binding);
   requireState(
     Object.keys(fence).length === 7 &&
       fence.schema === 'MaintenanceFence/v1' &&
       typeof fence.workspace_id === 'string' &&
       hashPattern.test(fence.workspace_id) &&
+      typeof fence.revision === 'number' &&
       Number.isSafeInteger(fence.revision) &&
       fence.revision > 0 &&
+      typeof fence.generation === 'number' &&
       Number.isSafeInteger(fence.generation) &&
       fence.generation > 0 &&
-      ['held', 'released'].includes(fence.status) &&
+      (fence.status === 'held' || fence.status === 'released') &&
       typeof fence.token_digest === 'string' &&
       hashPattern.test(fence.token_digest),
     'maintenance fence invalid',
   );
+}
 
-  return fence;
+export function checkedMaintenanceFence(value: unknown): MaintenanceFence {
+  assertMaintenanceFence(value);
+
+  return value;
 }
 
 function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string {
@@ -2101,10 +2226,24 @@ function frozenSnapshotFromJson(payload: string): unknown {
   return freezeJsonValue(JSON.parse(payload));
 }
 
+function assertCanonicalJsonEqual<T>(expected: T, value: unknown): asserts value is T {
+  requireState(canonicalJson(value) === canonicalJson(expected), 'snapshot JSON round trip differs');
+}
+
+function assertEncodedJsonEqual<T>(expected: T, value: unknown, encode: (input: T) => string): asserts value is T {
+  const encodedExpected = encode(expected);
+  const encodedValue: unknown = Reflect.apply(encode, undefined, [value]);
+
+  requireState(typeof encodedValue === 'string' && encodedValue === encodedExpected, 'snapshot encoded JSON differs');
+}
+
 function snapshot<T>(value: T): T {
   assertCanonicalJsonValue(value, '$');
+  const parsed: unknown = frozenSnapshotFromJson(JSON.stringify(value));
 
-  return frozenSnapshotFromJson(JSON.stringify(value)) as T;
+  assertCanonicalJsonEqual(value, parsed);
+
+  return parsed;
 }
 
 function stateRecord(kind: string, value: unknown): { payload: string; digest: string } {
@@ -2121,11 +2260,20 @@ function stateValues(kind: string, value: unknown): readonly [string, string] {
 }
 
 function snapshotLedger(value: unknown): CoordinationLedger {
-  return frozenSnapshotFromJson(coordinationLedgerJson(value)) as CoordinationLedger;
+  const parsed: unknown = frozenSnapshotFromJson(coordinationLedgerJson(value));
+  const result = validateCoordinationLedgerV1(parsed, {});
+
+  requireState(result.ok, result.issues[0]?.message ?? 'ledger record must match current CoordinationLedger/v1');
+
+  return snapshot(result.ledger);
 }
 
 function snapshotEncoded<T>(value: T, encode: (value: T) => string): T {
-  return frozenSnapshotFromJson(encode(value)) as T;
+  const parsed: unknown = frozenSnapshotFromJson(encode(value));
+
+  assertEncodedJsonEqual(value, parsed, encode);
+
+  return parsed;
 }
 
 function unpreparedRecoveryJson(value: unknown): string {
@@ -2141,6 +2289,25 @@ function sourceCaptureRequestJson(value: unknown, depth = 0): string {
     ['candidateSnapshot', 'attributions', 'terminalEvidence', 'nativeReadResult'].includes(key)
       ? coordinationComponentJson(child, at)
       : canonicalJsonAtDepth(child, at),
+  );
+}
+
+function assertStoppedSourceCaptureReceiptRecord(value: unknown): asserts value is StoppedSourceCaptureReceiptRecord {
+  requireState(
+    isPlainRecord(value) &&
+      typeof value.schema === 'string' &&
+      typeof value.request_digest === 'string' &&
+      isPlainRecord(value.request) &&
+      isPlainRecord(value.request.observation) &&
+      isPlainRecord(value.original_work) &&
+      isPlainRecord(value.original_journal) &&
+      isPlainRecord(value.terminal_receipt) &&
+      isPlainRecord(value.terminal_receipt.attempt) &&
+      typeof value.terminal_receipt.attempt.result_digest === 'string' &&
+      isPlainRecord(value.captured_journal_version) &&
+      typeof value.captured_journal_version.revision === 'number' &&
+      typeof value.captured_journal_version.digest === 'string',
+    'stopped-source capture receipt digest differs; history remains retained and fenced',
   );
 }
 
@@ -2172,15 +2339,20 @@ function sourceCaptureRecord(value: unknown): { payload: string; digest: string 
 }
 
 function snapshotHostComponents<T>(value: T): T {
-  const payload = canonicalJsonComponents(value, 0, (child, depth, key) => {
-    if ((key === 'ledger' || key === 'nextLedger') && child !== null) return coordinationLedgerJson(child, depth);
+  const encode = (input: T): string =>
+    canonicalJsonComponents(input, 0, (child, depth, key) => {
+      if ((key === 'ledger' || key === 'nextLedger') && child !== null) return coordinationLedgerJson(child, depth);
 
-    if (key === 'runtimeCodeContinuations') return qualifiedRuntimeCodeHistoryJson(child, depth);
+      if (key === 'runtimeCodeContinuations') return qualifiedRuntimeCodeHistoryJson(child, depth);
 
-    return canonicalJsonAtDepth(child, depth);
-  });
+      return canonicalJsonAtDepth(child, depth);
+    });
 
-  return frozenSnapshotFromJson(payload) as T;
+  const parsed: unknown = frozenSnapshotFromJson(encode(value));
+
+  assertEncodedJsonEqual(value, parsed, encode);
+
+  return parsed;
 }
 
 function unique(values: readonly string[], label: string): void {
@@ -2285,9 +2457,9 @@ function taskSourceProjectionRows(
   workspaceId: string,
   requireProjection = true,
 ): TaskSourceWorkProjectionRow[] {
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-  }[];
+  const columns = database
+    .query<{ name: string }, []>('PRAGMA table_info(agent_host_task_source_binding_operation)')
+    .all();
 
   const hasProjection = columns.some((column) => column.name === 'work_id');
   requireState(!requireProjection || hasProjection, 'task source work projection column is missing');
@@ -2333,14 +2505,21 @@ function taskSourceProjectionRow(
     'raw_payload_bytes',
   ];
 
-  const row = decodeHostOwnedSqlPayloadRow(database, input, expected, 'agent_host_task_source_binding_operation'),
-    operation = row.value as Record<string, unknown>,
+  const row = decodeHostOwnedSqlPayloadRow(database, input, expected, 'agent_host_task_source_binding_operation');
+  const operationValue: unknown = row.value;
+
+  requireState(isObjectRecord(operationValue), 'task source projection operation checksum differs');
+
+  const operation = operationValue,
     request = validateTaskSourceBindingRequest(operation.request);
 
   requireState(row.digest === canonicalJsonDigest(operation), 'task source projection operation checksum differs');
+
   assertTaskSourceProjectionOperation(row, operation, request, hasProjection);
+  const rawPayloadBytes: unknown = row.raw_payload_bytes;
+
   requireState(
-    row.raw_payload_bytes instanceof Uint8Array && row.raw_payload_bytes.byteLength <= MAX_CANONICAL_BYTES,
+    rawPayloadBytes instanceof Uint8Array && rawPayloadBytes.byteLength <= MAX_CANONICAL_BYTES,
     'task source projection payload byte bound differs',
   );
 
@@ -2351,7 +2530,7 @@ function taskSourceProjectionRow(
     request_id: String(row.request_id),
     request_digest: String(row.request_digest),
     work_id: request.work_id,
-    payload_bytes: (row.raw_payload_bytes as Uint8Array).byteLength,
+    payload_bytes: rawPayloadBytes.byteLength,
   };
 }
 
@@ -2398,21 +2577,26 @@ function canonicalTaskSourceProjectionIndexKey(
 }
 
 function assertTaskSourceWorkProjectionIndex(database: Database): void {
-  const indexes = database.query('PRAGMA index_list(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-    unique: number | bigint;
-    partial: number | bigint;
-  }[];
+  const indexes = database
+    .query<{ name: string; unique: number | bigint; partial: number | bigint }, []>(
+      'PRAGMA index_list(agent_host_task_source_binding_operation)',
+    )
+    .all();
 
   const index = indexes.find((entry) => entry.name === 'agent_host_task_source_binding_operation_work');
 
-  const columns = database.query('PRAGMA index_xinfo(agent_host_task_source_binding_operation_work)').all() as {
-    seqno: number | bigint;
-    name: string | null;
-    desc: number | bigint;
-    coll: string;
-    key: number | bigint;
-  }[];
+  const columns = database
+    .query<
+      {
+        seqno: number | bigint;
+        name: string | null;
+        desc: number | bigint;
+        coll: string;
+        key: number | bigint;
+      },
+      []
+    >('PRAGMA index_xinfo(agent_host_task_source_binding_operation_work)')
+    .all();
 
   const keys = columns.filter((column) => BigInt(column.key) === 1n);
   requireState(
@@ -2427,12 +2611,11 @@ function assertTaskSourceWorkProjectionIndex(database: Database): void {
 }
 
 function assertTaskSourceOperationTableShape(database: Database, hasProjection: boolean): void {
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-    type: string;
-    notnull: number | bigint;
-    pk: number | bigint;
-  }[];
+  const columns = database
+    .query<{ name: string; type: string; notnull: number | bigint; pk: number | bigint }, []>(
+      'PRAGMA table_info(agent_host_task_source_binding_operation)',
+    )
+    .all();
 
   const expected = [
     'workspace_id',
@@ -2464,11 +2647,11 @@ function assertTaskSourceOperationTableShape(database: Database, hasProjection: 
 }
 
 function assertTaskSourceRequestUniqueness(database: Database): void {
-  const indexes = database.query('PRAGMA index_list(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-    unique: number | bigint;
-    partial: number | bigint;
-  }[];
+  const indexes = database
+    .query<{ name: string; unique: number | bigint; partial: number | bigint }, []>(
+      'PRAGMA index_list(agent_host_task_source_binding_operation)',
+    )
+    .all();
 
   let found = false;
 
@@ -2476,10 +2659,7 @@ function assertTaskSourceRequestUniqueness(database: Database): void {
     if (BigInt(index.unique) !== 1n || BigInt(index.partial) !== 0n) continue;
 
     const name = index.name.replaceAll('"', '""'),
-      columns = database.query(`PRAGMA index_info("${name}")`).all() as {
-        seqno: number | bigint;
-        name: string;
-      }[];
+      columns = database.query<{ seqno: number | bigint; name: string }, []>(`PRAGMA index_info("${name}")`).all();
 
     if (
       columns.length === 2 &&
@@ -2495,9 +2675,9 @@ function assertTaskSourceRequestUniqueness(database: Database): void {
 }
 
 function assertTaskSourceWorkProjectionReady(database: Database): void {
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-  }[];
+  const columns = database
+    .query<{ name: string }, []>('PRAGMA table_info(agent_host_task_source_binding_operation)')
+    .all();
 
   requireState(
     columns.some((column) => column.name === 'work_id'),
@@ -2517,9 +2697,9 @@ function ensureTaskSourceOperationPreparationSchema(database: Database): boolean
       'CREATE TABLE agent_host_task_source_binding_operation (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,request_id TEXT NOT NULL,request_digest TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id),UNIQUE(workspace_id,request_id))',
     );
 
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-    name: string;
-  }[];
+  const columns = database
+    .query<{ name: string }, []>('PRAGMA table_info(agent_host_task_source_binding_operation)')
+    .all();
 
   const hasProjection = columns.some((column) => column.name === 'work_id');
 
@@ -2547,6 +2727,13 @@ function insertTaskSourceBindingOperation(
         'INSERT INTO agent_host_task_source_binding_operation (workspace_id,operation_id,request_id,request_digest,revision,payload,digest) VALUES(?,?,?,?,?,?,?)',
       );
 
+  const revision: unknown = operation.revision;
+
+  requireState(
+    typeof revision === 'number' && Number.isSafeInteger(revision),
+    'task source operation revision invalid',
+  );
+
   if (hasProjection)
     insert.run(
       workspaceId,
@@ -2554,7 +2741,7 @@ function insertTaskSourceBindingOperation(
       request.request_id,
       requestDigest,
       request.work_id,
-      operation.revision as number,
+      revision,
       payload,
       operationDigest,
     );
@@ -2564,7 +2751,7 @@ function insertTaskSourceBindingOperation(
       request.operation_id,
       request.request_id,
       requestDigest,
-      operation.revision as number,
+      revision,
       payload,
       operationDigest,
     );
@@ -2616,26 +2803,28 @@ function taskSourceProjectionRepairRecord(
 
 function taskSourceProjectionRepairRow(database: Database, workspaceId: string, operationId: string) {
   return database
-    .query(
+    .query<
+      {
+        maintenance_generation: number;
+        maintenance_revision: number;
+        identity_digest: string;
+        rows_digest: string;
+        payload: string;
+        digest: string;
+      },
+      [string, string]
+    >(
       'SELECT maintenance_generation,maintenance_revision,identity_digest,rows_digest,payload,digest FROM agent_host_task_source_projection_repair WHERE workspace_id=? AND operation_id=?',
     )
-    .get(workspaceId, operationId) as {
-    maintenance_generation: number;
-    maintenance_revision: number;
-    identity_digest: string;
-    rows_digest: string;
-    payload: string;
-    digest: string;
-  } | null;
+    .get(workspaceId, operationId);
 }
 
 function assertTaskSourceProjectionRepairTableShape(database: Database): void {
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_projection_repair)').all() as {
-    name: string;
-    type: string;
-    notnull: number;
-    pk: number;
-  }[];
+  const columns = database
+    .query<{ name: string; type: string; notnull: number; pk: number }, []>(
+      'PRAGMA table_info(agent_host_task_source_projection_repair)',
+    )
+    .all();
 
   const expected: readonly (readonly [string, string, number])[] = [
     ['workspace_id', 'TEXT', 1],
@@ -2729,20 +2918,18 @@ function saveTaskSourceProjectionRepair(
   payload: string,
   digest: string,
 ): void {
+  const identityDigest: unknown = value.identity_digest;
+  const rowsDigest: unknown = value.rows_digest;
+
+  requireState(
+    typeof identityDigest === 'string' && typeof rowsDigest === 'string',
+    'task source projection repair digest invalid',
+  );
   database
     .query(
       'INSERT INTO agent_host_task_source_projection_repair (workspace_id,operation_id,maintenance_generation,maintenance_revision,identity_digest,rows_digest,payload,digest) VALUES(?,?,?,?,?,?,?,?)',
     )
-    .run(
-      workspaceId,
-      operationId,
-      fence.generation,
-      fence.revision,
-      value.identity_digest as string,
-      value.rows_digest as string,
-      payload,
-      digest,
-    );
+    .run(workspaceId, operationId, fence.generation, fence.revision, identityDigest, rowsDigest, payload, digest);
 }
 
 function repairTaskSourceWorkProjection(
@@ -2760,9 +2947,9 @@ function repairTaskSourceWorkProjection(
       'CREATE TABLE agent_host_task_source_binding_operation (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,request_id TEXT NOT NULL,request_digest TEXT NOT NULL,work_id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id),UNIQUE(workspace_id,request_id))',
     );
 
-  const columns = database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-      name: string;
-    }[],
+  const columns = database
+      .query<{ name: string }, []>('PRAGMA table_info(agent_host_task_source_binding_operation)')
+      .all(),
     hasProjection = columns.some((column) => column.name === 'work_id'),
     before = taskSourceProjectionRows(database, workspaceId, false);
 
@@ -2834,13 +3021,46 @@ function decodeHostOwnedSqlPayloadRowOrNull(
   return input === null ? null : decodeHostOwnedSqlPayloadRow(database, input, expected, table);
 }
 
+function assertTaskSourceActionRow(
+  value: Record<string, unknown> & { readonly value: unknown },
+): asserts value is Record<string, unknown> & TaskSourceActionRow {
+  requireState(
+    typeof value.operation_id === 'string' &&
+      typeof value.request_id === 'string' &&
+      typeof value.revision === 'number' &&
+      Number.isSafeInteger(value.revision) &&
+      typeof value.payload === 'string' &&
+      typeof value.digest === 'string',
+    'task source action row integrity differs',
+  );
+}
+
+function assertTaskSourceOperationRow(
+  value: Record<string, unknown> & { readonly value: unknown },
+): asserts value is Record<string, unknown> & TaskSourceOperationRow {
+  requireState(
+    typeof value.operation_id === 'string' &&
+      typeof value.revision === 'number' &&
+      Number.isSafeInteger(value.revision) &&
+      typeof value.payload === 'string' &&
+      typeof value.digest === 'string' &&
+      typeof value.request_id === 'string' &&
+      typeof value.request_digest === 'string',
+    'task source operation row integrity differs',
+  );
+}
+
 function decodeTaskSourceActionRow(database: Database, input: unknown): TaskSourceActionRow {
-  return decodeHostOwnedSqlPayloadRow(
+  const row = decodeHostOwnedSqlPayloadRow(
     database,
     input,
     ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
     'agent_host_task_source_binding_action',
-  ) as unknown as TaskSourceActionRow;
+  );
+
+  assertTaskSourceActionRow(row);
+
+  return row;
 }
 
 function readTaskSourceOperations(database: Database, workspaceId: string, workId: string): TaskSourceOperation[] {
@@ -2894,9 +3114,13 @@ function readTaskSourceOperations(database: Database, workspaceId: string, workI
       },
       ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
       'agent_host_task_source_binding_operation',
-    ) as unknown as TaskSourceOperationRow;
+    );
 
-    const request = validateTaskSourceBindingRequest((row.value as Record<string, unknown>).request);
+    assertTaskSourceOperationRow(row);
+    const operationValue: unknown = row.value;
+
+    requireState(isObjectRecord(operationValue), 'task source operation payload invalid');
+    const request = validateTaskSourceBindingRequest(operationValue.request);
 
     if (request.work_id !== workId) continue;
 
@@ -2975,7 +3199,10 @@ function validateTaskSourceActionPair(
   readonly report: ReturnType<typeof validateTaskSourceBindingExchange> | null;
   readonly recoveryReport: ReturnType<typeof validateTaskSourceBindingExchange> | null;
 } {
-  const operation = operationRow.value as Record<string, unknown>;
+  const operationValue: unknown = operationRow.value;
+
+  requireState(isObjectRecord(operationValue), diagnostics.preparation);
+  const operation = operationValue;
   requireState(
     Object.keys(operation).sort().join(',') ===
       'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
@@ -2999,7 +3226,10 @@ function validateTaskSourceActionPair(
       (expectedRequest === undefined || sameJson(request, validateTaskSourceBindingRequest(expectedRequest))),
     diagnostics.request,
   );
-  const action = actionRow.value as Record<string, unknown>;
+  const actionValue: unknown = actionRow.value;
+
+  requireState(isObjectRecord(actionValue), diagnostics.action);
+  const action = actionValue;
   requireState(
     Object.keys(action).sort().join(',') ===
       'command_argv,created_at,issue_id,operation_digest,operation_id,policy_decision,prepared_state_version,recovery_report,recovery_report_digest,report,report_digest,request_id,revision,schema,status,updated_at' &&
@@ -3283,7 +3513,7 @@ function checkedWork(
 ): WorkState {
   requireState(validateWork(value), 'work record must match current WorkState/v1');
 
-  const work = value as WorkState,
+  const work = value,
     binding = work.binding;
 
   requireState(
@@ -3524,16 +3754,13 @@ function storedQualifiedRuntimeCodeContinuations(
   if (!historyTableExists(database, 'agent_host_qualified_runtime_code_continuation', availableTables)) return [];
 
   const rows = database
-    .query(
+    .query<
+      { payload: string; digest: string; request_id: string; attempt: number; work_revision: number },
+      [string, string]
+    >(
       'SELECT payload,digest,request_id,attempt,work_revision FROM agent_host_qualified_runtime_code_continuation WHERE workspace_id=? AND work_id=? ORDER BY work_revision',
     )
-    .all(workspaceId, workId) as {
-    payload: string;
-    digest: string;
-    request_id: string;
-    attempt: number;
-    work_revision: number;
-  }[];
+    .all(workspaceId, workId);
 
   return rows
     .filter((row) => attempt === undefined || row.attempt === attempt)
@@ -3582,6 +3809,51 @@ function capturedQualifiedRuntimeCodeHistoryForAttempt(
   return qualifiedRuntimeCodeHistoryForAttempt(captured.runtimeCodeContinuations, attempt);
 }
 
+function assertRuntimeCodeRebindReceipt(value: unknown): asserts value is RuntimeCodeRebindReceipt {
+  requireState(
+    isPlainRecord(value) &&
+      value.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
+      typeof value.action_id === 'string' &&
+      typeof value.attempt === 'number' &&
+      Number.isSafeInteger(value.attempt),
+    'runtime binding history row identity differs',
+  );
+}
+
+function assertExpiredLeaseRuntimeBindingHistory(value: unknown): asserts value is ExpiredLeaseRuntimeBindingHistory {
+  requireState(
+    isPlainRecord(value) &&
+      value.schema === 'ExpiredLeaseRuntimeBindingHistory/v1' &&
+      typeof value.action_id === 'string' &&
+      typeof value.attempt === 'number' &&
+      Number.isSafeInteger(value.attempt),
+    'runtime binding history row identity differs',
+  );
+}
+
+function assertDeliveredWorkContinuationReceipt(value: unknown): asserts value is DeliveredWorkContinuationReceipt {
+  requireState(
+    isPlainRecord(value) &&
+      value.schema === 'DeliveredWorkContinuationReceipt/v1' &&
+      typeof value.attempt === 'number' &&
+      Number.isSafeInteger(value.attempt) &&
+      isPlainRecord(value.request),
+    'delivered-work continuation history receipt checksum or identity differs',
+  );
+}
+
+function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is FailedPrewriterRecoveryReceipt {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).sort().join(',') ===
+      'accepted_result,created_at,journal_version,ledger_version,original,prior_journal,prior_journal_version,prior_ledger,prior_ledger_version,prior_work,prior_work_version,request,request_digest,rights_granted,runtime_acceptance,schema,successor_journal,successor_ledger,successor_work,work_version' &&
+    value.schema === 'FailedPrewriterRecoveryReceipt/v1' &&
+    value.rights_granted === false &&
+    value.accepted_result === false &&
+    value.runtime_acceptance === false
+  );
+}
+
 function runtimeBindingHistoryRecords(
   database: Database,
   workspaceId: string,
@@ -3592,21 +3864,34 @@ function runtimeBindingHistoryRecords(
 
   if (historyTableExists(database, 'agent_host_runtime_code_rebind', availableTables)) {
     const rows = database
-      .query(
+      .query<{ payload: string; digest: string; action_id: string; attempt: number }, [string, string]>(
         'SELECT payload,digest,action_id,attempt FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=?',
       )
-      .all(workspaceId, workId) as { payload: string; digest: string; action_id: string; attempt: number }[];
+      .all(workspaceId, workId);
 
     for (const row of rows) {
-      const receipt = JSON.parse(row.payload) as RuntimeCodeRebindReceipt | ExpiredLeaseRuntimeBindingHistory;
-      requireState(canonicalJsonDigest(receipt) === row.digest, 'runtime binding history receipt checksum differs');
+      const receiptValue: unknown = JSON.parse(row.payload);
 
-      if (receipt.schema === 'ExpiredLeaseRuntimeBindingHistory/v1' || receipt.binding_history) {
+      requireState(
+        canonicalJsonDigest(receiptValue) === row.digest,
+        'runtime binding history receipt checksum differs',
+      );
+      const receiptSchema: unknown = isPlainRecord(receiptValue) ? receiptValue.schema : undefined;
+
+      if (receiptSchema === 'ExpiredLeaseRuntimeBindingHistory/v1') {
+        assertExpiredLeaseRuntimeBindingHistory(receiptValue);
         requireState(
-          receipt.action_id === row.action_id && receipt.attempt === row.attempt,
+          receiptValue.action_id === row.action_id && receiptValue.attempt === row.attempt,
           'runtime binding history row identity differs',
         );
-        records.push(pendingWorkHistoryRecord(receipt));
+        records.push(pendingWorkHistoryRecord(receiptValue));
+      } else if (isPlainRecord(receiptValue) && receiptValue.binding_history) {
+        assertRuntimeCodeRebindReceipt(receiptValue);
+        requireState(
+          receiptValue.action_id === row.action_id && receiptValue.attempt === row.attempt,
+          'runtime binding history row identity differs',
+        );
+        records.push(pendingWorkHistoryRecord(receiptValue));
       }
     }
   }
@@ -3630,10 +3915,10 @@ function storedDeliveredContinuationRows(
   if (!historyTableExists(database, 'agent_host_delivered_work_continuation', availableTables)) return [];
 
   return database
-    .query(
+    .query<StoredDeliveredContinuationRow, [string, string]>(
       'SELECT payload,digest,action_id,attempt FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=?',
     )
-    .all(workspaceId, workId) as StoredDeliveredContinuationRow[];
+    .all(workspaceId, workId);
 }
 
 function checkedDeliveredContinuationHistoryRow(
@@ -3642,10 +3927,15 @@ function checkedDeliveredContinuationHistoryRow(
   repairOverlay: DeliveredContinuationRepairDigestOverlay | undefined,
   repairOverlayUsed: { value: boolean },
 ): { readonly receipt: DeliveredWorkContinuationReceipt; readonly repairOverlayMatches: boolean } {
-  const receipt = JSON.parse(row.payload) as DeliveredWorkContinuationReceipt,
+  const receiptValue: unknown = JSON.parse(row.payload);
+
+  assertDeliveredWorkContinuationReceipt(receiptValue);
+
+  const receipt = receiptValue,
     repairOverlayMatches = checkDeliveredContinuationRepairOverlay(
       row,
       receipt,
+
       workId,
       repairOverlay,
       repairOverlayUsed,
@@ -3729,10 +4019,10 @@ function initialSourceContinuationHistoryRecords(
 
   if (historyTableExists(database, 'agent_host_initial_source_continuation', availableTables)) {
     const rows = database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number }, [string, string]>(
         'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=?',
       )
-      .all(workspaceId, workId) as { payload: string; digest: string; attempt: number }[];
+      .all(workspaceId, workId);
 
     for (const row of rows) {
       const receipt = readInitialSourceContinuationRecord(row.payload, row.digest);
@@ -3757,15 +4047,10 @@ function initialFrontierCodeHistoryRecords(
 
   if (historyTableExists(database, 'agent_host_initial_source_frontier_code_rebind', availableTables)) {
     const rows = database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number; original_receipt_id: string }, [string, string]>(
         'SELECT payload,digest,attempt,original_receipt_id FROM agent_host_initial_source_frontier_code_rebind WHERE workspace_id=? AND work_id=?',
       )
-      .all(workspaceId, workId) as {
-      payload: string;
-      digest: string;
-      attempt: number;
-      original_receipt_id: string;
-    }[];
+      .all(workspaceId, workId);
 
     for (const row of rows) {
       const receipt = readInitialSourceFrontierCodeRebindReceiptRecord(row.payload, row.digest);
@@ -3792,10 +4077,10 @@ function completedReportRecoveryHistoryRecords(
 
   if (historyTableExists(database, 'agent_host_completed_source_report_recovery', availableTables)) {
     const rows = database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number }, [string, string]>(
         'SELECT payload,digest,attempt FROM agent_host_completed_source_report_recovery WHERE workspace_id=? AND work_id=?',
       )
-      .all(workspaceId, workId) as { payload: string; digest: string; attempt: number }[];
+      .all(workspaceId, workId);
 
     for (const row of rows) {
       const receipt = readCompletedSourceReportRecoveryReceiptRecord(row.payload, row.digest);
@@ -3822,11 +4107,20 @@ function failedPrewriterHistoryRecords(
 
   if (historyTableExists(database, 'agent_host_failed_prewriter_recovery', availableTables)) {
     const rows = database
-      .query('SELECT payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=?')
-      .all(workspaceId, workId) as { payload: string; digest: string }[];
+      .query<{ payload: string; digest: string }, [string, string]>(
+        'SELECT payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=?',
+      )
+      .all(workspaceId, workId);
 
     for (const row of rows) {
-      const receipt = JSON.parse(row.payload) as FailedPrewriterRecoveryReceipt,
+      const receiptValue: unknown = JSON.parse(row.payload);
+
+      requireState(
+        isFailedPrewriterRecoveryReceiptValue(receiptValue),
+        'failed prewriter recovery history checksum differs',
+      );
+
+      const receipt = receiptValue,
         encoded = failedPrewriterRecoveryRecord(receipt);
 
       requireState(
@@ -4139,13 +4433,12 @@ function storedWorkHistoryTables(database: Database, cache?: StoredWorkHistoryRe
   if (cache?.availableTables) return cache.availableTables;
 
   const availableTables = new Set(
-    (
-      database
-        .query(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_qualified_runtime_code_continuation','agent_host_runtime_code_rebind','agent_host_delivered_work_continuation','agent_host_initial_source_continuation','agent_host_initial_source_frontier_code_rebind','agent_host_completed_source_report_recovery','agent_host_failed_prewriter_recovery','agent_host_historical_corrective_successor','agent_host_task_source_resource_transition')",
-        )
-        .all() as { name: string }[]
-    ).map((row) => row.name),
+    database
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_qualified_runtime_code_continuation','agent_host_runtime_code_rebind','agent_host_delivered_work_continuation','agent_host_initial_source_continuation','agent_host_initial_source_frontier_code_rebind','agent_host_completed_source_report_recovery','agent_host_failed_prewriter_recovery','agent_host_historical_corrective_successor','agent_host_task_source_resource_transition')",
+      )
+      .all()
+      .map((row) => row.name),
   );
 
   if (cache) cache.availableTables = availableTables;
@@ -4229,10 +4522,10 @@ function historicalCorrectiveHistoryRecords(
   if (!historyTableExists(database, 'agent_host_historical_corrective_successor', availableTables)) return [];
 
   const rows = database
-    .query(
+    .query<{ payload: string; digest: string; attempt: number; prior_revision: number }, [string, string]>(
       'SELECT payload,digest,attempt,prior_revision FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=?',
     )
-    .all(workspaceId, workId) as { payload: string; digest: string; attempt: number; prior_revision: number }[];
+    .all(workspaceId, workId);
 
   return rows.map((row) => {
     const parsed: unknown = JSON.parse(row.payload);
@@ -4385,6 +4678,22 @@ function rewindExpiredLeaseRuntimeBinding(
   return prior.binding;
 }
 
+function assertConfiguredFrontierReceipt(
+  receipt: DeliveredWorkContinuationReceipt,
+  message = 'configured-frontier history snapshot is missing; referred to the delivered-work-continuation repair route (reconcile-artifacts --kind delivered-work-continuation)',
+): asserts receipt is ConfiguredFrontierReceipt {
+  requireState(receipt.historical_capture === null && receipt.frontier_snapshot !== undefined, message);
+}
+
+function isRuntimeCodeRebindHistory(value: unknown): value is RuntimeCodeRebindHistory {
+  return (
+    isObjectRecord(value) &&
+    value.schema === 'RuntimeCodeRebindHistory/v1' &&
+    Array.isArray(value.terminal_attempt_ids) &&
+    new Set(value.terminal_attempt_ids).size === value.terminal_attempt_ids.length
+  );
+}
+
 function checkedStoredWork(
   database: Database,
   workspaceId: string,
@@ -4396,7 +4705,9 @@ function checkedStoredWork(
   historyReadCache?: StoredWorkHistoryReadCache,
   bindingCheckpoints?: InitialSourceBindingCheckpointCollector,
 ): WorkState {
-  const candidate = value as WorkState,
+  requireState(validateWork(value), 'work record must match current WorkState/v1');
+
+  const candidate = value,
     bindings = new Map<string, WorkState['binding']>(),
     admissionReferences: LifecycleArtifactReference[] = [],
     admissionArtifacts: WorkArtifactReference[] = [];
@@ -4471,7 +4782,7 @@ function checkedStoredWork(
       );
 
       const original = database
-        .query(
+        .query<{ payload: string; digest: string }, [string, string, number, string]>(
           'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         )
         .get(
@@ -4479,7 +4790,7 @@ function checkedStoredWork(
           receipt.request.identity.work_id,
           receipt.request.attempt,
           receipt.original.request.action.request.action_id,
-        ) as { payload: string; digest: string } | null;
+        );
 
       validateLifecycleReferencePreservation(
         receipt.successor_work.lifecycle.references,
@@ -4620,14 +4931,10 @@ function checkedStoredWork(
         original = transition.prior_work,
         successor = transition.successor_work,
         initialRow = database
-          .query(
+          .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
             'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
           )
-          .get(workspaceId, request.identity.work_id, request.attempt) as {
-          payload: string;
-          digest: string;
-          attempt: number;
-        } | null;
+          .get(workspaceId, request.identity.work_id, request.attempt);
 
       requireState(initialRow?.attempt === request.attempt, 'frontier rebind initial-source receipt is missing');
 
@@ -4783,11 +5090,8 @@ function checkedStoredWork(
           : null;
 
       if (action?.kind === 'configured_frontier') {
-        requireState(
-          receipt.historical_capture === null && receipt.frontier_snapshot !== undefined,
-          'configured-frontier history snapshot is missing; referred to the delivered-work-continuation repair route (reconcile-artifacts --kind delivered-work-continuation)',
-        );
-        validateConfiguredFrontierReceiptStructure({ receipt: receipt as ConfiguredFrontierReceipt });
+        assertConfiguredFrontierReceipt(receipt);
+        validateConfiguredFrontierReceiptStructure({ receipt });
         requireState(
           sameJson(request.identity, workIdentity(candidate)) &&
             original.workspace_id === workspaceId &&
@@ -4946,12 +5250,12 @@ function checkedStoredWork(
     }
 
     const receipt = record.receipt;
-    const history = receipt.binding_history;
+    const historyValue: unknown = receipt.binding_history;
+
+    requireState(isRuntimeCodeRebindHistory(historyValue), 'runtime binding history authority differs');
+    const history = historyValue;
     requireState(
-      history?.schema === 'RuntimeCodeRebindHistory/v1' &&
-        Boolean(Array.isArray(history.terminal_attempt_ids)) &&
-        new Set(history.terminal_attempt_ids).size === history.terminal_attempt_ids.length &&
-        receipt.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
+      receipt.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
         sameJson(receipt.identity, workIdentity(candidate)) &&
         receipt.request_digest === canonicalJsonDigest(receipt.request) &&
         sameJson(receipt.request.identity, receipt.identity) &&
@@ -4964,8 +5268,8 @@ function checkedStoredWork(
       'runtime binding history authority differs',
     );
 
-    const original = history.original_work as WorkState,
-      successor = history.successor_binding as WorkState['binding'];
+    const original = history.original_work,
+      successor = history.successor_binding;
 
     requireState(
       original?.schema === 'WorkState/v1' &&
@@ -4983,7 +5287,7 @@ function checkedStoredWork(
         original.binding.runtime_code_digest === receipt.old_runtime_code_digest,
       'runtime binding history transition is not continuous',
     );
-    const journal = history.original_journal as MastraSessionLedgerState;
+    const journal = history.original_journal;
     requireState(
       canonicalJsonDigest(journal) === receipt.journal_version.digest &&
         journal.workspace_id === workspaceId &&
@@ -5079,20 +5383,20 @@ function checkedLedger(value: unknown): CoordinationLedger {
   return result.ledger;
 }
 
-function identityKey(identity: WorkIdentity): string {
+function identityKey(identity: unknown): string {
   coordinationComponentJson(identity);
+  requireState(isObjectRecord(identity), 'work identity fields invalid');
   requireState(
     Object.keys(identity).length === 4 &&
       ['repository_id', 'project_ids', 'integrations_digest', 'work_id'].every((key) => Object.hasOwn(identity, key)),
     'work identity fields invalid',
   );
+  const projectIds: unknown = identity.project_ids;
+
+  requireState(isStringArray(projectIds), 'work identity project ids invalid');
   requireState(
-    Array.isArray(identity.project_ids) &&
-      identity.project_ids.length > 0 &&
-      identity.project_ids.every(
-        (value, index) =>
-          typeof value === 'string' && value.length > 0 && (index === 0 || identity.project_ids[index - 1]! < value),
-      ),
+    projectIds.length > 0 &&
+      projectIds.every((value, index) => value.length > 0 && (index === 0 || projectIds[index - 1]! < value)),
     'work identity project ids invalid',
   );
   requireState(
@@ -5106,11 +5410,7 @@ function identityKey(identity: WorkIdentity): string {
 }
 
 function workIdentity(work: Pick<WorkState, 'binding'>): WorkIdentity {
-  const binding = work.binding as WorkExecutionContext['binding'] & {
-    repository_id?: string;
-    project_ids?: readonly string[];
-    integrations_digest?: string;
-  };
+  const binding = work.binding;
 
   return {
     repository_id: binding.repository_id ?? '',
@@ -5236,8 +5536,8 @@ function sameInitialSourceBindingOutsideRuntimeCode(
   current: WorkState['binding'],
   original: WorkState['binding'],
 ): boolean {
-  const currentCore = { ...current } as Record<string, unknown>,
-    originalCore = { ...original } as Record<string, unknown>;
+  const currentCore: Record<string, unknown> = { ...current },
+    originalCore: Record<string, unknown> = { ...original };
 
   delete currentCore.runtime_code_digest;
   delete currentCore.runtime_source_revision;
@@ -5252,7 +5552,7 @@ function exactJsonKeys(value: unknown, keys: readonly string[]): boolean {
     value !== null &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    sameJson(Object.keys(value as Record<string, unknown>).sort(), [...keys].sort())
+    sameJson(Object.keys(value).sort(), [...keys].sort())
   );
 }
 
@@ -5332,11 +5632,19 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     });
 
     const changed = !sameJson(prior, notice, coordinationComponentJson);
+
     requireState(!changed || authority, 'foreign notice mutation forbidden');
     requireState(sameJson(immutable(prior), immutable(notice), coordinationComponentJson), 'notice authority changed');
+    const priorAcknowledgements: unknown = prior.acknowledgements;
+    const noticeAcknowledgements: unknown = notice.acknowledgements;
+
+    requireState(
+      isActorRecordArray(priorAcknowledgements) && isActorRecordArray(noticeAcknowledgements),
+      'notice acknowledgements invalid',
+    );
     appendOnly(
-      prior.acknowledgements as readonly Readonly<Record<string, unknown>>[],
-      notice.acknowledgements as readonly Readonly<Record<string, unknown>>[],
+      priorAcknowledgements,
+      noticeAcknowledgements,
       (entry) => String(entry.actor),
       'notice acknowledgements',
       coordinationComponentJson,
@@ -5355,12 +5663,9 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     );
 
     if (notice.status === 'acknowledged')
-      requireState(
-        (notice.acknowledgements as readonly unknown[]).length > 0,
-        'acknowledged notice requires an acknowledgement',
-      );
+      requireState(noticeAcknowledgements.length > 0, 'acknowledged notice requires an acknowledgement');
 
-    if ((notice.acknowledgements as readonly unknown[]).length > (prior.acknowledgements as readonly unknown[]).length)
+    if (noticeAcknowledgements.length > priorAcknowledgements.length)
       requireState(notice.status !== 'open', 'notice acknowledgement must advance status');
 
     if (notice.status === 'resolved')
@@ -5390,11 +5695,15 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     const changed = !sameJson(prior, batch, coordinationComponentJson);
     const contour = ledger.contours.find((entry) => entry.contour_id === batch.contour_id);
 
-    const owned = (contour?.ticket_ids as readonly string[] | undefined)?.some((id) => {
-      const ticket = ledger.tickets.find((entry) => entry.ticket_id === id);
+    const contourTicketIds: unknown = contour?.ticket_ids;
 
-      return ticket && identityKey(ticketIdentity(ticket)) === ownerKey;
-    });
+    const owned = isStringArray(contourTicketIds)
+      ? contourTicketIds.some((id) => {
+          const ticket = ledger.tickets.find((entry) => entry.ticket_id === id);
+
+          return ticket && identityKey(ticketIdentity(ticket)) === ownerKey;
+        })
+      : false;
 
     requireState(!changed || owned, 'foreign batch mutation forbidden');
     requireState(
@@ -5627,8 +5936,14 @@ function validateProgress(
           (newContours[0]?.generation === before.ledger.open_generation &&
             newContours[0]?.frozen === true &&
             (() => {
-              const ticketIds = newContours[0]?.ticket_ids as readonly string[];
-              const seed = ledger.tickets.find((ticket) => ticket.ticket_id === ticketIds[0]);
+              const ticketIdsValue: unknown = newContours[0]?.ticket_ids;
+              const workIdsValue: unknown = newContours[0]?.work_ids;
+
+              if (!isStringArray(ticketIdsValue) || !isStringArray(workIdsValue)) return false;
+
+              const ticketIds = ticketIdsValue,
+                workIds = workIdsValue,
+                seed = ledger.tickets.find((ticket) => ticket.ticket_id === ticketIds[0]);
 
               if (!seed) return false;
               const component = contourComponent(ledger, seed);
@@ -5640,7 +5955,7 @@ function validateProgress(
                   component.map((ticket) => ticket.ticket_id),
                 ) &&
                 sameCoordinationStrings(
-                  newContours[0]?.work_ids as readonly string[],
+                  workIds,
                   component.map((ticket) => ticket.work_id),
                 )
               );
@@ -5740,7 +6055,10 @@ function validateProgress(
       newOperations.every((operation) => {
         if (operation.kind !== 'release') return true;
         const ticket = ledger.tickets.find((entry) => entry.ticket_id === operation.ticket_id);
-        const resources = operation.resources as readonly string[];
+        const resourcesValue: unknown = operation.resources;
+
+        if (!isStringArray(resourcesValue)) return false;
+        const resources = resourcesValue;
 
         return Boolean(
           ticket &&
@@ -5763,7 +6081,10 @@ function validateProgress(
       newRetirements.every((retirement) => {
         const target = ledger.tickets.find((ticket) => ticket.ticket_id === retirement.ticket_id);
         const superseding = ledger.tickets.find((ticket) => ticket.ticket_id === retirement.superseding_ticket_id);
-        const resources = retirement.resources as readonly string[];
+        const resourcesValue: unknown = retirement.resources;
+
+        if (!isStringArray(resourcesValue)) return false;
+        const resources = resourcesValue;
 
         return Boolean(
           target &&
@@ -5798,9 +6119,17 @@ function validateProgress(
     requireState(
       newRebinds.every((rebind) => {
         const ticket = ledger.tickets.find((entry) => entry.ticket_id === rebind.ticket_id);
-        const resources = rebind.resources as readonly string[];
-        const claimedResources = (rebind.claimed_resources as readonly string[] | undefined) ?? [];
-        const retiredClaimIds = rebind.retired_claim_ids as readonly string[];
+        const resourcesValue: unknown = rebind.resources;
+        const claimedValue: unknown = rebind.claimed_resources;
+        const retiredValue: unknown = rebind.retired_claim_ids;
+
+        if (!isStringArray(resourcesValue) || !isStringArray(retiredValue)) return false;
+
+        if (claimedValue !== undefined && !isStringArray(claimedValue)) return false;
+
+        const resources = resourcesValue,
+          claimedResources: readonly string[] = claimedValue === undefined ? [] : claimedValue,
+          retiredClaimIds = retiredValue;
 
         return Boolean(
           ticket &&
@@ -5830,7 +6159,12 @@ function validateProgress(
     requireState(
       ledger.notices
         .slice(before.ledger.notices.length)
-        .every((notice) => notice.status === 'open' && (notice.acknowledgements as readonly unknown[]).length === 0) &&
+        .every(
+          (notice) =>
+            notice.status === 'open' &&
+            isActorRecordArray(notice.acknowledgements) &&
+            notice.acknowledgements.length === 0,
+        ) &&
         ledger.batches
           .slice(before.ledger.batches.length)
           .every((batch) => batch.status === 'ready_for_user_testing') &&
@@ -5861,7 +6195,10 @@ function validateProgress(
     const ownsContour = (contourId: unknown) => {
       const contour = ledger.contours.find((entry) => entry.contour_id === contourId);
 
-      return Boolean(contour && (contour.ticket_ids as readonly string[]).some((ticketId) => ownsTicket(ticketId)));
+      if (!contour) return false;
+      const ticketIds: unknown = contour.ticket_ids;
+
+      return isStringArray(ticketIds) && ticketIds.some((ticketId) => ownsTicket(ticketId));
     };
 
     requireState(
@@ -6256,11 +6593,11 @@ export function inspectHostWorkspaceDatabase(
       admission_attempts: database
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
         .get()
-        ? (database
-            .query(
+        ? database
+            .query<Record<string, unknown>, [string]>(
               'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
             )
-            .all(workspaceId) as Record<string, unknown>[])
+            .all(workspaceId)
         : [],
     });
   });
@@ -6466,16 +6803,23 @@ export async function runConsumerMigrationState<T>(
       projectIds,
       verify(fence) {
         const row = database
-          .query('SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?')
-          .get(workspaceId, input.operationId) as { payload: string; digest: string } | null;
+          .query<{ payload: string; digest: string }, [string, string]>(
+            'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
+          )
+          .get(workspaceId, input.operationId);
 
         if (!row) return null;
-        const state = JSON.parse(row.payload) as { status: string; binding: unknown };
+        const stateValue: unknown = JSON.parse(row.payload);
+
+        if (!isPlainRecord(stateValue)) return null;
+
+        const stateStatus: unknown = stateValue.status,
+          stateBinding: unknown = stateValue.binding;
 
         if (
           createHash('sha256').update(row.payload).digest('hex') !== row.digest ||
-          !sameJson(state.binding, binding) ||
-          !['baseline', 'restored'].includes(state.status)
+          !sameJson(stateBinding, binding) ||
+          (stateStatus !== 'baseline' && stateStatus !== 'restored')
         )
           return null;
 
@@ -6532,20 +6876,21 @@ export async function runConsumerMigrationState<T>(
 
         try {
           requireState(
-            (workflow.query('PRAGMA quick_check').get() as { quick_check: string })?.quick_check === 'ok',
+            workflow.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check === 'ok',
             'consumer workflow database corrupt',
           );
 
-          const runs = workflow.query('SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot').all() as {
-            snapshot: string;
-          }[];
+          const runs = workflow
+            .query<{ snapshot: string }, []>('SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
+            .all();
 
           requireState(
-            runs.every((row) =>
-              ['suspended', 'success', 'failed', 'canceled'].includes(
-                (JSON.parse(row.snapshot) as { status: string }).status,
-              ),
-            ),
+            runs.every((row) => {
+              const parsed: unknown = JSON.parse(row.snapshot);
+              const status: unknown = isPlainRecord(parsed) ? parsed.status : undefined;
+
+              return status === 'suspended' || status === 'success' || status === 'failed' || status === 'canceled';
+            }),
             'consumer workflow run remains unknown or inflight',
           );
         } finally {
@@ -6645,12 +6990,12 @@ export function initializeTaskSourceBindingWorkProjectionSchema(database: Databa
       );
       assertTaskSourceOperationTableShape(database, true);
 
-      const projection = (
-        database.query('PRAGMA table_info(agent_host_task_source_binding_operation)').all() as {
-          name: string;
-          notnull: number | bigint;
-        }[]
-      ).find((column) => column.name === 'work_id');
+      const projection = database
+        .query<{ name: string; notnull: number | bigint }, []>(
+          'PRAGMA table_info(agent_host_task_source_binding_operation)',
+        )
+        .all()
+        .find((column) => column.name === 'work_id');
 
       requireState(
         projection !== undefined && BigInt(projection.notnull) === 1n,
@@ -6863,9 +7208,10 @@ export class HostStateStore {
     Object.defineProperty(this, 'migrationRebindPrincipal', { writable: false, configurable: false });
     requireState(!database.inTransaction, 'host state requires an unshared transaction boundary');
 
-    const main = (database.query('PRAGMA database_list').all() as { name: string; file: string }[]).find(
-      (entry) => entry.name === 'main',
-    );
+    const main = database
+      .query<{ name: string; file: string }, []>('PRAGMA database_list')
+      .all()
+      .find((entry) => entry.name === 'main');
 
     requireState(main?.file, 'host state requires a file-backed database');
 
@@ -6918,10 +7264,10 @@ export class HostStateStore {
         requestDigest = canonicalJsonDigest(request);
 
       const prior = this.#database
-        .query(
+        .query<{ request_digest: string }, [string, number, string, number]>(
           'SELECT request_digest FROM agent_host_admission_attempt WHERE workspace_id=? AND generation=? AND work_id=? AND attempt=?',
         )
-        .get(this.#workspaceId, generation, workId, attempt) as { request_digest: string } | null;
+        .get(this.#workspaceId, generation, workId, attempt);
 
       requireState(!prior || prior.request_digest === requestDigest, 'admission attempt retry differs');
 
@@ -6964,42 +7310,72 @@ export class HostStateStore {
 
     const sameRows = (actual: MigrationRows, expected: unknown): boolean =>
       Boolean(
-        expected &&
-        typeof expected === 'object' &&
+        isObjectRecord(expected) &&
         sameJson(Object.keys(actual).sort(), Object.keys(expected).sort()) &&
-        tables.every((table) => sameRecords(actual[table], (expected as Record<string, unknown>)[table])),
+        tables.every((table) => sameRecords(actual[table], expected[table])),
       );
 
-    const readRestorePlan = (payload: string) => {
-      const plan = JSON.parse(payload) as {
-        status: string;
-        binding: unknown;
-        before: MigrationRows;
-        after: unknown;
-        admissions: unknown;
-      };
+    type ConsumerMigrationPlan = {
+      status: unknown;
+      binding: unknown;
+      before: MigrationRows;
+      after: unknown;
+      admissions: unknown;
+      [key: string]: unknown;
+    };
+
+    const readRestorePlan = (payload: string): ConsumerMigrationPlan => {
+      const parsed: unknown = JSON.parse(payload);
 
       requireState(
-        isPlainRecord(plan) &&
-          isPlainRecord(plan.before) &&
-          sameJson(Object.keys(plan.before).sort(), [...tables].sort()) &&
-          Object.values(plan.before).every(Array.isArray),
+        isPlainRecord(parsed) &&
+          isPlainRecord(parsed.before) &&
+          sameJson(Object.keys(parsed.before).sort(), [...tables].sort()) &&
+          Object.values(parsed.before).every(Array.isArray),
         'consumer migration beforeimage tables differ',
       );
+      const beforeValue = parsed.before;
 
-      for (const table of tables)
-        for (const row of plan.before[table]) {
-          requireState(isPlainRecord(row) && typeof row.payload === 'string', 'consumer migration row payload invalid');
+      const before: MigrationRows = {
+        agent_host_state: [],
+        agent_host_mastra_session_ledger: [],
+        agent_host_governance: [],
+      };
+
+      for (const table of tables) {
+        const rowsValue: unknown = beforeValue[table];
+
+        requireState(Array.isArray(rowsValue), 'consumer migration beforeimage tables differ');
+        const checkedRows: Record<string, unknown>[] = [];
+
+        for (const rowValue of rowsValue) {
+          requireState(isPlainRecord(rowValue), 'consumer migration row payload invalid');
+          const rowPayload: unknown = rowValue.payload;
+
+          requireState(typeof rowPayload === 'string', 'consumer migration row payload invalid');
 
           const decoded = decodeWorkspaceSqlRow(
             table,
-            { ...row, raw_payload_bytes: Buffer.from(row.payload as string, 'utf8') },
+            { ...rowValue, raw_payload_bytes: Buffer.from(rowPayload, 'utf8') },
             this.#workspaceId,
             this.#database,
           );
 
-          migrationRowValues.set(row, decoded.value);
+          migrationRowValues.set(rowValue, decoded.value);
+          checkedRows.push(rowValue);
         }
+
+        before[table] = checkedRows;
+      }
+
+      const plan: ConsumerMigrationPlan = {
+        ...parsed,
+        status: parsed.status,
+        binding: parsed.binding,
+        before,
+        after: parsed.after,
+        admissions: parsed.admissions,
+      };
 
       return plan;
     };
@@ -7074,12 +7450,12 @@ export class HostStateStore {
         const items: readonly unknown[] = [
           ...journalItems,
           ...completed.flatMap((value) => {
-            requireState(
-              value && typeof value === 'object' && Array.isArray((value as { items?: unknown }).items),
-              'consumer migration journal shape differs',
-            );
+            requireState(value !== null && typeof value === 'object', 'consumer migration journal shape differs');
+            const waveItems: unknown = Reflect.get(value, 'items');
 
-            return (value as { items: unknown[] }).items;
+            requireState(isUnknownArray(waveItems), 'consumer migration journal shape differs');
+
+            return waveItems;
           }),
         ];
 
@@ -7100,8 +7476,10 @@ export class HostStateStore {
 
       if (mode === 'restore') {
         const row = this.#database
-          .query('SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?')
-          .get(this.#workspaceId, operationId) as { payload: string; digest: string } | null;
+          .query<{ payload: string; digest: string }, [string, string]>(
+            'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
+          )
+          .get(this.#workspaceId, operationId);
 
         requireState(row && digestPlan(row.payload) === row.digest, 'consumer migration baseline missing or corrupt');
         const plan = readRestorePlan(row.payload);
@@ -7132,17 +7510,15 @@ export class HostStateStore {
       const { works } = this.#assertMaintenanceReceipt(receipt);
 
       const prior = this.#database
-        .query('SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?')
-        .get(this.#workspaceId, operationId) as { payload: string; digest: string } | null;
+        .query<{ payload: string; digest: string }, [string, string]>(
+          'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
+        )
+        .get(this.#workspaceId, operationId);
 
       if (mode === 'baseline') {
         if (prior) {
-          const plan = JSON.parse(prior.payload) as {
-            status: string;
-            binding: unknown;
-            after: unknown;
-            admissions: unknown;
-          };
+          const parsedPlan: unknown = JSON.parse(prior.payload);
+          const plan: Record<string, unknown> = isPlainRecord(parsedPlan) ? parsedPlan : {};
 
           requireState(
             digestPlan(prior.payload) === prior.digest &&
@@ -7153,10 +7529,7 @@ export class HostStateStore {
             'consumer migration baseline retry differs',
           );
           const result = files();
-          requireState(
-            !result || typeof (result as { then?: unknown }).then !== 'function',
-            'consumer migration callback must be synchronous',
-          );
+          requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
 
           return {
             schema: 'ConsumerMigrationState/v1' as const,
@@ -7177,10 +7550,8 @@ export class HostStateStore {
           }
 
         const result = files();
-        requireState(
-          !result || typeof (result as { then?: unknown }).then !== 'function',
-          'consumer migration callback must be synchronous',
-        );
+
+        requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
 
         for (const table of tables)
           if (before[table].length)
@@ -7217,10 +7588,8 @@ export class HostStateStore {
           'restored consumer state changed',
         );
         const result = files();
-        requireState(
-          !result || typeof (result as { then?: unknown }).then !== 'function',
-          'consumer migration callback must be synchronous',
-        );
+
+        requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
 
         return {
           schema: 'ConsumerMigrationState/v1' as const,
@@ -7259,7 +7628,7 @@ export class HostStateStore {
       const tableColumns = new Map<string, string[]>();
 
       for (const table of tables) {
-        const columns = this.#database.query(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        const columns = this.#database.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
         tableColumns.set(
           table,
           columns.map((column) => column.name),
@@ -7275,17 +7644,25 @@ export class HostStateStore {
       for (const table of tables)
         for (const row of plan.before[table]) {
           const columns = tableColumns.get(table)!;
+
+          const bindings: SQLQueryBindings[] = columns.map((column) => {
+            const cell: unknown = row[column];
+
+            if (cell === null || typeof cell === 'string' || typeof cell === 'number' || cell instanceof Uint8Array)
+              return cell;
+
+            throw new HostStateError('consumer migration row value invalid');
+          });
+
           this.#database
             .query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
-            .run(...(columns.map((column) => row[column]) as (string | number | null)[]));
+            .run(...bindings);
         }
 
       requireState(sameRows(readRows(), plan.before), 'consumer migration restored rows differ');
       const result = files();
-      requireState(
-        !result || typeof (result as { then?: unknown }).then !== 'function',
-        'consumer migration callback must be synchronous',
-      );
+
+      requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
       requireState(sameRows(readRows(), plan.before), 'consumer migration restored rows differ');
       plan.status = 'restored';
       this.#database
@@ -7312,8 +7689,10 @@ export class HostStateStore {
   }
   #governanceGeneration(storeId: string, create = false): string {
     const row = this.#database
-      .query('SELECT generation,digest FROM agent_host_governance_stores WHERE workspace_id=? AND store_id=?')
-      .get(this.#workspaceId, storeId) as { generation: string; digest: string } | null;
+      .query<{ generation: string; digest: string }, [string, string]>(
+        'SELECT generation,digest FROM agent_host_governance_stores WHERE workspace_id=? AND store_id=?',
+      )
+      .get(this.#workspaceId, storeId);
 
     if (row) {
       requireState(
@@ -7365,29 +7744,29 @@ export class HostStateStore {
     const parsed = row.value;
     assertCanonicalJsonValue(parsed, '$');
 
-    const record =
-      kind === 'operation' ? validateHostOperationReservation(parsed) : validateHostWorkflowApprovalRecord(parsed);
+    const operationRecord = kind === 'operation' ? validateHostOperationReservation(parsed) : null;
+    const approvalRecord = kind === 'approval' ? validateHostWorkflowApprovalRecord(parsed) : null;
+    const record: OperationReservation | WorkflowApprovalConsumptionRecord = operationRecord ?? approvalRecord!;
+
+    const recordKeyMatches =
+      operationRecord !== null
+        ? operationRecord.operation_key === key
+        : approvalRecord !== null && canonicalJsonDigest(approvalRecord.binding) === key;
 
     requireState(
-      Number.isSafeInteger(row.revision) &&
-        row.revision > 0 &&
-        record.store_id === storeId &&
-        (kind === 'operation'
-          ? (record as OperationReservation).operation_key
-          : canonicalJsonDigest((record as WorkflowApprovalConsumptionRecord).binding)) === key,
+      Number.isSafeInteger(row.revision) && row.revision > 0 && record.store_id === storeId && recordKeyMatches,
       'governance checksum or identity mismatch',
     );
 
-    if (kind === 'approval')
-      requireState(
-        (record as WorkflowApprovalConsumptionRecord).store_generation === generation,
-        'workflow approval store generation mismatch',
-      );
+    if (approvalRecord !== null)
+      requireState(approvalRecord.store_generation === generation, 'workflow approval store generation mismatch');
     const expectedRevision = record.status === 'reserved' ? 1 : record.status === 'applied' ? 3 : 2;
+
     requireState(row.revision === expectedRevision, 'governance state revision mismatch');
 
-    if (kind === 'operation') {
-      const operation = record as OperationReservation;
+    if (operationRecord !== null) {
+      const operation = operationRecord;
+
       requireState(
         operation.revision === 1 && (operation.status === 'reserved' || operation.terminal_revision === row.revision),
         'governance operation revision mismatch',
@@ -7395,6 +7774,32 @@ export class HostStateStore {
     }
 
     return { revision: row.revision, digest: row.digest, record: snapshot(record) };
+  }
+  #governanceReadOperation(
+    storeId: string,
+    key: string,
+  ): { revision: number; digest: string; record: OperationReservation } | null {
+    const read = this.#governanceRead(storeId, 'operation', key);
+
+    if (read === null) return null;
+    const record = read.record;
+
+    if (record.schema !== 'OperationReservation/v1') return null;
+
+    return { revision: read.revision, digest: read.digest, record };
+  }
+  #governanceReadApproval(
+    storeId: string,
+    key: string,
+  ): { revision: number; digest: string; record: WorkflowApprovalConsumptionRecord } | null {
+    const read = this.#governanceRead(storeId, 'approval', key);
+
+    if (read === null) return null;
+    const record = read.record;
+
+    if (record.schema !== 'EdictumWorkflowApprovalConsumption/v1') return null;
+
+    return { revision: read.revision, digest: read.digest, record };
   }
   #governanceWrite(
     kind: 'operation' | 'approval',
@@ -7433,29 +7838,26 @@ export class HostStateStore {
   }
   #assertNoPendingSessionProducer(): void {
     const rows = this.#database
-      .query("SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'")
-      .all(this.#workspaceId, sessionProducerStore) as { record_key: string }[];
+      .query<{ record_key: string }, [string, string]>(
+        "SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'",
+      )
+      .all(this.#workspaceId, sessionProducerStore);
 
     const pending = rows
-      .map(
-        (row) =>
-          this.#governanceRead(sessionProducerStore, 'operation', row.record_key)!.record as OperationReservation,
-      )
+      .map((row) => this.#governanceReadOperation(sessionProducerStore, row.record_key)!.record)
       .filter((record) => record.status === 'reserved' || record.status === 'commit_unknown');
 
     requireState(pending.length === 0, 'session producer is pending or unknown');
   }
   #assertNoPendingDeliveredContinuationRepair(exceptOperationKey?: string): void {
     const rows = this.#database
-      .query("SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'")
-      .all(this.#workspaceId, deliveredContinuationRepairStore) as { record_key: string }[];
+      .query<{ record_key: string }, [string, string]>(
+        "SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'",
+      )
+      .all(this.#workspaceId, deliveredContinuationRepairStore);
 
     const pending = rows
-      .map(
-        (row) =>
-          this.#governanceRead(deliveredContinuationRepairStore, 'operation', row.record_key)!
-            .record as OperationReservation,
-      )
+      .map((row) => this.#governanceReadOperation(deliveredContinuationRepairStore, row.record_key)!.record)
       .filter(
         (record) =>
           record.operation_key !== exceptOperationKey &&
@@ -7469,14 +7871,13 @@ export class HostStateStore {
     this.#assertNoPendingDeliveredContinuationRepair();
 
     const rows = this.#database
-      .query("SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'")
-      .all(this.#workspaceId, sessionProducerStore) as { record_key: string }[];
+      .query<{ record_key: string }, [string, string]>(
+        "SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation'",
+      )
+      .all(this.#workspaceId, sessionProducerStore);
 
     const pending = rows
-      .map(
-        (row) =>
-          this.#governanceRead(sessionProducerStore, 'operation', row.record_key)!.record as OperationReservation,
-      )
+      .map((row) => this.#governanceReadOperation(sessionProducerStore, row.record_key)!.record)
       .filter((record) => record.status === 'reserved' || record.status === 'commit_unknown');
 
     if (!handle) {
@@ -7687,7 +8088,7 @@ export class HostStateStore {
     supplied: UnpreparedWorkRecoveryRequest,
   ): HostStateSnapshot {
     const requestJson = unpreparedRecoveryJson(supplied),
-      request = frozenSnapshotFromJson(requestJson) as UnpreparedWorkRecoveryRequest,
+      request = snapshotEncoded(supplied, unpreparedRecoveryJson),
       operationId = 'unprepared-release-' + createHash('sha256').update(requestJson).digest('hex');
 
     requireState(
@@ -7902,13 +8303,15 @@ export class HostStateStore {
 
     if (!host.work) {
       const other = this.#database
-        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId) as { id: string }[];
+        .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId);
 
       requireState(
-        !other.some(
-          (row) => (this.#load('work', row.id) as WorkState).binding.lifecycle_work_id === input.context.work_id,
-        ),
+        !other.some((row) => {
+          const loaded = this.#load('work', row.id);
+
+          return loaded?.schema === 'WorkState/v1' && loaded.binding.lifecycle_work_id === input.context.work_id;
+        }),
         'mechanical producer conflicts with admitted Work',
       );
       requireState(!journal?.state.corrective_execution, 'mechanical producer cannot own correction');
@@ -7945,19 +8348,12 @@ export class HostStateStore {
       'session producer original intake changed',
     );
 
-    const admittedItem = (
-      JSON.parse(intakeBytes.toString('utf8')) as {
-        work_item: {
-          schema: string;
-          id: string;
-          canonical_kind: string;
-          intent: string;
-          project_id: string;
-          risk_flags: readonly string[];
-          labels: readonly string[];
-        };
-      }
-    ).work_item;
+    const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
+    const admittedItemValue: unknown = isPlainRecord(parsedIntake) ? parsedIntake.work_item : undefined;
+
+    const admittedItem: Readonly<Record<string, unknown>> | null = isPlainRecord(admittedItemValue)
+      ? admittedItemValue
+      : null;
 
     requireState(
       admittedItem?.schema === 'WorkItem/v1' &&
@@ -8116,10 +8512,23 @@ export class HostStateStore {
       );
     }
 
-    if (continuation?.request.action.kind === 'configured_frontier')
+    if (continuation?.request.action.kind === 'configured_frontier') {
+      const frontierSnapshot = continuation.frontier_snapshot;
+
+      requireState(
+        continuation.historical_capture === null && frontierSnapshot !== undefined,
+        'configured-frontier receipt is missing its snapshot',
+      );
+
+      const frontierReceipt: ConfiguredFrontierReceipt = {
+        ...continuation,
+        historical_capture: null,
+        frontier_snapshot: frontierSnapshot,
+      };
+
       return readConfiguredContinuationSessionEngineSnapshot(
         binding,
-        continuation as ConfiguredFrontierReceipt,
+        frontierReceipt,
         this.#readFailedPrewriterRecoveryReceipt(identity, binding.context.attempt),
         storedQualifiedRuntimeCodeContinuations(
           this.#database,
@@ -8128,6 +8537,7 @@ export class HostStateStore {
           binding.context.attempt,
         ),
       );
+    }
 
     return readSessionEngineSnapshot({
       ...binding,
@@ -8437,12 +8847,13 @@ export class HostStateStore {
           );
         }
 
-        const stored = this.#governanceRead(sessionProducerStore, 'operation', handle.operation.operation_key)!;
+        const stored = this.#governanceReadOperation(sessionProducerStore, handle.operation.operation_key)!;
+
         this.#governanceWrite(
           'operation',
           handle.operation.operation_key,
           {
-            ...(stored.record as OperationReservation),
+            ...stored.record,
             status: 'applied',
             terminal_revision: 3,
             result_digest: canonicalJsonDigest({ engine, journal: journal?.version ?? null }),
@@ -8519,13 +8930,15 @@ export class HostStateStore {
       });
 
       const digest = canonicalJsonDigest(frozen);
-      const existing = this.#governanceRead(recoveryReviewStore, 'operation', key);
+      const existing = this.#governanceReadOperation(recoveryReviewStore, key);
+
       requireState(mode === (existing ? 'resume' : 'reserve'), 'recovery reservation exists or resume body is missing');
 
       if (existing) {
-        const current = existing.record as OperationReservation;
+        const current = existing.record;
+
         requireState(current.request_digest === digest, 'recovery retained request differs');
-        const original = { ...current, status: 'reserved' } as Record<string, unknown>;
+        const original: Record<string, unknown> = { ...current, status: 'reserved' };
         delete original.terminal_revision;
         delete original.result_digest;
 
@@ -8568,28 +8981,27 @@ export class HostStateStore {
     const entry = this.#recoveryReviews.get(handle);
     requireState(entry, 'recovery handle is foreign');
     requireState(!this.#database.inTransaction, 'nested recovery transaction forbidden');
-    const result = observed === undefined ? undefined : snapshot(observed);
+    const result: unknown = observed === undefined ? undefined : snapshot(observed);
 
     if (result !== undefined) {
-      const value = result as Record<string, unknown>;
+      requireState(isObjectRecord(result), 'recovery terminal observation differs');
+      const value = result;
+      const observationValue: unknown = value.observation;
+
       requireState(
-        value &&
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          sameJson(
-            Object.keys(value).sort(),
-            ['action_id', 'caller_session', 'controller_id', 'observation', 'status'].sort(),
-          ) &&
+        sameJson(
+          Object.keys(value).sort(),
+          ['action_id', 'caller_session', 'controller_id', 'observation', 'status'].sort(),
+        ) &&
           value.action_id === handle.operation.operation_key &&
           value.caller_session === entry.binding.callerSession &&
           value.controller_id === entry.binding.controllerId &&
-          ['PASS', 'FAIL'].includes(value.status as string) &&
-          typeof value.observation === 'object' &&
-          value.observation !== null &&
-          !Array.isArray(value.observation),
+          (value.status === 'PASS' || value.status === 'FAIL') &&
+          isObjectRecord(observationValue),
         'recovery terminal observation differs',
       );
-      const observation = value.observation as Record<string, unknown>;
+      const observation = observationValue;
+
       requireState(
         sameJson(Object.keys(observation).sort(), ['agent_id', 'result', 'tool_call_ref'].sort()) &&
           [observation.agent_id, observation.tool_call_ref].every(
@@ -8602,10 +9014,11 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       this.#assertRecoveryReviewContext(entry.binding, entry.verifyContext);
-      const stored = this.#governanceRead(recoveryReviewStore, 'operation', handle.operation.operation_key);
+      const stored = this.#governanceReadOperation(recoveryReviewStore, handle.operation.operation_key);
+
       requireState(stored, 'recovery reservation missing');
-      const current = stored.record as OperationReservation;
-      const original = { ...current, status: 'reserved' } as Record<string, unknown>;
+      const current = stored.record;
+      const original: Record<string, unknown> = { ...current, status: 'reserved' };
       delete original.terminal_revision;
       delete original.result_digest;
       requireState(sameJson(original, handle.operation), 'recovery fencing conflict');
@@ -8689,7 +9102,7 @@ export class HostStateStore {
       .transaction(() => {
         this.#assertMaintenanceAvailable();
 
-        return (this.#governanceRead(storeId, 'operation', key)?.record ?? null) as OperationReservation | null;
+        return this.#governanceReadOperation(storeId, key)?.record ?? null;
       })
       .deferred();
   }
@@ -8716,10 +9129,11 @@ export class HostStateStore {
     this.#transactionWithProducerFence(() => {
       this.#assertReconciliationWritesAllowed();
       this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
-      const stored = this.#governanceRead(token.store_id, 'operation', token.operation_key);
+      const stored = this.#governanceReadOperation(token.store_id, token.operation_key);
+
       requireState(stored !== null, 'governance reservation missing');
-      const current = stored.record as OperationReservation;
-      const original = { ...current, status: 'reserved' } as Record<string, unknown>;
+      const current = stored.record;
+      const original: Record<string, unknown> = { ...current, status: 'reserved' };
       delete original.terminal_revision;
       delete original.result_digest;
       requireState(
@@ -8790,9 +9204,10 @@ export class HostStateStore {
       this.#transactionWithProducerFence(() => {
         this.#assertReconciliationWritesAllowed();
         this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
-        const current = this.#governanceRead(storeId, 'approval', key);
+        const current = this.#governanceReadApproval(storeId, key);
+
         requireState(current !== null, 'workflow approval reservation missing');
-        const value = current.record as WorkflowApprovalConsumptionRecord;
+        const value = current.record;
         requireState(
           value.status === from &&
             value.fencing_token === reserved.fencing_token &&
@@ -8810,10 +9225,14 @@ export class HostStateStore {
     transition('commit_unknown', 'applied');
   }
   #assertDatabaseSupport(): void {
-    const mode = (this.#database.query('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
-    requireState(['wal', 'delete', 'truncate', 'persist'].includes(mode), 'recoverable database journal mode required');
+    const mode = this.#database.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get()?.journal_mode;
+
     requireState(
-      Number((this.#database.query('PRAGMA synchronous').get() as { synchronous: number }).synchronous) === 2,
+      mode === 'wal' || mode === 'delete' || mode === 'truncate' || mode === 'persist',
+      'recoverable database journal mode required',
+    );
+    requireState(
+      Number(this.#database.query<{ synchronous: number }, []>('PRAGMA synchronous').get()?.synchronous) === 2,
       'FULL database synchronization required',
     );
   }
@@ -8866,7 +9285,8 @@ export class HostStateStore {
     this.#assertGovernanceQuiescent(works);
 
     for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
-    const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
+    const loadedLedger = this.#load('ledger', 'shared');
+    const ledger = loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&
         !ledger?.tickets.some((ticket) => ticket.status === 'active' || ticket.status === 'queued'),
@@ -8883,14 +9303,17 @@ export class HostStateStore {
     );
 
     const rows = this.#database
-      .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId) as { id: string }[];
+      .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+      .all(this.#workspaceId);
 
     return this.#withStoredWorkHistoryReadCache(() => {
       const works: WorkState[] = [];
 
       for (const row of rows) {
-        const work = this.#load('work', row.id) as WorkState;
+        const loaded = this.#load('work', row.id);
+        const work: WorkState | null = loaded?.schema === 'WorkState/v1' ? loaded : null;
+
+        requireState(work !== null, 'maintenance scope excludes persisted project');
         requireState(
           work.binding.project_ids.length > 0 &&
             new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
@@ -9160,6 +9583,7 @@ export class HostStateStore {
 
       try {
         rollback();
+
         return;
       } catch (rollbackError) {
         rollbackFailure = rollbackError;
@@ -9178,10 +9602,9 @@ export class HostStateStore {
 
         try {
           const result = action();
+
           requireState(
-            result === null ||
-              (typeof result !== 'object' && typeof result !== 'function') ||
-              typeof (result as { then?: unknown }).then !== 'function',
+            result === null || (typeof result !== 'object' && typeof result !== 'function') || !hasThenFunction(result),
             'working mutation callback must be synchronous',
           );
 
@@ -9451,25 +9874,38 @@ export class HostStateStore {
     return status;
   }
   #assertGovernanceQuiescent(works?: readonly WorkState[]): void {
-    const workRows =
+    const workRows: readonly (WorkState | { id: string })[] =
       works ??
-      (this.#database
-        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId) as { id: string }[]);
+      this.#database
+        .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId);
 
     for (const row of workRows) {
-      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
+      let work: WorkState;
+
+      if ('binding' in row) work = row;
+      else {
+        const loaded = this.#load('work', row.id);
+
+        if (loaded?.schema !== 'WorkState/v1')
+          throw new HostStateError('workflow attempt is not quiescent for reconciliation');
+        work = loaded;
+      }
+
       requireState(
         work.execution.assignment_attempts.every(
           (attempt) => attempt.status !== 'started' && attempt.status !== 'uncertain',
         ),
+
         'workflow attempt is not quiescent for reconciliation',
       );
     }
 
     const records = this.#database
-      .query('SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?')
-      .all(this.#workspaceId) as { store_id: string; kind: string; record_key: string }[];
+      .query<{ store_id: string; kind: string; record_key: string }, [string]>(
+        'SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?',
+      )
+      .all(this.#workspaceId);
 
     for (const record of records) {
       requireState(record.kind === 'operation' || record.kind === 'approval', 'governance kind invalid');
@@ -9524,7 +9960,9 @@ export class HostStateStore {
         const key = identityKey(item.identity);
         requireState(!keys.has(key), 'reconciliation gate work identity duplicate');
         keys.add(key);
-        const current = this.#load('work', key) as WorkState | null;
+        const loadedWork = this.#load('work', key);
+        const current: WorkState | null = loadedWork?.schema === 'WorkState/v1' ? loadedWork : null;
+
         requireState(current !== null, 'reconciliation gate work state missing');
         matchesExpected(version(current), item.version);
       }
@@ -9622,9 +10060,12 @@ export class HostStateStore {
         'imported coordination claim blocks maintenance',
       );
 
-      const existing = this.#database
-        .query('SELECT COUNT(*) AS count FROM agent_host_state WHERE workspace_id=?')
-        .get(this.#workspaceId) as { count: number };
+      const existingRow = this.#database
+        .query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM agent_host_state WHERE workspace_id=?')
+        .get(this.#workspaceId);
+
+      requireState(existingRow !== null, 'stored state count missing');
+      const existing = existingRow;
 
       const priorGate = this.#readReconciliationGate();
 
@@ -9719,7 +10160,9 @@ export class HostStateStore {
       this.#assertGovernanceQuiescent();
 
       for (const item of gate.binding.work) {
-        const current = this.#load('work', identityKey(item.identity)) as WorkState | null;
+        const loadedWork = this.#load('work', identityKey(item.identity));
+        const current: WorkState | null = loadedWork?.schema === 'WorkState/v1' ? loadedWork : null;
+
         matchesExpected(version(current), item.version);
       }
 
@@ -9764,13 +10207,17 @@ export class HostStateStore {
     const item = gate.binding.work.find((entry) => identityKey(entry.identity) === identityKey(identity));
     requireState(item && before, 'work is outside the open reconciliation gate');
     matchesExpected(before, item.version);
+    const loadedLedger = this.#load('ledger', 'shared');
+
+    const currentLedger: CoordinationLedger | null =
+      loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
 
     const next: ReconciliationGate = {
       ...gate,
       revision: gate.revision + 1,
       status: 'closed',
       closed_work_version: after,
-      closed_ledger_version: version(this.#load('ledger', 'shared') as CoordinationLedger | null, 'ledger'),
+      closed_ledger_version: version(currentLedger, 'ledger'),
     };
 
     this.#writeReconciliationGate(next, gate);
@@ -9904,26 +10351,32 @@ export class HostStateStore {
     validatedQualifiedRuntimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[],
     bindingCheckpoints?: InitialSourceBindingCheckpointCollector,
   ): WorkState | CoordinationLedger {
-    const value =
-      row.kind === 'work'
-        ? this.#checkedWork(
-            row.value,
-            undefined,
-            continuationRepairOverlay,
-            validatedQualifiedRuntimeCodeContinuations,
-            bindingCheckpoints,
-          )
-        : checkedLedger(row.value);
+    if (row.kind === 'work') {
+      const work = this.#checkedWork(
+        row.value,
+        undefined,
+        continuationRepairOverlay,
+        validatedQualifiedRuntimeCodeContinuations,
+        bindingCheckpoints,
+      );
+
+      requireState(
+        work.workspace_id === this.#workspaceId && work.revision === row.revision,
+        'stored state checksum or identity mismatch',
+      );
+      requireState(identityKey(workIdentity(work)) === row.id, 'stored work key mismatch');
+
+      return work;
+    }
+
+    const ledger = checkedLedger(row.value);
 
     requireState(
-      value.workspace_id === this.#workspaceId && value.revision === row.revision,
+      ledger.workspace_id === this.#workspaceId && ledger.revision === row.revision,
       'stored state checksum or identity mismatch',
     );
 
-    if (row.kind === 'work')
-      requireState(identityKey(workIdentity(value as WorkState)) === row.id, 'stored work key mismatch');
-
-    return value;
+    return ledger;
   }
   #load(
     kind: 'work' | 'ledger',
@@ -9962,13 +10415,18 @@ export class HostStateStore {
       values: [],
     };
 
+    const decoded = this.#decodeStoredStateRow(
+      row,
+      continuationRepairOverlay,
+      runtimeCodeContinuations,
+
+      bindingCheckpoints,
+    );
+
+    requireState(decoded.schema === 'WorkState/v1', 'stored state checksum or identity mismatch');
+
     return {
-      work: this.#decodeStoredStateRow(
-        row,
-        continuationRepairOverlay,
-        runtimeCodeContinuations,
-        bindingCheckpoints,
-      ) as WorkState,
+      work: decoded,
       initialSourceBindingCheckpoints: bindingCheckpoints.values,
       workVersion: { revision: row.revision, digest: row.digest },
       runtimeCodeContinuations,
@@ -9981,9 +10439,12 @@ export class HostStateStore {
     const row = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'ledger', 'shared');
 
     if (!row) return { ledger: null, version: null };
+    const decoded = this.#decodeStoredStateRow(row);
+
+    requireState(decoded.schema === 'CoordinationLedger/v1', 'stored state checksum or identity mismatch');
 
     return {
-      ledger: this.#decodeStoredStateRow(row) as CoordinationLedger,
+      ledger: decoded,
       version: { revision: row.revision, digest: row.digest },
     };
   }
@@ -10069,10 +10530,8 @@ export class HostStateStore {
         const current = this.#read(identity);
 
         return current.work
-          ? freezeJsonValue(
-              JSON.parse(
-                qualifiedRuntimeCodeHistoryJson(capturedQualifiedRuntimeCodeHistoryForAttempt(current, attempt)),
-              ) as QualifiedRuntimeCodeContinuationReceipt[],
+          ? snapshotEncoded(capturedQualifiedRuntimeCodeHistoryForAttempt(current, attempt), (history) =>
+              qualifiedRuntimeCodeHistoryJson(history),
             )
           : [];
       })
@@ -10128,6 +10587,19 @@ export class HostStateStore {
       const initial = this.#readInitialSourceContinuationReceipt(request.identity, request.attempt),
         original = this.#readDeliveredWorkContinuationReceipt(request.identity, request.attempt);
 
+      let configured: {
+        readonly original: ConfiguredFrontierReceipt;
+        readonly recovery: FailedPrewriterRecoveryReceipt | null;
+      } | null = null;
+
+      if (original?.request.action.kind === 'configured_frontier') {
+        assertConfiguredFrontierReceipt(original, 'configured-frontier receipt is missing its snapshot');
+        configured = {
+          original,
+          recovery: this.#readFailedPrewriterRecoveryReceipt(request.identity, request.attempt),
+        };
+      }
+
       const lineage = {
         initial,
         frontier: initial
@@ -10135,13 +10607,7 @@ export class HostStateStore {
           : null,
         completed: this.#readCompletedSourceReportRecoveryReceiptRow(request.identity, request.attempt),
         delivered: original,
-        configured:
-          original?.request.action.kind === 'configured_frontier'
-            ? {
-                original: original as ConfiguredFrontierReceipt,
-                recovery: this.#readFailedPrewriterRecoveryReceipt(request.identity, request.attempt),
-              }
-            : null,
+        configured,
       };
 
       return {
@@ -10331,10 +10797,13 @@ export class HostStateStore {
     const maintenance = rows.length ? this.#readMaintenanceFence() : null;
     requireState(maintenance?.status !== 'held', 'working access blocked by maintenance fence');
     const ledgerRow = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'ledger', 'shared');
-    const ledger = ledgerRow ? (this.#decodeStoredStateRow(ledgerRow) as CoordinationLedger) : null;
+    const ledgerDecoded = ledgerRow ? this.#decodeStoredStateRow(ledgerRow) : null;
+    const ledger: CoordinationLedger | null = ledgerDecoded?.schema === 'CoordinationLedger/v1' ? ledgerDecoded : null;
 
     const work = rows.map((row) => {
-      const state = this.#decodeStoredStateRow(row) as WorkState;
+      const state = this.#decodeStoredStateRow(row);
+
+      requireState(state.schema === 'WorkState/v1', 'stored state checksum or identity mismatch');
       validatePair(state, ledger);
 
       return {
@@ -10689,7 +11158,7 @@ export class HostStateStore {
 
     const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id),
       claims = ledger.claims.filter((entry) => entry.ticket_id === work.lease!.ticket_id && entry.status === 'active'),
-      journalScope = validateTaskSourceJournalScope((journal.state as { source_scope?: unknown }).source_scope),
+      journalScope = validateTaskSourceJournalScope(journal.state.source_scope),
       now = Date.now();
 
     assertTaskSourceJournalScopeWithinWork(journalScope, work);
@@ -10817,7 +11286,10 @@ export class HostStateStore {
         'agent_host_task_source_binding_operation',
       );
 
-      const operation = row.value as Record<string, unknown>;
+      const operationValue: unknown = row.value;
+
+      requireState(isObjectRecord(operationValue), 'task source operation record integrity differs');
+      const operation = operationValue;
       requireState(
         Object.keys(operation).sort().join(',') ===
           'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
@@ -10842,7 +11314,7 @@ export class HostStateStore {
 
       requireState(work && ledger, 'task source preparation Host work or ledger is missing');
       this.#assertLiveTaskSourceOwner(before, request, identity, journal);
-      const journalScope = validateTaskSourceJournalScope((journal.state as { source_scope?: unknown }).source_scope);
+      const journalScope = validateTaskSourceJournalScope(journal.state.source_scope);
       requireState(journalScope.digest.length === 64, 'task source preparation current journal scope is invalid');
 
       const checked = input.verifyCurrent({
@@ -10898,10 +11370,10 @@ export class HostStateStore {
       const hasProjection = ensureTaskSourceOperationPreparationSchema(this.#database);
 
       const priorRequest = this.#database
-        .query(
+        .query<{ operation_id: string }, [string, string]>(
           'SELECT operation_id FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND request_id=?',
         )
-        .get(this.#workspaceId, request.request_id) as { operation_id: string } | null;
+        .get(this.#workspaceId, request.request_id);
 
       requireState(!priorRequest, 'task source request ID is already bound to another operation');
       matchesExpected(before.workVersion, request.expected_host.work);
@@ -11022,7 +11494,7 @@ export class HostStateStore {
           claims = ledger.claims.filter(
             (entry) => entry.ticket_id === work.lease!.ticket_id && entry.status === 'active',
           ),
-          journalScope = validateTaskSourceJournalScope((journal.state as { source_scope?: unknown }).source_scope);
+          journalScope = validateTaskSourceJournalScope(journal.state.source_scope);
 
         assertTaskSourceJournalScopeWithinWork(journalScope, work);
         requireState(
@@ -11099,7 +11571,10 @@ export class HostStateStore {
           'agent_host_task_source_binding_operation',
         );
 
-        const operation = row.value as Record<string, unknown>;
+        const operationValue: unknown = row.value;
+
+        requireState(isObjectRecord(operationValue), 'task source inspection request or current authority differs');
+        const operation = operationValue;
         requireState(
           Object.keys(operation).sort().join(',') ===
             'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
@@ -11172,12 +11647,15 @@ export class HostStateStore {
       [this.#workspaceId, input.request.operation_id],
     );
 
-    const actionRow = decodeHostOwnedSqlPayloadRowOrNull(
+    const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
       this.#database,
       actionInput,
       ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
       'agent_host_task_source_binding_action',
-    ) as TaskSourceActionRow | null;
+    );
+
+    if (actionRowValue) assertTaskSourceActionRow(actionRowValue);
+    const actionRow = actionRowValue;
 
     if (!actionRow)
       return snapshot({
@@ -11198,21 +11676,19 @@ export class HostStateStore {
       [this.#workspaceId, input.request.operation_id],
     );
 
-    const operationRow = decodeHostOwnedSqlPayloadRowOrNull(
+    const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
       this.#database,
       operationInput,
       ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
       'agent_host_task_source_binding_operation',
-    ) as TaskSourceOperationRow | null;
+    );
+
+    if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+    const operationRow = operationRowValue;
 
     requireState(operationRow, 'task source recovery action has no prepared operation');
 
-    const pair = validateTaskSourceActionPair(
-        operationRow,
-        actionRow as TaskSourceActionRow,
-        taskSourceActionPairDiagnostics,
-        input.request,
-      ),
+    const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics, input.request),
       action = pair.action;
 
     return snapshot({
@@ -11459,8 +11935,14 @@ export class HostStateStore {
     let uncertain = false;
 
     for (const entry of workRows) {
-      const { row: operationRow, request, actionInput } = entry,
-        operation = operationRow.value as Record<string, unknown>;
+      const { row: operationRow, request, actionInput } = entry;
+      const operationValue: unknown = operationRow.value;
+
+      requireState(
+        isObjectRecord(operationValue),
+        'task source prepared operation identity differs during binding read',
+      );
+      const operation = operationValue;
 
       requireState(
         sameJson(request.project_ids, identity.project_ids),
@@ -11490,10 +11972,9 @@ export class HostStateStore {
       if (request.attempt !== currentAttempt || request.thread_id !== threadId) continue;
       const next = report.binding;
 
-      const authority = operation.authority as {
-        source_authorization_sha256?: unknown;
-        source_scope_digest?: unknown;
-      };
+      const authority: unknown = operation.authority;
+      const authoritySha256: unknown = recordField(authority, 'source_authorization_sha256');
+      const authorityScopeDigest: unknown = recordField(authority, 'source_scope_digest');
 
       requireState(
         next.work_id === identity.work_id &&
@@ -11504,9 +11985,9 @@ export class HostStateStore {
           sameJson(next.project_ids, identity.project_ids) &&
           next.config_digest === work.binding.config_digest &&
           next.source_scope.digest === work.binding.work_source_revision &&
-          authority.source_scope_digest === work.binding.work_source_revision &&
-          typeof authority.source_authorization_sha256 === 'string' &&
-          hashPattern.test(authority.source_authorization_sha256) &&
+          authorityScopeDigest === work.binding.work_source_revision &&
+          typeof authoritySha256 === 'string' &&
+          hashPattern.test(authoritySha256) &&
           next.project_context_digest === projectContext.project_context_digest &&
           next.common_dir === next.canonical_host_common_dir,
         'reported task source binding differs from current Host identity, configuration or scope',
@@ -11602,10 +12083,10 @@ export class HostStateStore {
         );
 
         const tables = this.#database
-          .query(
+          .query<{ name: string }, []>(
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_task_source_binding_operation','agent_host_task_source_binding_action')",
           )
-          .all() as { name: string }[];
+          .all();
 
         requireState(
           !tables.some((table) => table.name === 'agent_host_task_source_binding_action') || tables.length === 2,
@@ -11679,8 +12160,7 @@ export class HostStateStore {
                 binding.canonical_host_root === input.canonicalHostRoot &&
                 binding.config_digest === work.binding.config_digest &&
                 binding.source_scope.digest === work.binding.work_source_revision &&
-                (checked.operation.authority as { source_scope_digest?: unknown })?.source_scope_digest ===
-                  work.binding.work_source_revision &&
+                recordField(checked.operation.authority, 'source_scope_digest') === work.binding.work_source_revision &&
                 binding.project_context_digest === request.project_context_digest &&
                 binding.common_dir === binding.canonical_host_common_dir,
               'historical task source retained binding is foreign or ambiguous',
@@ -11791,12 +12271,15 @@ export class HostStateStore {
         [this.#workspaceId, operationId],
       );
 
-      const operationRow = decodeHostOwnedSqlPayloadRowOrNull(
+      const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
         this.#database,
         operationInput,
         ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
         'agent_host_task_source_binding_operation',
-      ) as TaskSourceOperationRow | null;
+      );
+
+      if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+      const operationRow = operationRowValue;
 
       requireState(operationRow, 'task source action has no prepared operation');
       const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics);
@@ -11835,7 +12318,7 @@ export class HostStateStore {
         requireState(
           prepared.request_id === request.request_id &&
             sameJson(prepared.request, request) &&
-            (action.action as { operation_digest?: unknown }).operation_digest === row.digest,
+            action.action.operation_digest === row.digest,
           'task source action retry changed its prepared request',
         );
 
@@ -11857,15 +12340,29 @@ export class HostStateStore {
           [this.#workspaceId, request.operation_id],
         );
 
-        const row = decodeHostOwnedSqlPayloadRowOrNull(
+        const rowValue = decodeHostOwnedSqlPayloadRowOrNull(
           this.#database,
           rowInput,
           ['revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
           'agent_host_task_source_binding_operation',
-        ) as TaskSourceOperationRow | null;
+        );
+
+        if (rowValue)
+          requireState(
+            typeof rowValue.revision === 'number' &&
+              typeof rowValue.digest === 'string' &&
+              typeof rowValue.request_id === 'string' &&
+              typeof rowValue.request_digest === 'string' &&
+              typeof rowValue.payload === 'string',
+            'task source prepared operation is stale or changed',
+          );
+        const row = rowValue;
 
         requireState(row, 'task source operation must be prepared before issue');
-        const operation = row.value as Record<string, unknown>;
+        const operationValue: unknown = row.value;
+
+        requireState(isObjectRecord(operationValue), 'task source prepared operation is stale or changed');
+        const operation = operationValue;
         requireState(
           Object.keys(operation).sort().join(',') ===
             'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
@@ -11890,8 +12387,7 @@ export class HostStateStore {
             before.work.lease?.thread_id === request.thread_id &&
             before.work.binding.lifecycle_work_id === request.work_id &&
             before.work.binding.config_digest === request.config_digest &&
-            before.work.binding.work_source_revision ===
-              (operation.authority as { source_scope_digest?: unknown }).source_scope_digest,
+            before.work.binding.work_source_revision === recordField(operation.authority, 'source_scope_digest'),
           'task source issue has no matching active Host owner or scope',
         );
 
@@ -11927,7 +12423,15 @@ export class HostStateStore {
           'task source issue journal or current scope integrity differs',
         );
 
-        return { operation, state_version: { revision: row.revision, digest: row.digest }, hostSnapshot: before };
+        const rowRevision: unknown = row.revision;
+        const rowDigest: unknown = row.digest;
+
+        requireState(
+          typeof rowRevision === 'number' && typeof rowDigest === 'string',
+          'task source prepared operation is stale or changed',
+        );
+
+        return { operation, state_version: { revision: rowRevision, digest: rowDigest }, hostSnapshot: before };
       })
       .deferred();
 
@@ -11964,7 +12468,7 @@ export class HostStateStore {
           hashPattern.test(decision.preflight_evidence_digest) &&
           hashPattern.test(decision.source_authorization_sha256) &&
           decision.source_authorization_sha256 ===
-            (prepared.operation.authority as { source_authorization_sha256?: unknown }).source_authorization_sha256,
+            recordField(prepared.operation.authority, 'source_authorization_sha256'),
         'task source mutation policy evidence is invalid or denied',
       );
     }
@@ -12009,14 +12513,10 @@ export class HostStateStore {
       );
 
       const row = this.#database
-        .query(
+        .query<{ revision: number; digest: string; request_digest: string }, [string, string]>(
           'SELECT revision,digest,request_digest FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
         )
-        .get(this.#workspaceId, request.operation_id) as {
-        revision: number;
-        digest: string;
-        request_digest: string;
-      } | null;
+        .get(this.#workspaceId, request.operation_id);
 
       requireState(
         row &&
@@ -12028,11 +12528,11 @@ export class HostStateStore {
 
       if (request.operation !== 'inspect') {
         const previousActions = tableExists()
-          ? (this.#database
-              .query(
+          ? this.#database
+              .query<{ operation_id: string }, [string, string]>(
                 'SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id<>?',
               )
-              .all(this.#workspaceId, request.operation_id) as { operation_id: string }[])
+              .all(this.#workspaceId, request.operation_id)
           : [];
 
         for (const previous of previousActions) {
@@ -12271,12 +12771,15 @@ export class HostStateStore {
         [this.#workspaceId, request.operation_id],
       );
 
-      const actionRow = decodeHostOwnedSqlPayloadRowOrNull(
+      const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
         this.#database,
         actionInput,
         ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
         'agent_host_task_source_binding_action',
-      ) as TaskSourceActionRow | null;
+      );
+
+      if (actionRowValue) assertTaskSourceActionRow(actionRowValue);
+      const actionRow = actionRowValue;
 
       requireState(actionRow, 'task source report has no issued Host action');
 
@@ -12288,12 +12791,15 @@ export class HostStateStore {
         [this.#workspaceId, request.operation_id],
       );
 
-      const operationRow = decodeHostOwnedSqlPayloadRowOrNull(
+      const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
         this.#database,
         operationInput,
         ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
         'agent_host_task_source_binding_operation',
-      ) as TaskSourceOperationRow | null;
+      );
+
+      if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+      const operationRow = operationRowValue;
 
       requireState(operationRow, 'task source report has no prepared operation');
 
@@ -12477,10 +12983,10 @@ export class HostStateStore {
       type Row = { id: string; revision: number; payload: string; digest: string };
 
       const works = this.#database
-        .query(
+        .query<Row, [string]>(
           "SELECT id,revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' ORDER BY id",
         )
-        .all(this.#workspaceId) as Row[];
+        .all(this.#workspaceId);
 
       const hasJournals = this.#database
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
@@ -12489,11 +12995,11 @@ export class HostStateStore {
       type JournalRow = { work_id: string; attempt: number; revision: number; payload: string; digest: string };
 
       const journals = hasJournals
-        ? (this.#database
-            .query(
+        ? this.#database
+            .query<JournalRow, [string]>(
               'SELECT work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? ORDER BY work_id,attempt',
             )
-            .all(this.#workspaceId) as JournalRow[])
+            .all(this.#workspaceId)
         : [];
 
       const maintenanceGeneration = this.#maintenanceGeneration();
@@ -12511,6 +13017,31 @@ export class HostStateStore {
         );
 
         return { ...value, correction_generation, correction_authorization };
+      };
+
+      const assertWorkRepairPreimage: (value: unknown) => asserts value is WorkRepairPreimage = (value) => {
+        requireState(
+          isPlainRecord(value) &&
+            isPlainRecord(value.execution) &&
+            Array.isArray(value.execution.assignment_attempts) &&
+            value.execution.assignment_attempts.every((attempt: unknown) => isPlainRecord(attempt)),
+          'repair Work preimage shape is invalid',
+        );
+      };
+
+      const assertLegacyWorkState: (value: unknown) => asserts value is WorkState = (value) => {
+        requireState(
+          isPlainRecord(value) &&
+            value.schema === 'WorkState/v1' &&
+            isPlainRecord(value.binding) &&
+            isPlainRecord(value.execution) &&
+            Array.isArray(value.execution.assignment_attempts) &&
+            value.execution.assignment_attempts.every((attempt: unknown) => isPlainRecord(attempt)) &&
+            isPlainRecord(value.lifecycle) &&
+            isPlainRecord(value.lifecycle.assurance) &&
+            typeof value.lifecycle.assurance.correction_count === 'number',
+          'repair Work preimage shape is invalid',
+        );
       };
 
       const decodeWorkPreimage = (candidate: unknown): WorkRepairPreimage => {
@@ -12538,10 +13069,12 @@ export class HostStateStore {
         });
 
         const current = { ...candidate, execution: { ...candidate.execution, assignment_attempts: normalized } };
+
         requireState(validateWork(current), 'work record must match current WorkState/v1');
         this.#checkedWork(current);
+        assertWorkRepairPreimage(candidate);
 
-        return candidate as WorkRepairPreimage;
+        return candidate;
       };
 
       const journalItems = (state: JournalRepairPreimage) => [
@@ -12559,7 +13092,10 @@ export class HostStateStore {
 
       if (kind === 'correction-generation') {
         for (const row of works) {
-          const work = JSON.parse(row.payload) as WorkState;
+          const workValue: unknown = JSON.parse(row.payload);
+
+          assertLegacyWorkState(workValue);
+          const work = workValue;
 
           const pendingAttempts = work.execution.assignment_attempts.filter(
             (attempt) => !['completed', 'no_effect'].includes(attempt.status),
@@ -12684,8 +13220,7 @@ export class HostStateStore {
               invocation.stage.id === attempt.stage_id &&
               invocation.assignmentIndex === attempt.assignment_index &&
               sameJson(reservation.request.input, invocation.input) &&
-              (invocation.input as Record<string, unknown>)?.bindings_manifest_ref ===
-                item.request.bindings_manifest_ref &&
+              recordField(invocation.input, 'bindings_manifest_ref') === item.request.bindings_manifest_ref &&
               attempt.request_digest ===
                 canonicalJsonDigest({
                   binding: invocation.workContext.binding,
@@ -12778,7 +13313,8 @@ export class HostStateStore {
         return { row, before, current };
       });
 
-      const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
+      const loadedLedger = this.#load('ledger', 'shared');
+      const ledger: CoordinationLedger | null = loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
 
       if (kind === 'request-transition' || unknownRepair.size === 0) {
         requireState(
@@ -12828,8 +13364,10 @@ export class HostStateStore {
       }
 
       const governance = this.#database
-        .query('SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?')
-        .all(this.#workspaceId) as { store_id: string; kind: string; record_key: string }[];
+        .query<{ store_id: string; kind: string; record_key: string }, [string]>(
+          'SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?',
+        )
+        .all(this.#workspaceId);
 
       let matchedUnknownGovernance = 0;
 
@@ -12949,6 +13487,23 @@ export class HostStateStore {
         };
       };
 
+      const assertJournalRepairPreimage: (value: unknown) => asserts value is JournalRepairPreimage = (value) => {
+        requireState(
+          isPlainRecord(value) &&
+            value.schema === 'MastraSessionLedger/v1' &&
+            Array.isArray(value.items) &&
+            value.items.every((item: unknown) => isPlainRecord(item)) &&
+            Array.isArray(value.completed) &&
+            value.completed.every(
+              (wave: unknown) =>
+                isPlainRecord(wave) &&
+                Array.isArray(wave.items) &&
+                wave.items.every((item: unknown) => isPlainRecord(item)),
+            ),
+          'repair journal preimage shape is invalid',
+        );
+      };
+
       const decodeJournalPreimage = (candidate: unknown): JournalRepairPreimage => {
         requireState(
           isPlainRecord(candidate) &&
@@ -13031,8 +13586,9 @@ export class HostStateStore {
         if (candidate.source_scope != null) validateTaskSourceJournalScope(candidate.source_scope);
 
         if (candidate.corrective_execution != null) correctiveExecutionSchema.parse(candidate.corrective_execution);
+        assertJournalRepairPreimage(candidate);
 
-        return candidate as JournalRepairPreimage;
+        return candidate;
       };
 
       const journalChanges =
@@ -13109,12 +13665,14 @@ export class HostStateStore {
           revision: row.revision,
           digest: row.digest,
         })),
-        governance: governance.map((row) => ({
-          ...row,
-          digest: canonicalJsonDigest(
-            this.#governanceRead(row.store_id, row.kind as 'operation' | 'approval', row.record_key),
-          ),
-        })),
+        governance: governance.map((row) => {
+          const governanceKind = row.kind === 'approval' ? 'approval' : 'operation';
+
+          return {
+            ...row,
+            digest: canonicalJsonDigest(this.#governanceRead(row.store_id, governanceKind, row.record_key)),
+          };
+        }),
       };
 
       if (input.mode === 'inspect')
@@ -13134,8 +13692,10 @@ export class HostStateStore {
       );
 
       const stored = this.#database
-        .query('SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?')
-        .get(this.#workspaceId, input.operationId) as { payload: string; digest: string } | null;
+        .query<{ payload: string; digest: string }, [string, string]>(
+          'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
+        )
+        .get(this.#workspaceId, input.operationId);
 
       type Operation = {
         schema: 'CorrectionGenerationRepairOperation/v1' | 'WorkStateRepairOperation/v1';
@@ -14202,30 +14762,34 @@ export class HostStateStore {
       const dispatch =
         focused || input.synthesisCorrection
           ? null
-          : (this.#database
-              .query(
+          : this.#database
+              .query<{ payload: string; digest: string }, [string, string, number, string]>(
                 'SELECT payload,digest FROM agent_host_readonly_dispatch_activation WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=?',
               )
-              .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId) as {
-              payload: string;
-              digest: string;
-            } | null);
+              .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
 
-      const dispatchValue = dispatch && (JSON.parse(dispatch.payload) as { issue_id: string });
+      const dispatchValue: unknown = dispatch ? JSON.parse(dispatch.payload) : null;
+      const dispatchIssueId: unknown = recordField(dispatchValue, 'issue_id');
 
       const correctionRow =
         input.synthesisCorrection &&
-        (this.#database
-          .query(
+        this.#database
+          .query<{ payload: string; digest: string }, [string, string, number, string]>(
             'SELECT payload,digest FROM agent_host_synthesis_observation_correction WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
           )
-          .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId) as {
-          payload: string;
-          digest: string;
-        } | null);
+          .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
 
-      const correction =
-        correctionRow && (JSON.parse(correctionRow.payload) as SynthesisObservationCorrectionPlan | null);
+      const correctionValue: unknown = correctionRow ? JSON.parse(correctionRow.payload) : null;
+
+      const correction: Readonly<Record<string, unknown>> | null = isPlainRecord(correctionValue)
+        ? correctionValue
+        : null;
+
+      const correctionOriginalValue: unknown = correction ? correction.original_item : undefined;
+
+      const correctionOriginal: Readonly<Record<string, unknown>> | null = isPlainRecord(correctionOriginalValue)
+        ? correctionOriginalValue
+        : null;
 
       const correctionValid =
         input.synthesisCorrection &&
@@ -14245,10 +14809,10 @@ export class HostStateStore {
         correction.attempt === input.attempt &&
         correction.action_id === input.actionId &&
         correction.prior_issue_id === input.issueId &&
-        correction.original_item.issue_id === input.issueId &&
-        correction.original_item.observation?.status === 'reported_complete' &&
-        !correction.original_item.research_normalization &&
-        canonicalJsonDigest(correction.original_item.request) === canonicalJsonDigest(item?.request);
+        correctionOriginal?.issue_id === input.issueId &&
+        recordField(correctionOriginal?.observation, 'status') === 'reported_complete' &&
+        !correctionOriginal?.research_normalization &&
+        canonicalJsonDigest(correctionOriginal?.request) === canonicalJsonDigest(item?.request);
 
       requireState(
         journal.run_id === work.execution.run_id &&
@@ -14270,7 +14834,7 @@ export class HostStateStore {
             (dispatch &&
               canonicalJsonDigest(dispatchValue) === dispatch.digest &&
               dispatchValue &&
-              dispatchValue.issue_id === input.issueId)),
+              dispatchIssueId === input.issueId)),
         'runtime-code rebind issued read-only action changed',
       );
 
@@ -14401,14 +14965,10 @@ export class HostStateStore {
         if (!table) return null;
 
         const rows = this.#database
-          .query(
+          .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
             'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
           )
-          .all(this.#workspaceId, input.identity.work_id, input.attempt) as {
-          payload: string;
-          digest: string;
-          attempt: number;
-        }[];
+          .all(this.#workspaceId, input.identity.work_id, input.attempt);
 
         requireState(rows.length <= 1, 'initial Source continuation receipt is ambiguous');
 
@@ -14643,7 +15203,7 @@ export class HostStateStore {
         items: [{ ...journal.items[0]!, request: validated.currentInitialRequest }],
       };
 
-      const successorWorkRaw = {
+      const successorWorkRaw: WorkState = {
         ...work,
         revision: work.revision + 1,
         lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation: ledger.open_generation },
@@ -14681,7 +15241,7 @@ export class HostStateStore {
           prior_work_version: before.workVersion,
           prior_ledger_version: before.ledgerVersion,
           prior_journal_version: state.journalVersion,
-          successor_work: successorWorkRaw as WorkState,
+          successor_work: successorWorkRaw,
           successor_ledger: nextLedger,
           successor_journal: successorJournal,
           work_version: workVersion,
@@ -14797,16 +15357,16 @@ export class HostStateStore {
         if (!table) return null;
 
         const row = this.#database
-          .query(
+          .query<{ payload: string; digest: string }, [string, string, number, string]>(
             'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
           )
-          .get(this.#workspaceId, input.identity.work_id, input.attempt, actionId) as {
-          payload: string;
-          digest: string;
-        } | null;
+          .get(this.#workspaceId, input.identity.work_id, input.attempt, actionId);
 
         if (!row) return null;
-        const receipt = JSON.parse(row.payload) as DeliveredWorkContinuationReceipt;
+        const receiptValue: unknown = JSON.parse(row.payload);
+
+        assertDeliveredWorkContinuationReceipt(receiptValue);
+        const receipt = receiptValue;
         requireState(
           deliveredWorkContinuationRecord(receipt).digest === row.digest &&
             receipt.schema === 'DeliveredWorkContinuationReceipt/v1' &&
@@ -15372,9 +15932,7 @@ export class HostStateStore {
       return Object.freeze({
         status: 'continued' as const,
         snapshot: saved,
-        receipt: freezeJsonValue(
-          JSON.parse(serializeDeliveredWorkContinuationReceipt(receipt)) as DeliveredWorkContinuationReceipt,
-        ),
+        receipt: snapshotEncoded(receipt, serializeDeliveredWorkContinuationReceipt),
         action: snapshot(input.action),
       });
     }).immediate();
@@ -15409,34 +15967,51 @@ export class HostStateStore {
       'configured-frontier repair original intake bytes differ',
     );
 
-    const intake = JSON.parse(bytes.toString('utf8')) as {
-        schema: string;
-        native_session_handle: string;
-        risk: string;
-        work_item: {
-          schema: string;
-          id: string;
-          canonical_kind: WorkItemSelection['kind'];
-          intent: WorkItemSelection['intent'];
-          project_id: string;
-          risk_flags: string[];
-          labels: string[];
-        };
-      },
-      item = intake.work_item;
+    const assertIntakeItem: (value: unknown) => asserts value is {
+      schema: string;
+      id: string;
+      canonical_kind: WorkItemSelection['kind'];
+      intent: WorkItemSelection['intent'];
+      project_id: string;
+      risk_flags: string[];
+      labels: string[];
+    } = (value) => {
+      requireState(
+        isPlainRecord(value) &&
+          typeof value.schema === 'string' &&
+          typeof value.id === 'string' &&
+          typeof value.canonical_kind === 'string' &&
+          typeof value.intent === 'string' &&
+          typeof value.project_id === 'string' &&
+          Array.isArray(value.risk_flags) &&
+          value.risk_flags.every((flag: unknown) => typeof flag === 'string') &&
+          Array.isArray(value.labels) &&
+          value.labels.every((label: unknown) => typeof label === 'string'),
+        'configured-frontier repair original task or attribution differs',
+      );
+    };
+
+    const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
+    const intake: Readonly<Record<string, unknown>> | null = isPlainRecord(intakeValue) ? intakeValue : null;
+    const itemValue: unknown = intake?.work_item;
 
     requireState(
-      intake.schema === 'VidaLocalSessionIntake/v1' &&
-        item?.schema === 'WorkItem/v1' &&
+      intake !== null &&
+        isPlainRecord(itemValue) &&
+        intake.schema === 'VidaLocalSessionIntake/v1' &&
+        itemValue.schema === 'WorkItem/v1' &&
         intake.native_session_handle === receipt.request.nativeSessionHandle &&
         intake.risk === original.lifecycle.risk &&
-        item.id === identity.work_id &&
-        identity.project_ids.includes(item.project_id) &&
-        canonicalJsonDigest(item) === original.binding.work_item_digest &&
-        Array.isArray(item.risk_flags) &&
-        Array.isArray(item.labels),
+        itemValue.id === identity.work_id &&
+        typeof itemValue.project_id === 'string' &&
+        identity.project_ids.includes(itemValue.project_id) &&
+        canonicalJsonDigest(itemValue) === original.binding.work_item_digest &&
+        Array.isArray(itemValue.risk_flags) &&
+        Array.isArray(itemValue.labels),
       'configured-frontier repair original task or attribution differs',
     );
+    assertIntakeItem(itemValue);
+    const item = itemValue;
 
     const selection: WorkItemSelection = {
       team: original.binding.team_id,
@@ -15482,21 +16057,19 @@ export class HostStateStore {
     requireState(table, 'delivered-work continuation repair row is missing');
 
     const row = this.#database
-      .query(
+      .query<{ payload: string; digest: string; action_id: string; attempt: number }, [string, string, number, string]>(
         'SELECT payload,digest,action_id,attempt FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
-      .get(this.#workspaceId, identity.work_id, attempt, actionId) as {
-      payload: string;
-      digest: string;
-      action_id: string;
-      attempt: number;
-    } | null;
+      .get(this.#workspaceId, identity.work_id, attempt, actionId);
 
     requireState(
       row && row.action_id === actionId && row.attempt === attempt && hashPattern.test(row.digest),
       'delivered-work continuation repair row identity or digest invalid',
     );
-    const receipt = JSON.parse(row.payload) as DeliveredWorkContinuationReceipt;
+    const receiptValue: unknown = JSON.parse(row.payload);
+
+    assertDeliveredWorkContinuationReceipt(receiptValue);
+    const receipt = receiptValue;
     const encodedReceipt = deliveredWorkContinuationRecord(receipt);
     const afterDigest = encodedReceipt.digest;
     requireState(
@@ -15532,8 +16105,9 @@ export class HostStateStore {
           journalRow.digest === canonicalJsonDigest(journal),
         'configured-frontier repair dependency or action identity differs',
       );
+      assertConfiguredFrontierReceipt(receipt, 'configured-frontier repair dependency or action identity differs');
       validateConfiguredFrontierRepairReceipt({
-        receipt: receipt as ConfiguredFrontierReceipt,
+        receipt,
         current: {
           work: current.work,
           work_version: current.workVersion,
@@ -15542,7 +16116,7 @@ export class HostStateStore {
           journal,
           journal_version: { revision: journalRow.revision, digest: journalRow.digest },
         },
-        prewriterBinding: this.#configuredFrontierRepairBinding(receipt as ConfiguredFrontierReceipt),
+        prewriterBinding: this.#configuredFrontierRepairBinding(receipt),
       });
     } else {
       requireState(
@@ -15615,13 +16189,39 @@ export class HostStateStore {
       .deferred();
   }
   #validateDeliveredContinuationRepairPlan(value: unknown): DeliveredContinuationRepairPlan {
-    requireState(value !== null && typeof value === 'object' && !Array.isArray(value), 'repair plan object required');
+    requireState(isObjectRecord(value), 'repair plan object required');
+    const plan = value;
+    const { digest, ...body } = plan;
+    const inspectionValue: unknown = plan.inspection;
+    const identityValue: unknown = recordField(inspectionValue, 'identity');
+    const rowValue: unknown = recordField(inspectionValue, 'row');
+    const workVersionValue: unknown = recordField(inspectionValue, 'work_version');
+    const ledgerVersionValue: unknown = recordField(inspectionValue, 'ledger_version');
+    const journalValue: unknown = recordField(inspectionValue, 'journal');
 
-    const plan = value as DeliveredContinuationRepairPlan,
-      { digest, ...body } = plan;
+    requireState(
+      isObjectRecord(inspectionValue) &&
+        isObjectRecord(identityValue) &&
+        isObjectRecord(rowValue) &&
+        isObjectRecord(workVersionValue) &&
+        isObjectRecord(ledgerVersionValue) &&
+        isObjectRecord(journalValue),
+      'delivered-work continuation repair plan is malformed or changed',
+    );
+
+    const inspection = inspectionValue,
+      identity = identityValue,
+      row = rowValue,
+      workVersion = workVersionValue,
+      ledgerVersion = ledgerVersionValue,
+      journal = journalValue;
+
+    const rowPayload: unknown = row.payload;
+
+    requireState(typeof rowPayload === 'string', 'delivered-work continuation repair plan is malformed or changed');
 
     const matchesRetainedBranch = (): boolean => {
-      const receipt = parseStoredRecord(plan.inspection.row.payload, 'delivered-work repair retained receipt');
+      const receipt = parseStoredRecord(rowPayload, 'delivered-work repair retained receipt');
 
       return (
         isPlainRecord(receipt.request) &&
@@ -15632,7 +16232,7 @@ export class HostStateStore {
 
     requireState(
       exactJsonKeys(plan, ['schema', 'branch', 'repair_id', 'actor', 'timestamp', 'inspection', 'digest']) &&
-        exactJsonKeys(plan.inspection, [
+        exactJsonKeys(inspection, [
           'schema',
           'workspace_id',
           'identity',
@@ -15647,13 +16247,13 @@ export class HostStateStore {
           'maintenance_generation',
           'transition_digest',
         ]) &&
-        exactJsonKeys(plan.inspection.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-        exactJsonKeys(plan.inspection.row, ['payload', 'before_digest', 'after_digest']) &&
-        exactJsonKeys(plan.inspection.work_version, ['revision', 'digest']) &&
-        exactJsonKeys(plan.inspection.ledger_version, ['revision', 'digest']) &&
-        exactJsonKeys(plan.inspection.journal, ['revision', 'payload', 'digest', 'state']) &&
+        exactJsonKeys(identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
+        exactJsonKeys(row, ['payload', 'before_digest', 'after_digest']) &&
+        exactJsonKeys(workVersion, ['revision', 'digest']) &&
+        exactJsonKeys(ledgerVersion, ['revision', 'digest']) &&
+        exactJsonKeys(journal, ['revision', 'payload', 'digest', 'state']) &&
         plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
-        ['historical_terminal_review', 'configured_frontier'].includes(plan.branch) &&
+        (plan.branch === 'historical_terminal_review' || plan.branch === 'configured_frontier') &&
         matchesRetainedBranch() &&
         typeof plan.repair_id === 'string' &&
         /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
@@ -15662,16 +16262,29 @@ export class HostStateStore {
         plan.actor === plan.actor.trim() &&
         plan.actor.length <= 256 &&
         !/\p{Cc}/u.test(plan.actor) &&
+        typeof plan.timestamp === 'string' &&
         rfc3339TimestampMilliseconds(plan.timestamp) !== null &&
-        plan.inspection?.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
-        plan.inspection.workspace_id === this.#workspaceId &&
+        inspection.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
+        inspection.workspace_id === this.#workspaceId &&
         typeof digest === 'string' &&
         hashPattern.test(digest) &&
         canonicalJsonDigest(body) === digest,
       'delivered-work continuation repair plan is malformed or changed',
     );
 
-    return plan;
+    const assertPlan: (candidate: unknown) => asserts candidate is DeliveredContinuationRepairPlan = (candidate) => {
+      requireState(
+        isObjectRecord(candidate) &&
+          candidate.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
+          typeof candidate.digest === 'string' &&
+          isObjectRecord(candidate.inspection),
+        'delivered-work continuation repair plan is malformed or changed',
+      );
+    };
+
+    assertPlan(value);
+
+    return value;
   }
   #deliveredContinuationRepairOperationKey(plan: DeliveredContinuationRepairPlan): string {
     return canonicalJsonDigest({
@@ -15692,10 +16305,10 @@ export class HostStateStore {
 
     const ownRetry = this.#database
       .transaction(() => {
-        const existing = this.#governanceRead(deliveredContinuationRepairStore, 'operation', operationKey);
+        const existing = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
 
         if (!existing) return null;
-        const operation = existing.record as OperationReservation;
+        const operation = existing.record;
         requireState(operation.request_digest === plan.digest, 'delivered-work continuation repair retry differs');
         this.#assertNoPendingSessionProducer();
         this.#assertNoPendingDeliveredContinuationRepair(operationKey);
@@ -15713,10 +16326,10 @@ export class HostStateStore {
       // Recheck explicitly before recording RESERVED so an active/UNKNOWN producer cannot race it.
       this.#assertNoPendingSessionProducer();
       // A peer may have applied this exact plan since the deferred read; resolve it before stale-row inspection.
-      const existing = this.#governanceRead(deliveredContinuationRepairStore, 'operation', operationKey);
+      const existing = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
 
       if (existing) {
-        const operation = existing.record as OperationReservation;
+        const operation = existing.record;
         requireState(operation.request_digest === plan.digest, 'delivered-work continuation repair retry differs');
         requireState(operation.status === 'applied', 'repair is already reserved or UNKNOWN; resume that exact plan');
 
@@ -15761,9 +16374,10 @@ export class HostStateStore {
     this.#database
       .transaction(() => {
         this.#assertNoPendingSessionProducer();
-        const stored = this.#governanceRead(deliveredContinuationRepairStore, 'operation', operationKey);
+        const stored = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
+
         requireState(stored, 'delivered-work continuation repair reservation is missing');
-        const current = stored.record as OperationReservation;
+        const current = stored.record;
         requireState(current.request_digest === plan.digest, 'delivered-work continuation repair plan changed');
 
         if (current.status === 'reserved')
@@ -15784,17 +16398,18 @@ export class HostStateStore {
     return this.#database
       .transaction(() => {
         this.#assertNoPendingSessionProducer();
-        const stored = this.#governanceRead(deliveredContinuationRepairStore, 'operation', operationKey);
+        const stored = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
+
         requireState(stored, 'delivered-work continuation repair reservation is missing');
-        const operation = stored.record as OperationReservation;
+        const operation = stored.record;
         requireState(operation.request_digest === plan.digest, 'delivered-work continuation repair plan changed');
 
         if (operation.status === 'applied') {
           const row = this.#database
-            .query(
+            .query<{ payload: string; digest: string }, [string, string, number, string]>(
               'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
             )
-            .get(this.#workspaceId, identity.work_id, attempt, actionId) as { payload: string; digest: string } | null;
+            .get(this.#workspaceId, identity.work_id, attempt, actionId);
 
           const current = this.#read(identity),
             journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id, attempt);
@@ -15880,17 +16495,23 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; recovery_id: string }, [string, string, number]>(
         'SELECT payload,digest,recovery_id FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string; recovery_id: string }[];
+      .all(this.#workspaceId, identity.work_id, attempt);
 
     requireState(rows.length <= 1, 'failed prewriter recovery identity is ambiguous');
 
     if (rows.length === 0) return null;
 
-    const row = rows[0]!,
-      receipt = JSON.parse(row.payload) as FailedPrewriterRecoveryReceipt;
+    const row = rows[0]!;
+    const receiptValue: unknown = JSON.parse(row.payload);
+
+    requireState(
+      isFailedPrewriterRecoveryReceiptValue(receiptValue),
+      'failed prewriter recovery row identity or checksum differs',
+    );
+    const receipt = receiptValue;
 
     const encoded = failedPrewriterRecoveryRecord(receipt);
     requireState(
@@ -15907,13 +16528,10 @@ export class HostStateStore {
     );
 
     const original = this.#database
-      .query(
+      .query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
-      .get(this.#workspaceId, identity.work_id, attempt, receipt.original.request.action.request.action_id) as {
-      payload: string;
-      digest: string;
-    } | null;
+      .get(this.#workspaceId, identity.work_id, attempt, receipt.original.request.action.request.action_id);
 
     requireState(
       original?.payload === canonicalJson(receipt.original) &&
@@ -15921,7 +16539,7 @@ export class HostStateStore {
       'failed prewriter recovery original custody differs',
     );
 
-    return frozenSnapshotFromJson(encoded.payload) as FailedPrewriterRecoveryReceipt;
+    return snapshotEncoded(receipt, (candidate) => failedPrewriterRecoveryRecord(candidate).payload);
   }
   commitReadOnlyFrontierRuntimeCode(
     input: InitialSourceFrontierCodeRebindRequest,
@@ -16233,15 +16851,13 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<
+        { payload: string; digest: string; attempt: number; original_receipt_id: string },
+        [string, string, number, string]
+      >(
         'SELECT payload,digest,attempt,original_receipt_id FROM agent_host_initial_source_frontier_code_rebind WHERE workspace_id=? AND work_id=? AND attempt=? AND original_receipt_id=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt, originalReceiptId) as {
-      payload: string;
-      digest: string;
-      attempt: number;
-      original_receipt_id: string;
-    }[];
+      .all(this.#workspaceId, identity.work_id, attempt, originalReceiptId);
 
     requireState(rows.length <= 1, 'frontier rebind receipt inspection is ambiguous');
 
@@ -16285,10 +16901,10 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
         'SELECT payload,digest,attempt FROM agent_host_completed_source_report_recovery WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string; attempt: number }[];
+      .all(this.#workspaceId, identity.work_id, attempt);
 
     requireState(rows.length <= 1, 'completed Source report recovery receipt is ambiguous');
 
@@ -16469,10 +17085,10 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
         'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string; attempt: number }[];
+      .all(this.#workspaceId, identity.work_id, attempt);
 
     requireState(rows.length <= 1, 'initial Source continuation receipt inspection is ambiguous');
 
@@ -16513,10 +17129,13 @@ export class HostStateStore {
     const captured = this.#readDeliveredWorkContinuationBundle(identity, attempt, host);
 
     if (captured?.receipt.request.action.kind !== 'configured_frontier') return null;
+    const receipt = captured.receipt;
+
+    assertConfiguredFrontierReceipt(receipt, 'configured-frontier recovery view snapshot is missing');
     const runtimeCodeContinuations = capturedQualifiedRuntimeCodeHistoryForAttempt(captured.current, attempt);
 
     return Object.freeze({
-      original: captured.receipt as ConfiguredFrontierReceipt,
+      original: receipt,
       recovery: captured.recovery,
       ...(runtimeCodeContinuations.length
         ? { runtimeCodeContinuations: freezeJsonValue(runtimeCodeContinuations) }
@@ -16584,20 +17203,31 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; action_id: string }, [string, string, number]>(
         'SELECT payload,digest,action_id FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string; action_id: string }[];
+      .all(this.#workspaceId, identity.work_id, attempt);
 
     requireState(rows.length <= 1, 'delivered-work receipt identity is ambiguous');
 
     if (rows.length === 0) return null;
 
-    const row = rows[0]!,
-      receipt = JSON.parse(row.payload) as DeliveredWorkContinuationReceipt,
+    const row = rows[0]!;
+    const receiptValue: unknown = JSON.parse(row.payload);
+
+    assertDeliveredWorkContinuationReceipt(receiptValue);
+
+    const receipt = receiptValue,
       action = receipt.request.action,
       recovery = this.#readFailedPrewriterRecoveryReceipt(identity, attempt),
       payload = serializeDeliveredWorkContinuationReceipt(receipt);
+
+    const resolveConfiguredFrontier = (): ConfiguredFrontierReceipt | undefined => {
+      if (action.kind !== 'configured_frontier') return undefined;
+      assertConfiguredFrontierReceipt(receipt, 'delivered-work receipt or current binding differs');
+
+      return receipt;
+    };
 
     requireState(
       row.payload === payload &&
@@ -16611,7 +17241,7 @@ export class HostStateStore {
             current.runtimeCodeContinuations,
             recovery?.work_version.revision ?? receipt.work_version.revision,
             recovery,
-            action.kind === 'configured_frontier' ? (receipt as ConfiguredFrontierReceipt) : undefined,
+            resolveConfiguredFrontier(),
           ).binding,
           recovery?.successor_work.binding ?? receipt.successor_binding,
         ) &&
@@ -16621,7 +17251,7 @@ export class HostStateStore {
       'delivered-work receipt or current binding differs',
     );
 
-    return { receipt: frozenSnapshotFromJson(payload) as DeliveredWorkContinuationReceipt, recovery, current };
+    return { receipt: snapshotEncoded(receipt, serializeDeliveredWorkContinuationReceipt), recovery, current };
   }
   /** Read the current retained review/prewriter wave for this original Work attempt. */
   readDeliveredWorkContinuation(identity: WorkIdentity, attempt: number): DeliveredWorkContinuationLookup | null {
@@ -16639,18 +17269,34 @@ export class HostStateStore {
     if (!table) return null;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; action_id: string }, [string, string, number]>(
         'SELECT payload,digest,action_id FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .all(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string; action_id: string }[];
+      .all(this.#workspaceId, identity.work_id, attempt);
 
     requireState(rows.length <= 1, 'delivered-work continuation lookup is ambiguous for this attempt');
 
     if (rows.length === 0) return null;
 
-    const row = rows[0]!,
-      receipt = JSON.parse(row.payload) as DeliveredWorkContinuationReceipt,
+    const row = rows[0]!;
+    const receiptValue: unknown = JSON.parse(row.payload);
+
+    assertDeliveredWorkContinuationReceipt(receiptValue);
+
+    const receipt = receiptValue,
       bindingRecovery = this.#readFailedPrewriterRecoveryReceipt(identity, attempt);
+
+    const resolveConfiguredFrontier = (): ConfiguredFrontierReceipt | undefined => {
+      if (receipt.request.action.kind !== 'configured_frontier') return undefined;
+
+      assertConfiguredFrontierReceipt(
+        receipt,
+
+        'delivered-work continuation lookup receipt or current Work binding differs',
+      );
+
+      return receipt;
+    };
 
     requireState(
       deliveredWorkContinuationRecord(receipt).digest === row.digest &&
@@ -16671,7 +17317,7 @@ export class HostStateStore {
             current.runtimeCodeContinuations,
             bindingRecovery?.work_version.revision ?? receipt.work_version.revision,
             bindingRecovery,
-            receipt.request.action.kind === 'configured_frontier' ? (receipt as ConfiguredFrontierReceipt) : undefined,
+            resolveConfiguredFrontier(),
           ).binding,
           bindingRecovery?.successor_work.binding ?? receipt.successor_binding,
         ),
@@ -16746,16 +17392,16 @@ export class HostStateStore {
     );
 
     if (receipt.request.action.kind === 'configured_frontier') {
-      requireState(
-        receipt.historical_capture === null && receipt.frontier_snapshot !== undefined,
+      assertConfiguredFrontierReceipt(
+        receipt,
         'configured-frontier lookup immutable beforeimage is missing; referred to the delivered-work-continuation repair route (reconcile-artifacts --kind delivered-work-continuation)',
       );
 
-      const frontier = receipt as ConfiguredFrontierReceipt,
+      const frontier = receipt,
         // checkedStoredWork has validated this immutable receipt and its engine snapshot.
-        engine = JSON.parse(
-          Buffer.from(frontier.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8'),
-        ) as SessionBridgeSnapshot,
+        engine = parseSessionBridgeSnapshotValue(
+          JSON.parse(Buffer.from(frontier.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
+        ),
         requestBinding = this.#configuredFrontierRepairBinding(frontier),
         requests = projectConfiguredPrewriterContinuationRequests({
           ...requestBinding,
@@ -16929,13 +17575,16 @@ export class HostStateStore {
 
     if (failedTable) {
       const rows = this.#database
-        .query(
+        .query<{ payload: string; digest: string }, [string, string, number]>(
           'SELECT payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
-        .all(this.#workspaceId, workId, attempt) as { payload: string; digest: string }[];
+        .all(this.#workspaceId, workId, attempt);
 
       for (const row of rows) {
-        const receipt = JSON.parse(row.payload) as FailedPrewriterRecoveryReceipt;
+        const receiptValue: unknown = JSON.parse(row.payload);
+
+        requireState(isFailedPrewriterRecoveryReceiptValue(receiptValue), 'failed prewriter archive checksum differs');
+        const receipt = receiptValue;
         const encoded = failedPrewriterRecoveryRecord(receipt);
         requireState(
           row.payload === encoded.payload && row.digest === encoded.digest,
@@ -16967,30 +17616,29 @@ export class HostStateStore {
       return null;
 
     const rows = this.#database
-      .query(
+      .query<{ generation: number; payload: string; digest: string }, [string, string, number]>(
         'SELECT generation,payload,digest FROM agent_host_corrective_recovery WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY generation',
       )
-      .all(this.#workspaceId, workId, attempt) as { generation: number; payload: string; digest: string }[];
+      .all(this.#workspaceId, workId, attempt);
 
     for (const row of rows) {
-      const recovery = JSON.parse(row.payload) as {
-        schema: string;
-        work_id: string;
-        attempt: number;
-        generation: number;
-        original_journal: { state: MastraSessionLedgerState };
-      };
+      const recoveryValue: unknown = JSON.parse(row.payload);
+      const recovery: Readonly<Record<string, unknown>> | null = isPlainRecord(recoveryValue) ? recoveryValue : null;
 
       requireState(
-        recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
+        recovery !== null &&
+          recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
           recovery.work_id === workId &&
           recovery.attempt === attempt &&
           recovery.generation === row.generation &&
           canonicalJsonDigest(recovery) === row.digest,
         'corrective recovery integrity differs',
       );
+      const originalJournalValue: unknown = recovery.original_journal;
 
-      const state = recovery.original_journal.state,
+      requireState(isPlainRecord(originalJournalValue), 'corrective recovery integrity differs');
+
+      const state = parseMastraSessionLedgerState(originalJournalValue.state),
         item = [...state.items, ...state.completed.flatMap((wave) => wave.items)].find(
           (item) => item.request.action_id === observation.action_id,
         );
@@ -17391,6 +18039,7 @@ export class HostStateStore {
             created.entry = entry;
             writtenByInvocation.push(entry);
           });
+
           if (created.entry !== null) created.entry.complete = true;
         }
       };
@@ -17625,10 +18274,10 @@ export class HostStateStore {
     if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return null;
 
     const row = this.#database
-      .query(
+      .query<{ payload: string; digest: string }, [string, string, number]>(
         'SELECT payload,digest FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY prior_revision DESC LIMIT 1',
       )
-      .get(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string } | null;
+      .get(this.#workspaceId, identity.work_id, attempt);
 
     if (!row) return null;
     const parsed: unknown = JSON.parse(row.payload);
@@ -17663,17 +18312,17 @@ export class HostStateStore {
     if (!historyTableExists(this.#database, 'agent_host_stopped_source_capture')) return null;
 
     const row = this.#database
-      .query(
+      .query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
-      .get(this.#workspaceId, identity.work_id, attempt, actionId) as { payload: string; digest: string } | null;
+      .get(this.#workspaceId, identity.work_id, attempt, actionId);
 
     if (!row) return null;
 
-    const record = parseStoredRecord(
-      row.payload,
-      'stopped-source capture receipt',
-    ) as unknown as StoppedSourceCaptureReceiptRecord;
+    const recordValue = parseStoredRecord(row.payload, 'stopped-source capture receipt');
+
+    assertStoppedSourceCaptureReceiptRecord(recordValue);
+    const record = recordValue;
 
     requireState(
       sourceCaptureRecord(record).digest === row.digest &&
@@ -17912,16 +18561,12 @@ export class HostStateStore {
     if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return undefined;
 
     const rows = this.#database
-      .query(
+      .query<{ payload: string; digest: string; attempt: number }, SQLQueryBindings[]>(
         attempt === undefined
           ? 'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? ORDER BY prior_revision DESC'
           : 'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY prior_revision DESC',
       )
-      .all(this.#workspaceId, work.binding.lifecycle_work_id, ...(attempt === undefined ? [] : [attempt])) as {
-      payload: string;
-      digest: string;
-      attempt: number;
-    }[];
+      .all(this.#workspaceId, work.binding.lifecycle_work_id, ...(attempt === undefined ? [] : [attempt]));
 
     for (const row of rows) {
       const parsed: unknown = JSON.parse(row.payload);
@@ -18159,9 +18804,9 @@ export class HostStateStore {
 
         try {
           const archive: unknown = JSON.parse(archiveBytes!.toString('utf8'));
-          archiveState = parseMastraSessionLedgerState(
-            (archive as { original_journal: { state: unknown } }).original_journal.state,
-          );
+          const originalJournal: unknown = recordField(archive, 'original_journal');
+
+          archiveState = parseMastraSessionLedgerState(recordField(originalJournal, 'state'));
         } catch {
           deny('retained corrective recovery archive differs from its reference');
         }
@@ -18496,10 +19141,10 @@ export class HostStateStore {
   /** Resolve the sole authoritative work without opening a nested projection transaction. */
   assertCorrectiveExecutionForWork(workId: string, attempt: number, value: CorrectiveExecution): void {
     const rows = this.#database
-      .query(
+      .query<{ payload: string }, [string, string]>(
         "SELECT payload FROM agent_host_state WHERE workspace_id=? AND kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
       )
-      .all(this.#workspaceId, workId) as { payload: string }[];
+      .all(this.#workspaceId, workId);
 
     requireState(rows.length === 1, 'corrective journal Host owner missing');
     this.assertCorrectiveExecution(workIdentity(this.#checkedWork(JSON.parse(rows[0]!.payload))), attempt, value);
@@ -18949,9 +19594,10 @@ export class HostStateStore {
         sameJson(expiredIssuedAttemptBinding(attempt), expiredIssuedAttemptBinding(authorization.receipt.attempt)),
       'workflow approval attempt binding invalid',
     );
-    const stored = this.#governanceRead(token.store_id, 'approval', canonicalJsonDigest(token.binding));
+    const stored = this.#governanceReadApproval(token.store_id, canonicalJsonDigest(token.binding));
+
     requireState(stored !== null, 'workflow approval fencing conflict');
-    const approval = stored.record as WorkflowApprovalConsumptionRecord;
+    const approval = stored.record;
     requireState(
       approval.status === 'applied' &&
         approval.attempt_id === token.attempt_id &&
@@ -19054,17 +19700,15 @@ export class HostStateStore {
         );
 
         const approvals = this.#database
-          .query("SELECT store_id,record_key FROM agent_host_governance WHERE workspace_id=? AND kind='approval'")
-          .all(this.#workspaceId) as { store_id: string; record_key: string }[];
+          .query<{ store_id: string; record_key: string }, [string]>(
+            "SELECT store_id,record_key FROM agent_host_governance WHERE workspace_id=? AND kind='approval'",
+          )
+          .all(this.#workspaceId);
 
         requireState(
           approvals.every(
             ({ store_id, record_key }) =>
-              (
-                this.#governanceRead(store_id, 'approval', record_key)?.record as
-                  | WorkflowApprovalConsumptionRecord
-                  | undefined
-              )?.attempt_id !== token.attempt.attempt_id,
+              this.#governanceReadApproval(store_id, record_key)?.record.attempt_id !== token.attempt.attempt_id,
           ),
           'protected attempt requires approval authorization',
         );
@@ -19331,9 +19975,13 @@ export class HostStateStore {
       'unverified candidate inventory required',
     );
     const presenceCandidate = input.candidateSnapshot.schema !== 'UnverifiedSourceSnapshot/v1';
+    const candidateSnapshot = input.candidateSnapshot;
 
-    if (presenceCandidate) {
-      const candidate = input.candidateSnapshot as StoppedSourceCandidatePresence | StoppedSourceDriftCandidate;
+    if (
+      candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1' ||
+      candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
+    ) {
+      const candidate = candidateSnapshot;
       requireState(
         isPlainRecord(candidate) &&
           hasExactSourceCandidateKeys(candidate, [
@@ -19352,14 +20000,15 @@ export class HostStateStore {
                 typeof entry.sha256 === 'string' &&
                 hashPattern.test(entry.sha256) &&
                 Number.isSafeInteger(entry.size) &&
-                (entry.size as number) >= 0) ||
+                typeof entry.size === 'number' &&
+                entry.size >= 0) ||
                 (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
           ),
         'presence candidate inventory invalid',
       );
 
       if (candidate.schema === 'StoppedSourceDriftCandidate/v1') {
-        const drift = candidate as StoppedSourceDriftCandidate;
+        const drift = candidate;
         requireState(
           typeof drift.source_io_ended_at === 'string' &&
             Number.isFinite(Date.parse(drift.source_io_ended_at)) &&
@@ -19376,7 +20025,8 @@ export class HostStateStore {
                   typeof entry.sha256 === 'string' &&
                   hashPattern.test(entry.sha256) &&
                   Number.isSafeInteger(entry.size) &&
-                  (entry.size as number) >= 0) ||
+                  typeof entry.size === 'number' &&
+                  entry.size >= 0) ||
                   (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
             ) &&
             Array.isArray(drift.terminal_inventory.actors) &&
@@ -19420,7 +20070,8 @@ export class HostStateStore {
                       typeof entry.sha256 === 'string' &&
                       hashPattern.test(entry.sha256) &&
                       Number.isSafeInteger(entry.size) &&
-                      (entry.size as number) >= 0) ||
+                      typeof entry.size === 'number' &&
+                      entry.size >= 0) ||
                       (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
                 ),
             ),
@@ -19438,13 +20089,10 @@ export class HostStateStore {
       this.#assertReconciliationWritesAllowed();
 
       const existing = this.#database
-        .query(
+        .query<{ payload: string; digest: string }, [string, string, number, string]>(
           'SELECT payload,digest FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         )
-        .get(this.#workspaceId, input.identity.work_id, input.attempt, observation.action_id) as {
-        payload: string;
-        digest: string;
-      } | null;
+        .get(this.#workspaceId, input.identity.work_id, input.attempt, observation.action_id);
 
       if (existing) {
         const record = parseStoredRecord(existing.payload, 'stopped-source capture receipt');
@@ -19642,32 +20290,37 @@ export class HostStateStore {
         'candidate inventory incomplete or duplicated',
       );
 
-      const changes = input.candidateSnapshot.entries
-        .filter((entry) => {
-          const old = original.entries.find((source) => source.path === entry.path);
+      const changes =
+        candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1' ||
+        candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
+          ? candidateSnapshot.entries
+              .filter((entry) => {
+                const old = original.entries.find((source) => source.path === entry.path);
 
-          if (presenceCandidate) {
-            const candidate = entry as StoppedSourceCandidatePresenceEntry;
-            requireState(old, 'candidate inventory path differs from original scope');
+                requireState(old, 'candidate inventory path differs from original scope');
 
-            return candidate.presence === 'present'
-              ? !old.exists || old.bytes !== candidate.size || old.sha256 !== candidate.sha256
-              : old.exists;
-          }
+                return entry.presence === 'present'
+                  ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
+                  : old.exists;
+              })
+              .map((entry) => entry.path)
+              .sort()
+          : candidateSnapshot.entries
+              .filter((entry) => {
+                const old = original.entries.find((source) => source.path === entry.path);
 
-          const candidate = entry as { readonly path: string; readonly sha256: string; readonly size: number };
-          requireState(
-            old && hashPattern.test(candidate.sha256) && Number.isSafeInteger(candidate.size) && candidate.size >= 0,
-            'candidate inventory invalid',
-          );
+                requireState(
+                  old && hashPattern.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size >= 0,
+                  'candidate inventory invalid',
+                );
 
-          return old.sha256 !== candidate.sha256;
-        })
-        .map((entry) => entry.path)
-        .sort();
+                return old.sha256 !== entry.sha256;
+              })
+              .map((entry) => entry.path)
+              .sort();
 
-      if (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
-        const drift = input.candidateSnapshot as StoppedSourceDriftCandidate,
+      if (candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
+        const drift = candidateSnapshot,
           terminalEntries = drift.terminal_inventory.entries,
           terminalChanged = terminalEntries
             .filter((entry) => {
@@ -19989,16 +20642,13 @@ export class HostStateStore {
       this.#assertReconciliationWritesAllowed();
 
       const existing = this.#database
-        .query(
+        .query<{ payload: string; digest: string }, [string, string, number, string]>(
           'SELECT payload,digest FROM agent_host_retired_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         )
-        .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId) as {
-        payload: string;
-        digest: string;
-      } | null;
+        .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
 
       if (existing) {
-        const record = JSON.parse(existing.payload) as Record<string, unknown>,
+        const record = parseStoredRecord(existing.payload, 'retired-source capture receipt'),
           current = this.#read(input.identity),
           journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
@@ -20037,9 +20687,7 @@ export class HostStateStore {
         ticketId = retiredAttempt?.lease.ticket_id,
         ticket = ledger.tickets.find((entry) => entry.ticket_id === ticketId),
         claim = ledger.claims.find((entry) => entry.claim_id === input.retirementClaimId),
-        release = ledger.operations.find((entry) => entry.operation_id === input.retirementOperationId) as
-          | Record<string, unknown>
-          | undefined;
+        release = ledger.operations.find((entry) => entry.operation_id === input.retirementOperationId);
 
       requireState(
         retiredAttempt &&
@@ -20185,18 +20833,21 @@ export class HostStateStore {
           ) &&
           laterClaims.every((entry, index) => {
             const grant = laterTickets[index]!,
-              released = ledger.operations.findIndex(
-                (operation, operationIndex) =>
+              released = ledger.operations.findIndex((operation, operationIndex) => {
+                const operationResources: unknown = operation.resources;
+
+                return (
                   operationIndex > releaseIndex &&
                   operation.kind === 'release' &&
                   operation.ticket_id === grant.ticket_id &&
                   operation.work_id === grant.work_id &&
                   operation.thread_id === grant.thread_id &&
                   sameCoordinationStrings(
-                    [...((operation.resources as string[]) ?? [])].sort(),
+                    isStringArray(operationResources) ? [...operationResources].sort() : [],
                     [...grant.exclusive_resources].sort(),
-                  ),
-              );
+                  )
+                );
+              });
 
             return (
               grant.status === 'released' &&
@@ -20235,8 +20886,10 @@ export class HostStateStore {
       );
 
       const allWork = this.#database
-        .query("SELECT payload FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId) as { payload: string }[];
+        .query<{ payload: string }, [string]>(
+          "SELECT payload FROM agent_host_state WHERE workspace_id=? AND kind='work'",
+        )
+        .all(this.#workspaceId);
 
       for (const grant of later) {
         const claimRows = ledger.claims.filter((entry) => entry.ticket_id === grant.ticket_id);
@@ -20253,8 +20906,10 @@ export class HostStateStore {
         );
 
         const journalRows = this.#database
-            .query('SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?')
-            .all(this.#workspaceId, grant.work_id) as { payload: string; digest: string }[],
+            .query<{ payload: string; digest: string }, [string, string]>(
+              'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?',
+            )
+            .all(this.#workspaceId, grant.work_id),
           witnessed = journalRows.flatMap((entry) => {
             const journal = parseMastraSessionLedgerState(JSON.parse(entry.payload));
 
@@ -20276,7 +20931,7 @@ export class HostStateStore {
           });
 
         const matchingWork = allWork
-            .map((entry) => JSON.parse(entry.payload) as WorkState)
+            .map((entry) => checkedWorkStatePayload(entry.payload))
             .filter((entry) => entry.binding.lifecycle_work_id === grant.work_id),
           completed =
             witnessed.length === 1 &&
@@ -20295,7 +20950,7 @@ export class HostStateStore {
       const overlappingIds = new Set(ledger.tickets.filter(overlap).map((entry) => entry.ticket_id));
       requireState(
         allWork.every((entry) => {
-          const other = JSON.parse(entry.payload) as WorkState;
+          const other = checkedWorkStatePayload(entry.payload);
 
           return other.execution.assignment_attempts.every(
             (value) =>
@@ -20577,11 +21232,15 @@ export class HostStateStore {
       matchesExpected(before.workVersion, request.expectedWork);
       matchesExpected(before.ledgerVersion, request.expectedLedger);
       const original = this.#readDeliveredWorkContinuationReceipt(request.identity, request.attempt);
+
       requireState(
         original?.request.action.kind === 'configured_frontier',
         'failed prewriter original receipt missing',
       );
-      validateFailedPrewriterTransitionRequest(request, original as ConfiguredFrontierReceipt);
+      assertConfiguredFrontierReceipt(original, 'failed prewriter original receipt missing');
+      const configuredOriginal = original;
+
+      validateFailedPrewriterTransitionRequest(request, configuredOriginal);
 
       const row = readWorkspaceMastraSqlRow(
         this.#database,
@@ -20605,12 +21264,8 @@ export class HostStateStore {
         now = Date.now();
 
       validateFailedPrewriterRecoveryBasis({
-        original: original as ConfiguredFrontierReceipt,
-        work: projectConfiguredRuntimeCodeAncestor(
-          work,
-          before.runtimeCodeContinuations,
-          original as ConfiguredFrontierReceipt,
-        ),
+        original: configuredOriginal,
+        work: projectConfiguredRuntimeCodeAncestor(work, before.runtimeCodeContinuations, configuredOriginal),
         ledger,
         journal,
         nativeSessionHandle: request.nativeSessionHandle,
@@ -20618,14 +21273,14 @@ export class HostStateStore {
         leaseState: 'live',
       });
       requireSynchronousVerification(
-        input.verifyCurrent(request, snapshot(original as ConfiguredFrontierReceipt)),
+        input.verifyCurrent(request, snapshot(configuredOriginal)),
         'failed prewriter current endpoint proof must finish synchronously',
       );
-      const binding = this.#configuredFrontierRepairBinding(original as ConfiguredFrontierReceipt);
+      const binding = this.#configuredFrontierRepairBinding(configuredOriginal);
 
       const engine = readConfiguredContinuationSessionEngineSnapshot(
         { ...binding, runId: original.prior_work.execution.run_id! },
-        original as ConfiguredFrontierReceipt,
+        configuredOriginal,
       );
 
       requireState(
@@ -20633,11 +21288,9 @@ export class HostStateStore {
         'original physical engine is no longer suspended',
       );
 
-      const originalEngine = JSON.parse(
-        Buffer.from((original as ConfiguredFrontierReceipt).frontier_snapshot.snapshot_bytes_base64, 'base64').toString(
-          'utf8',
-        ),
-      ) as SessionBridgeSnapshot;
+      const originalEngine = parseSessionBridgeSnapshotValue(
+        JSON.parse(Buffer.from(configuredOriginal.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
+      );
 
       const requests = projectConfiguredPrewriterContinuationRequests({
         ...binding,
@@ -20739,7 +21392,7 @@ export class HostStateStore {
         schema: 'FailedPrewriterRecoveryReceipt/v1',
         request,
         request_digest: canonicalJsonDigest(request),
-        original: original as ConfiguredFrontierReceipt,
+        original: configuredOriginal,
         prior_work: work,
         prior_ledger: ledger,
         prior_journal: journal,
@@ -20854,10 +21507,13 @@ export class HostStateStore {
       matchesExpected(before.workVersion, input.expectedWork);
       matchesExpected(before.ledgerVersion, input.expectedLedger);
       const original = this.#readDeliveredWorkContinuationReceipt(input.identity, input.attempt);
+
       requireState(
         original?.request.action.kind === 'configured_frontier',
         'failed prewriter original continuation missing',
       );
+      assertConfiguredFrontierReceipt(original, 'failed prewriter original continuation missing');
+      const configuredOriginal = original;
       const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
       requireState(
         row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest,
@@ -20874,23 +21530,15 @@ export class HostStateStore {
         now = Date.now();
 
       validateFailedPrewriterRecoveryBasis({
-        original: original as ConfiguredFrontierReceipt,
-        work: projectConfiguredRuntimeCodeAncestor(
-          work,
-          before.runtimeCodeContinuations,
-          original as ConfiguredFrontierReceipt,
-        ),
+        original: configuredOriginal,
+        work: projectConfiguredRuntimeCodeAncestor(work, before.runtimeCodeContinuations, configuredOriginal),
         ledger,
         journal,
         nativeSessionHandle: input.nativeSessionHandle,
         now,
       });
 
-      const verification = input.verifyCurrent(
-        snapshot(work),
-        snapshot(journal),
-        snapshot(original as ConfiguredFrontierReceipt),
-      );
+      const verification = input.verifyCurrent(snapshot(work), snapshot(journal), snapshot(configuredOriginal));
 
       requireSynchronousVerification(verification, 'failed prewriter current proof must finish synchronously');
       const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id)!;
@@ -21057,18 +21705,18 @@ export class HostStateStore {
         'expired corrective recovery archive bytes differ',
       );
 
-      const archive = JSON.parse(row.payload) as {
-        schema: string;
-        work_id: string;
-        attempt: number;
-        generation: number;
-        original_work: WorkState;
-        original_journal: { version: StateVersion; state: unknown };
-      };
+      const archiveValue: unknown = JSON.parse(row.payload);
+      const archive: Readonly<Record<string, unknown>> | null = isPlainRecord(archiveValue) ? archiveValue : null;
 
-      const archivedWork = archive.original_work;
-      requireState(validateWorkState(archivedWork), 'expired corrective recovery archived work is invalid');
-      const archivedJournal = parseMastraSessionLedgerState(archive.original_journal.state);
+      requireState(archive !== null, 'expired corrective recovery archived work or Journal differs');
+      const originalJournalValue: unknown = archive.original_journal;
+
+      requireState(isPlainRecord(originalJournalValue), 'expired corrective recovery archived work or Journal differs');
+      const archivedWorkValue: unknown = archive.original_work;
+
+      requireState(validateWorkState(archivedWorkValue), 'expired corrective recovery archived work is invalid');
+      const archivedWork = archivedWorkValue;
+      const archivedJournal = parseMastraSessionLedgerState(originalJournalValue.state);
       validateWorkSessionRunBinding(archivedWork, archivedJournal);
       requireState(
         archive.schema === 'CorrectiveExecutionRecovery/v1' &&
@@ -21081,9 +21729,9 @@ export class HostStateStore {
           archivedWork.execution.run_id === work.execution.run_id &&
           runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest &&
           archivedWork.lifecycle.assurance.correction_count === index &&
-          canonicalJsonDigest(archivedJournal) === archive.original_journal.version.digest &&
+          canonicalJsonDigest(archivedJournal) === recordField(originalJournalValue.version, 'digest') &&
           (row.generation < authority.correction_generation ||
-            (sameJson(archive.original_journal.version, authority.journal_version) &&
+            (sameJson(originalJournalValue.version, authority.journal_version) &&
               sameJson(version(archivedWork), authority.work_version))),
         'expired corrective recovery archived work or Journal differs',
       );
@@ -23088,16 +23736,17 @@ export class HostStateStore {
       this.#assertReconciliationWritesAllowed();
 
       const existing = this.#database
-        .query(
+        .query<{ payload: string; digest: string }, [string, string, number, string]>(
           'SELECT payload,digest FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
         )
-        .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId) as {
-        payload: string;
-        digest: string;
-      } | null;
+        .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
 
       if (existing) {
-        const receipt = JSON.parse(existing.payload) as HistoricalTerminalSynthesisCaptureReceipt,
+        const receiptValue: unknown = JSON.parse(existing.payload);
+
+        assertHistoricalTerminalSynthesisCaptureReceipt(receiptValue);
+
+        const receipt = receiptValue,
           current = this.#read(input.identity),
           journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
@@ -23345,19 +23994,22 @@ export class HostStateStore {
     actionId: string,
   ): HistoricalTerminalSynthesisCaptureReceipt | null {
     const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-      .get('agent_host_historical_terminal_synthesis_capture') as { name: string } | null;
+      .query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
+      .get('agent_host_historical_terminal_synthesis_capture');
 
     if (!table) return null;
 
     const row = this.#database
-      .query(
+      .query<{ payload: string; digest: string }, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
-      .get(this.#workspaceId, identity.work_id, attempt, actionId) as { payload: string; digest: string } | null;
+      .get(this.#workspaceId, identity.work_id, attempt, actionId);
 
     if (!row) return null;
-    const receipt = JSON.parse(row.payload) as HistoricalTerminalSynthesisCaptureReceipt;
+    const receiptValue: unknown = JSON.parse(row.payload);
+
+    assertHistoricalTerminalSynthesisCaptureReceipt(receiptValue);
+    const receipt = receiptValue;
     requireState(
       receipt.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
         receipt.identity.work_id === identity.work_id &&
@@ -23554,14 +24206,10 @@ export class HostStateStore {
       return null;
 
     const row = this.#database
-      .query(
+      .query<{ revision: number; payload: string; digest: string }, [string, string, number, number]>(
         'SELECT revision,payload,digest FROM agent_host_final_assurance WHERE workspace_id=? AND work_id=? AND attempt=? AND generation=?',
       )
-      .get(this.#workspaceId, identity.work_id, attempt, work.lifecycle.assurance.review_generation) as {
-      revision: number;
-      payload: string;
-      digest: string;
-    } | null;
+      .get(this.#workspaceId, identity.work_id, attempt, work.lifecycle.assurance.review_generation);
 
     if (!row) return null;
     const state = validateFinalAssuranceState(JSON.parse(row.payload));
