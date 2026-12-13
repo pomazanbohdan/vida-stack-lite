@@ -3579,15 +3579,27 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
     genuineProof: DeliveredContinuationProof = proof,
     hostFence = proof.transition.fence;
 
-  // SAFETY: intentionally partial snapshot carrying only the binding planes the verifier reads; a full WorkState would change verifier inputs.
-  const snapshot = {
+  // Genuine fixture work adapted to the prior binding planes the verifier reads.
+  const genuineSubject = historicalFixture('settled_writer_failed_validators'),
+    genuineSnapshot = withDatabase(genuineSubject.f, (database) =>
+      new HostStateStore(database, genuineSubject.f.workspace).readWorkSessionSnapshot(
+        genuineSubject.request.identity,
+        1,
+      ),
+    ),
+    genuineWork = genuineSnapshot.host.work;
+
+  if (!genuineWork) throw new Error('B-1 genuine WorkState fixture is missing');
+
+  const snapshot: HostStateSnapshot = {
     work: {
+      ...genuineWork,
       workspace_id: f.workspace,
       artifacts: [],
       binding: {
+        ...genuineWork.binding,
         config_digest: proof.baseline_config_digest,
         runtime_code_digest: digestOf('owner-shaped-prior-code'),
-        runtime_source_revision: digestOf('owner-shaped-prior-code'),
         schema_digest: digestOf('owner-shaped-prior-schema'),
       },
     },
@@ -3595,7 +3607,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
     workVersion: null,
     ledgerVersion: null,
     maintenanceGeneration: proof.transition.fence.generation,
-  } as unknown as HostStateSnapshot;
+  };
 
   const buildRequest = (sourceTransition: DeliveredContinuationProof) =>
     validateHistoricalCorrectiveSuccessorRequest({

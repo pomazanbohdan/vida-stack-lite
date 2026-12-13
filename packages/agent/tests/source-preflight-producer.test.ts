@@ -481,7 +481,15 @@ function fixture(role = 'developer-orchestrator'): Fixture {
   };
 }
 
-async function callWithMalformedProducerInput(input: object): Promise<void> {
+interface MalformedProducerInput {
+  readonly repositoryRoot: string;
+  readonly context: SourceWritePreflightContext;
+  readonly request: WorkflowAttemptApprovalRequest;
+  readonly hostApprovalPrincipal: string;
+  readonly hostApproval: null;
+}
+
+async function callWithMalformedProducerInput(input: MalformedProducerInput): Promise<void> {
   await Reflect.apply(produceSourceWritePreflightApproval, undefined, [input]);
 }
 

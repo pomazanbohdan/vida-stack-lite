@@ -8,6 +8,8 @@ export const MAX_CANONICAL_BYTES = 8_388_608;
 
 type CapturedCanonicalArray = unknown[] & { toJSON?: undefined };
 
+type CanonicalContainer = Record<string, unknown> | readonly unknown[];
+
 interface CanonicalBudget {
   nodes: number;
   bytes: number;
@@ -42,7 +44,7 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return prototype === Object.prototype || prototype === null;
 }
 
-function hasUnsafeSerializationHook(value: Readonly<Record<string, unknown>> | readonly unknown[]): boolean {
+function hasUnsafeSerializationHook(value: CanonicalContainer): boolean {
   let prototype: object | null = value;
 
   while (prototype !== null) {
@@ -229,7 +231,7 @@ function canonicalArrayEntries(
   return { keys: elements, descriptors };
 }
 
-function canonicalDescriptor(target: object, key: PropertyKey, pointer: string): PropertyDescriptor {
+function canonicalDescriptor(target: CanonicalContainer, key: PropertyKey, pointer: string): PropertyDescriptor {
   const descriptor = Object.getOwnPropertyDescriptor(target, key);
   reject(
     [!descriptor?.enumerable, descriptor?.get !== undefined, descriptor?.set !== undefined].some(Boolean),

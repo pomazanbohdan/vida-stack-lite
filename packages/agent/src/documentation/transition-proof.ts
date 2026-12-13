@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { Schema, ValidateFunction } from 'ajv';
 import canonicalize from 'canonicalize';
 import transitionSchema from '../../schemas/documentation-policy-transition.v1.schema.json' with { type: 'json' };
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
@@ -18,21 +18,36 @@ type PolicyProjection = RecordValue & {
   map_paths: readonly string[];
 };
 
+interface DocumentationTransitionFile {
+  path: string;
+  bytes: string;
+}
+
+interface DocumentationTransitionMap extends DocumentationTransitionFile {
+  sha256: string;
+  size: number;
+}
+
+interface DocumentationPolicyTransitionEnvelope extends RecordValue {
+  plan: RecordValue & {
+    added_maps: DocumentationTransitionMap[];
+    source_admission: RecordValue | null;
+  };
+  events: DocumentationTransitionFile[];
+  closeout: { path: string; sha256: string; checkpoint_digest: string } | null;
+}
+
 const compareStrings = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown): string => sha(canonicalize(value)!);
 
-const Constructor = Ajv2020 as unknown as new (options: object) => {
-  compile<T = RecordValue>(schema: object): ValidateFunction<T>;
-};
-
 const validScope = deferredValidator(scopeSchema, (ownedSchema) =>
-  new Constructor({ strict: true, allErrors: true }).compile<ScopeProjection>(ownedSchema),
+  new Ajv2020({ strict: true, allErrors: true }).compile<ScopeProjection>(ownedSchema),
 );
 
 function deferredValidator<T>(
-  schema: object,
-  compile: (schema: object) => ValidateFunction<T>,
+  schema: Schema,
+  compile: (schema: Schema) => ValidateFunction<T>,
 ): (value: unknown) => value is T {
   // Capture the same import-time schema as eager compilation; never retain
   // consumer proof bytes or validated state between calls.
@@ -43,17 +58,15 @@ function deferredValidator<T>(
 }
 
 const validPolicy = deferredValidator(policySchema, (ownedSchema) =>
-  new Constructor({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<PolicyProjection>(
-    ownedSchema,
-  ),
+  new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<PolicyProjection>(ownedSchema),
 );
 
 const validTransition = deferredValidator(transitionSchema, (ownedSchema) =>
-  new Constructor({ strict: true, allErrors: true }).compile<RecordValue & { plan: RecordValue }>(ownedSchema),
+  new Ajv2020({ strict: true, allErrors: true }).compile<DocumentationPolicyTransitionEnvelope>(ownedSchema),
 );
 
 const validEvent = deferredValidator(eventSchema, (ownedSchema) =>
-  new Constructor({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(ownedSchema),
+  new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<RecordValue>(ownedSchema),
 );
 
 function requireProof(condition: unknown, message: string): asserts condition {
@@ -61,7 +74,7 @@ function requireProof(condition: unknown, message: string): asserts condition {
 }
 
 /** Pure current-v1 integrity check shared by transition readers and committed-forward proof. */
-export function parseDocumentationPolicyTransitionEnvelope(bytes: Uint8Array): RecordValue {
+export function parseDocumentationPolicyTransitionEnvelope(bytes: Uint8Array): DocumentationPolicyTransitionEnvelope {
   requireProof(bytes.byteLength <= 16 * 1024 * 1024, 'operation exceeds bound');
   const operation: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
   requireProof(validTransition(operation), 'operation schema invalid');
@@ -91,7 +104,7 @@ export function parseDocumentationPolicyTransitionEnvelope(bytes: Uint8Array): R
   return operation;
 }
 
-export function parseForwardClearCheckpoint(bytes: Uint8Array): RecordValue {
+export function parseForwardClearCheckpoint(bytes: Uint8Array) {
   const checkpoint: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
   requireProof(validCheckpoint(checkpoint), 'CLEAR checkpoint schema invalid');
   const { digest: expected, ...body } = checkpoint;
@@ -135,23 +148,22 @@ type LeafProof = {
 /** New leaf changes require their actual applied dependency, never an ancestor fallback. */
 export function verifySelectedForwardPolicyProof(input: LeafProof): string {
   const operation = parseDocumentationPolicyTransitionEnvelope(input.operationBytes);
-  const plan = operation.plan as RecordValue;
-  const admission = plan.source_admission as RecordValue | null;
+  const { plan, closeout: reference } = operation;
+  const admission = plan.source_admission;
   const baseline = parseForwardClearCheckpoint(input.baselineBytes);
   const closeout = parseForwardClearCheckpoint(input.closeoutBytes);
-  const reference = operation.closeout as RecordValue | null;
   requireProof(
     operation.phase === 'applied' && operation.maintenance_released === true && admission && reference,
     'selected policy leaf has no applied transition closure',
   );
   requireProof(
-    admission!.operation_id === input.operationId &&
-      admission!.parent_selector_sha256 === input.parentSelectorDigest &&
-      admission!.parent_manifest_sha256 === input.parentManifestDigest &&
-      admission!.successor_manifest_sha256 === input.successorManifestDigest &&
-      admission!.intent_sha256 === input.intentDigest &&
-      admission!.authorization_sha256 === input.authorizationDigest &&
-      admission!.target_path === plan.policy_path &&
+    admission.operation_id === input.operationId &&
+      admission.parent_selector_sha256 === input.parentSelectorDigest &&
+      admission.parent_manifest_sha256 === input.parentManifestDigest &&
+      admission.successor_manifest_sha256 === input.successorManifestDigest &&
+      admission.intent_sha256 === input.intentDigest &&
+      admission.authorization_sha256 === input.authorizationDigest &&
+      admission.target_path === plan.policy_path &&
       plan.operation_id === input.operationId,
     'selected policy source admission differs from committed forward',
   );
@@ -167,7 +179,7 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       Buffer.byteLength(beforeBytes) === change.old_size &&
       sha(afterBytes) === change.new_sha256 &&
       Buffer.byteLength(afterBytes) === change.new_size &&
-      admission!.target_sha256 === change.new_sha256,
+      admission.target_sha256 === change.new_sha256,
     'policy preimages differ from committed manifests',
   );
   const scope: unknown = JSON.parse(Buffer.from(input.scopeBytes).toString('utf8'));
@@ -180,15 +192,9 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
     'durable accepted scope differs',
   );
 
-  const addedMaps = plan.added_maps as {
-    path: string;
-    bytes: string;
-    sha256: string;
-    size: number;
-  }[];
-
+  const addedMaps = plan.added_maps;
   const addedPaths = addedMaps.map((entry) => entry.path).sort(compareStrings);
-  const oldDocuments = baseline.documents as RecordValue[];
+  const oldDocuments = baseline.documents;
   requireProof(
     digest(addedPaths) ===
       digest(
@@ -234,19 +240,19 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       closeout.source_revision === plan.source_revision &&
       baseline.policy_path === policyPath &&
       closeout.policy_path === policyPath &&
-      baseline.policy_digest === change!.old_sha256 &&
-      closeout.policy_digest === change!.new_sha256 &&
+      baseline.policy_digest === change.old_sha256 &&
+      closeout.policy_digest === change.new_sha256 &&
       baseline.digest === plan.baseline_digest &&
       sha(input.baselineBytes) === plan.baseline_file_digest &&
       closeout.baseline_digest === baseline.digest &&
-      sha(input.closeoutBytes) === reference!.sha256 &&
-      closeout.digest === reference!.checkpoint_digest &&
-      ['repository_id', 'project_id', 'project_context_digest', 'config_digest', 'scope_digest'].every(
+      sha(input.closeoutBytes) === reference.sha256 &&
+      closeout.digest === reference.checkpoint_digest &&
+      (['repository_id', 'project_id', 'project_context_digest', 'config_digest', 'scope_digest'] as const).every(
         (field) => baseline[field] === closeout[field] && baseline[field] === plan[field],
       ),
     'actual leaf CLEAR binding differs',
   );
-  const events = operation.events as { path: string; bytes: string }[];
+  const events = operation.events;
   const policyEvent = events.find((entry) => entry.path === policyPath);
   requireProof(policyEvent, 'actual policy event missing');
 
@@ -301,17 +307,19 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
       closeout.phase === 'closeout' &&
       closeout.baseline_path === input.baselinePath &&
       closeout.baseline_digest === baseline.digest &&
-      [
-        'work_id',
-        'source_revision',
-        'repository_id',
-        'project_id',
-        'project_context_digest',
-        'config_digest',
-        'scope_digest',
-        'policy_path',
-        'policy_id',
-      ].every((field) => baseline[field] === closeout[field]),
+      (
+        [
+          'work_id',
+          'source_revision',
+          'repository_id',
+          'project_id',
+          'project_context_digest',
+          'config_digest',
+          'scope_digest',
+          'policy_path',
+          'policy_id',
+        ] as const
+      ).every((field) => baseline[field] === closeout[field]),
     'committed parent CLEAR pair differs',
   );
   requireProof(
@@ -344,13 +352,13 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
     policyEvent.actor === documentEvent.actor && policyEvent.pointer === documentEvent.pointer,
     'committed parent event attribution differs',
   );
-  const before = (baseline.documents as RecordValue[]).find((entry) => entry.path === documentChange!.path);
-  const after = (closeout.documents as RecordValue[]).find((entry) => entry.path === documentChange!.path);
+  const before = baseline.documents.find((entry) => entry.path === documentChange.path);
+  const after = closeout.documents.find((entry) => entry.path === documentChange.path);
   requireProof(
-    before?.sha256 === documentChange!.old_sha256 &&
-      before?.size === documentChange!.old_size &&
-      after?.sha256 === documentChange!.new_sha256 &&
-      after?.size === documentChange!.new_size,
+    before?.sha256 === documentChange.old_sha256 &&
+      before?.size === documentChange.old_size &&
+      after?.sha256 === documentChange.new_sha256 &&
+      after?.size === documentChange.new_size,
     'committed parent document CLEAR bytes differ',
   );
   // The historical baseline already saw the target policy. No additive-policy

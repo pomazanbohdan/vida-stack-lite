@@ -22,6 +22,20 @@ import {
 
 registerRuntimeConfigFixtureCleanup();
 
+interface TerminalObservationBody {
+  readonly schema: string;
+  readonly status?: string;
+  readonly reason?: string;
+  readonly evidence_refs: readonly string[];
+  readonly created?: readonly unknown[];
+  readonly modified?: readonly unknown[];
+  readonly deploy?: readonly unknown[];
+  readonly do_not_deploy?: readonly unknown[];
+  readonly destination?: string;
+  readonly order?: readonly unknown[];
+  readonly post_deployment_checks?: readonly string[];
+}
+
 /** Cooperative persisted fixture; readonly role bodies are not native executions. */
 function completedFixture(includeExecutionResource = false) {
   const historical = historicalFixture('settled_writer_failed_validators', { includeExecutionResource });
@@ -53,7 +67,7 @@ function completedFixture(includeExecutionResource = false) {
 
   if (!base) throw new Error('Fixture validator request missing');
 
-  const terminal = (stage: string, role: string, wave: number, body: object): MastraLedgerItem => {
+  const terminal = (stage: string, role: string, wave: number, body: TerminalObservationBody): MastraLedgerItem => {
     const action_id = canonicalJsonDigest({ fixture_only: true, run: state.run_id, stage, wave });
     const sessionRequest = { ...base.request, action_id, stage_id: stage, role, wave_index: wave, assignment_index: 0 };
 
@@ -456,7 +470,7 @@ function declinedDeliveryFixture() {
     stage: string,
     role: string,
     wave: number,
-    body: object,
+    body: TerminalObservationBody,
     status: 'reported_complete' | 'reported_failed' = 'reported_complete',
   ): MastraLedgerItem => {
     const action_id = canonicalJsonDigest({ fixture_only: true, run: state.run_id, stage, wave });

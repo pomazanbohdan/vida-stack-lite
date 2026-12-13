@@ -21,7 +21,7 @@ function expectCanonicalFailure(operation: () => unknown): void {
   expect(operation).toThrow();
 }
 
-function withRestoredOwnProperty<T>(target: object, key: PropertyKey, operation: () => T): T {
+function withRestoredOwnProperty<Target extends object, T>(target: Target, key: PropertyKey, operation: () => T): T {
   const original = Object.getOwnPropertyDescriptor(target, key);
   let result!: T;
   let operationError: unknown;

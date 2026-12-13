@@ -848,14 +848,85 @@ function publishedBaselineSelection(root: string): TestSelection {
   };
 }
 
+type InstrumentedSourceResult = ReturnType<typeof instrumentCapturedSource>;
+
+type FileCoverageData = InstrumentedSourceResult['fileCoverage'];
+
+type CoverageRecord = Record<string, unknown>;
+
+function isCoverageRecord(value: unknown): value is CoverageRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownValue(value: CoverageRecord, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
+}
+
+function coverageMapEntries(value: unknown, accepts: (entry: unknown) => boolean): boolean {
+  if (!isCoverageRecord(value)) return false;
+
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+    if (!descriptor || !('value' in descriptor) || !accepts(descriptor.value)) return false;
+  }
+
+  return true;
+}
+
+function isCoverageCount(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isCountMap(value: unknown): boolean {
+  return coverageMapEntries(value, isCoverageCount);
+}
+
+function isBranchCountMap(value: unknown): boolean {
+  return coverageMapEntries(value, (counts) => Array.isArray(counts) && counts.every(isCoverageCount));
+}
+
+function isFileCoverageData(value: unknown): value is FileCoverageData {
+  return (
+    isCoverageRecord(value) &&
+    typeof ownValue(value, 'path') === 'string' &&
+    isCoverageRecord(ownValue(value, 'statementMap')) &&
+    isCoverageRecord(ownValue(value, 'fnMap')) &&
+    isCoverageRecord(ownValue(value, 'branchMap')) &&
+    isCountMap(ownValue(value, 's')) &&
+    isCountMap(ownValue(value, 'f')) &&
+    isBranchCountMap(ownValue(value, 'b'))
+  );
+}
+
+function parseInstrumentedSourceResult(value: unknown): InstrumentedSourceResult {
+  const code = isCoverageRecord(value) ? ownValue(value, 'code') : undefined;
+  const fileCoverage = isCoverageRecord(value) ? ownValue(value, 'fileCoverage') : undefined;
+
+  if (typeof code !== 'string' || !isFileCoverageData(fileCoverage))
+    throw new Error('Source instrumentation returned an invalid result.');
+
+  return { code, fileCoverage };
+}
+
 export function instrumentSource(
   ...args: Parameters<typeof instrumentCapturedSource>
 ): ReturnType<typeof instrumentCapturedSource> {
   // Mutation workers validate captured inputs without instrumenting Source. Keep
   // the synchronous instrumentation owner lazy, with a literal captured edge.
-  const implementation = require('./source-instrumentation.ts') as typeof import('./source-instrumentation.ts');
+  const implementation: unknown = require('./source-instrumentation.ts');
 
-  return implementation.instrumentSource(...args);
+  const instrument: unknown =
+    implementation !== null && typeof implementation === 'object' && 'instrumentSource' in implementation
+      ? implementation.instrumentSource
+      : undefined;
+
+  if (typeof instrument !== 'function') throw new Error('Source instrumentation module is unavailable.');
+  const result: unknown = Reflect.apply(instrument, implementation, args);
+
+  return parseInstrumentedSourceResult(result);
 }
 
 async function walkFiles(root: string, directory: string, depth = 0): Promise<string[]> {
@@ -894,7 +965,15 @@ export function readBoundedInput(
   });
 
   if (!opened.ok) {
-    const code = (opened.error as NodeJS.ErrnoException | undefined)?.code;
+    const errorValue: unknown = opened.error;
+
+    const code =
+      typeof errorValue === 'object' &&
+      errorValue !== null &&
+      'code' in errorValue &&
+      typeof errorValue.code === 'string'
+        ? errorValue.code
+        : undefined;
 
     if (allowMissing && opened.reason === 'path' && (code === 'ENOENT' || code === 'ENOTDIR')) return null;
     throw new Error(`Coverage input rejected (${opened.reason}): ${absolute}`, { cause: opened.error });
@@ -1939,7 +2018,7 @@ function sdkImageSnapshot(inputs: CoverageInputs, rows: readonly InputDigest[]):
   const selectedInputs = new Map<string, Buffer>();
   const inputDigests = new Map<string, string>();
 
-  for (const value of rows as readonly unknown[]) {
+  for (const value of rows) {
     const row = checkedSdkImageRow(value);
 
     if (inputDigests.has(row.path)) throw new Error(`SDK formation input row is duplicated: ${row.path}`);

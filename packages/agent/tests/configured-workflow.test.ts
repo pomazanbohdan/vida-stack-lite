@@ -130,7 +130,7 @@ function failedEvidenceItems(value: unknown): readonly unknown[] {
   return value.failed;
 }
 
-function setFixtureField(target: object, field: PropertyKey, value: unknown): void {
+function setFixtureField<Target extends object>(target: Target, field: PropertyKey, value: unknown): void {
   if (!Reflect.set(target, field, value)) throw new Error('Fixture mutation requires a mutable document.');
 }
 

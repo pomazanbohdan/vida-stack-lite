@@ -2725,13 +2725,17 @@ test(
       assertMalformedSiblingRefusals(
         f,
         c.operation.actionId,
-        (expectedJournal, fault) =>
-          f.store.captureRetiredSourceObservation({
+        (expectedJournal, fault) => {
+          const request = {
             ...c.operation,
             expectedJournal,
             verifyCurrent: c.verifyCurrent,
-            ...(fault ? { fault } : {}),
-          }),
+          };
+
+          if (fault) Object.assign(request, { fault });
+
+          return f.store.captureRetiredSourceObservation(request);
+        },
         'retired-source pending issue, protected reservation or scope differs',
         'retired',
       );
@@ -2822,13 +2826,17 @@ test('public stopped capture preserves failure, rolls back all fields and DDL, t
     assertMalformedSiblingRefusals(
       f,
       required(c.operation.observation, 'Stopped-source observation').action_id,
-      (expectedJournal, fault) =>
-        f.store.captureStoppedSourceObservation({
+      (expectedJournal, fault) => {
+        const request = {
           ...c.operation,
           expectedJournal,
           verifyCurrent: c.verifyCurrent,
-          ...(fault ? { fault } : {}),
-        }),
+        };
+
+        if (fault) Object.assign(request, { fault });
+
+        return f.store.captureStoppedSourceObservation(request);
+      },
       'other issued outcome remains pending',
       'stopped',
     );

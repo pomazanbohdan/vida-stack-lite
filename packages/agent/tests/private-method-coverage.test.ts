@@ -22,7 +22,9 @@ const instrumentedCoverageSchema = z.object({
   b: z.record(z.string(), z.array(counterSchema)),
 });
 
-const fixtureMethodSchema = z.custom<(this: object, ...args: unknown[]) => unknown>(
+type FixtureMethodReceiver = Record<string, unknown> | Function;
+
+const fixtureMethodSchema = z.custom<(this: FixtureMethodReceiver, ...args: unknown[]) => unknown>(
   (value) => value instanceof Function,
 );
 

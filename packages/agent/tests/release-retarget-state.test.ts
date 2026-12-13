@@ -1241,9 +1241,17 @@ function ciCandidateForRequest(request: CIDeliveryRequest, archive: Buffer): CID
   };
 }
 
-function write(root: string, file: string, value: string | Buffer | NodeJS.ArrayBufferView | object) {
+function write<Value extends object>(
+  root: string,
+  file: string,
+  value: string | Buffer | NodeJS.ArrayBufferView | Value,
+) {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-  writeFileSync(path.join(root, file), typeof value === 'object' && !Buffer.isBuffer(value) ? json(value) : value);
+
+  if (typeof value === 'object' && !Buffer.isBuffer(value)) writeFileSync(path.join(root, file), json(value));
+  else if (typeof value === 'string' || Buffer.isBuffer(value) || ArrayBuffer.isView(value))
+    writeFileSync(path.join(root, file), value);
+  else writeFileSync(path.join(root, file), json(value));
 }
 
 function metadata(bytes: Buffer, files: PackFile[], selectedVersion = version) {
@@ -2351,7 +2359,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
       'sdk-package.tgz': archiveBytes,
     };
 
-    const verify = async (name: string, receipt: object) => {
+    const verify = async (name: string, receipt: typeof sdkReceipt) => {
       const zip = new JSZip();
 
       for (const [file, bytes] of Object.entries(members)) zip.file(file, bytes);

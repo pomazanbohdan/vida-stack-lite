@@ -60,7 +60,9 @@ type Connection = { id: string; database: Database; identity: { dev: string; ino
 
 type Origin = { connection: Connection; sql: string };
 
-type SavedDescriptor = { owner: object; key: string; descriptor: PropertyDescriptor };
+type DescriptorOwner = Database | Statement;
+
+type SavedDescriptor = { owner: DescriptorOwner; key: string; descriptor: PropertyDescriptor };
 
 type RememberedDescriptor = { descriptor: PropertyDescriptor; method: Function };
 
@@ -296,7 +298,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     );
   }
 
-  function rememberDescriptor(owner: object, key: string, required: boolean): RememberedDescriptor | null {
+  function rememberDescriptor(owner: DescriptorOwner, key: string, required: boolean): RememberedDescriptor | null {
     const descriptor = Object.getOwnPropertyDescriptor(owner, key);
 
     if (!descriptor) {
@@ -318,7 +320,11 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     return { descriptor, method };
   }
 
-  function wrapStatement(statement: object, origin: Origin): void {
+  function isStatementForWrap(value: unknown): value is Statement {
+    return value instanceof Statement;
+  }
+
+  function wrapStatement(statement: Statement, origin: Origin): void {
     for (const method of ['get', 'all', 'run'] as const) {
       const remembered = rememberDescriptor(statement, method, true);
 
@@ -326,7 +332,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       const { descriptor, method: original } = remembered;
       Object.defineProperty(statement, method, {
         ...descriptor,
-        value: function (this: object, ...args: unknown[]): unknown {
+        value: function (this: Statement, ...args: unknown[]): unknown {
           if (this !== statement) issue('A SQLite statement was called with a foreign receiver.');
 
           if (!supportedBindings(origin.sql, args)) {
@@ -369,7 +375,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       const { descriptor, method: original } = remembered;
       Object.defineProperty(statement, method, {
         ...descriptor,
-        value: function (this: object, ...args: unknown[]): unknown {
+        value: function (this: Statement, ...args: unknown[]): unknown {
           if (this !== statement) issue('A SQLite statement was called with a foreign receiver.');
           unsupported.add(`Statement.${method}`);
           issue(`Unsupported SQLite method used: Statement.${method}.`);
@@ -449,6 +455,9 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
         const origin = { connection, sql };
         origins.set(statement, origin);
+
+        if (!isStatementForWrap(statement)) return statement;
+
         wrapStatement(statement, origin);
 
         return statement;
@@ -534,7 +543,26 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     });
   }
 
-  function statField(stat: object, key: string): bigint | number {
+  interface HostLstatResult {
+    readonly dev: bigint | number;
+    readonly ino: bigint | number;
+    readonly nlink: bigint | number;
+    readonly mode: bigint | number;
+  }
+
+  function isHostLstatResult(value: unknown): value is HostLstatResult {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      ['dev', 'ino', 'nlink', 'mode'].every((key) => {
+        const field: unknown = Object.getOwnPropertyDescriptor(value, key)?.value;
+
+        return typeof field === 'bigint' || typeof field === 'number';
+      })
+    );
+  }
+
+  function statField(stat: HostLstatResult, key: string): bigint | number {
     const value: unknown = Object.getOwnPropertyDescriptor(stat, key)?.value;
 
     if (typeof value !== 'bigint' && typeof value !== 'number')
@@ -562,7 +590,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       )
         return result;
 
-      if (result === null || typeof result !== 'object') throw new Error('host lstat result is not an object');
+      if (!isHostLstatResult(result)) throw new Error('host lstat result is not a valid stat result');
 
       const fact = {
         path: requestedPath,

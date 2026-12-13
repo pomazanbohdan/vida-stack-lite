@@ -51,17 +51,23 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-function setProperty(target: object, key: string, value: unknown): void {
+function setProperty<Target extends object>(target: Target, key: string, value: unknown): void {
   if (!Reflect.set(target, key, value)) throw new Error(`Unable to set fixture property ${key}.`);
 }
 
-function record(value: unknown, label: string): object {
-  assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value), `${label} must be an object`);
+type FixtureJsonRecord = Record<string, unknown>;
+
+function isFixtureJsonRecord(value: unknown): value is FixtureJsonRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function record(value: unknown, label: string): FixtureJsonRecord {
+  if (!isFixtureJsonRecord(value)) throw new Error(`${label} must be an object`);
 
   return value;
 }
 
-function observationRecords(value: unknown): object[] {
+function observationRecords(value: unknown): FixtureJsonRecord[] {
   assert.ok(Array.isArray(value), 'preparation observations must be an array');
 
   return value.map((item: unknown) => record(item, 'preparation observation'));
@@ -636,7 +642,11 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
   };
 }
 
-function replacePreparationRecord(fixtureValue: PreflightFixture, kind: string, change: (record: object) => void) {
+function replacePreparationRecord(
+  fixtureValue: PreflightFixture,
+  kind: string,
+  change: (record: FixtureJsonRecord) => void,
+) {
   const entry = fixtureValue.input.preparations.find((item) => item.reference.kind === kind);
   assert.ok(entry, `preparation record ${kind} exists`);
 

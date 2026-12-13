@@ -1,5 +1,5 @@
 import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import type { Schema, ValidateFunction } from 'ajv';
 import initializationSchema from '../../schemas/runtime-initialization.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue } from '../contracts/public-ingress.js';
 import { readRuntimePackageResourceText, runtimePackageAccess, snapshotRuntimeConfig } from './runtime-config.js';
@@ -28,7 +28,7 @@ export interface RuntimeInitializationReceipt {
 }
 
 type AjvConstructor = new (options: Record<string, unknown>) => {
-  compile<T>(schema: object): ValidateFunction<T>;
+  compile<T>(schema: Schema): ValidateFunction<T>;
 };
 
 function isAjvConstructor(value: unknown): value is AjvConstructor {

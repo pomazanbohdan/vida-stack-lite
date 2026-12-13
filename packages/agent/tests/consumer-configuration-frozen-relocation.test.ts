@@ -14,6 +14,15 @@ import type { ConsumerConfigurationOperation } from '../bin/consumer-configurati
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
+interface RelocationFileChange {
+  readonly state?: string;
+  readonly sha256?: string;
+  readonly size?: number;
+  readonly destination?: string;
+  readonly identity?: string;
+  readonly source?: string;
+}
+
 const encoded = (bytes: Uint8Array) => ({
   base64: Buffer.from(bytes).toString('base64'),
   sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -62,7 +71,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
     expect(file.size).toBe(Buffer.byteLength('sentinel'));
     expect('bytes' in file).toBe(false);
 
-    const changedFile = (change: object): unknown => ({
+    const changedFile = (change: RelocationFileChange): unknown => ({
       ...record(),
       relocation: { ...relocation, inventory: [{ ...inventory, files: [{ ...file, ...change }] }] },
     });

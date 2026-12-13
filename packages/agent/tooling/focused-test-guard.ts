@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import type { ParserOptions } from '@babel/parser';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
 
-type AstNode = { readonly type?: string; readonly [key: string]: unknown };
+type AstNode = { readonly type: string; readonly [key: string]: unknown };
 
 type ScopeKind = 'module' | 'function' | 'block';
 
@@ -23,7 +24,7 @@ type FocusNode = { readonly expression: AstNode; readonly scope: Scope; readonly
 
 type Analysis = { readonly aliases: AliasEdge[]; readonly focuses: FocusNode[] };
 
-type Parser = (source: string, options: object) => AstNode;
+type Parser = (source: string, options: ParserOptions) => AstNode;
 
 const testModules = new Set(['bun:test', 'vitest', '@jest/globals', 'node:test']);
 const testNames = new Set(['test', 'it', 'describe']);
@@ -34,8 +35,18 @@ const globalTests = new Map<string, Binding>(
   [...testNames].map((name) => [name, { callable: true, factory: false, namespace: false }]),
 );
 
+function isAstNode(value: unknown): value is AstNode {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    'type' in value &&
+    typeof value.type === 'string'
+  );
+}
+
 function node(value: unknown): AstNode | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as AstNode) : undefined;
+  return isAstNode(value) ? value : undefined;
 }
 
 function child(value: AstNode, key: string): AstNode | undefined {
@@ -289,10 +300,14 @@ function registerFocus(value: AstNode, scope: Scope, state: Analysis): void {
 }
 
 function sourceLine(value: AstNode): number {
-  const loc = child(value, 'loc');
-  const start = child(loc ?? {}, 'start');
+  const loc = value.loc;
 
-  return typeof start?.line === 'number' ? start.line : 0;
+  if (loc === null || typeof loc !== 'object' || !('start' in loc)) return 0;
+  const start = loc.start;
+
+  return start !== null && typeof start === 'object' && 'line' in start && typeof start.line === 'number'
+    ? start.line
+    : 0;
 }
 
 function registerNode(value: AstNode, parent: Scope, scope: Scope, bindingScope: Scope, state: Analysis): void {
@@ -452,9 +467,21 @@ function analyze(ast: AstNode): Analysis {
 
 function resolveParser(pkg: string): Parser {
   const requireFromPackage = createRequire(path.join(pkg, 'package.json'));
-  const parser = requireFromPackage('@babel/parser') as { parse: Parser };
+  const loaded: unknown = requireFromPackage('@babel/parser');
 
-  return parser.parse;
+  const parseCandidate: unknown =
+    loaded !== null && typeof loaded === 'object' && 'parse' in loaded ? loaded.parse : undefined;
+
+  if (typeof parseCandidate !== 'function') throw new Error('Babel parser is unavailable in the target package.');
+
+  return (source: string, options: ParserOptions): AstNode => {
+    const parsed: unknown = Reflect.apply(parseCandidate, undefined, [source, options]);
+    const ast = node(parsed);
+
+    if (ast === undefined) throw new Error('Babel parser returned an invalid AST.');
+
+    return ast;
+  };
 }
 
 export async function rejectFocusedTests(pkg: string, files: readonly string[]): Promise<void> {

@@ -283,6 +283,7 @@ const children: import('node:child_process').ChildProcess[] = [];
 const producerRoots: string[] = [];
 const failedProducerRoots = new Set<string>();
 // SAFETY: structuredClone deep-clones the runtime value unchanged; DeepMutable<T> only relaxes readonly modifiers, so the clone introduces no shape change.
+
 const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
 
 type RecoveryJournalState = {
@@ -952,7 +953,7 @@ function requiredRuntimeWorkflow(
   return workflow;
 }
 
-function setFixtureField(target: object, key: PropertyKey, value: unknown): void {
+function setFixtureField<Target extends object>(target: Target, key: PropertyKey, value: unknown): void {
   if (!Reflect.set(target, key, value)) throw new Error(`could not set malformed fixture field ${String(key)}`);
 }
 
@@ -16159,8 +16160,10 @@ test.each([
 ])('Mastra engine guard: $label', async ({ observedInode, rejects }) => {
   await withProducerFixtureCustody(async (f) => {
     let engineInitialized = false;
+
     const isLibSQLInit = (value: unknown): value is InstanceType<typeof LibSQLStore>['init'] =>
       typeof value === 'function';
+
     const rawInitialize: unknown = Reflect.get(LibSQLStore.prototype, 'init');
 
     if (!isLibSQLInit(rawInitialize)) throw new Error('LibSQLStore.prototype.init is unavailable');
