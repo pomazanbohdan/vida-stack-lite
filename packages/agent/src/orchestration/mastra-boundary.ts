@@ -761,7 +761,7 @@ function packetWorkItem(
   return { kind: selection.kind, intent: selection.intent, project, risk_flags: [...riskFlags], labels: [...labels] };
 }
 
-function validatePacketShape(config: AgentRuntimeConfig, packet: DevelopmentTaskPacket): void {
+function validatePacketContract(config: AgentRuntimeConfig, packet: DevelopmentTaskPacket): void {
   assert(isPlainRecord(packet), 'development packet fields are invalid');
   assert(
     Object.keys(packet).length === DEVELOPMENT_TASK_PACKET_KEYS.length &&
@@ -949,7 +949,7 @@ export function retryDevelopmentTaskPacket(
   leaseExpiresAt: string,
 ): DevelopmentTaskPacket {
   assertLoadedRuntimeConfig(config);
-  validatePacketShape(config, previous);
+  validatePacketContract(config, previous);
   validateFailureArtifact(config, failure);
   artifactId(nextPacketId, 'next packet id');
   assert(nextPacketId !== previous.packet_id, 'retry must issue a new packet id');
@@ -1023,7 +1023,7 @@ export function validateDevelopmentStagePacket(
   stageId: string,
 ): DevelopmentTaskPacket {
   assertLoadedRuntimeConfig(config);
-  validatePacketShape(config, packet);
+  validatePacketContract(config, packet);
   const workflow = config.workflows[packet.workflow_id];
   const stage = workflow?.stages.find((candidate) => candidate.id === stageId);
   assert(
@@ -1338,7 +1338,7 @@ export function prepareDeliveryInstruction(
   evidenceAuthority: DeliveryEvidenceAuthority,
 ): DeliveryInstruction {
   assertLoadedRuntimeConfig(config);
-  validatePacketShape(config, packet);
+  validatePacketContract(config, packet);
   const implementationResult = input.implementation_result;
   validateImplementationResult(packet, implementationResult);
   artifactId(input.instruction_id, 'delivery instruction id');

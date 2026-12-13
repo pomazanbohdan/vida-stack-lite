@@ -101,7 +101,7 @@ test('runtime package fallback selects dist paths through the owned root', async
   const access = safeRepositoryAccess.requireSafeRepositoryAccess(fallbackRoot);
   const inventorySpecifier = fileURLToPath(new URL('../tooling/maintained-source-inventory.ts', import.meta.url));
   const packageProbeCalls: string[] = [];
-  const inventoryCalls: Array<{ root: string; shape: string | undefined }> = [];
+  const inventoryCalls: Array<{ root: string; layoutMode: string | undefined }> = [];
   const logicalFiles = ['package.json', 'dist/src/runtime.js'];
   const cleanupErrors: unknown[] = [];
   let bodyFailed = false;
@@ -124,8 +124,8 @@ test('runtime package fallback selects dist paths through the owned root', async
     }));
     await mock.module(inventorySpecifier, () => ({
       ...originalInventoryExports,
-      runtimeExecutableInventory(root: string, shape?: 'source' | 'dist'): readonly string[] {
-        inventoryCalls.push({ root, shape });
+      runtimeExecutableInventory(root: string, layoutMode?: 'source' | 'dist'): readonly string[] {
+        inventoryCalls.push({ root, layoutMode });
 
         return logicalFiles;
       },
@@ -141,7 +141,7 @@ test('runtime package fallback selects dist paths through the owned root', async
       'runtime-package/dist/src/runtime.js',
     ]);
     expect(packageProbeCalls).toEqual([packageManifestProbe]);
-    expect(inventoryCalls).toEqual([{ root: access.repository_root, shape: 'dist' }]);
+    expect(inventoryCalls).toEqual([{ root: access.repository_root, layoutMode: 'dist' }]);
     expect(access.repository_root).toBe(fallbackRoot);
   } catch (error) {
     bodyFailed = true;

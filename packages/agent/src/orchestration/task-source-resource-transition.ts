@@ -217,7 +217,7 @@ const preparedOperationSchema = {
 
 const schemaCompiler = new Ajv2020({ allErrors: false });
 
-const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
+const receiptValidator = schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
   anyOf: [
     receiptSchema,
     {
@@ -232,19 +232,19 @@ const validateReceiptShape = schemaCompiler.compile<TaskSourceResourceTransition
   ],
 });
 
-const validatePreparedShape = schemaCompiler.compile<JsonRecord>(preparedOperationSchema);
-const validateAuthorityShape = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema);
+const preparedOperationValidator = schemaCompiler.compile<JsonRecord>(preparedOperationSchema);
+const authorityValidator = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema);
 
 function isTaskSourceResourceTransitionAuthority(value: unknown): value is TaskSourceResourceTransitionAuthority {
-  return validateAuthorityShape(value);
+  return authorityValidator(value);
 }
 
 function isValidatedPreparedOperation(value: unknown): value is JsonRecord {
-  return validatePreparedShape(value);
+  return preparedOperationValidator(value);
 }
 
 function isTaskSourceResourceTransitionReceipt(value: unknown): value is TaskSourceResourceTransitionReceipt {
-  return validateReceiptShape(value);
+  return receiptValidator(value);
 }
 
 function reject(condition: unknown, message: string): asserts condition {

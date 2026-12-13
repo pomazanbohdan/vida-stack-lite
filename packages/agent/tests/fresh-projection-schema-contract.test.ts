@@ -62,7 +62,7 @@ function schemaSnapshot(database: Database): SchemaObject[] {
     .all();
 }
 
-function expectFreshOperationShape(database: Database): void {
+function expectFreshOperationContract(database: Database): void {
   const columns = database.query<TableColumn, []>(`PRAGMA table_info(${operationTable})`).all();
   expect(columns.map((column) => column.name)).toEqual([
     'workspace_id',
@@ -118,7 +118,7 @@ function expectFreshOperationShape(database: Database): void {
   ).toBe(0n);
 }
 
-function expectFreshServiceCustodyShape(database: Database): void {
+function expectFreshServiceCustodyContract(database: Database): void {
   const actual = database
     .query<SchemaObject, []>(
       "SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master WHERE type='table' AND name='agent_host_service_operation_custody'",
@@ -249,8 +249,8 @@ describe('fresh task-source work projection schema contract', () => {
     });
 
     try {
-      expectFreshOperationShape(database);
-      expectFreshServiceCustodyShape(database);
+      expectFreshOperationContract(database);
+      expectFreshServiceCustodyContract(database);
 
       for (const entry of image.database_schema.filter((item) => item.type === 'table')) {
         const table = entry.name.replaceAll('"', '""');
@@ -620,7 +620,7 @@ describe('existing storage service custody producer', () => {
       ).toEqual(mastra.rows);
       expect(unified.host_rows_digest).toBe(host.rowsDigest);
       expect(unified.mastra_rows_digest).toBe(mastra.rowsDigest);
-      expectFreshServiceCustodyShape(merged);
+      expectFreshServiceCustodyContract(merged);
       expectCustodyChecksAndRestoreEmpty(merged);
 
       const sentinel = merged

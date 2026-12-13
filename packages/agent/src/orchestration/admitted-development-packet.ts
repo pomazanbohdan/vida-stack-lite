@@ -27,7 +27,7 @@ import {
 } from './qualified-runtime-code-continuation.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 
-const arrayShape = (value: unknown): boolean => Array.isArray(value);
+const isArrayValue = (value: unknown): boolean => Array.isArray(value);
 
 import type { ConfiguredFrontierRecoveryView } from './failed-prewriter-transition.js';
 import {
@@ -302,16 +302,20 @@ export function readInitialSourceContinuationLineageView(
   const completedSourceReportRecovery =
     sourceStore.readCompletedSourceReportRecoveryReceipt?.call(sourceStore, identity, attempt) ?? null;
 
-  return {
+  const result: InitialSourceContinuationLineageView = {
     receipt,
     frontierCodeRebind,
     completedSourceReportRecovery: completedSourceReportRecovery
       ? validateCompletedSourceReportRecoveryReceipt(completedSourceReportRecovery)
       : null,
-    ...(sourceStore.readQualifiedRuntimeCodeContinuations
-      ? { runtimeCodeContinuations: sourceStore.readQualifiedRuntimeCodeContinuations(identity, attempt) }
-      : {}),
   };
+
+  if (sourceStore.readQualifiedRuntimeCodeContinuations)
+    Object.assign(result, {
+      runtimeCodeContinuations: sourceStore.readQualifiedRuntimeCodeContinuations(identity, attempt),
+    });
+
+  return result;
 }
 
 function initialFrontierCodeRebindWorkCore(work: WorkState) {
@@ -617,9 +621,9 @@ export function validateInitialSourceContinuationLineage(
         journal.run_id === work.execution.run_id &&
         journal.source_scope !== undefined &&
         journal.source_scope !== null &&
-        arrayShape(journal.completed) &&
-        arrayShape(journal.items) &&
-        journal.completed.every((wave) => wave !== null && typeof wave === 'object' && arrayShape(wave.items)),
+        isArrayValue(journal.completed) &&
+        isArrayValue(journal.items) &&
+        journal.completed.every((wave) => wave !== null && typeof wave === 'object' && isArrayValue(wave.items)),
       'current Journal no longer binds the retained run or Source snapshot',
     );
 

@@ -111,17 +111,17 @@ export function localWorkItemTest(
   test(name, () => withLocalWorkItemFixtureCase(body, options), timeout);
 }
 
-function errorShape(error: unknown): NonNullable<BoundaryEvent['error']> {
+function toBoundaryErrorRecord(error: unknown): NonNullable<BoundaryEvent['error']> {
   if (!(error instanceof Error)) return { name: typeof error, message: String(error) };
   const code: unknown = 'code' in error ? error.code : undefined;
 
-  const shape = {
+  const errorRecord = {
     name: error.name,
   };
 
-  if (typeof code === 'string' && code) Object.assign(shape, { code });
+  if (typeof code === 'string' && code) Object.assign(errorRecord, { code });
 
-  const withMessage = Object.assign(shape, { message: error.message });
+  const withMessage = Object.assign(errorRecord, { message: error.message });
 
   if (error.stack) Object.assign(withMessage, { stack: error.stack.slice(0, 1_200) });
 
@@ -161,7 +161,7 @@ function beginBoundary(root: string, method: string, args: readonly unknown[]) {
       result,
     };
 
-    if (result === 'error') Object.assign(event, { error: errorShape(error) });
+    if (result === 'error') Object.assign(event, { error: toBoundaryErrorRecord(error) });
 
     process.stderr.write(`[local-work-item-boundary] ${JSON.stringify({ sequence, phase: 'end', ...event })}\n`);
   };

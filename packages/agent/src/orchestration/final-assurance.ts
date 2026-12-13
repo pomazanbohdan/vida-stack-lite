@@ -453,7 +453,7 @@ export interface VerifiedWriterCorrectionCapture {
    * failure with a nonempty owned affected set. Any other receipt shape
    * verifies to null and never reaches a grant.
    */
-  readonly shape: 'recorded_zero_change' | 'capture_created_partial';
+  readonly correctionKind: 'recorded_zero_change' | 'capture_created_partial';
   readonly observation: NonNullable<MastraSessionLedgerState['items'][number]['observation']>;
   readonly affectedPaths: readonly string[];
   readonly beforeimageDigest: string;
@@ -676,7 +676,7 @@ export function verifyWriterCaptureReceipt(
   // change sets empty; a capture-created failure only with a nonempty owned
   // affected set. Zero writer changes with readonly drift created by the
   // capture itself matches neither shape and verifies to null.
-  const shape = originalItem.observation !== null ? 'recorded_zero_change' : 'capture_created_partial';
+  const correctionKind = originalItem.observation !== null ? 'recorded_zero_change' : 'capture_created_partial';
 
   if (originalItem.observation !== null) {
     if (
@@ -754,7 +754,7 @@ export function verifyWriterCaptureReceipt(
 
   return Object.freeze({
     actionId: parsedObservation.action_id,
-    shape,
+    correctionKind,
     observation: parsedObservation,
     affectedPaths: Object.freeze(affected),
     beforeimageDigest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: beforeimageEntries }),

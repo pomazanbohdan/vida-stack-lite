@@ -66,7 +66,7 @@ export interface ConsumerCleanInitializationOperationV2 {
   readonly binding: string;
 }
 
-const validateShape = new Ajv2020({
+const operationValidator = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
@@ -334,17 +334,17 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     fail('prepared facts differ');
 }
 
-function captureOperationShape(value: unknown): ConsumerCleanInitializationOperationV2 {
+function captureValidatedOperation(value: unknown): ConsumerCleanInitializationOperationV2 {
   const { image, json } = capture(value);
 
-  if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !validateShape(image)) fail('shape or serialized size');
+  if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !operationValidator(image)) fail('shape or serialized size');
 
   return image;
 }
 
 /** Data validity only; does not establish physical identity, authority, or effect completion. */
 export function validateCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
-  const image = captureOperationShape(value);
+  const image = captureValidatedOperation(value);
   checkSemantics(image);
 
   if (immutableBinding(image) !== image.binding) fail('binding');
@@ -360,10 +360,10 @@ export function sealCleanInitializationOperationV2(value: unknown): ConsumerClea
     fail('draft shape');
   const candidate = { ...image, binding: '0'.repeat(64) };
 
-  if (!validateShape(candidate)) fail('draft shape');
+  if (!operationValidator(candidate)) fail('draft shape');
   checkSemantics(candidate);
 
-  return freezeJsonValue(captureOperationShape({ ...candidate, binding: immutableBinding(candidate) }));
+  return freezeJsonValue(captureValidatedOperation({ ...candidate, binding: immutableBinding(candidate) }));
 }
 
 /** Pending-byte integrity and authority to act belong to a later operation owner. */

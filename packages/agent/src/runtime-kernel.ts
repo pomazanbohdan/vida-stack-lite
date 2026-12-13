@@ -478,22 +478,21 @@ function hostBindingsFromAuthenticationProof(proof: unknown): RuntimeKernelHostB
 }
 
 function stageRuntimeKernelHostFromProof(proof: RuntimeKernelHostAuthenticationProof): {
-  readonly proofObject: object;
+  readonly proof: RuntimeKernelHostAuthenticationProof;
   readonly host: RuntimeKernelHost;
 } {
-  const proofObject: object = proof;
   const bindings = hostBindingsFromAuthenticationProof(proof);
 
-  return Object.freeze({ proofObject, host: issueHost(bindings) });
+  return Object.freeze({ proof, host: issueHost(bindings) });
 }
 
-function consumeStagedRuntimeKernelHostProof(proofObject: object): void {
-  trustedHostAuthenticationProofs.delete(proofObject);
-  hostAuthenticationProofBindings.delete(proofObject);
+function consumeStagedRuntimeKernelHostProof(proof: RuntimeKernelHostAuthenticationProof): void {
+  trustedHostAuthenticationProofs.delete(proof);
+  hostAuthenticationProofBindings.delete(proof);
 }
 
-function discardStagedRuntimeKernelHost(proofObject: object, host: RuntimeKernelHost): void {
-  consumeStagedRuntimeKernelHostProof(proofObject);
+function discardStagedRuntimeKernelHost(proof: RuntimeKernelHostAuthenticationProof, host: RuntimeKernelHost): void {
+  consumeStagedRuntimeKernelHostProof(proof);
   trustedHosts.delete(host);
   hostBindings.delete(host);
 }
@@ -501,7 +500,7 @@ function discardStagedRuntimeKernelHost(proofObject: object, host: RuntimeKernel
 /** Published composition-root adapter; raw caller-supplied bindings are not accepted here. */
 export function createRuntimeKernelHostWithProof(proof: RuntimeKernelHostAuthenticationProof): RuntimeKernelHost {
   const staged = stageRuntimeKernelHostFromProof(proof);
-  consumeStagedRuntimeKernelHostProof(staged.proofObject);
+  consumeStagedRuntimeKernelHostProof(staged.proof);
 
   return staged.host;
 }
@@ -878,7 +877,7 @@ function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Rea
   });
 }
 
-function requireWorkflowAttemptShape(attempts: TrustedHostServices['workflowAttempts']): void {
+function requireWorkflowAttemptContract(attempts: TrustedHostServices['workflowAttempts']): void {
   if (attempts === undefined) return;
   requireCondition(attempts !== null && typeof attempts === 'object', 'trusted attempt persistence service is invalid');
 
@@ -975,7 +974,7 @@ function validMigrationRebindPrincipal(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.trim() === value && !/\p{Cc}/u.test(value);
 }
 
-function requireMigrationRebindVerifierShape(value: TrustedHostServices['migrationRebindVerifier']): void {
+function requireMigrationRebindVerifierContract(value: TrustedHostServices['migrationRebindVerifier']): void {
   if (value === undefined) return;
   requireCondition(value !== null, 'trusted migration rebind verifier is invalid');
   requireCondition(typeof value === 'object', 'trusted migration rebind verifier is invalid');
@@ -993,9 +992,9 @@ function requireTrustedHostServices(value: TrustedHostServices): Readonly<Truste
   const attempts = value.workflowAttempts;
 
   if (value.governanceCapability !== undefined) requireHostGovernanceCapability(value.governanceCapability);
-  requireWorkflowAttemptShape(attempts);
+  requireWorkflowAttemptContract(attempts);
   requireWorkflowAttemptOwner(attempts, value.governanceCapability);
-  requireMigrationRebindVerifierShape(value.migrationRebindVerifier);
+  requireMigrationRebindVerifierContract(value.migrationRebindVerifier);
 
   if (attempts?.reconciliationPrincipal !== undefined)
     requireTrustedHostText(attempts.reconciliationPrincipal, 'trusted reconciliation principal');
@@ -2325,11 +2324,11 @@ export async function createTrustedHostComposition(
       const { createDeliveryEvidenceAuthority } = await import('./orchestration/mastra-boundary.js');
       deliveryEvidenceAuthority = createDeliveryEvidenceAuthority(stagedRuntime.host);
     } catch (error) {
-      discardStagedRuntimeKernelHost(stagedRuntime.proofObject, stagedRuntime.host);
+      discardStagedRuntimeKernelHost(stagedRuntime.proof, stagedRuntime.host);
       throw error;
     }
 
-    discardStagedRuntimeKernelHost(stagedRuntime.proofObject, stagedRuntime.host);
+    discardStagedRuntimeKernelHost(stagedRuntime.proof, stagedRuntime.host);
     const restrictedRuntimeKernel = restrictTrustedRuntimeKernel(runtimeKernel, authentication);
     let workflowHostCapability: WorkflowHostCapability | null = null;
 
