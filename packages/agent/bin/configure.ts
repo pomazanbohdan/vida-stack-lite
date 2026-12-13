@@ -388,6 +388,7 @@ function readPlan(file: string): CanonicalJsonValue {
     'configuration plan',
     32 * 1024,
   );
+
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
   return structuredJsonValue(parsed);

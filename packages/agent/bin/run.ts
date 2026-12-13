@@ -45,6 +45,7 @@ if (isRunMain && process.argv[2] === '--help') {
 
 const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
   await import('../src/contracts/canonical-json-core.ts');
+
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
 
 const {

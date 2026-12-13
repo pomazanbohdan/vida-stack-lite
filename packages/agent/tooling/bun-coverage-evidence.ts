@@ -251,6 +251,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
 
   const ceilingKeys = ['ancestor_duration_ms', 'ancestor_expiry_ms', 'original_duration_ms', 'original_expiry_ms'];
+
   const ceilingValues = new Map<string, unknown>(
     ceilingKeys.map((key): [string, unknown] => [key, ownValue(policy, key)]),
   );

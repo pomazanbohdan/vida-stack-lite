@@ -1516,6 +1516,7 @@ async function runSuccessfully(args: readonly string[]): Promise<Awaited<ReturnT
     result = await run([...args]);
   });
   assert.notEqual(result, undefined, 'run target resolved without a result');
+
   if (result === undefined) throw Error('run target resolved without a result');
 
   return result;
@@ -13321,11 +13322,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const recoveredHistory = readFileSync(historyFile);
         expect(recoveredHistory.subarray(0, beforeHistory.length).equals(beforeHistory)).toBe(true);
         expect(recoveredHistory.toString('utf8').endsWith('\n')).toBe(true);
+
         const parsedRecoveredHistory: unknown = recoveredHistory
           .toString('utf8')
           .trimEnd()
           .split('\n')
           .map(parseJsonUnknown);
+
         expect(parsedRecoveredHistory).toEqual(
           recoveredJournal.state.items.map((item) => item.research_activation?.use),
         );
