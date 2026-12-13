@@ -52,6 +52,12 @@ import { coordinationLedgerJson, coordinationLedgerDigest } from '../src/contrac
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
 import { writeFailedFinalPreparationInputs } from './helpers/failed-final-correction-fixture.ts';
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 type ExecutionBudget = ReturnType<ContainedControllerFixture['caseBudget']>;
 
 type SessionLedger = ReturnType<typeof openConfiguredMastraSessionLedger>;
@@ -2307,7 +2313,10 @@ test(
           };
 
           expect(() => {
-            Reflect.apply(f.store.captureRetiredSourceObservation.bind(f.store), undefined, [malformedRequest]);
+            const capture: unknown = f.store.captureRetiredSourceObservation.bind(f.store);
+
+            if (!isUnknownCallable(capture)) throw new Error('captureRetiredSourceObservation is unavailable');
+            capture.call(undefined, malformedRequest);
           }).toThrow('retired-source terminal caller evidence is incomplete or mismatched');
           writeJson(f.root, malformedRequestRef, { workspace_id: f.workspace, ...c.operation, ...change });
           await expectRejection(publicRun(malformedArgs), 'Retired-source request workspace or owner binding differs');

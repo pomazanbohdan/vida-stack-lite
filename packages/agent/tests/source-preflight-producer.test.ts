@@ -33,6 +33,12 @@ import {
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 interface Fixture {
   readonly repositoryRoot: string;
   readonly config: AgentRuntimeConfig;
@@ -490,7 +496,10 @@ interface MalformedProducerInput {
 }
 
 async function callWithMalformedProducerInput(input: MalformedProducerInput): Promise<void> {
-  await Reflect.apply(produceSourceWritePreflightApproval, undefined, [input]);
+  const produce: unknown = produceSourceWritePreflightApproval;
+
+  if (!isUnknownCallable(produce)) throw new Error('produceSourceWritePreflightApproval is unavailable');
+  await produce.call(undefined, input);
 }
 
 function workFrom(value: Fixture): WorkState {

@@ -40,7 +40,7 @@ function isMutationAssertionContext(value: unknown): value is typeof import('./m
   );
 }
 
-const strykerState: unknown = Reflect.get(globalThis, '__stryker__');
+const strykerState: unknown = Object.getOwnPropertyDescriptor(globalThis, '__stryker__')?.value;
 
 if (strykerState !== undefined && !isRecord(strykerState)) throw new Error('Stryker activation state is invalid.');
 

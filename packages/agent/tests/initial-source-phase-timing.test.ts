@@ -15,6 +15,12 @@ import {
 
 const captureTest = test.skipIf(process.platform !== 'linux');
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 function createTraceRoot(): string {
   const parent = path.resolve(import.meta.dir, '../../../.tmp');
   mkdirSync(parent, { recursive: true });
@@ -301,7 +307,10 @@ captureTest('phase preload observes real capability denial without granting righ
         [prepareWorkflowExecution, 'workflow execution requires an opaque host capability'],
         [reserveWorkflowAssignmentForSession, 'workflow session reservation requires an opaque host capability'],
       ] as const) {
-        const result: unknown = Reflect.apply(operation, undefined, [null, request]);
+        const operationValue: unknown = operation;
+
+        if (!isUnknownCallable(operationValue)) throw new Error('capability-gated operation is unavailable');
+        const result: unknown = operationValue.call(undefined, null, request);
         expect(isPromise(result)).toBe(true);
 
         if (!isPromise(result)) throw new Error('actual async capability boundary did not return a Promise');

@@ -7,6 +7,12 @@ import { expectReturned } from './helpers/expect-rejection.ts';
 
 const { repositoryRoot, config, context } = configuredTestContext();
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 function requiredProjectId(): string {
   const projectId = context.project_ids[0];
 
@@ -427,10 +433,10 @@ describe('machine-checked public export ZOMBIES matrix', () => {
     expect(() => runtime.assertCanonicalJsonValue(cycle)).toThrow();
     const untrustedHost: unknown = {};
 
-    const kernelAttempt: unknown = Reflect.apply(runtime.createRuntimeKernel, undefined, [
-      repositoryRoot,
-      untrustedHost,
-    ]);
+    const createKernel: unknown = runtime.createRuntimeKernel;
+
+    if (!isUnknownCallable(createKernel)) throw new Error('createRuntimeKernel is unavailable');
+    const kernelAttempt: unknown = createKernel.call(undefined, repositoryRoot, untrustedHost);
 
     await Promise.resolve(expect(Promise.resolve(kernelAttempt)).rejects.toThrow(/capability|host/i));
   });

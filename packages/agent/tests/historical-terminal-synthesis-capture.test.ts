@@ -25,6 +25,12 @@ import { run } from '../bin/run.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 interface JournalRow {
   readonly revision: number;
   readonly payload: string;
@@ -1035,9 +1041,10 @@ test('invalid terminal provenance or predecessor bindings deny before Host or Jo
 
     for (const provenance of invalid)
       expect(() => {
-        Reflect.apply(f.store.captureHistoricalTerminalSynthesisAndRelease.bind(f.store), undefined, [
-          { ...input, provenance },
-        ]);
+        const capture: unknown = f.store.captureHistoricalTerminalSynthesisAndRelease.bind(f.store);
+
+        if (!isUnknownCallable(capture)) throw new Error('captureHistoricalTerminalSynthesisAndRelease is unavailable');
+        capture.call(undefined, { ...input, provenance });
       }).toThrow(/historical synthesis provenance invalid/);
     expect(f.store.readHostStateSnapshot(identity)).toEqual(before);
     expect(readJournalRow(f.db)).toEqual(journalBefore);

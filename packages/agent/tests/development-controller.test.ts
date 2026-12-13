@@ -38,6 +38,12 @@ import { initializeProjectFromBundle } from '../bin/init-core.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 async function initializeSourceTarget(scratch: string): Promise<string> {
   const configuredTarget = process.env.VIDA_CONTROLLER_TEST_TARGET;
 
@@ -107,7 +113,10 @@ test('controller checks the Bun pin against the manifest captured for package id
 
   const readFileSyncImpl = (...args: unknown[]) => {
     if (args[0] === manifestPath && args[1] === 'utf8' && ++manifestReads === 1) return wrongPin;
-    const captured: unknown = Reflect.apply(originalRead, undefined, args);
+    const originalReadValue: unknown = originalRead;
+
+    if (!isUnknownCallable(originalReadValue)) throw new Error('readFileSync is unavailable');
+    const captured: unknown = originalReadValue.call(undefined, ...args);
 
     return captured;
   };
@@ -261,7 +270,9 @@ test('controller inspection preserves the missing-root cause without disclosing 
       assert.ok(error instanceof Error);
       assert.equal(error.message, 'Development controller root is unavailable.');
       assert.ok(error.cause instanceof Error);
-      assert.equal(Reflect.get(error.cause, 'code'), 'ENOENT');
+      const codeValue: unknown = Object.getOwnPropertyDescriptor(error.cause, 'code')?.value;
+
+      assert.equal(codeValue, 'ENOENT');
 
       return true;
     });

@@ -1717,6 +1717,23 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isKeyedObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
+  return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapability {
+  // Shape check only; requireHostGovernanceCapability validates the opaque binding.
+  return value !== null && typeof value === 'object';
+}
+
+function isStringEncode(value: unknown): value is (input: unknown) => string {
+  return typeof value === 'function';
+}
+
 function isStringArray(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
@@ -1807,16 +1824,13 @@ function assertHistoricalTerminalSynthesisCaptureReceipt(
 }
 
 function hasThenFunction(value: unknown): boolean {
-  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
-  const thenValue: unknown = Reflect.get(value, 'then');
-
-  return typeof thenValue === 'function';
+  return isThenCarrier(value) && typeof value.then === 'function';
 }
 
 function validGateVersion(value: unknown): value is StateVersion {
-  if (value === null || typeof value !== 'object' || Object.keys(value).length !== 2) return false;
-  const revision: unknown = Reflect.get(value, 'revision');
-  const digest: unknown = Reflect.get(value, 'digest');
+  if (!isKeyedObject(value) || Object.keys(value).length !== 2) return false;
+  const revision: unknown = value.revision;
+  const digest: unknown = value.digest;
 
   return (
     typeof revision === 'number' &&
@@ -2107,9 +2121,10 @@ function assertCodexDesktopAdapterContractValue(value: unknown): asserts value i
   requireState(typeof repositoryRoot === 'string', 'Desktop adapter identity or digest binding invalid');
   repositoryRootIdentity(repositoryRoot);
   const capabilityValue: unknown = candidate.host_capability;
-  const capabilityResult: unknown = Reflect.apply(requireHostGovernanceCapability, undefined, [capabilityValue]);
 
-  requireState(capabilityResult === undefined, 'host governance requires an opaque SQLite capability');
+  if (!isHostGovernanceCapability(capabilityValue))
+    throw new Error('host governance requires an opaque SQLite capability');
+  requireHostGovernanceCapability(capabilityValue);
   const servicesValue: unknown = candidate.services;
 
   requireState(isObjectRecord(servicesValue), 'Desktop adapter services invalid');
@@ -2232,7 +2247,10 @@ function assertCanonicalJsonEqual<T>(expected: T, value: unknown): asserts value
 
 function assertEncodedJsonEqual<T>(expected: T, value: unknown, encode: (input: T) => string): asserts value is T {
   const encodedExpected = encode(expected);
-  const encodedValue: unknown = Reflect.apply(encode, undefined, [value]);
+  const encodeValue: unknown = encode;
+
+  if (!isStringEncode(encodeValue)) throw new Error('snapshot encoder is unavailable');
+  const encodedValue: unknown = encodeValue.call(undefined, value);
 
   requireState(typeof encodedValue === 'string' && encodedValue === encodedExpected, 'snapshot encoded JSON differs');
 }
@@ -7461,7 +7479,7 @@ export class HostStateStore {
           ...journalItems,
           ...completed.flatMap((value) => {
             requireState(value !== null && typeof value === 'object', 'consumer migration journal shape differs');
-            const waveItems: unknown = Reflect.get(value, 'items');
+            const waveItems: unknown = isKeyedObject(value) ? value.items : undefined;
 
             requireState(isUnknownArray(waveItems), 'consumer migration journal shape differs');
 

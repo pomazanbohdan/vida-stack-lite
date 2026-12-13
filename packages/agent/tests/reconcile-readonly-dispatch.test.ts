@@ -27,6 +27,12 @@ import {
   type SessionBridgeRequest,
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 type Fixture = {
   readonly root: string;
   readonly args: (mode: string) => string[];
@@ -641,12 +647,10 @@ test('successor consumer atomically switches issue generation and rejects a late
           host_attempt_id: undefined,
         };
 
-        void Reflect.apply(ledger.report.bind(ledger), ledger, [
-          value.workId,
-          value.attempt,
-          changed.snapshot.version,
-          malformedObservation,
-        ]);
+        const report: unknown = ledger.report.bind(ledger);
+
+        if (!isUnknownCallable(report)) throw new Error('session ledger report is unavailable');
+        void report.call(ledger, value.workId, value.attempt, changed.snapshot.version, malformedObservation);
       }).toThrow(/matching open issuance/);
       const summary = 'Replacement code research completed for the same scoped request.';
 
@@ -870,7 +874,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
   });
 
   const isDatabaseClose = (value: unknown): value is Database['close'] => typeof value === 'function';
-  const rawOriginalClose: unknown = Reflect.get(Database.prototype, 'close');
+  const rawOriginalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
   if (!isDatabaseClose(rawOriginalClose)) throw new Error('Database.prototype.close is unavailable');
 

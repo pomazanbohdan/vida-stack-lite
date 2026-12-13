@@ -6,16 +6,22 @@ import path from 'node:path';
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const generated = ['dist', 'coverage', '.pack-inspect'] as const;
 
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 async function withCleanFixture(action: (root: string, script: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'vida-clean-owned-'));
   let observed = false;
 
   try {
-    const manifest = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8')) as {
-      scripts: Record<string, string>;
-    };
+    const manifest: unknown = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
 
-    const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(manifest.scripts['clean:pinned'] ?? '')?.[1];
+    const scripts: unknown = isRecordValue(manifest) ? manifest.scripts : undefined;
+
+    const cleanScript: unknown = isRecordValue(scripts) ? scripts['clean:pinned'] : undefined;
+
+    const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(typeof cleanScript === 'string' ? cleanScript : '')?.[1];
 
     if (!entry) throw new Error('Cleaner has no package-owned entry');
     await mkdir(path.join(root, 'tooling'));
@@ -72,25 +78,24 @@ test('clean retains the generated target and reports a real lstat I/O failure', 
   });
 });
 
-test.each([[[]], [['--dist-only']]] as [string[]][])(
-  'clean removes only its selected generated directories (%j)',
-  async (args) => {
-    await withCleanFixture(async (root, script) => {
-      expect((await runClean(root, script, args)).exitCode).toBe(0);
+const cleanArgCases: [string[]][] = [[[]], [['--dist-only']]];
 
-      for (const directory of generated) {
-        if (args.length === 0 || directory === 'dist') {
-          expect(await readFile(path.join(root, directory, 'sentinel')).catch((error: unknown) => error)).toMatchObject(
-            { code: 'ENOENT' },
-          );
-        } else expect(await readFile(path.join(root, directory, 'sentinel'), 'utf8')).toBe(directory);
-      }
+test.each(cleanArgCases)('clean removes only its selected generated directories (%j)', async (args) => {
+  await withCleanFixture(async (root, script) => {
+    expect((await runClean(root, script, args)).exitCode).toBe(0);
 
-      expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
-      expect(await readFile(path.join(root, 'unrelated.note'), 'utf8')).toBe('retained');
-    });
-  },
-);
+    for (const directory of generated) {
+      if (args.length === 0 || directory === 'dist') {
+        expect(await readFile(path.join(root, directory, 'sentinel')).catch((error: unknown) => error)).toMatchObject({
+          code: 'ENOENT',
+        });
+      } else expect(await readFile(path.join(root, directory, 'sentinel'), 'utf8')).toBe(directory);
+    }
+
+    expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
+    expect(await readFile(path.join(root, 'unrelated.note'), 'utf8')).toBe('retained');
+  });
+});
 
 test('clean rejects unsupported arguments before any generated deletion', async () => {
   await withCleanFixture(async (root, script) => {

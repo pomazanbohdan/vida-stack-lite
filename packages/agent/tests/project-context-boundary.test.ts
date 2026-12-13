@@ -47,6 +47,12 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, wr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
 const projectId = 'sample';
 const secondProjectId = 'second';
 
@@ -190,7 +196,10 @@ function resolve(paths: PathProfileOverride = {}) {
 }
 
 function resolveUntrustedOptions(value: unknown): void {
-  Reflect.apply(resolvePathProfile, undefined, [repositoryRoot, config, value]);
+  const resolve: unknown = resolvePathProfile;
+
+  if (!isUnknownCallable(resolve)) throw new Error('resolvePathProfile is unavailable');
+  resolve.call(undefined, repositoryRoot, config, value);
 }
 
 function legacyFixture(value: AgentRuntimeConfig): AgentRuntimeConfig {
@@ -228,16 +237,15 @@ function expectPathFailure(value: unknown): void {
 
   expect(
     () => {
-      Reflect.apply(resolvePathProfile, undefined, [
-        repositoryRoot,
-        config,
-        {
-          processing_scope: 'selected_project',
-          repository_id: config.repository.repository_id,
-          project_id: projectId,
-          trusted_override: override,
-        },
-      ]);
+      const resolve: unknown = resolvePathProfile;
+
+      if (!isUnknownCallable(resolve)) throw new Error('resolvePathProfile is unavailable');
+      resolve.call(undefined, repositoryRoot, config, {
+        processing_scope: 'selected_project',
+        repository_id: config.repository.repository_id,
+        project_id: projectId,
+        trusted_override: override,
+      });
     },
     'unsafe path accepted: ' + JSON.stringify(value),
   ).toThrow(PathProfileError);
@@ -550,13 +558,12 @@ describe('project context path boundary', () => {
 
     expect(() => resolveUntrustedOptions({ ...options(), trusted_override: forged })).toThrow(/capability/);
     expect(() => {
-      Reflect.apply(loadProjectContext, undefined, [
-        repositoryRoot,
-        config,
-        config.repository.repository_id,
-        projectId,
-        { trusted_override: forged },
-      ]);
+      const load: unknown = loadProjectContext;
+
+      if (!isUnknownCallable(load)) throw new Error('loadProjectContext is unavailable');
+      load.call(undefined, repositoryRoot, config, config.repository.repository_id, projectId, {
+        trusted_override: forged,
+      });
     }).toThrow(/capability/);
   });
   test('rejects selector and snapshot violations', () => {
@@ -807,7 +814,10 @@ describe('project context path boundary', () => {
       validateResolvedPathProfile(primaryBinding.path_profile, path.join(repositoryRoot, 'agent-runtime-new')),
     ).toThrow('resolved path profile identity is invalid');
     expect(() => {
-      Reflect.apply(requireAbsoluteRepositoryRoot, undefined, [null]);
+      const requireRoot: unknown = requireAbsoluteRepositoryRoot;
+
+      if (!isUnknownCallable(requireRoot)) throw new Error('requireAbsoluteRepositoryRoot is unavailable');
+      requireRoot.call(undefined, null);
     }).toThrow('trusted repository root must be absolute');
     expect(() => requireAbsoluteRepositoryRoot('.')).toThrow('trusted repository root must be absolute');
     expect(() => requireAbsoluteRepositoryRoot(repositoryRoot + path.sep + '.')).toThrow(

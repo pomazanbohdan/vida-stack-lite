@@ -64,7 +64,17 @@ type DescriptorOwner = Database | Statement;
 
 type SavedDescriptor = { owner: DescriptorOwner; key: string; descriptor: PropertyDescriptor };
 
-type RememberedDescriptor = { descriptor: PropertyDescriptor; method: Function };
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+type RememberedDescriptor = { descriptor: PropertyDescriptor; method: UnknownCallable };
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
+function isObjectValue(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
 
 type HostFact = {
   path: string;
@@ -309,7 +319,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
     const method: unknown = descriptor.value;
 
-    if (typeof method !== 'function' || (!descriptor.configurable && !descriptor.writable)) {
+    if (!isUnknownCallable(method) || (!descriptor.configurable && !descriptor.writable)) {
       issue(`SQLite method ${key} cannot be wrapped without changing its descriptor.`);
 
       return null;
@@ -343,7 +353,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
           let result: unknown;
 
           try {
-            result = Reflect.apply(original, this, args);
+            result = original.call(this, ...args);
           } catch (error) {
             try {
               recordOperation(`Statement.${method}`, origin.sql, origin.connection, args, 'threw', error);
@@ -382,7 +392,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
           let result: unknown;
 
           try {
-            result = Reflect.apply(original, this, args);
+            result = original.call(this, ...args);
           } catch (error) {
             try {
               recordOperation(`Statement.${method}`, origin.sql, origin.connection, args, 'threw', error);
@@ -426,7 +436,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         const connection = this instanceof Database ? connectionFor(this) : null;
 
         try {
-          statement = Reflect.apply(original, this, args);
+          statement = original.call(this, ...args);
         } catch (error) {
           try {
             if (connection && typeof sql === 'string')
@@ -519,7 +529,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         let result: unknown;
 
         try {
-          result = Reflect.apply(original, this, args);
+          result = original.call(this, ...args);
         } catch (error) {
           try {
             if (connection && typeof sql === 'string')
@@ -572,7 +582,10 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   }
 
   function observeHostLstat(this: unknown, ...args: unknown[]): unknown {
-    const result: unknown = Reflect.apply(originalLstatSync, this, args);
+    const lstatValue: unknown = originalLstatSync;
+
+    if (!isUnknownCallable(lstatValue)) throw new Error('lstatSync is unavailable');
+    const result: unknown = lstatValue.call(this, ...args);
 
     try {
       const host = activeHost;
@@ -618,7 +631,8 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
   try {
     const actualFs: typeof nativeFs = await import('node:fs');
-    const actualFsDefault: unknown = Reflect.get(actualFs, 'default');
+    const actualFsValue: unknown = actualFs;
+    const actualFsDefault: unknown = isObjectValue(actualFsValue) ? actualFsValue['default'] : undefined;
 
     if (actualFsDefault === null || typeof actualFsDefault !== 'object')
       throw new Error('Node filesystem default export is not an object');
@@ -631,9 +645,12 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
     if (hostModuleValue === null || typeof hostModuleValue !== 'object')
       throw new Error('Host module did not load as an object');
-    const originalHostOpen: unknown = Reflect.get(hostModuleValue, 'openHostStateDatabase');
 
-    if (typeof originalHostOpen !== 'function') throw new Error('Host module has no openHostStateDatabase export');
+    const originalHostOpen: unknown = isObjectValue(hostModuleValue)
+      ? hostModuleValue.openHostStateDatabase
+      : undefined;
+
+    if (!isUnknownCallable(originalHostOpen)) throw new Error('Host module has no openHostStateDatabase export');
     await mock.module(options.hostModulePath, () => ({
       ...hostModuleValue,
       openHostStateDatabase: function (this: unknown, ...args: unknown[]): unknown {
@@ -660,7 +677,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         activeHost = host;
 
         try {
-          const database: unknown = Reflect.apply(originalHostOpen, this, args);
+          const database: unknown = originalHostOpen.call(this, ...args);
 
           if (host && database instanceof Database) {
             host.database = database;
@@ -776,21 +793,21 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     if (rawModuleValue === null || typeof rawModuleValue !== 'object')
       throw new Error('Raw database identity module did not load as an object');
     rawModule = rawModuleValue;
-    rawIdentityLookup = Reflect.get(rawModuleValue, 'workspaceDatabaseFileIdentity');
+    rawIdentityLookup = isObjectValue(rawModuleValue) ? rawModuleValue.workspaceDatabaseFileIdentity : undefined;
 
-    if (typeof rawIdentityLookup !== 'function') issue('Raw module has no workspaceDatabaseFileIdentity export.');
+    if (!isUnknownCallable(rawIdentityLookup)) issue('Raw module has no workspaceDatabaseFileIdentity export.');
   } catch (error) {
     issue(`Raw database identity lookup could not be loaded: ${error instanceof Error ? error.message : typeof error}`);
   }
 
   function rawIdentityFallback(): void {
-    if (!rawModule || typeof rawIdentityLookup !== 'function') return;
+    if (!rawModule || !isUnknownCallable(rawIdentityLookup)) return;
 
     for (const connection of connections) {
       if (connection.identity) continue;
 
       try {
-        const identity: unknown = Reflect.apply(rawIdentityLookup, rawModule, [connection.database]);
+        const identity: unknown = rawIdentityLookup.call(rawModule, connection.database);
 
         if (identity === null || typeof identity !== 'object') throw new Error('identity is not an object');
         const dev = Object.getOwnPropertyDescriptor(identity, 'dev');

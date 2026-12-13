@@ -157,6 +157,40 @@ function requireTypedFunction<T>(value: unknown, label: string): asserts value i
   if (typeof value !== 'function') throw Error(label);
 }
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
+function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: object | null =
+    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+
+  while (current !== null) {
+    const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) {
+        const value: unknown = descriptor.value;
+
+        return value;
+      }
+
+      const getter: unknown = descriptor.get;
+
+      return isUnknownCallable(getter) ? getter.call(receiver) : undefined;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    current =
+      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+  }
+
+  return undefined;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -487,7 +521,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
       sql: string,
       ..._params: ParamsType extends unknown[] ? ParamsType : [ParamsType]
     ): Statement<RowType, ParamsType extends unknown[] ? ParamsType : [ParamsType]> {
-      const statementValue: unknown = Reflect.apply(originalQuery, this, [sql]);
+      const queryValue: unknown = originalQuery;
+
+      if (!isUnknownCallable(queryValue)) throw Error('SQLite query method is unavailable');
+      const statementValue: unknown = queryValue.call(this, sql);
 
       if (!isDatabaseStatementFor<RowType, ParamsType>(statementValue))
         throw Error('SQLite query did not return a statement');
@@ -503,12 +540,12 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
 
       return new Proxy(statement, {
         get(target, property) {
-          const value: unknown = Reflect.get(target, property, target);
+          const value: unknown = proxyForwardedValue(target, property, target);
 
-          if (typeof value !== 'function') return value;
+          if (!isUnknownCallable(value)) return value;
 
           return (...args: unknown[]) => {
-            const row: unknown = Reflect.apply(value, target, args);
+            const row: unknown = value.call(target, ...args);
 
             if (property === 'get' && !barrierReached) {
               barrierReached = true;
@@ -1500,12 +1537,14 @@ test('unknown prepared group retains native raw output when post-return diagnost
 
   const failing = spyOn(native, 'spawnSync').mockImplementation((...call: unknown[]) => {
     const [command, args, settings] = call;
+    const spawnValue: unknown = original;
 
-    const applied: unknown = Reflect.apply(original, native, [
-      command,
-      args,
-      { ...requireRecord(settings, 'inert native child settings'), encoding: 'buffer' },
-    ]);
+    if (!isUnknownCallable(spawnValue)) throw Error('native spawnSync is unavailable');
+
+    const applied: unknown = spawnValue.call(native, command, args, {
+      ...requireRecord(settings, 'inert native child settings'),
+      encoding: 'buffer',
+    });
 
     if (!isBoundedSpawnResult(applied)) throw Error('native spawnSync did not return a spawn result');
     observed = applied;
@@ -1611,7 +1650,7 @@ function failDatabaseQueryRun(database: Database, matches: (sql: string) => bool
             throw Error(message);
           };
 
-        const forwardedValue: unknown = Reflect.get(target, property, receiver);
+        const forwardedValue: unknown = proxyForwardedValue(target, property, receiver);
 
         return forwardedValue;
       },
@@ -2090,7 +2129,7 @@ describe('unprepared recovery', () => {
       const args = recoveryInspectionArgs(fixture.root, fixture.context);
       const hostConnections = new Set<Database>();
       const writableConnections = new Set<Database>();
-      const exec: unknown = Reflect.get(Database.prototype, 'exec');
+      const exec: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'exec')?.value;
 
       requireTypedFunction<Database['exec']>(exec, 'SQLite exec method is unavailable');
 
@@ -2217,7 +2256,10 @@ describe('unprepared recovery', () => {
       expect(f.observed()).toEqual(before);
       requireTime();
 
-      const originalInspect: unknown = Reflect.get(HostStateStore.prototype, 'inspectUnpreparedWorkRecovery');
+      const originalInspect: unknown = Object.getOwnPropertyDescriptor(
+        HostStateStore.prototype,
+        'inspectUnpreparedWorkRecovery',
+      )?.value;
 
       requireTypedFunction<HostStateStore['inspectUnpreparedWorkRecovery']>(
         originalInspect,
@@ -2236,7 +2278,7 @@ describe('unprepared recovery', () => {
       });
 
       restoreInspect = () => inspectSpy.mockRestore();
-      const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+      const originalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
       requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
 
@@ -4941,7 +4983,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       (...parameters: Parameters<typeof originalHostOpen>) => track(originalHostOpen(...parameters)),
     );
 
-    const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+    const originalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
     requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
 
@@ -9413,7 +9455,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const failure = new Error('injected valid admission-attempt write failure');
         let failureInjected = false;
 
-        const originalRecord: unknown = Reflect.get(HostStateStore.prototype, 'recordAdmissionAttempt');
+        const originalRecord: unknown = Object.getOwnPropertyDescriptor(
+          HostStateStore.prototype,
+          'recordAdmissionAttempt',
+        )?.value;
 
         requireTypedFunction<HostStateStore['recordAdmissionAttempt']>(
           originalRecord,
@@ -9535,7 +9580,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const failure = new Error('injected admission Host snapshot read failure');
         let snapshotFailureInjected = false;
 
-        const originalRead: unknown = Reflect.get(HostStateStore.prototype, 'readHostStateSnapshot');
+        const originalRead: unknown = Object.getOwnPropertyDescriptor(
+          HostStateStore.prototype,
+          'readHostStateSnapshot',
+        )?.value;
 
         requireTypedFunction<HostStateStore['readHostStateSnapshot']>(
           originalRead,
@@ -9555,7 +9603,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         });
 
         restoreSnapshotSpy = () => snapshotSpy.mockRestore();
-        const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+        const originalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
         requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
         const closedDatabasePaths: string[] = [];
@@ -9707,7 +9755,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         let snapshotFailureInjected = false;
         const failedHostStates = new WeakSet<HostStateStore>();
 
-        const originalSnapshot: unknown = Reflect.get(HostStateStore.prototype, 'snapshotCurrentTaskSourceSources');
+        const originalSnapshot: unknown = Object.getOwnPropertyDescriptor(
+          HostStateStore.prototype,
+          'snapshotCurrentTaskSourceSources',
+        )?.value;
 
         requireTypedFunction<HostStateStore['snapshotCurrentTaskSourceSources']>(
           originalSnapshot,
@@ -9733,7 +9784,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           },
         );
 
-        const originalClose: unknown = Reflect.get(MastraSessionLedger.prototype, 'close');
+        const originalClose: unknown = Object.getOwnPropertyDescriptor(MastraSessionLedger.prototype, 'close')?.value;
 
         requireTypedFunction<MastraSessionLedger['close']>(originalClose, 'session ledger close method is unavailable');
         const closedOwnerLedgers: MastraSessionLedger[] = [];
@@ -9847,7 +9898,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(readDatabase()).toEqual(beforeReport);
           expect(readFileSync(reportPath)).toEqual(reportBefore);
 
-          const originalSnapshot: unknown = Reflect.get(HostStateStore.prototype, 'readHostStateSnapshot');
+          const originalSnapshot: unknown = Object.getOwnPropertyDescriptor(
+            HostStateStore.prototype,
+            'readHostStateSnapshot',
+          )?.value;
 
           requireTypedFunction<HostStateStore['readHostStateSnapshot']>(
             originalSnapshot,
@@ -18403,7 +18457,10 @@ test('failed prewriter owner recovery rejects non-string arguments before reposi
 
   for (const args of cases) {
     expect(() => {
-      Reflect.apply(recoverFailedPrewriterOwner, undefined, [args]);
+      const recover: unknown = recoverFailedPrewriterOwner;
+
+      if (!isUnknownCallable(recover)) throw Error('recoverFailedPrewriterOwner is unavailable');
+      recover.call(undefined, args);
     }).toThrow(/^failed prewriter owner recovery: arguments invalid$/);
   }
 });

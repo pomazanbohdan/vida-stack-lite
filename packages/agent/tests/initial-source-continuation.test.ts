@@ -51,7 +51,10 @@ import { expectHistorySnapshotAfterOwner } from './helpers/ledger-cache-observer
 import { captureInitialSourceEngineDiagnostic } from './helpers/initial-source-engine-diagnostic.ts';
 import { runWithInitialSourceTiming } from './helpers/initial-source-run-timing-diagnostic.ts';
 import { initialSourcePhases } from './helpers/initial-source-phase-timing.ts';
-import { validateInitialSourceFrontierCodeRebindReceipt } from '../src/orchestration/initial-source-frontier-code-rebind.ts';
+import {
+  initialSourceFrontierCodeRebindRecord,
+  validateInitialSourceFrontierCodeRebindReceipt,
+} from '../src/orchestration/initial-source-frontier-code-rebind.ts';
 import {
   validateQualifiedRuntimeCodeContinuationRequest,
   validateQualifiedRuntimeCodePreparedPlanRefresh,
@@ -89,6 +92,12 @@ import type { CompletedSourceReportRecoveryVerifyCurrent } from '../src/orchestr
 
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge.ts';
 import type { MastraSessionLedger as MastraSessionLedgerType } from '../src/orchestration/persistent-session-handoff.ts';
+
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
 
 type InitialSourceCommandResult = {
   status: 'initial_source_continuation_applied' | 'initial_source_continuation_already_ready';
@@ -2137,6 +2146,20 @@ registerFixtureTest(
       expect(receipt.record.endpoint_proof).toEqual(proof);
       expect(receipt.record.prior_ledger).toEqual(before.ledger);
       expect(receipt.record.prior_journal).toEqual(before.journal);
+
+      const foreignEndpointRecord = {
+        ...receipt.record,
+        endpoint_proof: { ...receipt.record.endpoint_proof, systemUpdateOperationId: 'foreign-system-update' },
+      };
+
+      expect(() =>
+        validateInitialSourceFrontierCodeRebindReceipt({
+          ...receipt,
+          record: foreignEndpointRecord,
+          record_digest: initialSourceFrontierCodeRebindRecord(foreignEndpointRecord).digest,
+        }),
+      ).toThrow(/endpoint proof differs from request/u);
+
       const after = continuationState(f);
       expect(after.work).toEqual(receipt.record.successor_work);
       expect(withoutFrontierCodeBinding(after.work)).toEqual(withoutFrontierCodeBinding(before.work));
@@ -2443,22 +2466,20 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
         // A partial writer reservation is rejected during the producer's transactional reread.
         // Observe exact durable bytes/CAS; never fabricate a valid readonly provider grant.
         expect(() => {
-          void Reflect.apply(ledger.issueWave.bind(ledger), undefined, [
-            f.identity.work_id,
-            1,
-            baseline.journalVersion,
-            {
-              [first.request.action_id]: {
-                schema: 'WorkflowSessionReservation/v1',
-                request: {
-                  workItemId: f.identity.work_id,
-                  stageId: first.request.stage_id,
-                  assignmentIndex: first.request.assignment_index,
-                },
-                receipt: { identity: f.identity, attempt: { attempt_id: 'fixture-incomplete' } },
+          const issueWave: unknown = ledger.issueWave.bind(ledger);
+
+          if (!isUnknownCallable(issueWave)) throw new Error('session ledger issueWave is unavailable');
+          void issueWave.call(undefined, f.identity.work_id, 1, baseline.journalVersion, {
+            [first.request.action_id]: {
+              schema: 'WorkflowSessionReservation/v1',
+              request: {
+                workItemId: f.identity.work_id,
+                stageId: first.request.stage_id,
+                assignmentIndex: first.request.assignment_index,
               },
+              receipt: { identity: f.identity, attempt: { attempt_id: 'fixture-incomplete' } },
             },
-          ]);
+          });
         }).toThrow('invocation');
         expect(row.get(hostStore(f).workspaceId, f.identity.work_id, 1)).toEqual(rawBefore);
         expect(continuationState(f)).toEqual(baseline);
@@ -2475,11 +2496,11 @@ registerFixtureTest('denies an issued unknown wave, a reserved wave, and any obs
         withExpiredOwner(f, () => {
           expect(() => validateInitialSourceContinuationRequest(request, baseline, f.config)).not.toThrow();
           expect(() => {
-            void Reflect.apply(validateInitialSourceContinuationRequest, undefined, [
-              malformedRequest,
-              malformedState,
-              f.config,
-            ]);
+            const validate: unknown = validateInitialSourceContinuationRequest;
+
+            if (!isUnknownCallable(validate))
+              throw new Error('validateInitialSourceContinuationRequest is unavailable');
+            void validate.call(undefined, malformedRequest, malformedState, f.config);
           }).toThrow('Work is not the expired, execution-only, unissued first readonly wave');
         });
         expect(continuationState(f)).toEqual(baseline);

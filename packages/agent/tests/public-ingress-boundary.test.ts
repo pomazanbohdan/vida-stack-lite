@@ -38,6 +38,40 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
+type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isUnknownCallable(value: unknown): value is UnknownCallable {
+  return typeof value === 'function';
+}
+
+function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: object | null =
+    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+
+  while (current !== null) {
+    const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) {
+        const value: unknown = descriptor.value;
+
+        return value;
+      }
+
+      const getter: unknown = descriptor.get;
+
+      return isUnknownCallable(getter) ? getter.call(receiver) : undefined;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    current =
+      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+  }
+
+  return undefined;
+}
+
 const projectBinding = required(project.project_bindings[0], 'a configured project binding');
 
 describe('direct maintained-source completeness', () => {
@@ -969,7 +1003,7 @@ describe('direct maintained-source completeness', () => {
         if (key === 'authorization') return request.authorization;
 
         if (key === 'approval') return request.approval;
-        const result: unknown = Reflect.get(target, key, receiver);
+        const result: unknown = proxyForwardedValue(target, key, receiver);
 
         return result;
       },
@@ -990,7 +1024,7 @@ describe('direct maintained-source completeness', () => {
           reads++;
 
           if (key === 'authorization') return fixture.intent.authorization;
-          const result: unknown = Reflect.get(target, key, receiver);
+          const result: unknown = proxyForwardedValue(target, key, receiver);
 
           return result;
         },
@@ -1012,7 +1046,7 @@ describe('direct maintained-source completeness', () => {
         reads++;
 
         if (key === 'payload') return { live: 'different' };
-        const result: unknown = Reflect.get(object, key, receiver);
+        const result: unknown = proxyForwardedValue(object, key, receiver);
 
         return result;
       },
@@ -1041,7 +1075,7 @@ describe('direct maintained-source completeness', () => {
           reads++;
 
           if (key === 'principal') return valid.principal;
-          const result: unknown = Reflect.get(target, key, receiver);
+          const result: unknown = proxyForwardedValue(target, key, receiver);
 
           return result;
         },
@@ -1072,7 +1106,7 @@ describe('direct maintained-source completeness', () => {
       {
         get(target, key, receiver) {
           if (key === 'authorization' && changed) return { ...fixture.intent.authorization, action: 'approve' };
-          const result: unknown = Reflect.get(target, key, receiver);
+          const result: unknown = proxyForwardedValue(target, key, receiver);
 
           return result;
         },

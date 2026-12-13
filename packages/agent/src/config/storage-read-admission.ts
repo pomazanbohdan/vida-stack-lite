@@ -57,6 +57,10 @@ function isAdmissionRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
+  return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
   const observation = repositoryReadOnlyObservation(access);
 
@@ -602,8 +606,7 @@ export function openDatabaseWithStorageAdmission<T extends Database>(
       requireAdmission(typeof validateBeforeOpen === 'function', 'pre-open validation must be a function');
       const validation: unknown = validateBeforeOpen();
       requireAdmission(
-        !((typeof validation === 'object' && validation !== null) || typeof validation === 'function') ||
-          typeof Reflect.get(validation, 'then') !== 'function',
+        !isThenCarrier(validation) || typeof validation.then !== 'function',
         'pre-open validation must be synchronous',
       );
     }
