@@ -2463,7 +2463,7 @@ function taskSourceProjectionRows(
 
   const hasProjection = columns.some((column) => column.name === 'work_id');
   requireState(!requireProjection || hasProjection, 'task source work projection column is missing');
-  assertTaskSourceOperationTableShape(database, hasProjection);
+  assertTaskSourceOperationTableSchema(database, hasProjection);
   const rows: TaskSourceWorkProjectionRow[] = [];
 
   const statement = database.query<unknown, SQLQueryBindings[]>(
@@ -2610,7 +2610,7 @@ function assertTaskSourceWorkProjectionIndex(database: Database): void {
   );
 }
 
-function assertTaskSourceOperationTableShape(database: Database, hasProjection: boolean): void {
+function assertTaskSourceOperationTableSchema(database: Database, hasProjection: boolean): void {
   const columns = database
     .query<{ name: string; type: string; notnull: number | bigint; pk: number | bigint }, []>(
       'PRAGMA table_info(agent_host_task_source_binding_operation)',
@@ -2683,7 +2683,7 @@ function assertTaskSourceWorkProjectionReady(database: Database): void {
     columns.some((column) => column.name === 'work_id'),
     'task source projection schema requires bundle initialization or maintenance repair',
   );
-  assertTaskSourceOperationTableShape(database, true);
+  assertTaskSourceOperationTableSchema(database, true);
   assertTaskSourceWorkProjectionIndex(database);
 }
 
@@ -2704,7 +2704,7 @@ function ensureTaskSourceOperationPreparationSchema(database: Database): boolean
   const hasProjection = columns.some((column) => column.name === 'work_id');
 
   if (hasProjection) assertTaskSourceWorkProjectionReady(database);
-  else assertTaskSourceOperationTableShape(database, false);
+  else assertTaskSourceOperationTableSchema(database, false);
 
   return hasProjection;
 }
@@ -2819,7 +2819,7 @@ function taskSourceProjectionRepairRow(database: Database, workspaceId: string, 
     .get(workspaceId, operationId);
 }
 
-function assertTaskSourceProjectionRepairTableShape(database: Database): void {
+function assertTaskSourceProjectionRepairTableSchema(database: Database): void {
   const columns = database
     .query<{ name: string; type: string; notnull: number; pk: number }, []>(
       'PRAGMA table_info(agent_host_task_source_projection_repair)',
@@ -2957,7 +2957,7 @@ function repairTaskSourceWorkProjection(
   database.exec(
     'CREATE TABLE IF NOT EXISTS agent_host_task_source_projection_repair (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,maintenance_generation INTEGER NOT NULL,maintenance_revision INTEGER NOT NULL,identity_digest TEXT NOT NULL,rows_digest TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id))',
   );
-  assertTaskSourceProjectionRepairTableShape(database);
+  assertTaskSourceProjectionRepairTableSchema(database);
   assertTaskSourceProjectionRepairOperationUnique(database, workspaceId, operationId);
 
   const record = taskSourceProjectionRepairRecord(workspaceId, operationId, fence, before),
@@ -4366,16 +4366,20 @@ function taskSourceResourcePreparedProof(
     'TaskSource preparation projection flag differs',
   );
 
-  const proof = {
+  const preparedOperation = {
     workspace_id: row.prepared_workspace_id,
     operation_id: row.prepared_operation_id,
-    ...(row.prepared_has_work_projection === 1 ? { work_id: row.prepared_work_id } : {}),
+  };
+
+  if (row.prepared_has_work_projection === 1) Object.assign(preparedOperation, { work_id: row.prepared_work_id });
+
+  const proof = Object.assign(preparedOperation, {
     request_id: row.prepared_request_id,
     request_digest: row.prepared_request_digest,
     revision: row.prepared_revision,
     payload: row.prepared_payload,
     digest: row.prepared_digest,
-  };
+  });
 
   return validateJoinedPreparedTaskSourceOperation(receipt, proof);
 }
@@ -5509,8 +5513,14 @@ function captureInitialSourceBindingCheckpoint(
 function workSnapshotHistory(
   runtimeCodeContinuations: readonly QualifiedRuntimeCodeContinuationReceipt[],
   checkpoints?: readonly InitialSourceBindingCheckpoint[],
-) {
-  return { runtimeCodeContinuations, ...(checkpoints?.length ? { initialSourceBindingCheckpoints: checkpoints } : {}) };
+): Pick<HostStateSnapshot, 'runtimeCodeContinuations' | 'initialSourceBindingCheckpoints'> {
+  const history: Pick<HostStateSnapshot, 'runtimeCodeContinuations' | 'initialSourceBindingCheckpoints'> = {
+    runtimeCodeContinuations,
+  };
+
+  if (checkpoints?.length) Object.assign(history, { initialSourceBindingCheckpoints: checkpoints });
+
+  return history;
 }
 
 function initialSourceCheckpointMatches(
@@ -6988,7 +6998,7 @@ export function initializeTaskSourceBindingWorkProjectionSchema(database: Databa
       database.exec(
         'CREATE INDEX IF NOT EXISTS agent_host_task_source_binding_operation_work ON agent_host_task_source_binding_operation(workspace_id,work_id,operation_id)',
       );
-      assertTaskSourceOperationTableShape(database, true);
+      assertTaskSourceOperationTableSchema(database, true);
 
       const projection = database
         .query<{ name: string; notnull: number | bigint }, []>(
@@ -8539,10 +8549,11 @@ export class HostStateStore {
       );
     }
 
-    return readSessionEngineSnapshot({
-      ...binding,
-      ...(currentHost.work ? { lifecycleRisk: currentHost.work.lifecycle.risk } : {}),
-    });
+    const engineSnapshotBinding: SessionEngineBinding = { ...binding };
+
+    if (currentHost.work) Object.assign(engineSnapshotBinding, { lifecycleRisk: currentHost.work.lifecycle.risk });
+
+    return readSessionEngineSnapshot(engineSnapshotBinding);
   }
 
   beginSessionProducer(ledger: MastraSessionLedger, supplied: SessionProducerInput): SessionProducerHandle {
@@ -9039,8 +9050,9 @@ export class HostStateStore {
         ...current,
         status: result === undefined ? 'commit_unknown' : 'applied',
         terminal_revision: result === undefined ? 2 : 3,
-        ...(digest === undefined ? {} : { result_digest: digest }),
       };
+
+      if (digest !== undefined) Object.assign(next, { result_digest: digest });
 
       this.#governanceWrite('operation', current.operation_key, next, stored);
 
@@ -9156,8 +9168,9 @@ export class HostStateStore {
         ...current,
         status,
         terminal_revision: current.revision + (status === 'applied' ? 2 : 1),
-        ...(resultDigest === undefined ? {} : { result_digest: resultDigest }),
       };
+
+      if (resultDigest !== undefined) Object.assign(next, { result_digest: resultDigest });
 
       this.#governanceWrite('operation', token.operation_key, next, stored);
     }).immediate();
@@ -10473,18 +10486,18 @@ export class HostStateStore {
     );
     validatePair(work, ledger);
 
-    return snapshotHostComponents({
+    const hostStateSnapshot: HostStateSnapshot = {
       work,
       ledger,
       workVersion,
       ledgerVersion,
       maintenanceGeneration: this.#maintenanceGeneration(),
-      ...(work
-        ? {
-            ...workSnapshotHistory(runtimeCodeContinuations, initialSourceBindingCheckpoints),
-          }
-        : {}),
-    });
+    };
+
+    if (work)
+      Object.assign(hostStateSnapshot, workSnapshotHistory(runtimeCodeContinuations, initialSourceBindingCheckpoints));
+
+    return snapshotHostComponents(hostStateSnapshot);
   }
   readHostStateSnapshot(identity: WorkIdentity): HostStateSnapshot {
     if (this.#database.inTransaction && this.#maintenanceSnapshotReadScopeActive) return this.#read(identity, true);
@@ -13726,34 +13739,35 @@ export class HostStateStore {
             : change.before,
         );
 
-      const serialize = (value: Operation): unknown =>
-        kind === 'correction-generation'
-          ? value
-          : {
-              schema: 'WorkStateRepairOperation/v1',
-              operation_id: value.operation_id,
-              workspace_id: value.workspace_id,
-              actor: value.actor,
-              status: value.status,
-              bindings: {
-                ledger_version: bindings.ledger,
-                journals: bindings.journals.map((row) => ({
-                  work_id: row.work_id,
-                  attempt: row.attempt,
-                  version: { revision: row.revision, digest: row.digest },
-                })),
-              },
-              changes: value.work_changes.map((change) => ({
-                identity: workIdentity(change.before),
-                before: change.before,
-                after: change.after,
-              })),
-              ...(value.status === 'restored'
-                ? {
-                    restored: value.restored ?? restoredWorks(value.work_changes),
-                  }
-                : {}),
-            };
+      const serialize = (value: Operation): unknown => {
+        if (kind === 'correction-generation') return value;
+
+        const serialized = {
+          schema: 'WorkStateRepairOperation/v1',
+          operation_id: value.operation_id,
+          workspace_id: value.workspace_id,
+          actor: value.actor,
+          status: value.status,
+          bindings: {
+            ledger_version: bindings.ledger,
+            journals: bindings.journals.map((row) => ({
+              work_id: row.work_id,
+              attempt: row.attempt,
+              version: { revision: row.revision, digest: row.digest },
+            })),
+          },
+          changes: value.work_changes.map((change) => ({
+            identity: workIdentity(change.before),
+            before: change.before,
+            after: change.after,
+          })),
+        };
+
+        if (value.status === 'restored')
+          Object.assign(serialized, { restored: value.restored ?? restoredWorks(value.work_changes) });
+
+        return serialized;
+      };
       // Bundle-owned recovery aggregates contain individually bounded rows, not one public ingress document.
 
       const operationPayload = (value: Operation): string => JSON.stringify(serialize(value));
@@ -13873,8 +13887,10 @@ export class HostStateStore {
           bindings: kind === 'correction-generation' ? rawOperation.bindings : bindings,
           work_changes: changedWorks,
           journal_changes: [],
-          ...(Object.hasOwn(rawOperation, 'post_bindings') ? { post_bindings: rawOperation.post_bindings } : {}),
         };
+
+        if (Object.hasOwn(rawOperation, 'post_bindings'))
+          Object.assign(operation, { post_bindings: rawOperation.post_bindings });
 
         if (kind === 'request-transition' && status === 'restored') {
           const plannedRestored = restoredWorks(changedWorks, false),
@@ -14173,10 +14189,12 @@ export class HostStateStore {
         ...operation,
         status: restoring ? ('restored' as const) : ('applied' as const),
         post_bindings: post,
-        ...(restoring && kind === 'request-transition'
-          ? { restored: restoredWorks(operation.work_changes, operation.status === 'applied') }
-          : {}),
       };
+
+      if (restoring && kind === 'request-transition')
+        Object.assign(next, {
+          restored: restoredWorks(operation.work_changes, operation.status === 'applied'),
+        });
 
       const payload = operationPayload(next);
 
@@ -14864,39 +14882,38 @@ export class HostStateStore {
         },
       };
 
-      const next = this.#checkedWork(
-        {
-          ...work,
-          revision: work.revision + 1,
-          binding: {
-            ...work.binding,
-            runtime_code_digest: input.newRuntimeCodeDigest,
-            runtime_source_revision: input.newRuntimeCodeDigest,
-          },
-          lifecycle: {
-            ...work.lifecycle,
-            revision: work.revision + 1,
-            ...(focused
-              ? {
-                  next_action:
-                    'Explicitly authorize correction against the rebound runtime; retain the failed source seal until that transition retires it.',
-                }
-              : {}),
-            config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: input.newRuntimeCodeDigest },
-            references: work.lifecycle.references.map((reference) =>
-              reference.disposition === 'current' &&
-              ((!focused && reference.kind === 'execution_approval') ||
-                (focused &&
-                  reference.kind !== 'execution_approval' &&
-                  reference.kind !== 'implementation_result' &&
-                  (reference.generation !== null || reference.implementation_fingerprint !== null)))
-                ? { ...reference, disposition: 'retired' as const }
-                : reference,
-            ),
-          },
+      const reboundWork = {
+        ...work,
+        revision: work.revision + 1,
+        binding: {
+          ...work.binding,
+          runtime_code_digest: input.newRuntimeCodeDigest,
+          runtime_source_revision: input.newRuntimeCodeDigest,
         },
-        pendingReceipt,
-      );
+        lifecycle: {
+          ...work.lifecycle,
+          revision: work.revision + 1,
+          config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: input.newRuntimeCodeDigest },
+          references: work.lifecycle.references.map((reference) =>
+            reference.disposition === 'current' &&
+            ((!focused && reference.kind === 'execution_approval') ||
+              (focused &&
+                reference.kind !== 'execution_approval' &&
+                reference.kind !== 'implementation_result' &&
+                (reference.generation !== null || reference.implementation_fingerprint !== null)))
+              ? { ...reference, disposition: 'retired' as const }
+              : reference,
+          ),
+        },
+      };
+
+      if (focused)
+        Object.assign(reboundWork.lifecycle, {
+          next_action:
+            'Explicitly authorize correction against the rebound runtime; retain the failed source seal until that transition retires it.',
+        });
+
+      const next = this.#checkedWork(reboundWork, pendingReceipt);
 
       const updated = this.#database
         .query(
@@ -15780,39 +15797,45 @@ export class HostStateStore {
                 currentJournal!,
                 historicalCapturedPendingItem(currentJournal!, work, capture),
               ),
-        },
-        nextWork: WorkState = {
-          ...work,
-          revision: work.revision + 1,
-          binding: nextBinding,
-          lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation },
-          execution: { ...work.execution, phase: 'review', status: 'active' },
-          lifecycle: {
-            ...work.lifecycle,
-            revision: work.revision + 1,
-            source_revision: input.currentSourceScope.digest,
-            ...(!projectedFrontier
-              ? {
-                  next_action:
-                    'Review the retained known-terminal body against the current Source/configuration; the body remains unaccepted and the work remains unfinished.',
-                }
-              : {}),
-            config_binding: {
-              config_digest: input.targetConfigDigest,
-              schema_digest: input.targetSchemaDigest,
-              runtime_code_digest: input.targetRuntimeCodeDigest,
-            },
-            ...(!projectedFrontier && sourceChanged
-              ? {
-                  references: work.lifecycle.references.map((reference) => ({
-                    ...reference,
-                    source_revision: input.currentSourceScope.digest,
-                    disposition: 'retired' as const,
-                  })),
-                }
-              : {}),
-          },
         };
+
+      const nextLifecycle = {
+        ...work.lifecycle,
+        revision: work.revision + 1,
+        source_revision: input.currentSourceScope.digest,
+      };
+
+      if (!projectedFrontier)
+        Object.assign(nextLifecycle, {
+          next_action:
+            'Review the retained known-terminal body against the current Source/configuration; the body remains unaccepted and the work remains unfinished.',
+        });
+
+      const completedNextLifecycle: LifecycleState = Object.assign(nextLifecycle, {
+        config_binding: {
+          config_digest: input.targetConfigDigest,
+          schema_digest: input.targetSchemaDigest,
+          runtime_code_digest: input.targetRuntimeCodeDigest,
+        },
+      });
+
+      if (!projectedFrontier && sourceChanged)
+        Object.assign(completedNextLifecycle, {
+          references: work.lifecycle.references.map((reference) => ({
+            ...reference,
+            source_revision: input.currentSourceScope.digest,
+            disposition: 'retired' as const,
+          })),
+        });
+
+      const nextWork: WorkState = {
+        ...work,
+        revision: work.revision + 1,
+        binding: nextBinding,
+        lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation },
+        execution: { ...work.execution, phase: 'review', status: 'active' },
+        lifecycle: completedNextLifecycle,
+      };
 
       const journalVersion = {
           revision: currentJournalVersion!.revision + 1,
@@ -17052,13 +17075,16 @@ export class HostStateStore {
     }
     // Members were validated/frozen by their owners; preserve their separate byte limits.
 
-    return Object.freeze({
+    const lineageView: InitialSourceContinuationLineageView = {
       receipt,
       frontierCodeRebind,
       completedSourceReportRecovery,
       runtimeCodeContinuations: host.runtimeCodeContinuations ?? [],
-      ...(checkpoint ? { bindingCheckpoint: checkpoint } : {}),
-    });
+    };
+
+    if (checkpoint) Object.assign(lineageView, { bindingCheckpoint: checkpoint });
+
+    return Object.freeze(lineageView);
   }
   readInitialSourceContinuationReceipt(
     identity: WorkIdentity,
@@ -17134,13 +17160,15 @@ export class HostStateStore {
     assertConfiguredFrontierReceipt(receipt, 'configured-frontier recovery view snapshot is missing');
     const runtimeCodeContinuations = capturedQualifiedRuntimeCodeHistoryForAttempt(captured.current, attempt);
 
-    return Object.freeze({
+    const recoveryView: ConfiguredFrontierRecoveryView = {
       original: receipt,
       recovery: captured.recovery,
-      ...(runtimeCodeContinuations.length
-        ? { runtimeCodeContinuations: freezeJsonValue(runtimeCodeContinuations) }
-        : {}),
-    });
+    };
+
+    if (runtimeCodeContinuations.length)
+      Object.assign(recoveryView, { runtimeCodeContinuations: freezeJsonValue(runtimeCodeContinuations) });
+
+    return Object.freeze(recoveryView);
   }
 
   /** Observe both continuation options against the same current Work and coordination rows. */
@@ -17898,7 +17926,7 @@ export class HostStateStore {
         // the full issued set; capture-created partial grants exactly the
         // nonempty owned affected set. The verifier admits no other shape.
         const expectedPaths =
-          writerCapture.shape === 'capture_created_partial'
+          writerCapture.correctionKind === 'capture_created_partial'
             ? writerCapture.affectedPaths
             : work.binding.implementation_paths;
 
@@ -18467,7 +18495,9 @@ export class HostStateStore {
       requireState(priorClaim, 'writer correction released claim missing');
 
       const affectedPaths =
-        verified.shape === 'capture_created_partial' ? verified.affectedPaths : work!.binding.implementation_paths;
+        verified.correctionKind === 'capture_created_partial'
+          ? verified.affectedPaths
+          : work!.binding.implementation_paths;
 
       const executionResource = 'execution:' + input.identity.work_id,
         reacquisitionResources = [executionResource, ...affectedPaths.map((path) => 'file:' + path)];
@@ -18719,7 +18749,7 @@ export class HostStateStore {
       );
 
       if (count === 0) {
-        const testerShape =
+        const singleFailedTesterFrontier =
           !journal.corrective_execution &&
           failedItems!.length === 1 &&
           failedStageKinds[0] === 'test' &&
@@ -18727,7 +18757,7 @@ export class HostStateStore {
           journal.items.length === 1 &&
           journal.items[0]!.observation?.status === 'reported_failed';
 
-        if (!testerShape)
+        if (!singleFailedTesterFrontier)
           deny(
             'failed frontier entry has no supported release route to a transitionable state (generation-0 requires the single failed-tester frontier)',
           );
@@ -18744,7 +18774,7 @@ export class HostStateStore {
               workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop' &&
               item.request.corrective_execution !== undefined,
           ),
-          writeShape =
+          settledWriteCorrection =
             execution != null &&
             execution.correction_generation === count &&
             failedItems!.length === 1 &&
@@ -18752,7 +18782,7 @@ export class HostStateStore {
             validatePass &&
             developPresent;
 
-        if (!writeShape)
+        if (!settledWriteCorrection)
           deny(
             'failed frontier entry has no supported release route to a transitionable state (settled generation requires validate PASS with terminal tester FAIL on a write correction)',
           );
@@ -24172,27 +24202,36 @@ export class HostStateStore {
     preparationPath: string,
     permit?: ExpiredTerminalAssurancePreparation,
   ): FinalAssuranceSnapshot {
-    return prepareBoundFinalAssurance({
+    const preparationStore: Parameters<typeof prepareBoundFinalAssurance>[0]['store'] = {
+      readHostStateSnapshot: (workIdentity) => this.#read(workIdentity),
+      projectLifecycleTransition: (...args) => this.projectLifecycleTransition(...args),
+      compareAndSwapHostState: (request) =>
+        this.#commitHostState(request, undefined, 'producer-fenced', [], undefined, undefined, undefined, permit),
+      readFinalAssurance: (...args) => this.readFinalAssurance(...args),
+      compareAndSwapFinalAssurance: (request) => this.#writeFinalAssurance(request, permit),
+      snapshotCurrentTaskSourceSources: (workIdentity, thread, paths, sourceAttempt) => {
+        const { work, binding } = this.#resolveTaskSource(workIdentity, thread, sourceAttempt, true);
+
+        return this.#snapshotTaskSourceFiles(work, binding, paths);
+      },
+    };
+
+    const preparationInput: Omit<Parameters<typeof prepareBoundFinalAssurance>[0], 'store'> = {
       root,
       config: loadRuntimeConfig(root),
       identity,
       journal: { version: journal.version, state: journal.state, resume_status: 'complete' },
       preparationPath,
-      ...(permit ? { capturedInputs: permit.capturedInputs } : {}),
-      store: {
-        readHostStateSnapshot: (workIdentity) => this.#read(workIdentity),
-        projectLifecycleTransition: (...args) => this.projectLifecycleTransition(...args),
-        compareAndSwapHostState: (request) =>
-          this.#commitHostState(request, undefined, 'producer-fenced', [], undefined, undefined, undefined, permit),
-        readFinalAssurance: (...args) => this.readFinalAssurance(...args),
-        compareAndSwapFinalAssurance: (request) => this.#writeFinalAssurance(request, permit),
-        snapshotCurrentTaskSourceSources: (workIdentity, thread, paths, sourceAttempt) => {
-          const { work, binding } = this.#resolveTaskSource(workIdentity, thread, sourceAttempt, true);
+    };
 
-          return this.#snapshotTaskSourceFiles(work, binding, paths);
-        },
-      },
-    });
+    if (permit) Object.assign(preparationInput, { capturedInputs: permit.capturedInputs });
+
+    const completedPreparationInput: Parameters<typeof prepareBoundFinalAssurance>[0] = Object.assign(
+      preparationInput,
+      { store: preparationStore },
+    );
+
+    return prepareBoundFinalAssurance(completedPreparationInput);
   }
 
   /** The Host owns the new assurance journal; references in WorkState remain the lifecycle authority. */
