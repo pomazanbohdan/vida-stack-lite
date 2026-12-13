@@ -12,6 +12,7 @@ import {
   type WindowsJobEvidence,
   type WindowsOwnedGroup,
 } from './windows-owned-process.ts';
+import { isRecord as evidenceRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type MutationBodyEvent =
   | {
@@ -92,10 +93,6 @@ const parser = new XMLParser({
   parseAttributeValue: false,
   processEntities: false,
 });
-
-function evidenceRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function entries(value: unknown): unknown[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];

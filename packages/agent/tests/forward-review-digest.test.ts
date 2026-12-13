@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { forwardReviewFileDigest } from '../bin/forward-review-proof.ts';
+import { isRecord as isReviewRecord } from '../src/contracts/forward-controller-values.ts';
 
 test('forward review digests preserve UTF-8 and the visible bytes of a view', () => {
   expect(forwardReviewFileDigest('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
@@ -122,10 +123,6 @@ function deniedReview(root: string, evidence: unknown, message: string, receiptR
   const before = reviewTree(root);
   expect(() => verifyForwardReviewSet(root, reviewOperation, reviewPlan, evidence, receiptRoot)).toThrow(message);
   expect(reviewTree(root)).toEqual(before);
-}
-
-function isReviewRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function requiredReviewRecord(value: unknown): Record<string, unknown> {

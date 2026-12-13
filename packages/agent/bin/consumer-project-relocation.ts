@@ -1,3 +1,5 @@
+import { isRecord as isPolicyRecord } from './run-request-fields.ts';
+
 export interface ConsumerProjectMove {
   readonly id: string;
   readonly oldRoot: string;
@@ -21,10 +23,6 @@ export function rebaseProjectPath(value: string, moves: readonly ConsumerProject
   }
 
   return value;
-}
-
-function isPolicyRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function rebaseDocumentationPolicy(text: string, moves: readonly ConsumerProjectMove[]): string {

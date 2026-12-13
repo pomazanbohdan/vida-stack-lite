@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { assertFixtureChildProof } from './fixture-child-observation.js';
+import { isRecord as fixtureRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type PublishedFixtureIdentity = {
   readonly schema: 'PublishedCoverageFixture/v1';
@@ -17,10 +18,6 @@ export type PublishedFixtureIdentity = {
 
 function fixturePath(file: string): boolean {
   return !/[\\\0:]/u.test(file) && !file.split('/').some((part) => part === '' || part === '.' || part === '..');
-}
-
-function fixtureRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Decode untrusted root metadata; its owner separately checks byte correspondence. */

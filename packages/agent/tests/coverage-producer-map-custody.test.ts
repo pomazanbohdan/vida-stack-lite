@@ -9,6 +9,7 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 import { instrumentSource, repositoryTestContextFiles, sha256 } from '../tooling/bun-coverage-evidence.ts';
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
 import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
+import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,10 +17,6 @@ function write(root: string, file: string, bytes: string | Uint8Array): void {
   const absolute = path.join(root, file);
   mkdirSync(path.dirname(absolute), { recursive: true });
   writeFileSync(absolute, bytes);
-}
-
-function isFixtureRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> {

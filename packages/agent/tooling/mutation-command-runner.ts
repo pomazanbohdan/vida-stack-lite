@@ -23,6 +23,7 @@ import {
   executeMutationCommand,
   recordedMutationCommand,
 } from './mutation-evidence.ts';
+import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 
 const junitLimit = 4 * 1024 * 1024;
 const perTestCaptureFile = 'per-test-coverage.json';
@@ -301,10 +302,6 @@ async function readInputDescriptor(
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
   return mutationInputDescriptor(parsed) ? parsed : null;
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function safeInputPath(value: string): boolean {

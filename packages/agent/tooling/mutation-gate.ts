@@ -55,6 +55,7 @@ import type {
   MutationProcessResult,
   ProcessCustody,
 } from './mutation-evidence.ts';
+import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const strykerPartitionDeadlineMs = mutationLimits.partitionMs;
@@ -138,10 +139,6 @@ type PartitionIssue = { partition: string; error: string };
 type SourceIssue = { partition: string; source: string };
 
 type UnknownMutant = { partition: string; mutant_id: string | null; reason: string };
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function mutationRecord(value: unknown): value is MutationRecord {
   if (!record(value) || typeof value.id !== 'string') return false;

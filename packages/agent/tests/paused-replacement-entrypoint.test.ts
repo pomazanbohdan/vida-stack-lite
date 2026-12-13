@@ -16,6 +16,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import { resumePausedLocalWork } from '../src/orchestration/resume-paused-local-work.ts';
 import type { RuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
+import { isRecord as isModuleExports } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const record = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -56,10 +57,6 @@ type Launcher = (args: string[]) => Promise<LauncherResult>;
 
 function isLauncher(value: unknown): value is Launcher {
   return typeof value === 'function';
-}
-
-function isModuleExports(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function requireModuleExports(value: unknown, label: string): Record<string, unknown> {

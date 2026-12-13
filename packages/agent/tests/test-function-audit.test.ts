@@ -15,6 +15,7 @@ import {
 } from '../tooling/test-function-audit.js';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
+import { isRecord as isAuditRecord } from '../src/contracts/forward-controller-values.ts';
 
 function symlinksSupported(): boolean {
   const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-symlink-probe-'));
@@ -33,10 +34,6 @@ function symlinksSupported(): boolean {
 }
 
 const canCreateSymlinks = symlinksSupported();
-
-function isAuditRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function requiredAuditRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isAuditRecord(value)) throw new Error(`Missing audit record: ${label}`);

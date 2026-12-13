@@ -31,6 +31,7 @@ import {
   syntheticFixtureTestPath,
   type SyntheticFixture,
 } from './synthetic-coverage-fixture.ts';
+import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
 
 const expectedFixtureSources = syntheticFixtureSourcePaths;
 
@@ -53,10 +54,6 @@ test('maps only the canonical repository tooling namespace to its checkout path'
   expect(repositoryRootForPackage(nonstandardPackageRoot)).toBeNull();
   expect(() => capturedModuleAbsolutePath(nonstandardPackageRoot, logical)).toThrow(/outside admitted roots/u);
 });
-
-function isFixtureRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!isFixtureRecord(value)) throw new Error(`Missing fixture record: ${label}`);

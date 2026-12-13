@@ -85,6 +85,7 @@ import {
 import { prepareQueuedInitialSourceTaskSource } from '../helpers/queued-initial-source-tasksource-fixture.ts';
 import { createCompletedSourceReportRecoveryFixture } from '../helpers/completed-source-report-recovery-fixture.ts';
 import { runtimePackageBeforeimageFixture } from '../helpers/runtime-package-beforeimage-fixture.ts';
+import { isRecord as isJournalRecord } from '../../src/contracts/forward-controller-values.ts';
 import {
   pauseReadonlyDispatchHostFixture,
   withReadonlyDispatchHostFixture,
@@ -328,10 +329,6 @@ function parseRecoveryJournalState(payload: string): RecoveryJournalState {
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
-}
-
-function isJournalRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {

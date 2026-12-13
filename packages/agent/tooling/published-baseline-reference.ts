@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { PublishedFixtureIdentity } from './published-coverage-inputs.js';
+import { isRecord as isHistoricalRecord } from '../src/contracts/forward-controller-values.ts';
 
 const historicalTests = [
   'tests/bun/host-state.test.mjs',
@@ -81,10 +82,6 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
     junit: { path: junit.path, sha256: junit.sha256, bytes: junit.bytes },
     inventory: { process_file: inventory.process_file, pid: inventory.pid, child_id: inventory.child_id },
   };
-}
-
-function isHistoricalRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {

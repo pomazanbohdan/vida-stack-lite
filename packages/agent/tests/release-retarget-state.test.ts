@@ -85,6 +85,7 @@ import {
   verifyApprovedGitHubFormationPair,
 } from '../../../tooling/agent/release-assurance.ts';
 import * as releaseAssurance from '../../../tooling/agent/release-assurance.ts';
+import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
 import {
   type verifyCIDeliveryFormationPair,
   readConfirmedCIDeliveryFormation,
@@ -304,10 +305,6 @@ afterEach(() => {
 });
 
 const read = (root: string, file: string) => readFileSync(path.join(root, file));
-
-function isFixtureRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function fixtureJSONRecord(text: string, message: string): Record<string, unknown> {
   const value: unknown = JSON.parse(text);

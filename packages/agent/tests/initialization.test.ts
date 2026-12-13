@@ -21,6 +21,7 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
+import { isRecord as isJsonRecord } from '../src/contracts/forward-controller-values.ts';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -79,10 +80,6 @@ let originalTemplate = '';
 let externalConfig = '';
 
 type JsonRecord = Record<string, unknown>;
-
-function isJsonRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function jsonRecord(value: unknown, label: string): JsonRecord {
   if (!isJsonRecord(value)) throw new Error(`${label} must be a JSON object.`);

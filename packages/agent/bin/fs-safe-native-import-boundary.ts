@@ -11,6 +11,7 @@ import type {
   VariableDeclaration,
 } from '@babel/types';
 import { runtimeBindingNames } from './runtime-import-bindings.ts';
+import { isRecord as object } from './run-request-fields.ts';
 
 type Pattern = string | number | boolean | null | readonly Pattern[] | { readonly [key: string]: Pattern };
 
@@ -55,10 +56,6 @@ const variable = (name: string, init: Pattern): Pattern => ({
 
 const returned = (argument: Pattern): Pattern => ({ type: 'ReturnStatement', argument });
 const expression = (expression: Pattern): Pattern => ({ type: 'ExpressionStatement', expression });
-
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isCallExpression(value: unknown): value is CallExpression {
   return object(value) && value.type === 'CallExpression';

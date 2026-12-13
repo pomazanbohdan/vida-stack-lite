@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
+import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 
 type ChildProcessApis = typeof import('node:child_process');
 
@@ -50,9 +51,6 @@ export type FixtureChildProof = {
 };
 
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function member<T extends object, K extends keyof T>(target: T, key: K): T[K] {
   return target[key];

@@ -23,6 +23,7 @@ import {
   invokeObservedControllerChild,
 } from '../bin/development-controller-observation.ts';
 import { prepareDevelopmentController } from '../bin/development-controller.ts';
+import { isRecord as isJsonRecord } from '../src/contracts/forward-controller-values.ts';
 
 type ChildInvocation = Parameters<typeof invokeObservedControllerChild>[0];
 
@@ -39,10 +40,6 @@ interface RunChildOptions {
 }
 
 type JsonRecord = Record<string, unknown>;
-
-function isJsonRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
