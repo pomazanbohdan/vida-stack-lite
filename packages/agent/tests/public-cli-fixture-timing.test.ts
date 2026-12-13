@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as fixtureTiming from './helpers/public-cli-fixture-runner.ts';
+import { structuredJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 function profileFixture(): { readonly root: string; readonly profileRoot: string } {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-public-cli-cpu-profile-'));
@@ -68,13 +69,13 @@ test('parent phase receipts distinguish completed intervals from the last starte
     mark('workflow_setup');
     mark('public_issue_wave');
 
-    const records: unknown = readFileSync(receipt, 'utf8')
+    const records = readFileSync(receipt, 'utf8')
       .trim()
       .split('\n')
-      .map((line): unknown => {
+      .map((line) => {
         const record: unknown = JSON.parse(line);
 
-        return record;
+        return structuredJsonValue(record);
       });
 
     expect(records).toEqual([
@@ -125,10 +126,14 @@ test('fixture-owned receipts retain the observed setup origin before their path 
       mark('fixture_setup', setupStartedNs);
       mark('workflow_setup');
 
-      const records: unknown = readFileSync(receipt, 'utf8')
+      const records = readFileSync(receipt, 'utf8')
         .trim()
         .split('\n')
-        .map((line): unknown => JSON.parse(line));
+        .map((line) => {
+          const record: unknown = JSON.parse(line);
+
+          return structuredJsonValue(record);
+        });
 
       expect(records).toEqual([
         {

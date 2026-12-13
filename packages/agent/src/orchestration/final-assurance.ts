@@ -462,7 +462,11 @@ export interface VerifiedWriterCorrectionCapture {
   readonly capturedJournalVersion: { readonly revision: number; readonly digest: string };
 }
 
-export type WriterCaptureReceiptResolver = (identity: WorkIdentity, attempt: number, actionId: string) => unknown;
+export type WriterCaptureReceiptResolver = (
+  identity: WorkIdentity,
+  attempt: number,
+  actionId: string,
+) => StoppedSourceCaptureReceiptRecord | null;
 
 type PresenceEntryLike =
   | Readonly<{ path: string; presence: 'present'; sha256: string; size: number }>

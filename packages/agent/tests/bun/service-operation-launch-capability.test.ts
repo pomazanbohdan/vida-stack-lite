@@ -39,8 +39,8 @@ const otherCapability = '22222222-2222-4222-8222-222222222222';
 const pid = 7312;
 
 interface LegacyReleaseAdapter {
-  reserveReleaseWorker(root: string, operation: string, launch: () => number): Promise<unknown>;
-  claimReleaseWorker(root: string, operation: string, pid: number): Promise<unknown>;
+  reserveReleaseWorker(root: string, operation: string, launch: () => number): Promise<never>;
+  claimReleaseWorker(root: string, operation: string, pid: number): Promise<never>;
 }
 
 type ServiceOperationProof = Awaited<ReturnType<Parameters<typeof reconcileServiceOperationCustody>[7]>>;
@@ -53,7 +53,7 @@ function member<Target extends object, Key extends keyof Target>(target: Target,
   return target[key];
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => void {
   return typeof value === 'function';
 }
 
@@ -2924,11 +2924,7 @@ for (const fault of [
 
                   if (!isUnknownFunction(member)) return member;
 
-                  return (...args: unknown[]): unknown => {
-                    const result: unknown = member.call(target, ...args);
-
-                    return result;
-                  };
+                  return (...args: unknown[]): void => member.call(target, ...args);
                 },
               });
             }

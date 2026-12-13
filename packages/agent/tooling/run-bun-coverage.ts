@@ -2562,7 +2562,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   if (cleanupFailed) throw cleanupError;
 }
 
-function isCoverageAdapter(value: unknown): value is { runCoverage: () => unknown } {
+function isCoverageAdapter(value: unknown): value is { runCoverage: () => Promise<void> } {
   return (
     typeof value === 'object' &&
     value !== null &&

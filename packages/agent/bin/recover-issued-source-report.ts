@@ -277,7 +277,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
     const verifyCurrent = (
       _request: ExpiredIssuedSourceReportRecoveryRequest,
       state: ExpiredIssuedSourceReportRecoveryState,
-    ): unknown => {
+    ) => {
       const work = state.host.work;
       requireRecovery(work !== null, 'recovery Work unavailable');
       requireRecovery(

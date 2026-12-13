@@ -9,6 +9,7 @@ import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest, rfc3339TimestampMilliseconds } from '../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -116,7 +117,7 @@ function safeIdentity(file: string, label: string): { dev: number; ino: number }
   return { dev: info.dev, ino: info.ino };
 }
 
-function readPlan(access: SafeRepositoryAccess, root: string, repairId: string): unknown {
+function readPlan(access: SafeRepositoryAccess, root: string, repairId: string): CanonicalJsonValue {
   const relative = `.agent/work/${repairId}/repair-plan.v1.json`;
   const file = path.join(root, relative);
   const before = lstatSync(file);
@@ -140,7 +141,7 @@ function readPlan(access: SafeRepositoryAccess, root: string, repairId: string):
   const plan: unknown = JSON.parse(bytes.toString('utf8'));
   required(bytes.equals(Buffer.from(`${JSON.stringify(plan, null, 2)}\n`)), 'repair plan bytes are not canonical');
 
-  return plan;
+  return structuredJsonValue(plan);
 }
 
 function writePlan(access: SafeRepositoryAccess, repairId: string, plan: unknown): void {

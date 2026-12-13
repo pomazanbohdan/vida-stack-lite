@@ -39,9 +39,9 @@ type PreparedPayloadEntry = {
 
 type VerifiedPayloadManifest = { readonly files: Map<string, PreparedPayloadEntry> };
 
-type VerifyStagedPayloadManifest = (root: string, expectedSha: string) => unknown;
+type VerifyStagedPayloadManifest = (root: string, expectedSha: string) => VerifiedPayloadManifest;
 
-type AssertGeneratedRootAgents = (root: string) => unknown;
+type AssertGeneratedRootAgents = (root: string) => void;
 
 function isManifestVerifier(value: unknown): value is VerifyStagedPayloadManifest {
   return typeof value === 'function' && value.length === 2;

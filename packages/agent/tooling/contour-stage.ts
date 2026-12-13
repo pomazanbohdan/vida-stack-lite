@@ -563,11 +563,11 @@ export function contourStageOutput(repository: string, output: string): string {
 
 export { contourStagePublicationAdmitted };
 
-export function contourStagePublicationFailure(
+export function contourStagePublicationFailure<PublicationError>(
   result: Parameters<typeof campaignProcessState>[0],
   stderrFile: string,
-  publicationError: unknown,
-): unknown {
+  publicationError: PublicationError,
+): PublicationError | Error {
   const process = campaignProcessState(result);
 
   if (process === 'completed') return publicationError;

@@ -43,7 +43,8 @@ if (isRunMain && process.argv[2] === '--help') {
   process.exit(0);
 }
 
-const { canonicalJson, canonicalJsonDigest } = await import('../src/contracts/canonical-json-core.ts');
+const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
+  await import('../src/contracts/canonical-json-core.ts');
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
 
 const {
@@ -159,6 +160,8 @@ export function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+type CanonicalJsonValue = import('../src/contracts/canonical-json-core.ts').CanonicalJsonValue;
+
 type RunSessionSnapshot = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot;
 
 type RunSessionObservation = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeObservation;
@@ -181,12 +184,12 @@ function closeRunSessionBridge(bridge: RunSessionBridge): Promise<void> {
   return bridge.close();
 }
 
-/** @param {string} text @returns {unknown} */
-function parseJsonUnknown(text: string): unknown {
+/** @param {string} text @returns {CanonicalJsonValue} */
+function parseJsonUnknown(text: string): CanonicalJsonValue {
   /** @type {unknown} */
   const value: unknown = JSON.parse(text);
 
-  return value;
+  return structuredJsonValue(value);
 }
 
 type ActiveRuntimeSelectorRecord = Record<string, unknown> & {
@@ -3095,9 +3098,11 @@ function decodeTerminalOwnerText(bytes: Uint8Array, label: string): string {
   }
 }
 
-function parseTerminalOwnerEvidenceJson(bytes: Uint8Array, label: string): unknown {
+function parseTerminalOwnerEvidenceJson(bytes: Uint8Array, label: string): CanonicalJsonValue {
   try {
-    return JSON.parse(decodeTerminalOwnerText(bytes, label));
+    const parsed: unknown = JSON.parse(decodeTerminalOwnerText(bytes, label));
+
+    return structuredJsonValue(parsed);
   } catch {
     throw Error(`${label} must be bounded UTF-8 JSON`);
   }
@@ -3432,9 +3437,11 @@ function requireReadonlyReleaseArg(args: readonly string[], index: number): stri
   return value;
 }
 
-/** @param {unknown} value @returns {unknown} */
-export function readonlyReleaseThreadId(value: unknown): unknown {
-  return isRecord(value) ? value.thread_id : undefined;
+/** @param {unknown} value @returns {string | undefined} */
+export function readonlyReleaseThreadId(value: unknown): string | undefined {
+  const threadId: unknown = isRecord(value) ? value.thread_id : undefined;
+
+  return typeof threadId === 'string' ? threadId : undefined;
 }
 
 /** @param {unknown} value @returns {value is CompletedReadonlyReleaseRequest} */
@@ -3490,13 +3497,15 @@ function isCompletedReadonlyReleaseIntent(value: unknown): value is CompletedRea
   );
 }
 
-/** @param {ReturnType<typeof openCliWorkspaceDatabase>} database @param {string} runId @returns {unknown} */
+/** @param {ReturnType<typeof openCliWorkspaceDatabase>} database @param {string} runId @returns {ReadonlyReleaseEngineSnapshotRow[]} */
 function readReadonlyReleaseSnapshotRows(
   database: ReturnType<typeof openCliWorkspaceDatabase>,
   runId: string,
-): unknown {
+): ReadonlyReleaseEngineSnapshotRow[] {
   return database
-    .query('SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
+    .query<ReadonlyReleaseEngineSnapshotRow, [string]>(
+      'SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
+    )
     .all(runId);
 }
 
@@ -3606,9 +3615,11 @@ export function assertReadonlyReleaseObservedFrontier(
   }
 }
 
-/** @param {string} text @returns {unknown} */
-function parseReadonlyReleaseEngineSnapshot(text: string): unknown {
-  return JSON.parse(text);
+/** @param {string} text @returns {CanonicalJsonValue} */
+function parseReadonlyReleaseEngineSnapshot(text: string): CanonicalJsonValue {
+  const parsed: unknown = JSON.parse(text);
+
+  return structuredJsonValue(parsed);
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown> & {context: Record<string, unknown>}} */
@@ -4030,8 +4041,8 @@ async function readLocalSessionIntake(file: string): Promise<LocalSessionIntake>
   }
 }
 
-/** @param {string} file @returns {unknown} */
-function readBoundedReport(file: string): unknown {
+/** @param {string} file @returns {CanonicalJsonValue} */
+function readBoundedReport(file: string): CanonicalJsonValue {
   let fd;
 
   try {
@@ -4062,10 +4073,11 @@ function readBoundedReport(file: string): unknown {
     }
 
     if (length < 1 || length > 32768) fail('GAP-VIDA-RUN-REPORT-001', 'Report size changed.');
+    const parsed: unknown = JSON.parse(bytes.subarray(0, length).toString('utf8'));
 
-    return JSON.parse(bytes.subarray(0, length).toString('utf8'));
+    return structuredJsonValue(parsed);
   } catch {
-    fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unavailable or invalid.');
+    return fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unavailable or invalid.');
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -6834,7 +6846,7 @@ async function completedSourceOwnerEvidence(
 }
 
 /** @param {string[]} args */
-async function releaseTerminalOwner(args: string[]): Promise<unknown> {
+async function releaseTerminalOwner(args: string[]) {
   if (args.length !== 10) throw Error('Terminal owner release requires its exact argument set');
   const values: Record<string, string> = {};
 

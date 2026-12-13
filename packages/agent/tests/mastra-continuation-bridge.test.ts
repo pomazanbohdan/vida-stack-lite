@@ -38,7 +38,7 @@ import type { SessionEngineBinding } from '../src/orchestration/session-engine-s
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots = new Set<string>();
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 

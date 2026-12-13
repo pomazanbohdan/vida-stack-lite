@@ -3,9 +3,21 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { runtimeExecutableInventory } from '../../tooling/maintained-source-inventory.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ErrorObject } from 'ajv';
-import { Composer, CST, Parser, isAlias, type Document } from 'yaml';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv';
+import {
+  Composer,
+  CST,
+  Parser,
+  isAlias,
+  isMap,
+  isScalar,
+  isSeq,
+  isNode,
+  type Document,
+  type Pair,
+  type Node,
+} from 'yaml';
 import {
   repositoryReadOnlyObservation,
   requireSafeRepositoryAccess,
@@ -39,7 +51,11 @@ import { assertCurrentProjectConfigurationBinding } from './project-configuratio
 import { validateRuntimeInitializationReceipt } from './initialization-record.js';
 import { validateProjectInitializationReceipt } from './project-initialization-record.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
-import { isCanonicalJsonNumber } from '../contracts/canonical-json-core.js';
+import {
+  isCanonicalJsonNumber,
+  structuredJsonValue,
+  type CanonicalJsonValue,
+} from '../contracts/canonical-json-core.js';
 import {
   MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
   readRuntimePackageSourceResourceBytes,
@@ -116,10 +132,11 @@ const RUNTIME_PACKAGE_ROOT = existsSync(path.join(resourceRoot, 'package.json'))
 export function runtimePackageAccess(): SafeRepositoryAccess {
   const access = requireSafeRepositoryAccess(RUNTIME_PACKAGE_ROOT);
 
-  const manifest = JSON.parse(readRuntimePackageResourceText(access, 'package.json', 'runtime package identity')) as {
-    name?: unknown;
-  };
+  const manifest: unknown = JSON.parse(
+    readRuntimePackageResourceText(access, 'package.json', 'runtime package identity'),
+  );
 
+  assertCondition(isPlainRecord(manifest), 'runtime package identity differs');
   assertCondition(manifest.name === 'vida-agent', 'runtime package identity differs');
 
   return access;
@@ -636,55 +653,61 @@ export class RuntimeConfigError extends Error {
   }
 }
 
-type AjvConstructor = new (options?: Record<string, unknown>) => {
-  addSchema(schema: object): unknown;
-  compile(schema: object): ((value: unknown) => boolean) & { errors?: ErrorObject[] | null };
-};
-
-const Ajv2020Constructor = Ajv2020 as unknown as AjvConstructor;
-
-type ConfigValidator = ((value: unknown) => boolean) & { errors?: ErrorObject[] | null };
+type ConfigValidator = ValidateFunction<AgentRuntimeConfig>;
 
 type JsonSnapshot = null | string | boolean | number | JsonSnapshot[] | { [key: string]: JsonSnapshot };
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+type JsonSnapshotObject = { readonly [key: string]: JsonSnapshot };
+
+function isJsonSnapshotObject(value: JsonSnapshot): value is JsonSnapshotObject {
+  return isPlainRecord(value);
+}
+
+function isJsonSnapshotArray(value: JsonSnapshot): value is JsonSnapshot[] {
+  return Array.isArray(value);
+}
 
 function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T {
   return [whenFalse, whenTrue][Number(condition)]!();
 }
 
-function assertCondition(condition: boolean, message: string): void {
-  choose(
-    condition,
-    () => undefined,
-    () => {
-      throw new RuntimeConfigError(message);
-    },
-  );
+function assertCondition(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new RuntimeConfigError(message);
 }
 
-function mapValue<T>(map: Map<string, T>, key: string, defaultValue: T): T {
-  return [defaultValue, map.get(key) as T][Number(map.has(key))]!;
+function mapValue<T extends {}>(map: Map<string, T>, key: string, defaultValue: T): T {
+  return map.get(key) ?? defaultValue;
 }
 
 function listOrEmpty<T>(value: readonly T[] | null | undefined): readonly T[] {
-  return [[], value as readonly T[]][Number(Boolean(value))]!;
+  return value ?? [];
 }
 
 function denseIndex(key: PropertyKey, length: number): boolean {
   const text = String(key);
-  const canonical = /^(0|[1-9][0-9]*)$/.test(text);
+  const canonical = Object.is(key, text) && /^(0|[1-9][0-9]*)$/.test(text);
 
-  return [false, [false, Number(text) < length][Number(canonical)]!][Number(typeof key === 'string')]!;
+  return canonical && Number(text) < length;
 }
 
-function yamlText(value: unknown): boolean {
-  return [false, String(value).length > 0][Number(typeof value === 'string')]!;
+function yamlText(value: string | undefined): boolean {
+  return value !== undefined && value.length > 0;
 }
 
-function yamlMergeItem(item: unknown): boolean {
-  const record = [{}, item][Number(isYamlObject(item))] as Record<string, unknown>;
-  const key = [{}, record.key][Number(isYamlObject(record.key))] as Record<string, unknown>;
-
-  return key.value === '<<';
+function yamlMergeItem(item: Pair): boolean {
+  return isScalar(item.key) && item.key.value === '<<';
 }
 
 const OPAQUE_SECRET_REFERENCE = new RegExp('^secret://[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$');
@@ -698,8 +721,8 @@ const SENSITIVE_TOKEN_LITERAL =
 
 const SENSITIVE_URL_USERINFO = /https?:\/\/[^/\s:@]+:[^/\s@]+@/i;
 
-function credentialLiteral(key: string, child: unknown): boolean {
-  if (typeof child !== 'string') return false;
+function credentialLiteral(key: string, child: JsonSnapshot): boolean {
+  if (!isString(child)) return false;
 
   return SENSITIVE_CONFIG_KEY.test(key)
     ? !OPAQUE_SECRET_REFERENCE.test(child)
@@ -713,26 +736,17 @@ function cacheMatches(cached: CachedConfig | undefined, digest: string): boolean
 function formatAjvErrors(errors: ErrorObject[] | null | undefined): string {
   const safeList = listOrEmpty(errors);
 
-  return safeList
-    .map(
-      (error) =>
-        ['/', error.instancePath as string][Number(Boolean(error.instancePath))]! +
-        ' ' +
-        ['invalid', error.message as string][Number(Boolean(error.message))]!,
-    )
-    .join('; ');
+  return safeList.map((error) => (error.instancePath || '/') + ' ' + (error.message || 'invalid')).join('; ');
 }
 
-function snapshotDescriptor(value: object, key: PropertyKey, label: string, enumerable = true): PropertyDescriptor {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
-  assertCondition(Boolean(descriptor), label + ' must contain own data properties');
-  assertCondition(Object.hasOwn(descriptor as object, 'value'), label + ' must contain own data properties');
-  assertCondition(
-    [!enumerable, (descriptor as PropertyDescriptor).enumerable === true].some(Boolean),
-    label + ' must contain own data properties',
-  );
-
-  return descriptor as PropertyDescriptor;
+function assertSnapshotDataDescriptor(
+  descriptor: PropertyDescriptor | undefined,
+  label: string,
+  enumerable = true,
+): asserts descriptor is PropertyDescriptor {
+  assertCondition(descriptor !== undefined, label + ' must contain own data properties');
+  assertCondition(Object.hasOwn(descriptor, 'value'), label + ' must contain own data properties');
+  assertCondition(!enumerable || descriptor.enumerable === true, label + ' must contain own data properties');
 }
 
 function snapshotJson(
@@ -743,99 +757,75 @@ function snapshotJson(
   depth = 0,
 ): JsonSnapshot {
   assertCondition(depth <= MAX_CONFIG_DEPTH, 'runtime config exceeds the depth budget');
-  const kind = typeof value;
 
-  return choose(
-    value === null,
-    () => null,
-    () =>
-      choose(
-        ['string', 'boolean'].includes(kind),
-        () => value as string | boolean,
-        () =>
-          choose(
-            kind === 'number',
-            () => {
-              assertCondition(isCanonicalJsonNumber(value), label + ' must contain canonical JSON numbers');
+  if (value === null) return null;
 
-              return value as number;
-            },
-            () => {
-              assertCondition(kind === 'object', label + ' must contain only JSON values');
-              const objectValue = value as object;
-              assertCondition(!seen.has(objectValue), label + ' contains a cycle or shared object');
-              seen.add(objectValue);
-              state.nodes += 1;
-              assertCondition(state.nodes <= MAX_SNAPSHOT_NODES, 'runtime config exceeds the node budget');
+  if (isString(value)) return value;
 
-              const result = choose<JsonSnapshot>(
-                Array.isArray(objectValue),
-                () => {
-                  const length: unknown = snapshotDescriptor(objectValue, 'length', label + '.length', false).value;
-                  assertCondition(Number.isSafeInteger(length), label + ' has an invalid length');
-                  assertCondition((length as number) >= 0, label + ' has an invalid length');
-                  const keys = Reflect.ownKeys(objectValue);
+  if (value === true || value === false) return value;
 
-                  const validIndexes = keys
-                    .filter((key) => key !== 'length')
-                    .every((key) => denseIndex(key, length as number));
+  if (typeof value === 'number') {
+    assertCondition(isCanonicalJsonNumber(value), label + ' must contain canonical JSON numbers');
 
-                  assertCondition(
-                    keys.length === (length as number) + 1,
-                    label + ' must be a dense array without extra properties',
-                  );
-                  assertCondition(keys.includes('length'), label + ' must be a dense array without extra properties');
-                  assertCondition(validIndexes, label + ' must be a dense array without extra properties');
+    return value;
+  }
 
-                  return Array.from({ length: length as number }, (_, index) =>
-                    snapshotJson(
-                      snapshotDescriptor(objectValue, String(index), label + '[' + index + ']').value,
-                      label + '[' + index + ']',
-                      seen,
-                      state,
-                      depth + 1,
-                    ),
-                  );
-                },
-                () => {
-                  assertCondition(isPlainRecord(objectValue), label + ' must be a plain object');
+  assertCondition(typeof value === 'object', label + ' must contain only JSON values');
 
-                  const resultObject: Record<string, JsonSnapshot> = Object.create(null) as Record<
-                    string,
-                    JsonSnapshot
-                  >;
+  const objectValue = value;
+  assertCondition(!seen.has(objectValue), label + ' contains a cycle or shared object');
+  seen.add(objectValue);
+  state.nodes += 1;
+  assertCondition(state.nodes <= MAX_SNAPSHOT_NODES, 'runtime config exceeds the node budget');
 
-                  Reflect.ownKeys(objectValue).forEach((key) => {
-                    assertCondition(typeof key === 'string', label + ' contains a symbol key');
-                    const textKey = key as string;
-                    Object.defineProperty(resultObject, textKey, {
-                      configurable: true,
-                      enumerable: true,
-                      writable: true,
-                      value: snapshotJson(
-                        snapshotDescriptor(objectValue, textKey, label + '.' + textKey).value,
-                        label + '.' + textKey,
-                        seen,
-                        state,
-                        depth + 1,
-                      ),
-                    });
-                  });
+  let result: JsonSnapshot;
 
-                  return resultObject;
-                },
-              );
+  if (Array.isArray(objectValue)) {
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(objectValue, 'length');
+    assertSnapshotDataDescriptor(lengthDescriptor, label + '.length', false);
+    const lengthValue: unknown = lengthDescriptor.value;
+    assertCondition(isNonNegativeSafeInteger(lengthValue), label + ' has an invalid length');
+    const length = lengthValue;
+    const keys = Reflect.ownKeys(objectValue);
+    const validIndexes = keys.filter((key) => key !== 'length').every((key) => denseIndex(key, length));
 
-              seen.delete(objectValue);
+    assertCondition(keys.length === length + 1, label + ' must be a dense array without extra properties');
+    assertCondition(keys.includes('length'), label + ' must be a dense array without extra properties');
+    assertCondition(validIndexes, label + ' must be a dense array without extra properties');
 
-              return result as JsonSnapshot;
-            },
-          ),
-      ),
-  );
+    result = Array.from({ length }, (_, index) => {
+      const itemLabel = label + '[' + index + ']';
+      const descriptor = Object.getOwnPropertyDescriptor(objectValue, String(index));
+      assertSnapshotDataDescriptor(descriptor, itemLabel);
+      const itemValue: unknown = descriptor.value;
+
+      return snapshotJson(itemValue, itemLabel, seen, state, depth + 1);
+    });
+  } else {
+    assertCondition(isPlainRecord(objectValue), label + ' must be a plain object');
+    const entries: [string, JsonSnapshot][] = [];
+
+    Reflect.ownKeys(objectValue).forEach((key) => {
+      assertCondition(Object.is(key, String(key)), label + ' contains a symbol key');
+      const textKey = String(key);
+      const itemLabel = label + '.' + textKey;
+      const descriptor = Object.getOwnPropertyDescriptor(objectValue, textKey);
+      assertSnapshotDataDescriptor(descriptor, itemLabel);
+      const itemValue: unknown = descriptor.value;
+      entries.push([textKey, snapshotJson(itemValue, itemLabel, seen, state, depth + 1)]);
+    });
+
+    const resultObject = Object.fromEntries(entries);
+    Object.setPrototypeOf(resultObject, null);
+    result = resultObject;
+  }
+
+  seen.delete(objectValue);
+
+  return result;
 }
 
-export function snapshotRuntimeConfig(value: unknown): unknown {
+export function snapshotRuntimeConfig(value: unknown): JsonSnapshot {
   return freezeJsonValue(snapshotJson(value, 'runtime config', new WeakSet<object>(), { nodes: 0 }));
 }
 
@@ -907,50 +897,33 @@ function assertRegularSchemaFile(file: string, expectedSha256 = CONFIG_SCHEMA_SH
   return raw;
 }
 
-function isYamlObject(value: unknown): boolean {
-  return [typeof value === 'object', value !== null, !Array.isArray(value)].every(Boolean);
+function yamlNodeChildren(node: Node): readonly (Node | undefined)[] {
+  if (isMap(node))
+    return node.items.flatMap((item) => [
+      isNode(item.key) ? item.key : undefined,
+      isNode(item.value) ? item.value : undefined,
+    ]);
+
+  if (isSeq(node)) return node.items.map((item) => (isNode(item) ? item : undefined));
+
+  return [];
 }
 
-function yamlNodeChildren(node: Record<string, unknown>): readonly unknown[] {
-  const items = [[], node.items as unknown[]][Number(Array.isArray(node.items))]!;
-
-  return items.flatMap((item) => {
-    const object = isYamlObject(item);
-    const record = [{}, item as Record<string, unknown>][Number(object)]!;
-
-    const values = Object.keys(record)
-      .filter((key) => ['key', 'value'].includes(key))
-      .map((key) => record[key]);
-
-    return [[item], values][Number([object, values.length > 0].every(Boolean))]!;
-  });
-}
-
-function assertSafeYamlNode(node: unknown, seen = new WeakSet<object>(), depth = 0): void {
+function assertSafeYamlNode(node: Node | null | undefined, seen = new WeakSet<object>(), depth = 0): void {
   assertCondition(depth <= MAX_CONFIG_DEPTH, 'runtime YAML exceeds the depth budget');
-  choose(
-    isYamlObject(node),
-    () => {
-      const record = node as Record<string, unknown>;
-      assertCondition(!seen.has(node as object), 'runtime YAML contains a cycle or alias');
-      seen.add(node as object);
-      assertCondition(!isAlias(node), 'runtime YAML aliases are forbidden');
-      assertCondition(!yamlText(record.anchor), 'runtime YAML anchors are forbidden');
-      assertCondition(!yamlText(record.tag), 'runtime YAML explicit/custom tags are forbidden');
-      const items = record.items;
 
-      const merge = choose(
-        Array.isArray(items),
-        () => (items as unknown[]).some((item) => yamlMergeItem(item)),
-        () => false,
-      );
+  if (!isNode(node)) return;
 
-      assertCondition(!merge, 'runtime YAML merge keys are forbidden');
-      yamlNodeChildren(record).forEach((child) => assertSafeYamlNode(child, seen, depth + 1));
-      seen.delete(node as object);
-    },
-    () => undefined,
-  );
+  assertCondition(!seen.has(node), 'runtime YAML contains a cycle or alias');
+  seen.add(node);
+  assertCondition(!isAlias(node), 'runtime YAML aliases are forbidden');
+  assertCondition(!yamlText(node.anchor), 'runtime YAML anchors are forbidden');
+  assertCondition(!yamlText(node.tag), 'runtime YAML explicit/custom tags are forbidden');
+  const merge = isMap(node) && node.items.some(yamlMergeItem);
+
+  assertCondition(!merge, 'runtime YAML merge keys are forbidden');
+  yamlNodeChildren(node).forEach((child) => assertSafeYamlNode(child, seen, depth + 1));
+  seen.delete(node);
 }
 
 /** Bound collection nesting before the YAML Composer's recursive traversal. */
@@ -981,7 +954,7 @@ function* boundedYamlTokens(raw: string): Generator<CST.Token> {
 }
 
 /** Shared strict syntax boundary; the caller must validate its document schema. */
-export function parseRuntimeConfigDocument(raw: string): unknown {
+export function parseRuntimeConfigDocument(raw: string): CanonicalJsonValue {
   assertCondition(Buffer.byteLength(raw, 'utf8') <= MAX_CONFIG_BYTES, 'runtime YAML is too large');
 
   const composer = new Composer({
@@ -1004,29 +977,30 @@ export function parseRuntimeConfigDocument(raw: string): unknown {
   assertCondition(issues.length === 0, 'runtime YAML parse failed: ' + issues);
   assertSafeYamlNode(document.contents);
 
-  return document.toJS({ maxAliasCount: 0, mapAsMap: false });
+  const parsed: unknown = document.toJS({ maxAliasCount: 0, mapAsMap: false });
+
+  return structuredJsonValue(parsed);
 }
 
 let schemaValidator: ConfigValidator | undefined;
 
 function validator(): ConfigValidator {
-  return choose(
-    Boolean(schemaValidator),
-    () => schemaValidator as ConfigValidator,
-    () => {
-      const schema = parseRuntimeConfigDocument(assertRegularSchemaFile(CONFIG_SCHEMA_FILE));
-      assertCondition(isYamlObject(schema), 'runtime config schema identity is not canonical');
-      assertCondition(Object.hasOwn(schema as object, '$id'), 'runtime config schema identity is not canonical');
-      assertCondition(
-        (schema as { $id?: unknown }).$id === CONFIG_SCHEMA_ID,
-        'runtime config schema identity is not canonical',
-      );
-      const ajv = new Ajv2020Constructor({ strict: true, allErrors: true, ownProperties: true });
-      schemaValidator = ajv.compile(schema as object) as ConfigValidator;
+  if (schemaValidator !== undefined) return schemaValidator;
 
-      return schemaValidator;
-    },
+  const schema = snapshotJson(
+    parseRuntimeConfigDocument(assertRegularSchemaFile(CONFIG_SCHEMA_FILE)),
+    'runtime config schema',
+    new WeakSet<object>(),
+    { nodes: 0 },
   );
+
+  assertCondition(isJsonSnapshotObject(schema), 'runtime config schema identity is not canonical');
+  assertCondition(Object.hasOwn(schema, '$id'), 'runtime config schema identity is not canonical');
+  assertCondition(schema.$id === CONFIG_SCHEMA_ID, 'runtime config schema identity is not canonical');
+  const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
+  schemaValidator = ajv.compile<AgentRuntimeConfig>(schema);
+
+  return schemaValidator;
 }
 
 function assertUnique(values: readonly string[], label: string): void {
@@ -1043,7 +1017,7 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
     [config.runtime.tooling_root, 'runtime tooling root'],
     [config.control.work_root, 'control work root'],
     [config.control.coordination_ledger, 'coordination ledger'],
-    ...Object.entries(config.paths.defaults).map(([key, value]) => [value, 'path default ' + key] as [string, string]),
+    ...Object.entries(config.paths.defaults).map(([key, value]): [string, string] => [value, 'path default ' + key]),
     [config.research_decision.paths.research_records, 'research records path'],
     [config.research_decision.paths.decision_records, 'decision records path'],
     [config.research_decision.paths.changelog, 'research decision changelog path'],
@@ -1051,20 +1025,19 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
     [config.research_decision.paths.activation_history, 'activation history path'],
   ];
 
-  const markerPaths = config.repository.root_markers.map(
-    (marker) => [marker, 'repository marker ' + marker] as [string, string],
-  );
+  const markerPaths = config.repository.root_markers.map((marker): [string, string] => [
+    marker,
+    'repository marker ' + marker,
+  ]);
 
   const repositoryPaths: [string, string][] = [[config.repository.project_root, 'repository project root']];
 
-  const projectPaths = config.projects.flatMap((project) => {
-    const overrideSource = [{}, project.path_overrides as PathProfileOverride][
-      Number(Boolean(project.path_overrides))
-    ]!;
+  const projectPaths = config.projects.flatMap((project): [string, string][] => {
+    const overrideSource = project.path_overrides ?? {};
 
-    const overrides = Object.entries(overrideSource)
-      .filter((entry) => entry[1] !== undefined)
-      .map(([key, value]) => [value, 'project ' + project.project_id + ' path override ' + key] as [string, string]);
+    const overrides = Object.entries(overrideSource).flatMap(([key, value]): [string, string][] =>
+      value === undefined ? [] : [[value, 'project ' + project.project_id + ' path override ' + key]],
+    );
 
     const areaPaths = Object.values(project.documents.requirements.areas).flatMap((area) => [
       area.business,
@@ -1078,25 +1051,21 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
       [project.documents.root, 'project ' + project.project_id + ' documents root'],
       [project.documents.index, 'project ' + project.project_id + ' documents index'],
       [project.documents.requirements.root, 'project ' + project.project_id + ' requirements root'],
-      ...areaPaths.map((value) => [value, 'project ' + project.project_id + ' requirements area'] as [string, string]),
+      ...areaPaths.map((value): [string, string] => [value, 'project ' + project.project_id + ' requirements area']),
       [project.documents.research, 'project ' + project.project_id + ' research root'],
       [project.documents.decisions, 'project ' + project.project_id + ' decisions root'],
       [project.work_items.storage_root, 'project ' + project.project_id + ' work items root'],
       ...overrides,
-    ] as [string, string][];
+    ];
   });
 
-  const knowledgePaths = config.knowledge.sources.flatMap((source) =>
-    choose(
-      source.kind === 'local',
-      () => [[source.location, 'knowledge source ' + source.id]] as [string, string][],
-      () => {
-        assertCondition(source.location.startsWith('https://'), 'knowledge source ' + source.id + ' is not HTTPS');
+  const knowledgePaths = config.knowledge.sources.flatMap((source): [string, string][] => {
+    if (source.kind === 'local') return [[source.location, 'knowledge source ' + source.id]];
 
-        return [] as [string, string][];
-      },
-    ),
-  );
+    assertCondition(source.location.startsWith('https://'), 'knowledge source ' + source.id + ' is not HTTPS');
+
+    return [];
+  });
 
   [...base, ...markerPaths, ...repositoryPaths, ...projectPaths, ...knowledgePaths].forEach(([value, label]) =>
     assertRelativeSafe(value, label),
@@ -1140,22 +1109,20 @@ function assertRequiredRepositoryReferences(
   });
 }
 
-function assertNoLiteralCredentials(value: unknown, pointer = '$'): void {
-  choose(
-    Array.isArray(value),
-    () => (value as unknown[]).forEach((item, index) => assertNoLiteralCredentials(item, pointer + '[' + index + ']')),
-    () =>
-      choose(
-        isYamlObject(value),
-        () =>
-          Object.entries(value as Record<string, unknown>).forEach(([key, child]) => {
-            const literal = credentialLiteral(key, child);
-            assertCondition(!literal, pointer + '.' + key + ' must be an opaque secret reference');
-            assertNoLiteralCredentials(child, pointer + '.' + key);
-          }),
-        () => undefined,
-      ),
-  );
+function assertNoLiteralCredentials(value: JsonSnapshot, pointer = '$'): void {
+  if (isJsonSnapshotArray(value)) {
+    value.forEach((item, index) => assertNoLiteralCredentials(item, pointer + '[' + index + ']'));
+
+    return;
+  }
+
+  if (!isJsonSnapshotObject(value)) return;
+
+  Object.entries(value).forEach(([key, child]) => {
+    const literal = credentialLiteral(key, child);
+    assertCondition(!literal, pointer + '.' + key + ' must be an opaque secret reference');
+    assertNoLiteralCredentials(child, pointer + '.' + key);
+  });
 }
 
 function assertAgentReferences(config: AgentRuntimeConfig): void {
@@ -1258,14 +1225,18 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition): re
     choose(
       queue.length > 0,
       () => {
-        const id = queue.shift() as string;
+        const id = queue.shift();
+
+        if (id === undefined) throw new RuntimeConfigError('workflow ' + workflowId + ' stage is missing');
         const stage = byId.get(id);
-        assertCondition(Boolean(stage), 'workflow ' + workflowId + ' stage is missing');
-        ordered.push(stage as WorkflowStage);
+
+        if (stage === undefined) throw new RuntimeConfigError('workflow ' + workflowId + ' stage is missing');
+        ordered.push(stage);
         mapValue(outgoing, id, []).forEach((next) => {
           const value = mapValue(indegree, next, 0) - 1;
           indegree.set(next, value);
-          queue.push(...[[], [next]][Number(value === 0)]!);
+
+          if (value === 0) queue.push(next);
         });
         visit();
       },
@@ -1874,7 +1845,7 @@ function validateRuntimeConfigWithAccess(
   const snapshot = snapshotRuntimeConfig(value);
   const validate = validator();
   assertCondition(validate(snapshot), 'runtime config validation failed: ' + formatAjvErrors(validate.errors));
-  const config = snapshot as AgentRuntimeConfig;
+  const config = snapshot;
   assertCondition(config.schema === 'AgentRuntimeConfig/v1', 'runtime config identity is invalid');
   assertCondition(config.version === 1, 'runtime config identity is invalid');
   productModelSchema.parse({
@@ -1885,15 +1856,12 @@ function validateRuntimeConfigWithAccess(
   });
   assertConfiguredPaths(config);
   assertResearchDecisionConfiguration(config, source);
-  assertNoLiteralCredentials(config);
+  assertNoLiteralCredentials(snapshot);
   validateWorkflowConfiguration(config);
   assertEmbeddedPolicies(config);
   validateCandidateIsolation(config);
-  choose(
-    Boolean(repositoryRoot),
-    () => assertRequiredRepositoryReferences(config, path.resolve(repositoryRoot as string), access!),
-    () => undefined,
-  );
+
+  if (repositoryRoot) assertRequiredRepositoryReferences(config, path.resolve(repositoryRoot), access!);
 
   return config;
 }
@@ -2177,7 +2145,8 @@ function selectRuntimeConfigurationSource(
 
   assertProjectConfigurationBundleCapability();
   const activationBytes = files.readText(PROJECT_ACTIVATION_PATH, 'project activation');
-  const activation = validateProjectActivation(JSON.parse(activationBytes) as unknown);
+  const activationJson: unknown = JSON.parse(activationBytes);
+  const activation = validateProjectActivation(activationJson);
   const historyPath = projectUpgradeHistoryPath(activation.operation_id);
   const historyBytes = files.readText(historyPath, 'completed project upgrade history');
 
@@ -2290,7 +2259,8 @@ function readProjectRuntimeConfiguration(
   const receiptBytes = access.readBytes(PROJECT_INITIALIZATION_PATH, 'project initialization receipt');
   const receiptText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(receiptBytes);
   assertCondition(Buffer.from(receiptText, 'utf8').equals(receiptBytes), 'Project initialization UTF-8 differs.');
-  const receipt = validateProjectInitializationReceipt(JSON.parse(receiptText) as unknown);
+  const receiptJson: unknown = JSON.parse(receiptText);
+  const receipt = validateProjectInitializationReceipt(receiptJson);
   assertProjectInputIdentity(inputDigest, receipt, activation);
   assertProjectOutputClosure(access, selection.outputs!, receipt.prepared_artifacts);
 
@@ -2336,7 +2306,9 @@ function assertProjectOutputClosure(
   preparedArtifacts: ReturnType<typeof validateProjectInitializationReceipt>['prepared_artifacts'],
 ): void {
   const initialization = outputs.filter((output) => output.path === PROJECT_INITIALIZATION_PATH);
-  const isConfigInput = (file: string): boolean => Object.values(PROJECT_CONFIGURATION_PATHS).includes(file as never);
+
+  const isConfigInput = (file: string): boolean =>
+    Object.values(PROJECT_CONFIGURATION_PATHS).some((input) => input === file);
 
   const prepared = outputs.flatMap((output) =>
     output.path !== PROJECT_INITIALIZATION_PATH && !isConfigInput(output.path)
@@ -2378,9 +2350,10 @@ export function runtimeConfigDigest(config: AgentRuntimeConfig): string {
 export function resolveAgentRoleProfile(repositoryRoot: string, profileId: string): AgentRoleProfile {
   assertCondition(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profileId), 'agent role profile id is invalid');
   const profile = loadRuntimeConfig(repositoryRoot).agents.profiles[profileId];
-  assertCondition(Boolean(profile), 'agent role profile is not registered: ' + profileId);
 
-  return profile as AgentRoleProfile;
+  if (profile === undefined) throw new RuntimeConfigError('agent role profile is not registered: ' + profileId);
+
+  return profile;
 }
 
 export function resolveProviderWorkItemKind(
@@ -2394,49 +2367,49 @@ export function resolveProviderWorkItemKind(
     [item.provider === provider, item.provider_type === providerType].every(Boolean),
   );
 
-  assertCondition(Boolean(mapping), 'work item provider type is not registered: ' + provider + '/' + providerType);
+  if (mapping === undefined)
+    throw new RuntimeConfigError('work item provider type is not registered: ' + provider + '/' + providerType);
 
-  return (mapping as { canonical_kind: WorkItemKind }).canonical_kind;
+  return mapping.canonical_kind;
 }
 
 function wildcardMatch(values: readonly string[], value: string): boolean {
   return [values.includes('*'), values.includes(value)].some(Boolean);
 }
 
-function validateWorkflowSelection(selection: unknown): asserts selection is WorkItemSelection {
+function validateWorkflowSelection(selection: WorkItemSelection): void {
   assertCondition(isPlainRecord(selection), 'workflow selection must be a plain object');
-  const candidate = selection as Record<string, unknown>;
+  const candidate = selection;
   const fields = ['team', 'kind', 'intent', 'project', 'risk_flags', 'labels'];
   assertCondition(
     Object.keys(candidate).length === fields.length && fields.every((field) => Object.hasOwn(candidate, field)),
     'workflow selection fields are invalid',
   );
   assertCondition(
-    ['team', 'project'].every(
-      (field) => typeof candidate[field] === 'string' && Boolean((candidate[field] as string).trim()),
-    ),
+    ['team', 'project'].every((field) => isString(candidate[field]) && Boolean(candidate[field].trim())),
     'workflow selection identity is invalid',
   );
   assertCondition(
-    ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(candidate.kind as string),
+    isString(candidate.kind) && ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(candidate.kind),
     'workflow selection work item kind is invalid',
   );
   assertCondition(
-    ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(
-      candidate.intent as string,
-    ),
+    isString(candidate.intent) &&
+      ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(
+        candidate.intent,
+      ),
     'workflow selection intent is invalid',
   );
   [candidate.risk_flags, candidate.labels].forEach((value, index) => {
-    assertCondition(Array.isArray(value), 'workflow selection list ' + index + ' is invalid');
-    const values = value as readonly unknown[];
+    assertCondition(isUnknownArray(value), 'workflow selection list ' + index + ' is invalid');
+    const values = value;
     assertCondition(
       values.length <= 64 &&
         Array.from({ length: values.length }, (_, item) => item).every((item) => Object.hasOwn(values, item)),
       'workflow selection list ' + index + ' is invalid',
     );
     assertCondition(
-      values.every((item) => typeof item === 'string' && Boolean(item.trim())),
+      values.every((item) => isString(item) && Boolean(item.trim())),
       'workflow selection list ' + index + ' is invalid',
     );
     assertCondition(
@@ -2478,13 +2451,14 @@ export function selectWorkflow(
   );
   validateWorkflowSelection(selection);
   const team = config.teams[selection.team];
-  assertCondition(Boolean(team?.enabled), 'workflow selection team is unavailable');
+
+  if (team === undefined || !team.enabled) throw new RuntimeConfigError('workflow selection team is unavailable');
   assertCondition(
-    team!.allowed_projects.includes(selection.project),
+    team.allowed_projects.includes(selection.project),
     'workflow selection project is not allowed for the team',
   );
   assertCondition(
-    team!.allowed_work_item_kinds.includes(selection.kind),
+    team.allowed_work_item_kinds.includes(selection.kind),
     'workflow selection work item kind is not allowed for the team',
   );
 
@@ -2502,14 +2476,16 @@ export function selectWorkflow(
     .filter((binding) => binding.labels.every((label) => selection.labels.includes(label)));
 
   const binding = matches[0];
-  assertCondition(Boolean(binding), 'no configured workflow binding matches the work item');
-  const workflow = config.workflows[(binding as WorkflowBinding).workflow];
-  assertCondition(Boolean(workflow), 'selected workflow is not registered');
+
+  if (binding === undefined) throw new RuntimeConfigError('no configured workflow binding matches the work item');
+  const workflow = config.workflows[binding.workflow];
+
+  if (workflow === undefined) throw new RuntimeConfigError('selected workflow is not registered');
 
   return Object.freeze({
-    binding_id: (binding as WorkflowBinding).id,
-    workflow_id: (binding as WorkflowBinding).workflow,
-    workflow: workflow as WorkflowDefinition,
+    binding_id: binding.id,
+    workflow_id: binding.workflow,
+    workflow,
   });
 }
 

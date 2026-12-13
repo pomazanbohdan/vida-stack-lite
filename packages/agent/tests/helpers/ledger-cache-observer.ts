@@ -23,7 +23,7 @@ function isDatabaseQuery(value: unknown): value is Database['query'] {
   return typeof value === 'function';
 }
 
-type StatementCallable = (this: unknown, ...args: unknown[]) => unknown;
+type StatementCallable = (this: unknown, ...args: unknown[]) => void;
 
 function isStatementCallable(value: unknown): value is StatementCallable {
   return typeof value === 'function';
@@ -76,7 +76,7 @@ export function observeMetadataReads<T>(
 
         if ((property !== 'get' && property !== 'all') || !isStatementCallable(member)) return member;
 
-        return (...bindings: unknown[]): unknown => {
+        return (...bindings: unknown[]): void => {
           if (observedConnection.database === null) observedConnection.database = this;
 
           if (this !== observedConnection.database)

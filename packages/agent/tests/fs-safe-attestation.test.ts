@@ -23,6 +23,7 @@ import { openRootFileSync, type OpenRootFileSyncParams } from '@openclaw/fs-safe
 import { getFsSafeNativeStatus } from '@openclaw/fs-safe/config';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -30,7 +31,7 @@ type BunLockEntry = readonly [string, string, JsonRecord, string?];
 
 type IoFs = NonNullable<OpenRootFileSyncParams['ioFs']>;
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 
@@ -172,13 +173,17 @@ function lockEntry(lock: unknown, name: string): BunLockEntry {
   return [value[0], value[1], value[2], value[3]];
 }
 
-function readJson(file: string): unknown {
-  return JSON.parse(readFileSync(file, 'utf8'));
+function readJson(file: string): CanonicalJsonValue {
+  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+
+  return structuredJsonValue(parsed);
 }
 
-function readJson5(file: string): unknown {
+function readJson5(file: string): CanonicalJsonValue {
   // bun.lock has trailing commas; the pinned Bun JSON5 API parses its JSONC form.
-  return Bun.JSON5.parse(readFileSync(file, 'utf8'));
+  const parsed: unknown = Bun.JSON5.parse(readFileSync(file, 'utf8'));
+
+  return structuredJsonValue(parsed);
 }
 
 function recordField(record: JsonRecord, key: string, label: string): JsonRecord {

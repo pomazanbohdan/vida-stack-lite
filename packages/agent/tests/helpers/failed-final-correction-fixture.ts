@@ -94,7 +94,7 @@ interface FailedFinalCorrectionFixtureOptions {
   ) => Promise<string>;
   readonly exerciseWriterReport?: (input: {
     readonly observation: SessionBridgeObservation;
-    readonly submit: (candidate?: SessionBridgeObservation) => Promise<unknown>;
+    readonly submit: (candidate?: SessionBridgeObservation) => Promise<Awaited<ReturnType<typeof run>>>;
   }) => Promise<void>;
   readonly noEffectRetry?: 'same-slot' | 'next-writer' | 'two-slots';
   readonly noEffectRetries?: number;
@@ -426,7 +426,7 @@ export async function createFailedFinalCorrectionFixture(
           runArgs[index - 1] === '--report' ? path.resolve(fixture.root, argument) : argument,
         );
 
-        const result: unknown = await runWithInitialSourceTiming(runArgs, () => run(canonicalArgs));
+        const result = await runWithInitialSourceTiming(runArgs, () => run(canonicalArgs));
         const record = requireRecord(result, 'In-process configured run result');
 
         if (record.status === 'blocked') throw new Error('Configured fixture run was blocked');

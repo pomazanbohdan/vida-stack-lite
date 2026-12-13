@@ -173,7 +173,15 @@ function ordered(paths: readonly string[]): void {
   if (paths.some((entry, index) => index > 0 && paths[index - 1]! >= entry)) fail('path order');
 }
 
-function plan(record: ConsumerCleanInitializationOperation): unknown {
+type ConsumerCleanInitializationPlan = Omit<
+  ConsumerCleanInitializationOperation,
+  'phase' | 'prepared' | 'initialization' | 'binding' | 'moves' | 'containers'
+> & {
+  readonly moves: readonly Omit<CleanMove, 'state'>[];
+  readonly containers: readonly string[];
+};
+
+function plan(record: ConsumerCleanInitializationOperation): ConsumerCleanInitializationPlan {
   return {
     schema: record.schema,
     version: record.version,

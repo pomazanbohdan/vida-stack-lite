@@ -38,7 +38,7 @@ import { initializeProjectFromBundle } from '../bin/init-core.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+type UnknownCallable = (this: unknown, ...args: unknown[]) => void;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';

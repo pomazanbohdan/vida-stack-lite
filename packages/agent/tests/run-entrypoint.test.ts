@@ -157,7 +157,7 @@ function requireTypedFunction<T>(value: unknown, label: string): asserts value i
   if (typeof value !== 'function') throw Error(label);
 }
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+type UnknownCallable = (this: unknown, ...args: unknown[]) => void;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';
@@ -1510,12 +1510,13 @@ import { applyDeliveredWorkContinuationPlan } from '../bin/runtime-code-rebind.t
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-async function runSuccessfully(args: readonly string[]): Promise<unknown> {
-  let result: unknown;
+async function runSuccessfully(args: readonly string[]): Promise<Awaited<ReturnType<typeof run>>> {
+  let result: Awaited<ReturnType<typeof run>> | undefined;
   await assert.doesNotReject(async () => {
     result = await run([...args]);
   });
   assert.notEqual(result, undefined, 'run target resolved without a result');
+  if (result === undefined) throw Error('run target resolved without a result');
 
   return result;
 }
@@ -13281,9 +13282,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const historyFile = path.join(sourceFixture.root, firstActivation.plan.history_path);
         const beforeHistory = readFileSync(historyFile);
         expect(beforeHistory.toString('utf8').endsWith('\n')).toBe(true);
-        expect(beforeHistory.toString('utf8').trimEnd().split('\n').map(parseJsonUnknown)).toEqual([
-          firstActivation.use,
-        ]);
+        const parsedBeforeHistory: unknown = beforeHistory.toString('utf8').trimEnd().split('\n').map(parseJsonUnknown);
+        expect(parsedBeforeHistory).toEqual([firstActivation.use]);
         expect(beforeJournal.state.items[1]?.research_activation).toBeUndefined();
         expect(beforeJournal.state.items.every((item) => item.observation === null)).toBe(true);
         expect(beforeJournal.state.items.every((item) => item.host_reservation === undefined)).toBe(true);
@@ -13321,7 +13321,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const recoveredHistory = readFileSync(historyFile);
         expect(recoveredHistory.subarray(0, beforeHistory.length).equals(beforeHistory)).toBe(true);
         expect(recoveredHistory.toString('utf8').endsWith('\n')).toBe(true);
-        expect(recoveredHistory.toString('utf8').trimEnd().split('\n').map(parseJsonUnknown)).toEqual(
+        const parsedRecoveredHistory: unknown = recoveredHistory
+          .toString('utf8')
+          .trimEnd()
+          .split('\n')
+          .map(parseJsonUnknown);
+        expect(parsedRecoveredHistory).toEqual(
           recoveredJournal.state.items.map((item) => item.research_activation?.use),
         );
         expect(recoveredActions.map((action) => action.instruction_activation)).toEqual(
@@ -14210,7 +14215,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(ref.path).toBe(`.agent/cutover/${witnessGeneration}/observation-${index}.json`);
           const bytes = readFileSync(path.join(exportDirectory, `observation-${index}.json`));
           expect(ref.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
-          expect(parseJsonUnknown(bytes.toString('utf8'))).toEqual(expectedObservations[index]);
+          const parsedObservation: unknown = parseJsonUnknown(bytes.toString('utf8'));
+          expect(parsedObservation).toEqual(expectedObservations[index]);
         }
 
         const exportBeforeRetry = snapshotAuthorityFixture(exportDirectory);

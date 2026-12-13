@@ -120,7 +120,7 @@ function correctiveFailure(stage: 'validator' | 'tester' = 'validator') {
   };
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => void {
   return typeof value === 'function';
 }
 
@@ -225,11 +225,10 @@ function requireMigrationRebindVerifier(
   return verifier;
 }
 
-function callNegativeSourceBoundary(source: unknown): unknown {
+function callNegativeSourceBoundary(source: unknown): void {
   if (!isUnknownFunction(source)) throw new Error('negative Source boundary must be callable');
-  const result: unknown = source.call(undefined, {});
 
-  return result;
+  source.call(undefined, {});
 }
 
 test('corrective evidence accepts archived negative verdict and preserves wholly unissued downstream wave', () => {
@@ -617,7 +616,7 @@ function buildPublicPacketFromInput(
 function packetFieldValue(
   packet: ReturnType<typeof buildPublicDevelopmentTaskPacket>,
   field: PacketTextField,
-): unknown {
+): string | readonly string[] {
   if (field === 'objective') return packet.objective;
 
   if (field === 'source_revision') return packet.source_revision;

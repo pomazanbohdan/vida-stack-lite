@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { cliCommandContracts, cliOptionsForMode, configureModes } from './cli-command-contracts.ts';
 import { parseConsumerProjectMoves } from './consumer-project-relocation.ts';
 import {
@@ -385,7 +386,7 @@ export function requestFromPlan(
   };
 }
 
-function readPlan(file: string): unknown {
+function readPlan(file: string): CanonicalJsonValue {
   const absolute = path.resolve(file);
 
   const bytes = requireSafeRepositoryAccess(path.dirname(absolute)).readCapturedBytes(
@@ -393,8 +394,9 @@ function readPlan(file: string): unknown {
     'configuration plan',
     32 * 1024,
   );
+  const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  return structuredJsonValue(parsed);
 }
 
 async function requestForParsed(
@@ -436,7 +438,7 @@ async function requestForParsed(
   };
 }
 
-export async function configure(args: readonly string[], port?: SetupPromptPort): Promise<unknown> {
+export async function configure(args: readonly string[], port?: SetupPromptPort) {
   const parsed = configureArguments(args);
 
   if ('profileRebind' in parsed)

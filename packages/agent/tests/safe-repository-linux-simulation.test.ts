@@ -37,7 +37,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 
@@ -682,8 +682,8 @@ if (!isolated && !underStryker) {
   }));
   await mock.module('@openclaw/fs-safe/atomic', () => ({ replaceFileAtomicSync: () => undefined }));
   await mock.module('@openclaw/fs-safe/file-lock', () => ({
-    withFileLock: async (_target: unknown, _options: unknown, operation: () => unknown) => operation(),
-    withFileLockSync: (_target: unknown, _options: unknown, operation: () => unknown) => operation(),
+    withFileLock: async (_target: unknown, _options: unknown, operation: () => Promise<void>) => operation(),
+    withFileLockSync: (_target: unknown, _options: unknown, operation: () => void) => operation(),
   }));
   await mock.module('@openclaw/fs-safe/root', () => ({
     ...actualFsSafeRoot,

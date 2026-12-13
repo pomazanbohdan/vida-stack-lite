@@ -25,7 +25,7 @@ import { run } from '../bin/run.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
+type UnknownCallable = (this: unknown, ...args: unknown[]) => void;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';

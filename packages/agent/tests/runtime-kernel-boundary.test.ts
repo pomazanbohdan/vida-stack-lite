@@ -76,24 +76,25 @@ test('workflow capability APIs reject non-object capabilities before reading req
 
   for (const capability of [null, undefined, false, 0, 'forged', Symbol('forged'), () => undefined])
     for (const target of targets)
-      await assert.rejects(async () => invokeUntrusted(target, [capability, null, null]), /opaque host capability/);
+      await assert.rejects(async () => {
+        await invokeUntrusted(target, [capability, null, null]);
+      }, /opaque host capability/);
 });
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
   return typeof value === 'function';
 }
 
 function invokeUntrusted(
-  target: (...args: never[]) => unknown,
+  target: (...args: never[]) => void,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
-): unknown {
+): void {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
   const rawTarget: unknown = target;
 
   if (!isUnknownFunction(rawTarget)) throw new Error('untrusted invocation target is not callable');
-  const result: unknown = rawTarget.call(receiver, ...args);
 
-  return result;
+  return rawTarget.call(receiver, ...args);
 }
 
 const fixtureProjectName = 'kernel';
@@ -1401,7 +1402,7 @@ describe('runtime kernel boundary', () => {
     };
 
     await Promise.resolve(
-      expect(Promise.resolve(invokeUntrusted(createTrustedHostComposition, [input]))).rejects.toThrow(
+      expect((async () => invokeUntrusted(createTrustedHostComposition, [input]))()).rejects.toThrow(
         /launcher capability is required/,
       ),
     );
@@ -1445,9 +1446,7 @@ describe('runtime kernel boundary', () => {
     );
     await Promise.resolve(
       expect(
-        Promise.resolve().then(() =>
-          invokeUntrusted(composition.runtimeKernel.runGovernedWrite, composition.runtimeKernel, [{}]),
-        ),
+        (async () => invokeUntrusted(composition.runtimeKernel.runGovernedWrite, composition.runtimeKernel, [{}]))(),
       ).rejects.toThrow('trusted host operation is not permitted: runtime.write'),
     );
     expect(serviceCalls).toBe(0);
@@ -2299,7 +2298,7 @@ describe('runtime kernel boundary', () => {
     ];
 
     for (const authentication of invalidAuthentications) {
-      expect((): unknown => invokeUntrusted(trustedHostCapability, [{ authentication, services: callbacks }])).toThrow(
+      expect(() => invokeUntrusted(trustedHostCapability, [{ authentication, services: callbacks }])).toThrow(
         /schema|repository|tenant|project|integration|principal|config revision|permitted operations/i,
       );
     }
@@ -2412,13 +2411,13 @@ describe('runtime kernel boundary', () => {
     );
 
     await Promise.resolve(
-      expect(Promise.resolve(invokeUntrusted(prepareWorkflowExecution, [{}, request]))).rejects.toThrow(
+      expect((async () => invokeUntrusted(prepareWorkflowExecution, [{}, request]))()).rejects.toThrow(
         /opaque host capability/,
       ),
     );
     await Promise.resolve(
       expect(
-        Promise.resolve(invokeUntrusted(dispatchWorkflowAssignment, [Object.create(null), request])),
+        (async () => invokeUntrusted(dispatchWorkflowAssignment, [Object.create(null), request]))(),
       ).rejects.toThrow(/opaque host capability/),
     );
     expect(inspected).toBe(false);

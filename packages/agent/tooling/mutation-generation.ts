@@ -128,7 +128,7 @@ function parseGeneratedFiles(value: unknown): GeneratedFile[] {
   });
 }
 
-type InstrumentMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
+type InstrumentMethod = (this: unknown, ...args: unknown[]) => Promise<GeneratedOutput>;
 
 function isInstrumentMethod(value: unknown): value is InstrumentMethod {
   return typeof value === 'function';

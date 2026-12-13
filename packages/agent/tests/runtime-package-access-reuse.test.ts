@@ -495,15 +495,24 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
   realProducerRenewalTimeoutMs,
 );
 
+type FixtureDatabaseValue = string | number | bigint | Uint8Array | null;
+
+type FixtureDatabaseTable = {
+  readonly name: string;
+  readonly rows: readonly { readonly [column: string]: FixtureDatabaseValue }[];
+};
+
 function snapshotFixtureDatabase(
   database: ReturnType<typeof createAutomaticWorkAdmissionFixture>['database'],
-): unknown {
+): FixtureDatabaseTable[] {
   const tables = database
     .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all();
 
   return tables.map(({ name }) => ({
     name,
-    rows: database.query(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all(),
+    rows: database
+      .query<{ readonly [column: string]: FixtureDatabaseValue }, []>(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
+      .all(),
   }));
 }

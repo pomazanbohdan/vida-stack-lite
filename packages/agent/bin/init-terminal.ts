@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { WORK_ITEM_TYPES } from '../src/work-items/catalog.ts';
 import type { SetupPromptPort, SetupPromptRequest, SetupPromptResponse } from './init-prompt.ts';
 
@@ -37,7 +38,10 @@ const productFields: readonly Field[] = [
   ['work_items.hierarchy.mode', 'Hierarchy mode (any or custom)'],
 ];
 
-function valueAt(record: Record<string, unknown>, parts: readonly string[]): unknown {
+function valueAt(
+  record: Record<string, unknown>,
+  parts: readonly string[],
+): string | Record<string, unknown> | undefined {
   let value: unknown = record;
 
   for (const part of parts) {
@@ -45,17 +49,19 @@ function valueAt(record: Record<string, unknown>, parts: readonly string[]): unk
     value = value[part];
   }
 
-  return value;
+  if (typeof value === 'string' || isPlainRecord(value)) return value;
+
+  return undefined;
 }
 
-async function answer(question: Question, label: string, json = false): Promise<unknown> {
+async function answer(question: Question, label: string, json = false): Promise<CanonicalJsonValue> {
   const text = await question(`${label}: `);
 
   if (text === undefined) throw new Cancelled();
 
   const parsed: unknown = json ? JSON.parse(text) : text;
 
-  return parsed;
+  return structuredJsonValue(parsed);
 }
 
 async function fillFields(
@@ -84,7 +90,7 @@ async function fillFields(
   }
 }
 
-async function completeModel(current: unknown, question: Question): Promise<unknown> {
+async function completeModel(current: unknown, question: Question): Promise<Record<string, unknown>> {
   const model = isPlainRecord(current) ? structuredClone(current) : {};
   model.schema ??= 'ProductModel/v1';
   model.version ??= 1;

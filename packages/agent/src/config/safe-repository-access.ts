@@ -390,12 +390,22 @@ const windowsNativeMethods = [
   'sha256File',
 ] as const satisfies readonly (keyof WindowsNativeBinding)[];
 
-function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unknown[] {
-  return windowsNativeMethods.map((key): unknown => Object.getOwnPropertyDescriptor(binding, key)?.value);
+type WindowsNativeMethodValue = WindowsNativeBinding[keyof WindowsNativeBinding] | undefined;
+
+function isWindowsNativeMethod(value: unknown): value is WindowsNativeBinding[keyof WindowsNativeBinding] {
+  return typeof value === 'function';
+}
+
+function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly WindowsNativeMethodValue[] {
+  return windowsNativeMethods.map((key): WindowsNativeMethodValue => {
+    const value: unknown = Object.getOwnPropertyDescriptor(binding, key)?.value;
+
+    return isWindowsNativeMethod(value) ? value : undefined;
+  });
 }
 
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
-let qualifiedWindowsMethods: readonly unknown[] | undefined;
+let qualifiedWindowsMethods: readonly WindowsNativeMethodValue[] | undefined;
 
 interface QualifiedWindowsModules {
   readonly jsKey: string;
