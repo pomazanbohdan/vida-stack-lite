@@ -1,4 +1,8 @@
 {
   "$schema": "https://oxc.rs/schema/oxlint.json",
-  "extends": ["./oxlint.config.json"]
+  "extends": ["./oxlint.config.json"],
+  "plugins": ["eslint", "import", "oxc", "typescript", "vitest"],
+  "env": { "node": true, "es2024": true },
+  "globals": { "Bun": "readonly" },
+  "options": { "reportUnusedDisableDirectives": "error" }
 }
