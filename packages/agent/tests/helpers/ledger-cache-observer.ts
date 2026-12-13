@@ -23,11 +23,40 @@ function isDatabaseQuery(value: unknown): value is Database['query'] {
   return typeof value === 'function';
 }
 
+type StatementCallable = (this: unknown, ...args: unknown[]) => unknown;
+
+function isStatementCallable(value: unknown): value is StatementCallable {
+  return typeof value === 'function';
+}
+
+function readProperty(target: unknown, property: PropertyKey, receiver: unknown): unknown {
+  let current: object | null =
+    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    current =
+      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+  }
+
+  return undefined;
+}
+
 export function observeMetadataReads<T>(
   database: Database | null,
   operation: () => T,
 ): { result?: T; error?: unknown; reads: MetadataRead[] } {
-  const rawOriginalQuery: unknown = Reflect.get(Database.prototype, 'query');
+  const rawOriginalQuery: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'query')?.value;
 
   if (!isDatabaseQuery(rawOriginalQuery)) throw new Error('Database.prototype.query is unavailable');
 
@@ -43,9 +72,9 @@ export function observeMetadataReads<T>(
 
     return new Proxy(statement, {
       get: (target, property) => {
-        const member: unknown = Reflect.get(target, property, target);
+        const member: unknown = readProperty(target, property, target);
 
-        if ((property !== 'get' && property !== 'all') || typeof member !== 'function') return member;
+        if ((property !== 'get' && property !== 'all') || !isStatementCallable(member)) return member;
 
         return (...bindings: unknown[]): unknown => {
           if (observedConnection.database === null) observedConnection.database = this;
@@ -54,7 +83,7 @@ export function observeMetadataReads<T>(
             throw new Error('metadata observation crossed database connections');
           reads.push({ sql, bindings });
 
-          return Reflect.apply(member, target, bindings);
+          return member.call(target, ...bindings);
         };
       },
     });

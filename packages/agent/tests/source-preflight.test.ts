@@ -794,7 +794,7 @@ test('corrective preflight rejects foreign planning lineage and ambiguous base o
     ['corrective_execution', { schema: 'ForeignExecution/v1' }],
   ] as const) {
     const value = correctivePlanningFixture();
-    const planning = record(Reflect.get(value.input, 'planningJournal'), 'planning journal');
+    const planning = record(value.input.planningJournal, 'planning journal');
     setProperty(planning, key, invalid);
     assert.throws(() => validateSourceWritePreflight(value.input), /planning journal/);
     assertNoAttemptMarker(value);
@@ -1028,11 +1028,11 @@ test('high-risk preflight accepts only the configured prewriter reviewer observa
 
   const missing = fixture({ highRisk: true });
   replacePreparationRecord(missing, 'implementation_policy', (record) => {
-    const observations = observationRecords(Reflect.get(record, 'observations'));
+    const observations = observationRecords(record.observations);
     setProperty(
       record,
       'observations',
-      observations.filter((item) => Reflect.get(item, 'mechanic') !== 'prewriter_security_gate'),
+      observations.filter((item) => item.mechanic !== 'prewriter_security_gate'),
     );
   });
   assert.throws(() => validateSourceWritePreflight(missing.input), /prewriter security observation/);
@@ -1040,13 +1040,13 @@ test('high-risk preflight accepts only the configured prewriter reviewer observa
 
   const writerEvidence = fixture({ highRisk: true });
   replacePreparationRecord(writerEvidence, 'implementation_policy', (record) => {
-    const observations = observationRecords(Reflect.get(record, 'observations'));
-    const security = observations.find((item) => Reflect.get(item, 'mechanic') === 'prewriter_security_gate');
+    const observations = observationRecords(record.observations);
+    const security = observations.find((item) => item.mechanic === 'prewriter_security_gate');
     assert.ok(security, 'security observation exists');
     setProperty(security, 'evidence_ref', writerEvidence.writerEvidenceRef);
 
     const evidenceRefs = observations.map((item) => {
-      const evidenceRef: unknown = Reflect.get(item, 'evidence_ref');
+      const evidenceRef: unknown = item.evidence_ref;
 
       if (typeof evidenceRef !== 'string') throw new Error('Preparation evidence reference must be a string.');
 

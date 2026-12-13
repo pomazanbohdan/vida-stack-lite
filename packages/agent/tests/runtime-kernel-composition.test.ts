@@ -25,12 +25,18 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUntrusted(
   target: (...args: never[]) => unknown,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
 ): unknown {
+  if (!isUnknownFunction(target)) throw new TypeError('target is not callable');
+
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
-  const result: unknown = Reflect.apply(target, receiver, args);
+  const result: unknown = target.call(receiver, ...args);
 
   return result;
 }

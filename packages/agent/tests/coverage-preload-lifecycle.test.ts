@@ -1055,7 +1055,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     expect(group.resourceSafeToAdvance).toBe(false);
     expect(group.outcomes.every(({ resourceSafeToAdvance }) => !resourceSafeToAdvance)).toBe(true);
 
-    const collectCoverageShardReport = Reflect.get(runBunCoverageModule, 'collectCoverageShardReport');
+    const collectCoverageShardReport = runBunCoverageModule.collectCoverageShardReport;
     expect(typeof collectCoverageShardReport).toBe('function');
 
     if (typeof collectCoverageShardReport !== 'function')

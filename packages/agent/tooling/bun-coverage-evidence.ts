@@ -231,7 +231,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     return exact();
   }
 
-  if (typeof policy !== 'object' || policy === null || Array.isArray(policy)) return exact();
+  if (!isCoverageRecord(policy)) return exact();
 
   const keys = [
     'ancestor_duration_ms',
@@ -246,7 +246,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   ];
 
   if (Object.keys(policy).sort().join(',') !== keys.join(',')) return exact();
-  const read = (key: string): unknown => Reflect.get(policy, key);
+  const read = (key: string): unknown => ownValue(policy, key);
 
   const decimal = (value: unknown): value is string =>
     typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
@@ -901,6 +901,15 @@ function isFileCoverageData(value: unknown): value is FileCoverageData {
   );
 }
 
+type InstrumentSourceImplementation = (
+  this: unknown,
+  ...args: Parameters<typeof instrumentCapturedSource>
+) => ReturnType<typeof instrumentCapturedSource>;
+
+function isInstrumentSourceImplementation(value: unknown): value is InstrumentSourceImplementation {
+  return typeof value === 'function';
+}
+
 function parseInstrumentedSourceResult(value: unknown): InstrumentedSourceResult {
   const code = isCoverageRecord(value) ? ownValue(value, 'code') : undefined;
   const fileCoverage = isCoverageRecord(value) ? ownValue(value, 'fileCoverage') : undefined;
@@ -923,8 +932,8 @@ export function instrumentSource(
       ? implementation.instrumentSource
       : undefined;
 
-  if (typeof instrument !== 'function') throw new Error('Source instrumentation module is unavailable.');
-  const result: unknown = Reflect.apply(instrument, implementation, args);
+  if (!isInstrumentSourceImplementation(instrument)) throw new Error('Source instrumentation module is unavailable.');
+  const result: unknown = instrument.call(implementation, ...args);
 
   return parseInstrumentedSourceResult(result);
 }

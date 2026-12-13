@@ -44,6 +44,19 @@ const invocationRoot = mkdtempSync(path.join(scratch, 'invocations-'));
 
 type BunCacheApi = Pick<typeof import('../bin/bun.ts'), 'pinnedEnvironment' | 'readPin' | 'runPinnedBun'>;
 
+function isUnknownObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ownPropertyValue(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null) return undefined;
+
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  const propertyValue: unknown = descriptor === undefined ? undefined : descriptor.value;
+
+  return propertyValue;
+}
+
 function isBunCacheApi(value: unknown): value is BunCacheApi {
   return (
     typeof value === 'object' &&
@@ -516,10 +529,12 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
   assert.ok(result.stdout.endsWith('\n'), 'embedded child must complete its JSON output line');
   const child: unknown = JSON.parse(result.stdout.slice(0, -1));
   assert.ok(typeof child === 'object' && child !== null && !Array.isArray(child));
-  assert.equal(Reflect.get(child, 'runtime'), pin);
-  assert.equal(Reflect.get(child, 'root'), root);
-  assert.equal(Reflect.get(child, 'executable'), process.execPath);
-  assert.equal(Reflect.get(child, 'cache'), expectedCache(root));
+
+  if (!isUnknownObject(child)) throw new Error('embedded child output must be an object');
+  assert.equal(ownPropertyValue(child, 'runtime'), pin);
+  assert.equal(ownPropertyValue(child, 'root'), root);
+  assert.equal(ownPropertyValue(child, 'executable'), process.execPath);
+  assert.equal(ownPropertyValue(child, 'cache'), expectedCache(root));
 });
 
 test('imported run entrypoint leaves cache selection and execution untouched', () => {

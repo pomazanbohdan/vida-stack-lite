@@ -107,13 +107,36 @@ function clearAssertion(): void {
   }
 }
 
+function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: object | null =
+    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    current =
+      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+  }
+
+  return undefined;
+}
+
 function matcherTree(value: unknown): unknown {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return value;
   const target = value;
 
   return new Proxy(target, {
     get(current, key) {
-      const member: unknown = Reflect.get(current, key, current);
+      const member: unknown = readProperty(current, key, current);
 
       if (!isCallable(member)) return matcherTree(member);
 
@@ -156,7 +179,7 @@ function callAssertion(
   consumesThrownError = false,
 ): unknown {
   try {
-    const result: unknown = Reflect.apply(target, receiver, args);
+    const result: unknown = target.call(receiver, ...args);
 
     if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
       return Promise.resolve(result)
@@ -185,7 +208,7 @@ function assertionTree(value: unknown) {
   const target = value;
 
   const assertionMember = (key: PropertyKey) => {
-    const member: unknown = Reflect.get(target, key, target);
+    const member: unknown = readProperty(target, key, target);
 
     if (isCallable(member)) {
       const consumesThrownError = key === 'throws' || key === 'rejects';
@@ -220,7 +243,14 @@ const assert = assertionTree(assertStrict);
 
 const expect = new Proxy(bunExpect, {
   apply(target, thisArg, args) {
-    return matcherTree(Reflect.apply(target, thisArg, args));
+    const callableTarget: unknown = target;
+    const callArguments: unknown = args;
+    const capturedThisArgument: unknown = thisArg;
+
+    if (!isCallable(callableTarget) || !isUnknownArray(callArguments))
+      throw new Error('Mutation expect target is not callable.');
+
+    return matcherTree(callableTarget.call(capturedThisArgument, ...callArguments));
   },
   get(target, key) {
     if (key === 'extend')
@@ -228,12 +258,12 @@ const expect = new Proxy(bunExpect, {
         throw new Error('Mutation body adapter does not support expect.extend.');
       };
 
-    const member: unknown = Reflect.get(target, key, target);
+    const member: unknown = readProperty(target, key, target);
 
     if (!isCallable(member)) return member;
 
     const callStatic = (...args: unknown[]): unknown => {
-      const result: unknown = Reflect.apply(member, target, args);
+      const result: unknown = member.call(target, ...args);
 
       return result;
     };
@@ -541,17 +571,19 @@ function registrationProxy(
   return new Proxy(target, {
     apply(fn, thisArg, args) {
       const registration = eachFactory ? makeEachRegistration(eachFactory) : { target: fn, input: undefined };
+      const registrationTarget: unknown = registration.target;
 
-      const result: unknown = Reflect.apply(
-        registration.target,
+      if (!isCallable(registrationTarget)) throw new Error('Mutation registration target is not callable.');
+
+      const result: unknown = registrationTarget.call(
         thisArg,
-        registerArgs(args, bodies, expectedFailure, eachArgumentCount, registration.input),
+        ...registerArgs(args, bodies, expectedFailure, eachArgumentCount, registration.input),
       );
 
       return result;
     },
     get(fn, key) {
-      const member: unknown = Reflect.get(fn, key, fn);
+      const member: unknown = readProperty(fn, key, fn);
 
       if (key === 'each' && isCallable(member)) {
         const each = (...args: unknown[]) => {
@@ -559,12 +591,12 @@ function registrationProxy(
             return mutationCoverage.unsupported('Mutation per-test capture does not support describe.each.');
 
           if (!bodies) {
-            const registrar: unknown = Reflect.apply(member, fn, args);
+            const registrar: unknown = member.call(fn, ...args);
 
             return registrationProxy(registrar, bodies);
           }
 
-          const registrar: unknown = Reflect.apply(member, fn, args);
+          const registrar: unknown = member.call(fn, ...args);
 
           return registrationProxy(registrar, bodies, expectedFailure, tableArgumentCount(args), {
             method: member,
@@ -584,17 +616,16 @@ function registrationProxy(
           const registration = eachFactory ? makeEachRegistration(eachFactory) : { target: fn, input: undefined };
 
           const registrationMember: unknown = eachFactory
-            ? Reflect.get(registration.target, key, registration.target)
+            ? readProperty(registration.target, key, registration.target)
             : member;
 
           if (!isCallable(registrationMember)) return registrationMember;
 
-          const result: unknown = Reflect.apply(
-            registrationMember,
+          const result: unknown = registrationMember.call(
             registration.target,
-            bodies
+            ...(bodies
               ? registerArgs(args, true, expectedFailure || failingMethod, eachArgumentCount, registration.input)
-              : args,
+              : args),
           );
 
           return typeof result === 'function'
@@ -635,7 +666,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 function makeEachRegistration(factory: EachFactory): { target: Callable; input: BoundEachInput } {
   const instrumented = instrumentEachTable(factory.args);
   const input = bindEachInput(instrumented.input);
-  const value: unknown = Reflect.apply(factory.method, factory.receiver, instrumented.args);
+  const value: unknown = factory.method.call(factory.receiver, ...instrumented.args);
 
   if (!isCallable(value)) throw new Error('Mutation body adapter requires Bun test.each to return a registrar.');
 
@@ -643,7 +674,7 @@ function makeEachRegistration(factory: EachFactory): { target: Callable; input: 
 }
 
 function lifecycle(register: unknown, name: string): unknown {
-  if (typeof register !== 'function') throw new Error(`Bun lifecycle hook ${name} is unavailable.`);
+  if (!isCallable(register)) throw new Error(`Bun lifecycle hook ${name} is unavailable.`);
 
   const registerLifecycle = (...args: unknown[]) => {
     const next = [...args];
@@ -661,7 +692,7 @@ function lifecycle(register: unknown, name: string): unknown {
       next[callbackIndex] = withHook(callback, name, id);
     }
 
-    const result: unknown = Reflect.apply(register, undefined, next);
+    const result: unknown = register.call(undefined, ...next);
 
     return result;
   };

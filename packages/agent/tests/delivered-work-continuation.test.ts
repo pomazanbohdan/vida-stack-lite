@@ -85,12 +85,22 @@ function requireFixtureValue<T>(value: T | null | undefined, label: string): T {
   return value;
 }
 
+function isDatabaseClose(value: unknown): value is Database['close'] {
+  return typeof value === 'function';
+}
+
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUnknownBoundary(
   target: (...arguments_: never[]) => unknown,
   thisArgument: unknown,
   argumentsList: readonly unknown[],
 ): unknown {
-  const result: unknown = Reflect.apply(target, thisArgument, [...argumentsList]);
+  if (!isUnknownFunction(target)) throw new TypeError('target is not callable');
+
+  const result: unknown = target.call(thisArgument, ...argumentsList);
 
   return result;
 }
@@ -3059,7 +3069,7 @@ const timedAsync=async(phase,run)=>{const started=traceEnabled?performance.now()
 if(traceEnabled){
 let profileOne;
 if(process.env.VIDA_FRONTIER_CPU_PROFILE_PATH){const {profile}=await import('bun:jsc');let sampled=false;profileOne=(label,call)=>{if(label!=='host.assertSessionProducerCurrent'||sampled)return call();sampled=true;let result;const report=profile(()=>{result=call()},1000);fs.writeFileSync(process.env.VIDA_FRONTIER_CPU_PROFILE_PATH,JSON.stringify(report),{flag:'wx'});return result}};
-const traceMethod=(owner,name,label,asyncResult=false)=>{const original=owner[name];if(typeof original!=='function')throw Error('Fixture trace method is missing: '+label);owner[name]=function(...args){const call=()=>Reflect.apply(original,this,args);return asyncResult?timedAsync(label,call):timed(label,()=>profileOne?profileOne(label,call):call())}};
+const traceMethod=(owner,name,label,asyncResult=false)=>{const original=owner[name];if(typeof original!=='function')throw Error('Fixture trace method is missing: '+label);owner[name]=function(...args){const call=()=>original.call(this,...args);return asyncResult?timedAsync(label,call):timed(label,()=>profileOne?profileOne(label,call):call())}};
 for(const name of ['readDeliveredWorkContinuationReceipt','readFailedPrewriterRecoveryReceipt','readQualifiedRuntimeCodeContinuations','readHostStateSnapshot','assertSessionProducerCurrent','settleSessionProducer'])traceMethod(HostStateStore.prototype,name,'host.'+name);
 for(const name of ['beginSessionProducer','syncFromSessionProducer','resume'])traceMethod(MastraSessionLedger.prototype,name,'ledger.'+name);
 traceMethod(MastraSessionBridge.prototype,'snapshot','bridge.inner-snapshot',true);
@@ -3804,9 +3814,9 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
   ];
 
   const closeError = new Error('injected delivered-work repair close failure');
-  const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+  const originalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('SQLite close method is unavailable');
+  if (!isDatabaseClose(originalClose)) throw new Error('SQLite close method is unavailable');
   let closeFaultInjected = false;
 
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
@@ -3815,7 +3825,7 @@ test('public delivered-work repair preserves a plan-read failure when admitted d
       throw closeError;
     }
 
-    Reflect.apply(originalClose, this, [force]);
+    originalClose.call(this, force);
   });
 
   let assertionFailed = false;
@@ -3889,9 +3899,9 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
   const planBytes = readFileSync(planPath);
   const hostBefore = f.store.readHostStateSnapshot(f.identity);
   const closeError = new Error('injected qualified continuation close failure');
-  const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+  const originalClose: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
 
-  if (typeof originalClose !== 'function') throw new Error('SQLite close method is unavailable');
+  if (!isDatabaseClose(originalClose)) throw new Error('SQLite close method is unavailable');
   let closeFaultInjected = false;
 
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
@@ -3900,7 +3910,7 @@ test('qualified runtime continuation preserves malformed plan and admitted-close
       throw closeError;
     }
 
-    Reflect.apply(originalClose, this, [force]);
+    originalClose.call(this, force);
   });
 
   let assertionFailed = false;

@@ -18,7 +18,7 @@ await mock.module('node:fs', () => ({
   ...actualFs,
   readSync(...args: Parameters<typeof fs.readSync>): number {
     const fd = args[0];
-    const rawCount: unknown = Reflect.apply(actualFs.readSync, actualFs, args);
+    const rawCount: unknown = actualFs.readSync(...args);
 
     if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
     const count = rawCount;

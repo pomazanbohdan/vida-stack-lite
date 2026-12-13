@@ -135,7 +135,12 @@ test('caught error property reading propagates getter and proxy failures by iden
 test('caught error TS helper is included in the actual package and standalone discovery', () => {
   const manifest: unknown = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   expect(manifest).toHaveProperty('files');
-  const files: unknown = Reflect.get(Object(manifest), 'files');
+
+  const files: unknown =
+    typeof manifest === 'object' && manifest !== null
+      ? Object.getOwnPropertyDescriptor(manifest, 'files')?.value
+      : undefined;
+
   expect(files).toContain('bin/cli-error-properties.ts');
   expect(files).not.toContain('bin/cli-error-properties.mjs');
   expect(standaloneDiscoveryFiles).toContain('bin/cli-error-properties.ts');

@@ -1007,7 +1007,7 @@ localWorkItemTest(
     const rejectedSchema = z.strictObject({ status: z.literal('rejected'), reason: z.string() });
 
     const invoke = async (binding: LocalWorkItemBinding, request: unknown) => {
-      const outcome: unknown = await Reflect.apply(createLocalWorkItem, undefined, [binding, request]);
+      const outcome: unknown = await createLocalWorkItem.call(undefined, binding, request);
 
       return rejectedSchema.parse(outcome);
     };
@@ -1016,10 +1016,11 @@ localWorkItemTest(
       (await invoke(fixture.binding, { operation_id: '', type_code: 'TASK', title: 'Invalid operation' })).reason,
     ).toContain('operation_id');
 
-    const invalidCode: unknown = await Reflect.apply(createLocalWorkItem, undefined, [
-      fixture.binding,
-      { operation_id: 'c20-unsupported-code', type_code: 'NOPE', title: 'Unsupported code' },
-    ]);
+    const invalidCode: unknown = await createLocalWorkItem.call(undefined, fixture.binding, {
+      operation_id: 'c20-unsupported-code',
+      type_code: 'NOPE',
+      title: 'Unsupported code',
+    });
 
     expect(rejectedSchema.parse(invalidCode).reason).toContain('type_code');
     expect(

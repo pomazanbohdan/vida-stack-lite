@@ -12,6 +12,29 @@ import {
   runtimeBindingNames,
 } from '../bin/runtime-import-bindings.ts';
 
+function readProperty(target: unknown, property: PropertyKey, receiver: unknown): unknown {
+  let current: object | null =
+    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, property);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(current);
+
+    current =
+      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+  }
+
+  return undefined;
+}
+
 test('module URL shape preserves parsed node identity and exact literal spelling', () => {
   const node = parser.parseExpression("new URL('../file%20name.json?raw#fragment', import.meta.url)", {
     sourceType: 'module',
@@ -163,7 +186,7 @@ test('admitted import scan reads direct module declarations once per parsed invo
       const body = new Proxy(tree.program.body, {
         get(target, property, receiver) {
           if (property === Symbol.iterator || property === 'some') directModuleBodyScans += 1;
-          const value: unknown = Reflect.get(target, property, receiver);
+          const value: unknown = readProperty(target, property, receiver);
 
           return value;
         },

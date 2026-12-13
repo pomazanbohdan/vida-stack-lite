@@ -317,10 +317,16 @@ function fixtureJSONRecord(text: string, message: string): Record<string, unknow
   return value;
 }
 
-function invokeFixtureFunction(target: unknown, receiver: unknown, args: unknown[]): unknown {
-  if (typeof target !== 'function') throw new Error('fixture call target is not callable');
+type FixtureCallable = (this: unknown, ...args: unknown[]) => unknown;
 
-  const result: unknown = Reflect.apply(target, receiver, args);
+function isFixtureCallable(value: unknown): value is FixtureCallable {
+  return typeof value === 'function';
+}
+
+function invokeFixtureFunction(target: unknown, receiver: unknown, args: unknown[]): unknown {
+  if (!isFixtureCallable(target)) throw new Error('fixture call target is not callable');
+
+  const result: unknown = target.call(receiver, ...args);
 
   return result;
 }
@@ -1304,14 +1310,14 @@ test('packed source verification rejects a missing or non-file manifest and chan
 });
 
 function isCommandReceipt(value: unknown): value is CommandReceipt {
-  if (typeof value !== 'object' || value === null) return false;
-  const command: unknown = Reflect.get(value, 'command');
-  const args: unknown = Reflect.get(value, 'args');
-  const elapsedMs: unknown = Reflect.get(value, 'elapsed_ms');
-  const stdout: unknown = Reflect.get(value, 'stdout');
-  const stderr: unknown = Reflect.get(value, 'stderr');
-  const code: unknown = Reflect.get(value, 'code');
-  const signal: unknown = Reflect.get(value, 'signal');
+  if (!isFixtureRecord(value)) return false;
+  const command: unknown = value.command;
+  const args: unknown = value.args;
+  const elapsedMs: unknown = value.elapsed_ms;
+  const stdout: unknown = value.stdout;
+  const stderr: unknown = value.stderr;
+  const code: unknown = value.code;
+  const signal: unknown = value.signal;
 
   return (
     typeof command === 'string' &&
@@ -4845,7 +4851,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
       const ownerValue: unknown = await import(pathToFileURL(path.join(root, 'tooling/agent/release-local.ts')).href);
 
       if (!isFixtureRecord(ownerValue)) throw new Error('fixture release owner module is malformed');
-      const ownerMain: unknown = Reflect.get(ownerValue, 'main');
+      const ownerMain: unknown = ownerValue.main;
 
       if (typeof ownerMain !== 'function') throw new Error('fixture release owner has no main entrypoint');
 
@@ -10188,7 +10194,9 @@ async function formationPairCase(
       assert.deepEqual(deniedJournal, beforeDeniedInstall);
       const denied: unknown = JSON.parse(deniedJournal.toString('utf8'));
       assert.ok(typeof denied === 'object' && denied !== null && !Array.isArray(denied));
-      assert.notEqual(Reflect.get(denied, 'install_started'), true);
+
+      if (!isFixtureRecord(denied)) throw new Error('denied release journal must be an object');
+      assert.notEqual(denied.install_started, true);
       assert.equal(existsSync(path.join(value.root, '.agent/work/agent-local-release/successful.json')), false);
       write(value.root, '.tmp/denied-native-install.json', deniedJournal);
       write(value.root, releaseFolder + '/release.json', beforeDeniedInstall);

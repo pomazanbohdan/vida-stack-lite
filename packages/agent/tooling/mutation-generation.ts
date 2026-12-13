@@ -45,15 +45,100 @@ export async function installedStrykerCli(root: string): Promise<string> {
   return cli;
 }
 
-type Instrumenter = {
-  instrument(
-    files: readonly { name: string; content: string; mutate: true }[],
-    options: { plugins: null; ignorers: []; excludedMutations: [] },
-  ): Promise<{
-    files: readonly { name: string; content: string }[];
-    mutants: readonly Mutant[];
-  }>;
-};
+type GeneratedFile = { name: string; content: string };
+
+type GeneratedOutput = { files: GeneratedFile[]; mutants: Mutant[] };
+
+function mutationPosition(value: unknown): Mutant['location']['start'] {
+  if (
+    !isRecord(value) ||
+    typeof value.line !== 'number' ||
+    !Number.isSafeInteger(value.line) ||
+    value.line < 0 ||
+    typeof value.column !== 'number' ||
+    !Number.isSafeInteger(value.column) ||
+    value.column < 0
+  )
+    throw new Error('Mutation instrumenter returned an invalid position.');
+
+  return { line: value.line, column: value.column };
+}
+
+function mutationLocation(value: unknown): Mutant['location'] {
+  if (!isRecord(value)) throw new Error('Mutation instrumenter returned an invalid location.');
+
+  return {
+    start: mutationPosition(value.start),
+    end: mutationPosition(value.end),
+  };
+}
+
+function mutationStatus(value: unknown): Mutant['status'] {
+  switch (value) {
+    case undefined:
+      return undefined;
+    case 'Killed':
+    case 'Survived':
+    case 'NoCoverage':
+    case 'CompileError':
+    case 'RuntimeError':
+    case 'Timeout':
+    case 'Ignored':
+    case 'Pending':
+      return value;
+    default:
+      throw new Error('Mutation instrumenter returned an invalid status.');
+  }
+}
+
+function parseGeneratedMutants(value: unknown): Mutant[] {
+  if (!Array.isArray(value)) throw new Error('Mutation instrumenter returned an invalid mutant list.');
+
+  return value.map((entry: unknown) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== 'string' ||
+      typeof entry.fileName !== 'string' ||
+      typeof entry.mutatorName !== 'string' ||
+      typeof entry.replacement !== 'string'
+    )
+      throw new Error('Mutation instrumenter returned an invalid mutant.');
+    const status = mutationStatus(entry.status);
+
+    const mutant: Mutant = {
+      id: entry.id,
+      fileName: entry.fileName,
+      location: mutationLocation(entry.location),
+      mutatorName: entry.mutatorName,
+      replacement: entry.replacement,
+    };
+
+    return status === undefined ? mutant : { ...mutant, status };
+  });
+}
+
+function parseGeneratedFiles(value: unknown): GeneratedFile[] {
+  if (!Array.isArray(value)) throw new Error('Mutation instrumenter returned an invalid file list.');
+
+  return value.map((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.name !== 'string' || typeof entry.content !== 'string')
+      throw new Error('Mutation instrumenter returned an invalid file.');
+
+    return { name: entry.name, content: entry.content };
+  });
+}
+
+type InstrumentMethod = (this: unknown, ...args: unknown[]) => Promise<unknown>;
+
+function isInstrumentMethod(value: unknown): value is InstrumentMethod {
+  return typeof value === 'function';
+}
+
+function parseGeneratedOutput(value: unknown): GeneratedOutput {
+  if (!isRecord(value)) throw new Error('Mutation instrumenter returned an invalid result.');
+
+  return { files: parseGeneratedFiles(value.files), mutants: parseGeneratedMutants(value.mutants) };
+}
 
 /** Attribute consumption of an instrumented immutable string without reloading its module. */
 function trackModuleConstantReads(content: string, file: string, mutantIds: ReadonlySet<string>): string {
@@ -200,8 +285,20 @@ export async function generateMutationImage(
     isFatalEnabled: disabled,
   };
 
-  const instrumenter = Reflect.construct(loaded.Instrumenter, [logger]) as Instrumenter;
-  const generated = await instrumenter.instrument(files, { plugins: null, ignorers: [], excludedMutations: [] });
+  const instrumenter: unknown = Reflect.construct(loaded.Instrumenter, [logger]);
+
+  if (!isRecord(instrumenter)) throw new Error('Public mutation instrumenter instance is invalid.');
+  const instrument: unknown = instrumenter.instrument;
+
+  if (!isInstrumentMethod(instrument)) throw new Error('Public mutation instrumenter has no instrument method.');
+
+  const generatedValue: unknown = await instrument.call(instrumenter, files, {
+    plugins: null,
+    ignorers: [],
+    excludedMutations: [],
+  });
+
+  const generated = parseGeneratedOutput(generatedValue);
 
   if (warnings.length || sha256(await readFile(entry)) !== entryHash)
     throw new Error('Mutation generation warnings or instrumenter drift prevent admission.');

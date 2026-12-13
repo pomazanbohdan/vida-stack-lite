@@ -519,6 +519,12 @@ function isCliChildLaunch(value: unknown): value is CliChildLaunch {
   );
 }
 
+type SpawnSyncCallable = (this: unknown, ...args: unknown[]) => SpawnSyncReturns<string | Buffer>;
+
+function isSpawnSyncCallable(value: unknown): value is SpawnSyncCallable {
+  return typeof value === 'function';
+}
+
 function isSpawnSyncResult(value: unknown): value is SpawnSyncReturns<string | Buffer> {
   return isRecord(value) && 'status' in value && 'output' in value && Array.isArray(value.output);
 }
@@ -1330,7 +1336,8 @@ export function createCliCoverageObserver(
           throw new Error('Armed prepared CLI launch has a foreign command or argv.');
         }
 
-        const applied: unknown = Reflect.apply(otherSpawn, actual, call);
+        if (!isSpawnSyncCallable(otherSpawn)) throw new Error('Foreign CLI spawn is not callable.');
+        const applied: unknown = otherSpawn.call(actual, ...call);
 
         if (!isSpawnSyncResult(applied)) throw new Error('Foreign CLI spawn did not return a spawn result.');
 
@@ -1470,11 +1477,13 @@ export function createCliCoverageObserver(
       let result: SpawnSyncReturns<string | Buffer>;
 
       try {
-        const applied: unknown = Reflect.apply(original, actual, [
-          command,
-          launch.effective_argv,
-          { ...options, encoding: launch.capture_encoding, env },
-        ]);
+        if (!isSpawnSyncCallable(original)) throw new Error('CLI spawn is not callable.');
+
+        const applied: unknown = original.call(actual, command, launch.effective_argv, {
+          ...options,
+          encoding: launch.capture_encoding,
+          env,
+        });
 
         if (!isSpawnSyncResult(applied)) throw new Error('CLI spawn did not return a spawn result.');
         result = applied;

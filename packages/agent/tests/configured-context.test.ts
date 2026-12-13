@@ -348,7 +348,7 @@ describe('configured local context', () => {
       expect(cause).toBeInstanceOf(Error);
 
       if (!(cause instanceof Error)) throw Error('Expected the original filesystem cause');
-      expect(Reflect.get(cause, 'code')).toBe('ENOENT');
+      expect(Object.getOwnPropertyDescriptor(cause, 'code')?.value).toBe('ENOENT');
     },
   );
 
