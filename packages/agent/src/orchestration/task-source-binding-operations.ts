@@ -8,6 +8,7 @@ import { closeWorkspaceDatabaseWithAdmission } from '../config/storage-read-admi
 import { withWorkspaceDatabaseClose, withWorkspaceDatabaseCloseAsync } from '../config/workspace-database-raw.js';
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 import {
   HostStateStore,
@@ -103,10 +104,6 @@ function requireOperation(condition: boolean, message: string): asserts conditio
 
     throw error;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isStateVersion(value: unknown): value is StateVersion {

@@ -1,4 +1,5 @@
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 import { createHash } from 'node:crypto';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { TrustedProjectIdentity } from '../contracts/public-ingress.js';
@@ -106,10 +107,6 @@ function same(left: unknown, right: unknown): boolean {
 
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function workIdentity(work: NonNullable<HostStateSnapshot['work']>): WorkIdentity {

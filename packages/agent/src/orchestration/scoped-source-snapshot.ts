@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { assertCanonicalJsonValue, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
+import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import type { HostStateSnapshot, HostStateStore, WorkIdentity } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
@@ -207,10 +208,6 @@ export interface ScopedSourceChange {
   readonly kind: 'changed' | 'appeared' | 'disappeared';
   readonly before: ScopedSourceEntry;
   readonly after: ScopedSourceEntry;
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {

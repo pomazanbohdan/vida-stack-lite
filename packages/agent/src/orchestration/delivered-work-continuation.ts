@@ -1,6 +1,7 @@
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
 import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
 import {
   assertLoadedRuntimeConfig,
   runtimeConfigDigest,
@@ -302,10 +303,6 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
     !Array.isArray(value) &&
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
   );
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 type CanonicalContinuationJson =

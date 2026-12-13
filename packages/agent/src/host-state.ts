@@ -7,6 +7,7 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
+import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
 import {
@@ -1706,10 +1707,6 @@ export interface MaintenanceReleaseVerifier {
   ) => MaintenanceReleaseAuthorization | null | Promise<MaintenanceReleaseAuthorization | null>;
   /** Trusted operation owner; called synchronously on this connection inside acquisition's immediate transaction. */
   readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isKeyedObject(value: unknown): value is Record<string, unknown> {

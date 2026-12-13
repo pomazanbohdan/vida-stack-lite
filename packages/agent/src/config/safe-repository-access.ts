@@ -32,6 +32,7 @@ import {
   fsSafePackageManifest,
   fsSafePackageTreeSha256ByNativeTarget,
 } from './fs-safe-attestation.js';
+import { isRecord as isRecordValue } from '../contracts/forward-controller-values.js';
 
 type LinuxNativeBinding = {
   readonly cloneFileExclusive: (sourceFd: number, targetRootFd: number, targetRelPath: string) => number;
@@ -123,10 +124,6 @@ const reject = (condition: unknown, message: string): void =>
     () => fail(message),
     () => undefined,
   );
-
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function errnoCode(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
