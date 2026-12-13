@@ -415,7 +415,7 @@ function parseTransition(bytes: Uint8Array): TransitionOperation {
 const sha = (bytes: Uint8Array): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
-const seal = (value: Record<string, unknown>): Record<string, unknown> => {
+const seal = (value: Record<string, unknown>) => {
   const { operation_digest: _digest, ...body } = value;
 
   return { ...body, operation_digest: canonicalJsonDigest(body) };

@@ -56,7 +56,7 @@ export function observeMutationCliSubprocess(
   { executable, argv, options }: CliInvocation,
   directory: string,
   mutantId: string,
-): { result: SpawnSyncReturns<string>; hitCount: number } {
+) {
   const env = options.env ?? process.env;
 
   if (

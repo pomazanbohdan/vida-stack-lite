@@ -396,7 +396,7 @@ function defaultTimeoutCleanup(pid: number, timeout = 30_000): CleanupResult | u
   return undefined; // A sent signal is not observed process-tree termination.
 }
 
-function executionCeiling(env: NodeJS.ProcessEnv): { duration: number; expiry: number } {
+function executionCeiling(env: NodeJS.ProcessEnv) {
   const duration = env.VIDA_PINNED_COMMAND_BUDGET_MS;
   const expiry = env.VIDA_PINNED_COMMAND_DEADLINE_MS;
 
@@ -866,10 +866,7 @@ function coverageReviewClockPolicy(maximum: number, environment: NodeJS.ProcessE
   };
 }
 
-function coverageIterationBudget(
-  args: readonly string[],
-  options: BunOptions,
-): { maximum: number; budget: ExecutionBudget | undefined; reviewPolicy?: CoverageReviewClockPolicy | undefined } {
+function coverageIterationBudget(args: readonly string[], options: BunOptions) {
   const mode = coverageInvocationMode(args, options.root ?? bundleRoot, options.cwd ?? process.cwd());
   const isCoverageEntry = mode !== undefined;
   const requestedMaximum = options.timeoutMs === undefined ? Infinity : options.timeoutMs;

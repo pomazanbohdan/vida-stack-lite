@@ -115,7 +115,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
   const sourceRevision = 'source-1';
   const scopeId = 'scope-1';
 
-  const scope: unknown = {
+  const scope = {
     schema: 'ImplementationScope/v1',
     scope_id: scopeId,
     work_id: workId,
@@ -135,7 +135,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     },
   ];
 
-  const acceptance: unknown = {
+  const acceptance = {
     schema: 'AcceptanceManifest/v1',
     scope: scopeId,
     source_revision: sourceRevision,

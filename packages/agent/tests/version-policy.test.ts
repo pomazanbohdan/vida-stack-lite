@@ -51,6 +51,104 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+interface WorkflowStep {
+  id?: string;
+  name?: string;
+  run?: string;
+  env?: Record<string, string>;
+  with?: Record<string, string>;
+}
+
+interface WorkflowJob {
+  if?: string;
+  env?: Record<string, string>;
+  steps: WorkflowStep[];
+}
+
+interface WorkflowFile {
+  env: Record<string, string>;
+  jobs: Record<string, WorkflowJob>;
+}
+
+function yamlRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error('workflow YAML shape is invalid');
+
+  return value;
+}
+
+function yamlStringRecord(value: unknown) {
+  const record = yamlRecord(value);
+  const result: Record<string, string> = {};
+
+  for (const [key, entry] of Object.entries(record)) {
+    if (typeof entry === 'string') result[key] = entry;
+  }
+
+  return result;
+}
+
+function yamlOptionalString(record: Record<string, unknown>, key: string): string | undefined {
+  const value: unknown = record[key];
+
+  if (value === undefined) return undefined;
+
+  if (typeof value !== 'string') throw new Error('workflow YAML shape is invalid');
+
+  return value;
+}
+
+function yamlOptionalStringRecord(record: Record<string, unknown>, key: string): Record<string, string> | undefined {
+  const value: unknown = record[key];
+
+  if (value === undefined) return undefined;
+
+  return yamlStringRecord(value);
+}
+
+function parseWorkflowStep(value: unknown): WorkflowStep {
+  const record = yamlRecord(value);
+  const step: WorkflowStep = {};
+  const id = yamlOptionalString(record, 'id');
+  const name = yamlOptionalString(record, 'name');
+  const run = yamlOptionalString(record, 'run');
+  const env = yamlOptionalStringRecord(record, 'env');
+  const withRecord = yamlOptionalStringRecord(record, 'with');
+
+  if (id !== undefined) step.id = id;
+
+  if (name !== undefined) step.name = name;
+
+  if (run !== undefined) step.run = run;
+
+  if (env !== undefined) step.env = env;
+
+  if (withRecord !== undefined) step.with = withRecord;
+
+  return step;
+}
+
+function parseWorkflow(value: unknown): WorkflowFile {
+  const root = yamlRecord(value);
+  const jobsRecord = yamlRecord(root.jobs);
+  const jobs: Record<string, WorkflowJob> = {};
+
+  for (const [name, rawJob] of Object.entries(jobsRecord)) {
+    const jobRecord = yamlRecord(rawJob);
+
+    if (!Array.isArray(jobRecord.steps)) throw new Error('workflow YAML shape is invalid');
+    const job: WorkflowJob = { steps: jobRecord.steps.map((step) => parseWorkflowStep(step)) };
+    const condition = yamlOptionalString(jobRecord, 'if');
+    const env = yamlOptionalStringRecord(jobRecord, 'env');
+
+    if (condition !== undefined) job.if = condition;
+
+    if (env !== undefined) job.env = env;
+    jobs[name] = job;
+  }
+
+  return { env: yamlStringRecord(root.env), jobs };
+}
+
 const digest = (value: string | Uint8Array): string => new Bun.CryptoHasher('sha256').update(value).digest('hex');
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
@@ -63,25 +161,9 @@ function writeFixture(root: string, relative: string, value: unknown): void {
 test('native delivery isolates tracked Source and binds reuse to the exact package dependency cache', () => {
   const sourceRoot = path.resolve(here, '../../..');
 
-  const workflow = Bun.YAML.parse(
-    readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8'),
-  ) as {
-    env: Record<string, string>;
-    jobs: Record<
-      string,
-      {
-        if: string;
-        env?: Record<string, string>;
-        steps: Array<{
-          id?: string;
-          name?: string;
-          with?: Record<string, string>;
-          env?: Record<string, string>;
-          run?: string;
-        }>;
-      }
-    >;
-  };
+  const workflow = parseWorkflow(
+    Bun.YAML.parse(readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8')),
+  );
 
   for (const stem of ['tooling/agent/release-assurance', 'tooling/agent/controllers/forward-review-proof']) {
     assert.ok(lstatSync(path.join(sourceRoot, stem + '.ts')).isFile());
@@ -104,12 +186,12 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
 
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (name === 'external-linux-install') {
-      assert.match(job.if, /needs\.publish\.result == 'success'/);
+      assert.match(job.if!, /needs\.publish\.result == 'success'/);
       continue;
     }
 
-    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ENABLED == 'false'/);
-    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ADMISSION != ''/);
+    assert.match(job.if!, /vars\.VIDA_NATIVE_CI_ENABLED == 'false'/);
+    assert.match(job.if!, /vars\.VIDA_NATIVE_CI_ADMISSION != ''/);
     const selection = job.steps.find((step) => step.name === 'selected-source')?.run ?? '';
     const approval = selection.indexOf("throw 'Dispatch approval differs'");
     assert.ok(approval >= 0 && approval < selection.indexOf('Out-File'));

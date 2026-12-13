@@ -35,10 +35,7 @@ function namedRuntimeDeclarationBinding(node: Node): string | null {
   return 'id' in node && node.id?.type === 'Identifier' ? node.id.name : null;
 }
 
-function valueImportBindings(node: ImportDeclaration): {
-  valueBindings: string[];
-  namedImports: ModuleValueImportBinding[];
-} {
+function valueImportBindings(node: ImportDeclaration) {
   const valueBindings: string[] = [];
   const namedImports: ModuleValueImportBinding[] = [];
 

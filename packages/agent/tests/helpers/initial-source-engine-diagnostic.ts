@@ -57,7 +57,7 @@ export function captureInitialSourceEngineDiagnostic(input: {
   if (!path.isAbsolute(outputFile) || relativeOutput.startsWith('..') || path.isAbsolute(relativeOutput))
     throw new Error('initial-source diagnostic output must be an absolute path under .tmp');
   const database = new Database(sessionBridgeDatabasePath(repositoryRoot, config), { readonly: true, create: false });
-  let receipt: unknown;
+  let receipt;
 
   try {
     const row = database

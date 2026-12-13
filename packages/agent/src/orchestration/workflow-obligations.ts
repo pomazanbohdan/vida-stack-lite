@@ -299,10 +299,7 @@ function stageIndex(stages: readonly WorkflowObligationStage[]): ReadonlyMap<str
   return byId;
 }
 
-function dependencyMaps(stages: readonly WorkflowObligationStage[]): {
-  dependencies: Map<string, Set<string>>;
-  dependents: Map<string, Set<string>>;
-} {
+function dependencyMaps(stages: readonly WorkflowObligationStage[]) {
   const dependencies = new Map(stages.map((stage) => [stage.id, new Set(stage.required_after)]));
   const dependents = new Map(stages.map((stage) => [stage.id, new Set<string>()]));
 

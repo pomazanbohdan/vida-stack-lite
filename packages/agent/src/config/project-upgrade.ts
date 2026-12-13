@@ -446,7 +446,7 @@ function readOperation(
   access: SafeRepositoryAccess,
   operationId: string,
   journalPath = PROJECT_UPGRADE_OPERATION_PATH,
-): { bytes: string; operation: ProjectUpgradeOperation } {
+) {
   const bytes = image(access, journalPath);
   requireUpgrade(bytes !== null && Buffer.byteLength(bytes) <= byteLimit, 'frozen operation is missing or oversized');
   const value: unknown = JSON.parse(bytes);

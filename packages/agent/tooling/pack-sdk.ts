@@ -77,7 +77,7 @@ function stringArray(value: unknown, label: string): string[] {
   return result;
 }
 
-function stringRecord(value: unknown, label: string): Record<string, string> {
+function stringRecord(value: unknown, label: string) {
   const input = record(value, label);
   const result: Record<string, string> = {};
 
@@ -186,7 +186,7 @@ function firstBunPackEntry(entries: BunPackEntry[]): BunPackEntry {
   return entry;
 }
 
-function sdkPackArguments(args: string[]): { root: string; destination: string } {
+function sdkPackArguments(args: string[]) {
   if (args.length !== 5 || args[0] !== '--pack' || args[1] !== '--root' || args[3] !== '--destination')
     throw new Error('Usage: pack-sdk.ts --verify | --pack --root ABS --destination ABS');
   const root = args[2];
@@ -229,7 +229,7 @@ function nodeEngineVersion(specification: string): void {
   );
 }
 
-export function sdkCompatibilityManifest(input: { root: string }): { value: PackageManifest; bytes: Buffer } {
+export function sdkCompatibilityManifest(input: { root: string }) {
   const { root } = input;
   absoluteRoot(root);
   const value = manifestAt(root);
@@ -292,7 +292,7 @@ function run(command: string, args: string[], root: string, env: NodeJS.ProcessE
   return result.stdout;
 }
 
-function tools(root: string): { bun: string; env: NodeJS.ProcessEnv } {
+function tools(root: string) {
   const bun = resolvePinnedBun({ root });
 
   return { bun, env: pinnedEnvironment(bun, process.env, root) };

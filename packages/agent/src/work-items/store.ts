@@ -328,15 +328,7 @@ async function replace(access: SafeRepositoryAccess, target: string, before: str
   await access.replaceAtomicAsync(target, hash(before), after, 'local work item store');
 }
 
-function validateBinding(
-  input: LocalWorkItemBinding,
-  access = input.access,
-): {
-  binding: LocalWorkItemBinding;
-  owner: Owner;
-  ownerHash: string;
-  p: ReturnType<typeof paths>;
-} {
+function validateBinding(input: LocalWorkItemBinding, access = input.access) {
   access.assertAvailable();
 
   if (!access.repository_root) throw new TypeError('safe repository access has no captured root');

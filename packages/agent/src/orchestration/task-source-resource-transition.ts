@@ -330,10 +330,7 @@ function issuanceTicket(
   input: CheckedTransitionInput,
   request: TaskSourceBindingRequest,
   requested: readonly string[],
-): {
-  readonly ticket: CoordinationTicket & { readonly status: 'queued' | 'active' };
-  readonly predecessor: CoordinationTicket;
-} {
+) {
   const id = `task-source-ticket:${request.work_id}:${request.attempt}:${request.operation_id}`;
 
   const predecessor = uniqueTicket(input.before.ledger.tickets, input.before.work.lease?.ticket_id),
@@ -383,7 +380,7 @@ function validateLivePair(
   requested: readonly string[],
   ticket: CoordinationTicket,
   additions: readonly string[],
-): { readonly successor_work_version: StateVersion; readonly successor_ledger_version: StateVersion } {
+) {
   const { work, ledger } = input.before,
     afterWorkVersion = workVersion(input.nextWork),
     afterLedgerVersion = ledgerVersion(input.nextLedger),

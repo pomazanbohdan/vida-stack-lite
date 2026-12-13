@@ -59,7 +59,7 @@ function operation(
   planOverrides: Record<string, unknown> = {},
   operationOverrides: Record<string, unknown> = {},
 ): Record<string, unknown> & { plan: Record<string, unknown> } {
-  const plan: Record<string, unknown> = {
+  const plan = {
     operation_id: 'rebind-1',
     actor: 'test actor',
     instruction_ref: 'test instruction',

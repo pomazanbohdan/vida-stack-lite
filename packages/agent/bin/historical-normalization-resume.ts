@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../src/host-state.ts';
+import type { HostStateSnapshot, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { ObservedResearchRecordPlan } from '../src/research-decision.ts';
 
 const OPERATION = 'historical-normalization-resume';
@@ -63,8 +63,8 @@ function requireRecord(value: unknown, label: string): asserts value is Record<s
   if (!value || Array.isArray(value) || typeof value !== 'object') fail(`${label} must be an object`);
 }
 
-/** @param {unknown} value */
-function repositoryRelative(value: unknown): value is string {
+/** @param {string} value */
+function repositoryRelative(value: string): value is string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
@@ -139,7 +139,7 @@ function validateInspection(
 }
 
 /** @param {string[]} args */
-function parseFlagPairs(args: string[]): Record<string, string> {
+function parseFlagPairs(args: string[]) {
   const values: Record<string, string> = {};
 
   for (let index = 0; index < args.length; index += 2) {
@@ -214,12 +214,7 @@ function requireHistoricalHostSnapshot(
   host: HostStateSnapshot,
   original: HistoricalOwnerContext,
   canonicalJsonDigest: (value: unknown) => string,
-): {
-  readonly work: WorkState;
-  readonly ledger: NonNullable<HostStateSnapshot['ledger']>;
-  readonly workVersion: StateVersion;
-  readonly ledgerVersion: StateVersion;
-} {
+) {
   if (
     !host.work ||
     !host.ledger ||
@@ -358,10 +353,7 @@ function requireHistoricalBase(
 }
 
 /** @param {Buffer} requestBytes @param {ResumeMode} mode */
-function parseHistoricalRequest(
-  requestBytes: Buffer,
-  mode: ResumeMode,
-): { readonly suppliedInspection: unknown; readonly base: ResumeBaseRequest } {
+function parseHistoricalRequest(requestBytes: Buffer, mode: ResumeMode) {
   if (requestBytes.length > 65536) fail('request exceeds bound');
   const request: unknown = JSON.parse(requestBytes.toString('utf8'));
   requireRecord(request, 'request envelope');

@@ -590,10 +590,10 @@ function publicCaptureFixture({ mode = 'invalid_utf8' }: { readonly mode?: Publi
       stderr: JSON.stringify(denialData),
     };
 
-  const requestValue: unknown = base,
-    bodyValue: unknown = bodyData,
-    inputValue: unknown = inputData,
-    reportValue: unknown = reportData,
+  const requestValue = base,
+    bodyValue = bodyData,
+    inputValue = inputData,
+    reportValue = reportData,
     reportBodyValue: unknown =
       mode === 'report_body_mismatch' ? { ...bodyData, evidence_refs: ['different-evidence'] } : bodyData;
 

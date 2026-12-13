@@ -127,14 +127,14 @@ function requireFixtureNumberColumn(row: unknown, column: string): number {
   return value;
 }
 
-function requireFixturePayloadDigest(row: unknown): { payload: string; digest: string } {
+function requireFixturePayloadDigest(row: unknown) {
   return {
     payload: requireFixtureTextColumn(row, 'payload'),
     digest: requireFixtureTextColumn(row, 'digest'),
   };
 }
 
-function requireFixtureJournalRow(row: unknown): { revision: number; payload: string; digest: string } {
+function requireFixtureJournalRow(row: unknown) {
   if (!isPlainRecord(row) || typeof row.revision !== 'number')
     throw new Error('Fixture journal query returned no numeric revision');
 
@@ -500,7 +500,7 @@ test.each([0, 12])(
     let nested: unknown = null;
 
     for (let index = 0; index < 64; index++) nested = { v: nested };
-    const malformedReceipt: unknown = { ...recovered, created_at: nested };
+    const malformedReceipt = { ...recovered, created_at: nested };
     expect(() => invokeUnknownBoundary(serializeFailedPrewriterRecoveryReceipt, undefined, [malformedReceipt])).toThrow(
       /depth budget/,
     );
@@ -508,7 +508,7 @@ test.each([0, 12])(
 
     for (let index = 0; index < 63; index++) viewNested = { v: viewNested };
 
-    const malformedView: unknown = {
+    const malformedView = {
       ...recoveryView,
       recovery: { ...recovered, created_at: viewNested },
     };
@@ -516,7 +516,7 @@ test.each([0, 12])(
     expect(() => invokeUnknownBoundary(configuredFrontierRecoveryViewDigest, undefined, [malformedView])).toThrow(
       /depth budget/,
     );
-    const missingRecovery: unknown = { ...recoveryView, recovery: undefined };
+    const missingRecovery = { ...recoveryView, recovery: undefined };
     expect(() => invokeUnknownBoundary(configuredFrontierRecoveryViewDigest, undefined, [missingRecovery])).toThrow();
     const recoveredJournal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'recovered journal');
     expect(acceptedContractSourceRevision(recoveredWork, recoveredJournal, recoveryView)).toBe(
@@ -582,7 +582,7 @@ test.each([0, 12])(
       readArchive.mockRestore();
     }
 
-    const malformedObservation: unknown = {
+    const malformedObservation = {
       ...firstFailedObservation,
       summary: 'changed archived report',
     };
@@ -1585,7 +1585,7 @@ test('normal config endpoint proof is separate from delivery and binds only the 
     { system_update_operation_id: 'unrelated' },
     { repository_id: 'foreign' },
   ]) {
-    const malformedRequest: unknown = {
+    const malformedRequest = {
       ...request,
       sourceTransition: {
         ...proof,
@@ -1982,14 +1982,14 @@ test('closed transition and continuation request bind the original configuration
     validateDeliveredWorkContinuationAuthorization(authorization, validated, 'vida-agent-delivered-work-continuation'),
   ).toEqual(authorization);
 
-  const wrongBaseline: unknown = {
+  const wrongBaseline = {
     ...request,
     sourceTransition: { ...request.sourceTransition, baseline_config_digest: 'e'.repeat(64) },
   };
 
   expect(() => invokeUnknownBoundary(validateDeliveredWorkContinuationRequest, undefined, [wrongBaseline])).toThrow();
 
-  const wrongSource: unknown = {
+  const wrongSource = {
     ...request,
     action: { ...request.action, source_scope_digest: 'f'.repeat(64) },
   };
@@ -2549,7 +2549,7 @@ test('configured-frontier snapshot validation rejects changed bytes and unsuppor
   expect(() => assertApplicableRepairBranch('configured_frontier')).not.toThrow();
   expect(() => assertApplicableRepairBranch('unvalidated-frontier')).toThrow(/unsupported/);
 
-  const altered: unknown = {
+  const altered = {
     ...input,
     receipt: {
       ...receipt,
@@ -2596,7 +2596,7 @@ test('future repair validates the full current prewriter wave and rejects omitte
     expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [malformed])).toThrow();
   }
 
-  const mismatchedBinding: unknown = {
+  const mismatchedBinding = {
     ...input,
     prewriterBinding: { ...input.prewriterBinding, workflowId: 'bug_fix' },
   };
@@ -2612,7 +2612,7 @@ test('future repair validates the full current prewriter wave and rejects omitte
 
   const missingSecurityRecord = isPlainRecord(missingSecurity) ? { ...missingSecurity } : {};
 
-  const missingRisk: unknown = {
+  const missingRisk = {
     ...missingSecurityRecord,
     prewriterBinding: {
       ...input.prewriterBinding,
@@ -2628,7 +2628,7 @@ test('future repair validates the full current prewriter wave and rejects omitte
     changedSource.receipt.request.action.source_scope_digest,
   );
 
-  const missingSourceChanges: unknown = {
+  const missingSourceChanges = {
     ...changedSource,
     receipt: { ...changedSource.receipt, request: { ...changedSource.receipt.request, authorizedSourceChanges: [] } },
   };
@@ -2663,7 +2663,7 @@ test('frontier receipt history survives lease expiry while live repair still rej
   expect(() => validateConfiguredFrontierRepairReceipt({ ...historical, current })).toThrow(/expired/);
   const currentWork = requireFixtureValue(input.current.work, 'current frontier work');
 
-  const advanced: unknown = {
+  const advanced = {
     ...input,
     current: { ...input.current, work: { ...currentWork, revision: currentWork.revision + 1 } },
   };
@@ -4247,12 +4247,12 @@ test('A1 U-8 stored snapshot: missing/corrupt frontier_snapshot denies at the re
   expect(validateConfiguredFrontierRepairReceipt(input).branch).toBe('configured_frontier');
   const snapshotBefore = structuredClone(receipt.frontier_snapshot);
   const { frontier_snapshot: _droppedSnapshot, ...receiptWithoutSnapshot } = receipt;
-  const missing: unknown = { ...input, receipt: receiptWithoutSnapshot };
+  const missing = { ...input, receipt: receiptWithoutSnapshot };
   expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [missing])).toThrow(
     /immutable snapshot is malformed/,
   );
 
-  const corrupt: unknown = {
+  const corrupt = {
     ...input,
     receipt: {
       ...receipt,

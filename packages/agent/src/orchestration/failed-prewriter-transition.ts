@@ -15,7 +15,6 @@ import {
 } from '../contracts/envelopes.js';
 import type { WorkIdentity, WorkState, StateVersion } from '../host-state.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
-import type { SessionBridgeRequest } from './mastra-session-bridge.js';
 import type { ScopedSourceSnapshot, ScopedSourceChange } from './scoped-source-snapshot.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 import {
@@ -180,10 +179,7 @@ export function failedPrewriterRecoveryDigest(receipt: FailedPrewriterRecoveryRe
   return failedPrewriterRecoveryRecord(receipt).digest;
 }
 
-export function failedPrewriterRecoveryRecord(receipt: FailedPrewriterRecoveryReceipt): {
-  payload: string;
-  digest: string;
-} {
+export function failedPrewriterRecoveryRecord(receipt: FailedPrewriterRecoveryReceipt) {
   const payload = serializeFailedPrewriterRecoveryReceipt(receipt);
 
   return { payload, digest: createHash('sha256').update(payload).digest('hex') };
@@ -614,11 +610,7 @@ function configuredRuntimeCodeEndpoint(base: WorkState, adopted: QualifiedRuntim
     : base.binding.runtime_code_digest;
 }
 
-export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView): {
-  currentSourceScope: ScopedSourceSnapshot;
-  currentBinding: WorkState['binding'];
-  requests: readonly SessionBridgeRequest[];
-} {
+export function effectiveConfiguredFrontier(view: ConfiguredFrontierRecoveryView) {
   const recovery =
     view.recovery && validateFailedPrewriterRecoveryReceipt(view.recovery, view.runtimeCodeContinuations);
 

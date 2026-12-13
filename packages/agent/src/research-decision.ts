@@ -569,13 +569,7 @@ export interface ResearchDecisionRecordOptions {
   readonly write_cache?: boolean;
 }
 
-function requireResearchWriteGate(
-  options: ResearchDecisionRecordOptions,
-  root: string,
-): {
-  readonly store: HostStateStore;
-  readonly generation: number;
-} {
+function requireResearchWriteGate(options: ResearchDecisionRecordOptions, root: string) {
   if (
     !HostStateStore.isHostStateStore(options.host_state) ||
     !Number.isSafeInteger(options.expected_maintenance_generation) ||
@@ -924,11 +918,7 @@ function assertExternalCountBound(value: unknown): void {
   if (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 64) fail('external_validation bounds invalid');
 }
 
-function parseExternalValidation(external: unknown): {
-  readonly value: JsonRecord;
-  readonly status: ExternalValidation['status'];
-  readonly externalValidation: ExternalValidation;
-} {
+function parseExternalValidation(external: unknown) {
   const value = asRecord(external, 'external_validation');
   exactKeys(value, EXTERNAL_KEYS, 'external_validation');
 
@@ -989,12 +979,7 @@ function countedExternalSources(
   return sourceRefs === null ? null : externalSignal ? externalSources : sourceRefs;
 }
 
-function externalValidationContext(record: JsonRecord): {
-  readonly countedSources: JsonRecord[] | null;
-  readonly activationTrigger: string;
-  readonly externalSignal: boolean;
-  readonly topic: string;
-} {
+function externalValidationContext(record: JsonRecord) {
   const sourceRefs = externalSourceRefs(record);
   const externalSources = sourceRefs?.filter((source) => source.source_kind === 'external') ?? [];
   const activationTrigger = externalActivationTrigger(record);
@@ -1108,13 +1093,7 @@ function assertQuestionAccounting(
     fail('completeness question coverage is incomplete', 'GAP-RESEARCH-COMPLETENESS-001');
 }
 
-function completenessQuestionCoverage(
-  record: JsonRecord,
-  completeness: JsonRecord,
-): {
-  readonly missing: readonly string[];
-  readonly gaps: readonly string[];
-} {
+function completenessQuestionCoverage(record: JsonRecord, completeness: JsonRecord) {
   const required = new Set(strings(completeness.required_questions, 'required_questions', 64, 0, 4096));
   assertRequiredResearchQuestion(record, required);
   const answered = new Set(strings(completeness.answered_questions, 'answered_questions', 64, 0, 4096));
@@ -3558,13 +3537,7 @@ export interface ObservedActivationUseWriteInput {
   readonly readCurrent: () => ObservedResearchBinding;
 }
 
-function activationWriteContext(input: ObservedActivationUseWriteInput): {
-  readonly root: string;
-  readonly feature: ResearchDecisionConfig;
-  readonly use: ActivationUse;
-  readonly relative: string;
-  readonly access: SafeRepositoryAccess;
-} {
+function activationWriteContext(input: ObservedActivationUseWriteInput) {
   const root = requiredResearchRoot({ root: input.root });
   const binding = validateObservedBinding(input.binding);
 
@@ -3876,11 +3849,7 @@ export async function prepareObservedResearchRecord(
   return validateObservedResearchRecordPlan(freezeJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
 }
 
-function observedResearchChangelogExtension(
-  bytes: string | null,
-  plan: ObservedResearchRecordPlan,
-  value: JsonRecord,
-): { eventLine: string; present: boolean } {
+function observedResearchChangelogExtension(bytes: string | null, plan: ObservedResearchRecordPlan, value: JsonRecord) {
   const current = bytes ?? '';
 
   if (Buffer.byteLength(current, 'utf8') > MAX_JSON_BYTES || (current !== '' && !current.endsWith('\n')))

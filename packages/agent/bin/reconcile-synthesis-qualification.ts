@@ -556,11 +556,7 @@ function workIdentityFromKey(value: unknown): WorkIdentity | null {
   };
 }
 
-function currentWorkFromRow(
-  row: WorkspaceStateSqlRow,
-  store: HostStateStore,
-  workspaceId: string,
-): { readonly work: WorkState; readonly row: RepairWorkRow } {
+function currentWorkFromRow(row: WorkspaceStateSqlRow, store: HostStateStore, workspaceId: string) {
   required(row.kind === 'work', 'synthesis row is not a WorkState row');
   const identity = workIdentityFromKey(row.id);
   required(identity, 'synthesis WorkState key is invalid');
@@ -1045,12 +1041,7 @@ function optionalResearchActivation(item: MastraLedgerItem) {
   return item.research_activation === undefined ? {} : { research_activation: item.research_activation };
 }
 
-function repairRows(
-  plan: SynthesisRepairPlan,
-  hostState: HostStateStore,
-  root: string,
-  allowApplied: boolean = false,
-): { readonly work: Map<string, RepairWorkValue>; readonly journals: Map<string, RepairJournalValue> } {
+function repairRows(plan: SynthesisRepairPlan, hostState: HostStateStore, root: string, allowApplied: boolean = false) {
   const work: Map<string, RepairWorkValue> = new Map();
 
   const journals: Map<string, RepairJournalValue> = new Map();

@@ -35,7 +35,7 @@ function archive(entries: TarFixtureEntry[]): Buffer {
   return Buffer.concat([...entries.map(tarEntry), Buffer.alloc(1024)]);
 }
 
-function fixture(bytes: Buffer): { archive: string; dispose: () => void } {
+function fixture(bytes: Buffer) {
   const directory = mkdtempSync(path.join(tmpdir(), 'vida-bun-pack-metadata-'));
   const file = path.join(directory, 'vida-agent-2.4.6.tgz');
   writeFileSync(file, bytes);

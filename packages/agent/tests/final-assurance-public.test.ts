@@ -745,7 +745,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     const clear = await expectAsyncReturned(() => executeDocumentationClearOperation(doc, 'closeout'));
     expect(typeof clear.path).toBe('string');
 
-    const mechanics: Record<string, string[]> = {
+    const mechanics = {
       source_plan: ['scope_acceptance_trace', 'verification_rollback'],
       platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
       implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],

@@ -814,14 +814,7 @@ function hasClosedBoundaryReferences(
   );
 }
 
-export function createFsSafeNativeImportBoundary(
-  tree: Node,
-  file: string,
-  parseRecipe: (source: string) => Program,
-): {
-  readonly observe: (node: Node) => void;
-  readonly finish: () => ReadonlySet<CallExpression>;
-} {
+export function createFsSafeNativeImportBoundary(tree: Node, file: string, parseRecipe: (source: string) => Program) {
   if (file !== 'vida-agent/src/config/safe-repository-access.ts') return { observe: () => {}, finish: () => new Set() };
   const program = tree.type === 'File' ? tree.program : tree.type === 'Program' ? tree : null;
   const declarations = collectBoundaryDeclarations(program);
