@@ -65,7 +65,7 @@ async function timed<T>(phase: string, operation: () => Promise<T>): Promise<T> 
 
 let publicRunCount = 0;
 
-function run(args: string[]): Promise<unknown> {
+function run(args: string[]): Promise<Awaited<ReturnType<typeof executeRun>>> {
   const phase =
     publicRunCount++ === 0
       ? 'public-run-initial-intake'

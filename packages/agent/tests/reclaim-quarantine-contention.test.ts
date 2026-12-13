@@ -50,10 +50,32 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
   const markerPath = (name: string): string => path.join(control, name + '.json');
   const writeMarker = (name: string, value: unknown): void => writeFileSync(markerPath(name), JSON.stringify(value));
 
-  const readMarker = (name: string): unknown => {
+  type MarkerJsonValue =
+    | string
+    | number
+    | boolean
+    | null
+    | readonly MarkerJsonValue[]
+    | { readonly [key: string]: MarkerJsonValue };
+
+  const markerJsonValue = (value: unknown): MarkerJsonValue => {
+    if (Array.isArray(value)) return value.map((item) => markerJsonValue(item));
+
+    if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+      return value;
+
+    if (typeof value === 'object')
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]): [string, MarkerJsonValue] => [key, markerJsonValue(item)]),
+      );
+
+    throw new Error('lock protocol marker is not a JSON value');
+  };
+
+  const readMarker = (name: string): MarkerJsonValue => {
     const parsed: unknown = JSON.parse(readFileSync(markerPath(name), 'utf8'));
 
-    return parsed;
+    return markerJsonValue(parsed);
   };
 
   const readMarkerRecord = (name: string): Record<string, unknown> => {

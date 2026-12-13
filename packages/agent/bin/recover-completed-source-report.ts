@@ -176,9 +176,31 @@ function parseArgs(args: string[]): RecoveryArgs {
   return recoveryArgsFromValues(values);
 }
 
-function parseRecoveryJson(bytes: Buffer, label: string): unknown {
+type RecoveryJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly RecoveryJsonValue[]
+  | { readonly [key: string]: RecoveryJsonValue };
+
+function recoveryJsonValue(value: unknown): RecoveryJsonValue {
+  if (Array.isArray(value)) return value.map((item) => recoveryJsonValue(item));
+
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return value;
+
+  if (typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]): [string, RecoveryJsonValue] => [key, recoveryJsonValue(item)]),
+    );
+
+  throw new Error('completed Source report recovery JSON value is invalid');
+}
+
+function parseRecoveryJson(bytes: Buffer, label: string): RecoveryJsonValue {
   try {
-    return JSON.parse(bytes.toString('utf8'));
+    return recoveryJsonValue(JSON.parse(bytes.toString('utf8')));
   } catch {
     throw Error(`completed Source report recovery: ${label} JSON invalid`);
   }

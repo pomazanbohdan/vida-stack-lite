@@ -211,7 +211,36 @@ test('config digest keeps mutable callers and fresh YAML revisions current', asy
   expect(runtimeConfigDigest(first)).toBe(firstDigest);
 });
 
-function replaceRuntimeDirectory(value: unknown, from: string, to: string): unknown {
+type FixtureJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly FixtureJsonValue[]
+  | { readonly [key: string]: FixtureJsonValue };
+
+function fixtureJsonValue(value: unknown): FixtureJsonValue {
+  if (Array.isArray(value)) return value.map((item) => fixtureJsonValue(item));
+
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  )
+    return value;
+
+  if (typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]): [string, FixtureJsonValue] => [key, fixtureJsonValue(item)]),
+    );
+
+  throw new Error('fixture value is not a JSON value');
+}
+
+function replaceRuntimeDirectory(value: unknown, from: string, to: string): FixtureJsonValue {
   if (typeof value === 'string') return value.replaceAll(from, to);
 
   if (Array.isArray(value)) return value.map((item) => replaceRuntimeDirectory(item, from, to));
@@ -219,10 +248,14 @@ function replaceRuntimeDirectory(value: unknown, from: string, to: string): unkn
   if (value && typeof value === 'object') {
     const entries: [string, unknown][] = Object.entries(value);
 
-    return Object.fromEntries(entries.map(([key, item]) => [key, replaceRuntimeDirectory(item, from, to)]));
+    return Object.fromEntries(
+      entries.map(([key, item]): [string, FixtureJsonValue] => [key, replaceRuntimeDirectory(item, from, to)]),
+    );
   }
 
-  return value;
+  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean') return value;
+
+  throw new Error('fixture value is not a JSON value');
 }
 
 function required<T>(value: T | undefined, label: string): T {
@@ -231,13 +264,13 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
-function malformedJson(value: unknown): unknown {
+function malformedJson(value: unknown): FixtureJsonValue {
   const serialized = JSON.stringify(value);
 
   if (serialized === undefined) throw new Error('fixture cannot be serialized as JSON');
   const parsed: unknown = JSON.parse(serialized);
 
-  return parsed;
+  return fixtureJsonValue(parsed);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -2893,7 +2926,7 @@ test('a late dependency assignment callback is denied after its workflow finishe
 
   if (!hasWorkflowThenMethod(thenDescriptor)) throw new Error('Workflow then method is unavailable');
   const thenMethod = thenDescriptor.value;
-  let late: (() => Promise<unknown>) | undefined;
+  let late: (() => ReturnType<Parameters<typeof Workflow.prototype.then>[0]['execute']>) | undefined;
   let restoreExecution: (() => void) | undefined;
 
   const then = spyOn(Workflow.prototype, 'then').mockImplementation(

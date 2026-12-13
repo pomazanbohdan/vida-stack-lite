@@ -297,7 +297,12 @@ class MemoryGitHub implements PublicationAPI {
     if (method !== 'GET') this.mutations.push(`${method} ${suffix}`);
   }
 
-  async json(method: 'GET' | 'POST' | 'PATCH', suffix: string, body?: unknown, allow404 = false): Promise<unknown> {
+  async json(
+    method: 'GET' | 'POST' | 'PATCH',
+    suffix: string,
+    body?: unknown,
+    allow404 = false,
+  ): Promise<object | null> {
     this.note(method, suffix);
 
     if (method === 'GET' && suffix.startsWith('/git/ref/tags/')) {
@@ -392,7 +397,7 @@ class MemoryGitHub implements PublicationAPI {
     throw new Error(`unsupported API operation ${method} ${suffix}`);
   }
 
-  async upload(releaseId: number, file: string, data: Buffer): Promise<unknown> {
+  async upload(releaseId: number, file: string, data: Buffer): Promise<object> {
     this.mutations.push(`UPLOAD ${file}`);
     const release = this.release(releaseId);
 
@@ -474,7 +479,7 @@ class DelayedDraftGitHub extends MemoryGitHub {
     suffix: string,
     body?: unknown,
     allow404 = false,
-  ): Promise<unknown> {
+  ): Promise<object | null> {
     const draft = this.releases.find((release) => release.draft);
 
     if (method === 'GET' && suffix === '/releases?per_page=100' && draft && draft.assets.length === 0) {
@@ -1198,7 +1203,7 @@ describe('published version baseline', () => {
     const hasMutationJson = (
       value: unknown,
     ): value is {
-      readonly json: (method: string, suffix: string, body: unknown) => Promise<unknown>;
+      readonly json: (method: string, suffix: string, body: unknown) => Promise<object | null>;
       readonly upload?: unknown;
     } => typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'function';
 
@@ -2230,7 +2235,7 @@ describe('GitHub release publication owner', () => {
         suffix: string,
         body?: unknown,
         allow404 = false,
-      ): Promise<unknown> {
+      ): Promise<object | null> {
         const draft = this.releases[0];
 
         if (method === 'GET' && suffix === '/releases?per_page=100' && draft?.assets.length === contents.length)

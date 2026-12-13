@@ -153,7 +153,22 @@ function keys(value: unknown, expected: readonly string[]): asserts value is Jso
     Object.keys(value).sort().join() === expected.slice().sort().join(), 'repair contract fields differ');
 }
 
-const object = (root: string, relative: string): unknown => JSON.parse(read(root, relative).toString('utf8'));
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+function jsonValue(value: unknown): JsonValue {
+  if (Array.isArray(value)) return value.map((item) => jsonValue(item));
+
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return value;
+
+  if (typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([key, item]): [string, JsonValue] => [key, jsonValue(item)]));
+
+  throw new Error('repair JSON value is invalid');
+}
+
+const object = (root: string, relative: string): JsonValue =>
+  jsonValue(JSON.parse(read(root, relative).toString('utf8')));
 
 function unseal(value: unknown, schema: string, expected: readonly string[]): JsonRecord {
   keys(value, [...expected, 'digest']);
@@ -384,9 +399,9 @@ function captureNativeMetadata(folder: string) {
   };
 }
 
-function retargetSourceManifest(sourceRoot: string, committedSource?: CommittedReleaseEvidence): unknown {
+function retargetSourceManifest(sourceRoot: string, committedSource?: CommittedReleaseEvidence): JsonValue {
   return committedSource
-    ? JSON.parse(committedSource.readManifest().toString('utf8'))
+    ? jsonValue(JSON.parse(committedSource.readManifest().toString('utf8')))
     : object(sourceRoot, 'packages/agent/package.json');
 }
 
@@ -1277,7 +1292,7 @@ function custodyAbsent(root: string, operation: string): boolean {
 }
 
 type RetargetPhaseOptions = {
-  onPhase?: ((phase: string) => unknown) | undefined;
+  onPhase?: ((phase: string) => void | Promise<void>) | undefined;
   guard?: (() => void) | undefined;
   boundSource?: BoundCommittedReleaseSource | undefined;
 };
@@ -1972,7 +1987,7 @@ function retargetArgument(
 
 export async function runReleaseRetarget(
   args: readonly string[],
-  options: { onPhase?: ((phase: string) => unknown) | undefined },
+  options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined },
 ): Promise<Record<string, unknown>> {
   const values: Record<string, string> = {};
   const allowedOptions = reconcileAllowedOptions('release-retarget');

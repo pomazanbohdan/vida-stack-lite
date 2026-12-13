@@ -243,7 +243,7 @@ const identity = {
 
 type HostStateWrite = Parameters<HostStateStore['compareAndSwapHostState']>[0];
 
-type DeepMutable<T> = T extends (...args: never[]) => unknown
+type DeepMutable<T> = T extends (...args: never[]) => infer _FunctionReturn
   ? T
   : T extends readonly (infer Item)[]
     ? DeepMutable<Item>[]
@@ -2309,7 +2309,7 @@ test(
       expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
 
-      const changedBytesRefusal = (relative: string, operation: () => unknown, message: string) => {
+      const changedBytesRefusal = <T>(relative: string, operation: () => T, message: string) => {
         const file = path.join(f.root, relative),
           bytes = readFileSync(file);
 
@@ -4614,7 +4614,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
     'source-mismatch',
   ] as const;
 
-  const invalidDecisions: Record<(typeof invalidModes)[number], (allowed: PolicyDecision) => unknown> = {
+  const invalidDecisions: Record<(typeof invalidModes)[number], (allowed: PolicyDecision) => string | null | object> = {
     null: () => null,
     scalar: () => 'not a policy decision',
     extra: (allowed) => ({ ...allowed, unexpected: true }),
@@ -11154,7 +11154,7 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   expect(readFixtureHostRows(database)).toEqual(rows);
   expect(database.inTransaction).toBe(false);
 
-  const unchanged = (action: () => unknown, message: string) => {
+  const unchanged = <T>(action: () => T, message: string) => {
     expect(action).toThrow(message);
     expect(readFixtureHostRows(database)).toEqual(rows);
     expect(guarded.readQualifiedRuntimeCodeContinuations(identity, 1)).toEqual([]);
@@ -11470,7 +11470,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
     if (rejectContext) throw new Error('controlled current review context changed');
   };
 
-  const unchanged = (action: () => unknown, message: string, expectedGovernance = governance()) => {
+  const unchanged = <T>(action: () => T, message: string, expectedGovernance = governance()) => {
     expect(action).toThrow(message);
     expect(readFixtureHostRows(database)).toEqual(rows);
     expect(governance()).toEqual(expectedGovernance);
@@ -14947,8 +14947,8 @@ function invokeMalformedReconciliationResponse(
   handle: Database,
   request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
   response: unknown,
-): Promise<unknown> {
-  const target: unknown = invokeUnknownFunction(verifyingStore, undefined, [handle, () => response]);
+) {
+  const target = invokeUnknownFunction(verifyingStore, undefined, [handle, () => response]);
 
   if (!(target instanceof HostStateStore)) throw new Error('malformed verifier fixture did not create a Host store');
 

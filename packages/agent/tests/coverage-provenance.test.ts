@@ -8,7 +8,7 @@ import path from 'node:path';
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
 import { createSyntheticCoverageFixture, syntheticFixtureTestPath } from './synthetic-coverage-fixture.ts';
 
-async function expectValidationDenial(validate: () => Promise<unknown>, expected: RegExp): Promise<void> {
+async function expectValidationDenial<T>(validate: () => Promise<T>, expected: RegExp): Promise<void> {
   let denial: unknown;
 
   try {

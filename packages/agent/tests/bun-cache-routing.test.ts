@@ -48,13 +48,13 @@ function isUnknownObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function ownPropertyValue(value: unknown, key: string): unknown {
+function ownStringProperty(value: unknown, key: string): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
 
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   const propertyValue: unknown = descriptor === undefined ? undefined : descriptor.value;
 
-  return propertyValue;
+  return typeof propertyValue === 'string' ? propertyValue : undefined;
 }
 
 function isBunCacheApi(value: unknown): value is BunCacheApi {
@@ -531,10 +531,10 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
   assert.ok(typeof child === 'object' && child !== null && !Array.isArray(child));
 
   if (!isUnknownObject(child)) throw new Error('embedded child output must be an object');
-  assert.equal(ownPropertyValue(child, 'runtime'), pin);
-  assert.equal(ownPropertyValue(child, 'root'), root);
-  assert.equal(ownPropertyValue(child, 'executable'), process.execPath);
-  assert.equal(ownPropertyValue(child, 'cache'), expectedCache(root));
+  assert.equal(ownStringProperty(child, 'runtime'), pin);
+  assert.equal(ownStringProperty(child, 'root'), root);
+  assert.equal(ownStringProperty(child, 'executable'), process.execPath);
+  assert.equal(ownStringProperty(child, 'cache'), expectedCache(root));
 });
 
 test('imported run entrypoint leaves cache selection and execution untouched', () => {

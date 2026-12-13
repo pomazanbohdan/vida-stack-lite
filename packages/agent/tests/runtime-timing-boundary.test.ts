@@ -59,13 +59,13 @@ async function timed<T>(
   return { events, result };
 }
 
-async function timedWithUntrustedClock(values: readonly unknown[]): Promise<{
+async function timedWithUntrustedClock(values: readonly (bigint | number | object)[]): Promise<{
   events: RuntimeTimingEvent[];
   result: unknown;
 }> {
   let index = 0;
   const events: RuntimeTimingEvent[] = [];
-  const clockBinding = { monotonicNs: (): unknown => values[index++] };
+  const clockBinding = { monotonicNs: () => values[index++] };
 
   const invoke: unknown = invokeTimed;
 

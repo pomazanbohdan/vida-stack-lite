@@ -1,4 +1,5 @@
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
+import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import {
   assertLoadedRuntimeConfig,
@@ -6,8 +7,7 @@ import {
   type AgentRuntimeConfig,
   type WorkItemSelection,
 } from '../config/runtime-config.js';
-import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
-import type { MaintenanceFence } from '../host-state.js';
+import type { HostStateSnapshot, MaintenanceFence, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { CoordinationLedger } from '../contracts/envelopes.js';
 import {
   parseSessionBridgeRequest,
@@ -16,8 +16,13 @@ import {
 } from './mastra-session-bridge-contract.js';
 import { configuredContextForStage } from './configured-context.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
-import type { ScopedSourceSnapshot } from './scoped-source-snapshot.js';
-import { compareScopedSourceSnapshots, type ScopedSourceChange } from './scoped-source-snapshot.js';
+import {
+  compareScopedSourceSnapshots,
+  parseScopedSourceSnapshot,
+  type ScopedSourceChange,
+  type ScopedSourceEntry,
+  type ScopedSourceSnapshot,
+} from './scoped-source-snapshot.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sessionActionsForWave, type SessionHandoffContext } from './session-handoff.js';
 import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workflow-plan.js';
@@ -170,6 +175,7 @@ export interface DeliveredWorkContinuationVerifier {
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const pathPattern = /^[^\\\0\r\n]+$/;
 
 function requireContinuation(condition: unknown, message: string): asserts condition {
@@ -203,7 +209,8 @@ export function validateConfiguredFrontierOwnerRelease(input: {
           (operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release',
         )
       : [],
-    release = releases[0];
+    release = releases[0],
+    releaseToLedgerRevision = release?.to_ledger_revision;
 
   const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
   requireContinuation(
@@ -246,22 +253,24 @@ export function validateConfiguredFrontierOwnerRelease(input: {
       typeof release.from_ledger_revision === 'number' &&
       Number.isSafeInteger(release.from_ledger_revision) &&
       release.from_ledger_revision >= 1 &&
-      typeof release.to_ledger_revision === 'number' &&
-      Number.isSafeInteger(release.to_ledger_revision) &&
-      release.to_ledger_revision === release.from_ledger_revision + 1 &&
-      release.to_ledger_revision <= ledger.revision &&
-      !ledger.operations.some(
-        (operation) =>
-          operation.ticket_id === ticket.ticket_id &&
-          (typeof operation.to_ledger_revision !== 'number' ||
-            operation.to_ledger_revision > (release.to_ledger_revision as number)),
-      ) &&
+      typeof releaseToLedgerRevision === 'number' &&
+      Number.isSafeInteger(releaseToLedgerRevision) &&
+      releaseToLedgerRevision === release.from_ledger_revision + 1 &&
+      releaseToLedgerRevision <= ledger.revision &&
       !ledger.tickets.some(
         (other) =>
           other.ticket_id !== ticket.ticket_id &&
           ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(other.status) &&
           other.exclusive_resources.some((resource) => resources.includes(resource)),
       ),
+    'configured frontier original release, resources or FIFO changed; denied without any CAS write',
+  );
+  requireContinuation(
+    !ledger.operations.some(
+      (operation) =>
+        operation.ticket_id === ticket.ticket_id &&
+        (typeof operation.to_ledger_revision !== 'number' || operation.to_ledger_revision > releaseToLedgerRevision),
+    ),
     'configured frontier original release, resources or FIFO changed; denied without any CAS write',
   );
 
@@ -295,44 +304,226 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
   );
 }
 
-function validVersion(value: unknown): value is StateVersion {
-  return (
-    exactKeys(value, ['revision', 'digest']) &&
-    Number.isSafeInteger(value.revision) &&
-    (value.revision as number) > 0 &&
-    typeof value.digest === 'string' &&
-    digestPattern.test(value.digest)
-  );
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+type CanonicalContinuationJson =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly CanonicalContinuationJson[]
+  | { readonly [key: string]: CanonicalContinuationJson };
+
+function canonicalContinuationJson(value: unknown): CanonicalContinuationJson {
+  if (Array.isArray(value)) return value.map((item) => canonicalContinuationJson(item));
+
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return value;
+
+  if (typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]): [string, CanonicalContinuationJson] => [
+        key,
+        canonicalContinuationJson(item),
+      ]),
+    );
+
+  throw new Error('continuation data is not a canonical JSON image');
+}
+
+function captureContinuationData(value: unknown): CanonicalContinuationJson {
+  return canonicalContinuationJson(canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image);
+}
+
+function parseVersion(value: unknown): StateVersion | null {
+  if (!exactKeys(value, ['revision', 'digest'])) return null;
+
+  const revision = value.revision,
+    digest = value.digest;
+
+  if (
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision <= 0 ||
+    typeof digest !== 'string' ||
+    !digestPattern.test(digest)
+  )
+    return null;
+
+  return { revision, digest };
+}
+
+function parseDigest(value: unknown): string | null {
+  return typeof value === 'string' && digestPattern.test(value) ? value : null;
+}
+
+function parseIdentifier(value: unknown): string | null {
+  return typeof value === 'string' && identifierPattern.test(value) ? value : null;
+}
+
+function parseIdentifiers(value: unknown, maximum: number): readonly string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > maximum) return null;
+  const identifiers: string[] = [];
+
+  for (const candidate of value) {
+    const identifier = parseIdentifier(candidate),
+      previous = identifiers.at(-1);
+
+    if (identifier === null || (previous !== undefined && previous >= identifier)) return null;
+    identifiers.push(identifier);
+  }
+
+  return identifiers;
+}
+
+function parsePath(value: unknown): string | null {
+  return typeof value === 'string' && pathPattern.test(value) ? value : null;
+}
+
+function parseRelativeReference(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    value.length > 512 ||
+    !pathPattern.test(value) ||
+    value.startsWith('/') ||
+    /^[A-Za-z]:/.test(value) ||
+    /\p{Cc}/u.test(value) ||
+    !value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
+  )
+    return null;
+
+  return value;
+}
+
+function parseContinuationScope(value: unknown): ScopedSourceSnapshot | null {
+  try {
+    return parseScopedSourceSnapshot(value);
+  } catch {
+    return null;
+  }
 }
 
 function validScope(value: unknown): value is ScopedSourceSnapshot {
-  if (!exactKeys(value, ['schema', 'entries', 'digest'])) return false;
-  const scope = value as unknown as ScopedSourceSnapshot;
+  return parseContinuationScope(value) !== null;
+}
 
-  return (
-    scope.schema === 'ScopedSourceSnapshot/v1' &&
-    digestPattern.test(scope.digest) &&
-    Array.isArray(scope.entries) &&
-    scope.entries.length > 0 &&
-    scope.entries.every(
-      (entry, index) =>
-        exactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) &&
-        typeof entry.path === 'string' &&
-        pathPattern.test(entry.path) &&
-        !entry.path.startsWith('/') &&
-        !/^[A-Za-z]:/.test(entry.path) &&
-        entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-        (index === 0 || scope.entries[index - 1]!.path < entry.path) &&
-        typeof entry.exists === 'boolean' &&
-        (entry.exists
-          ? Number.isSafeInteger(entry.bytes) &&
-            (entry.bytes as number) >= 0 &&
-            typeof entry.sha256 === 'string' &&
-            digestPattern.test(entry.sha256)
-          : entry.bytes === null && entry.sha256 === null),
-    ) &&
-    scope.digest === canonicalJsonDigest({ schema: scope.schema, entries: scope.entries })
-  );
+function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry | null {
+  if (!exactKeys(value, ['path', 'exists', 'bytes', 'sha256'])) return null;
+
+  const entryPath = value.path,
+    exists = value.exists,
+    bytes = value.bytes,
+    sha256 = value.sha256;
+
+  if (entryPath !== path || typeof exists !== 'boolean') return null;
+
+  if (exists) {
+    if (
+      typeof bytes !== 'number' ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      typeof sha256 !== 'string' ||
+      !digestPattern.test(sha256)
+    )
+      return null;
+
+    return { path, exists: true, bytes, sha256 };
+  }
+
+  return bytes === null && sha256 === null ? { path, exists: false, bytes: null, sha256: null } : null;
+}
+
+function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
+  if (!exactKeys(value, ['path', 'kind', 'before', 'after'])) return null;
+
+  const path = value.path,
+    kind = value.kind;
+
+  if (
+    typeof path !== 'string' ||
+    !pathPattern.test(path) ||
+    path.startsWith('/') ||
+    /^[A-Za-z]:/.test(path) ||
+    !path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') ||
+    (kind !== 'changed' && kind !== 'appeared' && kind !== 'disappeared')
+  )
+    return null;
+
+  const before = parseScopedSourceEntry(value.before, path),
+    after = parseScopedSourceEntry(value.after, path);
+
+  if (before === null || after === null) return null;
+
+  const kindMatches =
+    kind === 'appeared'
+      ? !before.exists && after.exists
+      : kind === 'disappeared'
+        ? before.exists && !after.exists
+        : before.exists && after.exists && (before.bytes !== after.bytes || before.sha256 !== after.sha256);
+
+  return kindMatches ? { path, kind, before, after } : null;
+}
+
+function parseScopedSourceChanges(value: unknown): readonly ScopedSourceChange[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const changes: ScopedSourceChange[] = [],
+    paths = new Set<string>();
+
+  for (let index = 0; index < value.length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) return null;
+
+    const candidate: unknown = descriptor.value;
+    const change = parseScopedSourceChange(captureContinuationData(candidate));
+
+    if (change === null || paths.has(change.path)) return null;
+    paths.add(change.path);
+    changes.push(change);
+  }
+
+  return changes;
+}
+
+function parseWorkIdentity(value: unknown): WorkIdentity | null {
+  if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return null;
+
+  const repositoryId = value.repository_id,
+    projectValues = value.project_ids,
+    integrationsDigest = value.integrations_digest,
+    workId = value.work_id;
+
+  if (
+    typeof repositoryId !== 'string' ||
+    repositoryId.length === 0 ||
+    !Array.isArray(projectValues) ||
+    projectValues.length === 0 ||
+    typeof integrationsDigest !== 'string' ||
+    !digestPattern.test(integrationsDigest) ||
+    typeof workId !== 'string' ||
+    workId.length === 0
+  )
+    return null;
+
+  const projectIds: string[] = [];
+
+  for (const project of projectValues) {
+    const previous = projectIds.at(-1);
+
+    if (typeof project !== 'string' || project.length === 0 || (previous !== undefined && previous >= project))
+      return null;
+    projectIds.push(project);
+  }
+
+  return {
+    repository_id: repositoryId,
+    project_ids: projectIds,
+    integrations_digest: integrationsDigest,
+    work_id: workId,
+  };
 }
 
 /**
@@ -350,53 +541,18 @@ export function validateCurrentSourceScopeBridge(input: {
     validScope(input.original) && validScope(input.current) && Array.isArray(input.authorizedChanges),
     'original, current or authorized Source scope is invalid',
   );
-  const authorized = new Map<string, ScopedSourceChange>();
+  const authorized = parseScopedSourceChanges(input.authorizedChanges);
+  requireContinuation(authorized !== null, 'authorized Source change is invalid or duplicated');
 
-  for (const change of input.authorizedChanges as readonly ScopedSourceChange[]) {
-    requireContinuation(
-      exactKeys(change, ['path', 'kind', 'before', 'after']) &&
-        typeof change.path === 'string' &&
-        pathPattern.test(change.path) &&
-        !change.path.startsWith('/') &&
-        !/^[A-Za-z]:/.test(change.path) &&
-        change.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-        ['changed', 'appeared', 'disappeared'].includes(change.kind) &&
-        exactKeys(change.before, ['path', 'exists', 'bytes', 'sha256']) &&
-        exactKeys(change.after, ['path', 'exists', 'bytes', 'sha256']) &&
-        change.before.path === change.path &&
-        change.after.path === change.path &&
-        (change.before.exists
-          ? Number.isSafeInteger(change.before.bytes) &&
-            (change.before.bytes as number) >= 0 &&
-            typeof change.before.sha256 === 'string' &&
-            digestPattern.test(change.before.sha256)
-          : change.before.bytes === null && change.before.sha256 === null) &&
-        (change.after.exists
-          ? Number.isSafeInteger(change.after.bytes) &&
-            (change.after.bytes as number) >= 0 &&
-            typeof change.after.sha256 === 'string' &&
-            digestPattern.test(change.after.sha256)
-          : change.after.bytes === null && change.after.sha256 === null) &&
-        (change.kind === 'appeared'
-          ? !change.before.exists && change.after.exists
-          : change.kind === 'disappeared'
-            ? change.before.exists && !change.after.exists
-            : change.before.exists &&
-              change.after.exists &&
-              (change.before.bytes !== change.after.bytes || change.before.sha256 !== change.after.sha256)) &&
-        !authorized.has(change.path),
-      'authorized Source change is invalid or duplicated',
-    );
-    authorized.set(change.path, change);
-  }
+  const changes = compareScopedSourceSnapshots(input.original, input.current),
+    authorizedByPath = new Map(authorized.map((change) => [change.path, change]));
 
-  const changes = compareScopedSourceSnapshots(input.original, input.current);
   requireContinuation(
-    authorized.size === changes.length &&
+    authorizedByPath.size === changes.length &&
       changes.every((change) => {
-        const authorizedChange = authorized.get(change.path);
+        const sourceChange = authorizedByPath.get(change.path);
 
-        return authorizedChange !== undefined && canonicalJsonDigest(authorizedChange) === canonicalJsonDigest(change);
+        return sourceChange !== undefined && canonicalJsonDigest(sourceChange) === canonicalJsonDigest(change);
       }),
     'current task Source changed outside the accepted beforeimage bridge',
   );
@@ -424,56 +580,152 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
   ];
 
   requireContinuation(exactKeys(value, keys), 'closed Source transition fields are invalid');
-  const transition = value as unknown as RuntimeConfigDeliveryTransition;
+
+  const transition = value,
+    fenceValue = transition.fence;
+
+  requireContinuation(
+    exactKeys(fenceValue, ['schema', 'workspace_id', 'revision', 'generation', 'status', 'binding', 'token_digest']),
+    'closed Source transition binding is invalid',
+  );
+  const bindingValue = fenceValue.binding;
+  requireContinuation(
+    exactKeys(bindingValue, [
+      'schema',
+      'project_ids',
+      'operation_id',
+      'manifest_digest',
+      'request_digest',
+      'bindings_digest',
+      'closure_digest',
+      'bundle_digest',
+    ]),
+    'closed Source transition binding is invalid',
+  );
+
+  const fenceWorkspaceId = parseDigest(fenceValue.workspace_id),
+    fenceRevision = fenceValue.revision,
+    fenceGeneration = fenceValue.generation,
+    fenceStatus = fenceValue.status,
+    fenceTokenDigest = parseDigest(fenceValue.token_digest),
+    projectIdsValue = bindingValue.project_ids,
+    fenceOperationId = bindingValue.operation_id,
+    fenceManifestDigest = parseDigest(bindingValue.manifest_digest),
+    fenceRequestDigest = parseDigest(bindingValue.request_digest),
+    fenceBindingsDigest = parseDigest(bindingValue.bindings_digest),
+    fenceClosureDigest = parseDigest(bindingValue.closure_digest),
+    fenceBundleDigest = parseDigest(bindingValue.bundle_digest),
+    projectIds: string[] = [];
+
+  let projectIdsValid = Array.isArray(projectIdsValue) && projectIdsValue.length > 0;
+
+  if (Array.isArray(projectIdsValue)) {
+    for (const candidate of projectIdsValue) {
+      const previous = projectIds.at(-1);
+
+      if (
+        typeof candidate !== 'string' ||
+        !maintenanceIdPattern.test(candidate) ||
+        (previous !== undefined && previous >= candidate)
+      ) {
+        projectIdsValid = false;
+        break;
+      }
+
+      projectIds.push(candidate);
+    }
+  }
+
+  const fence: MaintenanceFence | null =
+    fenceValue.schema === 'MaintenanceFence/v1' &&
+    bindingValue.schema === 'MaintenanceFenceBinding/v1' &&
+    fenceWorkspaceId !== null &&
+    typeof fenceRevision === 'number' &&
+    Number.isSafeInteger(fenceRevision) &&
+    fenceRevision > 0 &&
+    typeof fenceGeneration === 'number' &&
+    Number.isSafeInteger(fenceGeneration) &&
+    fenceGeneration > 0 &&
+    fenceStatus === 'released' &&
+    fenceTokenDigest !== null &&
+    projectIdsValid &&
+    typeof fenceOperationId === 'string' &&
+    maintenanceIdPattern.test(fenceOperationId) &&
+    fenceManifestDigest !== null &&
+    fenceRequestDigest !== null &&
+    fenceBindingsDigest !== null &&
+    fenceClosureDigest !== null &&
+    fenceBundleDigest !== null
+      ? {
+          schema: 'MaintenanceFence/v1',
+          workspace_id: fenceWorkspaceId,
+          revision: fenceRevision,
+          generation: fenceGeneration,
+          status: 'released',
+          binding: {
+            schema: 'MaintenanceFenceBinding/v1',
+            project_ids: projectIds,
+            operation_id: fenceOperationId,
+            manifest_digest: fenceManifestDigest,
+            request_digest: fenceRequestDigest,
+            bindings_digest: fenceBindingsDigest,
+            closure_digest: fenceClosureDigest,
+            bundle_digest: fenceBundleDigest,
+          },
+          token_digest: fenceTokenDigest,
+        }
+      : null;
+
+  const operationPath = parsePath(transition.operation_path),
+    operationSha256 = parseDigest(transition.operation_sha256),
+    operationPlanDigest = parseDigest(transition.operation_plan_digest),
+    requestId = parseIdentifier(transition.request_id),
+    requestDigest = parseDigest(transition.request_digest),
+    reportDigest = parseDigest(transition.report_digest),
+    sourceSnapshotDigest = parseDigest(transition.source_snapshot_digest),
+    targetConfigDigest = parseDigest(transition.target_config_digest),
+    targetYamlSha256 = parseDigest(transition.target_yaml_sha256),
+    receiptPath = parsePath(transition.receipt_path),
+    receiptSha256 = parseDigest(transition.receipt_sha256),
+    nativeSelfAttestationDigest = parseDigest(transition.native_self_attestation_digest);
+
   requireContinuation(
     transition.schema === 'RuntimeConfigDeliveryTransition/v1' &&
-      [
-        transition.operation_sha256,
-        transition.operation_plan_digest,
-        transition.request_digest,
-        transition.report_digest,
-        transition.source_snapshot_digest,
-        transition.target_config_digest,
-        transition.target_yaml_sha256,
-        transition.receipt_sha256,
-        transition.native_self_attestation_digest,
-      ].every((entry) => typeof entry === 'string' && digestPattern.test(entry)) &&
-      typeof transition.operation_path === 'string' &&
-      pathPattern.test(transition.operation_path) &&
-      typeof transition.receipt_path === 'string' &&
-      pathPattern.test(transition.receipt_path) &&
-      typeof transition.request_id === 'string' &&
-      identifierPattern.test(transition.request_id) &&
-      exactKeys(transition.fence, [
-        'schema',
-        'workspace_id',
-        'revision',
-        'generation',
-        'status',
-        'binding',
-        'token_digest',
-      ]) &&
-      exactKeys(transition.fence.binding, [
-        'schema',
-        'project_ids',
-        'operation_id',
-        'manifest_digest',
-        'request_digest',
-        'bindings_digest',
-        'closure_digest',
-        'bundle_digest',
-      ]) &&
-      transition.fence.schema === 'MaintenanceFence/v1' &&
-      transition.fence.status === 'released' &&
-      Number.isSafeInteger(transition.fence.generation) &&
-      transition.fence.generation > 0 &&
-      typeof transition.fence.token_digest === 'string' &&
-      digestPattern.test(transition.fence.token_digest) &&
+      operationPath !== null &&
+      operationSha256 !== null &&
+      operationPlanDigest !== null &&
+      requestId !== null &&
+      requestDigest !== null &&
+      reportDigest !== null &&
+      sourceSnapshotDigest !== null &&
+      targetConfigDigest !== null &&
+      targetYamlSha256 !== null &&
+      receiptPath !== null &&
+      receiptSha256 !== null &&
+      fence !== null &&
+      fence.status === 'released' &&
+      nativeSelfAttestationDigest !== null &&
       transition.runtime_accepted === false,
     'closed Source transition binding is invalid',
   );
 
-  return transition;
+  return {
+    schema: 'RuntimeConfigDeliveryTransition/v1',
+    operation_path: operationPath,
+    operation_sha256: operationSha256,
+    operation_plan_digest: operationPlanDigest,
+    request_id: requestId,
+    request_digest: requestDigest,
+    report_digest: reportDigest,
+    source_snapshot_digest: sourceSnapshotDigest,
+    target_config_digest: targetConfigDigest,
+    target_yaml_sha256: targetYamlSha256,
+    receipt_path: receiptPath,
+    receipt_sha256: receiptSha256,
+    fence,
+    native_self_attestation_digest: nativeSelfAttestationDigest,
+    runtime_accepted: false,
+  };
 }
 
 export function validateClosedConfigTransitionProof(value: unknown): ClosedConfigTransitionProof {
@@ -488,29 +740,44 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
     'writes_host_state',
   ];
 
-  requireContinuation(exactKeys(value, keys), 'Source transition proof fields are invalid');
-  const proof = value as unknown as ClosedConfigTransitionProof;
-  const transition = validateTransition(proof.transition);
+  const captured = captureContinuationData(value);
+  requireContinuation(exactKeys(captured, keys), 'Source transition proof fields are invalid');
+
+  const proof = captured,
+    operationId = parseIdentifier(proof.operation_id),
+    baselineConfigDigest = parseDigest(proof.baseline_config_digest),
+    transitionDigest = parseDigest(proof.transition_digest),
+    transition = validateTransition(proof.transition);
+
   requireContinuation(
     proof.status === 'closed_config_transition_proven' &&
-      typeof proof.operation_id === 'string' &&
-      identifierPattern.test(proof.operation_id) &&
-      proof.operation_id === transition.fence.binding.operation_id &&
-      digestPattern.test(proof.baseline_config_digest) &&
-      digestPattern.test(proof.transition_digest) &&
-      proof.transition_digest === canonicalJsonDigest(transition) &&
+      operationId !== null &&
+      operationId === transition.fence.binding.operation_id &&
+      baselineConfigDigest !== null &&
+      transitionDigest !== null &&
+      transitionDigest === canonicalJsonDigest(transition) &&
       proof.caller_owner_cas_required === true &&
       proof.runtime_accepted === false &&
       proof.writes_host_state === false,
     'Source transition proof is not a closed current transition',
   );
 
-  return proof;
+  return {
+    status: 'closed_config_transition_proven',
+    operation_id: operationId,
+    baseline_config_digest: baselineConfigDigest,
+    transition,
+    transition_digest: transitionDigest,
+    caller_owner_cas_required: true,
+    runtime_accepted: false,
+    writes_host_state: false,
+  };
 }
 
 export function validateClosedConfigRebindProof(value: unknown): ClosedConfigRebindProof {
+  const captured = captureContinuationData(value);
   requireContinuation(
-    exactKeys(value, [
+    exactKeys(captured, [
       'status',
       'operation_id',
       'baseline_config_digest',
@@ -522,8 +789,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
     ]),
     'normal config proof fields are invalid',
   );
-  const proof = value as unknown as ClosedConfigRebindProof;
-  const transition = proof.transition;
+  const proof = captured;
 
   const hashes = [
     'operation_sha256',
@@ -553,67 +819,135 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
     'original_intake_ref',
   ] as const;
 
-  requireContinuation(
-    exactKeys(transition, [
-      'schema',
-      'workspace_id',
-      'repository_id',
-      'project_ids',
-      'system_update_operation_id',
-      'runtime_accepted',
-      ...hashes,
-      ...refs,
-    ]),
-    'normal config transition fields are invalid',
-  );
+  const transitionKeys = [
+    'schema',
+    'workspace_id',
+    'repository_id',
+    'project_ids',
+    'system_update_operation_id',
+    'runtime_accepted',
+    ...hashes,
+    ...refs,
+  ];
+
+  requireContinuation(exactKeys(proof.transition, transitionKeys), 'normal config transition fields are invalid');
+
+  const transition = proof.transition,
+    operationId = parseIdentifier(proof.operation_id),
+    baselineConfigDigest = parseDigest(proof.baseline_config_digest),
+    transitionDigest = parseDigest(proof.transition_digest),
+    workspaceId = parseDigest(transition.workspace_id),
+    repositoryId = parseIdentifier(transition.repository_id),
+    projectIds = parseIdentifiers(transition.project_ids, 64),
+    systemUpdateOperationId = parseIdentifier(transition.system_update_operation_id),
+    operationSha256 = parseDigest(transition.operation_sha256),
+    operationPlanDigest = parseDigest(transition.operation_plan_digest),
+    operationReleaseDigest = parseDigest(transition.operation_release_digest),
+    targetConfigDigest = parseDigest(transition.target_config_digest),
+    targetSchemaDigest = parseDigest(transition.target_schema_digest),
+    targetYamlSha256 = parseDigest(transition.target_yaml_sha256),
+    receiptSha256 = parseDigest(transition.receipt_sha256),
+    priorRuntimeCodeDigest = parseDigest(transition.prior_runtime_code_digest),
+    targetRuntimeCodeDigest = parseDigest(transition.target_runtime_code_digest),
+    parentManifestDigest = parseDigest(transition.parent_manifest_digest),
+    successorManifestDigest = parseDigest(transition.successor_manifest_digest),
+    systemUpdateSha256 = parseDigest(transition.system_update_sha256),
+    sourceCorrectionSha256 = parseDigest(transition.source_correction_sha256),
+    nativeSelfAttestationDigest = parseDigest(transition.native_self_attestation_digest),
+    originalIntakeSha256 = parseDigest(transition.original_intake_sha256),
+    operationPath = parseRelativeReference(transition.operation_path),
+    receiptPath = parseRelativeReference(transition.receipt_path),
+    parentManifestRef = parseRelativeReference(transition.parent_manifest_ref),
+    successorManifestRef = parseRelativeReference(transition.successor_manifest_ref),
+    systemUpdateRef = parseRelativeReference(transition.system_update_ref),
+    sourceCorrectionRef = parseRelativeReference(transition.source_correction_ref),
+    originalIntakeRef = parseRelativeReference(transition.original_intake_ref);
+
   requireContinuation(
     proof.status === 'closed_config_rebind_proven' &&
-      typeof proof.operation_id === 'string' &&
-      identifierPattern.test(proof.operation_id) &&
-      typeof proof.baseline_config_digest === 'string' &&
-      digestPattern.test(proof.baseline_config_digest) &&
-      typeof proof.transition_digest === 'string' &&
-      digestPattern.test(proof.transition_digest) &&
-      proof.transition_digest === canonicalJsonDigest(transition) &&
+      operationId !== null &&
+      baselineConfigDigest !== null &&
+      transitionDigest !== null &&
+      transitionDigest === canonicalJsonDigest(transition) &&
       proof.caller_owner_cas_required === true &&
       proof.runtime_accepted === false &&
       proof.writes_host_state === false &&
       transition.schema === 'ConfiguredRuntimeEndpointTransition/v1' &&
-      typeof transition.workspace_id === 'string' &&
-      digestPattern.test(transition.workspace_id) &&
-      typeof transition.repository_id === 'string' &&
-      identifierPattern.test(transition.repository_id) &&
-      Array.isArray(transition.project_ids) &&
-      transition.project_ids.length > 0 &&
-      transition.project_ids.length <= 64 &&
-      transition.project_ids.every(
-        (id, index) =>
-          typeof id === 'string' &&
-          identifierPattern.test(id) &&
-          (index === 0 || transition.project_ids[index - 1]! < id),
-      ) &&
-      typeof transition.system_update_operation_id === 'string' &&
-      identifierPattern.test(transition.system_update_operation_id) &&
-      transition.system_update_operation_id !== proof.operation_id &&
+      workspaceId !== null &&
+      repositoryId !== null &&
+      projectIds !== null &&
+      systemUpdateOperationId !== null &&
+      systemUpdateOperationId !== operationId &&
       transition.runtime_accepted === false &&
-      hashes.every((key) => typeof transition[key] === 'string' && digestPattern.test(transition[key])) &&
-      refs.every(
-        (key) =>
-          typeof transition[key] === 'string' &&
-          transition[key].length <= 512 &&
-          pathPattern.test(transition[key]) &&
-          !transition[key].startsWith('/') &&
-          !/^[A-Za-z]:/.test(transition[key]) &&
-          !/\p{Cc}/u.test(transition[key]) &&
-          transition[key].split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
-      ) &&
-      transition.operation_path.endsWith(`/${proof.operation_id}/runtime-config-rebind-operation.v1.json`) &&
-      transition.prior_runtime_code_digest !== transition.target_runtime_code_digest &&
-      proof.baseline_config_digest !== transition.target_config_digest,
+      operationSha256 !== null &&
+      operationPlanDigest !== null &&
+      operationReleaseDigest !== null &&
+      targetConfigDigest !== null &&
+      targetSchemaDigest !== null &&
+      targetYamlSha256 !== null &&
+      receiptSha256 !== null &&
+      priorRuntimeCodeDigest !== null &&
+      targetRuntimeCodeDigest !== null &&
+      parentManifestDigest !== null &&
+      successorManifestDigest !== null &&
+      systemUpdateSha256 !== null &&
+      sourceCorrectionSha256 !== null &&
+      nativeSelfAttestationDigest !== null &&
+      originalIntakeSha256 !== null &&
+      operationPath !== null &&
+      receiptPath !== null &&
+      parentManifestRef !== null &&
+      successorManifestRef !== null &&
+      systemUpdateRef !== null &&
+      sourceCorrectionRef !== null &&
+      originalIntakeRef !== null &&
+      operationPath.endsWith(`/${operationId}/runtime-config-rebind-operation.v1.json`) &&
+      priorRuntimeCodeDigest !== targetRuntimeCodeDigest &&
+      baselineConfigDigest !== targetConfigDigest,
     'normal config operation or runtime endpoints are invalid',
   );
 
-  return proof;
+  const parsedTransition: ConfiguredRuntimeEndpointTransition = {
+    schema: 'ConfiguredRuntimeEndpointTransition/v1',
+    workspace_id: workspaceId,
+    repository_id: repositoryId,
+    project_ids: projectIds,
+    operation_path: operationPath,
+    operation_sha256: operationSha256,
+    operation_plan_digest: operationPlanDigest,
+    operation_release_digest: operationReleaseDigest,
+    target_config_digest: targetConfigDigest,
+    target_schema_digest: targetSchemaDigest,
+    target_yaml_sha256: targetYamlSha256,
+    receipt_path: receiptPath,
+    receipt_sha256: receiptSha256,
+    prior_runtime_code_digest: priorRuntimeCodeDigest,
+    target_runtime_code_digest: targetRuntimeCodeDigest,
+    parent_manifest_digest: parentManifestDigest,
+    successor_manifest_digest: successorManifestDigest,
+    parent_manifest_ref: parentManifestRef,
+    successor_manifest_ref: successorManifestRef,
+    system_update_operation_id: systemUpdateOperationId,
+    system_update_ref: systemUpdateRef,
+    system_update_sha256: systemUpdateSha256,
+    source_correction_ref: sourceCorrectionRef,
+    source_correction_sha256: sourceCorrectionSha256,
+    native_self_attestation_digest: nativeSelfAttestationDigest,
+    original_intake_ref: originalIntakeRef,
+    original_intake_sha256: originalIntakeSha256,
+    runtime_accepted: false,
+  };
+
+  return {
+    status: 'closed_config_rebind_proven',
+    operation_id: operationId,
+    baseline_config_digest: baselineConfigDigest,
+    transition: parsedTransition,
+    transition_digest: transitionDigest,
+    caller_owner_cas_required: true,
+    runtime_accepted: false,
+    writes_host_state: false,
+  };
 }
 
 /** Read only validated proof bindings. Normal config and native update identities stay separate. */
@@ -639,11 +973,8 @@ export function deliveredContinuationProofBinding(proof: DeliveredContinuationPr
 }
 
 export function validateDeliveredWorkContinuationAction(value: unknown): DeliveredWorkContinuationAction {
-  requireContinuation(
-    value !== null && typeof value === 'object' && !Array.isArray(value),
-    'next action must be an object',
-  );
-  const candidate = value as Record<string, unknown>;
+  const candidate = isObjectRecord(value) ? captureContinuationData(value) : value;
+  requireContinuation(isObjectRecord(candidate), 'next action must be an object');
 
   if (candidate.kind === 'configured_frontier') {
     requireContinuation(
@@ -660,21 +991,39 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
       ]),
       'configured frontier action fields are invalid',
     );
-    const request = parseSessionBridgeRequest(candidate.request);
+
+    const workflowId = candidate.workflow_id,
+      runId = candidate.run_id,
+      stepId = candidate.step_id,
+      engineSnapshotDigest = parseDigest(candidate.engine_snapshot_digest),
+      sourceScopeDigest = parseDigest(candidate.source_scope_digest),
+      targetConfigDigest = parseDigest(candidate.target_config_digest),
+      request = parseSessionBridgeRequest(candidate.request);
+
     requireContinuation(
       candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
-        typeof candidate.workflow_id === 'string' &&
-        typeof candidate.run_id === 'string' &&
-        typeof candidate.step_id === 'string' &&
-        digestPattern.test(candidate.engine_snapshot_digest as string) &&
-        digestPattern.test(candidate.source_scope_digest as string) &&
-        digestPattern.test(candidate.target_config_digest as string) &&
-        request.workflow_id === candidate.workflow_id &&
-        request.run_id === candidate.run_id,
+        typeof workflowId === 'string' &&
+        typeof runId === 'string' &&
+        typeof stepId === 'string' &&
+        engineSnapshotDigest !== null &&
+        sourceScopeDigest !== null &&
+        targetConfigDigest !== null &&
+        request.workflow_id === workflowId &&
+        request.run_id === runId,
       'configured frontier action binding is invalid',
     );
 
-    return { ...candidate, request } as unknown as ConfiguredFrontierContinuationAction;
+    return {
+      schema: 'DeliveredWorkContinuationAction/v1',
+      kind: 'configured_frontier',
+      workflow_id: workflowId,
+      run_id: runId,
+      step_id: stepId,
+      engine_snapshot_digest: engineSnapshotDigest,
+      source_scope_digest: sourceScopeDigest,
+      target_config_digest: targetConfigDigest,
+      request,
+    };
   }
 
   requireContinuation(candidate.kind === 'historical_terminal_review', 'next action kind is unsupported');
@@ -691,33 +1040,47 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
     ]),
     'historical review action fields are invalid',
   );
-  const capture = candidate.capture as Record<string, unknown>;
-  const request = parseSessionBridgeRequest(candidate.request);
+  const captureValue = candidate.capture;
+  requireContinuation(
+    exactKeys(captureValue, ['action_id', 'issue_id', 'receipt_digest', 'body_sha256', 'body_ref']),
+    'historical terminal review action binding is invalid',
+  );
+
+  const capture = captureValue,
+    actionId = parseDigest(capture.action_id),
+    issueId = capture.issue_id,
+    receiptDigest = parseDigest(capture.receipt_digest),
+    bodySha256 = parseDigest(capture.body_sha256),
+    bodyRef = capture.body_ref,
+    workflowId = candidate.workflow_id,
+    sourceScopeDigest = parseDigest(candidate.source_scope_digest),
+    targetConfigDigest = parseDigest(candidate.target_config_digest),
+    originalRequestPointer = candidate.original_request_pointer,
+    request = parseSessionBridgeRequest(candidate.request);
+
   requireContinuation(
     candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
-      typeof candidate.workflow_id === 'string' &&
-      digestPattern.test(candidate.source_scope_digest as string) &&
-      digestPattern.test(candidate.target_config_digest as string) &&
-      exactKeys(capture, ['action_id', 'issue_id', 'receipt_digest', 'body_sha256', 'body_ref']) &&
-      typeof capture.action_id === 'string' &&
-      digestPattern.test(capture.action_id) &&
-      typeof capture.issue_id === 'string' &&
-      capture.issue_id.length > 0 &&
-      digestPattern.test(capture.receipt_digest as string) &&
-      digestPattern.test(capture.body_sha256 as string) &&
-      typeof capture.body_ref === 'string' &&
-      pathPattern.test(capture.body_ref) &&
-      !capture.body_ref.startsWith('/') &&
-      !/^[A-Za-z]:/.test(capture.body_ref) &&
-      capture.body_ref.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-      typeof candidate.original_request_pointer === 'string' &&
-      candidate.original_request_pointer.length > 0 &&
-      candidate.original_request_pointer.length <= 2048 &&
-      candidate.original_request_pointer.trim() === candidate.original_request_pointer &&
-      !/\p{Cc}/u.test(candidate.original_request_pointer) &&
-      request.workflow_id === candidate.workflow_id &&
-      request.config_digest === candidate.target_config_digest &&
-      request.scope_digest === candidate.source_scope_digest &&
+      typeof workflowId === 'string' &&
+      sourceScopeDigest !== null &&
+      targetConfigDigest !== null &&
+      actionId !== null &&
+      typeof issueId === 'string' &&
+      issueId.length > 0 &&
+      receiptDigest !== null &&
+      bodySha256 !== null &&
+      typeof bodyRef === 'string' &&
+      pathPattern.test(bodyRef) &&
+      !bodyRef.startsWith('/') &&
+      !/^[A-Za-z]:/.test(bodyRef) &&
+      bodyRef.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
+      typeof originalRequestPointer === 'string' &&
+      originalRequestPointer.length > 0 &&
+      originalRequestPointer.length <= 2048 &&
+      originalRequestPointer.trim() === originalRequestPointer &&
+      !/\p{Cc}/u.test(originalRequestPointer) &&
+      request.workflow_id === workflowId &&
+      request.config_digest === targetConfigDigest &&
+      request.scope_digest === sourceScopeDigest &&
       request.stage_id === 'validate_parallel' &&
       request.assignment_index === 0 &&
       request.role === 'correctness-validator' &&
@@ -725,7 +1088,22 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
     'historical terminal review action binding is invalid',
   );
 
-  return { ...candidate, request } as unknown as HistoricalTerminalReviewAction;
+  return {
+    schema: 'DeliveredWorkContinuationAction/v1',
+    kind: 'historical_terminal_review',
+    workflow_id: workflowId,
+    source_scope_digest: sourceScopeDigest,
+    target_config_digest: targetConfigDigest,
+    capture: {
+      action_id: actionId,
+      issue_id: issueId,
+      receipt_digest: receiptDigest,
+      body_sha256: bodySha256,
+      body_ref: bodyRef,
+    },
+    original_request_pointer: originalRequestPointer,
+    request,
+  };
 }
 
 /** Project an actually persisted, wholly unissued Mastra frontier without advancing its engine. */
@@ -737,6 +1115,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
 }): ConfiguredFrontierContinuationAction {
   const { engine, journal, targetConfigDigest, currentSourceScope } = input;
   const priorScope = journal.source_scope ?? currentSourceScope;
+
   requireContinuation(
     engine.status === 'suspended' &&
       engine.step_id !== null &&
@@ -775,7 +1154,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
     'configured frontier is not one exact unissued journal action',
   );
 
-  return validateDeliveredWorkContinuationAction({
+  const action = validateDeliveredWorkContinuationAction({
     schema: 'DeliveredWorkContinuationAction/v1',
     kind: 'configured_frontier',
     workflow_id: engine.requests[0]!.workflow_id,
@@ -785,7 +1164,11 @@ export function projectConfiguredFrontierContinuationAction(input: {
     source_scope_digest: currentSourceScope.digest,
     target_config_digest: targetConfigDigest,
     request: engine.requests[0]!,
-  }) as ConfiguredFrontierContinuationAction;
+  });
+
+  requireContinuation(action.kind === 'configured_frontier', 'configured frontier action fields are invalid');
+
+  return action;
 }
 
 /** Derive read-only current reviewers; the retained developer frontier is never issued or completed here. */
@@ -940,7 +1323,7 @@ export function projectHistoricalTerminalReviewAction(input: {
   readonly originalRequestPointer: string;
   readonly request: SessionBridgeRequest;
 }): HistoricalTerminalReviewAction {
-  return validateDeliveredWorkContinuationAction({
+  const action = validateDeliveredWorkContinuationAction({
     schema: 'DeliveredWorkContinuationAction/v1',
     kind: 'historical_terminal_review',
     workflow_id: input.workflowId,
@@ -949,7 +1332,14 @@ export function projectHistoricalTerminalReviewAction(input: {
     capture: input.capture,
     original_request_pointer: input.originalRequestPointer,
     request: input.request,
-  }) as HistoricalTerminalReviewAction;
+  });
+
+  requireContinuation(
+    action.kind === 'historical_terminal_review',
+    'historical terminal review action binding is invalid',
+  );
+
+  return action;
 }
 
 export function validateDeliveredWorkContinuationRequest(value: unknown): DeliveredWorkContinuationRequest {
@@ -978,97 +1368,131 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
     'originalRequestPointer',
   ];
 
-  requireContinuation(exactKeys(value, keys), 'continuation request fields are invalid');
-  const request = value as unknown as DeliveredWorkContinuationRequest;
+  const captured = captureContinuationData(value);
+  requireContinuation(exactKeys(captured, keys), 'continuation request fields are invalid');
+
+  const request = captured,
+    transitionCandidate = request.sourceTransition,
+    transitionStatus = isObjectRecord(transitionCandidate) ? transitionCandidate.status : undefined;
 
   const transition =
-    request.sourceTransition?.status === 'closed_config_rebind_proven'
-      ? validateClosedConfigRebindProof(request.sourceTransition)
-      : validateClosedConfigTransitionProof(request.sourceTransition);
+    transitionStatus === 'closed_config_rebind_proven'
+      ? validateClosedConfigRebindProof(transitionCandidate)
+      : validateClosedConfigTransitionProof(transitionCandidate);
 
   const action = validateDeliveredWorkContinuationAction(request.action);
-  const proofBinding = deliveredContinuationProofBinding(transition);
+
+  const proofBinding = deliveredContinuationProofBinding(transition),
+    identityCandidate = request.identity,
+    identityRepositoryId = isObjectRecord(identityCandidate) ? identityCandidate.repository_id : undefined;
+
   requireContinuation(
     transition.status !== 'closed_config_rebind_proven' ||
       (action.kind === 'configured_frontier' &&
-        transition.transition.repository_id === request.identity?.repository_id &&
+        transition.transition.repository_id === identityRepositoryId &&
         transition.transition.prior_runtime_code_digest === request.priorRuntimeCodeDigest &&
         transition.transition.target_runtime_code_digest === request.targetRuntimeCodeDigest &&
         transition.transition.target_schema_digest === request.targetSchemaDigest),
     'normal config proof is not bound to the configured frontier and exact runtime endpoints',
   );
-  const identity = request.identity;
+
+  const identity = parseWorkIdentity(request.identity),
+    attempt = request.attempt,
+    nativeSessionHandle = request.nativeSessionHandle,
+    expectedWork = parseVersion(request.expectedWork),
+    expectedLedger = parseVersion(request.expectedLedger),
+    expectedJournal = parseVersion(request.expectedJournal),
+    expectedMaintenanceGeneration = request.expectedMaintenanceGeneration,
+    priorConfigDigest = parseDigest(request.priorConfigDigest),
+    targetConfigDigest = parseDigest(request.targetConfigDigest),
+    targetSchemaDigest = parseDigest(request.targetSchemaDigest),
+    targetProjectContextDigest = parseDigest(request.targetProjectContextDigest),
+    priorRuntimeCodeDigest = parseDigest(request.priorRuntimeCodeDigest),
+    targetRuntimeCodeDigest = parseDigest(request.targetRuntimeCodeDigest),
+    forwardOperationId = request.forwardOperationId,
+    parentManifestDigest = parseDigest(request.parentManifestDigest),
+    successorManifestDigest = parseDigest(request.successorManifestDigest),
+    currentSourceScope = parseContinuationScope(request.currentSourceScope),
+    authorizedSourceChanges = parseScopedSourceChanges(request.authorizedSourceChanges),
+    originalRequestPointer = request.originalRequestPointer;
+
   requireContinuation(
     request.schema === 'DeliveredWorkContinuationRequest/v1' &&
       identity !== null &&
-      typeof identity === 'object' &&
-      exactKeys(identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-      typeof identity.repository_id === 'string' &&
-      identity.repository_id.length > 0 &&
-      Array.isArray(identity.project_ids) &&
-      identity.project_ids.length > 0 &&
-      identity.project_ids.every(
-        (project, index) =>
-          typeof project === 'string' &&
-          project.length > 0 &&
-          (index === 0 || identity.project_ids[index - 1]! < project),
-      ) &&
-      typeof identity.integrations_digest === 'string' &&
-      digestPattern.test(identity.integrations_digest) &&
-      typeof identity.work_id === 'string' &&
-      identity.work_id.length > 0 &&
-      Number.isSafeInteger(request.attempt) &&
-      request.attempt > 0 &&
-      typeof request.nativeSessionHandle === 'string' &&
-      request.nativeSessionHandle.length > 0 &&
-      request.nativeSessionHandle.length <= 256 &&
-      request.nativeSessionHandle.trim() === request.nativeSessionHandle &&
-      !/\p{Cc}/u.test(request.nativeSessionHandle) &&
-      validVersion(request.expectedWork) &&
-      validVersion(request.expectedLedger) &&
-      validVersion(request.expectedJournal) &&
-      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-      request.expectedMaintenanceGeneration >= 0 &&
-      [
-        request.priorConfigDigest,
-        request.targetConfigDigest,
-        request.targetSchemaDigest,
-        request.targetProjectContextDigest,
-        request.priorRuntimeCodeDigest,
-        request.targetRuntimeCodeDigest,
-        request.parentManifestDigest,
-        request.successorManifestDigest,
-      ].every((entry) => typeof entry === 'string' && digestPattern.test(entry)) &&
-      request.priorConfigDigest !== request.targetConfigDigest &&
-      request.priorRuntimeCodeDigest !== request.targetRuntimeCodeDigest &&
-      typeof request.forwardOperationId === 'string' &&
-      request.forwardOperationId.length > 0 &&
-      request.forwardOperationId.length <= 512 &&
-      !/\p{Cc}/u.test(request.forwardOperationId) &&
-      validScope(request.currentSourceScope) &&
-      Array.isArray(request.authorizedSourceChanges) &&
+      typeof attempt === 'number' &&
+      Number.isSafeInteger(attempt) &&
+      attempt > 0 &&
+      typeof nativeSessionHandle === 'string' &&
+      nativeSessionHandle.length > 0 &&
+      nativeSessionHandle.length <= 256 &&
+      nativeSessionHandle.trim() === nativeSessionHandle &&
+      !/\p{Cc}/u.test(nativeSessionHandle) &&
+      expectedWork !== null &&
+      expectedLedger !== null &&
+      expectedJournal !== null &&
+      typeof expectedMaintenanceGeneration === 'number' &&
+      Number.isSafeInteger(expectedMaintenanceGeneration) &&
+      expectedMaintenanceGeneration >= 0 &&
+      priorConfigDigest !== null &&
+      targetConfigDigest !== null &&
+      targetSchemaDigest !== null &&
+      targetProjectContextDigest !== null &&
+      priorRuntimeCodeDigest !== null &&
+      targetRuntimeCodeDigest !== null &&
+      parentManifestDigest !== null &&
+      successorManifestDigest !== null &&
+      priorConfigDigest !== targetConfigDigest &&
+      priorRuntimeCodeDigest !== targetRuntimeCodeDigest &&
+      typeof forwardOperationId === 'string' &&
+      forwardOperationId.length > 0 &&
+      forwardOperationId.length <= 512 &&
+      !/\p{Cc}/u.test(forwardOperationId) &&
+      currentSourceScope !== null &&
+      authorizedSourceChanges !== null &&
       transition.operation_id.length > 0 &&
-      request.forwardOperationId === proofBinding.forward_operation_id &&
-      request.parentManifestDigest === proofBinding.parent_manifest_digest &&
-      request.successorManifestDigest === proofBinding.successor_manifest_digest &&
-      transition.transition.target_config_digest === request.targetConfigDigest &&
-      transition.baseline_config_digest === request.priorConfigDigest &&
-      action.target_config_digest === request.targetConfigDigest &&
-      action.source_scope_digest === request.currentSourceScope.digest &&
-      (action.kind !== 'historical_terminal_review' ||
-        action.original_request_pointer === request.originalRequestPointer) &&
-      (action.kind !== 'configured_frontier' || action.request.config_digest === request.priorConfigDigest) &&
+      forwardOperationId === proofBinding.forward_operation_id &&
+      parentManifestDigest === proofBinding.parent_manifest_digest &&
+      successorManifestDigest === proofBinding.successor_manifest_digest &&
+      transition.transition.target_config_digest === targetConfigDigest &&
+      transition.baseline_config_digest === priorConfigDigest &&
+      action.target_config_digest === targetConfigDigest &&
+      action.source_scope_digest === currentSourceScope.digest &&
+      (action.kind !== 'historical_terminal_review' || action.original_request_pointer === originalRequestPointer) &&
+      (action.kind !== 'configured_frontier' || action.request.config_digest === priorConfigDigest) &&
       canonicalJsonDigest(proofBinding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
       action.workflow_id.length > 0 &&
-      typeof request.originalRequestPointer === 'string' &&
-      request.originalRequestPointer.length > 0 &&
-      request.originalRequestPointer.length <= 2048 &&
-      request.originalRequestPointer.trim() === request.originalRequestPointer &&
-      !/\p{Cc}/u.test(request.originalRequestPointer),
+      typeof originalRequestPointer === 'string' &&
+      originalRequestPointer.length > 0 &&
+      originalRequestPointer.length <= 2048 &&
+      originalRequestPointer.trim() === originalRequestPointer &&
+      !/\p{Cc}/u.test(originalRequestPointer),
     'continuation request identity, scope, transition or action binding is invalid',
   );
 
-  return { ...request, action, sourceTransition: transition };
+  return {
+    schema: 'DeliveredWorkContinuationRequest/v1',
+    identity,
+    attempt,
+    nativeSessionHandle,
+    expectedWork,
+    expectedLedger,
+    expectedJournal,
+    expectedMaintenanceGeneration,
+    priorConfigDigest,
+    targetConfigDigest,
+    targetSchemaDigest,
+    targetProjectContextDigest,
+    priorRuntimeCodeDigest,
+    targetRuntimeCodeDigest,
+    forwardOperationId,
+    parentManifestDigest,
+    successorManifestDigest,
+    currentSourceScope,
+    authorizedSourceChanges,
+    sourceTransition: transition,
+    action,
+    originalRequestPointer,
+  };
 }
 
 export function validateDeliveredWorkContinuationAuthorization(
@@ -1080,16 +1504,27 @@ export function validateDeliveredWorkContinuationAuthorization(
     exactKeys(value, ['schema', 'request_digest', 'principal', 'transition_digest', 'action_digest']),
     'continuation authorization fields are invalid',
   );
-  const authorization = value as unknown as DeliveredWorkContinuationAuthorization;
+
+  const authorization = value,
+    requestDigest = parseDigest(authorization.request_digest),
+    transitionDigest = parseDigest(authorization.transition_digest),
+    actionDigest = parseDigest(authorization.action_digest);
+
   requireContinuation(
     authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
       authorization.principal === principal &&
-      digestPattern.test(authorization.request_digest) &&
-      authorization.request_digest === canonicalJsonDigest(request) &&
-      authorization.transition_digest === request.sourceTransition.transition_digest &&
-      authorization.action_digest === canonicalJsonDigest(request.action),
+      requestDigest !== null &&
+      requestDigest === canonicalJsonDigest(request) &&
+      transitionDigest === request.sourceTransition.transition_digest &&
+      actionDigest === canonicalJsonDigest(request.action),
     'continuation authorization differs from its request',
   );
 
-  return authorization;
+  return {
+    schema: 'VidaDeliveredWorkContinuationAuthorization/v1',
+    request_digest: requestDigest,
+    principal,
+    transition_digest: transitionDigest,
+    action_digest: actionDigest,
+  };
 }

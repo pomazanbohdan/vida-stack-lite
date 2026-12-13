@@ -1,4 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -30,15 +30,106 @@ export interface RuntimeEnvelopeRevisionBinding {
   readonly currentRevision: number;
 }
 
-type AjvConstructor = new (options?: Record<string, unknown>) => {
-  compile<T>(schema: object): ValidateFunction<T>;
-};
-
-const Ajv2020Constructor = Ajv2020 as unknown as AjvConstructor;
 const envelopeSchemaSnapshot = structuredClone(envelopeSchema);
 const coordinationLedgerSchemaSnapshot = structuredClone(coordinationLedgerSchema);
 let compiledEnvelopeValidator: ValidateFunction<RuntimeEnvelope> | undefined;
-let ledgerValidator: ValidateFunction<CoordinationLedger> | undefined;
+
+type CoordinationNoticeSemanticRecord = {
+  readonly notice_id: string;
+  readonly owner_ticket_id: string;
+  readonly contender_ticket_id: string;
+  readonly resources: readonly string[];
+  readonly status: 'open' | 'acknowledged' | 'resolved';
+  readonly acknowledgements: readonly { readonly actor: string }[];
+};
+
+type CoordinationDispositionSemanticRecord = {
+  readonly disposition_id: string;
+  readonly subject_kind: 'notice' | 'claim';
+  readonly subject_id: string;
+};
+
+type CoordinationContourSemanticRecord = {
+  readonly schema: 'ReleaseContour/v1';
+  readonly contour_id: string;
+  readonly generation: number;
+  readonly work_ids: readonly string[];
+  readonly ticket_ids: readonly string[];
+  readonly frozen: true;
+  readonly created_at: string;
+  readonly contour_digest: string;
+};
+
+type CoordinationBatchSemanticRecord = {
+  readonly batch_id: string;
+  readonly contour_id: string;
+  readonly generation: number;
+  readonly work_ids: readonly string[];
+  readonly operations: readonly { readonly order: number; readonly source: string }[];
+  readonly do_not_deploy: readonly string[];
+  readonly post_deployment_checks: readonly { readonly id: string }[];
+  readonly status: 'ready_for_user_testing' | 'accepted' | 'feedback' | 'rejected';
+};
+
+type CoordinationRebindSemanticRecord = {
+  readonly rebind_id: string;
+  readonly ticket_id: string;
+  readonly resources: readonly string[];
+  readonly claimed_resources?: readonly string[];
+  readonly retired_claim_ids: readonly string[];
+  readonly from_ledger_revision: number;
+  readonly to_ledger_revision: number;
+};
+
+type CoordinationReleaseOperationSemanticRecord = {
+  readonly operation_id: string;
+  readonly kind: 'release';
+  readonly ticket_id: string;
+  readonly work_id: string;
+  readonly thread_id: string;
+  readonly source_revision: string;
+  readonly resources: readonly string[];
+  readonly from_ledger_revision: number;
+  readonly to_ledger_revision: number;
+};
+
+type CoordinationAssuranceOperationSemanticRecord = {
+  readonly operation_id: string;
+  readonly kind: 'contour_assurance';
+  readonly contour_id: string;
+  readonly contour_digest: string;
+  readonly from_ledger_revision: number;
+  readonly to_ledger_revision: number;
+};
+
+type CoordinationRetirementSemanticRecord = {
+  readonly retirement_id: string;
+  readonly ticket_id: string;
+  readonly superseding_ticket_id: string;
+  readonly resources: readonly string[];
+  readonly from_revision: number;
+  readonly to_revision: number;
+  readonly from_ledger_revision: number;
+  readonly to_ledger_revision: number;
+};
+
+type CoordinationLedgerSemanticView = Omit<
+  CoordinationLedger,
+  'notices' | 'dispositions' | 'contours' | 'batches' | 'rebinds' | 'operations' | 'retirements'
+> & {
+  readonly notices: readonly CoordinationNoticeSemanticRecord[];
+  readonly dispositions: readonly CoordinationDispositionSemanticRecord[];
+  readonly contours: readonly CoordinationContourSemanticRecord[];
+  readonly batches: readonly CoordinationBatchSemanticRecord[];
+  readonly rebinds: readonly CoordinationRebindSemanticRecord[];
+  readonly operations: readonly (
+    | CoordinationReleaseOperationSemanticRecord
+    | CoordinationAssuranceOperationSemanticRecord
+  )[];
+  readonly retirements: readonly CoordinationRetirementSemanticRecord[];
+};
+
+let ledgerValidator: ValidateFunction<CoordinationLedgerSemanticView> | undefined;
 
 function reject(conditions: readonly boolean[], message: string): void {
   conditions.filter(Boolean).forEach(() => {
@@ -52,21 +143,23 @@ function rejectCanonical(cause: unknown): never {
 
 const canonicalAttempt = Result.fromThrowable(canonicalJsonImageWithNodeLimit);
 
-function assertDataOnlyJson(value: unknown): unknown {
-  return canonicalAttempt(value, 0, MAX_CANONICAL_NODES).mapErr(rejectCanonical)._unsafeUnwrap().image;
-}
+function assertDataOnlyJson(value: unknown): RuntimeEnvelope {
+  const image: unknown = canonicalAttempt(value, 0, MAX_CANONICAL_NODES).mapErr(rejectCanonical)._unsafeUnwrap().image;
 
-export function validateRuntimeEnvelope(value: unknown): RuntimeEnvelope {
-  const image = assertDataOnlyJson(value);
-
-  const runtimeEnvelopeValidator = (compiledEnvelopeValidator ??= new Ajv2020Constructor({
+  const runtimeEnvelopeValidator = (compiledEnvelopeValidator ??= new Ajv2020({
     allErrors: true,
   }).compile<RuntimeEnvelope>(envelopeSchemaSnapshot));
 
-  if (!runtimeEnvelopeValidator(image))
-    rejectCanonical(runtimeEnvelopeValidator.errors!.map((error) => error.message).join('; '));
+  if (!runtimeEnvelopeValidator(image)) {
+    const errors = runtimeEnvelopeValidator.errors;
+    rejectCanonical(errors?.map((error) => error.message).join('; ') ?? 'envelope schema validation failed');
+  }
 
-  return image as RuntimeEnvelope;
+  return image;
+}
+
+export function validateRuntimeEnvelope(value: unknown): RuntimeEnvelope {
+  return assertDataOnlyJson(value);
 }
 
 /** Consumes the envelope revision pair at a mutation boundary. Schema shape
@@ -298,7 +391,7 @@ function ledgerHistoricalResourceKey(resource: string, path: string): string {
 }
 
 function releaseOperationMatchesTicketIdentity(
-  operation: Readonly<Record<string, unknown>>,
+  operation: CoordinationReleaseOperationSemanticRecord,
   ticket: CoordinationTicket,
 ): boolean {
   return (
@@ -308,7 +401,7 @@ function releaseOperationMatchesTicketIdentity(
   );
 }
 
-function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: number | null): void {
+function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
   ledgerRequire(
     ledger.tickets.length +
       ledger.claims.length +
@@ -360,21 +453,37 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
     'claim identifiers',
   );
 
-  for (const [field, id] of [
-    ['notices', 'notice_id'],
-    ['dispositions', 'disposition_id'],
-    ['contours', 'contour_id'],
-    ['batches', 'batch_id'],
-    ['rebinds', 'rebind_id'],
-    ['operations', 'operation_id'],
-    ['retirements', 'retirement_id'],
-  ] as const)
-    uniqueLedgerValues(
-      ledger[field].map((entry) => entry[id] as string),
-      'HISTORY_ID_DUPLICATE',
-      `$.${field}`,
-      field + ' identifiers',
-    );
+  const requireUniqueHistory = (field: string, ids: readonly string[]): void =>
+    uniqueLedgerValues(ids, 'HISTORY_ID_DUPLICATE', `$.${field}`, field + ' identifiers');
+
+  requireUniqueHistory(
+    'notices',
+    ledger.notices.map((entry) => entry.notice_id),
+  );
+  requireUniqueHistory(
+    'dispositions',
+    ledger.dispositions.map((entry) => entry.disposition_id),
+  );
+  requireUniqueHistory(
+    'contours',
+    ledger.contours.map((entry) => entry.contour_id),
+  );
+  requireUniqueHistory(
+    'batches',
+    ledger.batches.map((entry) => entry.batch_id),
+  );
+  requireUniqueHistory(
+    'rebinds',
+    ledger.rebinds.map((entry) => entry.rebind_id),
+  );
+  requireUniqueHistory(
+    'operations',
+    ledger.operations.map((entry) => entry.operation_id),
+  );
+  requireUniqueHistory(
+    'retirements',
+    ledger.retirements.map((entry) => entry.retirement_id),
+  );
 
   const activeClaimsByTicket = new Map<
     string,
@@ -428,8 +537,10 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
     ledgerTimestamp(claim.created_at, `$.claims.${index}.created_at`);
     ledgerTimestamp(claim.renewed_at, `$.claims.${index}.renewed_at`);
 
-    if (claim.status === 'active')
-      activeClaimsByTicket.get(claim.ticket_id)!.push({
+    if (claim.status === 'active') {
+      const activeClaims = activeClaimsByTicket.get(claim.ticket_id);
+      ledgerRequire(activeClaims, 'CLAIM_TICKET_MISSING', `$.claims.${index}.ticket_id`, 'claim ticket is missing');
+      activeClaims.push({
         claim,
         resourceKeys,
         leaseExpiry,
@@ -437,6 +548,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         // fraction preserves submillisecond order without another substring.
         leaseFraction: Number((/\.(\d+)/u.exec(claim.lease_expires_at)?.[1] ?? '').padEnd(9, '0')),
       });
+    }
   });
 
   ledger.tickets.forEach((ticket, index) => {
@@ -458,9 +570,15 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       'ticket exclusive resources',
     );
 
-    const ticketResourceKeys = [...ticket.active_resources, ...ticket.blocked_resources].map(
-      (resource, resourceIndex) => ledgerResourceKey(resource, `$.tickets.${index}.resources.${resourceIndex}`),
+    const activeResourceKeys = ticket.active_resources.map((resource, resourceIndex) =>
+      ledgerResourceKey(resource, `$.tickets.${index}.resources.${resourceIndex}`),
     );
+
+    const blockedResourceKeys = ticket.blocked_resources.map((resource, resourceIndex) =>
+      ledgerResourceKey(resource, `$.tickets.${index}.resources.${ticket.active_resources.length + resourceIndex}`),
+    );
+
+    const ticketResourceKeys = [...activeResourceKeys, ...blockedResourceKeys];
 
     uniqueLedgerValues(
       ticketResourceKeys,
@@ -489,12 +607,18 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       'ticket references a missing claim',
     );
     ledgerRequire(
-      ticket.claim_ids.every((claimId) => claims.get(claimId)!.ticket_id === ticket.ticket_id),
+      ticket.claim_ids.every((claimId) => claims.get(claimId)?.ticket_id === ticket.ticket_id),
       'TICKET_CLAIM_BINDING_INVALID',
       `$.tickets.${index}.claim_ids`,
       'ticket references a claim owned by another ticket',
     );
-    const activeClaims = activeClaimsByTicket.get(ticket.ticket_id)!;
+    const activeClaims = activeClaimsByTicket.get(ticket.ticket_id);
+    ledgerRequire(
+      activeClaims,
+      'TICKET_CLAIM_MISSING',
+      `$.tickets.${index}.claim_ids`,
+      'ticket references a missing claim',
+    );
     uniqueLedgerValues(
       activeClaims.flatMap((row) => row.resourceKeys),
       'ACTIVE_CLAIM_RESOURCE_DUPLICATE',
@@ -545,9 +669,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         );
     }
 
-    for (const [resourceIndex] of ticket.active_resources.entries()) {
-      const key = ticketResourceKeys[resourceIndex]!;
-
+    for (const key of activeResourceKeys) {
       const earlier = ledger.tickets.find(
         (candidate) =>
           candidate.sequence < ticket.sequence &&
@@ -574,7 +696,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.notices.${index}`,
       'notice ticket is missing',
     );
-    const resources = notice.resources as readonly string[];
+    const resources = notice.resources;
     uniqueLedgerValues(
       resources.map((resource, resourceIndex) =>
         ledgerResourceKey(resource, `$.notices.${index}.resources.${resourceIndex}`),
@@ -584,7 +706,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       'notice resources',
     );
     uniqueLedgerValues(
-      (notice.acknowledgements as readonly Readonly<Record<string, unknown>>[]).map((entry) => String(entry.actor)),
+      notice.acknowledgements.map((entry) => String(entry.actor)),
       'NOTICE_ACKNOWLEDGEMENT_DUPLICATE',
       `$.notices.${index}.acknowledgements`,
       'notice acknowledgement actors',
@@ -592,7 +714,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
 
     if (notice.status === 'acknowledged')
       ledgerRequire(
-        (notice.acknowledgements as readonly unknown[]).length > 0,
+        notice.acknowledgements.length > 0,
         'NOTICE_ACKNOWLEDGEMENT_MISSING',
         `$.notices.${index}.acknowledgements`,
         'acknowledged notice requires an acknowledgement',
@@ -619,17 +741,18 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
 
   const contours = new Map(ledger.contours.map((entry) => [String(entry.contour_id), entry]));
   ledger.contours.forEach((contour, index) => {
-    const ticketIds = contour.ticket_ids as readonly string[];
-    const contourTickets = ticketIds.map((id) => tickets.get(id));
+    const contourTickets = contour.ticket_ids.map((id) => tickets.get(id));
+    const foundContourTickets = contourTickets.filter((ticket) => ticket !== undefined);
     ledgerRequire(
-      contourTickets.every(Boolean),
+      foundContourTickets.length === contourTickets.length,
       'CONTOUR_TICKET_MISSING',
       `$.contours.${index}`,
       'contour ticket is missing',
     );
     ledgerRequire(
-      contourTickets.every((ticket) => ticket!.generation === contour.generation) &&
-        canonicalJsonDigest(contour.work_ids) === canonicalJsonDigest(contourTickets.map((ticket) => ticket!.work_id)),
+      foundContourTickets.every((ticket) => ticket.generation === contour.generation) &&
+        canonicalJsonDigest(contour.work_ids) ===
+          canonicalJsonDigest(foundContourTickets.map((ticket) => ticket.work_id)),
       'CONTOUR_TICKET_BINDING_INVALID',
       `$.contours.${index}`,
       'contour ticket binding invalid',
@@ -663,15 +786,13 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       'release batch contour binding invalid',
     );
     uniqueLedgerValues(
-      (batch.operations as readonly Readonly<Record<string, unknown>>[]).map((entry) => String(entry.order)),
+      batch.operations.map((entry) => String(entry.order)),
       'BATCH_OPERATION_ORDER_DUPLICATE',
       `$.batches.${index}.operations`,
       'release batch operation orders',
     );
 
-    for (const [operationIndex, operation] of (
-      batch.operations as readonly Readonly<Record<string, unknown>>[]
-    ).entries())
+    for (const [operationIndex, operation] of batch.operations.entries())
       ledgerRequire(
         safeWorkflowOwnedPath(String(operation.source)),
         'BATCH_SOURCE_PATH_UNSAFE',
@@ -679,7 +800,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         'release batch source path is unsafe',
       );
 
-    for (const [excludedIndex, excludedPath] of (batch.do_not_deploy as readonly string[]).entries())
+    for (const [excludedIndex, excludedPath] of batch.do_not_deploy.entries())
       ledgerRequire(
         safeWorkflowOwnedPath(excludedPath),
         'BATCH_EXCLUDED_PATH_UNSAFE',
@@ -687,25 +808,32 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         'release batch excluded path is unsafe',
       );
     uniqueLedgerValues(
-      (batch.post_deployment_checks as readonly Readonly<Record<string, unknown>>[]).map((entry) => String(entry.id)),
+      batch.post_deployment_checks.map((entry) => String(entry.id)),
       'POST_DEPLOYMENT_CHECK_DUPLICATE',
       `$.batches.${index}.post_deployment_checks`,
       'post-deployment check identifiers',
     );
 
     if (batch.status !== 'ready_for_user_testing') {
-      const contourTickets = (contour.ticket_ids as readonly string[]).map((id) => tickets.get(id));
+      const contourTickets = contour.ticket_ids.map((id) => tickets.get(id));
+      const foundContourTickets = contourTickets.filter((ticket) => ticket !== undefined);
+      ledgerRequire(
+        foundContourTickets.length === contourTickets.length,
+        'CONTOUR_TICKET_MISSING',
+        `$.batches.${index}`,
+        'contour ticket is missing',
+      );
 
       if (batch.status === 'accepted')
         ledgerRequire(
-          contourTickets.every((ticket) => ticket!.status === 'released'),
+          foundContourTickets.every((ticket) => ticket.status === 'released'),
           'ACCEPTED_BATCH_NOT_RELEASED',
           `$.batches.${index}`,
           'accepted release batch must atomically release contour tickets',
         );
       else
         ledgerRequire(
-          contourTickets.every((ticket) => ticket!.status === 'queued'),
+          foundContourTickets.every((ticket) => ticket.status === 'queued'),
           'RETURNED_BATCH_NOT_QUEUED',
           `$.batches.${index}`,
           'returned release batch must atomically queue contour tickets',
@@ -735,7 +863,7 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
         `$.operations.${index}`,
         'release operation identity differs from its ticket',
       );
-      const resources = operation.resources as readonly string[];
+      const resources = operation.resources;
       ledgerRequire(
         resources.length > 0,
         'RELEASE_RESOURCE_EMPTY',
@@ -757,7 +885,9 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
   });
   ledger.batches.forEach((batch, index) =>
     ledgerRequire(
-      ledger.operations.some((operation) => operation.contour_id === batch.contour_id),
+      ledger.operations.some(
+        (operation) => operation.kind === 'contour_assurance' && operation.contour_id === batch.contour_id,
+      ),
       'BATCH_ASSURANCE_MISSING',
       `$.batches.${index}`,
       'release batch requires contour assurance',
@@ -780,20 +910,20 @@ function validateLedgerSemantics(ledger: CoordinationLedger, currentTimeMs: numb
       `$.retirements.${index}`,
       'retirement revision binding invalid',
     );
-    (retirement.resources as readonly string[]).forEach((resource, resourceIndex) =>
+    retirement.resources.forEach((resource, resourceIndex) =>
       ledgerHistoricalResourceKey(resource, `$.retirements.${index}.resources.${resourceIndex}`),
     );
   });
   ledger.rebinds.forEach((rebind, index) => {
-    const retiredClaimIds = rebind.retired_claim_ids as readonly string[];
+    const retiredClaimIds = rebind.retired_claim_ids;
     ledgerRequire(
       tickets.has(String(rebind.ticket_id)),
       'REBIND_TICKET_MISSING',
       `$.rebinds.${index}`,
       'coordination rebind ticket is missing',
     );
-    const resources = rebind.resources as readonly string[];
-    const claimedResources = (rebind.claimed_resources as readonly string[] | undefined) ?? [];
+    const resources = rebind.resources;
+    const claimedResources = rebind.claimed_resources ?? [];
     ledgerRequire(
       claimedResources.every((resource) => resources.includes(resource)) &&
         retiredClaimIds.every((id) => {
@@ -817,20 +947,20 @@ function validateCoordinationLedgerImageV1(
   value: unknown,
   options: { readonly currentTimeMs?: number | null },
 ): CoordinationLedgerValidationResult {
-  const validator = (ledgerValidator ??= new Ajv2020Constructor({
+  const validator = (ledgerValidator ??= new Ajv2020({
     allErrors: true,
     messages: true,
-  }).compile<CoordinationLedger>(coordinationLedgerSchemaSnapshot));
+  }).compile<CoordinationLedgerSemanticView>(coordinationLedgerSchemaSnapshot));
 
   if (!validator(value))
     return {
       ok: false,
       ledger: null,
       // Synchronous Ajv failure supplies errors; messages are enabled above.
-      issues: validator.errors!.map((error) => ({
+      issues: (validator.errors ?? []).map((error) => ({
         code: 'SCHEMA_INVALID',
         path: '$' + error.instancePath.replaceAll('/', '.'),
-        message: 'ledger record must match current CoordinationLedger/v1: ' + error.message!,
+        message: 'ledger record must match current CoordinationLedger/v1: ' + String(error.message),
       })),
     };
 

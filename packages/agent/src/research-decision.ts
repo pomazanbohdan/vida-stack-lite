@@ -1742,16 +1742,17 @@ function authorityCheckpoint(
   }
 }
 
-function checkpointScopeId(checkpoint: JsonRecord): unknown {
-  if (checkpoint.scope_id !== undefined) return checkpoint.scope_id;
+function checkpointScopeId(checkpoint: JsonRecord): string | null {
+  const candidate: unknown =
+    checkpoint.scope_id !== undefined
+      ? checkpoint.scope_id
+      : isPlainRecord(checkpoint.scope_contract) && checkpoint.scope_contract.scope_id !== undefined
+        ? checkpoint.scope_contract.scope_id
+        : isPlainRecord(checkpoint.acceptance_manifest) && checkpoint.acceptance_manifest.scope !== undefined
+          ? checkpoint.acceptance_manifest.scope
+          : null;
 
-  if (isPlainRecord(checkpoint.scope_contract) && checkpoint.scope_contract.scope_id !== undefined)
-    return checkpoint.scope_contract.scope_id;
-
-  if (isPlainRecord(checkpoint.acceptance_manifest) && checkpoint.acceptance_manifest.scope !== undefined)
-    return checkpoint.acceptance_manifest.scope;
-
-  return null;
+  return typeof candidate === 'string' ? candidate : null;
 }
 
 function validateAuthorityQuestionCandidates(

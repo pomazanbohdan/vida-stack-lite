@@ -148,11 +148,11 @@ async function expectNoRetryDelay<T>(action: () => Promise<T>): Promise<T> {
   return result;
 }
 
-async function expectAdmissionExpiry(
-  action: () => Promise<unknown>,
+async function expectAdmissionExpiry<T>(
+  action: () => Promise<T>,
   assertRetainedState: () => void,
   label: string,
-): Promise<unknown> {
+): Promise<RuntimeInitializationBindingError | undefined> {
   const originalNow = Date.now;
   const startedWallTime = originalNow();
   const deadline = startedWallTime + 5_000;
@@ -160,7 +160,7 @@ async function expectAdmissionExpiry(
   let bindingSettled = false;
   let clockAdvanced = false;
   Date.now = () => startedWallTime;
-  let binding: Promise<unknown>;
+  let binding: Promise<T>;
 
   try {
     binding = action();
@@ -253,6 +253,9 @@ async function expectAdmissionExpiry(
   if (bodyFailure !== undefined) throw bodyFailure.error;
 
   if (drainFailure !== undefined) throw drainFailure.error;
+
+  if (!(caught instanceof RuntimeInitializationBindingError))
+    throw new Error(`${label} binding did not fail with a binding error`);
 
   return caught;
 }
@@ -1119,7 +1122,9 @@ test('binding preserves a non-Error replacement failure and retries only after r
   caseCompleted = true;
 });
 
-async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Promise<unknown> {
+async function expectPreEntryLockRetry(
+  code: 'EEXIST' | 'file_lock_timeout',
+): Promise<Awaited<ReturnType<typeof bindRuntimeInitialization>>> {
   const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
   const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');

@@ -14,7 +14,7 @@ type ResearchRepairPlan = ReturnType<typeof planResearchSourceIdentityRepair>;
 
 type ResearchPlannerInput = Parameters<typeof planResearchSourceIdentityRepair>[0];
 
-type RepairHandler = (argv: string[]) => Promise<unknown>;
+type RepairHandler = (argv: string[]) => Promise<Record<string, unknown>>;
 
 type ReconcileOptions = { onPhase?: (phase: string) => void };
 

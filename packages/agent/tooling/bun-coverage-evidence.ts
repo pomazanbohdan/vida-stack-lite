@@ -246,32 +246,42 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   ];
 
   if (Object.keys(policy).sort().join(',') !== keys.join(',')) return exact();
-  const read = (key: string): unknown => ownValue(policy, key);
 
   const decimal = (value: unknown): value is string =>
     typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
 
   const ceilingKeys = ['ancestor_duration_ms', 'ancestor_expiry_ms', 'original_duration_ms', 'original_expiry_ms'];
+  const ceilingValues = new Map<string, unknown>(
+    ceilingKeys.map((key): [string, unknown] => [key, ownValue(policy, key)]),
+  );
 
-  if (ceilingKeys.some((key) => read(key) !== null && !decimal(read(key)))) return exact();
+  if (
+    ceilingKeys.some((key) => {
+      const value = ceilingValues.get(key);
 
-  const maximum = read('maximum_ms'),
-    issuedAt = read('issued_at_ms');
+      return value !== null && !decimal(value);
+    })
+  )
+    return exact();
+
+  const maximum = ownValue(policy, 'maximum_ms'),
+    issuedAt = ownValue(policy, 'issued_at_ms'),
+    reportReserve = ownValue(policy, 'report_reserve_ms');
 
   if (
     typeof maximum !== 'number' ||
     !Number.isSafeInteger(maximum) ||
     maximum <= 0 ||
     maximum > 300000 ||
-    read('report_reserve_ms') !== 30000 ||
+    reportReserve !== 30000 ||
     typeof issuedAt !== 'number' ||
     !Number.isSafeInteger(issuedAt) ||
     issuedAt < 0
   )
     return exact();
 
-  const budgetText = read('budget_ms'),
-    deadlineText = read('deadline_ms');
+  const budgetText = ownValue(policy, 'budget_ms'),
+    deadlineText = ownValue(policy, 'deadline_ms');
 
   if (
     !decimal(budgetText) ||
@@ -287,7 +297,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   if (budget <= 0 || budget > maximum || deadline <= issuedAt || deadline - issuedAt > budget) return exact();
 
   for (const key of ceilingKeys) {
-    const value = read(key);
+    const value = ceilingValues.get(key);
 
     if (value !== null && (key.endsWith('duration_ms') ? budget : deadline) > Number(value)) return exact();
   }
@@ -299,7 +309,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     VIDA_COVERAGE_REVIEW_CLOCK_POLICY: JSON.stringify({
       maximum_ms: maximum,
       report_reserve_ms: 30000,
-      ...Object.fromEntries(ceilingKeys.map((key) => [key, read(key)])),
+      ...Object.fromEntries(ceilingKeys.map((key): [string, unknown] => [key, ceilingValues.get(key)])),
     }),
   });
 }

@@ -56,7 +56,7 @@ function io() {
   };
 }
 
-type RunExecutor = (args: string[]) => unknown;
+type RunExecutor = (args: string[]) => Promise<void>;
 
 async function invokeMain(args: string[] = [], execute?: RunExecutor) {
   const output = io();

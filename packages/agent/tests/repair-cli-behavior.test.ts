@@ -144,17 +144,11 @@ function arrayField(value: unknown, key: string, description: string): unknown[]
   return value[key];
 }
 
-function arrayItem(value: unknown, index: number, description: string): unknown {
+function arrayRecord(value: unknown, index: number, description: string): Record<string, unknown> {
   if (!Array.isArray(value)) throw new Error(`${description} must be an array`);
   const item: unknown = value[index];
 
   if (item === undefined) throw new Error(`${description} item ${index} is missing`);
-
-  return item;
-}
-
-function arrayRecord(value: unknown, index: number, description: string): Record<string, unknown> {
-  const item = arrayItem(value, index, description);
 
   if (!isRecord(item)) throw new Error(`${description} item ${index} must be an object`);
 
@@ -488,11 +482,11 @@ async function injectRepairFilesystemFaults(
   };
 }
 
-type RepairCallOutcome =
-  | { readonly threw: false; readonly value: unknown }
+type RepairCallOutcome<T> =
+  | { readonly threw: false; readonly value: T }
   | { readonly threw: true; readonly error: unknown };
 
-async function repairCallOutcome(call: () => Promise<unknown>): Promise<RepairCallOutcome> {
+async function repairCallOutcome<T>(call: () => Promise<T>): Promise<RepairCallOutcome<T>> {
   try {
     return { threw: false, value: await call() };
   } catch (error) {
@@ -507,7 +501,7 @@ function flattenRepairErrors(error: unknown): unknown[] {
   return entries.flatMap(flattenRepairErrors);
 }
 
-function expectRepairFailures(outcome: RepairCallOutcome, expected: readonly unknown[]): void {
+function expectRepairFailures(outcome: RepairCallOutcome<unknown>, expected: readonly unknown[]): void {
   if (!outcome.threw) throw new Error('injected filesystem failure unexpectedly returned a result');
   const failures = flattenRepairErrors(outcome.error);
   expect(failures).toHaveLength(expected.length);
@@ -2425,7 +2419,7 @@ test('public research repair retains non-ENOENT lock probe failure after acquiri
     lstat: { value: accessError },
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
@@ -2462,7 +2456,7 @@ test('public research repair plan retains write and real-close failures at first
     close: { value: closeError },
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() =>
@@ -2496,7 +2490,7 @@ test('public research repair lock retains undefined write and real-close failure
     close: { value: closeError },
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
@@ -2533,7 +2527,7 @@ test('public research repair journal retains fsync and real-close failures after
     close: { value: closeError },
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
@@ -2569,7 +2563,7 @@ test('public research repair preserves record-phase and admitted database close 
   retainRepairFixture(context.root, 'record-phase and admitted database close afterimage');
   let closeSpy: { mockRestore(): void } | undefined;
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() =>
@@ -2645,7 +2639,7 @@ test('public research repair pending cleanup retains write, real-close and unlin
     unlink: { value: unlinkError },
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
@@ -2691,7 +2685,7 @@ test('public research repair preserves a foreign pending file when exclusive cre
     openCollision: foreignBytes,
   });
 
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));
@@ -2722,7 +2716,7 @@ test('public research repair releases pending-path ownership when rename consume
   const foreignBytes = 'foreign bytes after owned rename';
   retainRepairFixture(context.root, 'foreign pending-path afterimage after successful rename');
   const filesystem = await injectRepairFilesystemFaults(context.root, { owner: 'pending', afterRename: foreignBytes });
-  let outcome: RepairCallOutcome;
+  let outcome: RepairCallOutcome<unknown>;
 
   try {
     outcome = await repairCallOutcome(() => runReconcileArtifacts(repairApplyArgs(context.root)));

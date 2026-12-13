@@ -47,8 +47,10 @@ function assuranceInput(overrides: RuntimeAssuranceContextInput = {}): RuntimeAs
   };
 }
 
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined;
+function errorCode(error: unknown): string | undefined {
+  const code: unknown = error instanceof Error && 'code' in error ? error.code : undefined;
+
+  return typeof code === 'string' ? code : undefined;
 }
 
 function errorMessage(error: unknown): string | undefined {

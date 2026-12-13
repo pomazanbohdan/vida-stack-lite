@@ -183,7 +183,7 @@ class MutationCoverageCapture {
     });
   }
 
-  body(state: MutationBodyState, run: () => unknown): unknown {
+  body<T>(state: MutationBodyState, run: () => T): T | Promise<Awaited<T>> {
     const key = `${state.testFile}#body:${state.id}`;
 
     if (!this.#registrations.has(key) || this.#started.has(key))
@@ -195,7 +195,7 @@ class MutationCoverageCapture {
     });
   }
 
-  hook(testFile: string, hookId: number, run: () => unknown): unknown {
+  hook<T>(testFile: string, hookId: number, run: () => T): T | Promise<Awaited<T>> {
     const registration = this.#hooks.get(`${testFile}#hook:${hookId}`);
 
     if (!registration) throw new Error('Mutation coverage hook has no registration.');
@@ -208,11 +208,11 @@ class MutationCoverageCapture {
     );
   }
 
-  #observe(
+  #observe<T>(
     identity: Pick<Invocation, 'test_file' | 'kind' | 'id' | 'hook' | 'hook_id'>,
-    run: () => unknown,
+    run: () => T,
     settle: () => void = () => undefined,
-  ): unknown {
+  ): T | Promise<Awaited<T>> {
     if (this.#finished || this.#invocations.length >= 50_000)
       throw new Error('Mutation coverage invocation is late or exceeds its bound.');
     const entry: Invocation = { ...identity, outcome: 'pending', elapsed_ms: 0 };
@@ -230,12 +230,12 @@ class MutationCoverageCapture {
 
       if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
         return Promise.resolve(result).then(
-          (value: unknown) => {
+          (value) => {
             finish('returned');
 
             return value;
           },
-          (error: unknown) => {
+          (error) => {
             finish('threw');
             throw error;
           },

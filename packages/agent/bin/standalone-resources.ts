@@ -327,7 +327,7 @@ export interface MaterializeResourcesOptions {
   version: string;
   payloadId: string;
   index: unknown;
-  loadFiles: () => Promise<unknown>;
+  loadFiles: () => Promise<EmbeddedResourceFiles>;
   waitMs?: number;
   onPhase?: (phase: ResourceStartupPhase) => void;
 }
