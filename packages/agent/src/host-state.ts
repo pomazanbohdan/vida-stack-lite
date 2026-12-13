@@ -18033,6 +18033,7 @@ export class HostStateStore {
           );
         else {
           type CreatedEntryHolder = { entry: (typeof writtenByInvocation)[number] | null };
+
           const created: CreatedEntryHolder = { entry: null };
 
           writeExclusiveOwned!(artifact.file, artifact.bytes.toString('utf8'), 'corrective artifact', (identity) => {
