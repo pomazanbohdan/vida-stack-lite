@@ -178,11 +178,7 @@ function flattenErrors(value: unknown, seen = new Set<unknown>()): unknown[] {
   return value.errors.flatMap((error) => flattenErrors(error, seen));
 }
 
-function thrownBy<T>(work: () => T): {
-  readonly threw: boolean;
-  readonly value?: T;
-  readonly error?: unknown;
-} {
+function thrownBy<T>(work: () => T) {
   try {
     return { threw: false, value: work() };
   } catch (error) {
@@ -273,7 +269,7 @@ test('native async close accumulator awaits work and preserves each exact termin
   for (const scenario of cases) {
     const database = new Database(':memory:');
     let closeAttempts = 0;
-    let result: { readonly threw: boolean; readonly error?: unknown };
+    let result;
 
     try {
       const value = await withWorkspaceDatabaseCloseAsync(

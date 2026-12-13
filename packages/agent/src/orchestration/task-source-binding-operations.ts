@@ -97,7 +97,7 @@ export function createTaskSourceMutationPolicyRequest(input: {
   return createHostTaskSourceMutationPolicyRequest(input);
 }
 
-function requireOperation(condition: unknown, message: string): asserts condition {
+function requireOperation(condition: boolean, message: string): asserts condition {
   if (!condition) {
     const error = Object.assign(new Error(message), { code: 'GAP-VIDA-RUN-TASK-SOURCE-001' });
 
@@ -182,13 +182,7 @@ function readRequest(repositoryRoot: string, relativePath: string): TaskSourceBi
   return validateTaskSourceBindingRequest(value);
 }
 
-function readReport(
-  repositoryRoot: string,
-  relativePath: string,
-): {
-  readonly expected_action_state_version: StateVersion;
-  readonly report: import('./task-source-binding.js').TaskSourceBindingReport;
-} {
+function readReport(repositoryRoot: string, relativePath: string) {
   requireOperation(
     typeof relativePath === 'string' &&
       relativePath.length > 0 &&
@@ -232,7 +226,7 @@ function currentSourceAuthority(
   initialContinuation: InitialSourceContinuationLineageView | null,
   successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
   configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
-): { readonly source_authorization_sha256: string; readonly source_scope_digest: string } {
+) {
   const work = currentWork;
   requireOperation(
     request.canonical_host_root === repositoryRoot &&

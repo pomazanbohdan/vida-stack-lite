@@ -453,7 +453,7 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
     const planDigest = planValue.digest;
 
     if (typeof planDigest !== 'string') throw new Error('prepared read-only dispatch plan digest is malformed');
-    const planBody: Record<string, unknown> = { ...planValue };
+    const planBody = { ...planValue };
     delete planBody.digest;
     expect(planDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(canonicalJsonDigest(planBody)).toBe(planDigest);
@@ -641,7 +641,7 @@ test('successor consumer atomically switches issue generation and rejects a late
         ledger.activateReadOnlyReplacement(value.workId, value.attempt, before.version, value.actionId),
       ).toThrow(/CAS version|already activated/);
       expect(() => {
-        const malformedObservation: unknown = {
+        const malformedObservation = {
           action_id: value.actionId,
           issue_id: value.issueId,
           host_attempt_id: undefined,

@@ -3,15 +3,21 @@ import { isCurrentLocalSourceAuthorizationReference } from './local-source-autho
 
 export { validateResearchJournalItem } from './mastra-session-ledger-codec.js';
 
-import { parseMastraSessionLedgerState, validateResearchJournalItem } from './mastra-session-ledger-codec.js';
-import { canonicalJsonAtDepth, canonicalJsonComponents } from '../contracts/canonical-json-core.js';
+import {
+  parseMastraLedgerItem,
+  parseMastraSessionLedgerState,
+  validateResearchJournalItem,
+} from './mastra-session-ledger-codec.js';
+import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { qualifiedRuntimeCodeHistoryJson } from './qualified-runtime-code-continuation.js';
 import { Database } from 'bun:sqlite';
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { sessionHandoffDatabasePath, sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
+import { validateWorkState } from '../contracts/work-state-schema.js';
+import { workflowWorkItemSchema } from './workflow-session-reservation-contract.js';
+import { z } from 'zod';
 
 export { sessionHandoffDatabasePath } from '../config/project-paths.js';
 
@@ -103,7 +109,6 @@ import {
   type TaskSourcePreparedOperationBinding,
 } from './source-preflight-operations.js';
 import { resolveTaskSourceRoot, type TaskSourceBinding } from './task-source-binding.js';
-import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import {
   validateActivationUse,
   validateObservedActivationUseWritePlan,
@@ -120,11 +125,7 @@ interface Issuance {
   readonly report: SessionAgentOutcome | null;
 }
 
-const Ajv2020Constructor = Ajv2020 as unknown as new (options: { strict: boolean; allErrors: boolean }) => {
-  compile<T>(schema: object): ValidateFunction<T>;
-};
-
-const sessionValidators = new Ajv2020Constructor({
+const sessionValidators = new Ajv2020({
   strict: true,
   allErrors: true,
 });
@@ -211,8 +212,89 @@ export interface PersistentSessionSnapshot {
   readonly resume_status: 'ready' | 'issued_outcome_uncertain' | 'blocked' | 'all_reports_collected';
 }
 
-function requireState(condition: unknown, message: string): asserts condition {
+function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+function parsePolicyWorkItem(value: unknown) {
+  return workflowWorkItemSchema
+    .extend({
+      id: z.string(),
+      provider: z.string(),
+      provider_type: z.string(),
+      project_id: z.string(),
+      risk_flags: z.array(z.string()),
+      labels: z.array(z.string()),
+    })
+    .passthrough()
+    .safeParse(value);
+}
+
+function hasNodeErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+interface HostStatePayloadSqlRow extends StateVersion {
+  readonly payload: string;
+}
+
+interface HostWorkStateSqlRow extends HostStatePayloadSqlRow {
+  readonly work: WorkState;
+}
+
+function snapshotHostStatePayloadRow(input: unknown): HostStatePayloadSqlRow | null {
+  const row = snapshotWorkspaceSqlProjection(input, ['revision', 'payload', 'digest'], 'agent_host_state');
+  const { revision, payload, digest } = row;
+
+  if (
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1 ||
+    typeof payload !== 'string' ||
+    typeof digest !== 'string'
+  )
+    return null;
+
+  return { revision, payload, digest };
+}
+
+function snapshotOwnerWorkStateRow(
+  input: unknown,
+  workId: string,
+  runId: string,
+  invalidMessage: string,
+): HostWorkStateSqlRow | null {
+  const row = snapshotHostStatePayloadRow(input);
+
+  if (!row) throw new Error(invalidMessage);
+  const work: unknown = JSON.parse(row.payload);
+  requireState(isPlainRecord(work) && isPlainRecord(work.binding) && isPlainRecord(work.execution), invalidMessage);
+
+  if (work.binding.lifecycle_work_id !== workId || work.execution.run_id !== runId) return null;
+
+  if (!validateWorkState(work)) throw new Error(invalidMessage);
+
+  return { ...row, work };
+}
+
+function snapshotStateVersionRow(input: unknown, table: string): StateVersion | null {
+  const row = snapshotWorkspaceSqlProjection(input, ['revision', 'digest'], table);
+  const { revision, digest } = row;
+
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || typeof digest !== 'string')
+    return null;
+
+  return { revision, digest };
+}
+
+function snapshotPayloadDigestRow(
+  input: unknown,
+  table: string,
+): { readonly payload: string; readonly digest: string } | null {
+  const row = snapshotWorkspaceSqlProjection(input, ['payload', 'digest'], table);
+  const { payload, digest } = row;
+
+  return typeof payload === 'string' && typeof digest === 'string' ? { payload, digest } : null;
 }
 
 function assertMaintenanceStateIntegrity(
@@ -335,21 +417,22 @@ function sourceWritePreflightResolver(
     // Ledger admission and the packet builder validate base/engine binding and
     // current corrective authority. Preserve those checks without another read.
 
-    const access = requireSafeRepositoryAccess(repositoryRoot),
-      workItem = admitted.workItem as LocalWorkAdmissionInput['workItem'];
+    const access = requireSafeRepositoryAccess(repositoryRoot);
+    const admittedWorkItem = parsePolicyWorkItem(admitted.workItem);
+    const workItem = admittedWorkItem.success ? admittedWorkItem.data : null;
 
     if (
       !workItem ||
       workItem.schema !== 'WorkItem/v1' ||
       workItem.id !== workId ||
-      canonicalJsonDigest(workItem) !== work.binding.work_item_digest
+      canonicalJsonDigest(admitted.workItem) !== work.binding.work_item_digest
     )
       throw new Error('Source preflight admitted work item differs from Host');
 
     const selection: WorkItemSelection = {
       team: work.binding.team_id,
-      kind: workItem.canonical_kind as WorkItemSelection['kind'],
-      intent: workItem.intent as WorkItemSelection['intent'],
+      kind: workItem.canonical_kind,
+      intent: workItem.intent,
       project: workItem.project_id,
       risk_flags: [...workItem.risk_flags],
       labels: [...workItem.labels],
@@ -544,7 +627,7 @@ function taskSourceMutationPolicyResolver(
 
     const work = hostSnapshot.work;
     requireState(
-      work &&
+      work !== null &&
         work.binding.lifecycle_work_id === request.work_id &&
         work.binding.config_digest === request.config_digest &&
         work.lease?.thread_id === request.thread_id &&
@@ -552,7 +635,7 @@ function taskSourceMutationPolicyResolver(
       'task-source policy Host identity or lease differs',
     );
     const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
-    requireState(projectId, 'task-source policy requires one admitted project');
+    requireState(projectId !== null && projectId !== '', 'task-source policy requires one admitted project');
     const admitted = readAdmittedSessionExecutionContext(repositoryRoot, store, projectId, request.work_id);
 
     const config = loadRuntimeConfig(repositoryRoot),
@@ -565,27 +648,28 @@ function taskSourceMutationPolicyResolver(
       journal = getLedger().currentSnapshot(request.work_id);
 
     requireState(
-      journal &&
+      journal !== null &&
         journal.state.work_id === request.work_id &&
         journal.state.attempt === attempt &&
         request.scope_digest === work.binding.work_source_revision,
       'task-source policy requires the current Host journal',
     );
 
-    const access = requireSafeRepositoryAccess(repositoryRoot),
-      workItem = admitted.workItem as LocalWorkAdmissionInput['workItem'];
+    const access = requireSafeRepositoryAccess(repositoryRoot);
+    const admittedWorkItem = parsePolicyWorkItem(admitted.workItem);
+    const workItem = admittedWorkItem.success ? admittedWorkItem.data : null;
 
     requireState(
       workItem?.schema === 'WorkItem/v1' &&
         workItem.id === request.work_id &&
-        canonicalJsonDigest(workItem) === work.binding.work_item_digest,
+        canonicalJsonDigest(admitted.workItem) === work.binding.work_item_digest,
       'task-source policy work item differs from Host',
     );
 
     const selection: WorkItemSelection = {
       team: work.binding.team_id,
-      kind: workItem.canonical_kind as WorkItemSelection['kind'],
-      intent: workItem.intent as WorkItemSelection['intent'],
+      kind: workItem.canonical_kind,
+      intent: workItem.intent,
       project: workItem.project_id,
       risk_flags: [...workItem.risk_flags],
       labels: [...workItem.labels],
@@ -647,7 +731,7 @@ function taskSourceMutationPolicyResolver(
       );
 
     requireState(
-      sourceAuthorization.sha256 === sourceAuthorizationReference.sha256 && assignment,
+      sourceAuthorization.sha256 === sourceAuthorizationReference.sha256 && assignment !== undefined,
       'task-source policy current Source authorization or assignment is invalid',
     );
 
@@ -678,9 +762,10 @@ function taskSourceMutationPolicyResolver(
   };
 
   return async ({ request, operation, stateVersion, hostSnapshot }) => {
-    const originalRequest = operation.request as { readonly attempt?: unknown };
+    const originalRequest = isPlainRecord(operation.request) ? operation.request : null;
+    const attempt = originalRequest?.attempt;
     requireState(
-      Number.isSafeInteger(originalRequest?.attempt) && (originalRequest.attempt as number) > 0,
+      typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0,
       'task-source prepared operation attempt is invalid',
     );
 
@@ -691,7 +776,7 @@ function taskSourceMutationPolicyResolver(
       work_id: request.work_id,
     };
 
-    const initial = readEvidence(request, identity, originalRequest.attempt as number);
+    const initial = readEvidence(request, identity, attempt);
     requireState(
       canonicalJsonDigest(initial.hostSnapshot) === canonicalJsonDigest(hostSnapshot),
       'task-source policy received a stale Host snapshot',
@@ -743,7 +828,7 @@ function taskSourceMutationPolicyResolver(
     };
 
     const assertCurrent = async (): Promise<void> => {
-      const current = readEvidence(request, identity, originalRequest.attempt as number);
+      const current = readEvidence(request, identity, attempt);
       requireState(
         canonicalJsonDigest(current.hostSnapshot) === canonicalJsonDigest(initial.hostSnapshot) &&
           [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') ===
@@ -853,7 +938,7 @@ export function openConfiguredSessionHandoffStore(repositoryRoot: string): Persi
       'session handoff database path is unsafe',
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!hasNodeErrorCode(error, 'ENOENT')) throw error;
   }
 
   const database = openHostStateDatabase(
@@ -936,7 +1021,7 @@ export class PersistentSessionHandoffStore {
       input,
       ['revision', 'digest', 'payload', 'raw_payload_bytes'],
       'agent_host_session_handoff',
-    ) as { revision: number; digest: string; payload: unknown; raw_payload_bytes: unknown };
+    );
 
     const decoded = decodeWorkspaceSqlPayload(
       row.payload,
@@ -960,7 +1045,11 @@ export class PersistentSessionHandoffStore {
       'session state fields are invalid',
     );
     requireState(
-      row.digest === canonicalJsonDigest(state) && Number.isSafeInteger(row.revision) && row.revision > 0,
+      typeof row.digest === 'string' &&
+        typeof row.revision === 'number' &&
+        row.digest === canonicalJsonDigest(state) &&
+        Number.isSafeInteger(row.revision) &&
+        row.revision > 0,
       'session state digest or revision is invalid',
     );
     requireState(
@@ -1043,10 +1132,7 @@ export class PersistentSessionHandoffStore {
       .immediate();
   }
 
-  prepareOrResume(
-    selection: WorkItemSelection,
-    context: SessionHandoffContext,
-  ): { readonly snapshot: PersistentSessionSnapshot; readonly created: boolean } {
+  prepareOrResume(selection: WorkItemSelection, context: SessionHandoffContext) {
     const current = this.resume(context.work_id, context.attempt);
 
     if (current) {
@@ -1060,7 +1146,7 @@ export class PersistentSessionHandoffStore {
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'session attempt already exists') throw error;
       const raced = this.resume(context.work_id, context.attempt);
-      requireState(raced, 'session attempt race has no persisted state');
+      requireState(raced !== null, 'session attempt race has no persisted state');
       this.#assertRequestMatches(raced, selection, context);
 
       return { snapshot: raced, created: false };
@@ -1091,7 +1177,9 @@ export class PersistentSessionHandoffStore {
         this.#assertFreshConfig();
         const current = this.#read(workId, attempt);
         requireState(
-          current && current.version.revision === expected.revision && current.version.digest === expected.digest,
+          current !== null &&
+            current.version.revision === expected.revision &&
+            current.version.digest === expected.digest,
           'session state compare-and-swap conflict',
         );
         const next = update(current.state);
@@ -1121,14 +1209,7 @@ export class PersistentSessionHandoffStore {
   }
 
   /** Reserve the complete ready wave durably before any agent tool is called. */
-  issueWave(
-    workId: string,
-    attempt: number,
-    expected: StateVersion,
-  ): {
-    readonly snapshot: PersistentSessionSnapshot;
-    readonly issuances: readonly { readonly action_id: string; readonly issue_id: string }[];
-  } {
+  issueWave(workId: string, attempt: number, expected: StateVersion) {
     const snapshot = this.#change(workId, attempt, expected, (state) => {
       requireState(state.handoff.status === 'awaiting_agent_outcomes', 'session handoff is terminal');
       requireState(state.issuances.length === 0, 'session wave was already issued');
@@ -1156,12 +1237,7 @@ export class PersistentSessionHandoffStore {
   }
 
   /** Persist issuance before the operator calls a built-in agent tool. Never reissues an action. */
-  issue(
-    workId: string,
-    attempt: number,
-    expected: StateVersion,
-    actionId: string,
-  ): { readonly snapshot: PersistentSessionSnapshot; readonly issue_id: string } {
+  issue(workId: string, attempt: number, expected: StateVersion, actionId: string) {
     const issueId = randomUUID();
 
     const snapshot = this.#change(workId, attempt, expected, (state) => {
@@ -1198,11 +1274,11 @@ export class PersistentSessionHandoffStore {
     return this.#change(workId, attempt, expected, (state) => {
       const issuance = state.issuances.find((item) => item.action_id === outcome.action_id);
       requireState(
-        issuance && issuance.report === null && issuance.issue_id === outcome.session_result?.issue_id,
+        issuance !== undefined && issuance.report === null && issuance.issue_id === outcome.session_result?.issue_id,
         'session report has no matching open issuance',
       );
       const action = state.handoff.actions.find((item) => item.action_id === outcome.action_id);
-      requireState(action, 'session report action is not in the current wave');
+      requireState(action !== undefined, 'session report action is not in the current wave');
       validateSessionAgentOutcome(state.handoff, action, outcome);
 
       const historicalRef = state.handoff.outcomes.some(
@@ -1225,7 +1301,7 @@ export class PersistentSessionHandoffStore {
           (priorBatchReports.length === 0 ||
             (priorBatchReports.length === 1 &&
               priorBatchEntry?.operator_run_id === issuance.operator_run_id &&
-              priorBatchAction &&
+              priorBatchAction !== undefined &&
               sessionReportsCanShareInvocation(
                 this.#config,
                 state.handoff.workflow_id,
@@ -1310,6 +1386,78 @@ export interface SynthesisObservationCorrectionPlan {
   readonly expected_journal: StateVersion;
   readonly original_item: MastraLedgerItem;
   readonly digest: string;
+}
+
+const correctionStateVersionSchema = z
+  .object({
+    revision: z.number(),
+    digest: z.string(),
+  })
+  .passthrough();
+
+const synthesisCorrectionReceiptSchema = z
+  .object({
+    schema: z.literal('VidaSynthesisObservationCorrectionPlan/v1'),
+    correction_id: z.string(),
+    actor: z.string(),
+    timestamp: z.string(),
+    workspace_id: z.string(),
+    repository_id: z.string(),
+    project_ids: z.array(z.string()),
+    integrations_digest: z.string(),
+    work_id: z.string(),
+    attempt: z.number(),
+    action_id: z.string(),
+    prior_issue_id: z.string(),
+    native_session_handle: z.string(),
+    owner_correction_pointer: z.string(),
+    config_digest: z.string(),
+    source_digest: z.string(),
+    predecessor_refs: z.array(
+      z
+        .object({
+          result_id: z.string(),
+          digest: z.string(),
+        })
+        .passthrough(),
+    ),
+    catalog_digest: z.string(),
+    expected_work: correctionStateVersionSchema,
+    expected_ledger: correctionStateVersionSchema,
+    expected_journal: correctionStateVersionSchema,
+    original_item: z.unknown(),
+    digest: z.string(),
+  })
+  .passthrough();
+
+interface ParsedSynthesisCorrectionReceipt {
+  readonly plan: SynthesisObservationCorrectionPlan;
+  readonly digest: string;
+  readonly body: Readonly<Record<string, unknown>>;
+}
+
+function parseSynthesisCorrectionReceipt(value: unknown): ParsedSynthesisCorrectionReceipt | null {
+  if (!isPlainRecord(value)) return null;
+  const parsed = synthesisCorrectionReceiptSchema.safeParse(value);
+
+  if (!parsed.success) return null;
+  let originalItem: MastraLedgerItem;
+
+  try {
+    originalItem = parseMastraLedgerItem(parsed.data.original_item);
+  } catch {
+    return null;
+  }
+
+  const { digest, ...body } = value;
+
+  if (typeof digest !== 'string') return null;
+
+  return {
+    plan: { ...parsed.data, original_item: originalItem },
+    digest,
+    body,
+  };
 }
 
 interface ReadOnlyDispatchPlanFields {
@@ -1433,6 +1581,24 @@ interface ReadOnlyDispatchActivation {
   readonly issue_id: string;
   readonly prior_issue_id: string;
   readonly generation: 1;
+}
+
+function parseReadOnlyDispatchActivation(value: unknown, actionId: string): ReadOnlyDispatchActivation | null {
+  if (!isPlainRecord(value)) return null;
+  const { schema, plan_digest, logical_action_id, dispatch_action_id, issue_id, prior_issue_id, generation } = value;
+
+  if (
+    schema !== 'VidaReadOnlyDispatchActivation/v1' ||
+    typeof plan_digest !== 'string' ||
+    logical_action_id !== actionId ||
+    typeof dispatch_action_id !== 'string' ||
+    typeof issue_id !== 'string' ||
+    typeof prior_issue_id !== 'string' ||
+    generation !== 1
+  )
+    return null;
+
+  return { ...value, schema, plan_digest, logical_action_id, dispatch_action_id, issue_id, prior_issue_id, generation };
 }
 
 export function mastraLedgerStatus(state: MastraSessionLedgerState): MastraSessionLedgerSnapshot['resume_status'] {
@@ -1608,7 +1774,7 @@ export class MastraSessionLedger {
   ): boolean {
     return mayShareReadonlySessionInvocation(this.#config, left, right, rightObservation);
   }
-  #maintenanceState(): { generation: number; status: string | null } {
+  #maintenanceState() {
     const result = this.#database
       .query(
         'SELECT workspace_id,revision,digest,' +
@@ -1795,21 +1961,21 @@ export class MastraSessionLedger {
 
     if (!table) return null;
 
-    const row = this.#database
-      .query(
+    const input = this.#database
+      .query<unknown, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_readonly_dispatch_activation WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=?',
       )
-      .get(this.#workspaceId, workId, attempt, actionId) as { payload: string; digest: string } | null;
+      .get(this.#workspaceId, workId, attempt, actionId);
 
-    if (!row) return null;
-    const activation = JSON.parse(row.payload) as ReadOnlyDispatchActivation;
-    requireState(
-      activation.schema === 'VidaReadOnlyDispatchActivation/v1' &&
-        activation.logical_action_id === actionId &&
-        activation.generation === 1 &&
-        row.digest === canonicalJsonDigest(activation),
-      'read-only dispatch activation is invalid',
-    );
+    if (!input) return null;
+    const row = snapshotPayloadDigestRow(input, 'agent_host_readonly_dispatch_activation');
+
+    if (!row) throw new Error('read-only dispatch activation is invalid');
+    const value: unknown = JSON.parse(row.payload);
+    const activation = parseReadOnlyDispatchActivation(value, actionId);
+
+    if (!activation || row.digest !== canonicalJsonDigest(value))
+      throw new Error('read-only dispatch activation is invalid');
 
     return activation;
   }
@@ -1851,8 +2017,8 @@ export class MastraSessionLedger {
         const current = this.#read(workId, attempt);
         const plan = this.#readDispatchPlan(workId, attempt, actionId);
         requireState(
-          current &&
-            plan &&
+          current !== null &&
+            plan !== null &&
             [current.version, plan.mastra_version].every(
               (version) => version.revision === expected.revision && version.digest === expected.digest,
             ),
@@ -1877,27 +2043,32 @@ export class MastraSessionLedger {
           'read-only dispatch issue or frozen binding changed',
         );
 
-        const workRows = this.#database
-          .query("SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-          .all(this.#workspaceId) as { revision: number; payload: string; digest: string }[];
+        const ownerRows = this.#database
+          .query<unknown, [string]>(
+            "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work'",
+          )
+          .all(this.#workspaceId)
+          .map((row) =>
+            snapshotOwnerWorkStateRow(row, workId, current.state.run_id, 'paused owner work version changed'),
+          );
 
-        const ownerRows = workRows.filter((row) => {
-          const value = JSON.parse(row.payload) as WorkState;
-
-          return value.binding.lifecycle_work_id === workId && value.execution.run_id === current.state.run_id;
-        });
+        const matched = ownerRows.filter((row) => row !== null);
+        const ownerRow = matched.length === 1 ? matched[0] : null;
 
         requireState(
-          ownerRows.length === 1 &&
-            ownerRows[0]!.revision === plan.work_version.revision &&
-            ownerRows[0]!.digest === plan.work_version.digest &&
-            (JSON.parse(ownerRows[0]!.payload) as WorkState).lease === null,
+          ownerRow?.revision === plan.work_version.revision &&
+            ownerRow.digest === plan.work_version.digest &&
+            ownerRow.work.lease === null,
           'paused owner work version changed',
         );
 
-        const ledgerRow = this.#database
-          .query("SELECT revision,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'")
-          .get(this.#workspaceId) as { revision: number; digest: string } | null;
+        const ledgerInput = this.#database
+          .query<unknown, [string]>(
+            "SELECT revision,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
+          )
+          .get(this.#workspaceId);
+
+        const ledgerRow = ledgerInput ? snapshotStateVersionRow(ledgerInput, 'agent_host_state ledger') : null;
 
         requireState(
           ledgerRow?.revision === plan.ledger_version.revision && ledgerRow.digest === plan.ledger_version.digest,
@@ -1972,8 +2143,8 @@ export class MastraSessionLedger {
     const plan = this.#readDispatchPlan(workId, attempt, actionId);
     const current = this.#read(workId, attempt);
     requireState(
-      plan &&
-        current &&
+      plan !== null &&
+        current !== null &&
         activation.plan_digest === plan.digest &&
         current.state.items.some(
           (item) => item.request.action_id === actionId && item.issue_id === activation.issue_id,
@@ -1989,7 +2160,10 @@ export class MastraSessionLedger {
 
     if (!dispatch) return null;
     const plan = this.#readDispatchPlan(workId, attempt, actionId);
-    requireState(plan && dispatch.plan_digest === plan.digest, 'replacement native owner differs from prepared plan');
+    requireState(
+      plan !== null && dispatch.plan_digest === plan.digest,
+      'replacement native owner differs from prepared plan',
+    );
 
     return plan.prior_native_handle;
   }
@@ -2001,15 +2175,21 @@ export class MastraSessionLedger {
 
     if (!table) return null;
 
-    const row = this.#database
-      .query(
+    const input = this.#database
+      .query<unknown, [string, string, number, string]>(
         'SELECT payload,digest FROM agent_host_synthesis_observation_correction WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
       )
-      .get(this.#workspaceId, workId, attempt, actionId) as { payload: string; digest: string } | null;
+      .get(this.#workspaceId, workId, attempt, actionId);
 
-    if (!row) return null;
-    const plan = JSON.parse(row.payload) as SynthesisObservationCorrectionPlan;
-    const { digest, ...body } = plan;
+    if (!input) return null;
+    const row = snapshotPayloadDigestRow(input, 'agent_host_synthesis_observation_correction');
+
+    if (!row) throw new Error('synthesis correction receipt is invalid');
+    const value: unknown = JSON.parse(row.payload);
+    const receipt = parseSynthesisCorrectionReceipt(value);
+
+    if (!receipt) throw new Error('synthesis correction receipt is invalid');
+    const { plan, digest, body } = receipt;
     requireState(
       plan.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
         plan.workspace_id === this.#workspaceId &&
@@ -2082,23 +2262,31 @@ export class MastraSessionLedger {
           'synthesis correction is not the exact observed unnormalized native item',
         );
 
-        const workRows = this.#database
-          .query("SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-          .all(this.#workspaceId) as { revision: number; payload: string; digest: string }[];
+        const owners = this.#database
+          .query<unknown, [string]>(
+            "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work'",
+          )
+          .all(this.#workspaceId)
+          .map((row) =>
+            snapshotOwnerWorkStateRow(
+              row,
+              plan.work_id,
+              current.state.run_id,
+              'synthesis correction owner, artifacts or coordination CAS changed',
+            ),
+          )
+          .filter((row) => row !== null);
 
-        const owners = workRows.filter((row) => {
-          const value = JSON.parse(row.payload) as WorkState;
+        const ownerRow = owners.length === 1 ? owners[0] : null;
+        const owner = ownerRow?.work ?? null;
 
-          return value.binding.lifecycle_work_id === plan.work_id && value.execution.run_id === current.state.run_id;
-        });
-
-        const owner = owners.length === 1 ? (JSON.parse(owners[0]!.payload) as WorkState) : null;
-
-        const ledger = this.#database
-          .query(
+        const ledgerInput = this.#database
+          .query<unknown, [string]>(
             "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
           )
-          .get(this.#workspaceId) as { revision: number; payload: string; digest: string } | null;
+          .get(this.#workspaceId);
+
+        const ledger = ledgerInput ? snapshotHostStatePayloadRow(ledgerInput) : null;
 
         requireState(
           owner?.lease === null &&
@@ -2111,9 +2299,9 @@ export class MastraSessionLedger {
             owner.artifacts.every(
               (artifact) => artifact.schema !== 'ResearchSynthesis/v1' || artifact.stage_id !== item.request.stage_id,
             ) &&
-            owners[0]!.revision === plan.expected_work.revision &&
-            owners[0]!.digest === plan.expected_work.digest &&
-            canonicalJsonDigest(owner) === owners[0]!.digest &&
+            ownerRow?.revision === plan.expected_work.revision &&
+            ownerRow.digest === plan.expected_work.digest &&
+            canonicalJsonDigest(owner) === ownerRow.digest &&
             ledger?.revision === plan.expected_ledger.revision &&
             ledger.digest === plan.expected_ledger.digest &&
             coordinationLedgerDigest(JSON.parse(ledger.payload)) === ledger.digest,
@@ -2171,7 +2359,7 @@ export class MastraSessionLedger {
         this.#assertWorkingGeneration();
         const current = this.#read(workId, attempt);
         requireState(
-          current && canonicalJsonDigest(current.version) === canonicalJsonDigest(expected),
+          current !== null && canonicalJsonDigest(current.version) === canonicalJsonDigest(expected),
           'replacement report CAS version changed',
         );
 
@@ -2186,13 +2374,15 @@ export class MastraSessionLedger {
           .find((entry) => entry.dispatch_action_id === observation.action_id);
 
         requireState(
-          plan && plan.replacement_issue_id === observation.issue_id && observation.host_attempt_id === undefined,
+          plan !== undefined &&
+            plan.replacement_issue_id === observation.issue_id &&
+            observation.host_attempt_id === undefined,
           'replacement report has no matching read-only dispatch',
         );
         const activation = this.#readDispatchActivation(workId, attempt, plan.logical_action_id);
         const item = current.state.items.find((entry) => entry.request.action_id === plan.logical_action_id);
         requireState(
-          activation &&
+          activation !== null &&
             activation.plan_digest === plan.digest &&
             activation.dispatch_action_id === observation.action_id &&
             activation.issue_id === observation.issue_id &&
@@ -2540,7 +2730,7 @@ export class MastraSessionLedger {
     return this.#change(workId, attempt, expected, (state) => {
       const item = state.items.find((entry) => entry.request.action_id === actionId);
       requireState(
-        item?.observation !== null && item?.research_activation && !item?.research_normalization,
+        item?.observation !== null && item?.research_activation !== undefined && !item?.research_normalization,
         'research normalization needs one observed activated action',
       );
       requireState(
@@ -2673,7 +2863,7 @@ export class MastraSessionLedger {
 
       if (item.host_reservation && observation.status === 'reported_complete') {
         requireState(
-          state.source_scope && sourceScope && Array.isArray(observation.changed_paths),
+          state.source_scope !== undefined && sourceScope !== null && Array.isArray(observation.changed_paths),
           'source-writing observation needs a scoped source change set',
         );
         const changed = compareScopedSourceSnapshots(state.source_scope!, sourceScope!).map((entry) => entry.path);
@@ -2760,7 +2950,7 @@ export class MastraSessionLedger {
 
           if (sourceRoot !== null)
             requireState(
-              sourceScope &&
+              sourceScope !== null &&
                 snapshotDeclaredSources(
                   requireSafeRepositoryAccess(sourceRoot),
                   sourceScope.entries.map((entry) => entry.path),
@@ -2809,7 +2999,7 @@ export function openConfiguredMastraSessionLedger(
         'Mastra session ledger database path is unsafe',
       );
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!hasNodeErrorCode(error, 'ENOENT')) throw error;
     }
   }
 

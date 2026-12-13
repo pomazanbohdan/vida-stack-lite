@@ -96,7 +96,7 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
 
 const roots: string[] = [];
 const require = createRequire(import.meta.url);
-const packageReadGate: { denied: boolean } = { denied: false };
+const packageReadGate = { denied: false };
 let lockFault: { target: string; afterAcquisition?: () => () => void; afterRelease?: () => never } | undefined;
 const realOpenRootFileSync = realFsSafeAdvanced.openRootFileSync;
 const realWithFileLock = realFsSafeFileLock.withFileLock;

@@ -183,13 +183,7 @@ function runSelectorHelp(nested: string) {
     command: 'run',
     ...detail,
     options: detail.options.map((name) => {
-      const option: {
-        name: string;
-        arity: number;
-        type: 'enum' | 'absolute path' | 'opaque native-session handle' | 'project-relative path';
-        values?: string[];
-        default?: string;
-      } = {
+      const option = {
         name,
         arity: 1,
         type:
@@ -266,7 +260,7 @@ function reconcileCommandHelpResult(command: string) {
   const details = cliCommandContracts['reconcile-artifacts'];
   const reconcileDetails = reconcileCommandHelp();
 
-  const result: { schema: string; status: string; command: string; alias?: string } = {
+  const result = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
     command: 'reconcile-artifacts',
@@ -353,7 +347,7 @@ function standardCommandHelp(canonical: string, command: string, nested: string 
         ? { syntax: `vida-agent ${canonical} ${nested} <mode options>`, example: modeExample }
         : undefined;
 
-  const result: { schema: string; status: string; command: string; alias?: string; mode?: string } = {
+  const result = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
     command: canonical,
@@ -457,7 +451,7 @@ export const cliErrorResult = (error: unknown) => {
   const code = readCliErrorProperty(error, 'cliCode');
   const details = readCliErrorProperty(error, 'details');
 
-  const result: { schema: string; status: string; code: string; message: string; details?: unknown } = {
+  const result = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'blocked',
     code: typeof code === 'string' && code === 'INSTRUCTION_NOT_FOUND' ? code : 'GAP-VIDA-CLI-001',

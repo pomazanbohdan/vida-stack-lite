@@ -55,7 +55,7 @@ export type SyntheticFixture = {
   readonly inputs: CoverageInputs;
   readonly reportPath: string;
   readonly report: JsonRecord;
-  readonly manifest: JsonRecord;
+  readonly manifest: JsonRecord & { readonly source_maps: CoverageMap };
   readonly child: JsonRecord;
   readonly processPath: string;
   readonly snapshotDirectory: string;
@@ -203,7 +203,7 @@ export async function createSyntheticCoverageFixture(
       })),
     );
 
-    const manifest: JsonRecord = {
+    const manifest: SyntheticFixture['manifest'] = {
       schema: options.legacyManifest
         ? 'VidaBunCoverageRun/v1'
         : options.versionedShards
@@ -278,7 +278,7 @@ export async function createSyntheticCoverageFixture(
               return { path: file, sha256: digest };
             });
 
-            const sparseCoverage: CoverageMap = {
+            const sparseCoverage = {
               [Object.keys(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!]: clone(
                 Object.values(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!,
               ),

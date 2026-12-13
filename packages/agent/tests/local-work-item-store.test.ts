@@ -51,7 +51,7 @@ function requireApplied(outcome: LocalWorkItemOutcome): LocalWorkItemRecord {
   return outcome.item;
 }
 
-function markdownRecord(text: string): { frontmatter: Record<string, unknown>; body: string } {
+function markdownRecord(text: string) {
   if (!text.startsWith('---\n')) throw new Error('record frontmatter must start with YAML delimiter');
   const separator = text.indexOf('\n---\n', 4);
 

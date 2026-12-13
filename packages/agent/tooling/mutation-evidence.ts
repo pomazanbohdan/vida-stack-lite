@@ -101,15 +101,7 @@ function entries(value: unknown): unknown[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
-function emptyTotals(): {
-  tests: number;
-  assertions: number;
-  failures: number;
-  errors: number;
-  skipped: number;
-  assertionFailures: number;
-  hookFailures: number;
-} {
+function emptyTotals() {
   return { tests: 0, assertions: 0, failures: 0, errors: 0, skipped: 0, assertionFailures: 0, hookFailures: 0 };
 }
 
@@ -290,10 +282,7 @@ function assertCounters(
   }
 }
 
-function suiteRoots(document: Record<string, unknown>): {
-  root: Record<string, unknown>;
-  suites: Record<string, unknown>[];
-} {
+function suiteRoots(document: Record<string, unknown>) {
   if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
   const direct = entries(document.testsuite);
   const roots = entries(document.testsuites);
@@ -418,7 +407,7 @@ function junitOutcomeFromDocument(
   bodyEvents: MutationBodyEvent[] = [],
   observe?: CaseObserver,
   allowIncompleteKilled = false,
-): { tests: number; assertions: number; failures: number; errors: number; skipped: number; outcome: string } {
+) {
   const { totals, completeSelectedFiles } = collectJUnitReport(
     document,
     expectedTests,
@@ -1152,11 +1141,7 @@ export async function settleTimedOutChild(
   return makeTimedOutChildResult(child, settled, ownedProcessGroup);
 }
 
-function captureMutationOutput(
-  stream: ReadableStream<Uint8Array>,
-  file: string,
-  limit: number = 4 * 1024 * 1024,
-): { cancel: () => Promise<void>; result: Promise<CapturedOutput> } {
+function captureMutationOutput(stream: ReadableStream<Uint8Array>, file: string, limit: number = 4 * 1024 * 1024) {
   const reader = stream.getReader();
 
   return { cancel: () => reader.cancel(), result: consumeOutput(reader, file, limit) };

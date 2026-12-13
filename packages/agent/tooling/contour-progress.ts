@@ -683,11 +683,7 @@ export function nativeMutationAttempt(read: NativeMutationProjection, receipt: R
   };
 }
 
-function selectedTests(
-  contour: string,
-  value: unknown,
-  inputs: Digest[],
-): { selected_tests: Digest[]; selection_complete: boolean } {
+function selectedTests(contour: string, value: unknown, inputs: Digest[]) {
   if (!Array.isArray(value) || !value.every((item: unknown): item is string => typeof item === 'string'))
     return { selected_tests: [], selection_complete: false };
   const selected = value;

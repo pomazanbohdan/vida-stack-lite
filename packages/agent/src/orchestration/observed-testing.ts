@@ -7,7 +7,6 @@ import {
   type DeliveryEvidenceAuthority,
   type DevelopmentTaskPacket,
   type ImplementationResult,
-  type TestReceipt,
   type TesterInstruction,
 } from './mastra-boundary.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
@@ -59,11 +58,7 @@ export function issueObservedTestReceipt(input: {
   authority: DeliveryEvidenceAuthority;
   host?: HostStateSnapshot;
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
-}): {
-  instruction: TesterInstruction;
-  receipt: TestReceipt;
-  evidence: ObservedTestEvidenceClassification;
-} {
+}) {
   const { repositoryRoot, config, packet, implementationResult, journal, authority } = input;
   requireTest(
     Object.keys(input).every((key) =>

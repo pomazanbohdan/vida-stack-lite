@@ -27,7 +27,7 @@ type RuntimeConfig = ReturnType<typeof import('../src/config/runtime-config.ts')
 const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
-function required(condition: unknown, message: string): asserts condition {
+function required(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`vida repair artifacts: ${message}`);
 }
 
@@ -45,7 +45,7 @@ function isStringArray(value: unknown): value is string[] {
 
 function researchContract(): NonNullable<(typeof reconcileCliContracts)['research-records']> {
   const contract = reconcileCliContracts['research-records'];
-  required(contract, 'research records contract unavailable');
+  required(contract !== undefined, 'research records contract unavailable');
 
   return contract;
 }
@@ -58,7 +58,7 @@ function selectedOption(values: OptionValues, key: string): string {
   return values[key] ?? '';
 }
 
-function parse(args: string[]): OptionValues {
+function parse(args: string[]) {
   const value: OptionValues = {};
   const genericContract = researchContract();
 
@@ -69,7 +69,7 @@ function parse(args: string[]): OptionValues {
       Object.values(genericContract.optionsByMode ?? {})
         .flat()
         .includes(key) &&
-        optionValue &&
+        optionValue !== '' &&
         !value[key],
       'invalid arguments',
     );
@@ -84,7 +84,7 @@ function parse(args: string[]): OptionValues {
     'mode, root or repair id invalid',
   );
   const expectedOptions = reconcileExpectedOptions('research-records', mode, value);
-  required(expectedOptions, 'research mode is not declared');
+  required(expectedOptions !== undefined, 'research mode is not declared');
   required(
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify(expectedOptions.sort()),
     'arguments differ from the declared mode',
@@ -92,7 +92,7 @@ function parse(args: string[]): OptionValues {
 
   if (['inspect', 'plan'].includes(mode)) {
     required(
-      value['--actor']?.trim() && value['--timestamp']?.trim() && value['--records'],
+      Boolean(value['--actor']?.trim()) && Boolean(value['--timestamp']?.trim()) && Boolean(value['--records']),
       'planning attribution or records missing',
     );
   }
@@ -132,7 +132,7 @@ function boundMaintenance(
   plan: ResearchRepairPlan,
   selectorBytes: Buffer,
   canonicalJsonDigest: CanonicalJsonDigest,
-): { binding: MaintenanceFenceBinding; verifier: MaintenanceReleaseVerifier } {
+) {
   const selectorValue: unknown = JSON.parse(selectorBytes.toString('utf8'));
   required(isRecord(selectorValue), 'active selector record malformed');
   const selector = selectorValue;
@@ -189,7 +189,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
 
   if (kind !== undefined) {
     const contract = reconcileCliContracts[kind];
-    required(contract, 'unsupported artifact repair kind');
+    required(contract !== undefined, 'unsupported artifact repair kind');
     const phaseOptions = onPhase === undefined ? {} : { onPhase };
 
     const handlerTable: Record<string, RepairHandler> = {
@@ -214,7 +214,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     const handlerName = contract.handler;
     required(typeof handlerName === 'string', 'artifact repair handler is unavailable');
     const handler = handlerTable[handlerName];
-    required(handler, 'artifact repair handler is unavailable');
+    required(handler !== undefined, 'artifact repair handler is unavailable');
 
     return handler(args);
   }

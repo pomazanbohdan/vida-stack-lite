@@ -83,11 +83,7 @@ import {
   type SessionBridgeRequest,
 } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import { configuredContextForStage } from '../../src/orchestration/configured-context.ts';
-import type {
-  SessionAgentAction,
-  SessionAgentOutcome,
-  SessionHandoffContext,
-} from '../../src/orchestration/session-handoff.ts';
+import type { SessionAgentAction, SessionAgentOutcome } from '../../src/orchestration/session-handoff.ts';
 import { validateActivationUse } from '../../src/research-decision.ts';
 import type { ObservedActivationUseWritePlan } from '../../src/research-decision.ts';
 import {
@@ -279,7 +275,7 @@ function observed(
   };
 }
 
-function mastraLedger(workId = 'mastra-work'): { database: Database; instance: MastraSessionLedger; workId: string } {
+function mastraLedger(workId = 'mastra-work') {
   const database = openHostStateDatabase(scratchPath(), `host-${mastraLedgers.length}.sqlite`, workspaceId);
   const host = new HostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
   const instance = new MastraSessionLedger(database, workspaceId, config, root, host);
@@ -335,12 +331,7 @@ function actualFocusedValidatorRequests(
     readonly config: ReturnType<typeof loadRuntimeConfig>;
     readonly workspaceId: string;
   } = { repositoryRoot: root, config, workspaceId },
-): {
-  readonly requestContext: SessionHandoffContext;
-  readonly runId: string;
-  readonly waveIndex: number;
-  readonly requests: SessionBridgeRequest[];
-} {
+) {
   const workflowId = 'task_execution';
   const { repositoryRoot: requestRoot, config: requestConfig, workspaceId: requestWorkspaceId } = input;
   const selected = selection('task', workflowId, requestConfig);
@@ -6166,7 +6157,7 @@ describe('Mastra configured-wave ledger projections', () => {
   function nextConfiguredWave(
     fixture: ReturnType<typeof actualFocusedValidatorRequests>,
     priorResults: readonly SessionBridgeObservation[],
-  ): { readonly stepId: string; readonly waveIndex: number; readonly requests: SessionBridgeRequest[] } {
+  ) {
     const workflowId = 'task_execution';
     const selected = selection('task', workflowId);
     const compiled = compileDevelopmentWorkflow(config, selected.team, workflowId, selected.risk_flags);

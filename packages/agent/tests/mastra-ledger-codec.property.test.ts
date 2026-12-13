@@ -90,7 +90,7 @@ function parameters(scenario: string, seed: number) {
   if (replayScenario !== undefined && !['roundtrip', 'shape', 'attempt'].includes(replayScenario))
     throw new Error('Unknown codec property replay scenario.');
 
-  const result: { seed: number; numRuns: number; path?: string } = { seed, numRuns: 128 };
+  const result = { seed, numRuns: 128 };
 
   if (replayScenario === scenario && replayPath !== undefined) Object.assign(result, { path: replayPath });
 

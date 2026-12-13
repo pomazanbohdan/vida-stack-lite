@@ -25,7 +25,9 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+function isUnknownFunction(
+  value: (...args: never[]) => unknown,
+): value is (this: unknown, ...args: unknown[]) => unknown {
   return typeof value === 'function';
 }
 

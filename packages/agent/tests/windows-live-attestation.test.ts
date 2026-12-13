@@ -528,7 +528,7 @@ function instrumentAttestation(
 
   const modify = (stats: BigIntStats, key: 'ino' | 'nlink' | 'ctimeNs' | 'size'): BigIntStats =>
     new Proxy(stats, {
-      get(target, property, receiver): unknown {
+      get(target, property, receiver) {
         if (property === key) {
           injected = true;
 
@@ -599,7 +599,7 @@ function instrumentAttestation(
   });
 
   const probeRead = new Proxy(realRead, {
-    apply(target, receiver, args: unknown[]): unknown {
+    apply(target, receiver, args: unknown[]) {
       if (leafFd !== undefined && args[0] === leafFd) {
         reads++;
 

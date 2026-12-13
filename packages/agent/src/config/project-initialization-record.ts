@@ -69,10 +69,7 @@ export function validateProjectInitializationReceipt(value: unknown): ProjectIni
 }
 
 /** Fixed-format existing-only read, retaining exact bytes for the Host's binding CAS. */
-export function readProjectInitializationReceipt(access: SafeRepositoryAccess): {
-  readonly receipt: ProjectInitializationReceipt;
-  readonly bytes: Buffer;
-} {
+export function readProjectInitializationReceipt(access: SafeRepositoryAccess) {
   const bytes = access.readBytes(PROJECT_INITIALIZATION_PATH, 'project initialization receipt');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 

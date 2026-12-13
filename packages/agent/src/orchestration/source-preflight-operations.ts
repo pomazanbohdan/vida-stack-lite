@@ -148,7 +148,7 @@ export interface TaskSourceMutationPolicyDecision {
   readonly preflight_evidence_digest: string;
 }
 
-function requireCurrent(condition: unknown, message: string): asserts condition {
+function requireCurrent(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('source write preflight: ' + message);
 }
 
@@ -314,10 +314,10 @@ function attachObservedImplementationPolicyPreparation(input: {
   const work = host.work;
   const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
   requireCurrent(
-    work &&
-      host.ledger &&
-      host.workVersion &&
-      host.ledgerVersion &&
+    work !== null &&
+      host.ledger !== null &&
+      host.workVersion !== null &&
+      host.ledgerVersion !== null &&
       canonicalJsonDigest(work) === canonicalJsonDigest(owner) &&
       work.binding.lifecycle_work_id === input.workId &&
       work.execution.status === 'active' &&
@@ -439,8 +439,8 @@ function attachObservedImplementationPolicyPreparation(input: {
   const developers = workflowStages.filter((stage) => stage.kind === 'develop');
   const highRiskFlags = ['security', 'data_loss', 'migration', 'high'];
   requireCurrent(
-    prewriter &&
-      prewriterAssignment &&
+    prewriter !== undefined &&
+      prewriterAssignment !== undefined &&
       prewriterMatches.length === 1 &&
       prewriter.kind === 'validate' &&
       prewriter.mode === 'parallel' &&
@@ -651,11 +651,7 @@ function preparationFromPrewriterObservation(input: {
   readonly item: MastraLedgerItem;
   readonly observation: SessionBridgeObservation;
   readonly kind: 'source_plan' | 'implementation_policy';
-}): {
-  readonly record: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
-  readonly bytes: Uint8Array;
-  readonly reference: LifecycleArtifactReference;
-} {
+}) {
   let sourceRecord: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
 
   try {
@@ -765,10 +761,10 @@ function attachPreparationArtifact(input: {
   const work = input.host.work;
   const ledger = input.host.ledger;
   requireCurrent(
-    work &&
-      ledger &&
-      input.host.workVersion &&
-      input.host.ledgerVersion &&
+    work !== null &&
+      ledger !== null &&
+      input.host.workVersion !== null &&
+      input.host.ledgerVersion !== null &&
       work.lifecycle.phase === input.expectedPhase,
     'prewriter preparation attachment phase or Host state changed',
   );
@@ -835,7 +831,7 @@ function transitionObservedLifecycle(input: {
   const work = input.host.work;
   const ledger = input.host.ledger;
   requireCurrent(
-    work && ledger && input.host.workVersion && input.host.ledgerVersion,
+    work !== null && ledger !== null && input.host.workVersion !== null && input.host.ledgerVersion !== null,
     'prewriter lifecycle transition lacks a fresh Host snapshot',
   );
 
@@ -926,10 +922,10 @@ export function attachObservedSourcePreparation(input: {
   let work = host.work;
   const hostMismatch = 'prewriter attachment Host owner, phase or configuration differs';
   requireCurrent(
-    work &&
-      host.ledger &&
-      host.workVersion &&
-      host.ledgerVersion &&
+    work !== null &&
+      host.ledger !== null &&
+      host.workVersion !== null &&
+      host.ledgerVersion !== null &&
       canonicalJsonDigest(work) === canonicalJsonDigest(owner) &&
       work.binding.lifecycle_work_id === input.workId &&
       work.execution.status === 'active' &&
@@ -965,8 +961,8 @@ export function attachObservedSourcePreparation(input: {
   const planner = readAcceptedPrewriterObservation(journal, work, route.plannerAssignmentIndex, 'source-planner');
   const reviewer = readAcceptedPrewriterObservation(journal, work, route.securityAssignmentIndex, 'security-prewriter');
   requireCurrent(
-    (planner && planner.item.request.action_id === suppliedObservation.action_id) ||
-      (reviewer && reviewer.item.request.action_id === suppliedObservation.action_id),
+    (planner !== undefined && planner.item.request.action_id === suppliedObservation.action_id) ||
+      (reviewer !== undefined && reviewer.item.request.action_id === suppliedObservation.action_id),
     'accepted observation is not from the configured source planner or security prewriter',
   );
   const access = requireSafeRepositoryAccess(input.repositoryRoot);
@@ -1034,7 +1030,7 @@ export function attachObservedSourcePreparation(input: {
   return host;
 }
 
-function currentReadEvidence(context: SourcePolicyCommonInput, operationBinding: unknown): Record<string, unknown> {
+function currentReadEvidence(context: SourcePolicyCommonInput, operationBinding: unknown) {
   const snapshot = context.hostSnapshot;
 
   return {
@@ -1283,7 +1279,7 @@ function securityReviewers(
 
 function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyContext): void {
   const work = context.hostSnapshot.work;
-  requireCurrent(work?.lease, 'active Host Work and current lease are required');
+  requireCurrent(work !== null && work.lease !== null, 'active Host Work and current lease are required');
   const binding = work.binding;
   const { journal, taskPacket, config } = context;
   requireCurrent(
@@ -1378,7 +1374,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
 
   const records = new Map<string, ReturnType<typeof lifecyclePreparationObservationSchema.parse>>();
 
-  const mechanics: Readonly<Record<string, readonly string[]>> = {
+  const mechanics = {
     source_plan: ['scope_acceptance_trace', 'verification_rollback'],
     platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
     implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],
@@ -1563,10 +1559,10 @@ function validateTaskSourceMutationBinding(input: {
   const workVersion = context.hostSnapshot.workVersion;
   const ledgerVersion = context.hostSnapshot.ledgerVersion;
   requireCurrent(
-    work &&
-      ledger &&
-      workVersion &&
-      ledgerVersion &&
+    work !== null &&
+      ledger !== null &&
+      workVersion !== null &&
+      ledgerVersion !== null &&
       workVersion.revision === work.revision &&
       workVersion.digest === canonicalJsonDigest(work) &&
       ledgerVersion.revision === ledger.revision &&

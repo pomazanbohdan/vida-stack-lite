@@ -113,7 +113,7 @@ function requireRecovery(condition: unknown, message: string): asserts condition
   if (!condition) throw new Error('expired issued Source report recovery: ' + message);
 }
 
-function exactEnvelope(value: unknown, keys: readonly string[], label: string): Record<string, unknown> {
+function exactEnvelope(value: unknown, keys: readonly string[], label: string) {
   requireRecovery(isPlainRecord(value), `${label} must be a plain record`);
   const actualKeys = Reflect.ownKeys(value);
   requireRecovery(

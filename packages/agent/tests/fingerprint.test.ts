@@ -48,7 +48,7 @@ describe('CandidateFingerprint/v1 digest serialization', () => {
 });
 
 describe('CandidateFingerprint/v1 filesystem capture', () => {
-  function fixture(): { root: string; candidate: string } {
+  function fixture() {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-fingerprint-'));
     const candidate = path.join(root, 'packages/agent');
     mkdirSync(candidate, { recursive: true });

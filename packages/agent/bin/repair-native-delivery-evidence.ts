@@ -633,7 +633,7 @@ function assertEligibleRelease(manifest: JsonRecord, state: ReleaseState, pendin
     !state.install_started, 'original operation is not eligible');
 }
 
-function eligible(root: string, operation: string): { state: ReleaseRecord; pending: ReleaseState } {
+function eligible(root: string, operation: string) {
   require(releaseIdPattern.test(operation), 'operation invalid');
   releasePath(root, 'packages/agent/package.json');
   const manifestValue = object(root, 'packages/agent/package.json');
@@ -839,11 +839,7 @@ function validateTestsFile(
   return existsSync(testsFile);
 }
 
-function assertCurrentAssurance(
-  assurance: unknown,
-  operation: string,
-  seal: SourceSeal,
-): { sealed_fingerprint: string; reviews: unknown[] } {
+function assertCurrentAssurance(assurance: unknown, operation: string, seal: SourceSeal) {
   keys(assurance, [
     'schema',
     'operation_id',
@@ -1037,10 +1033,7 @@ function stateFile(op: string): string {
   return repair(op) + '/state.json';
 }
 
-function assertPlanHeader(
-  value: unknown,
-  operation: string,
-): { operation_id: string; version: string; source_before: string; actor: string; digest: string } {
+function assertPlanHeader(value: unknown, operation: string) {
   require(isRecord(value) &&
     typeof value.operation_id === 'string' &&
     typeof value.version === 'string' &&
@@ -1337,11 +1330,7 @@ function validateCompletedReset(
   }
 }
 
-function eligibleForPlan(
-  root: string,
-  operation: string,
-  sourcePass: RepairSourcePass,
-): { state: ReleaseRecord; pending: ReleaseState; seal: SourceSeal } {
+function eligibleForPlan(root: string, operation: string, sourcePass: RepairSourcePass) {
   const eligibleRelease = eligible(root, operation);
   const state = eligibleRelease.state;
   const { pending } = eligibleRelease;
@@ -1351,7 +1340,7 @@ function eligibleForPlan(
   return { state, pending, seal };
 }
 
-function inspectStoredRepair(root: string, operation: string, sourcePass: RepairSourcePass): JsonRecord {
+function inspectStoredRepair(root: string, operation: string, sourcePass: RepairSourcePass) {
   const plan = loadPlan(root, operation),
     state = phase(root, operation, plan);
 
@@ -1616,7 +1605,7 @@ export function assertNativeDeliveryEvidenceRepairSettled(root: string, operatio
   validateCompletedReset(root, operation, plan, state, createRepairSourcePass());
 }
 
-function parseRepairArguments(args: readonly string[]): Record<string, string> {
+function parseRepairArguments(args: readonly string[]) {
   const values: Record<string, string> = {};
   const allowedOptions = reconcileAllowedOptions('native-delivery-evidence');
   require(args.length % 2 === 0, 'native evidence repair argument pairs differ');
@@ -1634,12 +1623,7 @@ function parseRepairArguments(args: readonly string[]): Record<string, string> {
   return values;
 }
 
-function nativeEvidenceCommand(values: Record<string, string>): {
-  root: string;
-  operation: string;
-  mode: string;
-  actor: string | undefined;
-} {
+function nativeEvidenceCommand(values: Record<string, string>) {
   assertReconcileOptionKeys(
     values,
     'native-delivery-evidence',

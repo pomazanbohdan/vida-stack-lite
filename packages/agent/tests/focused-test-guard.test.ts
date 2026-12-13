@@ -8,7 +8,7 @@ import { rejectFocusedTests } from '../tooling/focused-test-guard.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function fixture(filenameSuffix = '.ts'): { readonly file: string; readonly clean: () => void } {
+function fixture(filenameSuffix = '.ts') {
   const directory = mkdtempSync(path.join(tmpdir(), 'focused-test-guard-'));
 
   return {
@@ -118,8 +118,15 @@ test('uses lexical binding identity when aliases and focused properties share na
   );
 });
 
-test('retains implicit global focus detection when no local binding shadows it', async () => {
-  await rejectsSource("test.only('focused', () => {});");
+test('reports the source line for implicit global focus', async () => {
+  const temporary = fixture();
+
+  try {
+    writeFileSync(temporary.file, "\n\ntest.only('focused', () => {});\n");
+    await assert.rejects(rejectFocusedTests(packageRoot, [temporary.file]), /Focused test is forbidden: .*:3$/u);
+  } finally {
+    temporary.clean();
+  }
 });
 
 test('preserves imported test provenance through catch var and ordinary lexical shadowing', async () => {

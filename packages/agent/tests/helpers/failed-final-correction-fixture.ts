@@ -154,7 +154,7 @@ export async function writeFailedFinalPreparationInputs(input: {
   await executeDocumentationClearOperation(doc, 'baseline');
   const clear = await executeDocumentationClearOperation(doc, 'closeout');
 
-  const mechanics: Record<string, string[]> = {
+  const mechanics = {
     source_plan: ['scope_acceptance_trace', 'verification_rollback'],
     platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
     implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],
