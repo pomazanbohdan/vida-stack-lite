@@ -53,6 +53,30 @@ function member<Target extends object, Key extends keyof Target>(target: Target,
   return target[key];
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 function isLegacyReleaseAdapter(value: unknown): value is LegacyReleaseAdapter {
   return (
     typeof value === 'object' &&
@@ -2605,7 +2629,11 @@ test('record and claim reject invalid PID boundaries without changing the exact 
     );
 
     expect(() => {
-      Reflect.apply(closeServiceOperationCustody, undefined, [claimed, 'launching', 'c'.repeat(64)]);
+      const target: unknown = closeServiceOperationCustody;
+
+      if (!isUnknownFunction(target)) throw new TypeError('close custody target is not a function');
+
+      target.call(undefined, claimed, 'launching', 'c'.repeat(64));
     }).toThrow('Service operation custody: close phase is invalid');
     expect(
       expectReturned(() => readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId)),
@@ -2882,21 +2910,25 @@ for (const fault of [
                 get(target, key) {
                   if (key === 'run')
                     return (...args: unknown[]) => {
-                      const result: unknown = Reflect.apply(target.run.bind(target), undefined, args);
+                      const run: unknown = readProperty(target, 'run', target);
+
+                      if (!isUnknownFunction(run)) throw new TypeError('statement run is not a function');
+
+                      const result: unknown = run.call(target, ...args);
                       afterWrite = true;
 
                       return result;
                     };
 
-                  const member: unknown = Reflect.get(target, key, target);
+                  const member: unknown = readProperty(target, key, target);
 
-                  return typeof member === 'function'
-                    ? (...args: unknown[]): unknown => {
-                        const result: unknown = Reflect.apply(member, target, args);
+                  if (!isUnknownFunction(member)) return member;
 
-                        return result;
-                      }
-                    : member;
+                  return (...args: unknown[]): unknown => {
+                    const result: unknown = member.call(target, ...args);
+
+                    return result;
+                  };
                 },
               });
             }

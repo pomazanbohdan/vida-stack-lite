@@ -31,6 +31,30 @@ import {
 
 registerRuntimeConfigFixtureCleanup();
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 test('compact config binding handles over ten thousand readonly row nodes and rejects raw-payload-only plan drift', async () => {
   const f = fixture({ sourceMode: true });
   const identities = seedManyReadonlyWorks(f, 128);
@@ -319,9 +343,9 @@ test('compact config binding rejects an oversized row before fetching its payloa
           return observedQuery;
         }
 
-        const value: unknown = Reflect.get(target, property, target);
+        const value: unknown = readProperty(target, property, target);
 
-        if (typeof value === 'function') return (...args: unknown[]): unknown => Reflect.apply(value, target, args);
+        if (isUnknownFunction(value)) return (...args: unknown[]): unknown => value.call(target, ...args);
 
         return value;
       },

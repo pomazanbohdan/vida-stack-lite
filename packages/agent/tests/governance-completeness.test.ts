@@ -41,6 +41,7 @@ import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { withWorkspaceDatabaseCloseAsync } from '../src/config/workspace-database-raw.ts';
 import { nativeNoFollowAvailable } from '../src/config/host-capability.ts';
 import { expectAsyncReturned, expectRejection, expectReturned } from './helpers/expect-rejection.ts';
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 import * as repositoryAccess from '../src/config/safe-repository-access.ts';
 
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
@@ -188,11 +189,17 @@ async function expectGovernanceDenied(promise: Promise<unknown>): Promise<void> 
   expect(isGovernanceDenied(error)).toBe(true);
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function callWithMalformedArgument<Target extends (...arguments_: never[]) => unknown>(
   target: Target,
   argument: unknown,
 ): unknown {
-  return Reflect.apply(target, undefined, [argument]);
+  if (!isUnknownFunction(target)) throw new TypeError('malformed-argument target is not a function');
+
+  return target.call(undefined, argument);
 }
 
 describe('governed write completeness', () => {
@@ -957,7 +964,7 @@ describe('governed write completeness', () => {
 
       expect(() => otherStore.markCommitStarted(first)).toThrow(/different store/);
       expect(() => {
-        Reflect.apply(createHostOperationReservationStore, undefined, [{}, storeId]);
+        callWithUntrustedArguments(createHostOperationReservationStore, [{}, storeId]);
       }).toThrow(/opaque/);
       expect(await store.inspect(firstFixture.operationHash)).toEqual(first);
 

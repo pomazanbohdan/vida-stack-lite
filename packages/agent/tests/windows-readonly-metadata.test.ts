@@ -16,6 +16,10 @@ const packageRoot = path.resolve(
 
 const gate = { denied: false, calls: 0 };
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 const routedLstat = new Proxy(realLstat, {
   apply(target, receiver, args): unknown {
     if (
@@ -27,7 +31,11 @@ const routedLstat = new Proxy(realLstat, {
       throw new Error('Injected package attestation root refusal');
     }
 
-    return Reflect.apply(target, receiver, args);
+    if (!isUnknownFunction(target)) throw new TypeError('routed lstat target is not a function');
+
+    const callArgs: readonly unknown[] = args;
+
+    return target.call(receiver, ...callArgs);
   },
 });
 
@@ -99,7 +107,7 @@ function nativeModule() {
   const value: unknown = require(key);
 
   if (!isNativeModule(value)) throw new Error('Invalid native module');
-  const binding: unknown = Reflect.apply(value.getNativeBinding, value, []);
+  const binding: unknown = value.getNativeBinding.call(value);
 
   if (!isBinding(binding)) throw new Error('Invalid native binding');
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { stringify } from 'yaml';
 import { randomUUID } from 'node:crypto';
 import { expectRejection } from './helpers/expect-rejection.ts';
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 import { selectCorrectiveEvidence } from '../src/orchestration/final-assurance.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
@@ -119,8 +120,16 @@ function correctiveFailure(stage: 'validator' | 'tester' = 'validator') {
   };
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 function selectCorrectiveEvidenceFixture(journal: unknown, workflow: unknown): unknown {
-  return Reflect.apply(selectCorrectiveEvidence, undefined, [journal, workflow]);
+  return callWithUntrustedArguments(selectCorrectiveEvidence, [journal, workflow]);
 }
 
 function failedEvidenceItems(value: unknown): readonly unknown[] {
@@ -157,7 +166,7 @@ function requireFixtureValue<Value>(value: Value | undefined): Value {
 }
 
 async function dispatchFixture(capability: unknown, requestValue: unknown): Promise<unknown> {
-  const result: unknown = await Reflect.apply(dispatchWorkflowAssignment, undefined, [capability, requestValue]);
+  const result: unknown = await callWithUntrustedArguments(dispatchWorkflowAssignment, [capability, requestValue]);
 
   return result;
 }
@@ -171,21 +180,21 @@ function requireWorkflowCapability(host: TrustedHostComposition): WorkflowExecut
 }
 
 async function dispatchMastraWithUnknownExecution(execution: unknown): Promise<unknown> {
-  const graph: unknown = Reflect.apply(createConfiguredMastra, undefined, [root, {}, execution]);
+  const graph: unknown = callWithUntrustedArguments(createConfiguredMastra, [root, {}, execution]);
 
   if (typeof graph !== 'object' || graph === null) throw new Error('configured graph did not return an object');
-  const dispatch: unknown = Reflect.get(graph, 'dispatch');
+  const dispatch: unknown = readRecordField(graph, 'dispatch');
 
-  if (typeof dispatch !== 'function') throw new Error('configured graph has no dispatch function');
-  const result: unknown = await Reflect.apply(dispatch, graph, [workItem.id]);
+  if (!isUnknownFunction(dispatch)) throw new Error('configured graph has no dispatch function');
+  const result: unknown = await dispatch.call(graph, workItem.id);
 
   return result;
 }
 
 function readRecordField(value: unknown, field: string): unknown {
-  if (typeof value !== 'object' || value === null) throw new Error('expected an object field');
+  if (!isRecord(value)) throw new Error('expected an object field');
 
-  return Reflect.get(value, field);
+  return value[field];
 }
 
 function arrayValues(value: unknown): readonly unknown[] {
@@ -199,7 +208,11 @@ function verifyMigrationRebindFixture(
   requestValue: unknown,
   state: unknown,
 ): unknown {
-  return Reflect.apply(verifier.verify, verifier, [requestValue, state]);
+  const verify: unknown = verifier.verify;
+
+  if (!isUnknownFunction(verify)) throw new TypeError('migration rebind verifier is not a function');
+
+  return verify.call(verifier, requestValue, state);
 }
 
 function requireMigrationRebindVerifier(
@@ -213,8 +226,8 @@ function requireMigrationRebindVerifier(
 }
 
 function callNegativeSourceBoundary(source: unknown): unknown {
-  if (typeof source !== 'function') throw new Error('negative Source boundary must be callable');
-  const result: unknown = Reflect.apply(source, undefined, [{}]);
+  if (!isUnknownFunction(source)) throw new Error('negative Source boundary must be callable');
+  const result: unknown = source.call(undefined, {});
 
   return result;
 }

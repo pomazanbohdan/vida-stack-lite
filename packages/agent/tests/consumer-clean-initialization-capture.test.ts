@@ -20,6 +20,7 @@ import {
 } from '../bin/consumer-clean-initialization-capture.ts';
 import * as initCore from '../bin/init-core.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 
 type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
   ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> }
@@ -223,7 +224,7 @@ test('refuses mismatched clean-init bindings and occupied history without writin
     const invalidOperationId: unknown = Object.create(null);
 
     const captureWithInvalidId = () => {
-      Reflect.apply(captureConsumerCleanInitializationV2, undefined, [request, invalidOperationId]);
+      callWithUntrustedArguments(captureConsumerCleanInitializationV2, [request, invalidOperationId]);
     };
 
     const pending = path.join(root, pendingPaths[0]);

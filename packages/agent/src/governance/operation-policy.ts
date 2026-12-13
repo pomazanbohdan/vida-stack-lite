@@ -1,4 +1,4 @@
-import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
+import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 
 interface PolicyRuleResult {
   readonly ruleId: string;
@@ -29,6 +29,63 @@ export interface OperationPolicy {
   readonly maxToolCalls: number;
   readonly maxCallsPerTool: Readonly<Record<string, number>>;
   readonly tools: Readonly<Record<string, { readonly side_effect: 'read' | 'write'; readonly idempotent: boolean }>>;
+}
+
+type OperationToolPolicy = OperationPolicy['tools'][string];
+
+function parseJsonValue(raw: string): unknown {
+  const parsed: unknown = JSON.parse(raw);
+
+  return parsed;
+}
+
+function parseJsonRecord(value: unknown): Record<string, unknown> {
+  if (!isPlainRecord(value)) throw new Error('governance JSON object is invalid');
+
+  return value;
+}
+
+function operationPolicyFrom(value: unknown): OperationPolicy {
+  const record = parseJsonRecord(value);
+  const maxCallsPerTool = record.maxCallsPerTool;
+  const tools = record.tools;
+
+  if (
+    typeof record.policyVersion !== 'string' ||
+    typeof record.maxAttempts !== 'number' ||
+    typeof record.maxToolCalls !== 'number' ||
+    !isPlainRecord(maxCallsPerTool) ||
+    !isPlainRecord(tools)
+  )
+    throw new Error('governance operation policy is invalid');
+
+  const callEntries: Array<[string, number]> = [];
+
+  for (const [tool, count] of Object.entries(maxCallsPerTool)) {
+    if (typeof count !== 'number') throw new Error('governance operation policy is invalid');
+    callEntries.push([tool, count]);
+  }
+
+  const toolEntries: Array<[string, OperationToolPolicy]> = [];
+
+  for (const [tool, candidate] of Object.entries(tools)) {
+    if (!isPlainRecord(candidate)) throw new Error('governance operation policy is invalid');
+    const sideEffect = candidate.side_effect;
+    const idempotent = candidate.idempotent;
+
+    if ((sideEffect !== 'read' && sideEffect !== 'write') || typeof idempotent !== 'boolean')
+      throw new Error('governance operation policy is invalid');
+
+    toolEntries.push([tool, { side_effect: sideEffect, idempotent }]);
+  }
+
+  return {
+    policyVersion: record.policyVersion,
+    maxAttempts: record.maxAttempts,
+    maxToolCalls: record.maxToolCalls,
+    maxCallsPerTool: Object.fromEntries(callEntries),
+    tools: Object.fromEntries(toolEntries),
+  };
 }
 
 /** Counters belong to this policy session. HostState owns durable operation custody. */
@@ -105,9 +162,12 @@ class GovernanceToolError extends Error {
   }
 }
 
+function isNonArrayRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isErrorResult(result: unknown): boolean {
-  if (result !== null && typeof result === 'object' && !Array.isArray(result))
-    return Boolean((result as Record<string, unknown>).is_error);
+  if (isNonArrayRecord(result)) return Boolean(result.is_error);
 
   return typeof result === 'string' && /^(error:|fatal:)/i.test(result);
 }
@@ -127,7 +187,7 @@ export class OperationPolicyGuard {
   readonly #runningTools = new Map<string, number>();
 
   constructor(policy: OperationPolicy, validateWrite: (args: Readonly<Record<string, unknown>>) => void) {
-    this.#policy = freezeJsonValue(JSON.parse(canonicalJson(policy))) as OperationPolicy;
+    this.#policy = freezeJsonValue(operationPolicyFrom(parseJsonValue(canonicalJson(policy))));
     this.#validateWrite = validateWrite;
   }
 
@@ -182,7 +242,7 @@ export class OperationPolicyGuard {
     execute: (args: Record<string, unknown>) => unknown,
   ): Promise<unknown> {
     toolName(tool);
-    const snapshot = freezeJsonValue(JSON.parse(canonicalJson(args))) as Record<string, unknown>;
+    const snapshot: Record<string, unknown> = freezeJsonValue(parseJsonRecord(parseJsonValue(canonicalJson(args))));
     // Serialize admission, not the effect. Reserve capacity before releasing the queue.
     const admitted = this.#enqueueAdmission(() => this.#admit(tool, snapshot));
 

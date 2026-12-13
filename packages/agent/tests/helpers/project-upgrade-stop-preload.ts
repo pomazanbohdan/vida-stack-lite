@@ -55,6 +55,30 @@ function recordPhase(phase: string): void {
 
 if (stopEnabled) recordPhase('preload-ready');
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 type PreparationStats = {
   calls: number;
   completed: number;
@@ -131,15 +155,18 @@ if (filesystemTimingEnabled) {
 
   for (const method of filesystemMethods) {
     const original = originals[method];
+    const originalCallable: unknown = original;
 
     const wrapper = function (this: unknown, ...args: unknown[]): unknown {
-      if (filesystemReadDepth === 0) return Reflect.apply(original, this, args);
+      if (!isUnknownFunction(originalCallable)) throw new TypeError('filesystem method is not a function');
+
+      if (filesystemReadDepth === 0) return originalCallable.call(this, ...args);
       const stats = filesystemTiming[method];
       const started = performance.now();
       stats.calls++;
 
       try {
-        return Reflect.apply(original, this, args);
+        return originalCallable.call(this, ...args);
       } catch (error) {
         stats.failed++;
         throw error;
@@ -363,9 +390,9 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
     { ...access },
     {
       get(target, key, receiver): unknown {
-        const value: unknown = Reflect.get(target, key, receiver);
+        const value: unknown = readProperty(target, key, receiver);
 
-        if (typeof value !== 'function') return value;
+        if (!isUnknownFunction(value)) return value;
 
         if (wrappers.has(key)) return wrappers.get(key);
 
@@ -423,7 +450,7 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
               filesystemTimingEnabled &&
                 rootClass === 'package' &&
                 (key === 'readBytes' || key === 'readVerifiedCaptureBytes'),
-              (): unknown => Reflect.apply(value, this, args),
+              (): unknown => value.call(this, ...args),
             );
 
             if (isPromise(result))

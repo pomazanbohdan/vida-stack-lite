@@ -469,7 +469,7 @@ describe('runtime facade public boundary', () => {
       expect(() => runtime.validateRuntimeAssuranceContext({ ...first, ...changed })).toThrow();
     expect(() => runtime.statusDelta({ ...first, next_action: '' }, second)).toThrow(/next action/);
     expect(() => {
-      Reflect.apply(runtime.statusDelta, undefined, [first, { ...second, authority: 'trusted' }]);
+      callWithUntrustedArguments(runtime.statusDelta, [first, { ...second, authority: 'trusted' }]);
     }).toThrow(/authority invalid/);
 
     for (const value of [null, [], { ...first, schema: 'Wrong/v1' }])

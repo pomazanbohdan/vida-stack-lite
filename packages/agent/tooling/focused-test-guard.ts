@@ -45,6 +45,10 @@ function isAstNode(value: unknown): value is AstNode {
   );
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function node(value: unknown): AstNode | undefined {
   return isAstNode(value) ? value : undefined;
 }
@@ -472,10 +476,10 @@ function resolveParser(pkg: string): Parser {
   const parseCandidate: unknown =
     loaded !== null && typeof loaded === 'object' && 'parse' in loaded ? loaded.parse : undefined;
 
-  if (typeof parseCandidate !== 'function') throw new Error('Babel parser is unavailable in the target package.');
+  if (!isUnknownFunction(parseCandidate)) throw new Error('Babel parser is unavailable in the target package.');
 
   return (source: string, options: ParserOptions): AstNode => {
-    const parsed: unknown = Reflect.apply(parseCandidate, undefined, [source, options]);
+    const parsed: unknown = parseCandidate.call(undefined, source, options);
     const ast = node(parsed);
 
     if (ast === undefined) throw new Error('Babel parser returned an invalid AST.');

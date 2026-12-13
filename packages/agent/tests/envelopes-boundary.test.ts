@@ -44,6 +44,26 @@ function isEnvelopesModule(value: unknown): value is typeof import('../src/contr
   );
 }
 
+function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
+  let current: unknown = target;
+
+  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) return descriptor.value;
+
+      const getterValue: unknown = descriptor.get?.call(receiver);
+
+      return getterValue;
+    }
+
+    current = Object.getPrototypeOf(current);
+  }
+
+  return undefined;
+}
+
 function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
   const file = requireEnvelopes.resolve('../src/contracts/envelopes.ts');
   delete requireEnvelopes.cache[file];
@@ -309,11 +329,11 @@ describe('runtime envelope canonicalization boundary', () => {
 
     for (const value of [null, undefined, 1, {}, []]) {
       assert.equal(
-        expectReturned((): unknown => Reflect.apply(safeWorkflowOwnedPath, undefined, [value])),
+        expectReturned((): unknown => invokeUntrusted(safeWorkflowOwnedPath, [value])),
         false,
       );
       assert.equal(
-        expectReturned((): unknown => Reflect.apply(safeHistoricalWorkflowOwnedPath, undefined, [value])),
+        expectReturned((): unknown => invokeUntrusted(safeHistoricalWorkflowOwnedPath, [value])),
         false,
       );
     }
@@ -634,7 +654,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
         if (key === 'next_sequence') return 2;
 
-        const observed: unknown = Reflect.get(target, key, receiver);
+        const observed: unknown = readProperty(target, key, receiver);
 
         return observed;
       },
@@ -678,7 +698,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
         if (key === 'workspace_id') return 'not-a-workspace-digest';
 
-        const observed: unknown = Reflect.get(target, key, receiver);
+        const observed: unknown = readProperty(target, key, receiver);
 
         return observed;
       },
@@ -865,7 +885,7 @@ describe('runtime envelope canonicalization boundary', () => {
             return {};
           };
 
-        const observed: unknown = Reflect.get(target, key, receiver);
+        const observed: unknown = readProperty(target, key, receiver);
 
         return observed;
       },
@@ -893,7 +913,7 @@ describe('runtime envelope canonicalization boundary', () => {
       },
       get(target, key, receiver) {
         if (key === 'next_sequence') liveReads++;
-        const observed: unknown = Reflect.get(target, key, receiver);
+        const observed: unknown = readProperty(target, key, receiver);
 
         return observed;
       },
@@ -2994,13 +3014,19 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
   expect(extraToolField).toMatchObject({ success: false });
 });
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUntrusted(
   target: (...args: never[]) => unknown,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  return Reflect.apply(target, receiver, args);
+  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+
+  return target.call(receiver, ...args);
 }
 
 test('runtime envelopes validate and consume one captured Proxy descriptor image', async () => {
@@ -3039,7 +3065,7 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
           ? 'value' in override
             ? override.value
             : override.get?.call(overrides)
-          : Reflect.get(object, key, receiver);
+          : readProperty(object, key, receiver);
 
         return result;
       },

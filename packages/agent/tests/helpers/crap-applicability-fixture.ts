@@ -41,11 +41,11 @@ export function crapApplicabilityFixture() {
     if (plan.error || plan.signal || plan.status !== 0) throw new Error('Missing immutable unit review subject.');
     const value: unknown = JSON.parse(plan.stdout);
 
-    if (typeof value !== 'object' || value === null) throw new Error('Invalid unit review subject.');
-    const review: unknown = Reflect.get(value, scope.key);
+    if (!isRecord(value)) throw new Error('Invalid unit review subject.');
+    const review: unknown = value[scope.key];
 
     if (!isRecord(review)) throw new Error('Missing unit review scope.');
-    const original: unknown = Reflect.get(review, 'original_baseline');
+    const original: unknown = review.original_baseline;
 
     if (!isRecord(original)) throw new Error('Missing unit original scope.');
     const file = path.join(packageRoot, scope.source);

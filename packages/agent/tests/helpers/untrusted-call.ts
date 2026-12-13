@@ -1,5 +1,11 @@
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 export function callWithUntrustedArguments(target: (...args: never[]) => unknown, args: readonly unknown[]): unknown {
-  const result: unknown = Reflect.apply(target, undefined, args);
+  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+
+  const result: unknown = target.call(undefined, ...args);
 
   return result;
 }

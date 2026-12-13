@@ -120,12 +120,15 @@ test('configured authorizer validates Cedar from an authentic loaded repository 
       await copyFile(path.join(repositoryRoot, relative), destination);
     }
 
-    const alteredConfig = structuredClone(config) as {
-      authorization: { cedar: { policy: string; schema_text: string } };
+    const alteredConfig = {
+      ...config,
+      authorization: {
+        ...config.authorization,
+        cedar: { ...config.authorization.cedar, policy: 'permit {' },
+      },
     };
     // Keep the shallow embedded-policy marker while making Cedar parsing fail.
 
-    alteredConfig.authorization.cedar.policy = 'permit {';
     await writeFile(
       path.join(fixtureRoot, 'agent-runtime.config.v1.yaml'),
       stringifyYaml(alteredConfig, { lineWidth: 0 }),
@@ -193,13 +196,19 @@ function identityWithChanges(changes: Readonly<Record<string, unknown>>): unknow
   return value;
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function invokeUntrusted(
   target: (...args: never[]) => unknown,
   ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
 ): unknown {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  return Reflect.apply(target, receiver, args);
+  if (!isUnknownFunction(target)) throw new TypeError('untrusted call target is not a function');
+
+  return target.call(receiver, ...args);
 }
 
 test('Cedar capabilities fail closed on malformed boundaries', () => {

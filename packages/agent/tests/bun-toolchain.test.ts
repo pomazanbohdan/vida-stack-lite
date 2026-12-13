@@ -68,12 +68,16 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
 function isPackageManifest(value: unknown): value is PackageManifest {
   if (!isRecordValue(value)) return false;
-  const name: unknown = Reflect.get(value, 'name');
-  const packageManager: unknown = Reflect.get(value, 'packageManager');
-  const engines: unknown = Reflect.get(value, 'engines');
-  const scripts: unknown = Reflect.get(value, 'scripts');
+  const name: unknown = value.name;
+  const packageManager: unknown = value.packageManager;
+  const engines: unknown = value.engines;
+  const scripts: unknown = value.scripts;
 
   if (
     typeof name !== 'string' ||
@@ -82,8 +86,8 @@ function isPackageManifest(value: unknown): value is PackageManifest {
     !isRecordValue(scripts)
   )
     return false;
-  const bun: unknown = Reflect.get(engines, 'bun');
-  const node: unknown = Reflect.get(engines, 'node');
+  const bun: unknown = engines.bun;
+  const node: unknown = engines.node;
 
   return (
     typeof bun === 'string' &&
@@ -109,7 +113,9 @@ function isStatsValue(value: unknown): value is fs.Stats {
 }
 
 function invokeRuntimeArguments(target: (...args: never[]) => unknown, args: readonly unknown[]): unknown {
-  return Reflect.apply(target, undefined, args);
+  if (!isUnknownFunction(target)) throw new TypeError('runtime call target is not a function');
+
+  return target.call(undefined, ...args);
 }
 
 function systemError(code: string, message = code): NodeJS.ErrnoException {
@@ -220,8 +226,10 @@ test('current toolchain gaps: pin sync repairs absent engines and preserves CRLF
     assert.equal(bytes.replaceAll('\r\n', '').includes('\n'), false);
     const manifest: unknown = JSON.parse(bytes);
     assert.ok(typeof manifest === 'object' && manifest !== null);
-    assert.equal(Reflect.get(manifest, 'packageManager'), `bun@${pin}`);
-    assert.deepEqual(Reflect.get(manifest, 'engines'), { bun: pin });
+    const packageManager: unknown = Object.getOwnPropertyDescriptor(manifest, 'packageManager')?.value;
+    const engines: unknown = Object.getOwnPropertyDescriptor(manifest, 'engines')?.value;
+    assert.equal(packageManager, `bun@${pin}`);
+    assert.deepEqual(engines, { bun: pin });
     assert.doesNotThrow(() => checkManifest(root, pin));
     assert.equal(syncPin(root), false);
   });
@@ -1770,11 +1778,11 @@ test.each(['tooling/run-bun-coverage.ts', '../../tooling/agent/run-coverage.ts']
     const raw = environment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY;
     assert.ok(typeof raw === 'string');
     const policy: unknown = JSON.parse(raw);
-    assert.ok(typeof policy === 'object' && policy !== null && !Array.isArray(policy));
-    assert.equal(Reflect.get(policy, 'original_duration_ms'), '240000');
-    assert.equal(Reflect.get(policy, 'original_expiry_ms'), callerExpiry);
-    assert.equal(Reflect.get(policy, 'budget_ms'), environment.VIDA_PINNED_COMMAND_BUDGET_MS);
-    assert.equal(Reflect.get(policy, 'deadline_ms'), environment.VIDA_PINNED_COMMAND_DEADLINE_MS);
+    assert.ok(isRecordValue(policy));
+    assert.equal(policy.original_duration_ms, '240000');
+    assert.equal(policy.original_expiry_ms, callerExpiry);
+    assert.equal(policy.budget_ms, environment.VIDA_PINNED_COMMAND_BUDGET_MS);
+    assert.equal(policy.deadline_ms, environment.VIDA_PINNED_COMMAND_DEADLINE_MS);
     assert.ok(Number(environment.VIDA_PINNED_COMMAND_BUDGET_MS) <= 240000);
     assert.ok(Number(environment.VIDA_PINNED_COMMAND_DEADLINE_MS) <= Number(callerExpiry));
     assert.ok(calls[1]?.argv.includes('--wrapper-review-clocks'));
@@ -1813,12 +1821,12 @@ writeFileSync(${JSON.stringify(output)},JSON.stringify({argv,
       0,
     );
     const observation: unknown = JSON.parse(readFileSync(output, 'utf8'));
-    assert.ok(typeof observation === 'object' && observation !== null && !Array.isArray(observation));
-    assert.deepEqual(Reflect.get(observation, 'argv'), ['--wrapper-review-clocks']);
-    assert.notEqual(Reflect.get(observation, 'review'), Reflect.get(observation, 'exact'));
-    const nativePolicy: unknown = Reflect.get(observation, 'policy');
-    const nativeBudget: unknown = Reflect.get(observation, 'budget');
-    const nativeDeadline: unknown = Reflect.get(observation, 'deadline');
+    assert.ok(isRecordValue(observation));
+    assert.deepEqual(observation.argv, ['--wrapper-review-clocks']);
+    assert.notEqual(observation.review, observation.exact);
+    const nativePolicy: unknown = observation.policy;
+    const nativeBudget: unknown = observation.budget;
+    const nativeDeadline: unknown = observation.deadline;
     assert.ok(
       typeof nativePolicy === 'string' && typeof nativeBudget === 'string' && typeof nativeDeadline === 'string',
     );
@@ -1839,10 +1847,10 @@ writeFileSync(${JSON.stringify(output)},JSON.stringify({argv,
     assert.equal(direct.signal, null);
     assert.equal(direct.status, 0);
     const directObservation: unknown = JSON.parse(readFileSync(output, 'utf8'));
-    assert.ok(typeof directObservation === 'object' && directObservation !== null && !Array.isArray(directObservation));
-    assert.deepEqual(Reflect.get(directObservation, 'argv'), []);
-    assert.equal(Reflect.get(directObservation, 'policy'), Reflect.get(observation, 'policy'));
-    assert.equal(Reflect.get(directObservation, 'review'), Reflect.get(directObservation, 'exact'));
+    assert.ok(isRecordValue(directObservation));
+    assert.deepEqual(directObservation.argv, []);
+    assert.equal(directObservation.policy, observation.policy);
+    assert.equal(directObservation.review, directObservation.exact);
     passed = true;
   } finally {
     if (!passed) {
@@ -2484,7 +2492,8 @@ test('every public developer script enters the pinned bootstrap without recursio
         assert.ok(installed && typeof installed === 'object' && 'name' in installed && installed.name === owner);
         assert.ok('bin' in installed && installed.bin && typeof installed.bin === 'object');
         assert.ok(dependency in installed.bin);
-        assert.equal(typeof Reflect.get(installed.bin, dependency), 'string');
+        const dependencyValue: unknown = Object.getOwnPropertyDescriptor(installed.bin, dependency)?.value;
+        assert.equal(typeof dependencyValue, 'string');
         continue;
       }
 
@@ -2861,7 +2870,8 @@ test('synchronous diagnostic writes advance only by confirmed bytes', () => {
     } catch (error) {
       assert.ok(error instanceof Error);
       assert.equal(error.message, 'Diagnostic output failed.');
-      assert.equal(Reflect.get(error, 'confirmedBytes'), 0);
+      const confirmedBytes: unknown = Object.getOwnPropertyDescriptor(error, 'confirmedBytes')?.value;
+      assert.equal(confirmedBytes, 0);
     }
 
     assert.equal(calls, 1);
@@ -2879,7 +2889,8 @@ test('synchronous diagnostic writes advance only by confirmed bytes', () => {
   } catch (error) {
     assert.ok(error instanceof Error);
     assert.equal(error.cause, original);
-    assert.equal(Reflect.get(error, 'confirmedBytes'), 1);
+    const confirmedBytes: unknown = Object.getOwnPropertyDescriptor(error, 'confirmedBytes')?.value;
+    assert.equal(confirmedBytes, 1);
     assert.equal(calls, 2);
   }
 });
@@ -2907,21 +2918,21 @@ test.each([undefined, 100])('bounded diagnostics retain the original allowance: 
   assert.equal(commandOutcomeUnknown(child), false, child.stderr);
   assert.equal(child.status, 0, child.stderr);
   const result: unknown = JSON.parse(child.stdout);
-  assert.ok(typeof result === 'object' && result !== null && !Array.isArray(result));
-  assert.equal(Reflect.get(result, 'status'), 0);
-  assert.equal(Reflect.get(result, 'signal'), null);
-  assert.equal(Reflect.get(result, 'identity'), true);
+  assert.ok(isRecordValue(result));
+  assert.equal(result.status, 0);
+  assert.equal(result.signal, null);
+  assert.equal(result.identity, true);
   assert.ok(child.stderr.endsWith('\n'));
   const lines = child.stderr.trimEnd().split('\n');
   assert.equal(lines.length, 1);
   const diagnostic: unknown = JSON.parse(lines[0]!);
-  assert.ok(typeof diagnostic === 'object' && diagnostic !== null && !Array.isArray(diagnostic));
-  assert.equal(Reflect.get(diagnostic, 'stage'), 'diagnostic fixture');
-  assert.equal(Reflect.get(diagnostic, 'status'), 0);
-  const timeout: unknown = Reflect.get(diagnostic, 'timeout_ms');
-  const inheritedCeiling: unknown = Reflect.get(result, 'inheritedCeiling');
+  assert.ok(isRecordValue(diagnostic));
+  assert.equal(diagnostic.stage, 'diagnostic fixture');
+  assert.equal(diagnostic.status, 0);
+  const timeout: unknown = diagnostic.timeout_ms;
+  const inheritedCeiling: unknown = result.inheritedCeiling;
   assert.ok(inheritedCeiling === null || (typeof inheritedCeiling === 'number' && Number.isFinite(inheritedCeiling)));
-  assert.equal(timeout, Reflect.get(result, 'childTimeout'));
+  assert.equal(timeout, result.childTimeout);
 
   if (allowance === undefined && inheritedCeiling === null) assert.equal(timeout, null);
   else {
@@ -3019,18 +3030,18 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
     assert.equal(commandOutcomeUnknown(processResult), false, processResult.stderr ?? undefined);
     assert.equal(processResult.status, 0, processResult.stderr ?? undefined);
     const observed: unknown = JSON.parse(processResult.stdout);
-    assert.ok(typeof observed === 'object' && observed !== null && !Array.isArray(observed));
-    const result: unknown = Reflect.get(observed, 'result');
-    assert.ok(typeof result === 'object' && result !== null && !Array.isArray(result));
-    assert.equal(Reflect.get(result, 'status'), status);
-    assert.equal(Reflect.get(result, 'signal'), null);
-    assert.equal(Reflect.get(result, 'stdout'), 'child stdout');
-    assert.equal(Reflect.get(result, 'stderr'), 'child stderr');
+    assert.ok(isRecordValue(observed));
+    const result: unknown = observed.result;
+    assert.ok(isRecordValue(result));
+    assert.equal(result.status, status);
+    assert.equal(result.signal, null);
+    assert.equal(result.stdout, 'child stdout');
+    assert.equal(result.stderr, 'child stderr');
 
     if (mode === 'unwritable-failure') {
-      assert.equal(Reflect.get(observed, 'outputCode'), 'EBADF');
-      assert.equal(Reflect.get(observed, 'confirmedBytes'), 0);
-      assert.equal(Reflect.get(observed, 'identity'), true);
+      assert.equal(observed.outputCode, 'EBADF');
+      assert.equal(observed.confirmedBytes, 0);
+      assert.equal(observed.identity, true);
       assert.equal(readFileSync(target, 'utf8'), 'unchanged');
     } else if (mode === 'disabled-failure') {
       assert.equal(processResult.stderr, '');
@@ -3039,13 +3050,13 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
       const lines = processResult.stderr.trimEnd().split('\n');
       assert.equal(lines.length, 1);
       const diagnostic: unknown = JSON.parse(lines[0]!);
-      assert.ok(typeof diagnostic === 'object' && diagnostic !== null && !Array.isArray(diagnostic));
-      assert.equal(Reflect.get(diagnostic, 'stage'), 'diagnostic fixture');
-      assert.equal(Reflect.get(diagnostic, 'status'), status);
-      const timeout: unknown = Reflect.get(diagnostic, 'timeout_ms');
+      assert.ok(isRecordValue(diagnostic));
+      assert.equal(diagnostic.stage, 'diagnostic fixture');
+      assert.equal(diagnostic.status, status);
+      const timeout: unknown = diagnostic.timeout_ms;
       assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 5_000);
-      assert.equal(typeof Reflect.get(diagnostic, 'elapsed_ms'), 'number');
-      assert.equal(typeof Reflect.get(diagnostic, 'child_elapsed_ms'), 'number');
+      assert.equal(typeof diagnostic.elapsed_ms, 'number');
+      assert.equal(typeof diagnostic.child_elapsed_ms, 'number');
     }
   },
   15_000,

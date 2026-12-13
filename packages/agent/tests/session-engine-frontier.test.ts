@@ -940,7 +940,7 @@ test('reads a codec-parsed corrective execution from a configured suspended engi
         owner = field === 'correction_generation' ? inherited : inherited.authorization,
         previous = Object.getOwnPropertyDescriptor(Object.prototype, field);
 
-      const value: unknown = Reflect.get(owner, field);
+      const value: unknown = Object.getOwnPropertyDescriptor(owner, field)?.value;
       let inheritedReads = 0;
       Reflect.deleteProperty(owner, field);
       Object.defineProperty(Object.prototype, field, {

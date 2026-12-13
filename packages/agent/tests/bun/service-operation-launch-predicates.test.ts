@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
 import { expectReturned } from '../helpers/expect-rejection.js';
+import { callWithUntrustedArguments } from '../helpers/untrusted-call.ts';
 import {
   serviceOperationLaunchCapabilityDigest,
   serviceOperationLaunchCapabilityMatches,
@@ -169,7 +170,7 @@ describe('service operation launch predicates', () => {
 
     expect(
       expectReturned((): unknown =>
-        Reflect.apply(serviceOperationLaunchCapabilityMatches, undefined, [coercibleDigest, capability]),
+        callWithUntrustedArguments(serviceOperationLaunchCapabilityMatches, [coercibleDigest, capability]),
       ),
     ).toBe(false);
     expect(coercions).toBe(0);
