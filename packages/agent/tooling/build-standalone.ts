@@ -80,7 +80,7 @@ function assertExactFields(value: Record<string, unknown>, keys: readonly string
     throw new Error(`${label} has missing or unexpected fields`);
 }
 
-function assertSourceInputShape(entry: Record<string, unknown>, label: string): void {
+function assertSourceInputFields(entry: Record<string, unknown>, label: string): void {
   assertExactFields(entry, ['path', 'bytes', 'sha256'], label);
 }
 
@@ -90,7 +90,7 @@ function sourceIndex(value: unknown, label: string): SourceInput[] {
 
   for (const entry of value) {
     if (!isRecord(entry)) throw new Error(`${label} entry must be an object`);
-    assertSourceInputShape(entry, label);
+    assertSourceInputFields(entry, label);
     result.push({
       path: stringProperty(entry, 'path', label),
       bytes: numberProperty(entry, 'bytes', label),

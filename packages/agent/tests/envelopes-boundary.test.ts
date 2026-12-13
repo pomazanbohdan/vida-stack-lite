@@ -74,8 +74,8 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
   assert.equal(result.ok, false);
   assert.equal(result.ledger, null);
   const issues = result.issues;
-  const issueShape: unknown = issues;
-  assert.ok(Array.isArray(issueShape));
+  const issuesValue: unknown = issues;
+  assert.ok(Array.isArray(issuesValue));
   assert.deepEqual(
     issues.map((issue) => ({ code: issue?.code, path: issue?.path })),
     [{ code, path: pointer }],
@@ -3019,7 +3019,16 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
 
   const liveGets = new Map<PropertyKey, number>();
 
-  const withLiveValues = (target: object, overrides: Partial<RuntimeEnvelope> = {}) =>
+  type CapturedDescriptorImage = {
+    readonly schema: string;
+    readonly kind: string;
+    readonly operation: string;
+    readonly sourceRevision: string;
+    readonly expectedRevision: number;
+    readonly payload: typeof originalPayload;
+  };
+
+  const withLiveValues = (target: CapturedDescriptorImage, overrides: Partial<RuntimeEnvelope> = {}) =>
     new Proxy(target, {
       get(object, key, receiver) {
         liveGets.set(key, (liveGets.get(key) ?? 0) + 1);

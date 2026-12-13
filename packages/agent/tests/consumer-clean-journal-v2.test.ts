@@ -408,9 +408,9 @@ describe('clean initialization v2 contract', () => {
 
   test('keeps schema and semantic validation aligned for strict closed records', async () => {
     const { Ajv2020 } = await import('ajv/dist/2020.js');
-    const shape = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
+    const schemaValidator = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
     const valid = sealCleanInitializationOperationV2(draft());
-    expect(shape(valid)).toBe(true);
+    expect(schemaValidator(valid)).toBe(true);
     expect(schema.properties.schema.const).toBe(valid.schema);
     expect(schema.properties.version.const).toBe(valid.version);
     expect(schema.additionalProperties).toBe(false);
@@ -420,7 +420,7 @@ describe('clean initialization v2 contract', () => {
     expect(schema.$defs.file.properties.size).toEqual({ type: 'integer', minimum: 0, maximum: 64 * 1024 * 1024 });
     expect(schema.properties.protected_paths.maxItems).toBe(256);
     expect(schema.properties.containers.maxItems).toBe(6);
-    expect(shape({ ...valid, unexpected: true })).toBe(false);
+    expect(schemaValidator({ ...valid, unexpected: true })).toBe(false);
     expect(() => sealCleanInitializationOperationV2({ ...draft(), unexpected: true })).toThrow();
     expect(() => sealCleanInitializationOperationV2({ ...draft(), version: 1 })).toThrow();
     expect(() => sealCleanInitializationOperationV2({ ...draft(), binding: digest })).toThrow('draft shape');

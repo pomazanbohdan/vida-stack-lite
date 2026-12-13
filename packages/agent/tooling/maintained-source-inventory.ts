@@ -115,15 +115,16 @@ export function assertRuntimePackageExports(root: string, access?: InventoryAcce
 /** Executable package closure, rooted in the executing package rather than its consumer. */
 export function runtimeExecutableInventory(
   root: string,
-  shape: 'source' | 'dist' = 'source',
+  executionMode: 'source' | 'dist' = 'source',
   access?: InventoryAccess,
 ): readonly string[] {
   const maintained = maintainedSourceInventory(root, access);
 
-  if (shape !== 'source' && shape !== 'dist') throw new Error('Runtime package execution shape is invalid.');
+  if (executionMode !== 'source' && executionMode !== 'dist')
+    throw new Error('Runtime package execution shape is invalid.');
   const hasDist = expectedJavascriptFiles.some((file) => inventoryExists(root, 'dist/src/' + file, access));
 
-  if (shape === 'dist' || hasDist) assertRuntimePackageExports(root, access);
+  if (executionMode === 'dist' || hasDist) assertRuntimePackageExports(root, access);
   const schemas = sourceFiles(path.join(root, 'schemas'), '.json', root, [], access);
 
   const paths = [

@@ -9,7 +9,7 @@ export function isImportMetaProperty(node: Node | null | undefined): node is Met
 }
 
 /** Shape only: callers retain selection, binding and resource ownership policy. */
-export function moduleUrlResourceShape(
+export function matchModuleRelativeUrl(
   node: Node | null | undefined,
 ): { node: NewExpression; specifier: string } | null {
   if (node?.type !== 'NewExpression' || !isNamedIdentifier(node.callee, 'URL') || node.arguments.length !== 2)

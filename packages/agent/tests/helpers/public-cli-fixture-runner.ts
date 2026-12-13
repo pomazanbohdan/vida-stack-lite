@@ -142,7 +142,7 @@ function makeTimingRecord(
   const timingRecord: Record<string, unknown> = {
     schema: 'PrivatePublicCliFixtureTiming/v1',
     operation: operationFor(args),
-    args_shape: args.map((argument) => (argument.startsWith('--') ? argument : '<value>')),
+    redacted_args: args.map((argument) => (argument.startsWith('--') ? argument : '<value>')),
     started_at: startedAt,
     elapsed_ms: elapsedMs,
     status: result.status,

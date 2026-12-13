@@ -1,6 +1,6 @@
 import type { NewExpression, Node } from '@babel/types';
 import { hasExactValueImportBinding, moduleDeclarationFacts } from './runtime-import-bindings.ts';
-import { isNamedIdentifier, moduleUrlResourceShape } from './module-url-resource-shape.ts';
+import { isNamedIdentifier, matchModuleRelativeUrl } from './module-url-resource-shape.ts';
 
 const anchors = new Map<string, readonly [string, string]>([
   ['vida-agent/bin/bun.mjs', ['bundleRoot', '../']],
@@ -36,7 +36,7 @@ export function moduleDirectoryAnchorCalls(
       init.arguments.length !== 1
     )
       continue;
-    const url = moduleUrlResourceShape(init.arguments[0]);
+    const url = matchModuleRelativeUrl(init.arguments[0]);
 
     if (url?.specifier === anchor[1]) found.add(url.node);
   }

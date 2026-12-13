@@ -8,7 +8,7 @@ import { createFsSafeNativeImportBoundary } from './fs-safe-native-import-bounda
 import { moduleDeclarationFacts } from './runtime-import-bindings.ts';
 import type { ModuleDeclarationFacts } from './runtime-import-bindings.ts';
 import { moduleDirectoryAnchorCalls } from './module-directory-anchors.ts';
-import { isImportMetaProperty, isNamedIdentifier, moduleUrlResourceShape } from './module-url-resource-shape.ts';
+import { isImportMetaProperty, isNamedIdentifier, matchModuleRelativeUrl } from './module-url-resource-shape.ts';
 import type { Node as BabelNode, Program, VariableDeclarator as BabelVariableDeclarator } from '@babel/types';
 
 type JsonRecord = Record<string, unknown>;
@@ -109,7 +109,7 @@ function resources(tree: BabelNode, file: string, facts: ModuleDeclarationFacts)
 
   const visit = (node: BabelNode): void => {
     if (node.type === 'NewExpression' && isNamedIdentifier(node.callee, 'URL') && node.arguments.some(meta)) {
-      const resource = moduleUrlResourceShape(node);
+      const resource = matchModuleRelativeUrl(node);
 
       if (!resource) throw new Error('forward candidate admission: computed module resource is unsealed');
 

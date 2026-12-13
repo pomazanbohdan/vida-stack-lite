@@ -90,7 +90,7 @@ function isStateVersion(value: unknown): value is { readonly revision: number; r
   );
 }
 
-function hasRecoveryEnvelopeShape(value: unknown, expectedKeys: string): value is Record<string, unknown> {
+function hasExpectedRecoveryEnvelopeKeys(value: unknown, expectedKeys: string): value is Record<string, unknown> {
   return isPlainRecord(value) && keys(value) === expectedKeys;
 }
 
@@ -149,7 +149,7 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
       : 'actionId,attempt,decisionPointer,expectedJournal,expectedLedger,expectedMaintenanceGeneration,expectedWork,hostAttemptId,identity,issueId,leaseGeneration,nativeSessionHandle,reportPath,schema';
 
   requireRecovery(
-    hasRecoveryEnvelopeShape(value, expectedKeys) && hasRecoveryBaseFields(value),
+    hasExpectedRecoveryEnvelopeKeys(value, expectedKeys) && hasRecoveryBaseFields(value),
     'request shape or owner invalid',
   );
 

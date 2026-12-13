@@ -368,7 +368,7 @@ function descriptorHasExactKeys(value: Record<string, unknown>): boolean {
   );
 }
 
-function descriptorSelectionShape(
+function hasValidDescriptorSelection(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { test_selection: Record<string, unknown> } {
   const selection = value.test_selection;
@@ -394,7 +394,7 @@ export function descriptorHasValidSelection(
   test_inputs: MutationInputDigest[];
   test_selection: MutationDescriptorTestSelection;
 } {
-  if (!descriptorSelectionShape(value)) return false;
+  if (!hasValidDescriptorSelection(value)) return false;
   const tests = value.tests;
   const selection = value.test_selection;
 

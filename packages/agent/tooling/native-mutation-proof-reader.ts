@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { isRecord as isObject } from '../src/contracts/forward-controller-values.ts';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
+import z from 'zod';
 import { readBoundedMutationArtifact, mutationArtifactByteLimit } from './mutation-artifact-reader.ts';
 import { mutationPartitionSources, type MutationPartition } from './mutation-partitions.ts';
 import {
@@ -69,27 +70,66 @@ const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 const readerAggregateByteLimit = 128 * 1024 * 1024;
 
+const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const nonEmptyStringSchema = z.string().min(1);
+const absolutePathSchema = nonEmptyStringSchema.refine((value) => path.isAbsolute(value));
+
+const relativePathSchema = nonEmptyStringSchema.refine(
+  (value) => !value.startsWith('/') && !value.includes('\\') && !value.split('/').includes('..'),
+);
+
+const safeIntegerSchema = z.number().int().refine(Number.isSafeInteger);
+const positiveSafeIntegerSchema = safeIntegerSchema.min(1);
+const nullableStringSchema = z.union([z.string(), z.null()]);
+const nullableBooleanSchema = z.union([z.boolean(), z.null()]);
+const nonEmptyStringArraySchema = z.array(nonEmptyStringSchema);
+const stringArraySchema = z.array(z.string());
+const decimalFiletimeSchema = z.string().regex(/^(?:0|[1-9]\d*)$/u);
+
+const digestRowSchema = z.object({ path: relativePathSchema, sha256: sha256Schema }).strict();
+
+const artifactRefSchema = z
+  .object({
+    file: nonEmptyStringSchema.refine((value) => path.basename(value) === value && value.endsWith('.json')),
+    bytes: positiveSafeIntegerSchema.max(mutationArtifactByteLimit),
+    sha256: sha256Schema,
+  })
+  .strict();
+
 const stringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+
+function isSha256(value: unknown): value is string {
+  return sha256Schema.safeParse(value).success;
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return nonEmptyStringSchema.safeParse(value).success;
+}
+
+function hasRequiredAndAllowedKeys(
+  value: JsonObject,
+  required: readonly string[],
+  allowed: readonly string[],
+): boolean {
+  return required.every((key) => Object.hasOwn(value, key)) && Object.keys(value).every((key) => allowed.includes(key));
+}
 
 const exactKeys = (value: JsonObject, keys: readonly string[]) =>
   Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
 
 const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 
+function canonicalJsonText(value: InputDigest[]): string {
+  const text = canonicalJson(value);
+
+  if (text === undefined) throw new Error('Native mutation evidence is not canonical JSON.');
+
+  return text;
+}
+
 function assertArtifactRef(value: unknown): asserts value is NativeMutationArtifactRef {
-  if (
-    !isObject(value) ||
-    !exactKeys(value, ['file', 'bytes', 'sha256']) ||
-    typeof value.file !== 'string' ||
-    path.basename(value.file) !== value.file ||
-    !value.file.endsWith('.json') ||
-    !Number.isSafeInteger(value.bytes) ||
-    Number(value.bytes) < 1 ||
-    Number(value.bytes) > mutationArtifactByteLimit ||
-    typeof value.sha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/u.test(value.sha256)
-  )
+  if (!artifactRefSchema.safeParse(value).success)
     throw new Error('Native mutation proof artifact reference is invalid.');
 }
 
@@ -118,26 +158,21 @@ function assertBinding(value: unknown): asserts value is MutationMapBinding {
       'test_fingerprint',
       'tool_fingerprint',
       'partition_sources',
-    ]) ||
-    ['run_id', 'partition'].some((key) => typeof value[key] !== 'string' || !value[key]) ||
-    ['input_fingerprint', 'source_fingerprint', 'test_fingerprint', 'tool_fingerprint'].some(
-      (key) => typeof value[key] !== 'string' || !/^[a-f0-9]{64}$/u.test(value[key] as string),
-    ) ||
-    !Array.isArray(value.partition_sources) ||
-    value.partition_sources.some(
-      (row) =>
-        !isObject(row) ||
-        !exactKeys(row, ['path', 'sha256']) ||
-        typeof row.path !== 'string' ||
-        !row.path ||
-        row.path.startsWith('/') ||
-        row.path.includes('\\') ||
-        row.path.split('/').includes('..') ||
-        typeof row.sha256 !== 'string' ||
-        !/^[a-f0-9]{64}$/u.test(row.sha256),
-    ) ||
-    new Set(value.partition_sources.map((row) => (isObject(row) ? row.path : undefined))).size !==
-      value.partition_sources.length
+    ])
+  )
+    throw new Error('Native mutation binding is malformed.');
+
+  const sources = z.array(digestRowSchema).safeParse(value.partition_sources);
+
+  if (
+    !isNonEmptyString(value.run_id) ||
+    !isNonEmptyString(value.partition) ||
+    !isSha256(value.input_fingerprint) ||
+    !isSha256(value.source_fingerprint) ||
+    !isSha256(value.test_fingerprint) ||
+    !isSha256(value.tool_fingerprint) ||
+    !sources.success ||
+    new Set(sources.data.map((row) => row.path)).size !== sources.data.length
   )
     throw new Error('Native mutation binding is malformed.');
 }
@@ -167,39 +202,38 @@ function assertExecutionIdentity(value: unknown): asserts value is CapturedExecu
     !isObject(value) ||
     !exactKeys(value, keys) ||
     value.schema !== 'MutationExecutionIdentity/v2' ||
-    typeof value.bun_executable !== 'string' ||
-    !value.bun_executable ||
-    !path.isAbsolute(value.bun_executable) ||
-    typeof value.bun_executable_sha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/u.test(value.bun_executable_sha256) ||
+    !absolutePathSchema.safeParse(value.bun_executable).success ||
+    !isSha256(value.bun_executable_sha256) ||
     !isObject(value.bun_executable_file) ||
     !exactKeys(value.bun_executable_file, ['device', 'inode', 'size', 'modified_ns', 'changed_ns']) ||
-    Object.values(value.bun_executable_file).some(
-      (field) => typeof field !== 'string' || !/^(?:0|[1-9]\d*)$/u.test(field),
-    ) ||
+    Object.values(value.bun_executable_file).some((field) => !decimalFiletimeSchema.safeParse(field).success) ||
     value.bun_executable_file.size === '0' ||
-    ['bun_version', 'platform', 'arch'].some((field) => typeof value[field] !== 'string' || !value[field]) ||
-    ['cwd', 'package_root', 'sandbox_root'].some(
-      (field) => typeof value[field] !== 'string' || !path.isAbsolute(value[field] as string),
-    ) ||
+    !isNonEmptyString(value.bun_version) ||
+    !isNonEmptyString(value.platform) ||
+    !isNonEmptyString(value.arch) ||
+    !isAbsolutePath(value.cwd) ||
+    !isAbsolutePath(value.package_root) ||
+    !isAbsolutePath(value.sandbox_root) ||
     !Array.isArray(value.command) ||
-    value.command.some((item) => typeof item !== 'string' || !item) ||
     !Array.isArray(value.test_files) ||
-    value.test_files.length < 1 ||
-    value.test_files.some(
-      (item) =>
-        typeof item !== 'string' ||
-        !item ||
-        item.startsWith('/') ||
-        item.includes('\\') ||
-        item.split('/').includes('..'),
-    ) ||
-    new Set(value.test_files).size !== value.test_files.length ||
-    ['source_fingerprint', 'test_fingerprint', 'tool_fingerprint'].some(
-      (field) => typeof value[field] !== 'string' || !/^[a-f0-9]{64}$/u.test(value[field] as string),
-    )
+    ['source_fingerprint', 'test_fingerprint', 'tool_fingerprint'].some((field) => !isSha256(value[field]))
   )
     throw new Error('Native mutation captured execution identity is malformed.');
+
+  const command: unknown[] = value.command;
+  const testFiles: unknown[] = value.test_files;
+
+  if (
+    !nonEmptyStringArraySchema.safeParse(command).success ||
+    testFiles.length < 1 ||
+    !z.array(relativePathSchema).safeParse(testFiles).success ||
+    new Set(testFiles).size !== testFiles.length
+  )
+    throw new Error('Native mutation captured execution identity is malformed.');
+}
+
+function isAbsolutePath(value: unknown): value is string {
+  return absolutePathSchema.safeParse(value).success;
 }
 
 function assertDigestRows(value: unknown, label: string): asserts value is InputDigest[] {
@@ -208,69 +242,126 @@ function assertDigestRows(value: unknown, label: string): asserts value is Input
   let previous: string | undefined;
 
   for (const row of rows) {
-    if (
-      !isObject(row) ||
-      !exactKeys(row, ['path', 'sha256']) ||
-      typeof row.path !== 'string' ||
-      !row.path ||
-      row.path.startsWith('/') ||
-      row.path.includes('\\') ||
-      row.path.split('/').includes('..') ||
-      typeof row.sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/u.test(row.sha256)
-    )
-      throw new Error(`Native mutation ${label} digest rows are malformed.`);
+    const parsed = digestRowSchema.safeParse(row);
 
-    if (previous !== undefined && previous >= row.path)
+    if (!parsed.success) throw new Error(`Native mutation ${label} digest rows are malformed.`);
+
+    if (previous !== undefined && previous >= parsed.data.path)
       throw new Error(`Native mutation ${label} digest rows are not in canonical path order.`);
-    previous = row.path;
+    previous = parsed.data.path;
   }
 }
 
-function isMutationProcessResult(value: unknown): value is MutationProcessResult {
+type ProcessCustody = NonNullable<MutationProcessResult['processCustody']>;
+
+const processAttemptSchema = z
+  .object({
+    signal: z.enum(['SIGTERM', 'SIGKILL']),
+    target: z.enum(['child', 'process-group']),
+    outcome: z.string(),
+    error: z.string().optional(),
+  })
+  .strict();
+
+const processAttemptsSchema = z.array(processAttemptSchema);
+
+const windowsJobObservationSchema = z
+  .object({
+    schema: z.literal('VidaWindowsJobObservation/v1'),
+    assigned_before_resume: z.boolean(),
+    creation_filetime: nullableStringSchema,
+    exit_filetime: nullableStringSchema,
+    active_processes: z.union([z.null(), safeIntegerSchema]),
+    total_processes: z.union([z.null(), safeIntegerSchema]),
+    observer_error: nullableStringSchema,
+  })
+  .strict();
+
+const captureErrorSchema = z
+  .object({
+    stream: z.enum(['stdout', 'stderr']),
+    codes: stringArraySchema,
+  })
+  .strict();
+
+const outputCaptureSchema = z.union([
+  z
+    .object({
+      complete: z.literal(true),
+      stdout: z.unknown(),
+      stderr: z.unknown(),
+    })
+    .strict(),
+  z
+    .object({
+      complete: z.literal(false),
+      errors: z.array(captureErrorSchema).optional(),
+    })
+    .strict(),
+]);
+
+function assertProcessCustody(value: unknown): asserts value is ProcessCustody {
+  const required = [
+    'pid',
+    'scope',
+    'terminationObserved',
+    'processGroupTerminationObserved',
+    'unrefCalled',
+    'attempts',
+  ];
+
+  const allowed = [...required, 'unrefError', 'native_job'];
+
+  if (
+    !isObject(value) ||
+    !hasRequiredAndAllowedKeys(value, required, allowed) ||
+    !z.union([z.null(), positiveSafeIntegerSchema]).safeParse(value.pid).success ||
+    (value.scope !== 'child' && value.scope !== 'owned-process-group') ||
+    !z.boolean().safeParse(value.terminationObserved).success ||
+    !nullableBooleanSchema.safeParse(value.processGroupTerminationObserved).success ||
+    !z.boolean().safeParse(value.unrefCalled).success ||
+    !(!Object.hasOwn(value, 'unrefError') || nullableStringSchema.safeParse(value.unrefError).success) ||
+    !Array.isArray(value.attempts)
+  )
+    throw new Error('Native mutation process custody is malformed.');
+
+  const attempts = processAttemptsSchema.safeParse(value.attempts);
+
+  if (!attempts.success) throw new Error('Native mutation process custody attempts are malformed.');
+
+  if (Object.hasOwn(value, 'native_job')) {
+    if (!windowsJobObservationSchema.safeParse(value.native_job).success)
+      throw new Error('Native mutation Windows job observation is malformed.');
+  }
+}
+
+function assertMutationProcessResult(value: unknown): asserts value is MutationProcessResult {
   if (
     !isObject(value) ||
     !exactKeys(value, ['exitCode', 'signal', 'spawnError', 'timedOut', 'processCustody', 'output_capture']) ||
-    !(value.exitCode === null || Number.isSafeInteger(value.exitCode)) ||
-    !(value.signal === null || typeof value.signal === 'string') ||
-    !(value.spawnError === null || typeof value.spawnError === 'string') ||
-    typeof value.timedOut !== 'boolean' ||
-    !(
-      value.output_capture === undefined ||
-      (isObject(value.output_capture) &&
-        (value.output_capture.complete === false ||
-          (value.output_capture.complete === true &&
-            validCapturedOutput(value.output_capture.stdout) &&
-            validCapturedOutput(value.output_capture.stderr))))
-    )
+    !(value.exitCode === null || safeIntegerSchema.safeParse(value.exitCode).success) ||
+    value.signal !== null ||
+    !nullableStringSchema.safeParse(value.spawnError).success ||
+    !z.boolean().safeParse(value.timedOut).success
   )
-    return false;
+    throw new Error('Native mutation process result structure is malformed.');
 
-  if (value.processCustody === null) return true;
-  const custody = value.processCustody;
+  if (value.processCustody !== null) assertProcessCustody(value.processCustody);
 
-  return (
-    isObject(custody) &&
-    (custody.pid === null || (Number.isSafeInteger(custody.pid) && Number(custody.pid) > 0)) &&
-    (custody.scope === 'child' || custody.scope === 'owned-process-group') &&
-    typeof custody.terminationObserved === 'boolean' &&
-    (custody.processGroupTerminationObserved === null ||
-      typeof custody.processGroupTerminationObserved === 'boolean') &&
-    typeof custody.unrefCalled === 'boolean' &&
-    (custody.unrefError === undefined || custody.unrefError === null || typeof custody.unrefError === 'string') &&
-    Array.isArray(custody.attempts) &&
-    custody.attempts.every(
-      (attempt) =>
-        isObject(attempt) &&
-        typeof attempt.signal === 'string' &&
-        typeof attempt.target === 'string' &&
-        typeof attempt.outcome === 'string' &&
-        (attempt.error === undefined || typeof attempt.error === 'string'),
+  if (Object.hasOwn(value, 'output_capture')) {
+    const capture = outputCaptureSchema.safeParse(value.output_capture);
+
+    if (!capture.success) throw new Error('Native mutation process output capture is malformed.');
+
+    if (
+      capture.data.complete &&
+      (!validCapturedOutput(capture.data.stdout) || !validCapturedOutput(capture.data.stderr))
     )
-  );
+      throw new Error('Native mutation process output capture is malformed.');
+  }
 }
 
-function assertProofShape(value: unknown): asserts value is NativeMutationPartitionProofV2 {
+function assertNativeMutationProof(value: unknown): asserts value is NativeMutationPartitionProofV2 {
   const keys = [
     'schema',
     'validation_context',
@@ -285,18 +376,19 @@ function assertProofShape(value: unknown): asserts value is NativeMutationPartit
     'mutants',
   ];
 
+  const tests: unknown[] = isObject(value) && Array.isArray(value.tests) ? value.tests : [];
+
   if (
     !isObject(value) ||
     !exactKeys(value, keys) ||
     value.schema !== 'NativeMutationPartitionProof/v2' ||
     value.qualification_scope !== 'partition' ||
     value.full_qualification !== false ||
-    typeof value.universe_sha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/u.test(value.universe_sha256) ||
+    !isSha256(value.universe_sha256) ||
     !Array.isArray(value.tests) ||
-    value.tests.length < 1 ||
-    value.tests.some((item) => typeof item !== 'string' || !item) ||
-    new Set(value.tests).size !== value.tests.length ||
+    tests.length < 1 ||
+    !nonEmptyStringArraySchema.safeParse(tests).success ||
+    new Set(tests).size !== tests.length ||
     !isObject(value.validation_context) ||
     !isObject(value.artifacts) ||
     !exactKeys(value.artifacts, ['generated_image', 'batch_plan', 'input_descriptor']) ||
@@ -310,18 +402,29 @@ function assertProofShape(value: unknown): asserts value is NativeMutationPartit
   assertBinding(value.binding);
   assertArtifactRef(value.validation_context);
 
+  const cases: unknown[] = value.baseline.cases;
+
+  if (
+    cases.some(
+      (row) =>
+        !isObject(row) ||
+        !exactKeys(row, ['test_file', 'name', 'outcome']) ||
+        !z.string().safeParse(row.test_file).success ||
+        !z.string().safeParse(row.name).success ||
+        (row.outcome !== 'passed' && row.outcome !== 'skipped'),
+    )
+  )
+    throw new Error('Persisted native mutation baseline cases are malformed.');
+
   for (const ref of Object.values(value.artifacts)) assertArtifactRef(ref);
 
   for (const key of ['artifact', 'runner_receipt', 'launcher_receipt']) assertArtifactRef(value.baseline[key]);
   const batches: unknown[] = value.batches;
 
   for (const row of batches) {
-    if (
-      !isObject(row) ||
-      !exactKeys(row, ['index', 'artifact']) ||
-      !Number.isSafeInteger(row.index) ||
-      Number(row.index) < 0
-    )
+    const index = isObject(row) ? safeIntegerSchema.safeParse(row.index) : undefined;
+
+    if (!isObject(row) || !exactKeys(row, ['index', 'artifact']) || !index?.success || index.data < 0)
       throw new Error('Persisted native mutation batch references are malformed.');
     assertArtifactRef(row.artifact);
   }
@@ -332,10 +435,8 @@ function assertProofShape(value: unknown): asserts value is NativeMutationPartit
     if (
       !isObject(row) ||
       !exactKeys(row, ['identity', 'local_id', 'outcome', 'runner_receipt', 'launcher_receipt']) ||
-      typeof row.identity !== 'string' ||
-      !/^[a-f0-9]{64}$/u.test(row.identity) ||
-      typeof row.local_id !== 'string' ||
-      !row.local_id ||
+      !isSha256(row.identity) ||
+      !isNonEmptyString(row.local_id) ||
       row.outcome !== 'assertion-confirmed-killed'
     )
       throw new Error('Persisted native mutation mutant rows are malformed.');
@@ -362,6 +463,8 @@ function assertReport(value: unknown): asserts value is CandidateNativeMutationR
     'native_partition_proof',
   ];
 
+  const tests: unknown[] = isObject(value) && Array.isArray(value.tests) ? value.tests : [];
+
   if (
     !isObject(value) ||
     !exactKeys(value, keys) ||
@@ -380,9 +483,9 @@ function assertReport(value: unknown): asserts value is CandidateNativeMutationR
     !Array.isArray(value.unknown_mutants) ||
     value.unknown_mutants.length !== 0 ||
     !Array.isArray(value.tests) ||
-    value.tests.length < 1 ||
-    value.tests.some((item) => typeof item !== 'string') ||
-    new Set(value.tests).size !== value.tests.length
+    tests.length < 1 ||
+    !nonEmptyStringArraySchema.safeParse(tests).success ||
+    new Set(tests).size !== tests.length
   )
     throw new Error('Candidate report is not an exact native partition pilot report.');
   assertBinding(value.binding);
@@ -449,7 +552,7 @@ function assertDescriptor(
     !same(descriptor.tests, proof.tests) ||
     !same(descriptor.tests, partition.tests) ||
     !Array.isArray(descriptor.partition_sources) ||
-    descriptor.partition_sources.some((source) => typeof source !== 'string') ||
+    !stringArraySchema.safeParse(descriptor.partition_sources).success ||
     !Array.isArray(descriptor.test_inputs) ||
     !Array.isArray(descriptor.tool_inputs) ||
     !Array.isArray(descriptor.partition_source_inputs)
@@ -458,6 +561,18 @@ function assertDescriptor(
   assertDigestRows(descriptor.test_inputs, 'descriptor test input');
   assertDigestRows(descriptor.tool_inputs, 'descriptor tool input');
   assertDigestRows(descriptor.partition_source_inputs, 'descriptor partition Source input');
+  const inputFingerprint = descriptor.input_fingerprint;
+  const sourceFingerprint = descriptor.source_fingerprint;
+  const testFingerprint = descriptor.test_fingerprint;
+  const toolFingerprint = descriptor.tool_fingerprint;
+
+  if (
+    !isSha256(inputFingerprint) ||
+    !isSha256(sourceFingerprint) ||
+    !isSha256(testFingerprint) ||
+    !isSha256(toolFingerprint)
+  )
+    throw new Error('Native mutation descriptor fingerprints are malformed.');
   const selectedDescriptor = { ...descriptor, test_inputs: descriptor.test_inputs };
 
   if (!descriptorHasValidSelection(selectedDescriptor))
@@ -496,15 +611,14 @@ function assertDescriptor(
       throw new Error(`Native mutation descriptor ${field} differs from its proof binding.`);
 
   if (
-    testSelectionFingerprint(selectedDescriptor.test_selection, descriptor.test_inputs) !==
-      descriptor.test_fingerprint ||
-    sha256(canonicalJson(descriptor.tool_inputs)!) !== descriptor.tool_fingerprint ||
-    sha256(canonicalJson(context.source_inputs)!) !== descriptor.source_fingerprint ||
+    testSelectionFingerprint(selectedDescriptor.test_selection, descriptor.test_inputs) !== testFingerprint ||
+    sha256(canonicalJsonText(descriptor.tool_inputs)) !== toolFingerprint ||
+    sha256(canonicalJsonText(context.source_inputs)) !== sourceFingerprint ||
     qualityFingerprint({
-      source_fingerprint: descriptor.source_fingerprint as string,
-      test_fingerprint: descriptor.test_fingerprint as string,
-      tool_fingerprint: descriptor.tool_fingerprint as string,
-    }) !== descriptor.input_fingerprint
+      source_fingerprint: sourceFingerprint,
+      test_fingerprint: testFingerprint,
+      tool_fingerprint: toolFingerprint,
+    }) !== inputFingerprint
   )
     throw new Error('Native mutation descriptor fingerprints do not match captured digest rows.');
 
@@ -563,7 +677,7 @@ export async function readNativeMutationPartitionProof(input: {
 
   if (proofValue.schema === 'NativeMutationPartitionProof/v1')
     throw new Error('Historical NativeMutationPartitionProof/v1 is not accepted by the v2 reader.');
-  assertProofShape(proofValue);
+  assertNativeMutationProof(proofValue);
   const proof = proofValue;
   const contextRef = proof.validation_context;
   const refs = assertRefClosure(proof, contextRef, report.native_partition_proof);
@@ -571,8 +685,18 @@ export async function readNativeMutationPartitionProof(input: {
   blobs.set(report.native_partition_proof.file, reportProofBytes);
 
   for (const ref of refs) if (!blobs.has(ref.file)) blobs.set(ref.file, await readRef(ref));
-  const json = (ref: NativeMutationArtifactRef, label: string) => parseJson(blobs.get(ref.file)!, label);
+
+  const json = (ref: NativeMutationArtifactRef, label: string) => {
+    const bytes = blobs.get(ref.file);
+
+    if (bytes === undefined) throw new Error(`Native mutation ${label} artifact was not retained.`);
+
+    return parseJson(bytes, label);
+  };
+
   const contextValue = json(contextRef, 'validation context');
+  const invocationExecutable = absolutePathSchema.safeParse(contextValue.invocation_executable);
+  const hookFiles = stringArraySchema.safeParse(contextValue.hook_files);
 
   if (
     contextValue.schema !== 'NativeMutationValidationContext/v1' ||
@@ -585,9 +709,8 @@ export async function readNativeMutationPartitionProof(input: {
       'hook_files',
       'source_inputs',
     ]) ||
-    typeof contextValue.invocation_executable !== 'string' ||
-    !path.isAbsolute(contextValue.invocation_executable) ||
-    !stringArray(contextValue.hook_files) ||
+    !invocationExecutable.success ||
+    !hookFiles.success ||
     !Array.isArray(contextValue.source_inputs)
   )
     throw new Error('Native mutation validation context shape or captured invocation path is invalid.');
@@ -605,10 +728,10 @@ export async function readNativeMutationPartitionProof(input: {
   const context: NativeMutationValidationContext = {
     schema: 'NativeMutationValidationContext/v1',
     binding: contextValue.binding,
-    invocation_executable: contextValue.invocation_executable,
+    invocation_executable: invocationExecutable.data,
     parent_identity_before: contextValue.parent_identity_before,
     parent_identity_after: contextValue.parent_identity_after,
-    hook_files: contextValue.hook_files,
+    hook_files: hookFiles.data,
     source_inputs: contextValue.source_inputs,
   };
 
@@ -662,7 +785,11 @@ export async function readNativeMutationPartitionProof(input: {
   const processResult = (ref: NativeMutationArtifactRef, label: string): MutationProcessResult => {
     const value = json(ref, label);
 
-    if (!isMutationProcessResult(value)) throw new Error(`Native mutation ${label} structure is malformed.`);
+    try {
+      assertMutationProcessResult(value);
+    } catch {
+      throw new Error(`Native mutation ${label} structure is malformed.`);
+    }
 
     return value;
   };
@@ -850,8 +977,7 @@ export async function readNativeMutationPartitionProof(input: {
             (value.resource_blocked.available_bytes === null ||
               typeof value.resource_blocked.available_bytes === 'string'))
         ) ||
-        typeof value.universe_sha256 !== 'string' ||
-        !/^[a-f0-9]{64}$/u.test(value.universe_sha256)
+        !isSha256(value.universe_sha256)
       )
         throw new Error('Native mutation batch result structure is malformed.');
       assertBinding(value.binding);
@@ -860,8 +986,7 @@ export async function readNativeMutationPartitionProof(input: {
         if (
           !isObject(result) ||
           !exactKeys(result, ['identity', 'local_id', 'status']) ||
-          typeof result.identity !== 'string' ||
-          !/^[a-f0-9]{64}$/u.test(result.identity) ||
+          !isSha256(result.identity) ||
           typeof result.local_id !== 'string' ||
           (result.status !== 'killed' && result.status !== 'survived' && result.status !== 'unknown')
         )
@@ -870,10 +995,23 @@ export async function readNativeMutationPartitionProof(input: {
         return { identity: result.identity, local_id: result.local_id, status: result.status };
       });
 
-      const resource =
-        value.resource_blocked === null
-          ? null
-          : (value.resource_blocked as { observed_path: string; available_bytes: string | null });
+      let resource: NativeMutationBatchResult['resource_blocked'];
+
+      if (value.resource_blocked === null) resource = null;
+      else {
+        const blocked = value.resource_blocked;
+
+        if (!isObject(blocked) || !exactKeys(blocked, ['observed_path', 'available_bytes']))
+          throw new Error('Native mutation batch resource block is malformed.');
+
+        const observedPath = z.string().safeParse(blocked.observed_path);
+        const availableBytes = nullableStringSchema.safeParse(blocked.available_bytes);
+
+        if (!observedPath.success || !availableBytes.success)
+          throw new Error('Native mutation batch resource block is malformed.');
+
+        resource = { observed_path: observedPath.data, available_bytes: availableBytes.data };
+      }
 
       const typedValue: NativeMutationBatchResult = {
         schema: 'MutationBatchPilotResult/v2',
@@ -942,13 +1080,10 @@ export async function readNativeMutationPartitionProof(input: {
     evidence,
   );
 
-  const persistedV1Projection = { ...proof } as JsonObject;
-  delete persistedV1Projection.schema;
-  delete persistedV1Projection.validation_context;
-  const canonicalV2Projection = { ...canonical } as JsonObject;
-  delete canonicalV2Projection.schema;
+  const { schema: _proofSchema, validation_context: _context, ...persistedProjection } = proof;
+  const { schema: _canonicalSchema, ...canonicalProjection } = canonical;
 
-  if (!same(persistedV1Projection, canonicalV2Projection))
+  if (!same(persistedProjection, canonicalProjection))
     throw new Error('Persisted native mutation proof differs from the canonical exhaustive semantic join.');
 
   if (report.mutants !== canonical.mutants.length || report.killed !== canonical.mutants.length)
