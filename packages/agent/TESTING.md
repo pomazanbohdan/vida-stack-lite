@@ -1096,7 +1096,7 @@ execution, coverage, assertions, reviewed applicability or mutation outcomes.
 
 Fix every lint error and warning. Do not disable rules, lower severity, add suppression comments or accept a baseline to hide a defect. Use `--max-warnings 0` for the final lint gate and the approved precommit checks.
 
-Precommit runs the full Oxlint profile on the staged snapshot. All rules exported by the locked anti-slop plugin are errors, as are unmodified loop conditions and loops that cannot reach a second iteration. Existing violations block commits. In `packages/agent`, `bun run lint:anti-slop` runs the same lint profile against the working tree. `quality:static:pinned` selects the base Oxlint profile.
+Precommit runs the full Oxlint profile on the staged snapshot. All rules exported by the locked anti-slop plugin are errors, as are unmodified loop conditions and loops that cannot reach a second iteration. Existing violations block commits. The base `oxlint.config.json` carries the full merged profile (base rules plus every anti-slop, anti-loop, import-cycle and preserved-error rule), so `bun run lint`, `quality:static:pinned` and the precommit gate all enforce the same profile. In `packages/agent`, `bun run lint:anti-slop` remains an explicit alias selecting `oxlint.anti-slop.config.json`, which only extends the base config.
 
 Precommit also runs `ast-grep scan` from the staged repository root using the staged `sgconfig.yml` and rules. Put the version pinned in `.codex/cloud-tooling.lock.json` on `PATH`. The full Oxlint profile checks internal import cycles and requires caught errors to be preserved when wrapping them.
 
